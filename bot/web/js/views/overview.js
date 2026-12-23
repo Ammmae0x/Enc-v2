@@ -1,0 +1,303 @@
+import { mutate } from "../api.js";
+import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
+import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
+import { S } from "../store.js";
+import { $, btn, confirmDialog, el, fmtBytes, fmtDur, fmtNum, titleCase } from "../ui.js";
+import { compareFrames } from "./studio.js";
+
+function nsfwScanLabel(scan) {
+ if (!scan) return null;
+ const maximum = scan.mode === "balanced" ? 8 : scan.mode === "thorough" ? 16 : 0;
+ const partial = ["flagged", "unavailable"].includes(scan.status) && Number.isInteger(scan.planned) && scan.samples < scan.planned && scan.planned <= maximum;
+ const frames = Number.isInteger(scan.samples) && scan.samples > 0 && scan.samples <= 16
+  ? partial ? ` · ${scan.samples}/${scan.planned} frames` : ` · ${scan.samples} frame${scan.samples === 1 ? "" : "s"}` : "";
+ if (scan.status === "flagged") return {text: "NSFW visual flag" + frames, style: "crit"};
+ if (scan.status === "no_flag") return {text: "NSFW scan: no flag" + frames, style: "info"};
+ if (scan.status === "metadata_flag") return {text: "NSFW metadata flag · visual not run", style: "crit"};
+ const reasons = {memory:"low RAM",busy:"busy",cooldown:"retry cooldown",source:"source unavailable",
+  runtime:"model runtime",allocation:"allocation limit",unsupported:"unsupported",incomplete:"incomplete",no_frames:"no usable frames",invalid:"invalid result"};
+ if (scan.status === "skipped" || scan.status === "unavailable") {
+  const title = scan.status === "skipped" ? "NSFW scan skipped" : "NSFW scan unavailable";
+  return {text:title + (reasons[scan.reason] ? " · " + reasons[scan.reason] : "") + frames,style:"warn"};
+ }
+ return null;
+}
+function liveCard(job, previous = null) {
+ const card = el("section", "card live-job spacer-bot");
+ const head = el("div", "card-label");
+ const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
+ const waiting = !knownProgress && job.transfer_state === "waiting";
+ const stale = !knownProgress && job.transfer_state === "stale";
+ const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? (job.progress_estimated ? "≈" : "") + fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
+ head.append(el("span", "", "Active Job · " + titleCase(job.stage)), pctLabel);
+ const metrics = el("div", "cell-sub");
+ if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
+ const scan = nsfwScanLabel(job.nsfw_scan);
+ if (scan) metrics.append(el("span", "pill " + scan.style, scan.text));
+ for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
+  if (metric) metrics.append(el("span", "pill num", metric));
+ }
+ const actions = previous?.lastElementChild || el("div", "cell-actions");
+ if (!previous && job.stage === "encode") {
+  const action = job.is_paused ? "resume" : "pause";
+  actions.append(
+   btn("Open Live Preview", () => go("live"), "btn sm"),
+   btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary")
+  );
+ }
+ for (const requeue of previous || job.can_cancel === false ? [] : [false, true]) {
+  const label = requeue ? "Cancel & requeue" : "Cancel job";
+  actions.append(btn(label, async () => {
+   if (await confirmDialog({ title: label + "?", body: requeue ? "The active job will move to the end of the queue." : "The active job will be removed from the queue.", confirmText: label, danger: true })) {
+    await mutate("/api/encode/cancel", { id: job.id, confirm: true, requeue }, requeue ? "Job requeued" : "Job cancelled");
+   }
+  }, requeue ? "btn sm" : "btn sm danger"));
+ }
+ card.append(head);
+ const jobName = job.name || job.display_name;
+ if (jobName) card.append(el("div", "stage-file", jobName));
+ if (job.stage === "download") {
+  const current = job.current_bytes, total = job.total_bytes;
+  const knownTotal = Number.isFinite(total) && total > 0;
+  if (Number.isFinite(current) && current >= 0) {
+   const sizes = el("div", "stage-transfer num");
+   sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} downloaded`));
+   if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
+   card.append(sizes);
+  } else if (knownTotal) {
+   const sizes = el("div", "stage-transfer num");
+   sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
+   card.append(sizes);
+  }
+ }
+ if (knownProgress || job.is_paused) {
+  const bar = svgBar(job.progress_pct, !job.is_paused);
+  card.append(bar);
+  paintConfirmedProgress("overview:active", progressIdentity(job), knownProgress ? job.progress_pct : null, !job.is_paused,
+   bar, job.is_paused ? [] : [pctLabel], null, Boolean(job.progress_estimated));
+  if (!knownProgress) bar.removeAttribute("aria-valuenow");
+ } else {
+  stopProgressMotion("overview:active");
+  const moving = el("progress", "stage-unknown-progress");
+  moving.max = 100;
+  moving.setAttribute("aria-label", `${job.stage} progress unknown`);
+  card.append(moving);
+ }
+ card.append(metrics);
+ if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
+ if (previous) {
+  // Preserve the existing action panel and its focus/busy state; only
+  // replace the changing telemetry nodes before it.
+  for (const child of Array.from(previous.children)) if (child !== actions) child.remove();
+  for (const child of Array.from(card.children)) previous.insertBefore(child, actions);
+  return previous;
+ }
+ card.append(actions);
+ return card;
+}
+
+function renderOverview(d) {
+ const ramPct = Number(d.memory?.pct || 0);
+ S.ramRing.push(ramPct);
+ if (S.ramRing.length > 30) S.ramRing.shift();
+ updateChrome(d);
+ const actions = $("view-actions");
+ // SSE updates metrics, not the controls currently in use.
+ if (!actions.querySelector(".overview-poll-select")) {
+  const pSel = el("select", "overview-poll-select");
+  pSel.setAttribute("aria-label", "Auto-refresh interval");
+  for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [15000, "Auto: 15s"], [0, "Auto: Off"]]) {
+   const o = new Option(l, String(v)); o.selected = S.pollMs === v; pSel.add(o);
+  }
+  pSel.addEventListener("change", () => {
+   S.pollMs = Number(pSel.value);
+   S.backoffMs = S.pollMs || 5000;
+   try { localStorage.setItem("enc_poll_ms", String(S.pollMs)); } catch (_) {}
+   schedulePoll();
+  });
+  actions.replaceChildren(
+   btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
+   btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
+   btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
+   btn("Compare frames", compareFrames, "btn sm"),
+   btn("Refresh", refresh, "btn sm ghost"),
+   pSel
+  );
+ }
+ const kpi = el("section", "kpi-grid");
+ const mCard = el("article", "card");
+ const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || "ram"));
+ const mBody = el("div", "kpi-body"), mTxt = el("div");
+ mTxt.append(el("div", "kpi-val num", fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
+ mBody.append(svgGauge(ramPct), mTxt);
+ mCard.append(mHead, mBody, svgSpark(S.ramRing, ramPct));
+ const dPct = Number(d.disk?.pct ?? (d.disk?.limit_bytes ? (100 * d.disk.used_bytes) / d.disk.limit_bytes : 0));
+ const dFree = d.disk?.free_bytes ?? Math.max(0, (d.disk?.limit_bytes || 0) - (d.disk?.used_bytes || 0));
+ const dCard = el("article", "card");
+ const separateVolumes = Array.isArray(d.disk?.volumes) ? d.disk.volumes : [];
+ dCard.append(el("div", "card-label", separateVolumes.length ? "Disk Space · App" : "Disk Space"));
+ const dBody = el("div", "kpi-body"), dTxt = el("div");
+ dTxt.append(el("div", "kpi-val num", fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
+ dBody.append(svgGauge(dPct), dTxt);
+ dCard.append(dBody);
+ for (const volume of separateVolumes) {
+  dCard.append(el("div", "kpi-meta num",
+   `${volume.name}: ${fmtBytes(volume.free_bytes)} free / ${fmtBytes(volume.limit_bytes)}`));
+ }
+ const qCard = el("article", "card"), qHead = el("div", "card-label");
+ qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
+ qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));
+ kpi.append(mCard, dCard, qCard, renderTodayOutput(d.today || {}));
+ const root = $("view-root");
+ const oldStrip = Array.from(root.children).find(node => node.id === "overview-health-strip");
+ const strip = oldStrip || el("div", "health-strip");
+ if (!oldStrip) {
+  strip.id = "overview-health-strip";
+  const qJ = el("button"); qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
+  const eJ = el("button"); eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
+  const uptime = el("span", "pill num spacer");
+  uptime.id = "overview-uptime";
+  strip.append(qJ, eJ, uptime);
+ }
+ const [qJ, eJ, uptime, nsfw] = Array.from(strip.children);
+ qJ.className = "pill pill-btn " + (d.quarantine_count ? "warn" : "ok");
+ qJ.textContent = `Quarantine: ${d.quarantine_count || 0}`;
+ eJ.className = "pill pill-btn " + (d.error_ring_count ? "crit" : "ok");
+ eJ.textContent = `Error Ring: ${d.error_ring_count || 0}`;
+ uptime.textContent = `Uptime ${fmtDur(d.uptime_seconds)}`;
+ if (d.active_category === "nsfw" && !d.active_job?.category) {
+  if (!nsfw) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
+ } else if (nsfw) nsfw.remove();
+ const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
+ const ready = d.prefetch_ready;
+ if (Number.isInteger(ready?.count) && ready.count > 0 && Number.isFinite(ready.bytes) && ready.bytes > 0) {
+  stHead.append(el("span", "pill ok num", `Cache ready: ${ready.count} · ${fmtBytes(ready.bytes)}`));
+ }
+ const stages = el("section", "stage-grid");
+ for (const [k, n, label] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
+  stages.append(renderPipelineStage(k, n, label, d.stages?.[k]));
+ }
+ const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
+ const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
+ const preflight = renderPreflightStatus(d.preflight);
+ const job = d.active_job;
+ const actionKey = job?.id == null ? null : JSON.stringify([job.id, job.stage, Boolean(job.is_paused), job.can_cancel !== false]);
+ const prior = root.firstElementChild;
+ const keepActive = actionKey !== null && prior?.getAttribute("data-overview-action-key") === actionKey;
+ const activeCard = job ? liveCard(job, keepActive ? prior : null) : null;
+ if (!job) stopProgressMotion("overview:active");
+ if (activeCard && actionKey !== null) activeCard.setAttribute("data-overview-action-key", actionKey);
+ const desired = [...(activeCard ? [activeCard] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
+ // Remove obsolete telemetry, then insert new siblings around retained
+ // controls instead of detaching the active card or health navigation.
+ const keep = new Set(desired);
+ for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
+ desired.forEach((child, index) => {
+  const current = root.children[index];
+  if (current === child) return;
+  if (current) root.insertBefore(child, current);
+  else root.append(child);
+ });
+}
+function updatePreflightIdle(els, scan, category) {
+ const running = scan?.kind === "nsfw_visual" || scan?.kind === "visual_scan";
+ els.idleBadge.textContent = running ? "Preflight" : "Idle";
+ els.idleBadge.className = running ? "pill info" : "pill";
+ els.idleTitle.textContent = running ? (scan.kind === "visual_scan" ? "Visual preflight in progress" : "Visual NSFW scan in progress") : "No active encode running";
+ const count = Number.isInteger(scan?.samples) && scan.samples > 0 ? ` up to ${scan.samples} frames` : " sampled frames";
+ els.idleText.textContent = running
+  ? `Checking${count} before encoding. Live frames appear when the encode starts.`
+  : "Live frames appear automatically when an encode job starts. Downloads and uploads are tracked on Overview.";
+ if (category === "nsfw" && !running) {
+  els.idleBadge.textContent = "🔞 NSFW";
+  els.idleBadge.className = "pill crit";
+ }
+}
+function renderPreflightStatus(scan) {
+ if (!["nsfw_visual", "visual_scan"].includes(scan?.kind)) return null;
+ const card = el("section", "health-strip");
+ card.setAttribute("role", "status");
+ const label = scan.mode === "thorough" ? "Thorough" : "Balanced";
+ const limit = Number.isInteger(scan.samples) && scan.samples > 0 ? ` · up to ${scan.samples} frames` : "";
+ card.append(el("span", "pill info", scan.kind === "visual_scan" ? "Visual preflight" : "NSFW visual scan"), el("span", "kpi-meta", scan.kind === "visual_scan" ? `Before encoding${limit}` : `Before encoding · ${label}${limit}`));
+ return card;
+}
+function renderTodayOutput(today = {}) {
+ const card = el("article", "card"), head = el("div", "card-label");
+ head.append(el("span", "", "Today's Output"), el("span", "pill info num", `${today.jobs || 0} done`));
+ const delta = today.saved_bytes;
+ const pct = Number.isFinite(today.avg_savings_pct) ? ` (${Math.abs(today.avg_savings_pct).toFixed(1)}%)` : "";
+ let detail = "Waiting for completed jobs";
+ if (Number.isFinite(delta)) {
+  if (delta > 0) detail = `Saved ${fmtBytes(delta)}${pct}`;
+  else if (delta < 0) detail = `Output grew by ${fmtBytes(-delta)}${pct}`;
+  else if (today.jobs) detail = "No size change";
+ }
+ card.append(head, el("div", "kpi-val num", fmtBytes(today.output_bytes)),
+  el("div", "kpi-meta num", detail));
+ return card;
+}
+function renderPipelineStage(kind, number, label, stage) {
+ const card = el("article", "card stage-card"), top = el("div", "card-label");
+ card.setAttribute("data-stage", kind);
+ const isDownload = kind === "download";
+ const isUpload = kind === "upload";
+ const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";
+ const pct = stage?.progress;
+ const knownProgress = pct != null && Number.isFinite(Number(pct));
+ const waiting = !knownProgress && stage?.transfer_state === "waiting";
+ const stale = !knownProgress && stage?.transfer_state === "stale";
+ const paused = Boolean(stage?.is_paused);
+ const pctLabel = el("span", "pill " + (paused || stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (paused ? "Paused" : knownProgress ? `${stage.progress_estimated ? "≈" : ""}${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle");
+ top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`), pctLabel);
+ card.append(top);
+ if (!stage) {
+  stopProgressMotion("overview:" + kind);
+  card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false),
+   el("div", "stage-foot", "Waiting for next item"));
+  return card;
+ }
+ const stageName = kind === "encode" ? stage.name : stage.display_name;
+ if (stageName) card.append(el("div", "stage-file", stageName));
+ const scan = nsfwScanLabel(stage.nsfw_scan);
+ if (stage.preset || stage.codec || stage.category === "nsfw" || scan) {
+  const badges = el("div", "stage-badges");
+  if (stage.preset) badges.append(el("span", "pill info", stage.preset));
+  if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
+  if (stage.category === "nsfw") badges.append(el("span", "pill crit", "🔞 NSFW"));
+  if (scan) badges.append(el("span", "pill " + scan.style, scan.text));
+  card.append(badges);
+ }
+ if (isDownload || isUpload) {
+  const current = stage.current_bytes, total = stage.total_bytes;
+  if (Number.isFinite(current) && current >= 0) {
+   const knownTotal = Number.isFinite(total) && total > 0;
+   const sizes = el("div", "stage-transfer num");
+   sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} ${isUpload ? "uploaded" : "downloaded"}`));
+   if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
+   card.append(sizes);
+  } else if (Number.isFinite(total) && total > 0) {
+   const sizes = el("div", "stage-transfer num");
+   sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
+   card.append(sizes);
+  }
+ }
+ if (knownProgress) {
+  const bar = svgBar(pct, !paused);
+  card.append(bar);
+  paintConfirmedProgress("overview:" + kind, progressIdentity(stage), pct, !paused, bar, paused ? [] : [pctLabel], null, Boolean(stage.progress_estimated));
+ } else {
+  stopProgressMotion("overview:" + kind);
+  const moving = el("progress", "stage-unknown-progress");
+  moving.max = 100;
+  moving.setAttribute("aria-label", isPrefetch ? "Prefetch progress unknown" : `${label} progress unknown`);
+  card.append(moving);
+ }
+ const foot = el("div", "stage-foot num");
+ foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active"),
+  el("span", "", stage.eta != null ? `${stage.progress_estimated ? "Est. ETA" : "ETA"} ${fmtDur(stage.eta)}` : "ETA —"));
+ card.append(foot);
+ return card;
+}
+
+export { nsfwScanLabel, liveCard, renderOverview, updatePreflightIdle, renderPreflightStatus, renderTodayOutput, renderPipelineStage };

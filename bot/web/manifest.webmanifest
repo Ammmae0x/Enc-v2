@@ -1,9 +1,10 @@
 {
   "name": "Enc-v2 Operations",
   "short_name": "Enc-v2",
-  "description": "Mobile-first media encoding operations control center",
+  "description": "Single-node Media OS & encoding operations control center",
   "start_url": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#080d16",
   "theme_color": "#0e1523",
   "icons": [
@@ -12,6 +13,23 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
+  ],
+  "shortcuts": [
+    { "name": "Queue", "url": "/#queue" },
+    { "name": "Studio", "url": "/#live" },
+    { "name": "History", "url": "/#history" }
   ]
 }

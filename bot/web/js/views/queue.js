@@ -1,0 +1,688 @@
+import { mutate, req } from "../api.js";
+import { refresh, schedulePoll } from "../router.js";
+import { DASHBOARD_PRIVACY, S } from "../store.js";
+import { $, btn, choices, confirmDialog, el, field, fmtBytes, fmtDur, makeTable, openInspectModal, studio, toast } from "../ui.js";
+import { previewExportedMediaList } from "./history.js";
+
+function queuePresetOptions(presets, selected, defaultLabel = "Default") {
+ const requested = String(selected || "");
+ const available = presets.map(p => String(p));
+ const match = requested && available.find(p => p.toLowerCase() === requested.toLowerCase());
+ const options = [["", defaultLabel], ...available.map(p => [p, p])];
+ const unavailable = Boolean(requested && !match);
+ if (unavailable) options.push([requested, `Unavailable preset · ${requested}`]);
+ return { options, value: match || requested, unavailable };
+}
+async function configureJob(it, d) {
+ const dialog = studio("Configure · " + it.name), grid = el("div", "studio-grid");
+ const presetState = queuePresetOptions(d.presets || [], it.preset);
+ const preset = choices(presetState.options, presetState.value);
+ const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
+ const rename = el("input"), target = el("input"), ladder = el("input");
+ if (DASHBOARD_PRIVACY.dashboard_hide_filenames) rename.type = "password";
+ rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";
+ ladder.value = (it.ladder || []).map(n => n + "p").join(",");
+ target.placeholder = "150MB"; ladder.placeholder = "720p,480p";
+ grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler));
+ const tracks = el("section","card","Inspecting tracks…"), maps = {};
+ dialog.append(grid,tracks,btn("Save changes", async () => {
+  const body = {id:it.id, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
+  // Keep an unavailable or legacy override intact unless the user explicitly changes it.
+  if (preset.value !== presetState.value) body.preset = preset.value;
+  if (target.value !== (it.target_size || it.target_size_label || "")) body.target_size = target.value;
+  // A queue can advance while this dialog is open. Retry against its current
+  // revision only if the same pending job still has the settings we inspected.
+  const latest = await req("/api/queue");
+  if (!dialog.open) return;
+  const current = (latest.items || []).find(item => item.id === it.id);
+  if (!current || current.active) throw new Error("This job is no longer pending.");
+  const fields = ["name", "preset", "rename", "target_size", "target_size_label", "ladder", "spoiler", "audio_map", "sub_map", "subtitle_mode"];
+  if (fields.some(key => JSON.stringify(current[key] ?? null) !== JSON.stringify(it[key] ?? null))) {
+   throw new Error("Job settings changed while this dialog was open. Reopen Configure to review them.");
+  }
+  body.revision = latest.revision;
+  await mutate("/api/queue/configure",body,"Job updated");
+  dialog.close();
+ }, "btn primary"));
+ const inspectCtrl = new AbortController();
+ const closeInspection = () => inspectCtrl.abort();
+ dialog.addEventListener("close", closeInspection, { once: true });
+ let timedOut = false, onAbort;
+ const stopped = new Promise((_, reject) => {
+  onAbort = () => reject(Object.assign(new Error("Inspection interrupted"), { name: "AbortError" }));
+  inspectCtrl.signal.addEventListener("abort", onAbort, { once: true });
+ });
+ const deadline = setTimeout(() => { timedOut = true; inspectCtrl.abort(); }, 30000);
+ try {
+  const {inspection} = await Promise.race([req("/api/queue/inspect?id=" + encodeURIComponent(it.id), undefined, inspectCtrl.signal), stopped]);
+  if (!dialog.open || inspectCtrl.signal.aborted) return;
+  tracks.replaceChildren();
+  for (const [key,label,streams] of [["audio_map","Audio",inspection.audio],["sub_map","Subtitles",inspection.subtitles]]) {
+   if (!streams?.length) continue;
+   const boxes = [];
+   tracks.append(el("div","card-label",label));
+   for (const track of streams) {
+    const box = el("input"); box.type = "checkbox"; box.value = track.index;
+    box.checked = it[key]?.includes(track.index) ?? true;
+    boxes.push(box);
+    box.onchange = () => { maps[key] = boxes.filter(b => b.checked).map(b => Number(b.value)); };
+    tracks.append(field("#" + track.index + " · " + track.language + " · " + track.codec, box));
+   }
+   tracks.append(btn("Reset " + label, () => { maps[key] = null; boxes.forEach(b => { b.checked = true; }); }, "btn xs"));
+  }
+  if (!tracks.childElementCount) tracks.textContent = "Track selection becomes available once the source is downloaded.";
+ } catch (_) {
+  if (dialog.open) tracks.textContent = timedOut ? "Track inspection timed out. Reopen Configure to retry." : "Track information unavailable.";
+ } finally {
+  clearTimeout(deadline);
+  dialog.removeEventListener("close", closeInspection);
+  inspectCtrl.signal.removeEventListener("abort", onAbort);
+ }
+}
+let selectedJob = "", selectedMode = "softsub";
+const QUEUE_UPLOAD_STATE = new WeakMap();
+function updateUploadJobs(state, d) {
+ state.revision = d.revision;
+ const pending = [["", "Select subtitle job"], ...(d.items || []).filter(i => !i.active).map(i => [i.id, i.name])];
+ const key = JSON.stringify(pending);
+ if (state.optionsKey === key) return;
+ const old = state.jobs.value || selectedJob;
+ selectedJob = pending.some(([id]) => String(id) === old) ? old : "";
+ state.jobs.replaceChildren(...pending.map(([id, name]) => new Option(name, id)));
+ state.jobs.value = selectedJob;
+ state.optionsKey = key;
+}
+function uploadZone(d, previous) {
+ const existing = previous && QUEUE_UPLOAD_STATE.get(previous);
+ if (existing) {
+  updateUploadJobs(existing, d);
+  return previous;
+ }
+ const zone = el("section", "drop-zone spacer-bot queue-upload-zone");
+ const jobs = el("select");
+ jobs.setAttribute("aria-label", "Pending job for subtitles");
+ const state = { jobs, revision: d.revision, optionsKey: null };
+ QUEUE_UPLOAD_STATE.set(zone, state);
+ updateUploadJobs(state, d);
+ const mode = choices([["softsub", "Soft subtitles"], ["hardsub", "Burn in"]], selectedMode);
+ mode.setAttribute("aria-label", "Subtitle mode");
+ jobs.onchange = () => { selectedJob = jobs.value; };
+ mode.onchange = () => { selectedMode = mode.value; };
+ const picker = el("input"); picker.type = "file"; picker.accept = ".srt,.ass,.ssa,.vtt,.torrent";
+ picker.setAttribute("aria-label", "Upload a subtitle or torrent file");
+ let uploading = false;
+ async function upload(file) {
+  if (!file || uploading) return;
+  if (file.size > 5242880) return toast("Maximum file size is 5 MiB.", "err");
+  if (!jobs.value && !/\.torrent$/i.test(file.name)) return toast("Select a pending job first.", "err");
+  const body = new FormData();
+  body.append("job_id", jobs.value); body.append("mode", mode.value);
+  body.append("revision", state.revision); body.append("file", file);
+  uploading = true; picker.disabled = true;
+  try { await mutate("/api/queue/upload_aux", body, "Upload saved"); }
+  catch (e) { toast(e.message, "err"); }
+  finally { uploading = false; picker.disabled = false; }
+ }
+ picker.onchange = () => {
+  const file = picker.files[0];
+  picker.value = "";
+  return upload(file);
+ };
+ zone.ondragover = e => { e.preventDefault(); zone.classList.add("dragging"); };
+ zone.ondragleave = () => zone.classList.remove("dragging");
+ zone.ondrop = e => { e.preventDefault(); zone.classList.remove("dragging"); upload(e.dataTransfer.files[0]); };
+ zone.append(el("strong", "", "Drop subtitles or a torrent · 5 MiB max"), jobs, mode, picker);
+ return zone;
+}
+function queueViewport(scroller) {
+ if (!scroller) return null;
+ const viewportTop = Math.max(0, document.querySelector(".mobile-bar")?.getBoundingClientRect().bottom || 0);
+ const rect = scroller.getBoundingClientRect();
+ const rows = scroller.querySelector("tbody")?.rows || [];
+ let anchor = null;
+ if (rect.top <= viewportTop && rect.bottom > viewportTop) {
+  // Rows are ordered vertically; locate the first one below the sticky header.
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+   const mid = (lo + hi) >> 1;
+   if (rows[mid].getBoundingClientRect().bottom <= viewportTop) lo = mid + 1;
+   else hi = mid;
+  }
+  if (rows[lo]?.dataset.queueJob) {
+   anchor = {
+    id: rows[lo].dataset.queueJob, top: rows[lo].getBoundingClientRect().top,
+    // Keep the old order so a completed/deleted anchor can be replaced by
+    // the closest surviving neighbor, even when many rows above it vanish.
+    index: lo, ids: Array.from(rows, row => row.dataset.queueJob),
+   };
+  }
+ }
+ return { left: scroller.scrollLeft, top: window.scrollY, anchor };
+}
+function restoreQueueViewport(host, viewport) {
+ if (!viewport) return;
+ const scroller = host.querySelector(".queue-table");
+ if (!scroller) return;
+ scroller.scrollLeft = viewport.left;
+ let top = viewport.top;
+ if (viewport.anchor) {
+  const { id, index, ids } = viewport.anchor;
+  const rows = Array.from(scroller.querySelector("tbody")?.rows || []);
+  let row = rows.find(r => r.dataset.queueJob === id);
+  if (!row) {
+   const byId = new Map(rows.filter(r => r.dataset.queueJob).map(r => [r.dataset.queueJob, r]));
+   // Prefer the next job the reader would have encountered. If the end of
+   // the queue was removed, fall back to the nearest preceding survivor.
+   for (let i = index + 1; !row && i < ids.length; i++) row = byId.get(ids[i]);
+   for (let i = index - 1; !row && i >= 0; i--) row = byId.get(ids[i]);
+  }
+  if (row) top = window.scrollY + row.getBoundingClientRect().top - viewport.anchor.top;
+ }
+ if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
+}
+const QUEUE_TABLE_DATA = new WeakMap();
+const QUEUE_TOOLBARS = new WeakMap();
+const QUEUE_HEADER_ACTIONS = new WeakMap();
+const QUEUE_ADD_FORMS = new WeakMap();
+const QUEUE_STAGE_LABELS = {
+ reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
+ delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
+};
+const queueStage = it => Object.hasOwn(QUEUE_STAGE_LABELS, it.stage) ? it.stage : it.active ? "active" : "queued";
+let latestQueueData;
+function applyQueueLayout(scroller) {
+ if (!scroller) return;
+ const cards = S.qLayout === "cards" ||
+  (S.qLayout === "auto" && window.matchMedia?.("(max-width: 680px)").matches);
+ scroller.dataset.queueLayout = cards ? "cards" : "table";
+}
+function renderQueue(d) {
+ latestQueueData = d;
+ const root = $("view-root");
+ const previousHost = root.querySelector(":scope > .queue-table-host");
+ const viewport = queueViewport(previousHost?.querySelector(".queue-table"));
+ const host = previousHost || el("div", "queue-table-host");
+ const items = d.items || [], presets = d.presets || [];
+ const idleN = items.filter((i) => !i.active).length;
+ let header = QUEUE_HEADER_ACTIONS.get(host);
+ if (!header) {
+  header = { data: d, idleN };
+  header.add = btn("Add Job", () => {
+   if (S.qAddBusy) return;
+   S.qAddOpen = !S.qAddOpen; renderQueue(header.data); schedulePoll();
+  }, "btn sm primary", () => Boolean(S.qAddBusy));
+  header.sort = btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: header.data.revision }, "Episodes sorted"), "btn sm", () => false);
+  header.clear = btn("Clear Idle", async () => {
+   // Freeze the confirmed queue revision/count at click time. A refresh
+   // during confirmation must not expand the action to newly added jobs.
+   const snapshot = header.data, count = header.idleN;
+   if (!count || !(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${count} idle job(s) from the entire queue, regardless of filters? Protected jobs remain untouched.`, confirmText: "Clear idle", danger: true }))) return;
+   const res = await mutate("/api/queue/clear_idle", { revision: snapshot.revision, confirm: true });
+   toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
+  }, "btn sm danger", () => !header.idleN);
+  QUEUE_HEADER_ACTIONS.set(host, header);
+ }
+ header.data = d;
+ header.idleN = idleN;
+ const { add: addToggle, sort: sortBtn, clear: clearBtn } = header;
+ addToggle.textContent = S.qAddOpen ? "Hide Add Job" : "Add Job";
+ clearBtn.textContent = `Clear Idle (${idleN})`;
+ // Native taps and focus survive polling; do not enable a pending action.
+ addToggle.disabled = Boolean(S.qAddBusy) || addToggle.dataset.queueBusy === "true";
+ sortBtn.disabled = sortBtn.dataset.queueBusy === "true";
+ clearBtn.disabled = !idleN || clearBtn.dataset.queueBusy === "true";
+ const actionRoot = $("view-actions");
+ if ([addToggle, sortBtn, clearBtn].some(node => node.parentNode !== actionRoot)) {
+  actionRoot.replaceChildren(addToggle, sortBtn, clearBtn);
+ }
+ const activeEl = document.activeElement;
+ const activeRole = activeEl?.dataset?.role;
+ const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor"].includes(activeRole);
+ const selection = wasFocused && typeof activeEl.selectionStart === "number"
+  ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
+  : null;
+ const nodes = [];
+ const addForm = QUEUE_ADD_FORMS.get(host);
+ const addFormKey = JSON.stringify([presets, Boolean(S.qAddBusy)]);
+ if (S.qAddOpen && addForm?.draft === S.qDraft && addForm.key === addFormKey) {
+  // Tab-return/queue refreshes must not dismiss mobile selectors or input
+  // composition. Only rebuild when the draft, preset catalog, or busy state changes.
+  nodes.push(addForm.node);
+ } else if (S.qAddOpen) {
+  const fc = el("section", "card spacer-bot");
+  fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
+  const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
+  const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
+  const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
+  const presetState = queuePresetOptions(presets, S.qDraft.preset, "Default active preset");
+  for (const [value, label] of presetState.options) pSel.add(new Option(label, value));
+  pSel.value = presetState.value;
+  rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
+  pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
+  const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
+  const gr = el("div", "form-grid");
+  const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
+  const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
+  const ladder = el("input"), target = el("input"), extractor = el("select"), probe = el("div", "probe-result");
+  ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor";
+  ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
+  extractor.add(new Option("Direct URL", ""));
+  for (const height of [1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
+  extractor.value = S.qDraft.quality || "";
+  extractor.onchange = () => { S.qDraft.quality = extractor.value; };
+  for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
+   input.value = S.qDraft[key] || "";
+   input.oninput = () => { S.qDraft[key] = input.value; };
+  }
+  gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor));
+  const fa = el("div", "toolbar");
+  // Queue can refresh when returning to the tab, even with Add Job open.
+  // Keep the metadata request/result on its draft rather than on a detached form.
+  const paintProbe = (panel, button) => {
+   if (!panel || !button) return;
+   const state = S.qDraft.probe;
+   const r = state?.inspection;
+   const pending = Boolean(state && !r);
+   button.disabled = Boolean(S.qAddBusy || pending);
+   button.textContent = pending ? "Probing…" : "Probe First";
+   panel.replaceChildren();
+   if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
+   if (!r) return;
+   const v = r.video, rec = r.recommendation;
+   panel.append(el("strong", "", [v.resolution, v.codec, v.hdr_label, fmtDur(r.duration)].join(" · ")),
+    el("div", "", "Audio · " + (r.audio.map(a => [a.language, a.codec, a.channels + "ch"].join(" ")).join(", ") || "None")),
+    el("div", "", "Subtitles · " + (r.subtitles.map(s => s.language + " " + s.codec).join(", ") || "None") + " · " + r.chapters.count + " chapters"),
+    el("div", "kpi-meta", "Recommended · " + rec.preset + " · " + rec.reason));
+  };
+  const updateMountedProbe = () => {
+   if (S.view === "queue" && S.qAddOpen) {
+    paintProbe(root.querySelector(".probe-result"), root.querySelector('[data-role="q-probe"]'));
+   }
+  };
+  probe.setAttribute("aria-live", "polite");
+  const probeBtn = el("button", "btn", "Probe First");
+  probeBtn.type = "button";
+  probeBtn.addEventListener("click", async () => {
+   const draft = S.qDraft, url = draft.url.trim();
+   if (S.qAddBusy || (draft.probe && !draft.probe.inspection)) return;
+   if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
+   const controller = new AbortController();
+   const state = { url, inspection: null, controller };
+   draft.probe = state;
+   updateMountedProbe();
+   // The read-only media probe may need up to 30s for bounded ranges and
+   // 15s for local inspection. Leave room for that work, but allow a retry
+   // when the network or response body stalls indefinitely.
+   let timedOut = false, onAbort;
+   const stopped = new Promise((_, reject) => {
+    onAbort = () => reject(Object.assign(new Error("Media probe interrupted"), { name: "AbortError" }));
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+   });
+   const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
+   try {
+    const { inspection } = await Promise.race([req("/api/queue/probe_url", { url }, controller.signal), stopped]);
+    if (draft !== S.qDraft || draft.probe !== state) return;
+    if (!inspection) throw new Error("No media inspection returned.");
+    state.inspection = inspection;
+   } catch (e) {
+    if (draft !== S.qDraft || draft.probe !== state) return;
+    draft.probe = null;
+    if (timedOut || !controller.signal.aborted) toast(timedOut ? "Media probe timed out. Try again." : (e.message || "Media inspection failed."), "err");
+   } finally {
+    clearTimeout(deadline);
+    controller.signal.removeEventListener("abort", onAbort);
+    if (draft === S.qDraft) updateMountedProbe();
+   }
+  });
+  probeBtn.dataset.role = "q-probe";
+  uIn.addEventListener("input", () => {
+   S.qDraft.url = uIn.value;
+   if (S.qDraft.probe?.url !== S.qDraft.url.trim()) {
+    S.qDraft.probe?.controller?.abort();
+    S.qDraft.probe = null;
+   }
+   paintProbe(probe, probeBtn);
+  });
+  const submitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue URL", async () => {
+    if (S.qAddBusy) return;
+    const url = uIn.value.trim();
+    if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
+    const payload = { url };
+    if (ladder.value.trim()) payload.ladder = ladder.value.trim();
+    if (target.value.trim()) payload.target_size = target.value.trim();
+    if (extractor.value) { payload.yt = true; payload.quality = Number(extractor.value); }
+    if (pSel.value) {
+     const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
+     if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
+     payload.preset = selection.value;
+    }
+    if (rIn.value.trim()) payload.rename = rIn.value.trim();
+    S.qAddBusy = true;
+    try {
+     renderQueue(latestQueueData || d);
+     const res = await req("/api/queue/enqueue", payload);
+     S.qAddOpen = false;
+     S.qDraft.probe?.controller?.abort();
+     S.qDraft = { url: "", preset: "", rename: "" };
+     toast(`Queued ${res.name || "direct URL"}`, "ok");
+     await refresh();
+    } finally {
+     S.qAddBusy = false;
+     if (S.view === "queue") renderQueue(latestQueueData || d);
+     schedulePoll();
+    }
+   }, "btn primary");
+  const cancelBtn = btn("Cancel", () => {
+   if (S.qAddBusy) return;
+   S.qDraft.probe?.controller?.abort();
+   S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
+  }, "btn ghost");
+  const previewList = btn("Preview exported list", () => previewExportedMediaList(url => {
+   if (S.qAddBusy || S.view !== "queue" || !S.qAddOpen) return false;
+   S.qDraft.probe?.controller?.abort();
+   S.qDraft = {url,preset:S.qDraft.preset || "",rename:""};
+   renderQueue(latestQueueData || d);
+   return true;
+  }), "btn sm");
+  fa.append(probeBtn, submitBtn, previewList, cancelBtn);
+  for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, previewList, cancelBtn]) {
+   control.disabled = Boolean(S.qAddBusy);
+  }
+  paintProbe(probe, probeBtn);
+  fc.append(f1, gr, fa, probe);
+  QUEUE_ADD_FORMS.set(host, { draft: S.qDraft, key: addFormKey, node: fc });
+  nodes.push(fc);
+ } else {
+  QUEUE_ADD_FORMS.delete(host);
+ }
+ let toolbar = QUEUE_TOOLBARS.get(host);
+ if (!toolbar) {
+  const bar = el("div", "toolbar"), search = el("input", "grow"), count = el("span", "pill num");
+  search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
+  search.setAttribute("aria-label", "Filter queue by filename, preset, or category");
+  const stageFilter = el("select", "queue-layout");
+  stageFilter.setAttribute("aria-label", "Filter queue by stage");
+  for (const [value, label] of [["all", "All stages"], ["protected", "Protected jobs"], ...Object.entries(QUEUE_STAGE_LABELS).filter(([value]) => value !== "active")]) {
+   stageFilter.add(new Option(label, value));
+  }
+  stageFilter.value = S.qStage || "all";
+  const layout = el("select", "queue-layout");
+  layout.setAttribute("aria-label", "Queue layout");
+  for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
+   layout.add(new Option(label, value));
+  }
+  layout.value = S.qLayout || "auto";
+  const pageSize = el("select", "queue-layout");
+  pageSize.setAttribute("aria-label", "Queue page size");
+  for (const [value, label] of [["auto", "Auto rows"], ["100", "100 per page"], ["250", "250 per page"], ["all", "All rows"]]) {
+   pageSize.add(new Option(label, value));
+  }
+  pageSize.value = S.qPageSize || "all";
+  const pageNav = el("div", "queue-pages"), pageLabel = el("span", "pill num");
+  pageLabel.setAttribute("aria-live", "polite");
+  toolbar = { bar, count, draw: null, hiddenScrollLeft: null, pageNav, pageLabel,
+   pageIds: [], pageCount: 1, explicitPage: false };
+  const pagePrev = btn("Previous page", () => {
+   S.qPage = Math.max(1, (S.qPage || 1) - 1); toolbar.explicitPage = true; toolbar.draw();
+  }, "btn sm", () => (S.qPage || 1) <= 1);
+  const pageNext = btn("Next page", () => {
+   S.qPage = Math.min(toolbar.pageCount, (S.qPage || 1) + 1); toolbar.explicitPage = true; toolbar.draw();
+  }, "btn sm", () => (S.qPage || 1) >= toolbar.pageCount);
+  toolbar.pagePrev = pagePrev; toolbar.pageNext = pageNext;
+  pageNav.append(pagePrev, pageLabel, pageNext);
+  QUEUE_TOOLBARS.set(host, toolbar);
+  const resetPage = () => { S.qPage = 1; toolbar.explicitPage = true; toolbar.draw(); };
+  search.addEventListener("input", () => { S.qSearch = search.value; resetPage(); });
+  stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; resetPage(); });
+  pageSize.addEventListener("change", () => {
+   S.qPageSize = pageSize.value;
+   try { localStorage.setItem("enc_queue_page_size", S.qPageSize); } catch (_) {}
+   resetPage();
+  });
+  layout.addEventListener("change", () => {
+   S.qLayout = layout.value;
+   try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
+   const table = host.querySelector(".queue-table"), viewport = queueViewport(table);
+   applyQueueLayout(table);
+   restoreQueueViewport(host, viewport);
+  });
+  bar.append(search, stageFilter, layout, pageSize, pageNav, count);
+ }
+ const { bar, count } = toolbar;
+ count.textContent = `${items.length} total`;
+ const draw = () => {
+  const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
+  const matches = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
+   (stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
+   (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q)));
+  const mode = S.qPageSize || "all";
+  const limit = mode === "auto" && items.length > 200 ? 100 :
+   (mode === "100" || mode === "250" ? Number(mode) : Infinity);
+  const pages = Math.max(1, Math.ceil(matches.length / limit));
+  let page = S.qPage || 1;
+  // Follow the current reader's visible job through background completion
+  // and insertion, including when its new absolute position crosses pages.
+  // Never override an explicit filter or page navigation.
+  if (pages > 1 && !toolbar.explicitPage && toolbar.pageIds.length) {
+   const ids = viewport?.anchor?.ids || toolbar.pageIds;
+   const anchor = viewport?.anchor?.id || toolbar.pageIds[0];
+   const index = Math.max(0, ids.indexOf(anchor));
+   const byId = new Map(matches.map(({it}, i) => [it.id, i]));
+   let found = byId.get(anchor);
+   for (let i = index + 1; found == null && i < ids.length; i++) found = byId.get(ids[i]);
+   for (let i = index - 1; found == null && i >= 0; i--) found = byId.get(ids[i]);
+   if (found != null) page = Math.floor(found / limit) + 1;
+  }
+  page = Math.min(pages, Math.max(1, page));
+  S.qPage = page; toolbar.explicitPage = false; toolbar.pageCount = pages;
+  const first = Number.isFinite(limit) ? (page - 1) * limit : 0;
+  const list = Number.isFinite(limit) ? matches.slice(first, first + limit) : matches;
+  toolbar.pageIds = list.map(({it}) => it.id);
+  toolbar.pageLabel.textContent = `Page ${page} of ${pages}`;
+  toolbar.pageNav.hidden = pages <= 1;
+  toolbar.pagePrev.disabled = page <= 1 || toolbar.pagePrev.dataset.queueBusy === "true";
+  toolbar.pageNext.disabled = page >= pages || toolbar.pageNext.dataset.queueBusy === "true";
+  count.textContent = pages > 1 ? `${first + 1}–${first + list.length} of ${matches.length}${q || stage !== "all" ? " matches · " + items.length + " total" : " jobs"}` :
+   q || stage !== "all" ? `${matches.length} of ${items.length} jobs` : `${items.length} total`;
+  const oldTable = host.querySelector(".queue-table");
+  if (!list.length) {
+   const message = items.length ? "No jobs match your filter." : "Queue is empty.";
+   // A filter with no matches temporarily unmounts the scroll container.
+   // Preserve a user's horizontal position until a result returns, but
+   // do not carry it over into an entirely different, newly filled queue.
+   if (!items.length) toolbar.hiddenScrollLeft = null;
+   else if (oldTable) toolbar.hiddenScrollLeft = oldTable.scrollLeft;
+   if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
+   return;
+  }
+  // The pipeline may protect non-adjacent queue slots. Match the API's
+  // minimum movable destination after the last protected slot, not the
+  // first idle row; a retry-delayed item can otherwise expose invalid moves.
+  const movableStart = items.reduce((start, job, index) => job.active ? index + 1 : start, 0);
+  const key = JSON.stringify([presets, list, movableStart, items.length]);
+  applyQueueLayout(oldTable);
+  const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
+  const updateRowState = (state) => {
+   state.revision = d.revision;
+   state.data = d;
+  };
+  if (previousState?.key === key) {
+   // The revision can change without altering any visible row or action.
+   // Update only the retained controls' revision, leaving native inputs open.
+   for (const state of previousState.rows.values()) updateRowState(state);
+   return;
+  }
+  const updatePosition = (state, it, idx) => {
+   const label = `#${it.position ?? idx + 1}`;
+   if (state.positionCell.textContent !== label) state.positionCell.textContent = label;
+   if (state.moveButtons) {
+    const cannotTopOrUp = idx <= movableStart;
+    const cannotDown = idx + 1 < movableStart || idx >= items.length - 1;
+    state.cannotTopOrUp = cannotTopOrUp;
+    state.cannotDown = cannotDown;
+    state.moveButtons.top.disabled = cannotTopOrUp || state.moveButtons.top.dataset.queueBusy === "true";
+    state.moveButtons.up.disabled = cannotTopOrUp || state.moveButtons.up.dataset.queueBusy === "true";
+    state.moveButtons.down.disabled = cannotDown || state.moveButtons.down.dataset.queueBusy === "true";
+   }
+  };
+  const updatePresentation = (state, it) => {
+   // Media probes and prefetch completion can update badges in the same row
+   // while a native mobile preset selector is open. Refresh read-only cells,
+   // not the row's interactive controls.
+   const presentation = JSON.stringify([it.size_bytes, it.cached_bytes, it.media_seconds,
+    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage]);
+   if (state.presentation === presentation) return;
+   state.presentation = presentation;
+   const name = el("div", "", it.name);
+   const sub = el("div", "cell-sub");
+   if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
+   if (Number.isFinite(it.cached_bytes) && it.cached_bytes > 0) {
+    sub.append(el("span", "pill ok num", `Cached · ${fmtBytes(it.cached_bytes)}`));
+   }
+   if (it.media_seconds) sub.append(el("span", "pill num", fmtDur(it.media_seconds)));
+   if (it.category) sub.append(it.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", it.category));
+   if (it.codec) sub.append(el("span", "pill mono", it.codec));
+   if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
+   if (Array.isArray(it.ladder) && it.ladder.length) sub.append(el("span", "pill info", `Ladder ${it.ladder.map((h) => `${h}p`).join("/")}`));
+   if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
+   state.nameCell.replaceChildren(name, ...(sub.childElementCount ? [sub] : []));
+   const stageLabel = QUEUE_STAGE_LABELS[queueStage(it)];
+   const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
+   state.statusCell.replaceChildren(el("span", "pill " + stageStyle, stageLabel));
+  };
+  const rowStates = new Map();
+  const rows = list.map(({ it, idx }) => {
+   // Rebuild only when the actual controls or their identity/labels change.
+   // Renumbering, read-only badges, or configuration metadata can update in place.
+   const rowKey = JSON.stringify([presets, it.id, it.name, it.active, it.preset, it.id == null ? idx : null]);
+   const retained = previousState?.rows.get(rowKey);
+   if (retained) {
+    updateRowState(retained);
+    retained.item = it;
+    updatePosition(retained, it, idx);
+    updatePresentation(retained, it);
+    rowStates.set(rowKey, retained);
+    return retained.node;
+   }
+   const tr = el("tr");
+   const rowState = { node: tr, item: it, positionCell: el("td", "num queue-position"),
+    nameCell: el("td", "cell-name"), statusCell: el("td", "queue-status") };
+   updateRowState(rowState);
+   rowStates.set(rowKey, rowState);
+   if (it.id != null) tr.dataset.queueJob = String(it.id);
+   tr.setAttribute("role", "row");
+   tr.append(rowState.positionCell, rowState.nameCell, rowState.statusCell);
+   updatePresentation(rowState, it);
+   const pre = el("td", "queue-preset");
+   if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
+   else {
+    const sel = el("select"); sel.setAttribute("aria-label", `Preset for ${it.name}`);
+    const presetState = queuePresetOptions(presets, it.preset);
+    for (const [value, label] of presetState.options) sel.add(new Option(label, value));
+    sel.value = presetState.value;
+    sel.addEventListener("change", async () => {
+     if (sel.disabled) return;
+     const requested = sel.value;
+     sel.disabled = true;
+     try {
+      await mutate("/api/queue/preset", { id: it.id, preset: requested, revision: rowState.revision }, requested ? `Preset: ${requested}` : "Preset cleared");
+     } catch (e) {
+      toast(e.message, "err");
+      // A refresh may retain this row when its saved preset is unchanged.
+      // Restore the last authoritative value instead of leaving a rejected
+      // optimistic selection displayed as if it had been saved.
+      sel.value = queuePresetOptions(rowState.data.presets || [], rowState.item.preset).value;
+      await refresh();
+     } finally {
+      sel.disabled = false;
+     }
+    });
+    pre.append(sel);
+   }
+   tr.append(pre);
+   const act = el("td", "queue-actions");
+   const bx = el("div", "cell-actions");
+   bx.append(btn("Inspect", () => openInspectModal(it.id), "btn xs ghost"));
+   if (it.active) {
+    bx.append(el("span", "pill", "Protected"));
+   } else {
+    bx.append(btn("Configure", () => configureJob(rowState.item,rowState.data), "btn xs primary"));
+    const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: rowState.revision }, "Promoted to top"), "btn xs", () => rowState.cannotTopOrUp);
+    const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: rowState.revision }, "Moved up"), "btn xs", () => rowState.cannotTopOrUp);
+    const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: rowState.revision }, "Moved down"), "btn xs", () => rowState.cannotDown);
+    bTop.setAttribute("aria-label", `Move ${it.name} to top`);
+    bUp.setAttribute("aria-label", `Move ${it.name} up`);
+    bDn.setAttribute("aria-label", `Move ${it.name} down`);
+    rowState.moveButtons = { top: bTop, up: bUp, down: bDn };
+    const bRm = btn("Remove", async () => {
+     const revision = rowState.revision;
+     if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {
+      await mutate("/api/queue/remove", { id: it.id, revision }, "Job removed");
+     }
+    }, "btn xs danger");
+    bx.append(bTop, bUp, bDn, bRm);
+   }
+   act.append(bx);
+   tr.append(act);
+   for (const cell of tr.children) cell.setAttribute("role", "cell");
+   updatePosition(rowState, it, idx);
+   return tr;
+  });
+  if (oldTable) {
+   // Keep the native scroll element mounted, including across changed queue responses.
+   const left = oldTable.scrollLeft, body = oldTable.querySelector("tbody");
+   const keep = new Set(rows);
+   for (const row of Array.from(body.rows)) if (!keep.has(row)) row.remove();
+   rows.forEach((row, index) => {
+    const current = body.rows[index];
+    if (current === row) return;
+    if (row.parentNode === body) row.remove();
+    if (current) body.insertBefore(row, current);
+    else body.append(row);
+   });
+   oldTable.scrollLeft = left;
+   QUEUE_TABLE_DATA.set(oldTable, { key, rows: rowStates });
+  } else {
+   const table = makeTable(["#", "Job", "Status", "Preset", "Actions"], rows);
+   table.classList.add("queue-table");
+   table.tabIndex = 0;
+   table.setAttribute("role", "region");
+   table.setAttribute("aria-label", "Queue jobs");
+   table.querySelector("table")?.setAttribute("role", "table");
+   table.querySelector("tbody")?.setAttribute("role", "rowgroup");
+   table.querySelector("thead")?.setAttribute("role", "rowgroup");
+   table.querySelector("thead tr")?.setAttribute("role", "row");
+   for (const header of table.querySelectorAll("th")) header.setAttribute("role", "columnheader");
+   applyQueueLayout(table);
+   QUEUE_TABLE_DATA.set(table, { key, rows: rowStates });
+   host.replaceChildren(table);
+   if (toolbar.hiddenScrollLeft != null) {
+    if (table.dataset.queueLayout === "table") table.scrollLeft = toolbar.hiddenScrollLeft;
+    toolbar.hiddenScrollLeft = null;
+   }
+  }
+ };
+ toolbar.draw = draw;
+ draw();
+ const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
+ if (previousHost) {
+  // Keep the scroller, search focus/composition, and native picker mounted.
+  const keep = new Set([host, upload, bar, ...nodes]);
+  for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
+  if (bar.parentNode !== root) root.insertBefore(bar, host);
+  if (upload.parentNode !== root) root.insertBefore(upload, bar);
+  for (const node of nodes) if (node.parentNode !== root) root.insertBefore(node, upload);
+ } else {
+  root.replaceChildren(...nodes, upload, bar, host);
+ }
+ if (wasFocused && activeRole) {
+  const targetEl = root.querySelector(`[data-role="${activeRole}"]`);
+  if (targetEl && targetEl !== activeEl && !targetEl.disabled) {
+   targetEl.focus({ preventScroll: true });
+   if (selection && targetEl.setSelectionRange) targetEl.setSelectionRange(...selection);
+  }
+ }
+ restoreQueueViewport(host, viewport);
+}
+
+export { queuePresetOptions, configureJob, selectedJob, selectedMode, QUEUE_UPLOAD_STATE, updateUploadJobs, uploadZone, queueViewport, restoreQueueViewport, QUEUE_TABLE_DATA, QUEUE_TOOLBARS, QUEUE_HEADER_ACTIONS, QUEUE_ADD_FORMS, QUEUE_STAGE_LABELS, queueStage, latestQueueData, applyQueueLayout, renderQueue };

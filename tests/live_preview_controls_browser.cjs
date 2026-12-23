@@ -32,7 +32,7 @@ const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720
                     return;
                 }
                 const asset=assets[p];
-                if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+                if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
                 return route.fulfill({contentType:"application/json",body:JSON.stringify(p==="/api/overview"?fixture:{})});
             });
             await page.goto("http://enc-dashboard-fixture.test/");

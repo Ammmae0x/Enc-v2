@@ -16,7 +16,7 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
    const req=route.request(),url=new URL(req.url()),p=url.pathname;
    if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
    const asset=assets[p];
-   if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+   if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
    if(p==="/api/encode/compare"){requests++;scope.push([url.searchParams.get("live"),url.searchParams.get("preview_id")]);return route.fulfill({contentType:"application/json",body:JSON.stringify({before:picture(540,720,"#34506f"),after:mismatch?picture(640,360,"#1a3344"):picture(360,480,"#1a3344"),...(mismatch?{}:{frame_times:{before_seconds:61.4,after_seconds:1.333,alignment_error_ms:67}})})});}
    if(p==="/api/overview")return route.fulfill({contentType:"application/json",body:JSON.stringify({active_job:{stage:"encode",id:"job",preview_id:"attempt-one",name:"Synthetic video",preset:"fast",codec:"libx265",progress_pct:32,processed_seconds:64,duration_seconds:200}})});
    if(p==="/api/encode/preview")return route.fulfill({contentType:"image/svg+xml",body:Buffer.from(picture(540,720,"#34506f").split(",")[1],"base64")});

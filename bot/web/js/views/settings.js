@@ -1,0 +1,348 @@
+import { req } from "../api.js";
+import { refresh } from "../router.js";
+import { DASHBOARD_PRIVACY_SETTINGS, GROUPS, PREVIEW_SOURCE_OPTIONS, PREVIEW_SOURCE_SETTINGS, S, setDashboardPrivacy } from "../store.js";
+import { $, btn, confirmDialog, el, field, fmtTime, studio, titleCase, toast } from "../ui.js";
+
+async function sessions() {
+ const data = await req("/api/auth/sessions"), dialog = studio("Dashboard sessions");
+ for (const row of data.sessions) {
+  const card = el("section","card");
+  card.append(el("strong","", (row.is_current ? "This device · " : "") + row.ip), el("p","kpi-meta",row.ua),
+   el("p","kpi-meta",fmtTime(row.created_at) + " – " + fmtTime(row.expires_at)),
+   btn("Revoke",async () => {
+    await req("/api/auth/revoke",{session_id:row.id});
+    if (row.is_current) location.replace("/login");
+    card.remove();
+   },"btn sm danger"));
+  dialog.append(card);
+ }
+ dialog.append(btn("Revoke all sessions",async () => {
+  await req("/api/auth/revoke",{all:true}); location.replace("/login");
+ },"btn danger"));
+}
+// --- Renderers ---
+function restoreCard() {
+ const card = el("section", "card spacer-bot"), picker = el("input"), mode = el("select");
+ picker.type = "file"; picker.accept = ".json,.json.gz";
+ mode.add(new Option("Merge", "merge")); mode.add(new Option("Replace", "replace"));
+ const grid = el("div", "form-grid");
+ grid.append(field("Backup · up to 8 MiB", picker), field("Mode", mode));
+ card.append(el("h2", "", "Restore Backup"), grid, btn("Dry-Run Preview", async () => {
+  const file = picker.files[0], selected = mode.value;
+  if (!file) throw new Error("Choose a JSON or gzip backup.");
+  const send = (preview) => {
+   const form = new FormData();
+   form.set("file", file); form.set("mode", selected);
+   form.set("dry_run", String(preview)); form.set("confirm", String(!preview));
+   return req("/api/backup/restore", form);
+  };
+  const { preview } = await send(true);
+  const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+  const counts = Object.entries(preview)
+   .filter(([key]) => key !== "warnings")
+   .map(([key, row]) => titleCase(key) + " · " + row.added + " new, " + row.replaced + " replaced, " + row.skipped + " skipped, " + row.removed + " removed")
+   .join("\n");
+  const body = warnings.length
+   ? counts + "\n\nWarnings:\n" + warnings.map((w) => "• " + w).join("\n")
+   : counts;
+  if (await confirmDialog({ title: "Restore preview · " + selected, body, confirmText: "Confirm Restore", danger: true })) {
+   const { summary } = await send(false);
+   const count = summary.warnings?.length || 0;
+   toast("Restore complete · " + summary.queue_total + " queued" +
+     (count ? " · " + count + " missing or unsafe subtitles removed" : ""), count ? "warn" : "ok");
+   await refresh();
+  }
+ }, "btn primary"));
+ return card;
+}
+
+let latestSettingsData;
+const nsfwRuntimeTest = { running: null, result: null };
+function nsfwRuntimeTestControls() {
+ const box = el("div", "nsfw-test-controls"), actions = el("div", "cell-actions");
+ const info = el("small", "", "Test with a synthetic image, without enabling detection or processing a video. Pause the queue and let active jobs finish first.");
+ box.append(info);
+ const test = async (mode) => {
+  if (S.settingsBusy || nsfwRuntimeTest.running) return;
+  nsfwRuntimeTest.running = mode;
+  nsfwRuntimeTest.result = null;
+  if (S.view === "settings") renderSettings(latestSettingsData);
+  const ctrl = new AbortController();
+  let timedOut = false, deadline;
+  // The server diagnostic has a bounded 25-second budget. Give the
+  // response some network margin, but do not strand the Settings controls
+  // indefinitely if a mobile connection or request adapter stalls.
+  const stopped = new Promise((_, reject) => {
+   deadline = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+    reject(new Error("Runtime test timed out"));
+   }, 35000);
+  });
+  try {
+   const result = await Promise.race([req("/api/settings/nsfw-test", { mode }, ctrl.signal), stopped]);
+   nsfwRuntimeTest.result = { mode, ...result };
+  } catch (err) {
+   nsfwRuntimeTest.result = timedOut ? { mode, status: "timeout" }
+    : { mode, status: "failed", error: err.message || "Request failed" };
+  } finally {
+   clearTimeout(deadline);
+   nsfwRuntimeTest.running = null;
+   if (S.view === "settings") renderSettings(latestSettingsData);
+  }
+ };
+ for (const mode of ["balanced", "thorough"]) {
+  const b = btn("Test " + titleCase(mode), () => test(mode), "btn xs ghost");
+  b.disabled = Boolean(nsfwRuntimeTest.running || S.settingsBusy);
+  actions.append(b);
+ }
+ box.append(actions);
+ if (nsfwRuntimeTest.running) {
+  const running = el("small", "kpi-meta", `Testing ${titleCase(nsfwRuntimeTest.running)}…`);
+  running.setAttribute("role", "status");
+  box.append(running);
+ } else if (nsfwRuntimeTest.result) {
+  const r = nsfwRuntimeTest.result;
+  const messages = {
+   ready: `Runtime ready · synthetic inference succeeded (${r.cap_mib ?? "—"} MiB cap).`,
+   busy: "Pause the queue and wait for active jobs to finish before testing.",
+   memory: "Not enough confirmed memory headroom. No test was started.",
+   runtime_missing: "ONNX Runtime is unavailable.",
+   cache_unavailable: "The model cache could not be prepared. Try again later.",
+   incomplete: "The runtime returned no usable inference result.",
+   timeout: "The test exceeded its time budget.",
+   failed: r.error || `Runtime test failed (${r.reason || "unknown"} · ${r.stage || "unknown"} · ${r.error_kind || "unknown"}). See Ops logs.`
+  };
+  const result = el("small", r.status === "ready" ? "pill ok" : "pill warn", `${titleCase(r.mode)}: ${messages[r.status] || "Test incomplete."}`);
+  result.setAttribute("role", "status");
+  box.append(result);
+ }
+ return box;
+}
+function renderSettings(d, focusCategory = null) {
+ latestSettingsData = d;
+ $("view-actions").replaceChildren();
+ const saveSettings = async (path, payload, message) => {
+  if (S.settingsBusy) return;
+  S.settingsBusy = true;
+  try {
+   renderSettings(d);
+   await req(path, payload);
+   S.pending = {};
+   toast(message, "ok");
+   await refresh();
+  } finally {
+   S.settingsBusy = false;
+   if (S.view === "settings") renderSettings(latestSettingsData);
+  }
+ };
+ const vals = {...(d.values || {}), ...DASHBOARD_PRIVACY}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
+ const seen = new Set();
+ const groups = GROUPS.map((g) => {
+  const keys = g.keys.filter((k) => Object.prototype.hasOwnProperty.call(vals, k));
+  keys.forEach((k) => seen.add(k));
+  return { ...g, keys };
+ });
+ const extra = Object.keys(vals).filter((k) => !seen.has(k));
+ if (extra.length) groups[0].keys.push(...extra);
+ const tabs = el("div", "subtabs"), categoryButtons = new Map();
+ tabs.setAttribute("role", "group");
+ tabs.setAttribute("aria-label", "Settings categories");
+ const categoryLabel = g => {
+  const dirty = g.keys.some((k) => Object.prototype.hasOwnProperty.call(S.pending, k));
+  return `${g.label} (${g.keys.length})${dirty ? " •" : ""}`;
+ };
+ for (const g of groups) {
+  const b = el("button", "subtab", categoryLabel(g));
+  b.type = "button"; b.setAttribute("aria-pressed", String(S.setCat === g.id));
+  b.addEventListener("click", () => { S.setCat = g.id; renderSettings(d, g.id); });
+  categoryButtons.set(g.id, b);
+  tabs.append(b);
+ }
+ const syncCategoryBadges = () => {
+  for (const g of groups) {
+   const b = categoryButtons.get(g.id), label = categoryLabel(g);
+   if (b.textContent !== label) b.textContent = label;
+  }
+ };
+ const bar = el("div", "toolbar"), sr = el("input", "grow");
+ sr.type = "search"; sr.placeholder = "Filter settings by name…"; sr.value = S.setSearch;
+ sr.setAttribute("aria-label", "Filter settings by name");
+ bar.append(sr);
+ const profHost = el("div");
+ const syncProfileVisibility = () => {
+  profHost.hidden = S.setCat !== "general" || Boolean(S.setSearch.trim());
+ };
+ if (S.setCat === "general") {
+  const ph = el("div", "section-head"); ph.append(el("h2", "", "Preset Profiles"));
+  const pg = el("div", "profile-grid");
+  for (const nm of profiles) {
+   const card = el("article", "card profile-card"), tags = el("div", "profile-tags");
+   const ent = Object.entries(details[nm] || {});
+   if (!ent.length) tags.append(el("span", "pill", "Resets intelligence toggles to safe defaults"));
+   else {
+    for (const [k, v] of ent.slice(0, 6)) tags.append(el("span", "pill mono", `${k}=${v}`));
+    if (ent.length > 6) tags.append(el("span", "pill", `+${ent.length - 6} more`));
+   }
+   card.append(el("strong", "", titleCase(nm)), tags, btn("Apply Profile", async () => {
+    if (S.settingsBusy) return;
+    const unsaved = Object.keys(S.pending).length;
+    const discard = unsaved ? ` This will discard ${unsaved} unsaved change(s) if the profile is applied successfully.` : "";
+    if (await confirmDialog({ title: `Apply "${titleCase(nm)}"?`, body: "Updates profile-managed settings to this profile's tuned values." + discard, confirmText: "Apply" })) {
+     await saveSettings("/api/settings/profile", { profile: nm }, `Applied ${titleCase(nm)}`);
+    }
+   }, "btn sm primary"));
+   pg.append(card);
+  }
+  profHost.append(ph, pg);
+ }
+ const fHost = el("div"), uHost = el("div");
+ const drawUnsaved = () => {
+  syncCategoryBadges();
+  const n = Object.keys(S.pending).length;
+  if (S.settingsBusy) {
+   const status = el("div", "unsaved-bar", "Saving settings…");
+   status.setAttribute("role", "status");
+   uHost.replaceChildren(status);
+   return;
+  }
+  if (!n) { uHost.replaceChildren(); return; }
+  const ub = el("div", "unsaved-bar"), acts = el("div", "cell-actions");
+  acts.append(
+   btn("Discard", () => { S.pending = {}; renderSettings(d); }, "btn sm ghost"),
+   btn("Save Changes", async () => {
+    const payload = { ...S.pending };
+    await saveSettings("/api/settings", payload, `Saved ${Object.keys(payload).length} setting(s)`);
+   }, "btn sm primary")
+  );
+  ub.append(el("strong", "", `${n} unsaved change${n === 1 ? "" : "s"}`), acts);
+  uHost.replaceChildren(ub);
+ };
+ const drawFields = () => {
+  const q = S.setSearch.trim().toLowerCase();
+  const grp = groups.find((g) => g.id === S.setCat) || groups[0];
+  const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)} ${DASHBOARD_PRIVACY_SETTINGS[k]?.[0] || ""}`.toLowerCase().includes(q)) : grp.keys;
+  if (!keys.length) { fHost.replaceChildren(el("div", "empty-state", "No settings match your filter.")); return; }
+  const list = el("div", "setting-list");
+  for (const k of keys) {
+   const orig = vals[k], isD = Object.prototype.hasOwnProperty.call(S.pending, k), cur = isD ? S.pending[k] : orig;
+   const row = el("div", "setting-row" + (isD ? " dirty" : "")), info = el("div", "setting-info"), ctrl = el("div", "setting-ctrl");
+   const lim = limits[k];
+   const sourceLabel = PREVIEW_SOURCE_SETTINGS[k];
+   const localSetting = DASHBOARD_PRIVACY_SETTINGS[k];
+   const fieldId = "setting-" + encodeURIComponent(k);
+   const label = el("label", "", localSetting?.[0] || (k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k)));
+   label.setAttribute("for", fieldId);
+   const help = localSetting ? el("small", "", localSetting[1]) : sourceLabel
+    ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
+    : k === "nsfw_visual_mode"
+     ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
+     : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k);
+   help.setAttribute("id", fieldId + "-help");
+   info.append(label, help);
+   const attachControl = control => {
+    control.setAttribute("id", fieldId);
+    control.setAttribute("aria-describedby", fieldId + "-help");
+    ctrl.append(control);
+   };
+   if (k === "nsfw_visual_mode") info.append(nsfwRuntimeTestControls());
+   const setV = (nv) => {
+    if (S.settingsBusy) return;
+    if (localSetting) {
+     setDashboardPrivacy(k, nv);
+     vals[k] = Boolean(nv);
+     return;
+    }
+    const wasDirty = Object.prototype.hasOwnProperty.call(S.pending, k);
+    if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
+    const dirty = Object.prototype.hasOwnProperty.call(S.pending, k);
+    if (wasDirty !== dirty) {
+     row.className = "setting-row" + (dirty ? " dirty" : "");
+     drawUnsaved();
+    }
+   };
+   if (choices[k]) {
+    const s = el("select");
+    for (const o of choices[k]) s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || titleCase(o), o));
+    s.value = String(cur); s.addEventListener("change", () => setV(s.value)); attachControl(s);
+   } else if (typeof orig === "boolean") {
+    const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);
+    cb.addEventListener("change", () => setV(cb.checked)); attachControl(cb);
+   } else if (typeof orig === "number") {
+    const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
+    if (lim) { inp.min = String(k === "prefetch_max_ram_pct" ? 0 : lim.min); inp.max = String(lim.max); }
+    const capture = () => {
+     if (inp.value.trim() === "") { setV(""); return; }
+     const p = Number(inp.value);
+     setV(Number.isFinite(p) ? p : inp.value);
+    };
+    inp.addEventListener("input", capture);
+    inp.addEventListener("change", capture);
+    attachControl(inp);
+   } else {
+    const inp = el("input"); inp.type = "text"; inp.value = String(cur ?? "");
+    const capture = () => setV(inp.value);
+    inp.addEventListener("input", capture);
+    inp.addEventListener("change", capture);
+    attachControl(inp);
+   }
+   row.append(info, ctrl); list.append(row);
+  }
+  fHost.replaceChildren(list);
+ };
+ sr.addEventListener("input", () => {
+  S.setSearch = sr.value;
+  syncProfileVisibility();
+  drawFields();
+ });
+ syncProfileVisibility();
+ drawFields(); drawUnsaved();
+ const root = $("view-root");
+ root.replaceChildren(tabs, bar, profHost, fHost, uHost);
+ if (focusCategory) categoryButtons.get(focusCategory)?.focus?.({ preventScroll: true });
+ if (S.settingsBusy) {
+  for (const control of root.querySelectorAll("button, input, select")) control.disabled = true;
+ }
+}
+
+async function alertsHubPanel() {
+ const card = el("div", "card");
+ card.append(el("div", "card-label", "Alerts Hub"));
+ const list = el("div", "alerts-list");
+ try {
+  const snap = await req("/api/alerts");
+  const status = snap.enabled ? "Enabled" : "Disabled (enable alerts_hub_enabled)";
+  card.append(el("p", "kpi-meta", status));
+  for (const item of snap.items || []) {
+   list.append(el("div", "alert-row", `${item.name} · ${item.channel} · ${(item.events || []).join(", ")}`));
+  }
+ } catch (e) {
+  list.append(el("p", "kpi-meta", e.message || "Unavailable"));
+ }
+ card.append(list);
+ return card;
+}
+
+async function apiKeysPanel() {
+ const card = el("div", "card");
+ card.append(el("div", "card-label", "Scoped API Keys & RBAC"));
+ const list = el("div", "keys-list");
+ try {
+  const snap = await req("/api/keys");
+  card.append(el("p", "kpi-meta", snap.enabled ? "RBAC enforced on scoped keys" : "Disabled (enable rbac_enabled)"));
+  for (const item of snap.items || []) {
+   const row = el("div", "key-row");
+   row.append(el("span", "", `${item.label} (${item.role}) ${item.revoked ? "[revoked]" : ""}`));
+   if (!item.revoked) {
+    row.append(btn("Revoke", async () => { await req("/api/keys/revoke", { id: item.id }); toast("Key revoked", "ok"); }, "btn xs"));
+   }
+   list.append(row);
+  }
+ } catch (e) {
+  list.append(el("p", "kpi-meta", e.message || "Unavailable"));
+ }
+ card.append(list);
+ return card;
+}
+
+export { sessions, restoreCard, latestSettingsData, nsfwRuntimeTest, nsfwRuntimeTestControls, renderSettings, alertsHubPanel, apiKeysPanel };

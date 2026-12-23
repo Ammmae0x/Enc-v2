@@ -1,0 +1,1237 @@
+openapi: 3.1.0
+info:
+  title: Enc-v2 Media OS API
+  version: 2.0.0
+  summary: Single-node Telegram Media OS dashboard and automation API
+servers:
+  - url: /
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Master bearer token or scoped RBAC API key (enc_<id>_<secret>)
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: enc_session
+security:
+  - bearerAuth: []
+  - sessionCookie: []
+paths:
+  /:
+    get:
+      tags: [system]
+      summary: GET /
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/adaptive:
+    get:
+      tags: [adaptive]
+      summary: GET /api/adaptive
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/adaptive/decide:
+    post:
+      tags: [adaptive]
+      summary: POST /api/adaptive/decide
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/alerts:
+    get:
+      tags: [alerts]
+      summary: GET /api/alerts
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/alerts/delete:
+    post:
+      tags: [alerts]
+      summary: POST /api/alerts/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/alerts/save:
+    post:
+      tags: [alerts]
+      summary: POST /api/alerts/save
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/alerts/test:
+    post:
+      tags: [alerts]
+      summary: POST /api/alerts/test
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/analytics:
+    get:
+      tags: [analytics]
+      summary: GET /api/analytics
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/auth/revoke:
+    post:
+      tags: [auth]
+      summary: POST /api/auth/revoke
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/auth/sessions:
+    get:
+      tags: [auth]
+      summary: GET /api/auth/sessions
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/auth/telegram:
+    post:
+      tags: [auth]
+      summary: POST /api/auth/telegram
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+  /api/autorules:
+    get:
+      tags: [autorules]
+      summary: GET /api/autorules
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/autorules/add:
+    post:
+      tags: [autorules]
+      summary: POST /api/autorules/add
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/autorules/delete:
+    post:
+      tags: [autorules]
+      summary: POST /api/autorules/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/backup/download:
+    get:
+      tags: [backup]
+      summary: GET /api/backup/download
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/backup/restore:
+    post:
+      tags: [backup]
+      summary: POST /api/backup/restore
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/encode/cancel:
+    post:
+      tags: [encode]
+      summary: POST /api/encode/cancel
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/encode/compare:
+    get:
+      tags: [encode]
+      summary: GET /api/encode/compare
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/encode/pause:
+    post:
+      tags: [encode]
+      summary: POST /api/encode/pause
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/encode/preview:
+    get:
+      tags: [encode]
+      summary: GET /api/encode/preview
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/encode/resume:
+    post:
+      tags: [encode]
+      summary: POST /api/encode/resume
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/history:
+    get:
+      tags: [history]
+      summary: GET /api/history
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/history/export:
+    get:
+      tags: [history]
+      summary: GET /api/history/export
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/history/storyboard/{history_id}:
+    get:
+      tags: [history]
+      summary: GET /api/history/storyboard/{history_id}
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/history/tags:
+    get:
+      tags: [history]
+      summary: GET /api/history/tags
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+    post:
+      tags: [history]
+      summary: POST /api/history/tags
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/keys:
+    get:
+      tags: [keys]
+      summary: GET /api/keys
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/keys/create:
+    post:
+      tags: [keys]
+      summary: POST /api/keys/create
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/keys/revoke:
+    post:
+      tags: [keys]
+      summary: POST /api/keys/revoke
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/media/{kind}/{history_id}:
+    get:
+      tags: [media]
+      summary: GET /api/media/{kind}/{history_id}
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/ops:
+    get:
+      tags: [ops]
+      summary: GET /api/ops
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/ops/cleanup:
+    post:
+      tags: [ops]
+      summary: POST /api/ops/cleanup
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/ops/clear_errors:
+    post:
+      tags: [ops]
+      summary: POST /api/ops/clear_errors
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/ops/clear_logs:
+    post:
+      tags: [ops]
+      summary: POST /api/ops/clear_logs
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/overview:
+    get:
+      tags: [overview]
+      summary: GET /api/overview
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/presets:
+    get:
+      tags: [presets]
+      summary: GET /api/presets
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/presets/activate:
+    post:
+      tags: [presets]
+      summary: POST /api/presets/activate
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/presets/delete:
+    post:
+      tags: [presets]
+      summary: POST /api/presets/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/presets/save:
+    post:
+      tags: [presets]
+      summary: POST /api/presets/save
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/quarantine:
+    get:
+      tags: [quarantine]
+      summary: GET /api/quarantine
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/quarantine/clear:
+    post:
+      tags: [quarantine]
+      summary: POST /api/quarantine/clear
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/quarantine/clear_all:
+    post:
+      tags: [quarantine]
+      summary: POST /api/quarantine/clear_all
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/quarantine/replay:
+    post:
+      tags: [quarantine]
+      summary: POST /api/quarantine/replay
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/quarantine/replay_all:
+    post:
+      tags: [quarantine]
+      summary: POST /api/quarantine/replay_all
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue:
+    get:
+      tags: [queue]
+      summary: GET /api/queue
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/clear_idle:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/clear_idle
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/configure:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/configure
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/drain:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/drain
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/enqueue:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/enqueue
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/inspect:
+    get:
+      tags: [queue]
+      summary: GET /api/queue/inspect
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/move:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/move
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/pause:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/pause
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/preset:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/preset
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/probe_url:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/probe_url
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/promote:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/promote
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/remove:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/remove
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/resume:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/resume
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/sort:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/sort
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/upload_aux:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/upload_aux
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/rss:
+    get:
+      tags: [rss]
+      summary: GET /api/rss
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/rss/add:
+    post:
+      tags: [rss]
+      summary: POST /api/rss/add
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/rss/check:
+    post:
+      tags: [rss]
+      summary: POST /api/rss/check
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/rss/delete:
+    post:
+      tags: [rss]
+      summary: POST /api/rss/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/rss/toggle:
+    post:
+      tags: [rss]
+      summary: POST /api/rss/toggle
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/settings:
+    get:
+      tags: [settings]
+      summary: GET /api/settings
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+    post:
+      tags: [settings]
+      summary: POST /api/settings
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/settings/nsfw-test:
+    post:
+      tags: [settings]
+      summary: POST /api/settings/nsfw-test
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/settings/profile:
+    post:
+      tags: [settings]
+      summary: POST /api/settings/profile
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/stream:
+    get:
+      tags: [stream]
+      summary: GET /api/stream
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/studio/plan:
+    post:
+      tags: [studio]
+      summary: POST /api/studio/plan
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/timelines:
+    get:
+      tags: [timelines]
+      summary: GET /api/timelines
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/timelines/replay:
+    post:
+      tags: [timelines]
+      summary: POST /api/timelines/replay
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/webhooks:
+    get:
+      tags: [webhooks]
+      summary: GET /api/webhooks
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/webhooks/delete:
+    post:
+      tags: [webhooks]
+      summary: POST /api/webhooks/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/webhooks/save:
+    post:
+      tags: [webhooks]
+      summary: POST /api/webhooks/save
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/webhooks/test:
+    post:
+      tags: [webhooks]
+      summary: POST /api/webhooks/test
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/workflows:
+    get:
+      tags: [workflows]
+      summary: GET /api/workflows
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/workflows/delete:
+    post:
+      tags: [workflows]
+      summary: POST /api/workflows/delete
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/workflows/dry_run:
+    post:
+      tags: [workflows]
+      summary: POST /api/workflows/dry_run
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/workflows/save:
+    post:
+      tags: [workflows]
+      summary: POST /api/workflows/save
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/wrapped:
+    get:
+      tags: [wrapped]
+      summary: GET /api/wrapped
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/wrapped.png:
+    get:
+      tags: [wrapped.png]
+      summary: GET /api/wrapped.png
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /app.css:
+    get:
+      tags: [system]
+      summary: GET /app.css
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /app.js:
+    get:
+      tags: [system]
+      summary: GET /app.js
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /healthz:
+    get:
+      tags: [system]
+      summary: GET /healthz
+      security: []
+      responses:
+        '200':
+          description: OK
+  /icon-192.png:
+    get:
+      tags: [system]
+      summary: GET /icon-192.png
+      security: []
+      responses:
+        '200':
+          description: OK
+  /icon-512.png:
+    get:
+      tags: [system]
+      summary: GET /icon-512.png
+      security: []
+      responses:
+        '200':
+          description: OK
+  /icon.svg:
+    get:
+      tags: [system]
+      summary: GET /icon.svg
+      security: []
+      responses:
+        '200':
+          description: OK
+  /js/{module_path}:
+    get:
+      tags: [system]
+      summary: GET /js/{module_path}
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /login:
+    get:
+      tags: [system]
+      summary: GET /login
+      security: []
+      responses:
+        '200':
+          description: OK
+    post:
+      tags: [system]
+      summary: POST /login
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+  /login.css:
+    get:
+      tags: [system]
+      summary: GET /login.css
+      security: []
+      responses:
+        '200':
+          description: OK
+  /login.js:
+    get:
+      tags: [system]
+      summary: GET /login.js
+      security: []
+      responses:
+        '200':
+          description: OK
+  /login/otp:
+    post:
+      tags: [system]
+      summary: POST /login/otp
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+  /login/poll:
+    get:
+      tags: [system]
+      summary: GET /login/poll
+      security: []
+      responses:
+        '200':
+          description: OK
+  /login/request_code:
+    post:
+      tags: [system]
+      summary: POST /login/request_code
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+  /logout:
+    post:
+      tags: [system]
+      summary: POST /logout
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /manifest.webmanifest:
+    get:
+      tags: [system]
+      summary: GET /manifest.webmanifest
+      security: []
+      responses:
+        '200':
+          description: OK
+  /sw.js:
+    get:
+      tags: [system]
+      summary: GET /sw.js
+      security: []
+      responses:
+        '200':
+          description: OK

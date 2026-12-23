@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
-const app=fs.readFileSync(process.argv[2],"utf8");
+const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const doc={activeElement:null}, walk=n=>[n,...n.children.flatMap(walk)];
 class Node {
  constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",dataset:{},events:{},disabled:false,parent:null});}

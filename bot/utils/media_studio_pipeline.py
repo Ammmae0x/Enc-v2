@@ -1,0 +1,205 @@
+"""Unified Media Studio pipeline: audio EBU R128 profiles, 5.1->stereo dialogue boost, ISO-639 & subtitle hygiene."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from bot.utils import audio_utils, preprocess_studio, sub_utils, track_utils
+
+LOUDNESS_PROFILES: dict[str, dict[str, float] | None] = {
+    "passthrough": None,
+    "cinema": {"I": -24.0, "LRA": 11.0, "TP": -2.0},
+    "streaming": {"I": -14.0, "LRA": 11.0, "TP": -1.0},
+    "voice": {"I": -16.0, "LRA": 7.0, "TP": -1.5},
+}
+
+DIALOGUE_BOOST_DOWNMIX = (
+    "pan=stereo|FL=0.5*FC+0.707*FL+0.707*BL+0.5*LFE|"
+    "FR=0.5*FC+0.707*FR+0.707*BR+0.5*LFE"
+)
+
+
+@dataclass(frozen=True)
+class StudioPlan:
+    preprocess: dict[str, Any]
+    audio_filters: list[str]
+    audio_codec_args: list[str]
+    subtitle_args: list[str]
+    metadata_args: list[str]
+    disposition_args: list[str]
+    warnings: list[str]
+
+    def to_ffmpeg_args(self) -> list[str]:
+        args: list[str] = []
+        vf = self.preprocess.get("video_filters") or []
+        if vf:
+            args.extend(["-vf", ",".join(vf)])
+        if self.audio_filters:
+            args.extend(["-af", ",".join(self.audio_filters)])
+        args.extend(self.audio_codec_args)
+        args.extend(self.subtitle_args)
+        args.extend(self.metadata_args)
+        args.extend(self.disposition_args)
+        return args
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def build_audio_hygiene_args(
+    *,
+    loudness_profile: str = "passthrough",
+    loudness_stats: dict[str, Any] | None = None,
+    channels: int | None = None,
+    dialogue_boost_downmix: bool = False,
+    audio_streams: list[dict[str, Any]] | None = None,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Build (af_filters, metadata_args, disposition_args, warnings) for audio hygiene."""
+    prof_name = str(loudness_profile or "passthrough").strip().lower()
+    if prof_name not in LOUDNESS_PROFILES:
+        raise ValueError(f"Unsupported loudness profile: {loudness_profile!r}")
+
+    af: list[str] = []
+    meta_args: list[str] = []
+    disp_args: list[str] = []
+    warnings: list[str] = []
+
+    if dialogue_boost_downmix and (channels or 0) >= 6:
+        af.append(DIALOGUE_BOOST_DOWNMIX)
+    elif dialogue_boost_downmix and channels is None and audio_streams:
+        first_ch = int(audio_streams[0].get("channels") or 0)
+        if first_ch >= 6:
+            af.append(DIALOGUE_BOOST_DOWNMIX)
+
+    target = LOUDNESS_PROFILES[prof_name]
+    if target is not None:
+        if isinstance(loudness_stats, dict) and loudness_stats:
+            ln_filter = audio_utils.build_loudnorm_filter(
+                loudness_stats,
+                target_i=target["I"],
+                target_lra=target["LRA"],
+                target_tp=target["TP"],
+            )
+        else:
+            ln_filter = (
+                f"loudnorm=I={target['I']:.1f}:LRA={target['LRA']:.1f}"
+                f":TP={target['TP']:.1f}:print_format=summary"
+            )
+        af.append(ln_filter)
+
+    if audio_streams:
+        default_assigned = False
+        for idx, st in enumerate(audio_streams):
+            tags = st.get("tags") or {}
+            raw_lang = tags.get("language") or st.get("language") or ""
+            canon = track_utils.normalize_lang_code(raw_lang, preserve_unknown=True)
+            if canon:
+                meta_args.extend([f"-metadata:s:a:{idx}", f"language={canon}"])
+            disp = st.get("disposition") or {}
+            is_default = bool(disp.get("default"))
+            if is_default and not default_assigned:
+                disp_args.extend([f"-disposition:a:{idx}", "default"])
+                default_assigned = True
+            elif is_default and default_assigned:
+                disp_args.extend([f"-disposition:a:{idx}", "0"])
+        if not default_assigned and audio_streams:
+            disp_args.extend(["-disposition:a:0", "default"])
+
+    return af, meta_args, disp_args, warnings
+
+
+def build_subtitle_hygiene_args(
+    subtitle_streams: list[dict[str, Any]] | None,
+    *,
+    container: str = "mkv",
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Build container-safe subtitle codec, ISO-639 language, and default/forced flag args."""
+    cont = str(container or "mkv").strip().lower().lstrip(".")
+    sub_args: list[str] = []
+    meta_args: list[str] = []
+    disp_args: list[str] = []
+    warnings: list[str] = []
+    if not subtitle_streams:
+        return sub_args, meta_args, disp_args, warnings
+
+    has_bitmap = False
+    has_text = False
+    for idx, st in enumerate(subtitle_streams):
+        codec_name = str(st.get("codec_name") or "").strip().lower()
+        kind = sub_utils.classify_subtitle_codec(codec_name)
+        if kind == "bitmap":
+            has_bitmap = True
+        elif kind == "text":
+            has_text = True
+        tags = st.get("tags") or {}
+        raw_lang = tags.get("language") or st.get("language") or ""
+        canon = track_utils.normalize_lang_code(raw_lang, preserve_unknown=True)
+        if canon:
+            meta_args.extend([f"-metadata:s:s:{idx}", f"language={canon}"])
+        disp = st.get("disposition") or {}
+        flags: list[str] = []
+        if disp.get("forced"):
+            flags.append("forced")
+        if disp.get("default") and idx == 0:
+            flags.append("default")
+        disp_args.extend([f"-disposition:s:{idx}", "+".join(flags) if flags else "0"])
+
+    if cont in ("mp4", "m4v", "mov"):
+        if has_bitmap:
+            sub_args.extend(["-sn"])
+            warnings.append("Bitmap subtitles omitted because MP4 does not support them safely")
+        elif has_text:
+            sub_args.extend(["-c:s", "mov_text"])
+    else:
+        sub_args.extend(["-c:s", "copy"])
+    return sub_args, meta_args, disp_args, warnings
+
+
+def build_studio_plan(
+    *,
+    profile: dict[str, Any] | None = None,
+    container: str = "mkv",
+    hdr_mode: str = "off",
+    denoise_preset: str = "off",
+    auto_deinterlace: bool = False,
+    interlaced_detected: bool = False,
+    deinterlace_filter: str = "bwdif",
+    scale_filter: str | None = None,
+    loudness_profile: str = "passthrough",
+    dialogue_boost_downmix: bool = False,
+    audio_streams: list[dict[str, Any]] | None = None,
+    subtitle_streams: list[dict[str, Any]] | None = None,
+    hygiene_tags: bool = False,
+    available_filters: frozenset[str] | None = None,
+) -> StudioPlan:
+    """Assemble full video + audio + subtitle studio plan (no-op when options are off)."""
+    pp = preprocess_studio.plan_preprocessing(
+        profile,
+        hdr_mode=hdr_mode,
+        denoise_preset=denoise_preset,
+        auto_deinterlace=auto_deinterlace,
+        interlaced_detected=interlaced_detected,
+        deinterlace_filter=deinterlace_filter,
+        scale_filter=scale_filter,
+        available_filters=available_filters,
+    )
+    af, a_meta, a_disp, a_warn = build_audio_hygiene_args(
+        loudness_profile=loudness_profile,
+        dialogue_boost_downmix=dialogue_boost_downmix,
+        audio_streams=audio_streams if hygiene_tags else None,
+    )
+    sub_args, s_meta, s_disp, s_warn = build_subtitle_hygiene_args(
+        subtitle_streams if hygiene_tags else None,
+        container=container,
+    )
+    audio_codec_args = ["-c:a", "aac", "-b:a", "192k"] if af else []
+    return StudioPlan(
+        preprocess=pp.to_dict(),
+        audio_filters=af,
+        audio_codec_args=audio_codec_args,
+        subtitle_args=sub_args,
+        metadata_args=a_meta + s_meta,
+        disposition_args=a_disp + s_disp,
+        warnings=[*pp.warnings, *a_warn, *s_warn],
+    )

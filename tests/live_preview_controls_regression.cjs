@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const source = fs.readFileSync(process.argv[2], "utf8");
+const source = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const start = source.indexOf(" const LIVE = {");
 const end = source.indexOf(" function mountLive()", start);
 assert.ok(source.includes(" const setLiveInterval ="), "Live Preview must update state when its interval changes");

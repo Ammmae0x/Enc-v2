@@ -417,6 +417,16 @@ def register_handlers(pyro, identity):
         from bot.web.auth import web_cmd
         await event_handler(e, web_cmd, pyro)
 
+    @on_command(command(["dashboard"]))
+    async def dashboard_launch(e):
+        from bot.web.telegram_webapp import dashboard_cmd
+        await event_handler(e, dashboard_cmd, pyro)
+
+    @on_command(command(["wrapped"]))
+    async def wrapped_report_cmd(e):
+        from bot.utils.wrapped_report import wrapped_cmd
+        await event_handler(e, wrapped_cmd, pyro)
+
     @on_command(command(["settings"]))
     async def _(e):
         await event_handler(e, settings_cmd, pyro)

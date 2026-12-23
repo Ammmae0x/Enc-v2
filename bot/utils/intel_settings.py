@@ -24,6 +24,16 @@ TOGGLES = [
     "quick_wins_first",
     "day_night_size_split",
     "quality_guard_enabled",
+    "job_timeline_enabled",
+    "alerts_hub_enabled",
+    "telegram_webapp_enabled",
+    "studio_auto_chapters",
+    "studio_dialogue_boost_downmix",
+    "studio_track_hygiene",
+    "workflow_engine_enabled",
+    "rbac_enabled",
+    "storyboard_enabled",
+    "wrapped_report_enabled",
 ]
 ENUMS = {
     "content_classifier_mode": ("off", "detect_only", "auto_tune"),
@@ -38,6 +48,10 @@ ENUMS = {
     "hd_photo_mode": ("off", "hd", "document"),
     "visual_restore": ("off", "auto", "anime_deband", "denoise"),
     "smart_audio_mode": ("off", "auto", "opus", "aac"),
+    "adaptive_per_title_mode": ("off", "recommend", "auto"),
+    "studio_hdr_tonemap_mode": ("off", "auto", "hable", "mobius", "preserve"),
+    "studio_denoise_preset": ("off", "light", "medium"),
+    "studio_loudness_profile": ("passthrough", "cinema", "streaming", "voice"),
 }
 PROFILE_PRESERVED = (
     "screenshot_source",
@@ -81,6 +95,8 @@ LIMITS = {
     "quarantine_max_failures": (3, 1, 100),
     "quick_wins_max_mb": (150, 1, 100000),
     "day_night_heavy_mb": (1024, 1, 100000),
+    "adaptive_min_ssim_floor": (0.93, 0.85, 0.99),
+    "adaptive_probe_slices": (2, 2, 3),
 }
 DEFAULTS = MappingProxyType(
     {

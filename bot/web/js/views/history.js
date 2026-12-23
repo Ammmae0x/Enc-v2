@@ -1,0 +1,852 @@
+import { req } from "../api.js";
+import { svgDailyChart } from "../charts.js";
+import { historyQueryParams, refresh, secondaryPanelPlaceholder } from "../router.js";
+import { DASHBOARD_PRIVACY, S } from "../store.js";
+import { $, btn, el, fmtBytes, fmtDur, fmtNum, fmtTime, kpiCard, makeTable, studio, toast, tone } from "../ui.js";
+import { analyticsCard } from "./ops.js";
+
+function parseExportedMediaList(text) {
+ const entries = [], seen = new Set();
+ let invalid = 0, duplicates = 0;
+ if (text.length > 65536) throw new Error("Media list is too large (maximum 65,536 characters).");
+ for (const raw of text.split(/\r?\n/)) {
+  const line = raw.trim();
+  if (!line || line.startsWith("#")) continue;
+  let url;
+  try { url = new URL(line); } catch (_) { invalid++; continue; }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
+   !/\.(mp4|mkv|webm|m4v|mov|avi)$/i.test(url.pathname)) { invalid++; continue; }
+  url.hash = "";
+  if (seen.has(url.href)) { duplicates++; continue; }
+  if (entries.length >= 200) throw new Error("Preview at most 200 direct video files at a time.");
+  seen.add(url.href);
+  let name = url.pathname.split("/").at(-1);
+  try { name = decodeURIComponent(name); } catch (_) {}
+  entries.push({url:url.href,name});
+ }
+ return {entries,invalid,duplicates};
+}
+function previewExportedMediaList(onPrepare) {
+ const dialog = studio("Preview exported media list");
+ const info = el("p", "kpi-meta", "Paste or open a text/M3U export of direct video-file URLs you own or are allowed to download. Profile pages and streaming manifests are not fetched. Previewing and selecting items sends no network requests.");
+ const file = el("input"); file.type = "file"; file.accept = ".txt,.m3u"; file.setAttribute("aria-label", "Open exported media list");
+ const source = el("textarea"); source.placeholder = "https://media.example.com/clip.mp4"; source.setAttribute("aria-label", "Exported direct media URLs");
+ const summary = el("p", "kpi-meta"); summary.setAttribute("role", "status");
+ const results = el("div", "card media-list-results"); results.hidden = true;
+ const actions = el("div", "cell-actions");
+ const output = el("textarea"); output.readOnly = true; output.setAttribute("aria-label", "Selected direct media URLs");
+ const selection = el("details"); selection.append(el("summary", "", "Show selected links to copy"), output); selection.hidden = true;
+ let entries = [], selected = new Set(), checks = [], generation = 0, reading = false;
+ const update = () => {
+  selectAll.disabled = reading || !entries.length || selected.size === entries.length;
+  clearAll.disabled = reading || !selected.size;
+  prepare.disabled = reading || selected.size !== 1;
+  selection.hidden = reading || !selected.size;
+  output.value = reading ? "" : entries.filter((_,i)=>selected.has(i)).map(e=>e.url).join("\n");
+  count.textContent = `${selected.size} of ${entries.length} selected`;
+  checks.forEach(c=>c.disabled=reading);
+ };
+ const selectAll = el("button", "btn sm", "Select all"); selectAll.type = "button";
+ const clearAll = el("button", "btn sm", "Clear selection"); clearAll.type = "button";
+ const count = el("span", "pill num");
+ const prepare = el("button", "btn sm primary", "Prepare one job"); prepare.type = "button";
+ selectAll.addEventListener("click", () => { if (reading) return; selected = new Set(entries.map((_,i)=>i)); checks.forEach(c=>c.checked=true); update(); });
+ clearAll.addEventListener("click", () => { if (reading) return; selected.clear(); checks.forEach(c=>c.checked=false); update(); });
+ prepare.addEventListener("click", () => {
+  if (reading || selected.size !== 1) return;
+  const entry = entries[[...selected][0]];
+  if (entry && onPrepare(entry.url)) dialog.close();
+ });
+ actions.append(selectAll,clearAll,count,prepare);
+ const render = (preserveSelection = false) => {
+  // Editing the export (including adding another pasted section) retains
+  // only choices whose exact direct-file URLs are still in the new list.
+  const prior = preserveSelection ? new Set(entries.filter((_,i)=>selected.has(i)).map(e=>e.url)) : new Set();
+  selected.clear(); checks = []; entries = []; results.replaceChildren(); results.hidden = true;
+  try {
+   const parsed = parseExportedMediaList(source.value);
+   entries = parsed.entries;
+   summary.textContent = `${entries.length} direct video file(s) · ${parsed.duplicates} duplicate(s) skipped · ${parsed.invalid} unsupported line(s)`;
+   entries.forEach((entry,i) => {
+    const label = el("label");
+    const check = el("input"); check.type = "checkbox";
+    if (prior.has(entry.url)) { check.checked = true; selected.add(i); }
+    const name = DASHBOARD_PRIVACY.dashboard_hide_filenames ? `Video ${i+1}` : entry.name;
+    label.append(check,el("span","",name));
+    check.addEventListener("change", () => { if (reading) return; if(check.checked) selected.add(i); else selected.delete(i); update(); });
+    checks.push(check); results.append(label);
+   });
+   results.hidden = !entries.length;
+  } catch (e) { summary.textContent = e.message; }
+  update();
+ };
+ source.addEventListener("input", () => { generation++; reading=false; render(true); });
+ file.addEventListener("change", async () => {
+  const revision=++generation, chosen=file.files?.[0];
+  if (!chosen) { reading=false; render(true); return; }
+  // Prevent preparing an item from the old file while a replacement file
+  // is still being read. The source remains editable to supersede the read.
+  reading=true; summary.textContent="Reading local export…"; update();
+  try {
+   if (chosen.size > 65536) throw new Error("Media list is too large (maximum 64 KiB).");
+   const text=await chosen.text();
+   if (revision !== generation || !dialog.open) return;
+   reading=false; source.value=text; render();
+  } catch(e) {
+   if (revision===generation && dialog.open) {
+    reading=false; summary.textContent=(e.message || "Could not read this export.") + " Previous preview unchanged."; update();
+   }
+  }
+ });
+ dialog.addEventListener("close", () => { generation++; });
+ dialog.append(info,file,source,summary,actions,results,selection,
+  el("p","kpi-meta","Prepare one job fills Add Job for your review. Nothing is enqueued until you explicitly press Enqueue URL."));
+ render();
+}
+function downloadLink(id, label = "Download") {
+ const link = el("a", "btn xs", label);
+ link.href = "/api/media/stream/" + id + "?download=1";
+ return link;
+}
+// Retain at most two pages of thumbnail DOM nodes. Background history
+// refreshes should not restart a failed image or an explicit pending retry.
+const HISTORY_THUMB_TILES = new Map();
+const HISTORY_THUMB_TILE_LIMIT = 100;
+// Optional Watch bookmarks are page-local, bounded, and scoped to the exact
+// History row and file variant. They never auto-seek on opening a player.
+const WATCH_POSITIONS = new Map();
+const WATCH_POSITION_LIMIT = 100;
+// Native lazy images can all request Telegram simultaneously within the
+// browser's preload margin. On a one-download container that turns a page
+// of thumbnails into a queue of timed-out requests ahead of the player.
+const HISTORY_THUMB_PENDING = new Map();
+const HISTORY_THUMB_ENTRIES = new WeakMap();
+let historyThumbObserver = null, activeHistoryThumb = null, historyWatchCount = 0;
+function pumpHistoryThumbs() {
+ if (activeHistoryThumb || historyWatchCount) return;
+ for (const [entry, explicit] of HISTORY_THUMB_PENDING) {
+  HISTORY_THUMB_PENDING.delete(entry);
+  if (entry.disposed || !entry.tile.isConnected) continue;
+  if (entry.state !== "idle" && !explicit) continue;
+  activeHistoryThumb = entry;
+  entry.explicit = explicit;
+  entry.state = "loading";
+  entry.cover.loading = "eager";
+  entry.timer = setTimeout(() => {
+   if (activeHistoryThumb !== entry) return;
+   entry.cover.removeAttribute("src");
+   entry.cover.onerror();
+  }, 40000);
+  entry.cover.src = entry.url;
+  break;
+ }
+}
+function releaseHistoryThumb(entry) {
+ clearTimeout(entry.timer);
+ entry.timer = null;
+ if (activeHistoryThumb === entry) activeHistoryThumb = null;
+ pumpHistoryThumbs();
+}
+function observeHistoryThumb(entry) {
+ if (typeof IntersectionObserver === "undefined" || entry.state !== "idle") return;
+ if (!historyThumbObserver) {
+  historyThumbObserver = new IntersectionObserver(changes => {
+   for (const change of changes) {
+    const entry = HISTORY_THUMB_ENTRIES.get(change.target);
+    if (!entry || entry.disposed) continue;
+    entry.inView = change.isIntersecting;
+    if (entry.state !== "idle") continue;
+    if (change.isIntersecting) {
+     if (!HISTORY_THUMB_PENDING.has(entry)) HISTORY_THUMB_PENDING.set(entry, false);
+    }
+    else if (HISTORY_THUMB_PENDING.get(entry) !== true) HISTORY_THUMB_PENDING.delete(entry);
+   }
+   // A slow background thumbnail for rows the user has already scrolled
+   // past must not delay the newly visible rows. Never interrupt an explicit
+   // retry for scrolling, or cancel work when there is nothing else to load.
+   if (activeHistoryThumb?.inView === false && !activeHistoryThumb.explicit &&
+    [...HISTORY_THUMB_PENDING].some(([entry]) => !entry.disposed && entry.tile.isConnected && entry.state === "idle")) {
+    interruptHistoryThumb(false);
+   }
+   pumpHistoryThumbs();
+  }, {rootMargin:"120px 0px"});
+ }
+ HISTORY_THUMB_ENTRIES.set(entry.tile, entry);
+ historyThumbObserver.observe(entry.tile);
+}
+function disposeHistoryThumb(entry) {
+ if (!entry) return;
+ entry.disposed = true;
+ historyThumbObserver?.unobserve(entry.tile);
+ HISTORY_THUMB_PENDING.delete(entry);
+ if (activeHistoryThumb === entry) {
+  entry.cover.removeAttribute("src");
+  releaseHistoryThumb(entry);
+ }
+}
+function interruptHistoryThumb(resume) {
+ if (!activeHistoryThumb) return;
+ const entry = activeHistoryThumb;
+ clearTimeout(entry.timer);
+ entry.timer = null;
+ entry.state = "idle";
+ activeHistoryThumb = null;
+ entry.cover.removeAttribute("src");
+ if (resume && entry.tile.isConnected) {
+  const pending = [...HISTORY_THUMB_PENDING];
+  HISTORY_THUMB_PENDING.clear();
+  HISTORY_THUMB_PENDING.set(entry, Boolean(entry.explicit));
+  for (const [other, explicit] of pending) if (other !== entry) HISTORY_THUMB_PENDING.set(other, explicit);
+ }
+}
+function stopHistoryThumbWork() {
+ HISTORY_THUMB_PENDING.clear();
+ historyThumbObserver?.disconnect();
+ historyThumbObserver = null;
+ interruptHistoryThumb(false);
+}
+function pruneHistoryThumbTiles(items) {
+ // Older history records can refer to the same media ID. Each displayed
+ // occurrence needs its own DOM node/retry state, not another row's node.
+ const seen = new Map();
+ const keys = items.map(row => {
+  const id = row.history_id;
+  if (!id) return null;
+  const occurrence = seen.get(id) || 0;
+  seen.set(id, occurrence + 1);
+  return occurrence ? `${id}#${occurrence}` : id;
+ });
+ // Do not keep detached old tables alive through cached child nodes.
+ const visible = new Set(keys.filter(Boolean));
+ const obsolete = [...HISTORY_THUMB_TILES.keys()].filter(key => !visible.has(key));
+ for (const key of obsolete) HISTORY_THUMB_PENDING.delete(HISTORY_THUMB_TILES.get(key));
+ for (const key of obsolete) { disposeHistoryThumb(HISTORY_THUMB_TILES.get(key)); HISTORY_THUMB_TILES.delete(key); }
+ return keys;
+}
+function historyThumb(row, actions = null, cacheKey = row.history_id) {
+ const key = actions && cacheKey;
+ const cached = key && HISTORY_THUMB_TILES.get(key);
+ if (cached) {
+  cached.row = row;
+  cached.tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
+  cached.retry.setAttribute("aria-label", `Retry preview for ${row.name || "encoded video"}`);
+  actions.append(cached.retry);
+  HISTORY_THUMB_TILES.delete(key);
+  HISTORY_THUMB_TILES.set(key, cached);
+  observeHistoryThumb(cached);
+  return cached.tile;
+ }
+ const tile = el("button", "history-thumb-button");
+ tile.type = "button";
+ tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
+ const cover = el("img", "history-thumb");
+ const fallback = el("span", "history-thumb-fallback", "Preview unavailable");
+ const source = "/api/media/thumb/" + row.history_id;
+ const retry = actions ? el("button", "btn xs", "Retry preview") : null;
+ let attempt = 0;
+ const entry = {row, tile, retry, cover, url:source, state:"idle", disposed:false, timer:null};
+ if (retry) {
+  retry.type = "button"; retry.hidden = true;
+  retry.setAttribute("aria-label", `Retry preview for ${row.name || "encoded video"}`);
+  retry.addEventListener("click", () => {
+   if (retry.hidden || retry.disabled) return;
+   retry.disabled = true;
+   fallback.textContent = "Retrying preview…";
+   // Explicit retries use the same single request queue, ahead of
+   // background thumbnails. Older browsers retain native lazy loading.
+   entry.url = `${source}?retry=${Date.now()}-${++attempt}`;
+   if (typeof IntersectionObserver === "undefined") {
+    cover.loading = "eager"; cover.src = entry.url;
+   } else {
+    entry.state = "idle";
+    const pending = [...HISTORY_THUMB_PENDING];
+    HISTORY_THUMB_PENDING.clear();
+    HISTORY_THUMB_PENDING.set(entry, true);
+    for (const [other, value] of pending) if (other !== entry) HISTORY_THUMB_PENDING.set(other, value);
+    pumpHistoryThumbs();
+   }
+  });
+  actions.append(retry);
+ }
+ fallback.hidden = true;
+ cover.loading = "lazy"; cover.alt = "";
+ cover.onerror = () => {
+  if (entry.disposed || (typeof IntersectionObserver !== "undefined" && entry.state !== "loading")) return;
+  entry.state = "failed";
+  cover.hidden = true; fallback.hidden = false;
+  fallback.textContent = "Preview unavailable";
+  if (retry) { retry.hidden = false; retry.disabled = false; }
+  releaseHistoryThumb(entry);
+ };
+ cover.onload = () => {
+  if (entry.disposed || (typeof IntersectionObserver !== "undefined" && entry.state !== "loading")) return;
+  entry.state = "loaded";
+  cover.hidden = false; fallback.hidden = true;
+  if (retry) { retry.hidden = true; retry.disabled = false; }
+  releaseHistoryThumb(entry);
+ };
+ tile.append(cover, fallback);
+ if (typeof IntersectionObserver === "undefined") cover.src = source;
+ else {
+  cover.hidden = true; fallback.hidden = false;
+  fallback.textContent = "Loading preview…";
+  observeHistoryThumb(entry);
+ }
+ tile.addEventListener("click", () => watch(entry.row));
+ if (key) {
+  HISTORY_THUMB_TILES.set(key, entry);
+  while (HISTORY_THUMB_TILES.size > HISTORY_THUMB_TILE_LIMIT) {
+   const oldest = HISTORY_THUMB_TILES.keys().next().value;
+   disposeHistoryThumb(HISTORY_THUMB_TILES.get(oldest));
+   HISTORY_THUMB_TILES.delete(oldest);
+  }
+ }
+ return tile;
+}
+function watch(row) {
+ const dialog = studio(row.name || "Playback");
+ historyWatchCount++;
+ interruptHistoryThumb(true);
+ const video = el("video"), notice = el("div", "playback-error");
+ const playbackStatus = el("div", "playback-status");
+ const playbackBadge = el("span", "pill info"), playbackText = el("span", "kpi-meta");
+ playbackStatus.setAttribute("role", "status");
+ playbackStatus.append(playbackBadge, playbackText);
+ const message = el("p"), actions = el("div", "cell-actions");
+ const source = "/api/media/stream/" + row.history_id;
+ let original = false;
+ const sourceUrl = (useOriginal = original, alternate = false, download = false) => {
+  const params = [];
+  if (useOriginal) params.push("source=original");
+  if (alternate) params.push("compatible=1");
+  if (download) params.push("download=1");
+  return source + (params.length ? "?" + params.join("&") : "");
+ };
+ let compatible = false, closed = false, diagnostic = null, resumeAt = null;
+ let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false, playbackState = null;
+ let positionTouched = false, metadataReady = false;
+ const bookmarkKey = () => JSON.stringify([row.history_id, original]);
+ const bookmarkLabel = sec => {
+  const n = Math.floor(sec), h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60;
+  const p = v => String(v).padStart(2, "0");
+  return (h ? p(h) + ":" : "") + p(m) + ":" + p(s);
+ };
+ const saveBookmark = () => {
+  // An immediate close, or switching away while a file has only loaded
+  // metadata, must not erase a previously captured playback position.
+  if (!positionTouched || !row.history_id) return;
+  const key = bookmarkKey(), position = resumeAt ?? lastPlaybackTime;
+  WATCH_POSITIONS.delete(key);
+  if (!video.ended && Number.isFinite(position) && position >= 2) {
+   WATCH_POSITIONS.set(key, position);
+   while (WATCH_POSITIONS.size > WATCH_POSITION_LIMIT) WATCH_POSITIONS.delete(WATCH_POSITIONS.keys().next().value);
+  }
+ };
+ const refreshBookmark = () => {
+  const previous = WATCH_POSITIONS.get(bookmarkKey());
+  resumeBookmark.hidden = positionTouched || !Number.isFinite(previous);
+  resumeBookmark.disabled = !metadataReady || diagnosed || !Number.isFinite(video.duration) || video.duration <= 0;
+  if (!resumeBookmark.hidden) resumeBookmark.textContent = "Resume @ " + bookmarkLabel(previous);
+ };
+ const showPlaybackState = (state, label, detail, tone) => {
+  if (closed || (diagnosed && state !== "error") || playbackState === state) return;
+  playbackState = state;
+  playbackStatus.hidden = state === "error";
+  playbackBadge.className = "pill " + tone;
+  playbackBadge.textContent = label;
+  playbackText.textContent = detail;
+ };
+ const loadingPlayback = () => showPlaybackState("loading", "Loading", "Reading video information…", "info");
+ const seekingPlayback = () => showPlaybackState("seek", "Seeking", "Loading the requested position…", "info");
+ const waitingPlayback = () => {
+  if (video.seeking) seekingPlayback();
+  else if (video.readyState === 0) loadingPlayback();
+  else showPlaybackState("buffer", "Buffering", "Waiting for video data. Retry if this persists.", "warn");
+ };
+ const readyPlayback = () => {
+  if (video.seeking) seekingPlayback();
+  else if (video.ended) showPlaybackState("ended", "Finished", "Playback completed.", "ok");
+  // preload=metadata can deliberately stop before a decoded picture is ready.
+  // A paused player with metadata is ready for the user's choice, not stalled.
+  else if (video.paused && video.readyState >= 1) showPlaybackState("paused", "Ready", "Press play or seek to a new position.", "ok");
+  else if (video.readyState < 2) waitingPlayback();
+  else if (playbackState !== "playing") showPlaybackState("ready", "Ready", "Video data is ready; playback can resume.", "ok");
+ };
+ loadingPlayback();
+ video.onloadstart = loadingPlayback;
+ video.onwaiting = waitingPlayback;
+ video.onstalled = () => {
+  // A stalled network fetch may occur while the browser still has playable
+  // buffered frames. Do not label healthy playback as stalled.
+  if (video.readyState >= 3 && !video.seeking) return;
+  showPlaybackState("stall", "Waiting for data", "The video is taking longer to load. Retry if needed.", "warn");
+ };
+ video.onseeking = seekingPlayback;
+ video.onplaying = () => showPlaybackState("playing", "Playing", "Video is playing.", "ok");
+ video.onpause = readyPlayback;
+ video.onended = () => {
+  positionTouched = true;
+  saveBookmark();
+  refreshBookmark();
+  readyPlayback();
+ };
+ const rememberPosition = (seeked = false) => {
+  if (closed || video.error || !Number.isFinite(video.currentTime)) return;
+  if (resumeAt != null) {
+   // A user who explicitly seeks or starts playback after an unsuccessful
+   // restoration owns the new position. Do not mistake a load reset for it.
+   if (!resumeSeekFailed || (!seeked && video.currentTime <= 0)) return;
+   resumeAt = null;
+   resumeSeekFailed = false;
+  }
+  lastPlaybackTime = Math.max(0, video.currentTime);
+  if (metadataReady && (seeked || lastPlaybackTime > 0)) {
+   positionTouched = true;
+   refreshBookmark();
+  }
+ };
+ video.ontimeupdate = () => rememberPosition();
+ video.onseeked = () => { rememberPosition(true); readyPlayback(); };
+ const preservePosition = () => {
+  if (resumeAt != null) return;
+  if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
+   resumeAt = video.currentTime;
+  } else if (video.error && lastPlaybackTime > 0) {
+   // A media error can reset currentTime before the browser reports it.
+   resumeAt = lastPlaybackTime;
+  }
+ };
+ const cancelDiagnostic = () => {
+  if (!diagnostic) return;
+  const previous = diagnostic;
+  diagnostic = null;
+  clearTimeout(previous.timer);
+  previous.controller.abort();
+ };
+ video.controls = video.playsInline = true;
+ video.preload = "metadata";
+ // A poster that has not loaded yet competes with metadata/byte ranges.
+ // Reuse only a thumbnail already rendered in History.
+ const poster = [...HISTORY_THUMB_TILES.values()].find(entry => entry.row.history_id === row.history_id && entry.state === "loaded");
+ if (poster) video.poster = poster.cover.src;
+ notice.hidden = true;
+ notice.setAttribute("role", "status");
+ const updateVariant = () => {
+  encodedBtn.setAttribute("aria-pressed", String(!original));
+  originalBtn.setAttribute("aria-pressed", String(original));
+  encodedBtn.className = "btn sm" + (!original ? " primary" : "");
+  originalBtn.className = "btn sm" + (original ? " primary" : "");
+  retry.textContent = original ? "Retry original" : "Retry encoded";
+  download.textContent = original ? "Download original" : "Download encoded";
+  download.href = sourceUrl(original, false, true);
+  if (original) video.removeAttribute("poster");
+  else if (poster) video.poster = poster.cover.src;
+ };
+ const choose = (alternate, useOriginal = original) => {
+  if (closed || (useOriginal && !row.has_original_source)) return;
+  cancelDiagnostic();
+  // Retry of the same source restores playback position; original and
+  // encoded files can have different trims/durations, so a deliberate
+  // source switch starts that file independently at the beginning.
+  if (useOriginal === original) preservePosition();
+  else {
+   saveBookmark();
+   resumeAt = null; lastPlaybackTime = 0; positionTouched = false;
+  }
+  metadataReady = false;
+  resumeSeekFailed = false;
+  original = useOriginal;
+  compatible = alternate;
+  diagnosed = false;
+  updateVariant();
+  refreshBookmark();
+  alt.textContent = compatible ? "Retry compatible copy" : "Try compatible copy";
+  notice.hidden = true;
+  playbackState = null;
+  loadingPlayback();
+  video.src = sourceUrl(original, alternate);
+  video.load();
+ };
+ const variants = el("div", "cell-actions");
+ const encodedBtn = btn("Encoded (output)", () => { if (original) choose(false, false); }, "btn sm primary");
+ const originalBtn = btn("Original (before encode)", () => { if (!original) choose(false, true); }, "btn sm");
+ originalBtn.disabled = !row.has_original_source;
+ variants.append(encodedBtn, originalBtn);
+ const sourceHint = el("p", "kpi-meta", row.has_original_source
+  ? "Original depends on the recorded Telegram message still being available."
+  : "No original Telegram media reference was recorded for this encode.");
+ const alt = btn("Try compatible copy", () => choose(true), "btn sm primary");
+ const retry = btn("Retry encoded", () => choose(false), "btn sm");
+ const download = downloadLink(row.history_id, "Download encoded");
+ const resumeBookmark = el("button", "btn sm", "Resume");
+ resumeBookmark.type = "button";
+ resumeBookmark.addEventListener("click", () => {
+  const previous = WATCH_POSITIONS.get(bookmarkKey());
+  if (closed || positionTouched || !metadataReady || diagnosed || !Number.isFinite(previous)
+      || !Number.isFinite(video.duration) || video.duration <= 0) return;
+  resumeAt = previous;
+  positionTouched = true;
+  restorePosition();
+  refreshBookmark();
+ });
+ actions.append(resumeBookmark, retry, alt);
+ updateVariant();
+ refreshBookmark();
+ notice.append(message);
+ video.onerror = () => {
+  if (closed || video.error?.code === 1) return;
+  preservePosition();
+  // One failed source attempt gets one diagnostic. Repeated error events
+  // must not overwrite a specific response or initiate another Telegram HEAD.
+  if (diagnosed) return;
+  diagnosed = true;
+  refreshBookmark();
+  showPlaybackState("error", "", "", "warn");
+  const network = video.error?.code === 2;
+  const variantName = original ? "original" : "encoded";
+  message.textContent = compatible
+   ? `A compatible copy could not be played or is unavailable. You can download the ${variantName} file.`
+   : network
+    ? `Playback connection failed. Retry the ${variantName} file or try a compatible copy.`
+    : "This browser may not support the video's container or codec. Try a compatible copy, if Telegram has one.";
+  notice.hidden = false;
+  // Only after playback fails: HEAD resolves the Telegram record without
+  // downloading video bytes, so an unavailable file isn't blamed on the codec.
+  cancelDiagnostic();
+  const check = { controller: new AbortController(), alternate: compatible, original };
+  diagnostic = check;
+  check.timer = setTimeout(() => check.controller.abort(), 5000);
+  fetch(sourceUrl(check.original, check.alternate), {
+   method: "HEAD", credentials: "same-origin", cache: "no-store",
+   signal: check.controller.signal,
+  }).then(response => {
+   if (closed || diagnostic !== check || check.controller.signal.aborted) return;
+   if (response.status === 404) {
+    message.textContent = check.alternate
+     ? "No compatible copy is available in Telegram."
+     : `The ${check.original ? "original" : "encoded"} video is unavailable in Telegram or History.`;
+   } else if (response.status === 502 || response.status === 504) {
+    message.textContent = "Telegram playback service is temporarily unavailable for this video. Retry later.";
+   } else if (response.status === 503 || response.status === 429) {
+    message.textContent = "Playback failed and the availability check is temporarily busy. Try playback again shortly.";
+   } else if (response.status === 401 || response.status === 403) {
+    message.textContent = "The dashboard could not authorize playback. Sign in again if needed.";
+   }
+  }).catch(() => {}).finally(() => {
+   clearTimeout(check.timer);
+   if (diagnostic === check) diagnostic = null;
+  });
+ };
+ const restorePosition = () => {
+  if (closed) return;
+  if (resumeAt != null) {
+   const duration = video.duration;
+   // Some mobile players briefly report zero duration before usable
+   // metadata arrives. Keep the saved seek rather than clamping it to zero.
+   if (Number.isFinite(duration) && duration <= 0) {
+    resumeSeekFailed = true;
+    return;
+   }
+   const target = Number.isFinite(duration) ? Math.min(resumeAt, Math.max(0, duration - 0.05)) : resumeAt;
+   // Some browsers expose metadata before a seek becomes usable. Keep the
+   // target for canplay or another retry instead of losing it at time zero.
+   try { video.currentTime = target; }
+   catch (_) { resumeSeekFailed = true; return; }
+   resumeAt = null;
+   resumeSeekFailed = false;
+  }
+  if (Number.isFinite(video.currentTime)) lastPlaybackTime = Math.max(0, video.currentTime);
+ };
+ video.onloadedmetadata = () => {
+  if (closed) return;
+  metadataReady = true;
+  cancelDiagnostic();
+  diagnosed = false;
+  notice.hidden = true;
+  restorePosition();
+  refreshBookmark();
+  readyPlayback();
+ };
+ video.oncanplay = () => {
+  if (resumeSeekFailed) restorePosition();
+  readyPlayback();
+ };
+ video.ondurationchange = () => {
+  if (resumeSeekFailed) restorePosition();
+  refreshBookmark();
+ };
+ video.src = sourceUrl();
+ const tools = el("div", "toolbar");
+ // Keep recovery controls available even when playback stalls without firing error.
+ tools.append(download, actions);
+ dialog.append(variants, sourceHint, video, playbackStatus, tools, notice);
+ dialog.addEventListener("close", () => {
+  if (closed) return;
+  saveBookmark();
+  closed = true;
+  historyWatchCount = Math.max(0, historyWatchCount - 1);
+  cancelDiagnostic();
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  pumpHistoryThumbs();
+ });
+}
+async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
+ const qs = frozenQs != null ? frozenQs : historyQueryParams(false).toString();
+ const res = await fetch("/api/history/export?" + qs, {
+  credentials: "same-origin",
+ });
+ if (res.status === 401) { location.replace("/login"); return; }
+ if (!res.ok) throw new Error(`CSV export failed (${res.status})`);
+ const m = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+ const fname = m ? m[1] : `enc-v2-history-${new Date().toISOString().slice(0, 10)}.csv`;
+ const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+ a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
+ setTimeout(() => URL.revokeObjectURL(url), 1000);
+ const rawHeader = res.headers.get("X-Export-Count");
+ const rawCount = rawHeader != null ? rawHeader.trim() : "";
+ const parsedCount = rawCount !== "" ? Number(rawCount) : NaN;
+ const count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : fallbackCount;
+ toast(`Exported ${count} row(s) to CSV`, "ok");
+}
+const HISTORY_TABLE_SIGNATURES = new WeakMap();
+function renderHistory(d) {
+ const root = $("view-root"), previousSearch = root.querySelector(".history-search");
+ const searchFocused = previousSearch && document.activeElement === previousSearch;
+ const selection = searchFocused ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
+ S.hist.page = d.page;
+ const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
+ const thumbKeys = pruneHistoryThumbTiles(items);
+ const totalCount = d.total ?? items.length;
+ const frozenQs = historyQueryParams(false).toString();
+ const viewportKey = JSON.stringify([frozenQs, d.page]);
+ const oldTable = root.querySelector(".history-table");
+ let viewport = null;
+ if (oldTable?.dataset.historyViewport === viewportKey) {
+  const stickyBottom = Math.max(0, document.querySelector(".mobile-bar")?.getBoundingClientRect().bottom || 0);
+  const rect = oldTable.getBoundingClientRect();
+  const anchor = rect.top <= stickyBottom && rect.bottom > stickyBottom
+   ? Array.from(oldTable.querySelectorAll("tbody tr")).find(row => row.getBoundingClientRect().bottom > stickyBottom)
+   : null;
+  viewport = {left:oldTable.scrollLeft, anchor:anchor?.dataset.historyRow
+   ? {id:anchor.dataset.historyRow, top:anchor.getBoundingClientRect().top} : null};
+ }
+ const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm history-export");
+ expBtn.disabled = !totalCount;
+ const viewActions = $("view-actions");
+ let refreshHistory = viewActions.querySelector(".history-refresh");
+ if (!refreshHistory) refreshHistory = btn("Refresh History", () => refresh(), "btn sm history-refresh");
+ if (refreshHistory.parentNode === viewActions) {
+  // Preserve the manual refresh control and its focus while replacing the
+  // export button's frozen count/query with the new committed snapshot.
+  for (const child of Array.from(viewActions.children)) if (child !== refreshHistory) child.remove();
+  viewActions.insertBefore(expBtn, refreshHistory);
+ } else {
+  viewActions.replaceChildren(expBtn, refreshHistory);
+ }
+ const kpi = el("section", "kpi-grid");
+ const count = sum.total_jobs ?? totalCount;
+ const measured = Number.isInteger(sum.measured_size_jobs) ? sum.measured_size_jobs : null;
+ const net = measured != null ? sum.measured_saved_bytes : sum.total_saved_bytes;
+ const netInput = measured != null ? sum.measured_input_bytes : sum.total_input_bytes;
+ const pct = Number.isFinite(net) && Number.isFinite(netInput) && netInput > 0
+  ? Math.abs(net / netInput * 100) : null;
+ const netDetail = [];
+ if (Number.isFinite(pct)) netDetail.push(net === 0 ? "No net size change" : `${pct.toFixed(1)}% ${net < 0 ? "growth" : "reduction"}`);
+ if (measured != null) netDetail.push(`${measured}/${count} jobs with both sizes`);
+ kpi.append(
+  kpiCard("Filtered Jobs", String(sum.total_jobs ?? d.total ?? 0), `Remux: ${sum.remux_count || 0} · SW Fallback: ${sum.fallback_count || 0}`),
+  kpiCard(measured != null && measured < count ? "Recorded Volume" : "Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`),
+  kpiCard(net < 0 ? "Net Growth" : "Net Saved", fmtBytes(Number.isFinite(net) ? Math.abs(net) : null), netDetail.join(" · ") || "—"),
+  kpiCard("Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes")
+ );
+ const nodes = [kpi];
+ if (Number(life.total_jobs || 0) > Number(life.retained_records || 0)) {
+  const parts = [
+   `Retained window: ${life.retained_records} of ${life.total_jobs} lifetime jobs (max ${life.max_records ?? 2000})`,
+  ];
+  if (life.total_input_bytes != null) parts.push(`Lifetime processed: ${fmtBytes(life.total_input_bytes)}`);
+  if (life.total_saved_bytes != null) parts.push(`Lifetime saved: ${fmtBytes(life.total_saved_bytes)}`);
+  nodes.push(el("div", "kpi-meta num spacer-bot", parts.join(" · ")));
+ }
+ const chartCard = el("section", "card");
+ chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
+ const toolbarKey = JSON.stringify([frozenQs, fac.presets || [], fac.codecs || [], fac.categories || []]);
+ let bar = root.querySelector(".history-toolbar"), qIn = bar?.querySelector(".history-search");
+ if (!bar || bar.dataset.historyToolbar !== toolbarKey || !qIn) {
+  bar = el("div", "toolbar spacer-top history-toolbar");
+  bar.dataset.historyToolbar = toolbarKey;
+  qIn = el("input", "grow history-search");
+  qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…";
+  qIn.setAttribute("aria-label", "Search encode history");
+  qIn.value = S.hist.searchDraft ?? S.hist.q;
+  qIn.addEventListener("input", () => { S.hist.searchDraft = qIn.value; });
+  // Keep the unsubmitted text separate from the query used for results/export.
+  const runSearch = () => {
+   S.hist.searchDraft = qIn.value;
+   S.hist.q = qIn.value; S.hist.page = 1; return refresh();
+  };
+  const mkSel = (lbl, opts, cur, cb) => {
+   const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
+   for (const o of opts || []) s.add(new Option(lbl === "All categories" && DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges && o === "nsfw" ? "Hidden category" : o, o));
+   if (cur && !(opts || []).includes(cur)) {
+    const visible = lbl === "All categories" && DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges && cur === "nsfw" ? "Hidden category" : cur;
+    s.add(new Option(`${visible} (no retained matches)`, cur));
+   }
+   s.value = cur || "";
+   s.addEventListener("change", () => { cb(s.value); runSearch(); });
+   return s;
+  };
+  const sortS = el("select"); sortS.setAttribute("aria-label", "Sort order");
+  for (const [k, l] of [["newest", "Sort: Newest"], ["saved_pct", "Sort: Saved %"], ["size", "Sort: Input Size"], ["ssim", "Sort: SSIM"]]) {
+   const o = new Option(l, k); o.selected = S.hist.sort === k; sortS.add(o);
+  }
+  sortS.addEventListener("change", () => { S.hist.sort = sortS.value; runSearch(); });
+  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) runSearch(); });
+  bar.append(
+   qIn,
+   mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
+   mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v)),
+   mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v)),
+   sortS,
+   btn("Search", runSearch, "btn sm primary")
+  );
+ }
+ // Keep one semantic table on desktop and label every metric for its narrow card layout.
+ const historyCell = (label, ...content) => {
+  const td = el("td", "history-metric");
+  const heading = el("span", "history-cell-label", label);
+  heading.setAttribute("aria-hidden", "true");
+  td.append(heading, ...content);
+  return td;
+ };
+ const rowSignature = JSON.stringify(items);
+ const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
+  && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
+ const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
+  const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
+  if (thumbKeys[idx]) tr.dataset.historyRow = thumbKeys[idx];
+  nm.append(el("div", "history-name", r.name || "—"));
+  if (r.history_id) {
+   tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
+   nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
+  }
+  if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
+  if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
+  if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
+  if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
+  if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
+  if (tags.childElementCount) nm.append(tags);
+  tr.append(nm,
+   historyCell("Preset / Codec", el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—")),
+   historyCell("Size", el("div", "num", `${fmtBytes(r.input_bytes)} → ${fmtBytes(r.output_bytes)}`)),
+   historyCell("Saved", el("div", "num", fmtNum(r.saved_pct, "%", 1))),
+   historyCell("SSIM", el("div", "num", fmtNum(r.ssim, "", 3))),
+   historyCell("Encode Time", el("div", "num", fmtDur(r.encode_seconds))),
+   historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
+  return tr;
+ })) : el("div", "empty-state", "No encode history matches the selected filters.");
+ if (items.length && !reuseTable) {
+  tbl.classList.add("history-table");
+  tbl.dataset.historyViewport = viewportKey;
+  HISTORY_TABLE_SIGNATURES.set(tbl, rowSignature);
+ }
+ const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
+ const pager = el("div", "pager"), pb = el("div", "cell-actions");
+ const prev = btn("Previous", () => { S.hist.page = Math.max(1, S.hist.page - 1); return refresh(); }, "btn sm");
+ const next = btn("Next", () => { S.hist.page += 1; return refresh(); }, "btn sm");
+ prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
+ pb.append(prev, next);
+ pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
+ nodes.push(chartCard, bar, tbl, pager);
+ if (d.analytics) nodes.push(analyticsCard(d.analytics));
+ else if (d.secondaryPending) {
+  // Keep the independently loaded analytics panel readable during a poll.
+  nodes.push(root.querySelector(".secondary-panel") || secondaryPanelPlaceholder("preset efficiency"));
+ }
+ if (bar.parentNode === root || tbl.parentNode === root) {
+  // Keep unchanged controls and rows mounted. A poll with identical history
+  // doesn't need to recreate 50 rows, restart thumbnail views, or steal focus.
+  const wanted = new Set(nodes);
+  for (const child of Array.from(root.children)) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, index) => {
+   const current = root.children[index];
+   if (current !== node) root.insertBefore(node, current || null);
+  });
+ } else {
+  root.replaceChildren(...nodes);
+ }
+ if (viewport && items.length) {
+  // A background refresh can replace the native table and insert new
+  // records above the reader. Restore only the same filter/page's position.
+  tbl.scrollLeft = viewport.left;
+  if (viewport.anchor) {
+   const row = Array.from(tbl.querySelectorAll("tbody tr")).find(r => r.dataset.historyRow === viewport.anchor.id);
+   if (row) {
+    const correction = row.getBoundingClientRect().top - viewport.anchor.top;
+    if (Math.abs(correction) > 0.5) window.scrollTo({left:window.scrollX, top:window.scrollY + correction, behavior:"instant"});
+   }
+  }
+ }
+ if (searchFocused && previousSearch !== qIn) {
+  qIn.focus({preventScroll:true});
+  if (Number.isInteger(selection[0]) && Number.isInteger(selection[1])) qIn.setSelectionRange(...selection);
+ }
+}
+
+async function openTimelineModal(jobId) {
+ const dialog = studio("Job Lifecycle Time Machine");
+ const body = el("div", "timeline-list");
+ dialog.append(body);
+ try {
+  const snap = await req("/api/timelines");
+  const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId);
+  if (!item) {
+   body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
+   return dialog;
+  }
+  for (const ev of item.events || []) {
+   body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
+  }
+  const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
+  const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
+  const replayBtn = btn("Replay with Preset/CRF", async () => {
+   await req("/api/timelines/replay", { job_id: item.job_id, preset: replayPreset.value, crf: replayCrf.value });
+   toast("Replay spec prepared", "ok");
+  }, "btn sm primary");
+  const row = el("div", "cell-actions"); row.append(replayPreset, replayCrf, replayBtn);
+  dialog.append(row);
+ } catch (e) {
+  body.append(el("p", "kpi-meta", e.message || "Could not load timeline"));
+ }
+ return dialog;
+}
+
+async function openWrappedModal(period = "weekly") {
+ const dialog = studio(`Enc-v2 ${period === "monthly" ? "Monthly" : "Weekly"} Wrapped`);
+ const img = el("img", "wrapped-card-img");
+ img.src = `/api/wrapped.png?period=${encodeURIComponent(period)}`;
+ img.alt = "Enc-v2 Wrapped visual summary card";
+ dialog.append(img);
+ return dialog;
+}
+
+function attachStoryboardHover(targetEl, historyId) {
+ if (!targetEl || !historyId) return;
+ let strip = null;
+ const show = () => {
+  if (!strip) {
+   strip = el("img", "storyboard-strip");
+   strip.src = `/api/history/storyboard/${encodeURIComponent(historyId)}`;
+   strip.alt = "History storyboard strip";
+   strip.loading = "lazy";
+  }
+  if (!strip.parentNode) targetEl.append(strip);
+ };
+ const hide = () => { if (strip && strip.parentNode) strip.remove(); };
+ targetEl.addEventListener("pointerenter", show);
+ targetEl.addEventListener("pointerleave", hide);
+}
+
+export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover };

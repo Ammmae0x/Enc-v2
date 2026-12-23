@@ -408,18 +408,27 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
                 for p in nxt.split(":")
                 if "=" in p
             }
+            # Zero means disabled lookahead, not auto as with thread counts.
+            # OOM recovery must never increase a valid smaller lookahead.
+            lookahead = 10
+            try:
+                explicit = int(cur_map.get("rc-lookahead", "10"))
+                if explicit >= 0:
+                    lookahead = min(lookahead, explicit)
+            except ValueError:
+                pass
             if (
                 cur_map.get("pools") == "1"
                 and cur_map.get("frame-threads") == "1"
-                and cur_map.get("rc-lookahead") == "10"
+                and cur_map.get("rc-lookahead") == str(lookahead)
             ):
                 new_params = nxt
             else:
                 parts = [
                     p for p in nxt.split(":")
-                    if p and not p.lower().startswith(("pools=", "frame-threads=", "rc-lookahead="))
+                    if p and p.partition("=")[0].strip().lower() not in ("pools", "frame-threads", "rc-lookahead")
                 ]
-                parts.extend(["pools=1", "frame-threads=1", "rc-lookahead=10"])
+                parts.extend(["pools=1", "frame-threads=1", f"rc-lookahead={lookahead}"])
                 new_params = ":".join(parts)
             rewritten.extend([tok, new_params])
             i += 2
@@ -483,8 +492,10 @@ def _merge_colon_params(existing: str, defaults: list[tuple[str, str]]) -> tuple
     return ":".join(parts), added
 
 
-def _cap_colon_param_ints(existing: str, caps: dict[str, int]) -> tuple[str, list[str]]:
-    """Cap integer `key=val` entries in a colon-separated param string to `<= cap` (replacing `<= 0` too)."""
+def _cap_colon_param_ints(
+    existing: str, caps: dict[str, int], *, zero_valid: tuple[str, ...] = (),
+) -> tuple[str, list[str]]:
+    """Cap integer parameters; keep explicit zero only where it disables work."""
     parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
     changed: list[str] = []
     out_parts: list[str] = []
@@ -496,7 +507,7 @@ def _cap_colon_param_ints(existing: str, caps: dict[str, int]) -> tuple[str, lis
                 try:
                     iv = int(v.strip())
                     cap_v = caps[k_low]
-                    if iv <= 0 or iv > cap_v:
+                    if iv < 0 or (iv == 0 and k_low not in zero_valid) or iv > cap_v:
                         new_pair = f"{k.strip()}={cap_v}"
                         out_parts.append(new_pair)
                         changed.append(new_pair)
@@ -664,7 +675,7 @@ def apply_cgroup_tune(
             x265_defaults.append(("frame-threads", str(frame_threads)))
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
             cur_x265 = rewritten[x265_idx + 1]
-            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, cap_map)
+            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, cap_map, zero_valid=("rc-lookahead",))
             if capped_parts:
                 rewritten[x265_idx + 1] = capped_x265
                 notes.append(f"x265:{':'.join(capped_parts)}")

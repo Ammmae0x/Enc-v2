@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
-const source = fs.readFileSync(process.argv[2], "utf8");
+const source = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const fake = () => ({append(){},replaceChildren(){},addEventListener(){},focus(){},setAttribute(){},querySelector(){return null;}});
 let deletion, resolveConfirmation;
 const mutations = [];

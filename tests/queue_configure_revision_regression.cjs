@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2], "utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const make = (tag, cls="", text="") => ({
  tag, cls, text, value:"", children:[], append(...xs){this.children.push(...xs);},
  replaceChildren(...xs){this.children=xs;}, get childElementCount(){return this.children.length;},

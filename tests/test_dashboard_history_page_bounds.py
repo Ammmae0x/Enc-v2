@@ -39,7 +39,7 @@ def test_dashboard_previous_uses_the_server_clamped_page():
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync("bot/web/app.js", "utf8");
+const app = require("./tests/dashboard_source.cjs").readDashboardSource("bot/web/app.js");
 const noop = () => {};
 const el = () => ({dataset: {}, add: noop, append: noop, setAttribute: noop,
                    addEventListener: noop, replaceChildren: noop, querySelector: () => null});
@@ -52,8 +52,8 @@ const context = {
   refresh: noop,
 };
 vm.runInNewContext(
-  app.slice(app.indexOf(" const HISTORY_THUMB_TILES"), app.indexOf(" function historyThumb")) +
-  app.slice(app.indexOf(" function renderHistory"), app.indexOf(" function renderQuarantine")),
+  app.slice(app.indexOf("const HISTORY_THUMB_TILES"), app.indexOf("function historyThumb")) +
+  app.slice(app.indexOf("function renderHistory"), app.indexOf("function renderQuarantine")),
   context,
 );
 context.renderHistory({page: 2, total: 80, items: []});

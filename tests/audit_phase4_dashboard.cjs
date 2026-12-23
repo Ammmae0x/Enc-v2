@@ -5,7 +5,7 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 
 const readWeb = (name) => readFileSync(join(__dirname, "../bot/web", name), "utf8");
-const appSrc = readWeb("app.js");
+const appSrc = require("./dashboard_source.cjs").readDashboardSource();
 const loginSrc = readWeb("login.js");
 
 function section(src, start, end) {

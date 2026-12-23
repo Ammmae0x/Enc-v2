@@ -4,7 +4,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const vm = require("node:vm");
 const source = name => readFileSync(join(__dirname, "../bot/web", name), "utf8");
-const app = source("app.js");
+const app = require("./dashboard_source.cjs").readDashboardSource();
 function section(start, end) {
   const i = app.indexOf(start);
   const j = app.indexOf(end, i);

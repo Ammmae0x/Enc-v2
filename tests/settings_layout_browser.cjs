@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 const web = path.resolve(__dirname, "../bot/web");
-const source = fs.readFileSync(path.join(web, "app.js"), "utf8");
+const source = require("./dashboard_source.cjs").readDashboardSource(path.join(web, "app.js"));
 const groups = JSON.parse(JSON.stringify(require("node:vm").runInNewContext(
     source.slice(source.indexOf(" const GROUPS ="), source.indexOf(" const PREVIEW_SOURCE_SETTINGS =")) + "\nGROUPS"
 )));
@@ -47,7 +47,7 @@ const assets = {
                 const request = route.request(), pathname = new URL(request.url()).pathname;
                 if (request.method() !== "GET") { posts++; return route.fulfill({status: 400, body: "{}"}); }
                 const asset = assets[pathname];
-                if (asset) return route.fulfill({contentType: asset[1], body: fs.readFileSync(path.join(web, asset[0]))});
+                if (require("./dashboard_source.cjs").serveJsAsset(route, pathname, web)) return; if (asset) return route.fulfill({contentType: asset[1], body: fs.readFileSync(path.join(web, asset[0]))});
                 if (pathname.startsWith("/api/")) return route.fulfill({contentType: "application/json",
                     body: JSON.stringify(pathname === "/api/settings" ? settings : {})});
                 return route.fulfill({status: 404, body: ""});

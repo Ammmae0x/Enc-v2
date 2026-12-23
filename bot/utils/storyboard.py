@@ -1,0 +1,187 @@
+"""Compact bounded history storyboard strip generator and smart auto-tagger (opt-in)."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import threading
+import time
+from collections import OrderedDict
+from typing import Any
+
+from PIL import Image, ImageDraw
+
+from bot.utils import local_db_utils
+
+MAX_CACHE_ITEMS = 32
+MAX_CACHE_BYTES = 4 * 1024 * 1024  # 4 MiB RAM cap for storyboard strips
+MAX_TAGS_PER_ITEM = 12
+TAG_RE = re.compile(r"^#?[a-z0-9][a-z0-9_-]{0,23}$")
+TAGS_STORE_KEY = "history_manual_tags"
+
+_lock = threading.RLock()
+_strips: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
+_manual_tags: dict[str, list[str]] = {}
+_loaded = False
+
+
+def is_enabled(state: Any = None) -> bool:
+    if state is None:
+        from bot.config import conf
+
+        state = conf
+    return bool(getattr(state, "storyboard_enabled", False))
+
+
+def _ensure_loaded_locked() -> None:
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        state, _ = local_db_utils._get_state_status()
+        if state is None:
+            return
+        raw = state.read(TAGS_STORE_KEY, None)
+        if isinstance(raw, dict):
+            for k, v in list(raw.items())[:500]:
+                if isinstance(k, str) and isinstance(v, list):
+                    _manual_tags[k] = [str(t) for t in v[:MAX_TAGS_PER_ITEM]]
+    except Exception as exc:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).debug("Failed to load storyboard manual tags: %s", exc)
+
+
+def reset_memory(*, clear_loaded: bool = True) -> None:
+    global _loaded
+    with _lock:
+        _strips.clear()
+        _manual_tags.clear()
+        if clear_loaded:
+            _loaded = False
+
+
+def compute_auto_tags(record: dict[str, Any]) -> list[str]:
+    """Derive deterministic smart tags from a history record."""
+    if not isinstance(record, dict):
+        return []
+    tags: list[str] = []
+    saved = record.get("saved_pct")
+    if saved is None:
+        in_b = float(record.get("input_bytes") or 0)
+        out_b = float(record.get("output_bytes") or 0)
+        if in_b > 0 and out_b > 0:
+            saved = ((in_b - out_b) / in_b) * 100.0
+    if isinstance(saved, (int, float)) and saved >= 50.0:
+        tags.append("#huge-saving")
+    if record.get("hdr") or record.get("is_hdr") or str(record.get("category") or "").lower() == "hdr_10bit":
+        tags.append("#hdr")
+    height = record.get("height")
+    if isinstance(height, (int, float)) and height >= 1800:
+        tags.append("#4k")
+    media_s = float(record.get("media_seconds") or 0)
+    enc_s = float(record.get("encode_seconds") or 0)
+    if media_s > 0 and enc_s > 0 and (enc_s / media_s) >= 2.0:
+        tags.append("#slow")
+    if record.get("remuxed"):
+        tags.append("#remuxed")
+    if record.get("adaptive_mode") in ("auto", "recommend") or record.get("adaptive_decision"):
+        tags.append("#adaptive")
+    return tags
+
+
+def normalize_tag(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if not s or not TAG_RE.fullmatch(s):
+        raise ValueError("Invalid tag (use letters, digits, '-' or '_', max 24 chars)")
+    return s if s.startswith("#") else f"#{s}"
+
+
+def set_manual_tags(history_id: str, tags: list[str]) -> list[str]:
+    hid = str(history_id or "").strip()
+    if not hid or len(hid) > 64:
+        raise ValueError("Invalid history_id")
+    cleaned = list(dict.fromkeys(normalize_tag(t) for t in (tags or [])))[:MAX_TAGS_PER_ITEM]
+    with _lock:
+        _ensure_loaded_locked()
+        updated = dict(_manual_tags)
+        if cleaned:
+            updated[hid] = cleaned
+        else:
+            updated.pop(hid, None)
+        if len(updated) > 500:
+            oldest = next(iter(updated))
+            updated.pop(oldest, None)
+        if local_db_utils._commit(**{TAGS_STORE_KEY: updated}) is False:
+            raise RuntimeError("Tag storage unavailable")
+        _manual_tags.clear()
+        _manual_tags.update(updated)
+    return cleaned
+
+
+def tags_for_record(history_id: str, record: dict[str, Any]) -> list[str]:
+    auto = compute_auto_tags(record)
+    with _lock:
+        _ensure_loaded_locked()
+        manual = list(_manual_tags.get(str(history_id or ""), ()))
+    return list(dict.fromkeys([*auto, *manual]))
+
+
+def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: int = 90) -> bytes:
+    """Stitch up to 8 PIL frames into a compact horizontal JPEG storyboard strip."""
+    selected = frames[:8]
+    if not selected:
+        raise ValueError("At least one frame is required")
+    sheet = Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))
+    for idx, frame in enumerate(selected):
+        tile = frame.convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+        sheet.paste(tile, (idx * tile_w, 0))
+    buf = io.BytesIO()
+    sheet.save(buf, format="JPEG", quality=72, optimize=True)
+    return buf.getvalue()
+
+
+def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, tile_h: int = 90) -> bytes:
+    """Render a deterministic lightweight preview strip when local frames aren't cached."""
+    digest = hashlib.sha256(seed.encode("utf-8", errors="replace")).digest()
+    frames: list[Image.Image] = []
+    for idx in range(max(2, min(8, tiles))):
+        r = 16 + (digest[(idx * 3) % len(digest)] % 90)
+        g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
+        b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
+        im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle([6, tile_h - 18, tile_w - 6, tile_h - 6], fill=(10, 15, 25))
+        draw.text((10, tile_h - 17), f"{int((idx + 0.5) * 100 / tiles)}%", fill=(226, 232, 240))
+        frames.append(im)
+    return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
+
+
+def cache_strip(history_id: str, jpeg_bytes: bytes) -> None:
+    hid = str(history_id or "").strip()
+    if not hid or not jpeg_bytes:
+        return
+    with _lock:
+        _strips[hid] = (jpeg_bytes, time.time())
+        _strips.move_to_end(hid)
+        while len(_strips) > MAX_CACHE_ITEMS or sum(len(v[0]) for v in _strips.values()) > MAX_CACHE_BYTES:
+            _strips.popitem(last=False)
+
+
+def get_cached_strip(history_id: str) -> bytes | None:
+    with _lock:
+        entry = _strips.get(str(history_id or "").strip())
+        if entry is None:
+            return None
+        _strips.move_to_end(str(history_id).strip())
+        return entry[0]
+
+
+def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for rec in records:
+        hid = str(rec.get("history_id") or "")
+        for tag in tags_for_record(hid, rec):
+            counts[tag] = counts.get(tag, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

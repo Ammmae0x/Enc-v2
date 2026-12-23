@@ -21,7 +21,7 @@ const logs=[
   await page.route("**/*",route=>{
    const req=route.request(),p=new URL(req.url()).pathname;
    if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
-   const asset=assets[p];if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+   const asset=assets[p];if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
    return route.fulfill({contentType:"application/json",body:JSON.stringify(p==="/api/ops"?{logs,error_count:4}:{})});
   });
   await page.goto("http://enc-dashboard-fixture.test/");

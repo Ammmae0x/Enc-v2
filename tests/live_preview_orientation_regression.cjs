@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2], "utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 let width = 360, height = 800, objectId = 0;
 const stage = {style:{aspectRatio:""}};
 const img = {hidden:true, removeAttribute(){this.src="";}};

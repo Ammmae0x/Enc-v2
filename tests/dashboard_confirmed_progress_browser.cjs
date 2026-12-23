@@ -21,7 +21,7 @@ const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><r
   const req=route.request(),p=new URL(req.url()).pathname;
   if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
   const asset=assets[p];
-  if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+  if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
   if(p==="/api/encode/preview")return route.fulfill({contentType:"image/svg+xml",body:image});
   return route.fulfill({contentType:"application/json",body:JSON.stringify(p==="/api/overview"?data():{})});
  });

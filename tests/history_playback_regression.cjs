@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
 const vm = require("node:vm");
-const source = readFileSync(process.argv[2], "utf8");
+const source = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 
 function el(tag, cls, text) {
  const n = {tag, cls, textContent:text || "", children:[], events:{}, hidden:false,

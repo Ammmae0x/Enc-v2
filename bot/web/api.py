@@ -644,6 +644,28 @@ async def snapshot(path, query):
         return await intake.rss_snapshot()
     if path == "/api/ops":
         return await asyncio.to_thread(ops.ops_snapshot)
+    if path == "/api/timelines":
+        from bot.utils.job_timeline import snapshot as timelines_snapshot
+        return await asyncio.to_thread(timelines_snapshot)
+    if path == "/api/alerts":
+        from bot.utils.alerts_hub import snapshot as alerts_snapshot
+        return await asyncio.to_thread(alerts_snapshot)
+    if path == "/api/adaptive":
+        from bot.utils.adaptive_brain import calibration_snapshot
+        return await asyncio.to_thread(calibration_snapshot)
+    if path == "/api/workflows":
+        from bot.utils.workflow_engine import snapshot as wf_snapshot
+        return await asyncio.to_thread(wf_snapshot)
+    if path == "/api/keys":
+        from .rbac import snapshot as keys_snapshot
+        return await asyncio.to_thread(keys_snapshot)
+    if path == "/api/wrapped":
+        from bot.utils.wrapped_report import build_wrapped_stats
+        return await asyncio.to_thread(build_wrapped_stats, query.get("period", "weekly"))
+    if path == "/api/history/tags":
+        from bot.utils import storyboard
+        records = await asyncio.to_thread(lambda: list(dashboard_history_snapshot().get("records") or []))
+        return {"ok": True, "counts": storyboard.tag_summary(records)}
     if path == "/api/settings":
         return {
             "values": await asyncio.to_thread(current_settings),
@@ -953,6 +975,96 @@ async def change(path, data):
     if path.startswith("/api/webhooks/"):
         from bot.utils import webhook_utils
         return await webhook_utils.change(action, data)
+    if path.startswith("/api/alerts/"):
+        from bot.utils import alerts_hub
+        return await alerts_hub.change(action, data)
+    if path == "/api/timelines/replay":
+        from bot.utils import job_timeline
+        spec = job_timeline.build_replay_spec(
+            data.get("job_id", ""),
+            preset=data.get("preset"),
+            crf=data.get("crf"),
+        )
+        return {"ok": True, "replay": spec}
+    if path == "/api/adaptive/decide":
+        from bot.utils import adaptive_brain
+        mode = data.get("mode")
+        if mode not in ("recommend", "auto"):
+            mode = "recommend"
+        decision = adaptive_brain.decide(
+            name=str(data.get("name") or "media.mkv"),
+            input_bytes=int(data.get("input_bytes") or 0),
+            duration_seconds=float(data.get("duration_seconds") or 60.0),
+            height=int(data.get("height") or 1080),
+            width=int(data.get("width") or 0),
+            codec=str(data.get("codec") or "libx265"),
+            preset=str(data.get("preset") or ""),
+            content_class=str(data.get("content_class") or "general"),
+            is_hdr=bool(data.get("is_hdr", False)),
+            complexity_score=float(data["complexity_score"]) if data.get("complexity_score") is not None else None,
+            ssim_floor=float(data["ssim_floor"]) if data.get("ssim_floor") is not None else None,
+            mode=mode,
+        )
+        return {"ok": True, "decision": decision.to_dict() if decision else None}
+    if path == "/api/studio/plan":
+        from bot.utils import media_studio_pipeline
+        plan = media_studio_pipeline.build_studio_plan(
+            profile=data.get("profile") if isinstance(data.get("profile"), dict) else None,
+            container=str(data.get("container") or "mkv"),
+            hdr_mode=str(data.get("hdr_mode") or "off"),
+            denoise_preset=str(data.get("denoise_preset") or "off"),
+            auto_deinterlace=bool(data.get("auto_deinterlace", False)),
+            interlaced_detected=bool(data.get("interlaced_detected", False)),
+            scale_filter=data.get("scale_filter"),
+            loudness_profile=str(data.get("loudness_profile") or "passthrough"),
+            dialogue_boost_downmix=bool(data.get("dialogue_boost_downmix", False)),
+            audio_streams=data.get("audio_streams") if isinstance(data.get("audio_streams"), list) else None,
+            subtitle_streams=data.get("subtitle_streams") if isinstance(data.get("subtitle_streams"), list) else None,
+            hygiene_tags=bool(data.get("hygiene_tags", False)),
+        )
+        return {"ok": True, "plan": plan.to_dict(), "ffmpeg_args": plan.to_ffmpeg_args()}
+    if path.startswith("/api/workflows/"):
+        from bot.utils import workflow_engine
+        if action == "save":
+            return {"ok": True, "workflow": workflow_engine.save_workflow(data)}
+        if action == "delete":
+            removed = workflow_engine.delete_workflow(data.get("id", ""))
+            return {"ok": True, "deleted": removed}
+        if action == "dry_run":
+            rules = data.get("rules")
+            if not isinstance(rules, list):
+                rules = workflow_engine.list_workflows(include_legacy=True)
+            items = data.get("items")
+            if not isinstance(items, list):
+                source = str(data.get("source") or "queue").lower()
+                if source == "history":
+                    items = list(dashboard_history_snapshot().get("records") or [])
+                else:
+                    async with queue_lock:
+                        items = [
+                            {"id": identity(k), "name": v[0], **(_bot.queue_meta.get(k) or {})}
+                            for k, v in _bot.queue.items()
+                        ]
+            return {"ok": True, **workflow_engine.dry_run(rules, items, trigger=data.get("trigger"))}
+        raise web.HTTPNotFound()
+    if path.startswith("/api/keys/"):
+        from . import rbac
+        if action == "create":
+            return {
+                "ok": True,
+                "key": rbac.create_key(
+                    data.get("label", ""),
+                    data.get("role", "viewer"),
+                    ttl_days=data.get("ttl_days"),
+                ),
+            }
+        if action == "revoke":
+            return {"ok": True, "revoked": rbac.revoke_key(data.get("id", ""))}
+        raise web.HTTPNotFound()
+    if path == "/api/history/tags":
+        from bot.utils import storyboard
+        tags = storyboard.set_manual_tags(str(data.get("history_id") or ""), data.get("tags") or [])
+        return {"ok": True, "history_id": str(data.get("history_id") or ""), "tags": tags}
     if path.startswith("/api/encode/"):
         return await encode_action(action, data)
     if path.startswith("/api/queue/"):

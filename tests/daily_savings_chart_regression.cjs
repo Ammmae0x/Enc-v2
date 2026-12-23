@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const vm=require("node:vm");
-const src=fs.readFileSync(process.argv[2],"utf8");
+const src=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const el=(tag,cls="",textContent="")=>({tag,cls,textContent,attrs:{},children:[],append(...xs){this.children.push(...xs);}});
 const svg=(tag,attrs={})=>Object.assign(el(tag),{attrs});
 const env={el,svg};

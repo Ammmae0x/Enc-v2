@@ -226,17 +226,19 @@ async def _execute_clean_queue() -> str:
         for ak in [k for k in list(transcode._job_attempts.keys()) if k not in protected_override_keys]:
             transcode._job_attempts.pop(ak, None)
 
-        if not await before.persist(facade.save2db_queue_and_batches):
+        if not await before.persist(facade.save2db_queue_and_batches, finalize_removals=False):
             return QUEUE_SAVE_ERROR
+        removed = before.record_removals()
         sync_active_queue_uids()
         clear_queue_undo_snapshot()
         bump_queue_version()
+        if not protected_qids:
+            cancel_prefetch(force=True)
+        else:
+            for qid in removed_keys:
+                cancel_prefetch(target_qid=qid)
+        await before.discard_removed_subtitles(removed)
 
-    if not protected_qids:
-        cancel_prefetch(force=True)
-    else:
-        for qid in removed_keys:
-            cancel_prefetch(target_qid=qid)
     if protected_qids:
         return (
             f"<b>🧹 Cleared pending queued items</b> (<code>{count}</code> removed, "

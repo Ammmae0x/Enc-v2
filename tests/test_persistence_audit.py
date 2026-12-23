@@ -690,3 +690,39 @@ async def test_committed_snapshot_batches_owned_subtitle_cleanup(monkeypatch, jo
     assert await before.persist(AsyncMock(return_value=True))
     to_thread.assert_awaited_once()
     assert discard.call_count == 2
+
+
+@pytest.mark.parametrize("operation", ["cancel_job", "clean_queue"])
+async def test_cancel_during_committed_cleanup_does_not_leave_active_uid_or_undo(monkeypatch, jobs, operation):
+    from bot.workers.auto import job_control
+
+    _bot.queue_meta[QID]["web_subtitle"] = "temp/web_subs/" + "a" * 32 + ".srt"
+    prior = queue_query.save_queue_undo_snapshot({}, {}, "prior")
+    version = _bot.queue_version
+    monkeypatch.setattr(queue_utils.QueueSnapshot, "discard_removed_subtitles",
+                        AsyncMock(side_effect=asyncio.CancelledError()))
+    monkeypatch.setattr(transcode, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    monkeypatch.setattr(manage, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    with pytest.raises(asyncio.CancelledError):
+        if operation == "cancel_job":
+            await job_control._finish_cancel(NS(queue_id=QID, keep_job_map=False), False)
+        else:
+            await manage._execute_clean_queue()
+    assert QID not in _bot.queue
+    assert "abc" not in queue._active_queue_uids
+    assert _bot.queue_version > version
+    if operation == "clean_queue":
+        assert queue_query.peek_queue_undo_snapshot() is None
+        dl_helpers.cancel_prefetch.assert_any_call(target_qid=QID)
+    else:
+        assert queue_query.peek_queue_undo_snapshot() is prior
+
+
+async def test_committed_snapshot_does_not_report_failure_if_optional_cleanup_cannot_start(monkeypatch, jobs):
+    _bot.queue_meta[QID]["web_subtitle"] = "temp/web_subs/" + "a" * 32 + ".srt"
+    before = queue_utils.QueueSnapshot(deleting=True)
+    _bot.queue.pop(QID)
+    _bot.queue_meta.pop(QID)
+    monkeypatch.setattr(queue_utils.asyncio, "to_thread", AsyncMock(side_effect=RuntimeError("executor stopping")))
+    assert await before.persist(AsyncMock(return_value=True))
+    assert QID not in _bot.queue

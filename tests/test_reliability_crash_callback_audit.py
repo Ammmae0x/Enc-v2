@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -160,9 +161,11 @@ async def test_r1_03_force_kill_sends_sigkill_on_cancelled_error_and_abort_unawa
 
 
 @pytest.mark.asyncio
-async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(tmp_path):
+@pytest.mark.parametrize("cancel_phase", ["followups", "subtitle_cleanup"])
+async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(tmp_path, cancel_phase):
     from bot.workers.auto import pipeline as pipe_mod
     from bot.workers.auto import transcode as tc_mod
+    from bot.utils.queue_utils import QueueSnapshot
 
     out_f = tmp_path / "done.mkv"
     dl_f = tmp_path / "src.mkv"
@@ -190,6 +193,8 @@ async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(
     try:
         _bot.queue.clear()
         _bot.queue[qid] = ("src.mkv", (1, None), (None, None, ("tg", "None"), None, (True, None)))
+        if cancel_phase == "subtitle_cleanup":
+            _bot.queue_meta[qid] = {"web_subtitle": "temp/web_subs/" + "a" * 32 + ".srt"}
 
         async def _upload_all(**kwargs):
             return SimpleNamespace(
@@ -204,7 +209,8 @@ async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(
             patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={})),
             patch.object(tc_mod, "record_encode_history"),
             patch.object(tc_mod, "save2db_queue_and_batches", save),
-            patch.object(mgr, "_maybe_send_quiet_followups", AsyncMock(side_effect=asyncio.CancelledError())),
+            patch.object(mgr, "_maybe_send_quiet_followups", AsyncMock(side_effect=asyncio.CancelledError() if cancel_phase == "followups" else None)),
+            patch.object(QueueSnapshot, "discard_removed_subtitles", AsyncMock(side_effect=asyncio.CancelledError())) if cancel_phase == "subtitle_cleanup" else nullcontext(),
             patch.object(tc_mod, "mark_file_as_done"),
             patch("bot.utils.journal_utils.clear_checkpoint") as m_clr,
             patch("bot.utils.track_utils.clear_job_map_override"),

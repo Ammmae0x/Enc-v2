@@ -2,6 +2,7 @@
 
 import math
 import time
+from uuid import uuid4
 
 from bot.config import conf
 
@@ -78,10 +79,11 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     label = display_basename(display_name)
     prior = slot.sample if slot is not None else _samples.get(stage)
     wall_start = _positive_float(start)
-    if (
-        prior and prior[4] == identity and prior[3] <= current
+    continuing = (
+        prior is not None and prior[4] == identity and prior[3] <= current
         and prior[2]["progress"] != 100 and prior[5] == wall_start
-    ):
+    )
+    if continuing:
         began = prior[1]
         initial_bytes = prior[6]
     else:
@@ -109,6 +111,12 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     if total and total > 0:
         # Rounding must not mark an unfinished sample complete and shorten its lifetime.
         percent = 100.0 if current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
+    # The browser can animate between two confirmed samples only when the
+    # owner/generation is known to be the same. This random presentation
+    # token is unrelated to filename, queue ID, paths or credentials.
+    progress_token = None
+    if slot is not None:
+        progress_token = (prior[2].get("progress_token") if continuing else None) or uuid4().hex
     sample = (
         now,
         began,
@@ -118,6 +126,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             "eta": eta,
             "current_bytes": current,
             "total_bytes": total,
+            **({"progress_token": progress_token} if progress_token else {}),
             **({"category": "nsfw"} if category == "nsfw" else {}),
             **({"display_name": label} if label else {}),
         },

@@ -15,7 +15,7 @@ const document = {hidden:false, addEventListener(name, fn) {
 }};
 const env = vm.createContext({
  S:state, LIVE:{mounted:false}, document, AbortController, performance,
- clearLiveTimer:()=>{}, clearLiveAgeTimer:()=>{}, syncLiveAgeTimer:()=>{}, abortLiveFetch:()=>{}, updateChrome:()=>{}, toast:()=>{},
+ clearLiveTimer:()=>{}, clearLiveAgeTimer:()=>{}, syncLiveAgeTimer:()=>{}, clearProgressMotion:()=>{}, abortLiveFetch:()=>{}, updateChrome:()=>{}, toast:()=>{},
  setTimeout(fn){timers.set(++timerId, fn); return timerId;},
  clearTimeout(id){timers.delete(id);},
  endpoint:()=>"/api/"+state.view,

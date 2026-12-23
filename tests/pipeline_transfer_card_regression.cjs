@@ -11,7 +11,7 @@ const el = (tag, className, text = "") => ({
 const walk = (node) => [node, ...node.children.flatMap(walk)];
 const vars = {
  el, svgBar: (value) => ({...el("svg", "progress"), value}),
- fmtDur: (value) => String(value),
+ fmtDur: (value) => String(value),paintConfirmedProgress(){},stopProgressMotion(){},progressIdentity(){return null;},
 };
 vm.createContext(vars);
 vm.runInContext(app.slice(app.indexOf(" const fmtBytes"), app.indexOf(" const fmtDur")) +

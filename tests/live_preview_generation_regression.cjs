@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2], "utf8");
 const noop = () => {};
-const elem = () => ({setAttribute:noop});
+const elem = () => ({setAttribute:noop,removeAttribute:noop});
 const fields = ["layout","idleCard","refreshBtn","compareBtn","toggleBtn","stateBadge","presetName","presetBadge","codecBadge",
  "categoryBadge","scanBadge","pctVal","videoTs","pbar","pbarFill","fps","speed","bitrate","eta","elapsedVal","sizeVal","sizeRow"];
 const live = {mounted:true, active:true, paused:false, jobId:"same-queue-job", previewId:"old-attempt",
@@ -12,6 +12,7 @@ const live = {mounted:true, active:true, paused:false, jobId:"same-queue-job", p
 let reset=0, fetched=[];
 const env = vm.createContext({
  LIVE:live, S:{view:"live"}, document:{hidden:false}, AbortController, Date, setTimeout, clearTimeout,
+ paintConfirmedProgress:noop,stopProgressMotion:noop,progressIdentity:()=>null,
  resetLiveFrame:()=>{reset++;},discardLiveFrame:()=>{live.hasFrame=false;},setLiveBadge:noop,updateChrome:noop,
  fmtNum:()=>"",fmtDur:()=>"",clearLiveTimer:noop,scheduleLiveTimer:noop,shouldAutoRefreshLive:()=>false,
  fetch:async url=>{fetched.push(url);return {ok:false,status:409};},

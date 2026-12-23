@@ -30,27 +30,27 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "description": "Railway low-RAM 10-bit HEVC up to 720p (Opus 64k)",
     },
     "anime10": {
-        "command": 'ffmpeg -i "{}" -c:v libx265 -preset slow -crf 22 -pix_fmt yuv420p10le -map 0:v -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "command": 'ffmpeg -i "{}" -c:v libx265 -preset slow -crf 22 -pix_fmt yuv420p10le -map 0:V -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "10-bit HEVC balanced anime preset (Opus 128k)",
     },
     "fast720": {
-        "command": 'ffmpeg -i "{}" -vf scale=-2:720 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -map 0:v -c:a aac -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "command": 'ffmpeg -i "{}" -vf scale=-2:720 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -map 0:V -c:a aac -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "Fast 720p H.264 encode (AAC 128k)",
     },
     "mobile_h264": {
-        "command": 'ffmpeg -i "{}" -vf "scale=\'trunc(min(1280,iw)/2)*2\':-2" -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p -movflags +faststart -map 0:v -c:a aac -b:a 96k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "command": 'ffmpeg -i "{}" -vf "scale=\'trunc(min(1280,iw)/2)*2\':-2" -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p -movflags +faststart -map 0:V -c:a aac -b:a 96k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "Broad-compatibility mobile MP4/H.264 preset",
     },
     "svtav1": {
-        "command": 'ffmpeg -i "{}" -c:v libsvtav1 -preset 6 -crf 28 -pix_fmt yuv420p10le -map 0:v -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "command": 'ffmpeg -i "{}" -c:v libsvtav1 -preset 6 -crf 28 -pix_fmt yuv420p10le -map 0:V -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "High-efficiency 10-bit SVT-AV1 preset",
     },
     "hevc720_fast": {
-        "command": 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p -x265-params "frame-threads=2:rc-lookahead=15:aq-mode=3:aq-strength=0.8:rskip=2:rskip-edge-threshold=2:limit-tu=4:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0:open-gop=0" -vf "scale=\'if(gte(iw,ih),-2,min(720,trunc(iw/2)*2))\':\'if(gte(iw,ih),min(720,trunc(ih/2)*2),-2)\':flags=lanczos" -map 0:v:0 -map 0:a? -map 0:s? -c:a libopus -b:a 96k -ac 2 -c:s copy "{}"',
+        "command": 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p -x265-params "frame-threads=2:rc-lookahead=15:aq-mode=3:aq-strength=0.8:rskip=2:rskip-edge-threshold=2:limit-tu=4:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0:open-gop=0" -vf "scale=\'if(gte(iw,ih),-2,min(720,trunc(iw/2)*2))\':\'if(gte(iw,ih),min(720,trunc(ih/2)*2),-2)\':flags=lanczos" -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 96k -ac 2 -c:s copy "{}"',
         "description": "8-bit Universal 720p HEVC tuned for speed & Telegram compatibility (Opus 96k)",
     },
     "hevc720_10bit": {
-        "command": 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p10le -x265-params "frame-threads=2:rc-lookahead=20:aq-mode=2:aq-strength=0.9:rskip=2:rskip-edge-threshold=2:limit-tu=4:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0:open-gop=0" -vf "scale=\'if(gte(iw,ih),-2,min(720,trunc(iw/2)*2))\':\'if(gte(iw,ih),min(720,trunc(ih/2)*2),-2)\':flags=lanczos" -map 0:v:0 -map 0:a? -map 0:s? -c:a libopus -b:a 96k -ac 2 -c:s copy "{}"',
+        "command": 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p10le -x265-params "frame-threads=2:rc-lookahead=20:aq-mode=2:aq-strength=0.9:rskip=2:rskip-edge-threshold=2:limit-tu=4:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0:open-gop=0" -vf "scale=\'if(gte(iw,ih),-2,min(720,trunc(iw/2)*2))\':\'if(gte(iw,ih),min(720,trunc(ih/2)*2),-2)\':flags=lanczos" -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 96k -ac 2 -c:s copy "{}"',
         "description": "10-bit Max-Efficiency 720p HEVC with HDR pass-through & lower bitrate (Opus 96k)",
     },
 }

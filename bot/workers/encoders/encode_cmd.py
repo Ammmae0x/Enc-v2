@@ -361,6 +361,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     first_specific_output_pos = None
     seen_filter_options: set[str] = set()
     has_x265_params = False
+    has_output_x264_lookahead = False
     target_vcodec = ""
 
     while i < len(tokens):
@@ -398,12 +399,31 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             rewritten.extend([tok, "1"])
             i += 2
             continue
-        if low in ("-rc-lookahead", "-lookahead") and nxt is not None:
+        if (low in ("-rc-lookahead", "-lookahead") or low.startswith("-rc-lookahead:")) and nxt is not None:
+            if i >= last_in_end and low.startswith("-rc-lookahead"):
+                has_output_x264_lookahead = True
             try:
                 cur_la = int(nxt)
-                rewritten.extend([tok, str(min(cur_la, 8))])
+                # Negative libx264 lookahead is auto rather than a small cap.
+                rewritten.extend([tok, str(min(cur_la, 8)) if cur_la >= 0 else "8"])
             except ValueError:
                 rewritten.extend([tok, "8"])
+            i += 2
+            continue
+        if low in ("-x264-params", "-x264opts") and nxt is not None and i >= last_in_end:
+            parts = []
+            for part in nxt.split(":"):
+                key, _, value = part.partition("=")
+                if key.strip().lower().replace("_", "-") == "rc-lookahead":
+                    has_output_x264_lookahead = True
+                    try:
+                        explicit = int(value.strip())
+                        value = str(min(explicit, 8)) if explicit >= 0 else "8"
+                    except ValueError:
+                        value = "8"
+                    part = f"{key.strip()}={value}"
+                parts.append(part)
+            rewritten.extend([tok, ":".join(parts)])
             i += 2
             continue
         if low == "-x265-params" and nxt is not None:
@@ -449,6 +469,10 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     for option in ("-filter_threads", "-filter_complex_threads"):
         if option not in seen_filter_options:
             inject.extend([option, "1"])
+    # x264 otherwise uses preset-dependent automatic lookahead (often 40).
+    # Its private parameter dictionaries can override the FFmpeg flag.
+    if target_vcodec in ("libx264", "libx264rgb") and not has_output_x264_lookahead:
+        inject.extend(["-rc-lookahead", "8"])
     if target_vcodec == "libsvtav1":
         positions = [j for j, arg in enumerate(rewritten[:-1]) if str(arg).lower() == "-svtav1-params"]
         if not positions:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
@@ -879,13 +880,36 @@ def detect_oom_failure(returncode: int | None, stderr_text: str) -> bool:
 def _norm_history_filename(name: str) -> str:
     return re.sub(r"\s+", " ", os.path.basename(str(name or "").strip())).casefold()
 
+def _history_byte_count(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if count <= 0 or (isinstance(value, float) and count != value):
+        return 0
+    return count
+
+
+def _history_saved_pct(value: Any) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        pct = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return pct if math.isfinite(pct) else 0.0
+
+
 def detect_already_encoded_duplicate(
     name: str,
     input_bytes: int,
     history_dict: dict | None,
 ) -> dict[str, Any] | None:
     """Detect whether an identical file or previously encoded output appears in `encode_history`."""
-    if not isinstance(history_dict, dict) or not input_bytes or input_bytes <= 0:
+    input_bytes = _history_byte_count(input_bytes)
+    if not isinstance(history_dict, dict) or not input_bytes:
         return None
     records = history_dict.get("records") or []
     if not isinstance(records, list) or not records:
@@ -895,21 +919,23 @@ def detect_already_encoded_duplicate(
         if not isinstance(rec, dict):
             continue
         rec_name = str(rec.get("name") or "")
-        rec_in = int(rec.get("input_bytes") or 0)
-        rec_out = int(rec.get("output_bytes") or 0)
+        # This advisory pre-encode lookup must not fail the current job if a
+        # restored history row contains incomplete or non-finite metadata.
+        rec_in = _history_byte_count(rec.get("input_bytes"))
+        rec_out = _history_byte_count(rec.get("output_bytes"))
         if rec_out > 0 and rec_out == input_bytes:
             return {
                 "match_kind": "already_encoded_output",
                 "prev_name": rec_name,
                 "prev_output_bytes": rec_out,
-                "prev_saved_pct": float(rec.get("saved_pct") or 0.0),
+                "prev_saved_pct": _history_saved_pct(rec.get("saved_pct")),
             }
         if target_norm and _norm_history_filename(rec_name) == target_norm and rec_in == input_bytes:
             return {
                 "match_kind": "identical_source",
                 "prev_name": rec_name,
                 "prev_output_bytes": rec_out,
-                "prev_saved_pct": float(rec.get("saved_pct") or 0.0),
+                "prev_saved_pct": _history_saved_pct(rec.get("saved_pct")),
             }
     return None
 

@@ -12,6 +12,8 @@ class Node {
  add(node) { this.append(node); }
  append(...nodes) { for(const n of nodes){n.parentNode=this;this.children.push(n);} }
  replaceChildren(...nodes) { for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes); }
+ insertBefore(node,before){node.remove();node.parentNode=this;this.children.splice(before?this.children.indexOf(before):this.children.length,0,node);}
+ remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
  get firstElementChild(){return this.children[0] || null;}
  querySelector(selector){return walk(this).slice(1).find(n=>"."+n.cls===selector)||null;}
  get scrollHeight(){return this.children.length*40;}
@@ -44,6 +46,13 @@ assert.ok(walk(root).some(n=>n.textContent==="Live Bot Log Tail (250)"));
 S.liveLogs.push(record(253));
 S.opsLogDraw();
 assert.equal(list().scrollTop,333,"appending entries must not move a paused viewport");
+const pausedHost=list().parentNode;
+// A full REST Ops refresh (not just an SSE redraw) should use the same
+// scroll viewport. Drop two older records and append two newer ones.
+const nextRing=[...S.liveLogs.slice(3),record(254),record(255)];
+env.draw({logs:nextRing});
+assert.equal(list().parentNode,pausedHost,"full polling must keep the mounted log host");
+assert.equal(list().scrollTop,213,"full polling keeps the same visible message after three rows leave");
 S.liveLogs=[record(1,"ERROR"),record(2,"CRITICAL"),record(3,"WARNING")];
 S.opsLevel="ERROR"; S.opsLogDraw();
 assert.deepEqual(list().children.map(n=>walk(n).find(c=>c.cls==="log-msg").textContent),["line 1","line 2"]);

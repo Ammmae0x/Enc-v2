@@ -6,7 +6,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
-from bot.config import conf
+from bot.config import _bot
 from bot.utils import intel_settings, storyboard, wrapped_report
 from bot.web.server import create_app
 
@@ -74,12 +74,12 @@ def test_wrapped_stats_and_png_card():
 
 @pytest.mark.asyncio
 async def test_wrapped_and_storyboard_api_endpoints(monkeypatch):
-    monkeypatch.setattr(conf, "storyboard_enabled", False, raising=False)
+    monkeypatch.setattr(_bot, "storyboard_enabled", False, raising=False)
     async with TestClient(TestServer(create_app(SECRET))) as client:
         # Storyboard returns 404 when disabled (zero overhead)
         assert (await client.get("/api/history/storyboard/abcd1234", headers=AUTH)).status == 404
 
-        monkeypatch.setattr(conf, "storyboard_enabled", True, raising=False)
+        monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
         sb_res = await client.get("/api/history/storyboard/abcd1234", headers=AUTH)
         assert sb_res.status == 200 and sb_res.content_type == "image/jpeg"
 

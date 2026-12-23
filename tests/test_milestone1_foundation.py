@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from bot.config import conf
+from bot.config import _bot, conf
 from bot.utils import alerts_hub, intel_settings, job_timeline
 from bot.web import server, telegram_webapp
 from bot.web.server import COOKIE, create_app
@@ -40,13 +40,13 @@ def test_milestone1_defaults_are_all_off():
 
 def test_job_timeline_zero_overhead_when_disabled_and_bounded_when_enabled(monkeypatch):
     job_timeline.reset_memory()
-    monkeypatch.setattr(conf, "job_timeline_enabled", False, raising=False)
+    monkeypatch.setattr(_bot, "job_timeline_enabled", False, raising=False)
     assert job_timeline.record_event("j1", "queued", detail="ignored") is None
     assert job_timeline.list_timelines() == []
     snap = job_timeline.snapshot()
     assert snap["enabled"] is False and snap["items"] == []
 
-    monkeypatch.setattr(conf, "job_timeline_enabled", True, raising=False)
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
     for i in range(job_timeline.MAX_EVENTS_PER_JOB + 5):
         job_timeline.record_event(
             "job-1",
@@ -159,7 +159,7 @@ async def test_server_pwa_es_modules_and_telegram_login(monkeypatch):
     monkeypatch.setattr(conf, "BOT_TOKEN", "123456:TEST-BOT-TOKEN", raising=False)
     monkeypatch.setattr(conf, "OWNER", "777", raising=False)
     monkeypatch.setattr(conf, "telegram_webapp_enabled", False, raising=False)
-    monkeypatch.setattr(conf, "job_timeline_enabled", False, raising=False)
+    monkeypatch.setattr(_bot, "job_timeline_enabled", False, raising=False)
 
     async with TestClient(TestServer(create_app(SECRET))) as client:
         # Public PWA assets

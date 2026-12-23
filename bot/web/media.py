@@ -704,11 +704,14 @@ def _current_comparison_pair():
 
 async def compare(request):
     global live_comparison
+    if request.query.get("saved") == "1":
+        # The completed report is published as one immutable-by-convention
+        # snapshot. It does not need to wait for a live FFmpeg extraction.
+        saved = comparison
+        if not saved:
+            raise web.HTTPNotFound()
+        return web.json_response(saved[1], headers=NO_CACHE_HEADERS)
     async with frame_lock:
-        if request.query.get("saved") == "1":
-            if not comparison:
-                raise web.HTTPNotFound()
-            return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
         pair, phase = _current_comparison_pair()
         if not pair:
             raise web.HTTPNotFound()

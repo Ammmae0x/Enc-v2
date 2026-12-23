@@ -82,7 +82,7 @@ async def test_worker_result_records_actual_fallback_mode_and_unavailable(monkey
     monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
     first = {}
     assert await nsfw_visual.visual_score(source, profile, "thorough", outcome=first) == 0.96
-    assert first == {"status": "flagged", "mode": "balanced", "samples": 2}
+    assert first == {"status": "flagged", "mode": "balanced", "samples": 2, "planned": 8}
     monkeypatch.setattr(nsfw_visual, "_failed_until", {})
     worker.side_effect = nsfw_visual.ModelUnavailable("runtime_setup", stage="runtime_import")
     second = {}
@@ -100,17 +100,17 @@ async def test_worker_result_records_actual_fallback_mode_and_unavailable(monkey
 
 @pytest.mark.parametrize("mode,duration,results,expected", [
     ("balanced", 60, [[0.03] * 2],
-     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 2}),
+     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 2, "planned": 8}),
     ("thorough", 60, [[0.03] * 15],
-     {"status": "unavailable", "reason": "incomplete", "mode": "thorough", "samples": 15}),
+     {"status": "unavailable", "reason": "incomplete", "mode": "thorough", "samples": 15, "planned": 16}),
     ("thorough", 60, [None, [0.03] * 8],
      {"status": "no_flag", "mode": "balanced", "samples": 8}),
     ("thorough", 60, [None, [0.03] * 3],
-     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 3}),
+     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 3, "planned": 8}),
     ("balanced", 0.2, [[0.03]],
      {"status": "no_flag", "mode": "balanced", "samples": 1}),
     ("balanced", 60, [[0.03, 0.93]],
-     {"status": "flagged", "mode": "balanced", "samples": 2}),
+     {"status": "flagged", "mode": "balanced", "samples": 2, "planned": 8}),
     ("balanced", 60, [[0.03] * 8 + [0.99]],
      {"status": "unavailable", "reason": "invalid", "mode": "balanced"}),
 ])
@@ -130,3 +130,25 @@ async def test_worker_coverage_distinguishes_partial_and_complete_no_flag(
     assert outcome == expected
     assert score == (0.93 if expected["status"] == "flagged" else None)
     assert worker.await_count == len(results)
+
+
+@pytest.mark.parametrize("planned,visible", [(8, True), (16, False), (2, False), (True, False), ("8", False)])
+def test_dashboard_partial_scan_plan_is_bounded(planned, visible):
+    encoder = SimpleNamespace(enc_id="active")
+    job = SimpleNamespace(_id="active", decisions={"nsfw_scan": {
+        "status": "unavailable", "reason": "incomplete", "mode": "balanced",
+        "samples": 2, "planned": planned,
+    }})
+    result = api._nsfw_scan_summary(encoder, SimpleNamespace(stage="encode", job=job))
+    assert ("planned" in result) is visible
+    if visible:
+        assert result["planned"] == 8
+
+
+def test_dashboard_complete_no_flag_does_not_expose_partial_plan():
+    encoder = SimpleNamespace(enc_id="active")
+    job = SimpleNamespace(_id="active", decisions={"nsfw_scan": {
+        "status": "no_flag", "mode": "balanced", "samples": 2, "planned": 8,
+    }})
+    result = api._nsfw_scan_summary(encoder, SimpleNamespace(stage="encode", job=job))
+    assert "planned" not in result

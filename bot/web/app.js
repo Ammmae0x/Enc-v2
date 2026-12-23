@@ -1565,8 +1565,10 @@
  // --- Renderers ---
  function nsfwScanLabel(scan) {
   if (!scan) return null;
+  const maximum = scan.mode === "balanced" ? 8 : scan.mode === "thorough" ? 16 : 0;
+  const partial = ["flagged", "unavailable"].includes(scan.status) && Number.isInteger(scan.planned) && scan.samples < scan.planned && scan.planned <= maximum;
   const frames = Number.isInteger(scan.samples) && scan.samples > 0 && scan.samples <= 16
-   ? ` · ${scan.samples} frame${scan.samples === 1 ? "" : "s"}` : "";
+   ? partial ? ` · ${scan.samples}/${scan.planned} frames` : ` · ${scan.samples} frame${scan.samples === 1 ? "" : "s"}` : "";
   if (scan.status === "flagged") return {text: "NSFW visual flag" + frames, style: "crit"};
   if (scan.status === "no_flag") return {text: "NSFW scan: no flag" + frames, style: "info"};
   if (scan.status === "metadata_flag") return {text: "NSFW metadata flag · visual not run", style: "crit"};

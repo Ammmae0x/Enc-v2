@@ -169,6 +169,10 @@ def _nsfw_scan_summary(encoder, current):
     samples = scan.get("samples")
     if type(samples) is int and 1 <= samples <= 16:
         result["samples"] = samples
+        planned = scan.get("planned")
+        maximum = 8 if mode == "balanced" else 16
+        if status in ("flagged", "unavailable") and type(planned) is int and samples < planned <= maximum:
+            result["planned"] = planned
     return result
 
 

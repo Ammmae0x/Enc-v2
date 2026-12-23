@@ -128,6 +128,10 @@ assert.ok(unavailableScan.some(e=>e.text==="NSFW scan unavailable · model runti
 const partialScan = walk(vars.draw("encode","02","Encode",{progress:25,nsfw_scan:{status:"unavailable",reason:"incomplete",samples:3}}));
 assert.ok(partialScan.some(e=>e.text==="NSFW scan unavailable · incomplete · 3 frames"));
 assert.ok(!partialScan.some(e=>/no flag|safe/i.test(e.text??"")));
+const coverageScan = walk(vars.draw("encode","02","Encode",{progress:25,nsfw_scan:{status:"unavailable",reason:"incomplete",mode:"balanced",samples:3,planned:8}}));
+assert.ok(coverageScan.some(e=>e.text==="NSFW scan unavailable · incomplete · 3/8 frames"));
+const malformedCoverage = walk(vars.draw("encode","02","Encode",{nsfw_scan:{status:"unavailable",reason:"incomplete",mode:"balanced",samples:3,planned:16}}));
+assert.ok(malformedCoverage.some(e=>e.text==="NSFW scan unavailable · incomplete · 3 frames"));
 const cleanScan = walk(vars.activeCard({stage:"encode",progress_pct:25,nsfw_scan:{status:"no_flag",samples:8}}));
 assert.ok(cleanScan.some(e=>e.text==="NSFW scan: no flag · 8 frames"));
 assert.ok(!cleanScan.some(e=>/safe/i.test(e.text??"")));

@@ -383,6 +383,58 @@ def test_apply_cgroup_tune_caps_pools_and_threads_to_max_1_vcpus():
     assert "lp=3" in tuned_svt[tuned_svt.index("-svtav1-params") + 1]
 
 
+@pytest.mark.parametrize("as_string", [False, True])
+@pytest.mark.parametrize(("input_threads", "output_threads", "expected_input", "expected_output"), [
+    ("1", None, "1", "2"),
+    ("0", None, "2", "2"),
+    ("8", None, "2", "2"),
+    ("1", "1", "1", "1"),
+    ("8", "8", "2", "2"),
+])
+def test_cgroup_tune_bounds_input_and_output_threads_separately(
+    as_string, input_threads, output_threads, expected_input, expected_output,
+):
+    # FFmpeg applies -threads before -i to the decoder only. That must not
+    # suppress the separate encoder bound on a small Railway container.
+    argv = ["ffmpeg", "-threads", input_threads, "-i", "input clip.mkv", "-c:v", "libx264"]
+    if output_threads is not None:
+        argv += ["-threads", output_threads]
+    argv += ["output clip.mkv"]
+    command = shlex.join(argv) if as_string else argv
+    tuned, _note = encode_mod.apply_cgroup_tune(
+        command, cgroup_mem_bytes=1024**3, cgroup_vcpus=8.0,
+    )
+    if as_string:
+        tuned = shlex.split(tuned)
+    input_end = tuned.index("-i") + 2
+    input_options, output_options = tuned[:input_end], tuned[input_end:]
+    assert input_options[input_options.index("-threads") + 1] == expected_input
+    assert output_options.count("-threads") == 1
+    assert output_options[output_options.index("-threads") + 1] == expected_output
+    assert tuned[-1] == "output clip.mkv"
+
+
+@pytest.mark.parametrize(("explicit", "expected"), [("1", "1"), ("8", "2"), ("0", "2")])
+def test_cgroup_tune_preserves_specific_output_thread_precedence(explicit, expected):
+    argv = ["ffmpeg", "-threads", "1", "-i", "in.mkv", "-c:v", "libx264",
+            "-threads:v:0", explicit, "out.mkv"]
+    tuned, _ = encode_mod.apply_cgroup_tune(argv, cgroup_mem_bytes=1024**3, cgroup_vcpus=8.0)
+    output = tuned[tuned.index("-i") + 2:]
+    # Generic fallback must precede the stream-specific override, never
+    # override a smaller user-requested video thread count at the end.
+    assert output.index("-threads") < output.index("-threads:v:0")
+    assert output[output.index("-threads") + 1] == "2"
+    assert output[output.index("-threads:v:0") + 1] == expected
+
+
+def test_cgroup_tune_caps_specific_decoder_threads_without_losing_encoder_cap():
+    argv = ["ffmpeg", "-threads:v", "10", "-i", "in.mkv", "-c:v", "libx264", "out.mkv"]
+    tuned, _ = encode_mod.apply_cgroup_tune(argv, cgroup_mem_bytes=1024**3, cgroup_vcpus=8.0)
+    assert tuned[tuned.index("-threads:v") + 1] == "2"
+    output = tuned[tuned.index("-i") + 2:]
+    assert output[output.index("-threads") + 1] == "2"
+
+
 # ======================================================================
 # 3. extract_forward_chat_id() avoids deprecated forward_from_chat
 # ======================================================================

@@ -17,8 +17,12 @@ const el=(...args)=>new Node(...args);
 const root=new Node("div"),actions=new Node("div");
 const S={view:"settings",setCat:"general",setSearch:"",pending:{another:true}};
 const data={values:{nsfw_visual_mode:"off",another:false},choices:{nsfw_visual_mode:["off","balanced","thorough"]},profiles:[]};
-let resolve,requests=[];
-const env={S,$:id=>id==="view-root"?root:actions,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
+let resolve,requests=[],nextTimer=0;
+const timers=new Map();
+const env={S,AbortController,
+ setTimeout:(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;},
+ clearTimeout:id=>timers.delete(id),
+ $:id=>id==="view-root"?root:actions,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
  GROUPS:[{id:"general",label:"General",keys:["nsfw_visual_mode","another"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
  titleCase:s=>String(s).replace(/^./,c=>c.toUpperCase()),
  Option:function(label,value){return Object.assign(el("option","",label),{value});},
@@ -32,7 +36,9 @@ const settle=()=>new Promise(r=>setImmediate(r));
  env.draw(data);
  const test=find("Test Thorough").click();
  await settle();
- assert.deepEqual(JSON.parse(JSON.stringify(requests)),[["/api/settings/nsfw-test",{mode:"thorough"}]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(requests.map(r=>r.slice(0,2)))),[["/api/settings/nsfw-test",{mode:"thorough"}]]);
+ assert.ok(requests[0][2],"probe should use an abort signal");
+ assert.equal(timers.size,1);
  assert.equal(S.pending.another,true);
  assert.equal(find("Test Balanced").disabled,true);
  env.draw(data);
@@ -44,4 +50,28 @@ const settle=()=>new Promise(r=>setImmediate(r));
  assert.equal(find("Test Balanced").disabled,false);
  env.draw(data);
  assert.ok(walk(root).some(n=>String(n.text).includes("synthetic inference succeeded")));
+ assert.equal(timers.size,0);
+ const stalled=find("Test Balanced").click();
+ await settle();
+ const staleResolve=resolve;
+ assert.equal(find("Test Thorough").disabled,true);
+ const watchdog=[...timers.values()][0];
+ assert.ok(watchdog.ms>=25000&&watchdog.ms<=45000,"client deadline must allow bounded server diagnostic");
+ watchdog.fn();
+ await stalled;
+ assert.equal(requests[1][2].aborted,true);
+ assert.equal(timers.size,0);
+ assert.ok(walk(root).some(n=>String(n.text).includes("exceeded")));
+ assert.equal(find("Test Balanced").disabled,false);
+ assert.equal(S.pending.another,true);
+ const retry=find("Test Thorough").click();
+ await settle();
+ staleResolve({ok:true,status:"ready",mode:"balanced",cap_mib:384});
+ await settle();
+ assert.equal(find("Test Thorough").disabled,true,"late response cannot clear newer in-flight test");
+ resolve({ok:true,status:"ready",mode:"thorough",cap_mib:384});
+ await retry;
+ assert.ok(walk(root).some(n=>String(n.text).includes("Thorough: Runtime ready")));
+ assert.equal(S.pending.another,true);
+ assert.equal(timers.size,0);
 })().catch(e=>{console.error(e);process.exitCode=1;});

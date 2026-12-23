@@ -59,7 +59,10 @@ def _plan(profile, mode):
     if not math.isfinite(duration) or duration <= 0:
         return [], 0
     width, height = int(profile.get("width") or 0), int(profile.get("height") or 0)
-    return visual_scan_policy.sample_plan(start, duration, width, height, mode)
+    primary = next((stream for stream in profile.get("video_streams") or []
+                    if isinstance(stream, dict) and not (stream.get("disposition") or {}).get("attached_pic")), {})
+    return visual_scan_policy.sample_plan(start, duration, width, height, mode,
+                                          frame_count=primary.get("nb_frames"))
 
 
 def _valid_scores(scores):

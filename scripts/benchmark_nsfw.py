@@ -123,7 +123,7 @@ def automatic_plan(source, mode):
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
              "-show_entries", "format=start_time,duration:format_tags:"
-             "stream=codec_type,width,height,start_time,duration:stream_tags:stream_disposition=attached_pic",
+             "stream=codec_type,width,height,start_time,duration,nb_frames:stream_tags:stream_disposition=attached_pic",
              "-of", "json", str(source)],
             capture_output=True, timeout=10, check=False,
         )
@@ -152,7 +152,7 @@ def automatic_plan(source, mode):
         start, length = MEDIA_TIMING.visual_track_seek_window(window)
         primary = videos[0]
         return SCAN_POLICY.sample_plan(start, length, int(primary.get("width") or 0),
-                                       int(primary.get("height") or 0), mode)
+                                       int(primary.get("height") or 0), mode, frame_count=primary.get("nb_frames"))
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, OverflowError, AttributeError):
         return [], 0
 

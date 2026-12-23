@@ -294,3 +294,46 @@ def test_same_label_hardlinks_do_not_inflate_independent_sources(tmp_path, monke
     assert data["entries"] == 2 and data["unique_sources"] == 1
     assert data["repeated_sources"] is True
     assert data["summary"]["negative_specificity_all_labelled_ci95"] is None
+
+
+def test_benchmark_reports_separate_measured_worker_and_decoder_peaks(monkeypatch, tmp_path):
+    payload = {"scores": [0.2], "decoded": 1, "inference_errors": 0,
+               "peak_rss_mib": 123.4, "decoder_peak_rss_mib": 65.2,
+               "not_diagnostic": "private-path"}
+    proc = Mock(pid=12345, returncode=0)
+    proc.communicate.return_value = (json.dumps(payload).encode(), None)
+    proc.poll.return_value = 0
+    monkeypatch.setattr(bench.subprocess, "Popen", Mock(return_value=proc))
+    row = bench.run_worker(tmp_path / "private.mp4", [0], "balanced", 384, {})
+    assert row["worker_peak_rss_mib"] == 123.4
+    assert row["decoder_peak_rss_mib"] == 65.2
+    assert row["decoded"] == 1 and row["inference_errors"] == 0
+    payload.update(scores=[], decoded=0)
+    proc.communicate.return_value = (json.dumps(payload).encode(), None)
+    empty = bench.run_worker(tmp_path / "private.mp4", [0], "balanced", 384, {})
+    assert empty["status"] == "unavailable" and empty["reason"] == "no_frames"
+    assert "private-path" not in json.dumps(row)
+    info = bench.resource_summary([row, {"status": "unavailable"}])
+    assert info["worker_peak_rss_mib_max"] == 123.4
+    assert info["decoder_peak_rss_mib_max"] == 65.2
+    assert info["worker_peak_rss_reported"] == 1 and info["decoder_peak_rss_reported"] == 1
+    missing = bench.resource_summary([{"status": "unavailable"}])
+    assert missing["worker_peak_rss_mib_max"] is None
+    assert missing["worker_peak_rss_reported"] == 0
+
+
+def test_benchmark_keeps_sanitized_setup_failure_and_measured_rss(monkeypatch, tmp_path):
+    payload = {"failure": "runtime_setup", "stage": "runtime_import",
+               "error_kind": "import", "allocation_failure": False, "peak_rss_mib": 124.9,
+               "decoder_peak_rss_mib": "private-path", "raw": "private-path"}
+    proc = Mock(pid=12345, returncode=2)
+    proc.communicate.return_value = (json.dumps(payload).encode(), None)
+    proc.poll.return_value = 2
+    monkeypatch.setattr(bench.subprocess, "Popen", Mock(return_value=proc))
+    monkeypatch.setattr(bench.os, "killpg", Mock())
+    row = bench.run_worker(tmp_path / "private.mp4", [0], "balanced", 384, {})
+    assert row["status"] == "unavailable" and row["sampled"] == 0 and row["planned"] == 1
+    assert row["reason"] == "runtime_setup" and row["stage"] == "runtime_import"
+    assert row["worker_peak_rss_mib"] == 124.9
+    assert row["decoder_peak_rss_mib"] is None
+    assert "private-path" not in json.dumps(row)

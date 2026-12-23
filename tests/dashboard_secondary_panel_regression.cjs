@@ -6,11 +6,15 @@ const app = fs.readFileSync(process.argv[2],"utf8");
 const deferred = () => { let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}; };
 const requests=[], views=[], chrome=[], notices=[], timers=[];
 const state={view:"history",seq:0,pollMs:5000,backoffMs:5000,sseLive:true,sseOverviewAt:100,sseOverviewVersion:0,es:{},qAddOpen:false};
-const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
+const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],dataset:{},scrollLeft:0,
+ querySelectorAll(selector){return selector==="[data-analytics-table]"?this.children.flatMap(n=>n.dataset?.analyticsTable?[n]:n.querySelectorAll?.(selector)||[]):[];},
+ setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
 let slot=null, scrollY=0, maxScroll=1000;
 const window={get scrollY(){return scrollY;},scrollTo({top}){scrollY=Math.min(top,maxScroll);}};
 const render=(view,data)=>{
+ const previous=views.at(-1)?.view;
  views.push({view,data});
+ if(view==="history" && previous==="history" && slot) return;
  slot=(view==="history"||view==="ops")?makeNode("section","secondary-panel"):null;
 };
 const env=vm.createContext({
@@ -18,7 +22,8 @@ const env=vm.createContext({
  clearTimeout:()=>{},setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},endpoint:()=>"/api/"+state.view,
  RENDERERS:{history:d=>render("history",d),ops:d=>render("ops",d),queue:d=>render("queue",d)},
  updateChrome:(d,offline)=>chrome.push({d,offline}),toast:t=>notices.push(t),
- el:makeNode,btn:(label,handler)=>({label,handler}),analyticsCard:data=>{maxScroll=1000;return makeNode("section","analytics",data.tag);},
+ el:makeNode,btn:(label,handler)=>({label,handler}),analyticsCard:data=>{maxScroll=1000;const card=makeNode("section","analytics",data.tag);
+  for(const key of (data.tables||[])){const t=makeNode("div","table-wrap");t.dataset.analyticsTable=key;card.append(t);}return card;},
  webhookCard:data=>makeNode("section","webhooks",data.tag),$:()=>({querySelector:()=>slot}),
  req:(path,body,signal)=>{
   const d=deferred();requests.push({path,d,signal});
@@ -47,6 +52,22 @@ const get=(path)=>requests.filter(r=>r.path===path).at(-1);
  get("/api/analytics").d.resolve({tag:"fresh"});await retried;
  assert.equal(slot.children[0].text,"fresh");
  assert.equal(views.length,1,"Retry should only update the optional panel");
+ const stable=env.refresh();
+ get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+ get("/api/analytics").d.resolve({tag:"tables",tables:["Preset","Codec"]});await stable;
+ const mounted=slot;
+ const [preset,codec]=slot.querySelectorAll("[data-analytics-table]");
+ preset.scrollLeft=170;codec.scrollLeft=95;
+ const polling=env.refresh();
+ get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+ assert.equal(slot,mounted);
+ assert.equal(slot.querySelectorAll("[data-analytics-table]")[0],preset);
+ // The user can keep scrolling while the analytics request is loading.
+ preset.scrollLeft=210;
+ get("/api/analytics").d.resolve({tag:"updated tables",tables:["Codec","Preset"]});await polling;
+ const [newCodec,newPreset]=slot.querySelectorAll("[data-analytics-table]");
+ assert.equal(newCodec.scrollLeft,95);
+ assert.equal(newPreset.scrollLeft,210);
  state.view="ops";
  const ops=env.refresh();
  get("/api/ops").d.resolve({logs:[1]});await flush();

@@ -1832,11 +1832,13 @@
   card.append(trends, pills);
   for (const [label, rows] of [["Preset", data.presets], ["Codec", data.codecs]]) {
    if (!rows.length) continue;
-   card.append(makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
+   const table = makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
     const tr = el("tr");
     for (const cell of [r.name, r.jobs, fmtNum(r.avg_saved_pct, "%", 1), fmtNum(r.saved_gb), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
     return tr;
-   })));
+   }));
+   table.dataset.analyticsTable = label;
+   card.append(table);
   }
   return card;
  }
@@ -3065,7 +3067,10 @@
   pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
   nodes.push(chartCard, bar, tbl, pager);
   if (d.analytics) nodes.push(analyticsCard(d.analytics));
-  else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
+  else if (d.secondaryPending) {
+   // Keep the independently loaded analytics panel readable during a poll.
+   nodes.push(root.querySelector(".secondary-panel") || secondaryPanelPlaceholder("preset efficiency"));
+  }
   if (bar.parentNode === root || tbl.parentNode === root) {
    // Keep unchanged controls and rows mounted. A poll with identical history
    // doesn't need to recreate 50 rows, restart thumbnail views, or steal focus.
@@ -3656,7 +3661,14 @@
    const data = await reqSnapshot(path, ctrl.signal);
    if (!current()) return;
    const stillAtInitialScroll = deferredScroll && Math.abs(window.scrollY - deferredScroll.actual) <= 0.5;
+   const tableScroll = history ? new Map(Array.from(slot.querySelectorAll("[data-analytics-table]"),
+    table => [table.dataset.analyticsTable, table.scrollLeft])) : null;
    slot.replaceChildren(history ? analyticsCard(data) : webhookCard(data));
+   if (tableScroll) {
+    for (const table of slot.querySelectorAll("[data-analytics-table]")) {
+     if (tableScroll.has(table.dataset.analyticsTable)) table.scrollLeft = tableScroll.get(table.dataset.analyticsTable);
+    }
+   }
    // The primary view may have been shorter than the remembered viewport.
    // Complete restoration only when the reader has not scrolled elsewhere.
    if (stillAtInitialScroll) window.scrollTo({ left: 0, top: deferredScroll.top, behavior: "instant" });

@@ -2758,9 +2758,19 @@
    viewport = {left:oldTable.scrollLeft, anchor:anchor?.dataset.historyRow
     ? {id:anchor.dataset.historyRow, top:anchor.getBoundingClientRect().top} : null};
   }
-  const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm");
+  const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm history-export");
   expBtn.disabled = !totalCount;
-  $("view-actions").replaceChildren(expBtn);
+  const viewActions = $("view-actions");
+  let refreshHistory = viewActions.querySelector(".history-refresh");
+  if (!refreshHistory) refreshHistory = btn("Refresh History", () => refresh(), "btn sm history-refresh");
+  if (refreshHistory.parentNode === viewActions) {
+   // Preserve the manual refresh control and its focus while replacing the
+   // export button's frozen count/query with the new committed snapshot.
+   for (const child of Array.from(viewActions.children)) if (child !== refreshHistory) child.remove();
+   viewActions.insertBefore(expBtn, refreshHistory);
+  } else {
+   viewActions.replaceChildren(expBtn, refreshHistory);
+  }
   const kpi = el("section", "kpi-grid");
   const count = sum.total_jobs ?? totalCount;
   const measured = Number.isInteger(sum.measured_size_jobs) ? sum.measured_size_jobs : null;

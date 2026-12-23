@@ -118,6 +118,22 @@ assert.equal(document.activeElement,input,"Typing resumes in the same search fie
 assert.deepEqual([input.selectionStart,input.selectionEnd,input.selectionDirection],[4,11,"forward"]);
 assert.equal(input.attributes["aria-label"],"Search encode history");
 $("view-actions").children[0].click(); assert.equal(exported.query,"q=clip&category=nsfw");
+// History does not continuously poll; requesting the latest results must
+// preserve the active page and unsubmitted search instead of running Search.
+const refreshHistory=all($("view-actions")).find(n=>n.text==="Refresh History");
+assert.ok(refreshHistory,"History needs a manual refresh without changing filters");
+const beforeManual=refreshes;
+refreshHistory.click();
+assert.equal(refreshes,beforeManual+1);
+assert.equal(state.hist.page,2);
+assert.equal(state.hist.q,"clip");
+assert.equal(state.hist.searchDraft,"unsubmitted Arabic عمار");
+refreshHistory.focus();
+env.renderHistory({page:2,total:52,items:[media,legacy]});
+assert.equal(all($("view-actions")).find(n=>n.text==="Refresh History"),refreshHistory,"refresh keeps its own native control mounted");
+assert.equal(document.activeElement,refreshHistory);
+$("view-actions").children[0].click();
+assert.equal(exported.count,52,"export uses the refreshed snapshot count");
 // Choosing a filter or sort commits the visible search draft with that action.
 const preset=filter("All presets"); preset.focus();
 env.renderHistory({page:2,total:51,items:[media,legacy]});
@@ -144,8 +160,10 @@ assert.ok(removed.children.some(o=>o.value==="removed preset"),"An active filter
 assert.equal(removed.value,"removed preset");
 removed.value=""; removed.events.change(); assert.equal(state.hist.preset,"");
 assert.ok(withClass($("view-root"),"history-toolbar").length===1);
+assert.ok(all($("view-actions")).some(n=>n.text==="Refresh History" && !n.disabled),"Empty History must remain refreshable");
 assert.match(css,/\.history-toolbar select\{min-width:0;max-width:100%\}/);
 assert.match(css,/\.history-toolbar select,\.history-toolbar input,\.history-toolbar button\{min-height:44px\}/);
+assert.match(css,/\.history-refresh,\.history-export\{min-height:44px\}/,"History header actions have mobile-sized tap targets");
 
 // The aggregate may save bytes while the unweighted average job grows.
 // Missing legacy sizes must not be counted as real zero-byte files.

@@ -36,9 +36,13 @@ _loaded = False
 
 def is_enabled(state: Any = None) -> bool:
     """Return True only when job_timeline_enabled is explicitly turned on."""
-    from bot.utils.intel_settings import get_runtime_flag
+    if state is None:
+        from bot.config import _bot, conf
 
-    return bool(get_runtime_flag("job_timeline_enabled", False, state))
+        # Live settings are stored on _bot. Only fall back to the startup
+        # configuration until the runtime flag has been initialized.
+        return bool(getattr(_bot, "job_timeline_enabled", getattr(conf, "job_timeline_enabled", False)))
+    return bool(getattr(state, "job_timeline_enabled", False))
 
 
 def hash_ffmpeg_args(args: Any) -> str | None:

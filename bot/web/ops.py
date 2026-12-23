@@ -135,14 +135,24 @@ def _history_display_value(rec: dict[str, Any], key: str) -> Any:
         num = _finite_float(val)
         if num is not None:
             return num if num > 0 else None
-        # Some legacy exports stored ISO timestamps rather than epoch seconds.
-        # Retain those instead of trading false epoch dates for missing dates.
+        # Legacy naive ISO timestamps are interpreted in the configured display
+        # timezone by sorting and daily aggregation. Make that timezone explicit
+        # so a browser in another timezone (or a CSV reader) sees the same instant.
         if isinstance(val, str):
             try:
-                datetime.fromisoformat(val.strip())
-            except ValueError:
+                dt = datetime.fromisoformat(val.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=get_display_tz())
+                stamp = dt.timestamp()
+                if not math.isfinite(stamp) or stamp <= 0:
+                    return None
+                # Browser ISO parsing requires minute-aligned UTC offsets.
+                offset = dt.utcoffset()
+                if offset is not None and offset.total_seconds() % 60:
+                    dt = dt.astimezone(UTC)
+                return dt.isoformat()
+            except (OSError, OverflowError, ValueError):
                 return None
-            return val.strip()
         return None
     return None if isinstance(val, float) and not math.isfinite(val) else val
 

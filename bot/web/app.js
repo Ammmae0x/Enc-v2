@@ -683,6 +683,10 @@
  // refreshes should not restart a failed image or an explicit pending retry.
  const HISTORY_THUMB_TILES = new Map();
  const HISTORY_THUMB_TILE_LIMIT = 100;
+ // Optional Watch bookmarks are page-local, bounded, and scoped to the exact
+ // History row and file variant. They never auto-seek on opening a player.
+ const WATCH_POSITIONS = new Map();
+ const WATCH_POSITION_LIMIT = 100;
  // Native lazy images can all request Telegram simultaneously within the
  // browser's preload margin. On a one-download container that turns a page
  // of thumbnails into a queue of timed-out requests ahead of the player.
@@ -881,6 +885,30 @@
   };
   let compatible = false, closed = false, diagnostic = null, resumeAt = null;
   let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false, playbackState = null;
+  let positionTouched = false, metadataReady = false;
+  const bookmarkKey = () => JSON.stringify([row.history_id, original]);
+  const bookmarkLabel = sec => {
+   const n = Math.floor(sec), h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60;
+   const p = v => String(v).padStart(2, "0");
+   return (h ? p(h) + ":" : "") + p(m) + ":" + p(s);
+  };
+  const saveBookmark = () => {
+   // An immediate close, or switching away while a file has only loaded
+   // metadata, must not erase a previously captured playback position.
+   if (!positionTouched || !row.history_id) return;
+   const key = bookmarkKey(), position = resumeAt ?? lastPlaybackTime;
+   WATCH_POSITIONS.delete(key);
+   if (!video.ended && Number.isFinite(position) && position >= 2) {
+    WATCH_POSITIONS.set(key, position);
+    while (WATCH_POSITIONS.size > WATCH_POSITION_LIMIT) WATCH_POSITIONS.delete(WATCH_POSITIONS.keys().next().value);
+   }
+  };
+  const refreshBookmark = () => {
+   const previous = WATCH_POSITIONS.get(bookmarkKey());
+   resumeBookmark.hidden = positionTouched || !Number.isFinite(previous);
+   resumeBookmark.disabled = !metadataReady || diagnosed || !Number.isFinite(video.duration) || video.duration <= 0;
+   if (!resumeBookmark.hidden) resumeBookmark.textContent = "Resume @ " + bookmarkLabel(previous);
+  };
   const showPlaybackState = (state, label, detail, tone) => {
    if (closed || (diagnosed && state !== "error") || playbackState === state) return;
    playbackState = state;
@@ -917,7 +945,12 @@
   video.onseeking = seekingPlayback;
   video.onplaying = () => showPlaybackState("playing", "Playing", "Video is playing.", "ok");
   video.onpause = readyPlayback;
-  video.onended = readyPlayback;
+  video.onended = () => {
+   positionTouched = true;
+   saveBookmark();
+   refreshBookmark();
+   readyPlayback();
+  };
   const rememberPosition = (seeked = false) => {
    if (closed || video.error || !Number.isFinite(video.currentTime)) return;
    if (resumeAt != null) {
@@ -928,6 +961,10 @@
     resumeSeekFailed = false;
    }
    lastPlaybackTime = Math.max(0, video.currentTime);
+   if (metadataReady && (seeked || lastPlaybackTime > 0)) {
+    positionTouched = true;
+    refreshBookmark();
+   }
   };
   video.ontimeupdate = () => rememberPosition();
   video.onseeked = () => { rememberPosition(true); readyPlayback(); };
@@ -973,12 +1010,17 @@
    // encoded files can have different trims/durations, so a deliberate
    // source switch starts that file independently at the beginning.
    if (useOriginal === original) preservePosition();
-   else { resumeAt = null; lastPlaybackTime = 0; }
+   else {
+    saveBookmark();
+    resumeAt = null; lastPlaybackTime = 0; positionTouched = false;
+   }
+   metadataReady = false;
    resumeSeekFailed = false;
    original = useOriginal;
    compatible = alternate;
    diagnosed = false;
    updateVariant();
+   refreshBookmark();
    alt.textContent = compatible ? "Retry compatible copy" : "Try compatible copy";
    notice.hidden = true;
    playbackState = null;
@@ -997,8 +1039,20 @@
   const alt = btn("Try compatible copy", () => choose(true), "btn sm primary");
   const retry = btn("Retry encoded", () => choose(false), "btn sm");
   const download = downloadLink(row.history_id, "Download encoded");
-  actions.append(retry, alt);
+  const resumeBookmark = el("button", "btn sm", "Resume");
+  resumeBookmark.type = "button";
+  resumeBookmark.addEventListener("click", () => {
+   const previous = WATCH_POSITIONS.get(bookmarkKey());
+   if (closed || positionTouched || !metadataReady || diagnosed || !Number.isFinite(previous)
+       || !Number.isFinite(video.duration) || video.duration <= 0) return;
+   resumeAt = previous;
+   positionTouched = true;
+   restorePosition();
+   refreshBookmark();
+  });
+  actions.append(resumeBookmark, retry, alt);
   updateVariant();
+  refreshBookmark();
   notice.append(message);
   video.onerror = () => {
    if (closed || video.error?.code === 1) return;
@@ -1007,6 +1061,7 @@
    // must not overwrite a specific response or initiate another Telegram HEAD.
    if (diagnosed) return;
    diagnosed = true;
+   refreshBookmark();
    showPlaybackState("error", "", "", "warn");
    const network = video.error?.code === 2;
    const variantName = original ? "original" : "encoded";
@@ -1065,10 +1120,12 @@
   };
   video.onloadedmetadata = () => {
    if (closed) return;
+   metadataReady = true;
    cancelDiagnostic();
    diagnosed = false;
    notice.hidden = true;
    restorePosition();
+   refreshBookmark();
    readyPlayback();
   };
   video.oncanplay = () => {
@@ -1077,6 +1134,7 @@
   };
   video.ondurationchange = () => {
    if (resumeSeekFailed) restorePosition();
+   refreshBookmark();
   };
   video.src = sourceUrl();
   const tools = el("div", "toolbar");
@@ -1085,6 +1143,7 @@
   dialog.append(variants, sourceHint, video, playbackStatus, tools, notice);
   dialog.addEventListener("close", () => {
    if (closed) return;
+   saveBookmark();
    closed = true;
    historyWatchCount = Math.max(0, historyWatchCount - 1);
    cancelDiagnostic();

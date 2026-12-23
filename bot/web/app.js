@@ -1455,8 +1455,18 @@
    await mutate("/api/queue/configure",body,"Job updated");
    dialog.close();
   }, "btn primary"));
+  const inspectCtrl = new AbortController();
+  const closeInspection = () => inspectCtrl.abort();
+  dialog.addEventListener("close", closeInspection, { once: true });
+  let timedOut = false, onAbort;
+  const stopped = new Promise((_, reject) => {
+   onAbort = () => reject(Object.assign(new Error("Inspection interrupted"), { name: "AbortError" }));
+   inspectCtrl.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const deadline = setTimeout(() => { timedOut = true; inspectCtrl.abort(); }, 30000);
   try {
-   const {inspection} = await req("/api/queue/inspect?id=" + encodeURIComponent(it.id));
+   const {inspection} = await Promise.race([req("/api/queue/inspect?id=" + encodeURIComponent(it.id), undefined, inspectCtrl.signal), stopped]);
+   if (!dialog.open || inspectCtrl.signal.aborted) return;
    tracks.replaceChildren();
    for (const [key,label,streams] of [["audio_map","Audio",inspection.audio],["sub_map","Subtitles",inspection.subtitles]]) {
     if (!streams?.length) continue;
@@ -1472,7 +1482,13 @@
     tracks.append(btn("Reset " + label, () => { maps[key] = null; boxes.forEach(b => { b.checked = true; }); }, "btn xs"));
    }
    if (!tracks.childElementCount) tracks.textContent = "Track selection becomes available once the source is downloaded.";
-  } catch (_) { tracks.textContent = "Track information unavailable."; }
+  } catch (_) {
+   if (dialog.open) tracks.textContent = timedOut ? "Track inspection timed out. Reopen Configure to retry." : "Track information unavailable.";
+  } finally {
+   clearTimeout(deadline);
+   dialog.removeEventListener("close", closeInspection);
+   inspectCtrl.signal.removeEventListener("abort", onAbort);
+  }
  }
  let selectedJob = "", selectedMode = "softsub";
  const QUEUE_UPLOAD_STATE = new WeakMap();

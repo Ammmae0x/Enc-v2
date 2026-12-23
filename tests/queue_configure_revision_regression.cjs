@@ -6,18 +6,29 @@ const app = fs.readFileSync(process.argv[2], "utf8");
 const make = (tag, cls="", text="") => ({
  tag, cls, text, value:"", children:[], append(...xs){this.children.push(...xs);},
  replaceChildren(...xs){this.children=xs;}, get childElementCount(){return this.children.length;},
- close(){this.closed=true;this.open=false;},
+ events:new Map(),
+ addEventListener(name,fn){this.events.set(name,fn);},
+ removeEventListener(name,fn){if(this.events.get(name)===fn)this.events.delete(name);},
+ close(){this.closed=true;this.open=false;this.events.get("close")?.();},
 });
 const walk = n=>[n,...n.children.flatMap(walk)];
 let dialog, current, sent=[], requests=[], conflictOnce=false, deferQueue=false, resolveQueue;
+let deferInspect=false, inspectSignal, resolveInspect, timerID=0;
+const timers=new Map();
 const env=vm.createContext({
+ AbortController,
+ setTimeout:fn=>{const id=++timerID;timers.set(id,fn);return id;},
+ clearTimeout:id=>timers.delete(id),
  studio:()=>dialog=Object.assign(make("dialog"),{open:true}),el:make,
  choices:(options,value)=>Object.assign(make("select"),{options,value:String(value??"")}),
  field:(label,control)=>{const n=make("field","",label);n.append(control);return n;},
  btn:(label,click)=>Object.assign(make("button","",label),{click}),
- req:async path=>{
+ req:async (path,_body,signal)=>{
   requests.push(path);
-  if(path.startsWith("/api/queue/inspect")) return {inspection:{audio:[],subtitles:[]}};
+  if(path.startsWith("/api/queue/inspect")) {
+   inspectSignal=signal;
+   return deferInspect?new Promise(resolve=>{resolveInspect=resolve;}):{inspection:{audio:[],subtitles:[]}};
+  }
   if(path==="/api/queue") return deferQueue ? new Promise(resolve=>{resolveQueue=resolve;}) : current;
   throw Error("Unexpected endpoint "+path);
  },
@@ -78,4 +89,26 @@ const open=async(state)=>{
  walk(dialog).find(n=>n.tag==="field"&&n.text==="Preset").children[0].value="";
  await walk(dialog).find(n=>n.tag==="button"&&n.text==="Save changes").click();
  assert.equal(sent.at(-1).body.preset,"","explicitly choosing Default clears the missing override");
+ deferInspect=true;
+ const inspection=env.configureJob(item,{presets:["fast"],revision:40});
+ const firstDialog=dialog;
+ const firstTracks=walk(firstDialog).find(n=>n.tag==="section");
+ assert.ok(inspectSignal,"configure inspection needs an abort signal");
+ assert.equal(timers.size,1,"configure inspection must have a deadline");
+ firstDialog.close();
+ assert.equal(inspectSignal.aborted,true,"closing Configure cancels read-only inspection");
+ await inspection;
+ assert.equal(timers.size,0);
+ resolveInspect({inspection:{audio:[{index:0,language:"eng",codec:"aac"}],subtitles:[]}});
+ await Promise.resolve();
+ assert.equal(firstTracks.children.length,0,"late response cannot populate a closed dialog");
+ const timeout=env.configureJob(item,{presets:["fast"],revision:40});
+ const timeoutTracks=walk(dialog).find(n=>n.tag==="section");
+ [...timers.values()][0]();
+ await timeout;
+ assert.equal(inspectSignal.aborted,true);
+ assert.match(timeoutTracks.textContent,/timed out/i);
+ assert.equal(timers.size,0);
+ assert.ok(dialog.open,"timeout must not discard other configuration fields");
+ deferInspect=false;
 })().catch(error=>{console.error(error);process.exitCode=1;});

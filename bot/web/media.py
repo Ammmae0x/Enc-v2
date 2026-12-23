@@ -307,7 +307,38 @@ async def _history_thumbnail(key, chat, message_id):
             return web.Response(body=data, content_type=mime)
 
 
+@asynccontextmanager
+async def _watch_media_disconnect(request):
+    """Release read-only media work if its browser aborts a Range or HEAD."""
+    if not isinstance(request, web.Request):
+        yield
+        return
+    owner = asyncio.current_task()
+
+    async def monitor():
+        while True:
+            transport = request.transport
+            if transport is None or transport.is_closing():
+                owner.cancel()
+                return
+            await asyncio.sleep(0.1)
+
+    watcher = asyncio.create_task(monitor())
+    try:
+        yield
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
 async def telegram(request, *, session=None):
+    # The AppRunner intentionally uses its default cancellation policy. Scope
+    # disconnect cancellation to read-only media rather than mutating routes.
+    async with _watch_media_disconnect(request):
+        return await _telegram_media(request, session=session)
+
+
+async def _telegram_media(request, *, session=None):
     key = request.match_info["history_id"]
     history = _bot.encode_history
     records = history.get("records") if isinstance(history, dict) else None

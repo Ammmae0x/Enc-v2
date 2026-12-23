@@ -221,3 +221,68 @@ async def test_cancelled_thumbnail_keeps_slots_until_decode_finishes(history_cli
     assert media.slots._value == 2
     assert key not in media._thumb_locks
     assert key not in media.thumbs
+
+
+async def test_reopened_watch_releases_disconnected_range_slots(monkeypatch):
+    """Production AppRunner leaves handlers running after disconnect by default."""
+    from aiohttp import ClientSession, TCPConnector
+
+    row = {"output_chat": -100, "output_msg": 81, "name": "synthetic.webm"}
+    monkeypatch.setattr(_bot, "encode_history", {"records": [row]})
+    monkeypatch.setattr(media, "slots", asyncio.BoundedSemaphore(2))
+    monkeypatch.setattr(media, "MEDIA_HEAD_SLOT_TIMEOUT", 0.5)
+    monkeypatch.setattr(media, "STREAM_TIMEOUT", 10)
+    started = asyncio.Event()
+    released = asyncio.Event()
+    stopped = asyncio.Event()
+    count = 0
+    closed_count = 0
+
+    @asynccontextmanager
+    async def gate():
+        yield
+
+    async def stream(item, **kwargs):
+        nonlocal count, closed_count
+        count += 1
+        if count == 2:
+            started.set()
+        try:
+            yield b"x" * 16
+            await stopped.wait()
+            yield b"x" * 1008
+        finally:
+            closed_count += 1
+            if closed_count == 2:
+                released.set()
+
+    monkeypatch.setattr(media.tg_gate, "media_download_slot", gate)
+    monkeypatch.setattr(media.tg_gate, "execute", AsyncMock(return_value=media_item()))
+    monkeypatch.setattr(media.pyro, "stream_media", stream)
+
+    runner = web.AppRunner(server.create_app("test-only"), access_log=None, shutdown_timeout=1)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    host, port = runner.addresses[0]
+    url = f"http://{host}:{port}/api/media/stream/{media.history_id(row)}"
+    try:
+        async with ClientSession(connector=TCPConnector(force_close=True),
+                                 headers={"Authorization": "Bearer test-only"}) as client:
+            stale = await asyncio.gather(*[
+                client.get(url, headers={"Range": "bytes=0-1023"}) for _ in range(2)
+            ])
+            await asyncio.wait_for(started.wait(), 2)
+            for response in stale:
+                assert response.status == 206
+                assert await response.content.readexactly(16) == b"x" * 16
+                response.close()
+            # A subsequent browser request should work while both old streams
+            # are waiting, without waiting for the Telegram chunk timeout.
+            async with client.head(url) as head:
+                assert head.status == 200
+            await asyncio.wait_for(released.wait(), 1)
+            assert media.slots._value == 2
+    finally:
+        stopped.set()
+        await runner.cleanup()

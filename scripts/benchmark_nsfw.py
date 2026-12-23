@@ -1,8 +1,8 @@
 """Offline, aggregate-only evaluation of the Enc-v2 visual NSFW worker.
 
 Use an explicitly labelled, authorized local evaluation set, not a live queue.
-The manifest supplies sample timestamps so this measures that sampling plan,
-not the bot's automatic selection, metadata rules or Railway deployment.
+Omit sample timestamps to use the shared video frame planner, or provide an
+explicit plan. This does not evaluate metadata rules or Railway deployment.
 
 Example:
     python scripts/benchmark_nsfw.py --manifest labelled.json \
@@ -27,6 +27,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "bot" / "utils" / "nsfw_visual_worker.py"
 POLICY = ROOT / "bot" / "utils" / "visual_scan_policy.py"
+TIMING = ROOT / "bot" / "utils" / "media_timing.py"
 MAX_ITEMS = 1000
 MAX_MANIFEST_BYTES = 1024 * 1024
 
@@ -49,6 +50,7 @@ def load_worker():
 
 
 SCAN_POLICY = load_local_module("enc_nsfw_scan_policy", POLICY)
+MEDIA_TIMING = load_local_module("enc_media_timing", TIMING)
 
 
 def load_manifest(path, mode):
@@ -62,15 +64,18 @@ def load_manifest(path, mode):
     max_samples = 8 if mode == "balanced" else 16
     items = []
     for index, entry in enumerate(data, 1):
-        if not isinstance(entry, dict) or set(entry) != {"path", "label", "timestamps"}:
+        if not isinstance(entry, dict) or set(entry) not in ({"path", "label"}, {"path", "label", "timestamps"}):
             raise BenchmarkInputError(f"Invalid entry {index}")
-        label, stamps = entry["label"], entry["timestamps"]
-        if label not in ("nsfw", "sfw") or not isinstance(stamps, list) or not 0 < len(stamps) <= max_samples:
-            raise BenchmarkInputError(f"Invalid label or frame count in entry {index}")
-        if not all(type(t) in (int, float) and math.isfinite(t) and t >= 0 for t in stamps):
-            raise BenchmarkInputError(f"Invalid timestamp in entry {index}")
-        if len(set(stamps)) != len(stamps) or stamps != sorted(stamps):
-            raise BenchmarkInputError(f"Timestamps must be unique and ascending in entry {index}")
+        label, stamps = entry["label"], entry.get("timestamps")
+        if label not in ("nsfw", "sfw"):
+            raise BenchmarkInputError(f"Invalid label in entry {index}")
+        if "timestamps" in entry:
+            if not isinstance(stamps, list) or not 0 < len(stamps) <= max_samples:
+                raise BenchmarkInputError(f"Invalid frame count in entry {index}")
+            if not all(type(t) in (int, float) and math.isfinite(t) and t >= 0 for t in stamps):
+                raise BenchmarkInputError(f"Invalid timestamp in entry {index}")
+            if len(set(stamps)) != len(stamps) or stamps != sorted(stamps):
+                raise BenchmarkInputError(f"Timestamps must be unique and ascending in entry {index}")
         source = entry["path"]
         if not isinstance(source, str) or not source or "\0" in source:
             raise BenchmarkInputError(f"Invalid local file in entry {index}")
@@ -79,6 +84,46 @@ def load_manifest(path, mode):
             raise BenchmarkInputError(f"Local media missing in entry {index}")
         items.append((full, label, stamps))
     return items
+
+
+def automatic_plan(source, mode):
+    """Probe only local metadata and use the same primary-picture timing rules."""
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-show_entries", "format=start_time,duration:format_tags:"
+             "stream=codec_type,width,height,start_time,duration:stream_tags:stream_disposition=attached_pic",
+             "-of", "json", str(source)],
+            capture_output=True, timeout=10, check=False,
+        )
+        if probe.returncode != 0 or len(probe.stdout) > 2 * 1024 * 1024:
+            return [], 0
+        payload = json.loads(probe.stdout)
+        if not isinstance(payload, dict):
+            return [], 0
+        fmt = payload.get("format")
+        fmt = fmt if isinstance(fmt, dict) else {}
+        streams = payload.get("streams")
+        streams = streams if isinstance(streams, list) else []
+        streams = [stream for stream in streams if isinstance(stream, dict)]
+        videos = [stream for stream in streams if stream.get("codec_type") == "video"
+                  and not (stream.get("disposition") or {}).get("attached_pic")]
+        if not videos:
+            return [], 0
+        duration = MEDIA_TIMING.container_format_duration(fmt)
+        if not duration:
+            durations = [MEDIA_TIMING.stream_timeline_extent(stream, fmt) for stream in streams
+                         if stream.get("codec_type") == "audio" or stream in videos]
+            duration = max(durations, default=0.0)
+        # The raw marker preserves the distinction between an explicit container
+        # duration and a derived stream end when a video starts late.
+        window = {"raw": payload, "format": fmt, "video_streams": videos, "duration": duration}
+        start, length = MEDIA_TIMING.visual_track_seek_window(window)
+        primary = videos[0]
+        return SCAN_POLICY.sample_plan(start, length, int(primary.get("width") or 0),
+                                       int(primary.get("height") or 0), mode)
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, OverflowError, AttributeError):
+        return [], 0
 
 
 def verdict(scores, planned):
@@ -160,13 +205,21 @@ def main(argv=None):
     env[worker._SITE_ROOTS_ENV] = json.dumps(site.getsitepackages())
     rows = []
     for index, (source, label, stamps) in enumerate(items, 1):
+        plan_kind = "automatic" if stamps is None else "explicit"
+        if stamps is None:
+            stamps, required_cap = automatic_plan(source, args.mode)
+            if not stamps or args.cap < required_cap:
+                rows.append({"entry": index, "label": label, "plan": plan_kind, "status": "unavailable",
+                             "reason": "cap_below_plan" if stamps else "unsupported_profile",
+                             "sampled": 0, "planned": len(stamps)})
+                continue
         try:
             result = run_worker(source, stamps, args.mode, args.cap, env)
         except OSError:
             result = {"status": "unavailable"}
-        rows.append({"entry": index, "label": label, **result})
+        rows.append({"entry": index, "label": label, "plan": plan_kind, **result})
     print(json.dumps({"mode": args.mode, "cap_mib": args.cap, "model_sha256": digest,
-                      "scope": "explicit offline frame plan; no automatic sampling, metadata or live queue",
+                      "scope": "offline shared video planner or explicit frame plan; no metadata classifier or live queue",
                       "summary": summary(rows), "results": rows}, indent=2))
 
 

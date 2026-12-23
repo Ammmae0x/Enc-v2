@@ -782,6 +782,7 @@ async def download2(
     dashboard_name = str(dl)
     dashboard_slot.display_name = display_basename(dashboard_name)
     known_bytes = expected_bytes if type(expected_bytes) is int and expected_bytes > 0 else None
+    dashboard_slot.expected_bytes = known_bytes
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     isolated_ready = stage_as_ready and target_qid is not None
     ready_target = PrefetchManager.ready_path(dl, target_qid, run_token) if isolated_ready else dl

@@ -4,11 +4,11 @@ const fs=require("node:fs"),path=require("node:path"),assert=require("node:asser
 const {chromium}=require("playwright");
 const web=path.resolve(__dirname,"../bot/web");
 const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/javascript"],"/app.css":["app.css","text/css"]};
-let pct=12,dl=25,ul=16,preview="attempt1",transfer="owned-transfer",uploadToken="owned-upload",paused=false;
+let pct=12,dl=25,ul=16,preview="attempt1",transfer="owned-transfer",uploadToken="owned-upload",paused=false,estimated=false;
 const data=()=>({queue_length:2,memory:{pct:20},disk:{pct:30},active_job:{
  stage:"encode",id:"job",preview_id:preview,name:"Synthetic clip",progress_pct:pct,is_paused:paused,elapsed_seconds:30,eta_seconds:20,
  },stages:{encode:{progress:pct,preview_id:preview,name:"Synthetic clip",is_paused:paused},
- download:{progress:dl,progress_token:transfer,display_name:"Download",current_bytes:dl,total_bytes:100},
+ download:{progress:dl,progress_token:transfer,display_name:"Download",current_bytes:dl,total_bytes:100,progress_estimated:estimated,eta:estimated?33:null},
  upload:{progress:ul,progress_token:uploadToken,display_name:"Upload",current_bytes:ul,total_bytes:100}}});
 const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><rect width="540" height="720" fill="#34506f"/></svg>';
 (async()=>{
@@ -43,6 +43,14 @@ const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><r
  await page.waitForFunction(sel=>Number(document.querySelector(sel+" .pbar-fill").getAttribute("width"))===50,active);
  assert.equal(await visible(encode),50);
  assert.equal(await visible(download),70);assert.equal(await visible(upload),63);
+ // Metadata estimates are apparent in the numeric label and accessible name.
+ estimated=true;dl=75;await refresh();await waitActual(download,75);
+ assert.equal(await page.locator(download).getAttribute("aria-valuetext"),"Estimated 75.0 percent");
+ assert.match(await page.locator(".stage-grid .stage-card:nth-child(1) .card-label .pill").textContent(),/^≈75\.0%$/);
+ assert.match(await page.locator(".stage-grid .stage-card:nth-child(1) .stage-foot").textContent(),/Est\. ETA/);
+ estimated=false;dl=60;await refresh();await waitActual(download,60);
+ assert.equal(await visible(download),60,"authoritative size correction snaps");
+ assert.equal(await page.locator(download).getAttribute("aria-valuetext"),null);
  // An actual replacement with the same filename must never inherit the old bar.
  pct=5;dl=10;ul=4;preview="attempt2";transfer="other-transfer";uploadToken="new-upload";
  await refresh();await waitActual(active,5);

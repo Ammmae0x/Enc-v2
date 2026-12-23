@@ -42,7 +42,8 @@ async def test_exact_foreground_media_size_before_first_callback(monkeypatch):
         progress.transfer("download", "Current.mkv", 10, 0, slot=current.dashboard_progress)
         view = api.overview()
         assert view["active_job"]["current_bytes"] == 10 and view["active_job"]["total_bytes"] == 123
-        assert view["active_job"]["progress_pct"] is None
+        assert view["active_job"]["progress_pct"] == 8.1
+        assert view["active_job"]["progress_estimated"] is True
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

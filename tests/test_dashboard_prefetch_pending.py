@@ -52,7 +52,8 @@ async def test_owned_prefetch_waiting_and_stale_samples_preserve_known_size(monk
         sample = api.overview()["stages"]["download"]
         assert sample["current_bytes"] == 2 and sample["total_bytes"] == 10
         assert sample["display_name"] == "Current.mkv"
-        assert sample["progress"] is None  # callback did not report a known total
+        assert sample["progress"] == 20.0 and sample["progress_estimated"] is True
+        assert sample["eta"] is None  # no measured speed after the first callback
         clock.now += 46
         stale = api.overview()["stages"]["download"]
         assert stale["display_name"] == "Current.mkv"

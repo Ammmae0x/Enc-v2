@@ -72,6 +72,13 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     total = _byte_count(total) or None
     if current is None:
         return
+    # Ownership-bound metadata may know the expected Telegram size even
+    # when the callback reports total=0. Treat that denominator as an
+    # estimate, not a completion receipt. If bytes exceed it, stop using it.
+    expected = getattr(slot, "expected_bytes", None) if slot is not None else None
+    estimated = total is None and type(expected) is int and expected > 0 and current <= expected
+    if estimated:
+        total = expected
     now = time.monotonic()
     identity = str(filename or "").removeprefix("File: ")
     # A caller may explicitly supply a logical name. Never expose the
@@ -100,7 +107,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             speed = None
     speed = _positive_float(speed)
     eta = None
-    if speed is not None and total is not None:
+    if speed is not None and total is not None and (not estimated or current < total):
         try:
             estimate = max(0, total - current) / speed
             if math.isfinite(estimate):
@@ -110,7 +117,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     percent = None
     if total and total > 0:
         # Rounding must not mark an unfinished sample complete and shorten its lifetime.
-        percent = 100.0 if current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
+        percent = 100.0 if not estimated and current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
     # The browser can animate between two confirmed samples only when the
     # owner/generation is known to be the same. This random presentation
     # token is unrelated to filename, queue ID, paths or credentials.
@@ -126,6 +133,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             "eta": eta,
             "current_bytes": current,
             "total_bytes": total,
+            **({"progress_estimated": True} if estimated else {}),
             **({"progress_token": progress_token} if progress_token else {}),
             **({"category": "nsfw"} if category == "nsfw" else {}),
             **({"display_name": label} if label else {}),

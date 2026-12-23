@@ -14,12 +14,12 @@ const env=vm.createContext({
 vm.runInContext(src.slice(start,end)+"\nthis.draw=paintConfirmedProgress;this.stop=stopProgressMotion;this.clear=clearProgressMotion;this.identity=progressIdentity;",env);
 const nodes=()=>{
  const fill={attrs:{},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=v}};
- const bar={attrs:{},classList:{add(){}},isConnected:true,querySelector:()=>fill,setAttribute(k,v){this.attrs[k]=v}};
+ const bar={attrs:{},classList:{add(){}},isConnected:true,querySelector:()=>fill,setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]}};
  const text={textContent:""};
  return {bar,fill,text};
 };
-const draw=(key,identity,pct,active=true,n=nodes())=>{
- env.draw(key,identity,pct,active,n.bar,[n.text],n.fill);
+const draw=(key,identity,pct,active=true,n=nodes(),estimated=false)=>{
+ env.draw(key,identity,pct,active,n.bar,[n.text],n.fill,estimated);
  return n;
 };
 const tick=ms=>{clock+=ms;const callbacks=[...scheduled.values()];scheduled.clear();callbacks.forEach(fn=>fn(clock));};
@@ -57,3 +57,11 @@ assert.equal(env.identity({preview_id:"actual-attempt",progress_token:"opaque"})
 assert.equal(env.identity({display_name:"same filename"}),null);
 n=draw("overview:download","transfer:x",10);n=draw("overview:download","transfer:x",20);assert.equal(scheduled.size,1);
 env.clear();assert.equal(scheduled.size,0);
+
+const estimate=draw("overview:download",env.identity({progress_token:"t",total_bytes:100,progress_estimated:true}),15,true,nodes(),true);
+assert.equal(estimate.text.textContent,"≈15.0%");
+assert.equal(estimate.bar.attrs["aria-valuetext"],"Estimated 15.0 percent");
+const corrected=draw("overview:download",env.identity({progress_token:"t",total_bytes:80}),18,true,estimate);
+assert.equal(visual(corrected),18,"authoritative total replaces estimate instantly");
+assert.equal(corrected.text.textContent,"18.0%");
+assert.equal(corrected.bar.attrs["aria-valuetext"],undefined);

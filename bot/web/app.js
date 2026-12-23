@@ -137,17 +137,20 @@
  const clearProgressMotion = () => {
   for (const slot of PROGRESS_MOTION.keys()) stopProgressMotion(slot);
  };
- const paintConfirmedProgress = (slot, identity, pct, active, bar, labels = [], rect = null) => {
+ const paintConfirmedProgress = (slot, identity, pct, active, bar, labels = [], rect = null, estimated = false) => {
   if (pct == null || !Number.isFinite(Number(pct))) { stopProgressMotion(slot); return; }
   const target = safePct(pct), fill = rect || bar.querySelector(".pbar-fill");
   bar.classList.add("smooth-pbar");
   // Assistive technology gets the confirmed number, not the visual tween.
   bar.setAttribute("aria-valuenow", String(target));
+  if (estimated) bar.setAttribute("aria-valuetext", `Estimated ${target.toFixed(1)} percent`);
+  else bar.removeAttribute("aria-valuetext");
   const paint = (state, value) => {
    state.shown = Math.min(state.target, Math.max(0, value));
    const rounded = state.shown.toFixed(1);
    if (state.fill && state.fill.getAttribute("width") !== rounded) state.fill.setAttribute("width", rounded);
-   for (const node of state.labels) if (node && node.textContent !== rounded + "%") node.textContent = rounded + "%";
+   const text = (state.estimated ? "≈" : "") + rounded + "%";
+   for (const node of state.labels) if (node && node.textContent !== text) node.textContent = text;
   };
   const old = PROGRESS_MOTION.get(slot);
   const same = Boolean(identity && old?.identity === identity);
@@ -163,7 +166,7 @@
   }
   const from = motion && target > old.shown ? old.shown : target;
   stopProgressMotion(slot);
-  const state = { identity, target, shown: from, active, fill, labels, bar, frame: null };
+  const state = { identity, target, shown: from, active, fill, labels, bar, estimated, frame: null };
   if (identity) PROGRESS_MOTION.set(slot, state);
   paint(state, from);
   if (!identity || from >= target) return;
@@ -185,7 +188,7 @@
  const progressIdentity = stage => {
   if (!stage) return null;
   if (stage.preview_id) return "encode:" + stage.preview_id;
-  if (stage.progress_token) return "transfer:" + stage.progress_token;
+  if (stage.progress_token) return "transfer:" + stage.progress_token + (stage.total_bytes != null ? (stage.progress_estimated ? ":estimate:" : ":total:") + stage.total_bytes : "");
   return null;
  };
  const svgDailyChart = (daily) => {
@@ -2014,13 +2017,13 @@
   const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
   const waiting = !knownProgress && job.transfer_state === "waiting";
   const stale = !knownProgress && job.transfer_state === "stale";
-  const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
+  const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? (job.progress_estimated ? "≈" : "") + fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
   head.append(el("span", "", "Active Job · " + titleCase(job.stage)), pctLabel);
   const metrics = el("div", "cell-sub");
   if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
   const scan = nsfwScanLabel(job.nsfw_scan);
   if (scan) metrics.append(el("span", "pill " + scan.style, scan.text));
-  for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
+  for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
    if (metric) metrics.append(el("span", "pill num", metric));
   }
   const actions = previous?.lastElementChild || el("div", "cell-actions");
@@ -2060,7 +2063,7 @@
    const bar = svgBar(job.progress_pct, !job.is_paused);
    card.append(bar);
    paintConfirmedProgress("overview:active", progressIdentity(job), knownProgress ? job.progress_pct : null, !job.is_paused,
-    bar, job.is_paused ? [] : [pctLabel]);
+    bar, job.is_paused ? [] : [pctLabel], null, Boolean(job.progress_estimated));
    if (!knownProgress) bar.removeAttribute("aria-valuenow");
   } else {
    stopProgressMotion("overview:active");
@@ -2342,7 +2345,7 @@
   const waiting = !knownProgress && stage?.transfer_state === "waiting";
   const stale = !knownProgress && stage?.transfer_state === "stale";
   const paused = Boolean(stage?.is_paused);
-  const pctLabel = el("span", "pill " + (paused || stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (paused ? "Paused" : knownProgress ? `${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle");
+  const pctLabel = el("span", "pill " + (paused || stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (paused ? "Paused" : knownProgress ? `${stage.progress_estimated ? "≈" : ""}${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle");
   top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`), pctLabel);
   card.append(top);
   if (!stage) {
@@ -2379,7 +2382,7 @@
   if (knownProgress) {
    const bar = svgBar(pct, !paused);
    card.append(bar);
-   paintConfirmedProgress("overview:" + kind, progressIdentity(stage), pct, !paused, bar, paused ? [] : [pctLabel]);
+   paintConfirmedProgress("overview:" + kind, progressIdentity(stage), pct, !paused, bar, paused ? [] : [pctLabel], null, Boolean(stage.progress_estimated));
   } else {
    stopProgressMotion("overview:" + kind);
    const moving = el("progress", "stage-unknown-progress");
@@ -2389,7 +2392,7 @@
   }
   const foot = el("div", "stage-foot num");
   foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active"),
-   el("span", "", stage.eta != null ? `ETA ${fmtDur(stage.eta)}` : "ETA —"));
+   el("span", "", stage.eta != null ? `${stage.progress_estimated ? "Est. ETA" : "ETA"} ${fmtDur(stage.eta)}` : "ETA —"));
   card.append(foot);
   return card;
  }

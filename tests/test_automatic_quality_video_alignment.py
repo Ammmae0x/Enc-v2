@@ -58,7 +58,10 @@ async def test_automatic_visual_report_uploads_matching_video_frames(
     from bot.web import media
 
     src, out = differently_delayed_clips
-    save = AsyncMock()
+    snapshots = []
+    async def capture_midpoint(*args, **kwargs):
+        snapshots.extend((image.size, image.tobytes()) for image in args[3])
+    save = AsyncMock(side_effect=capture_midpoint)
     upload = AsyncMock()
     monkeypatch.setattr(media, "save_midpoint", save)
     monkeypatch.setattr(quality_utils, "send_strip", upload)
@@ -72,9 +75,8 @@ async def test_automatic_visual_report_uploads_matching_video_frames(
     upload.assert_awaited_once()
     save.assert_awaited_once()
     assert save.await_args.args[:3] == (src, out, 12.0)
-    before, after = save.await_args.args[3]
-    assert before.size == after.size
-    assert before.tobytes() == after.tobytes()
+    before, after = snapshots
+    assert before == after
 
 
 @pytest.mark.asyncio

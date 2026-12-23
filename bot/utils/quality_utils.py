@@ -6,6 +6,7 @@ import inspect
 import logging
 import math
 import os
+from contextlib import ExitStack
 from html import escape
 from pathlib import Path
 from statistics import mean
@@ -512,60 +513,65 @@ async def visual(src, out, d, info, client, requester, conf, s):
         profiles = await asyncio.gather(probe_media_profile(src), probe_media_profile(out))
         source_offset = source_trim_offset(info)
         source_start, output_start, visible_duration = _comparison_window(*profiles, d, source_offset)
-        canvas = Image.new(
-            "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"
-        )
-        draw = ImageDraw.Draw(canvas)
-        for col, (path, p, start) in enumerate(zip((src, out), profiles, (source_start, output_start))):
-            x = col * (width + 6) + 3
-            label = "Source" if not col else "Encoded"
-            draw.text(
-                (x, 5),
-                f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
+        with ExitStack() as resources:
+            canvas = Image.new(
+                "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"
             )
-            for row in range(count):
-                f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
-                t = start + visible_duration * f
-                image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
-                if row == preview_row and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
-                    midpoint.append(image.copy())
-                image.thumbnail((width, height))
-                canvas.paste(
-                    image, (x + (width - image.width) // 2, 32 + row * (height + 12))
+            resources.callback(canvas.close)
+            draw = ImageDraw.Draw(canvas)
+            for col, (path, p, start) in enumerate(zip((src, out), profiles, (source_start, output_start))):
+                x = col * (width + 6) + 3
+                label = "Source" if not col else "Encoded"
+                draw.text(
+                    (x, 5),
+                    f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
                 )
-                draw.text((x, 32 + row * (height + 12)), f"{t:.1f}s")
-        if len(midpoint) == 2:
-            from bot.web.media import save_midpoint
+                for row in range(count):
+                    f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
+                    t = start + visible_duration * f
+                    image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
+                    try:
+                        if row == preview_row and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
+                            saved_frame = image.copy()
+                            resources.callback(saved_frame.close)
+                            midpoint.append(saved_frame)
+                        image.thumbnail((width, height))
+                        canvas.paste(
+                            image, (x + (width - image.width) // 2, 32 + row * (height + 12))
+                        )
+                        draw.text((x, 32 + row * (height + 12)), f"{t:.1f}s")
+                    finally:
+                        image.close()
+            if len(midpoint) == 2:
+                from bot.web.media import save_midpoint
 
-            await save_midpoint(src, out, d, midpoint, source_offset=source_offset)
-        savings = 100 * (1 - (await file_io(os.stat, out)).st_size / max(1, (await file_io(os.stat, src)).st_size))
-        draw.text(
-            (5, canvas.height - 29),
-            f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",
-        )
-        from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
+                await save_midpoint(src, out, d, midpoint, source_offset=source_offset)
+            savings = 100 * (1 - (await file_io(os.stat, out)).st_size / max(1, (await file_io(os.stat, src)).st_size))
+            draw.text(
+                (5, canvas.height - 29),
+                f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",
+            )
+            from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
 
-        photo_mode = str(s.get("hd_photo_mode") or get_hd_photo_mode()).strip().lower()
-        if photo_mode not in ("off", "hd", "document"):
-            photo_mode = "hd"
-        def _save_canvas():
-            if photo_mode == "document":
-                out_p = Path(tmp) / "comparison.png"
-                canvas.save(out_p, "PNG", optimize=True)
-                canvas.close()
+            photo_mode = str(s.get("hd_photo_mode") or get_hd_photo_mode()).strip().lower()
+            if photo_mode not in ("off", "hd", "document"):
+                photo_mode = "hd"
+            def _save_canvas():
+                if photo_mode == "document":
+                    out_p = Path(tmp) / "comparison.png"
+                    canvas.save(out_p, "PNG", optimize=True)
+                    return out_p
+                raw_result = Path(tmp) / "comparison.png"
+                canvas.save(raw_result, "PNG")
+                out_p = Path(tmp) / "comparison.jpg"
+                prepared = prepare_hd_photo(str(raw_result), str(out_p), mode=photo_mode)
+                if not prepared:
+                    canvas.save(out_p, quality=92 if photo_mode == "hd" else 82)
                 return out_p
-            raw_result = Path(tmp) / "comparison.png"
-            canvas.save(raw_result, "PNG")
-            out_p = Path(tmp) / "comparison.jpg"
-            prepared = prepare_hd_photo(str(raw_result), str(out_p), mode=photo_mode)
-            if not prepared:
-                canvas.save(out_p, quality=92 if photo_mode == "hd" else 82)
-            canvas.close()
-            return out_p
 
-        # Pillow writes inside the owned temporary directory; cancellation
-        # must wait for the writer before temporary_directory tears it down.
-        result = await file_io(_save_canvas)
+            # Pillow writes inside the owned temporary directory; cancellation
+            # must wait for the writer before temporary_directory tears it down.
+            result = await file_io(_save_canvas)
         a, b = profiles
         category = info.get("category") or "general"
         preset = info.get("preset") or "current"

@@ -1358,7 +1358,7 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     for row in history_entries:
         if not isinstance(row, dict):
             continue
-        timestamp = _parse_finite_float(row.get("timestamp", now))
+        timestamp = parse_history_timestamp(row.get("timestamp", now), tz=tz)
         if timestamp is None or not now - 7 * 86400 <= timestamp <= now:
             continue
         timing = _encode_timing(row)
@@ -1379,18 +1379,27 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     cohort_rates = {key: median(values) for key, values in cohort.items()}
     coverage = min(*counts, len(all_rates))
     result = {"sample_coverage": "high" if coverage >= 8 else "medium" if coverage >= 3 else "low"}
-    jobs = sorted(queue_snapshot, key=lambda job: max(now, job.get("eligible_at") or now))
+    # Restored queue metadata may contain strings or unknown measurements.
+    # Normalize it once for both forecast scenarios without changing the queue.
+    jobs = []
+    for job in queue_snapshot:
+        if not isinstance(job, dict):
+            job = {}
+        eligible = max(now, _parse_finite_float(job.get("eligible_at")) or now)
+        size = _coerce_nonneg_float(job.get("size_bytes")) or 1024**3
+        duration = max(1, _coerce_nonneg_float(job.get("media_seconds")) or 1800)
+        preset = str(job.get("preset") or "")
+        jobs.append((eligible, size, duration, preset))
+    jobs.sort(key=lambda job: job[0])
     spans = [0.0] * 4
     for label, factor in (("typical", 1.0), ("pessimistic", 1.4)):
         dl = enc = ul = 0.0
         finishes = []
-        for job in jobs:
-            size = max(0, job.get("size_bytes") or 1024**3)
-            duration = max(1, job.get("media_seconds") or 1800)
+        for eligible, size, duration, preset in jobs:
             times = [size / (rates[0] * 1024**2),
-                     duration * cohort_rates.get(job.get("preset", ""), typical_rate),
+                     duration * cohort_rates.get(preset, typical_rate),
                      size * ratio / (rates[1] * 1024**2)]
-            dl = max(dl if overlap else ul, (job.get("eligible_at") or now) - now) + factor * times[0]
+            dl = max(dl if overlap else ul, eligible - now) + factor * times[0]
             start = max(enc, dl)
             enc = encode_finish(start, factor * times[1])
             ul = max(ul, enc) + factor * times[2]

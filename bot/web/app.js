@@ -217,8 +217,16 @@
   $("inspect-title").textContent = "Inspecting media…";
   $("inspect-body").replaceChildren(el("div", "kpi-meta", "Loading probe metadata…"));
   $("inspect-modal").hidden = false;
+  let timedOut = false, onAbort;
+  const stopped = new Promise((_, reject) => {
+   onAbort = () => reject(Object.assign(new Error("Inspection interrupted"), { name: "AbortError" }));
+   ctrl.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  // Queue inspection can run a bounded local media probe. Do not let an
+  // interrupted or stalled response strand the inspector on a mobile link.
+  const deadline = setTimeout(() => { timedOut = true; ctrl.abort(); }, 30000);
   try {
-   const res = await req("/api/queue/inspect?id=" + encodeURIComponent(jobId), undefined, ctrl.signal);
+   const res = await Promise.race([req("/api/queue/inspect?id=" + encodeURIComponent(jobId), undefined, ctrl.signal), stopped]);
    if (ctrl.signal.aborted) return;
    const ins = res.inspection || {}, v = ins.video || {}, ch = ins.chapters || {}, cls = ins.classification || {}, rec = ins.recommendation || {};
    $("inspect-title").textContent = res.name || "Media Inspector";
@@ -257,8 +265,16 @@
    nodes.push(mkBox("Chapters & Container", [`Duration: ${fmtDur(ins.duration)} · Size: ${fmtBytes(ins.size_bytes)}`, ...chLines]));
    $("inspect-body").replaceChildren(...nodes);
   } catch (e) {
-   if (ctrl.signal.aborted) return;
-   $("inspect-body").replaceChildren(el("div", "empty-state", e.message || "Inspection failed"));
+   if (inspectController !== ctrl || $("inspect-modal").hidden || (ctrl.signal.aborted && !timedOut)) return;
+   $("inspect-title").textContent = "Media Inspector";
+   $("inspect-body").replaceChildren(
+    el("div", "empty-state", timedOut ? "Inspection timed out. Try again." : (e.message || "Inspection failed")),
+    btn("Retry", () => openInspectModal(jobId), "btn sm primary")
+   );
+  } finally {
+   clearTimeout(deadline);
+   ctrl.signal.removeEventListener("abort", onAbort);
+   if (inspectController === ctrl) inspectController = null;
   }
  }
  // Theme

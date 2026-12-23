@@ -455,6 +455,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
                 pass
             if (
                 cur_map.get("pools") == "1"
+                and "numa-pools" not in cur_map
                 and cur_map.get("frame-threads") == "1"
                 and cur_map.get("rc-lookahead") == str(lookahead)
             ):
@@ -462,7 +463,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             else:
                 parts = [
                     p for p in nxt.split(":")
-                    if p and p.partition("=")[0].strip().lower() not in ("pools", "frame-threads", "rc-lookahead")
+                    if p and p.partition("=")[0].strip().lower() not in ("pools", "numa-pools", "frame-threads", "rc-lookahead")
                 ]
                 parts.extend(["pools=1", "frame-threads=1", f"rc-lookahead={lookahead}"])
                 new_params = ":".join(parts)
@@ -565,6 +566,35 @@ def _cap_colon_param_ints(
                     pass
         out_parts.append(p)
     return ":".join(out_parts), changed
+
+
+def _cap_x265_pool_params(existing: str, cap: int) -> tuple[str, list[str]]:
+    """Bound x265 NUMA pool syntax, including the documented alias and auto values."""
+    parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
+    changed: list[str] = []
+    for index, part in enumerate(parts):
+        key, sep, value = part.partition("=")
+        if not sep or key.strip().lower() not in ("pools", "numa-pools"):
+            continue
+        value = value.strip().lower()
+        if value in ("none", "-"):
+            continue
+        nodes = [node.strip() for node in value.split(",")]
+        # A wildcard can allocate all cores on one or more NUMA nodes.
+        # Explicit numeric lists are bounded by their total, not any one node.
+        if any(node in ("", "+", "*") for node in nodes):
+            needs_cap = True
+        else:
+            try:
+                counts = [0 if node == "-" else int(node) for node in nodes]
+                needs_cap = any(n < 0 for n in counts) or sum(counts) > cap or (len(nodes) == 1 and counts[0] == 0)
+            except ValueError:
+                # Leave unknown/invalid encoder syntax to FFmpeg as before.
+                continue
+        if needs_cap:
+            parts[index] = f"{key.strip()}={cap}"
+            changed.append(parts[index])
+    return ":".join(parts), changed
 
 
 def apply_cgroup_tune(
@@ -736,7 +766,7 @@ def apply_cgroup_tune(
     if "x265" in target_vcodec:
         frame_threads = 1 if ultra_low_ram else min(2, vcpus)
         pools = 1 if ultra_low_ram else vcpus
-        cap_map = {"pools": pools}
+        cap_map = {}
         x265_defaults = [("pools", str(pools))]
         if ultra_low_ram:
             cap_map["frame-threads"] = 1
@@ -751,10 +781,17 @@ def apply_cgroup_tune(
             x265_defaults.append(("frame-threads", str(frame_threads)))
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
             cur_x265 = rewritten[x265_idx + 1]
-            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, cap_map, zero_valid=("rc-lookahead",))
-            if capped_parts:
+            capped_pools, pool_changes = _cap_x265_pool_params(cur_x265, pools)
+            capped_x265, capped_parts = _cap_colon_param_ints(capped_pools, cap_map, zero_valid=("rc-lookahead",))
+            changes = pool_changes + capped_parts
+            if changes:
                 rewritten[x265_idx + 1] = capped_x265
-                notes.append(f"x265:{':'.join(capped_parts)}")
+                notes.append(f"x265:{':'.join(changes)}")
+            # The library treats numa-pools as the same setting. Do not
+            # append a default pools=... that overrides a smaller alias.
+            if any(part.partition("=")[0].strip().lower() == "numa-pools"
+                   for part in capped_x265.split(":")):
+                x265_defaults = [(key, value) for key, value in x265_defaults if key != "pools"]
             merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
             if added:
                 rewritten[x265_idx + 1] = merged

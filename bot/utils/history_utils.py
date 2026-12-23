@@ -630,7 +630,8 @@ async def record_encode_history(
             if uid_str:
                 seen_map = hist["seen_unique_ids"]
                 previous = seen_map.pop(uid_str, {})
-                variants = dict(previous.get("variants") or {})
+                raw_variants = previous.get("variants")
+                variants = dict(raw_variants) if isinstance(raw_variants, dict) else {}
                 if delivery_receipt and delivery_receipt.get("recipe_fp") and not delivery_receipt.get("is_split"):
                     fp = delivery_receipt["recipe_fp"]
                     variants.pop(fp, None)

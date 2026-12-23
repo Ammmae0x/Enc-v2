@@ -67,9 +67,9 @@ async def test_active_output_growth_is_allowed_but_not_cached_as_current(
         if len(calls) == 1:
             with output.open("ab") as handle:
                 handle.write(b"more bytes")
-        return b"synthetic jpeg"
+        return b"synthetic jpeg", timestamp
 
-    monkeypatch.setattr(media, "frame", frame)
+    monkeypatch.setattr(media, "timed_frame", frame)
     assert (await media.compare(NS(query={}))).status == 200
     assert media.live_comparison is None
     assert (await media.compare(NS(query={}))).status == 200
@@ -94,9 +94,49 @@ async def test_job_switch_during_pair_extraction_is_not_returned(
         calls.append(path)
         if len(calls) == 1:
             media.job_control.active = NS(stage="encode", job=successor)
-        return b"synthetic jpeg"
+        return b"synthetic jpeg", timestamp
 
-    monkeypatch.setattr(media, "frame", frame)
+    monkeypatch.setattr(media, "timed_frame", frame)
     with pytest.raises(web.HTTPConflict):
         await media.compare(NS(query={}))
+    assert media.live_comparison is None
+
+
+async def test_live_compare_picks_encoding_attempt_not_overlapping_upload(monkeypatch, files, tmp_path):
+    source, output = files
+    up_source, up_output = tmp_path / "upload-in.mkv", tmp_path / "upload-out.mkv"
+    up_source.write_bytes(b"other source")
+    up_output.write_bytes(b"other output")
+    job = NS(dl=str(source), out=str(output), input_duration=2,
+             encode=NS(dashboard_preview_id="active-attempt"))
+    monkeypatch.setattr(media.job_control, "active", NS(stage="encode", job=job))
+    monkeypatch.setattr(media.upload_pipeline, "active_context",
+                        NS(dl_to_clean=str(up_source), out=str(up_output), input_duration=2))
+    calls = []
+
+    async def frame(path, timestamp):
+        calls.append(path)
+        return b"synthetic jpeg", timestamp
+
+    monkeypatch.setattr(media, "timed_frame", frame)
+    assert (await media.compare(NS(query={"live": "1", "preview_id": "active-attempt"}))).status == 200
+    assert calls == [str(output), str(source)]
+    with pytest.raises(web.HTTPConflict):
+        await media.compare(NS(query={"live": "1", "preview_id": "old-attempt"}))
+    assert len(calls) == 2
+
+
+async def test_live_compare_rejects_retry_of_same_job_mid_extraction(monkeypatch, files):
+    source, output = files
+    job = NS(dl=str(source), out=str(output), input_duration=2,
+             encode=NS(dashboard_preview_id="first"))
+    monkeypatch.setattr(media.job_control, "active", NS(stage="encode", job=job))
+
+    async def frame(path, timestamp):
+        job.encode.dashboard_preview_id = "next"
+        return b"synthetic jpeg", timestamp
+
+    monkeypatch.setattr(media, "timed_frame", frame)
+    with pytest.raises(web.HTTPConflict):
+        await media.compare(NS(query={"live": "1", "preview_id": "first"}))
     assert media.live_comparison is None

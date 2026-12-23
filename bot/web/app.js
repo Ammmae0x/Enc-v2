@@ -1045,7 +1045,7 @@
    pumpHistoryThumbs();
   });
  }
- async function compareFrames(saved = false) {
+ async function compareFrames(saved = false, getAttempt = null) {
   const ac = new AbortController();
   const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
   dialog.classList.add("compare-dialog");
@@ -1061,7 +1061,9 @@
   });
   const deadline = setTimeout(() => { timedOut = true; ac.abort(); }, saved ? 15000 : 30000);
   try {
-   const pair = await Promise.race([req("/api/encode/compare" + (saved ? "?saved=1" : ""), undefined, ac.signal), stopped]);
+   const attempt = getAttempt?.();
+   const query = saved ? "?saved=1" : "?live=1" + (attempt ? "&preview_id=" + encodeURIComponent(attempt) : "");
+   const pair = await Promise.race([req("/api/encode/compare" + query, undefined, ac.signal), stopped]);
    if (ac.signal.aborted) return;
    if (!pair || typeof pair.before !== "string" || !pair.before || typeof pair.after !== "string" || !pair.after) {
     throw new Error("Incomplete comparison");
@@ -1325,10 +1327,11 @@
    status.textContent = timedOut ? "Comparison timed out. Try again."
     : e?.status === 404
     ? (saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.")
+    : e?.status === 409 ? "The encode or available frame range changed. Try the current comparison again."
     : e?.code === "comparison_decode" ? "Could not decode both comparison images."
     : saved ? "Could not load the saved comparison. Try again." : "Could not load the comparison. Try again.";
    const actions = el("div", "toolbar");
-   actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved); }, "btn sm primary"));
+   actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved, getAttempt); }, "btn sm primary"));
    if (!saved) actions.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }, "btn sm"));
    dialog.append(actions);
   } finally {
@@ -1660,7 +1663,7 @@
    intervalSel.add(o);
   }
   intervalSel.addEventListener("change", () => setLiveInterval(Number(intervalSel.value)));
-  const compareBtn = btn("Compare frames", () => compareFrames(false), "btn sm");
+  const compareBtn = btn("Compare frames", () => compareFrames(false, () => LIVE.previewId), "btn sm");
   const toggleBtn = btn("Pause encode", async () => {
    if (!LIVE.jobId) return;
    const action = LIVE.paused ? "resume" : "pause";

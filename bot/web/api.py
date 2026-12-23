@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import hashlib
+import json
 import os
 import shutil
 import time
@@ -568,6 +569,17 @@ async def inspect_queue_job(query):
     }
 
 
+def _queue_conditional_payload(payload, since):
+    # The token describes the complete projection, not merely queue_version:
+    # active stages, presets, cached bytes and media metadata can change
+    # independently of structural queue mutations.
+    serialized = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    token = hashlib.sha256(serialized).hexdigest()
+    if since == token:
+        return {"unchanged": True, "snapshot_token": token}
+    return {**payload, "snapshot_token": token}
+
+
 async def snapshot(path, query):
     if path == "/api/overview":
         return await asyncio.to_thread(overview)
@@ -593,7 +605,7 @@ async def snapshot(path, query):
             running = job_control.active
             if running is not None and running.stage in ("download", "encode"):
                 stages[running.job.queue_id] = running.stage
-            return {
+            payload = {
                 "revision": _bot.queue_version,
                 "presets": presets,
                 "items": [
@@ -601,6 +613,9 @@ async def snapshot(path, query):
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
                 ],
             }
+        # Hash after releasing the worker lock without yielding before the
+        # response is built; unchanged polls carry no queue rows over the wire.
+        return _queue_conditional_payload(payload, query.get("since"))
     if path == "/api/queue/inspect":
         return await inspect_queue_job(query)
     if path == "/api/quarantine":

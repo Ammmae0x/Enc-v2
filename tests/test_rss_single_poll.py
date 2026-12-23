@@ -100,3 +100,37 @@ async def test_two_manual_checks_waiting_for_feed_lock_start_once(running_feed):
         release.set()
         if intake._rss_check_task is not None:
             await intake._rss_check_task
+
+
+async def test_idempotent_dashboard_resume_during_delivery_keeps_cursor(running_feed, monkeypatch):
+    from bot.utils import db_utils
+    started, release, send, new = running_feed
+    monkeypatch.setattr(intake, "_resume_rss_scheduler", lambda: None)
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db2", save)
+    original = _bot.rss_dict["Feed"]
+    poll = asyncio.create_task(rss_utils.rss_monitor())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        result = await intake.rss_action("toggle", {"title": "Feed", "paused": False})
+        assert result["ok"] and not result["paused"]
+    finally:
+        release.set()
+        await poll
+    assert _bot.rss_dict["Feed"]["last_feed"] == new
+    save.assert_not_awaited()
+    await rss_utils.rss_monitor()
+    send.assert_awaited_once()
+    assert original["last_feed"] != new
+
+
+async def test_idempotent_pause_keeps_existing_feed_snapshot(running_feed, monkeypatch):
+    from bot.utils import db_utils
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db2", save)
+    original = _bot.rss_dict["Feed"]
+    original["paused"] = True
+    result = await intake.rss_action("toggle", {"title": "Feed", "paused": True})
+    assert result["ok"] and result["paused"]
+    assert _bot.rss_dict["Feed"] is original
+    save.assert_not_awaited()

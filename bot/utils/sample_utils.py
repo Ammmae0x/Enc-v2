@@ -1348,11 +1348,15 @@ async def run_crftest(
         audio_bps = _strip_audio_for_estimate(meta["audio_streams"])
         proj_audio_bytes = int((audio_bps / 8.0) * source_duration) if audio_bps > 0 else 0
         source_size = int(meta["size_bytes"] or 0)
+        # Keep the test encoder's existing options so size projections
+        # remain comparable; independently budget decoder and scaling work.
         threads = 2 if _active_encode_count() > 0 else None
+        input_threads = str(_sample_ffmpeg_threads())
 
         def _build_crftest_argv(cur_settings: dict[str, Any], crf_val: int, test_out: str) -> list[str]:
             cmd_argv = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-threads", input_threads, "-filter_threads", input_threads,
                 "-i", master_slice,
                 "-map", "0:V:0",
                 "-c:v", str(cur_settings["vcodec"]),

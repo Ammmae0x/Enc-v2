@@ -1237,7 +1237,10 @@ def _normalize_telegram_jpeg(
     resized = None
     try:
         raw_img = Image.open(src_path)
-        work_img = ImageOps.exif_transpose(raw_img) if ImageOps is not None else raw_img
+        # EXIF transpose copies the entire image even if no transform is needed.
+        # This operation owns the source handle and does not modify its pixels.
+        needs_transpose = ImageOps is not None and raw_img.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
+        work_img = ImageOps.exif_transpose(raw_img) if needs_transpose else raw_img
         rgb_img = work_img if work_img.mode == "RGB" else work_img.convert("RGB")
         w, h = rgb_img.size
         if w <= 0 or h <= 0:
@@ -1276,8 +1279,10 @@ def _normalize_telegram_jpeg(
     except Exception:
         return None
     finally:
+        closed_handles = set()
         for handle in (resized, rgb_img, work_img, raw_img):
-            if handle is not None:
+            if handle is not None and id(handle) not in closed_handles:
+                closed_handles.add(id(handle))
                 try:
                     handle.close()
                 except Exception:

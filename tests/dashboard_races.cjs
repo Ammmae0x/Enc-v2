@@ -31,7 +31,7 @@ const env = vm.createContext({el, $, AbortController, URLSearchParams, setTimeou
 async function decode() {
   const revoked = [];
   Object.assign(env, {
-    LIVE:{mounted:true,active:true,gen:0}, S:{view:"live"},
+    LIVE:{mounted:true,active:true,gen:0}, S:{view:"live"}, document:{hidden:false},
     clearLiveTimer:noop, scheduleLiveTimer:noop, setLiveBadge:noop,
     URL:{createObjectURL:()=>"blob:bad", revokeObjectURL:url=>revoked.push(url)},
     Image:class {complete=true; naturalWidth=0; async decode(){throw Error("bad");}},

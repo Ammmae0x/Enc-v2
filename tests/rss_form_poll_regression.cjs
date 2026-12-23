@@ -31,6 +31,8 @@ const start=app.includes(" let latestRssSnapshot;")?app.indexOf(" let latestRssS
 vm.runInContext(app.slice(start,app.indexOf(" async function exportHistoryCsv("))+"\nthis.draw=renderRss;",env);
 const view={running:true,rss_chat_configured:true,presets:["HEVC"],items:[]};
 env.draw(view);
+assert.equal(walk(actions).find(n=>n.text==="Checking…").disabled,true);
+assert.ok(walk(root).some(n=>n.text==="RSS poll currently running…"),"running status must also describe scheduled polls");
 const form=()=>root.children.find(n=>walk(n).some(c=>c.text==="Subscribe New RSS Feed"));
 const before=form();
 const inputs=walk(before).filter(n=>n.tag==="input");
@@ -42,7 +44,14 @@ env.draw({...view,running:false});
 assert.equal(form(),before,"poll replaces the RSS form and drops the draft");
 assert.equal(walk(root).includes(inputs[1]),true);
 assert.equal(inputs[0].value,"Evening series");
-assert.ok(!walk(root).some(n=>n.text==="Manual RSS poll currently running…"));
+assert.ok(!walk(root).some(n=>n.text==="RSS poll currently running…"));
+assert.equal(walk(actions).find(n=>n.text==="Check Feeds Now").disabled,false);
+env.draw({...view,running:false,rss_chat_configured:false});
+assert.equal(walk(actions).find(n=>n.text==="Check Feeds Now").disabled,true,"unconfigured RSS must not offer a request that always fails");
+assert.ok(walk(root).some(n=>n.text.includes("RSS_CHAT not configured")));
+env.draw({...view,running:false,rss_chat_configured:true});
+assert.equal(walk(actions).find(n=>n.text==="Check Feeds Now").disabled,false);
+assert.equal(form(),before,"configuration refresh must preserve the subscription draft");
 (async()=>{
  await walk(form()).find(n=>n.text==="Add RSS Feed").click();
  assert.equal(JSON.stringify(submitted),JSON.stringify(["/api/rss/add",{title:"Evening series",url:"https://example.invalid/feed",inf:"1080p"}]));

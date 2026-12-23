@@ -2776,13 +2776,13 @@
    toast(res.message || (res.started ? "RSS poll started in background" : "RSS check skipped"), res.started ? "ok" : "info");
    await refresh();
   }, "btn sm");
-  chkB.disabled = Boolean(d.running);
+  chkB.disabled = Boolean(d.running || !d.rss_chat_configured);
   $("view-actions").replaceChildren(addB, chkB, btn("Refresh", refresh, "btn sm ghost"));
   const nodes = [];
   if (!d.rss_chat_configured || d.running) {
    const strip = el("div", "health-strip");
    if (!d.rss_chat_configured) strip.append(el("span", "pill warn", "RSS_CHAT not configured — automatic/manual polls require RSS_CHAT"));
-   if (d.running) strip.append(el("span", "pill info", "Manual RSS poll currently running…"));
+   if (d.running) strip.append(el("span", "pill info", "RSS poll currently running…"));
    nodes.push(strip);
   }
   const formPosition = nodes.length;

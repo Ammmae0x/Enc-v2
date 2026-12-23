@@ -61,6 +61,140 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
         except Exception as _cm_exc:
             tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
 
+    cmd = await _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job)
+    return cmd
+
+
+def _merge_ffmpeg_filter_arg(cmd: list[str], flag: str, expr: str) -> list[str]:
+    """Append a filter expression into `-vf` / `-af` inside an FFmpeg argv list without clobbering."""
+    if not expr or not isinstance(cmd, list) or len(cmd) < 2:
+        return cmd
+    out = list(cmd)
+    for idx in range(len(out) - 1):
+        if str(out[idx]).strip().lower() == flag:
+            existing = str(out[idx + 1] or "").strip()
+            out[idx + 1] = f"{existing},{expr}" if existing else expr
+            return out
+    out[-1:-1] = [flag, expr]
+    return out
+
+
+async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
+    """Opt-in Media OS hooks (adaptive_brain, preprocess_studio, job_timeline). Zero-op when off."""
+    from bot.utils import (
+        adaptive_brain,
+        job_timeline,
+        media_studio_pipeline,
+        preprocess_studio,
+    )
+    from bot.utils.target_size import replace_crf_in_command
+
+    jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
+
+    if job_timeline.is_enabled() and jid:
+        try:
+            await tc.asyncio.to_thread(
+                job_timeline.record_event,
+                jid,
+                "probed",
+                meta={
+                    "name": str(getattr(ctx, "name", "") or ""),
+                    "preset": getattr(ctx, "_job_preset_name", None),
+                    "height": (ctx._src_meta or {}).get("height")
+                    if isinstance(ctx._src_meta, dict)
+                    else None,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[job_timeline] probed hook skipped: {exc}")
+
+    # 1. Opt-in per-title adaptive brain + convex hull
+    wf_adaptive = (ctx.decisions or {}).get("workflow_adaptive_mode")
+    if (adaptive_brain.is_enabled() or wf_adaptive in ("recommend", "auto")) and not ctx.smart_remuxed:
+        try:
+            if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
+            in_b = (
+                await tc.asyncio.to_thread(tc.size_of, ctx.dl)
+                if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+                else int((ctx._ckpt or {}).get("dl_size") or 0)
+            )
+            mode = wf_adaptive if wf_adaptive in ("recommend", "auto") else adaptive_brain.get_mode()
+            decision = await tc.asyncio.to_thread(
+                adaptive_brain.decide,
+                name=str(ctx.name or "media.mkv"),
+                input_bytes=in_b,
+                duration_seconds=float(ctx.input_duration or meta.get("duration") or 60.0),
+                height=int(meta.get("height") or 720),
+                width=int(meta.get("width") or 0),
+                codec=str(tc._extract_target_codec(cmd) or "libx265"),
+                preset=str(ctx._job_preset_name or ""),
+                content_class=str((ctx.decisions or {}).get("category") or "general"),
+                is_hdr=bool((ctx.decisions or {}).get("is_hdr")),
+                ssim_floor=float((ctx.policies or {}).get("adaptive_min_ssim_floor", 0.93)),
+                mode=mode,
+            )
+            if decision is not None:
+                ctx.decisions["adaptive_decision"] = decision.to_dict()
+                ctx.decisions["adaptive_mode"] = decision.mode
+                if decision.mode == "auto" and not getattr(ctx, "target_size_note", None) and not _is_ladder_job:
+                    cmd = replace_crf_in_command(cmd, int(round(decision.recommended_crf)))
+                if job_timeline.is_enabled() and jid:
+                    await tc.asyncio.to_thread(
+                        job_timeline.record_event,
+                        jid,
+                        "adaptive_decision",
+                        detail=decision.reason_summary,
+                        meta={"adaptive_mode": decision.mode, "crf": decision.recommended_crf},
+                    )
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[adaptive_brain] Hook skipped: {exc}")
+
+    # 2. Opt-in preprocess studio + media studio audio/subtitle hygiene
+    wf_pp = (ctx.decisions or {}).get("workflow_preprocess")
+    if (preprocess_studio.is_enabled() or isinstance(wf_pp, dict)) and not ctx.smart_remuxed and isinstance(cmd, list):
+        try:
+            if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
+            pol = ctx.policies or {}
+            wf_overrides = wf_pp if isinstance(wf_pp, dict) else {}
+            out_ext = tc.os.path.splitext(str(ctx.out or ".mkv"))[1].lstrip(".").lower() or "mkv"
+            has_sub_map = any(
+                str(tok).startswith(("0:s", "0:S")) for tok in cmd
+            ) or bool(getattr(ctx, "job_sub_map", None))
+            has_sub_burn = any(
+                "subtitles=" in str(tok) or "ass=" in str(tok) for tok in cmd
+            ) or bool((ctx.decisions or {}).get("subtitle_burn_in"))
+            plan = await tc.asyncio.to_thread(
+                media_studio_pipeline.build_studio_plan,
+                profile=meta,
+                container=out_ext,
+                hdr_mode=str(wf_overrides.get("hdr_mode") or pol.get("studio_hdr_tonemap_mode", "off")),
+                denoise_preset=str(wf_overrides.get("denoise_preset") or pol.get("studio_denoise_preset", "off")),
+                auto_deinterlace=bool(wf_overrides.get("auto_deinterlace", pol.get("auto_deinterlace", False))),
+                interlaced_detected=bool(meta.get("interlaced")),
+                loudness_profile=str(wf_overrides.get("loudness_profile") or pol.get("studio_loudness_profile", "passthrough")),
+                dialogue_boost_downmix=bool(wf_overrides.get("dialogue_boost_downmix", pol.get("studio_dialogue_boost_downmix", False))),
+                audio_streams=meta.get("audio_streams") if isinstance(meta.get("audio_streams"), list) else None,
+                subtitle_streams=meta.get("subtitle_streams") if isinstance(meta.get("subtitle_streams"), list) else None,
+                hygiene_tags=bool(wf_overrides.get("hygiene_tags", pol.get("studio_track_hygiene", False))),
+                preserve_subtitles=has_sub_map,
+                burn_subtitles=has_sub_burn,
+            )
+            vf_list = plan.preprocess.get("video_filters") or []
+            if vf_list and not getattr(ctx, "hdr_note", None):
+                cmd = _merge_ffmpeg_filter_arg(cmd, "-vf", ",".join(vf_list))
+            if plan.audio_filters:
+                cmd = _merge_ffmpeg_filter_arg(cmd, "-af", ",".join(plan.audio_filters))
+            extra_tail = [*plan.metadata_args, *plan.disposition_args]
+            if extra_tail:
+                cmd = [*cmd[:-1], *extra_tail, cmd[-1]]
+            ctx.decisions["studio_plan"] = plan.to_dict()
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
+
     return cmd
 
 
@@ -1737,5 +1871,38 @@ async def encode_media(ctx: tc.TranscodeJob):
                          or ctx._variant_fp != tc.exact_variant_recipe(ctx.queue_id, ctx.job_val, ctx.nani, ctx._job_preset_name, ctx.message))
     ):
         ctx._variant_fp = None
+
+    try:
+        from bot.utils import adaptive_brain, job_timeline
+
+        if adaptive_brain.is_enabled() and isinstance(ctx.decisions.get("adaptive_decision"), dict) and _sg_out_b > 0:
+            await tc.asyncio.to_thread(
+                adaptive_brain.record_actual_outcome,
+                ctx.decisions["adaptive_decision"],
+                _sg_out_b,
+                input_bytes=_sg_in_b,
+                persist=True,
+            )
+        jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
+        if job_timeline.is_enabled() and jid:
+            enc_ms = max(0.0, (float(getattr(ctx, "eet", 0) or tc.time.time()) - float(getattr(ctx, "_set", 0) or 0)) * 1000.0)
+            saved_pct = round(((_sg_in_b - _sg_out_b) / _sg_in_b) * 100.0, 1) if _sg_in_b > 0 and _sg_out_b > 0 else None
+            await tc.asyncio.to_thread(
+                job_timeline.record_event,
+                jid,
+                "encoded",
+                duration_ms=enc_ms,
+                ffmpeg_args=ctx.nani,
+                meta={
+                    "name": str(ctx.name or ""),
+                    "preset": ctx._job_preset_name,
+                    "input_bytes": _sg_in_b or None,
+                    "output_bytes": _sg_out_b or None,
+                    "saved_pct": saved_pct,
+                },
+                persist=True,
+            )
+    except Exception as _mos_enc_exc:  # noqa: BLE001
+        tc.LOGS.debug(f"[media_os] Post-encode hooks skipped: {_mos_enc_exc}")
 
     return True

@@ -328,6 +328,13 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                 except Exception as exc:
                     failed = True
                     LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
+            try:
+                from bot.utils import job_timeline
+
+                if job_timeline.is_enabled():
+                    await asyncio.to_thread(job_timeline.flush)
+            except Exception as exc:
+                LOGS.debug(f"[shutdown] job_timeline flush skipped: {exc}")
             flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
             if callable(flush_mirrors):
                 flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))
@@ -520,8 +527,9 @@ async def on_startup():
         from bot.workers.auto import maintenance
 
         maintenance.configure(scheduler)
-        from bot.utils import webhook_utils
+        from bot.utils import alerts_hub, webhook_utils
         await webhook_utils.load()
+        await alerts_hub.load()
         await start_dashboard()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()

@@ -734,7 +734,9 @@ function renderHistory(d) {
   nm.append(el("div", "history-name", r.name || "—"));
   if (r.history_id) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
+   if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
+   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id);
   }
   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));

@@ -46,7 +46,17 @@ class Auth:
             State, Path(local_db_utils.local_qdb).with_name("bot_state.sqlite3"), {}
         )
         try:
-            self.sessions = await asyncio.to_thread(self.db.read, "web_sessions", {})
+            stored = await asyncio.to_thread(self.db.read, "web_sessions", None)
+            if stored is None:
+                from bot.utils import db_utils
+
+                if db_utils.is_mongo_store_active():
+                    stored = await asyncio.to_thread(
+                        db_utils.read_mongo_store, "web_sessions", {}
+                    )
+                    if isinstance(stored, dict) and stored:
+                        await asyncio.to_thread(self.db.write, web_sessions=stored)
+            self.sessions = stored if isinstance(stored, dict) else {}
             if len(self.live()) != len(self.sessions):
                 async with self.lock:
                     await self.commit(self.live())
@@ -137,7 +147,23 @@ class Auth:
         return {k: v for k, v in self.sessions.items() if self.valid(k)}
 
     def write(self, rows):
-        return self.db.write(web_sessions=rows) is not False
+        db = getattr(self, "db", None)
+        if db is None:
+            from bot.utils import local_db_utils
+
+            return local_db_utils._commit(web_sessions=rows) is not False
+        ok = db.write(web_sessions=rows) is not False
+        if ok:
+            try:
+                from bot.utils import db_utils
+
+                if db_utils.is_mongo_store_active():
+                    db_utils.mirror_state_stores({"web_sessions": rows})
+            except Exception as exc:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).debug("[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc)
+        return ok
 
     async def commit(self, rows, revoke_all=False):
         try:

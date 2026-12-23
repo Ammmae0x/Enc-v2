@@ -36,11 +36,9 @@ _loaded = False
 
 def is_enabled(state: Any = None) -> bool:
     """Return True only when job_timeline_enabled is explicitly turned on."""
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    return bool(getattr(state, "job_timeline_enabled", False))
+    return bool(get_runtime_flag("job_timeline_enabled", False, state))
 
 
 def hash_ffmpeg_args(args: Any) -> str | None:
@@ -93,12 +91,15 @@ def _ensure_loaded_locked() -> None:
     global _loaded
     if _loaded:
         return
-    _loaded = True
     try:
         state, _ = local_db_utils._get_state_status()
         if state is None:
-            return
-        rows = state.read(STORE_KEY, None)
+            from bot.utils import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                return
+        rows = local_db_utils.read_store(STORE_KEY, None)
+        _loaded = True
         if not isinstance(rows, list):
             return
         for row in rows[-MAX_JOBS:]:

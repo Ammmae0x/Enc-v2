@@ -381,6 +381,8 @@ async def yt_collection_callback(client, query):
     if len(parts) != 3 or parts[0] != "ytc":
         return await facade.safe_callback_answer(query, "Invalid action.", show_alert=True)
     action, tok = parts[1], parts[2].strip()
+    if action not in ("all", "10", "no"):
+        return await facade.safe_callback_answer(query, "Unknown action", show_alert=True)
     existing = facade._YT_COLLECTION_TOKENS.get(tok)
     if existing:
         tok_sender = existing.get("sender_id")

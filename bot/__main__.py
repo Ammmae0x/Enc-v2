@@ -21,8 +21,8 @@ from pyrogram import filters
 from . import LOGS, conf, pyro, re
 from .utils.local_db_utils import init_local_db
 
-# Initialize before startup.before reads and prunes queue state.
-if __name__ == "__main__" and not conf.DATABASE_URL:
+# Initialize local SQLite state before startup.before reads/hydrates state (both SQLite and MongoDB modes).
+if __name__ == "__main__":
     init_local_db()
 
 from .startup.after import on_startup

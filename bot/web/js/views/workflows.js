@@ -1,7 +1,8 @@
 import { mutate, req } from "../api.js";
 import { refresh } from "../router.js";
 import { S } from "../store.js";
-import { $, btn, confirmDialog, el, fmtNum, makeTable, toast } from "../ui.js";
+import { $, btn, confirmDialog, el, fmtNum, makeTable, studio, toast } from "../ui.js";
+import { openPresetComposer } from "./studio.js";
 
 let latestPresetsData;
 const PRESET_EDITORS = new WeakMap();
@@ -17,7 +18,9 @@ function renderPresets(d) {
   S.preForm = !S.preForm; renderPresets(latestPresetsData || d);
  }, "btn sm primary");
  toggle.disabled = Boolean(S.preBusy);
- $("view-actions").replaceChildren(toggle);
+ const composerBtn = btn("Preset Composer", () => openPresetComposer(active.command || ""), "btn sm ghost");
+ composerBtn.disabled = Boolean(S.preBusy);
+ $("view-actions").replaceChildren(toggle, composerBtn);
  const nodes = [];
  const ac = el("section", "card"), aTop = el("div", "card-label");
  aTop.append(el("span", "", "Active FFmpeg Configuration"), el("span", "pill ok", active.name || "Custom"));
@@ -146,7 +149,13 @@ function syncAutoruleEditor(editor) {
 function renderAutorules(d) {
  const root = $("view-root");
  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
- $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));
+ $("view-actions").replaceChildren(
+  btn("Workflow Simulator", async () => {
+   const dlg = studio("DAG Workflow Simulator");
+   dlg.append(await openWorkflowSimulator());
+  }, "btn sm ghost"),
+  el("span", "pill num", `${d.total || 0} rules`)
+ );
  let editor = root.querySelector(":scope > .autorule-editor");
  if (!editor) {
   editor = el("div", "autorule-editor");

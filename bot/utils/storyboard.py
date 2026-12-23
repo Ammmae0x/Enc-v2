@@ -27,23 +27,24 @@ _loaded = False
 
 
 def is_enabled(state: Any = None) -> bool:
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    return bool(getattr(state, "storyboard_enabled", False))
+    return bool(get_runtime_flag("storyboard_enabled", False, state))
 
 
 def _ensure_loaded_locked() -> None:
     global _loaded
     if _loaded:
         return
-    _loaded = True
     try:
         state, _ = local_db_utils._get_state_status()
         if state is None:
-            return
-        raw = state.read(TAGS_STORE_KEY, None)
+            from bot.utils import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                return
+        raw = local_db_utils.read_store(TAGS_STORE_KEY, None)
+        _loaded = True
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:500]:
                 if isinstance(k, str) and isinstance(v, list):
@@ -158,15 +159,23 @@ def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, 
     return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
 
 
-def cache_strip(history_id: str, jpeg_bytes: bytes) -> None:
+def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
     hid = str(history_id or "").strip()
-    if not hid or not jpeg_bytes:
-        return
+    if (
+        not hid
+        or not isinstance(jpeg_bytes, (bytes, bytearray))
+        or len(jpeg_bytes) < 4
+        or len(jpeg_bytes) > MAX_CACHE_BYTES
+        or not bytes(jpeg_bytes[:2]) == b"\xff\xd8"
+    ):
+        return False
+    payload = bytes(jpeg_bytes)
     with _lock:
-        _strips[hid] = (jpeg_bytes, time.time())
+        _strips[hid] = (payload, time.time())
         _strips.move_to_end(hid)
         while len(_strips) > MAX_CACHE_ITEMS or sum(len(v[0]) for v in _strips.values()) > MAX_CACHE_BYTES:
             _strips.popitem(last=False)
+    return True
 
 
 def get_cached_strip(history_id: str) -> bytes | None:
@@ -179,9 +188,15 @@ def get_cached_strip(history_id: str) -> bytes | None:
 
 
 def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:
+    from bot.web.media import history_id as _compute_history_id
+
     counts: dict[str, int] = {}
     for rec in records:
-        hid = str(rec.get("history_id") or "")
+        if not isinstance(rec, dict):
+            continue
+        hid = str(rec.get("history_id") or "").strip()
+        if not hid:
+            hid = str(_compute_history_id(rec) or "")
         for tag in tags_for_record(hid, rec):
             counts[tag] = counts.get(tag, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

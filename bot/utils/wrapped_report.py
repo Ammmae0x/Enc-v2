@@ -12,11 +12,9 @@ from bot.utils import adaptive_brain, history_utils
 
 
 def is_enabled(state: Any = None) -> bool:
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    return bool(getattr(state, "wrapped_report_enabled", False))
+    return bool(get_runtime_flag("wrapped_report_enabled", False, state))
 
 
 def _window_seconds(period: str) -> tuple[str, float]:
@@ -70,10 +68,12 @@ def build_wrapped_stats(
             saved_b = in_b - out_b
             saved_pct = (saved_b / in_b) * 100.0
             if saved_b > 0 and (top_saving is None or saved_b > top_saving["saved_bytes"]):
+                saved_gib = round(saved_b / (1024**3), 2)
                 top_saving = {
                     "name": str(rec.get("name") or "media")[:64],
                     "saved_bytes": saved_b,
-                    "saved_gb": round(saved_b / (1024**3), 2),
+                    "saved_gib": saved_gib,
+                    "saved_gb": saved_gib,
                     "saved_pct": round(saved_pct, 1),
                 }
             pre = str(rec.get("preset") or "default").lower()
@@ -100,15 +100,22 @@ def build_wrapped_stats(
         }
 
     cal = adaptive_brain.calibration_snapshot()
+    input_gib = round(total_in / (1024**3), 2)
+    output_gib = round(total_out / (1024**3), 2)
+    saved_gib_total = round(saved_bytes / (1024**3), 2) if measured_jobs else None
     return {
+        "enabled": is_enabled(),
         "period": label,
         "generated_at": round(now, 1),
         "jobs_count": len(selected),
         "measured_size_jobs": measured_jobs,
-        "input_gb": round(total_in / (1024**3), 2),
-        "output_gb": round(total_out / (1024**3), 2),
+        "input_gib": input_gib,
+        "output_gib": output_gib,
+        "input_gb": input_gib,
+        "output_gb": output_gib,
         "saved_bytes": saved_bytes if measured_jobs else None,
-        "saved_gb": round(saved_bytes / (1024**3), 2) if measured_jobs else None,
+        "saved_gib": saved_gib_total,
+        "saved_gb": saved_gib_total,
         "saved_pct": round((saved_bytes / total_in) * 100.0, 1) if total_in > 0 else None,
         "avg_speed_x": round(sum(speed_ratios) / len(speed_ratios), 2) if speed_ratios else None,
         "top_saving": top_saving,
@@ -119,13 +126,16 @@ def build_wrapped_stats(
 
 
 def _storage_label(stats: dict[str, Any]) -> tuple[str, str]:
-    gb, pct = stats.get("saved_gb"), stats.get("saved_pct")
-    if gb is None or pct is None:
+    gib = stats.get("saved_gib")
+    if gib is None:
+        gib = stats.get("saved_gb")
+    pct = stats.get("saved_pct")
+    if gib is None or pct is None:
         return "STORAGE CHANGE", "—"
     signed = stats.get("saved_bytes")
     grew = signed < 0 if signed is not None else pct < 0
     return ("STORAGE GROWTH" if grew else "STORAGE SAVED",
-            f"{abs(gb):.2f} GB ({abs(pct):.1f}%)")
+            f"{abs(gib):.2f} GiB ({abs(pct):.1f}%)")
 
 
 def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
@@ -165,7 +175,10 @@ def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
     draw.text((68, 306), "TOP SAVING VIDEO", fill=(148, 163, 184))
     draw.text((68, 336), str(top.get("name") or "No measured savings")[:48], fill=(241, 245, 249))
     if top:
-        draw.text((68, 366), f"Saved {top.get('saved_gb', 0):.2f} GB ({top.get('saved_pct', 0):.1f}%)", fill=(74, 222, 128))
+        top_gib = top.get("saved_gib")
+        if top_gib is None:
+            top_gib = top.get("saved_gb", 0)
+        draw.text((68, 366), f"Saved {top_gib:.2f} GiB ({top.get('saved_pct', 0):.1f}%)", fill=(74, 222, 128))
 
     draw.rounded_rectangle([492, 286, 912, 404], radius=16, fill=(20, 32, 56))
     draw.text((512, 306), "BEST PRESET", fill=(148, 163, 184))
@@ -186,13 +199,19 @@ def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
 
 async def wrapped_cmd(event, args, client=None):
     """Owner-only /wrapped [weekly|monthly] command sending the PNG summary card."""
+    import asyncio
+
     from bot.utils.msg_utils import user_is_owner
 
     if not user_is_owner(event.sender_id):
         return
+    if not is_enabled():
+        return await event.reply(
+            "Wrapped reports are disabled. Enable `wrapped_report_enabled` in /settings first."
+        )
     period = (args or "weekly").strip().lower()
-    stats = build_wrapped_stats(period)
-    png = render_wrapped_card_png(stats)
+    stats = await asyncio.to_thread(build_wrapped_stats, period)
+    png = await asyncio.to_thread(render_wrapped_card_png, stats)
     bio = io.BytesIO(png)
     bio.name = f"enc-v2-wrapped-{stats['period']}.png"
     label, amount = _storage_label(stats)

@@ -23,11 +23,9 @@ _loaded = False
 
 
 def get_mode(state: Any = None) -> str:
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    raw = str(getattr(state, "adaptive_per_title_mode", "off") or "off").strip().lower()
+    raw = str(get_runtime_flag("adaptive_per_title_mode", "off", state) or "off").strip().lower()
     return raw if raw in MODES else "off"
 
 
@@ -61,12 +59,15 @@ def _ensure_loaded_locked() -> None:
     global _loaded
     if _loaded:
         return
-    _loaded = True
     try:
         state, _ = local_db_utils._get_state_status()
         if state is None:
-            return
-        raw = state.read(CALIBRATION_STORE_KEY, None)
+            from bot.utils import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                return
+        raw = local_db_utils.read_store(CALIBRATION_STORE_KEY, None)
+        _loaded = True
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:MAX_CALIBRATION_BUCKETS]:
                 if isinstance(k, str) and isinstance(v, dict):
@@ -167,8 +168,16 @@ async def probe_complexity(
     from bot.utils.telemetry import read_container_memory
 
     mem = read_container_memory() or {}
-    free_mb = mem.get("available_mb")
-    if isinstance(free_mb, (int, float)) and free_mb < min_free_ram_mb:
+    avail_b = mem.get("available_bytes")
+    if isinstance(avail_b, (int, float)):
+        free_mb: float | None = float(avail_b) / (1024 * 1024)
+    elif isinstance(mem.get("available_mb"), (int, float)):
+        free_mb = float(mem["available_mb"])
+    elif isinstance(mem.get("free_bytes"), (int, float)):
+        free_mb = float(mem["free_bytes"]) / (1024 * 1024)
+    else:
+        free_mb = None
+    if free_mb is not None and free_mb < min_free_ram_mb:
         return {"probed": False, "reason": "low_ram", "complexity": 1.0, "rd_slope": 0.0}
     if not cmd_template or duration <= slice_seconds * 2 or not src_bps or src_bps <= 0:
         return {"probed": False, "reason": "ineligible", "complexity": 1.0, "rd_slope": 0.0}

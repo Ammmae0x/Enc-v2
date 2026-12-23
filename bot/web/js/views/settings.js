@@ -121,7 +121,16 @@ function nsfwRuntimeTestControls() {
 }
 function renderSettings(d, focusCategory = null) {
  latestSettingsData = d;
- $("view-actions").replaceChildren();
+ $("view-actions").replaceChildren(
+  btn("Alerts Hub", async () => {
+   const dlg = studio("Alerts Hub");
+   dlg.append(await alertsHubPanel());
+  }, "btn sm ghost"),
+  btn("API Keys", async () => {
+   const dlg = studio("Scoped API Keys & RBAC");
+   dlg.append(await apiKeysPanel());
+  }, "btn sm ghost")
+ );
  const saveSettings = async (path, payload, message) => {
   if (S.settingsBusy) return;
   S.settingsBusy = true;

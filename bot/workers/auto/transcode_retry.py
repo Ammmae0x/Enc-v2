@@ -250,6 +250,35 @@ async def record_failure(*args, **kwargs):
                 db_utils.schedule_mongo_mirror(data, db)
             for callback in callbacks:
                 callback()
+            try:
+                from bot.utils import alerts_hub, job_timeline
+
+                if job_timeline.is_enabled() and args:
+                    qid_arg = args[0]
+                    name_arg = args[1] if len(args) > 1 else ""
+                    reason_arg = args[2] if len(args) > 2 else ""
+                    await asyncio.to_thread(
+                        job_timeline.record_event,
+                        str(qid_arg),
+                        "failed",
+                        detail=str(reason_arg or "")[:160],
+                        meta={"name": str(name_arg or "")},
+                        persist=True,
+                    )
+                if alerts_hub.is_enabled():
+                    failed_list = list(getattr(facade._bot, "failed_jobs", None) or ())
+                    oom_recent = sum(
+                        1 for f in failed_list[-10:] if isinstance(f, dict) and f.get("category") == "OOM"
+                    )
+                    await alerts_hub.evaluate_and_notify(
+                        {
+                            "recent_failures": len(failed_list),
+                            "oom_events_recent": oom_recent,
+                            "queue_length": len(getattr(facade._bot, "queue", None) or ()),
+                        }
+                    )
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _record_failed_job(

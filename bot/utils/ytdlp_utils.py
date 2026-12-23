@@ -335,6 +335,8 @@ def effective_concurrent_fragments(requested: Any = None) -> int:
         mem = read_container_memory()
         pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
         avail_bytes = mem.get("available_bytes")
+        if avail_bytes is None:
+            avail_bytes = mem.get("free_bytes")
         if avail_bytes is None and mem.get("limit_bytes") and mem.get("used_bytes") is not None:
             avail_bytes = max(0, int(mem["limit_bytes"]) - int(mem["used_bytes"]))
         if pct >= 90.0 or (avail_bytes is not None and avail_bytes < (128 << 20)):
@@ -400,6 +402,43 @@ async def _guard(folder: str | Path, reserve: int) -> None:
         raise RuntimeError("Insufficient disk space for yt-dlp")
 
 
+_WORKER_LINE_LIMIT = 4 * 1024 * 1024
+
+
+async def _readline_bounded(stream, *, max_bytes: int = _WORKER_LINE_LIMIT) -> bytes:
+    """Read one newline-terminated line safely even when payload exceeds asyncio's 64 KiB default limit."""
+    buf = bytearray()
+    while True:
+        try:
+            chunk = await stream.readuntil(b"\n")
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ValueError("yt-dlp worker message exceeded maximum size")
+            return bytes(buf)
+        except asyncio.IncompleteReadError as exc:
+            buf.extend(exc.partial)
+            if len(buf) > max_bytes:
+                raise ValueError("yt-dlp worker message exceeded maximum size") from None
+            return bytes(buf)
+        except asyncio.LimitOverrunError as exc:
+            consumed = await stream.readexactly(exc.consumed)
+            buf.extend(consumed)
+            if len(buf) > max_bytes:
+                raise ValueError("yt-dlp worker message exceeded maximum size") from None
+
+
+async def _drain_stderr(stream, *, tail_limit: int = 8192) -> bytes:
+    """Drain subprocess stderr continuously into a bounded tail buffer to prevent pipe deadlocks."""
+    if stream is None:
+        return b""
+    tail = bytearray()
+    while chunk := await stream.read(4096):
+        tail.extend(chunk)
+        if len(tail) > tail_limit:
+            del tail[:-tail_limit]
+    return bytes(tail)
+
+
 async def _authorize(
     proc,
     *,
@@ -408,7 +447,7 @@ async def _authorize(
     on_error: Callable[[dict[str, Any]], Any] | None = None,
 ) -> int:
     """Authorize worker URL/TCP requests and dispatch structured progress/result messages."""
-    while line := await proc.stdout.readline():
+    while line := await _readline_bounded(proc.stdout):
         msg = json.loads(line)
         if isinstance(msg, str):
             await resolve_and_validate_public_http_url(msg, fail_closed_on_dns_error=True)
@@ -475,6 +514,7 @@ def _sanitize_extracted_items(raw_items: list[Any]) -> list[dict[str, Any]]:
 
 
 async def _spawn_worker(folder: str, payload: dict[str, Any]):
+    popen_kw = {"start_new_session": True} if os.name != "nt" else {}
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
@@ -484,19 +524,36 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
+        limit=_WORKER_LINE_LIMIT,
+        **popen_kw,
     )
     proc.stdin.write((json.dumps(payload) + "\n").encode())
     await proc.stdin.drain()
     return proc
 
 
+def _terminate_proc_group(proc) -> None:
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        pid = getattr(proc, "pid", None)
+        if os.name != "nt" and isinstance(pid, int) and pid > 1:
+            pgid = os.getpgid(pid)
+            if pgid > 1 and pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGKILL)
+                return
+    except (ProcessLookupError, OSError, PermissionError):
+        pass
+    try:
+        proc.kill()
+    except (ProcessLookupError, OSError):
+        pass
+
+
 async def _cleanup_worker(proc, reader, folder: str) -> None:
     if proc is not None:
         if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+            _terminate_proc_group(proc)
         await proc.wait()
         try:
             proc.stdin.close()
@@ -506,6 +563,16 @@ async def _cleanup_worker(proc, reader, folder: str) -> None:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
     await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+
+
+async def _shielded_cleanup_worker(proc, reader, folder: str) -> None:
+    """Shield cleanup against task cancellation so child process groups are always reaped."""
+    cleanup_task = asyncio.create_task(_cleanup_worker(proc, reader, folder))
+    try:
+        await asyncio.shield(cleanup_task)
+    except asyncio.CancelledError:
+        await asyncio.gather(cleanup_task, return_exceptions=True)
+        raise
 
 
 async def extract_collection(
@@ -617,7 +684,7 @@ async def extract_collection(
             "items": items,
         }
     finally:
-        await _cleanup_worker(proc, reader, folder)
+        await _shielded_cleanup_worker(proc, reader, folder)
 
 
 def _safe_child_path(folder: Path, rel_path: str) -> Path:
@@ -701,7 +768,7 @@ async def _merge_streams(
         stderr=asyncio.subprocess.PIPE,
         **popen_kw,
     )
-    stderr_task = asyncio.create_task(proc.stderr.read(4096))
+    stderr_task = asyncio.create_task(_drain_stderr(proc.stderr))
     try:
         async with asyncio.timeout(600):
             while proc.returncode is None:
@@ -718,21 +785,7 @@ async def _merge_streams(
             raise RuntimeError("Merged media file is empty")
         return merged
     except BaseException:
-        if proc.returncode is None:
-            try:
-                if os.name != "nt" and proc.pid and proc.pid > 1:
-                    pgid = os.getpgid(proc.pid)
-                    if pgid > 1 and pgid != os.getpgrp():
-                        os.killpg(pgid, signal.SIGKILL)
-                    else:
-                        proc.kill()
-                else:
-                    proc.kill()
-            except (ProcessLookupError, OSError, PermissionError):
-                try:
-                    proc.kill()
-                except (ProcessLookupError, OSError):
-                    pass
+        _terminate_proc_group(proc)
         await proc.wait()
         raise
     finally:
@@ -829,4 +882,4 @@ async def download(
         await asyncio.to_thread(os.replace, source, target)
         return str(target)
     finally:
-        await _cleanup_worker(proc, reader, folder)
+        await _shielded_cleanup_worker(proc, reader, folder)

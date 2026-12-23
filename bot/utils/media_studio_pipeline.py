@@ -15,8 +15,8 @@ LOUDNESS_PROFILES: dict[str, dict[str, float] | None] = {
 }
 
 DIALOGUE_BOOST_DOWNMIX = (
-    "pan=stereo|FL=0.5*FC+0.707*FL+0.707*BL+0.5*LFE|"
-    "FR=0.5*FC+0.707*FR+0.707*BR+0.5*LFE"
+    "pan=stereo|FL<0.5*FC+0.707*FL+0.35*BL+0.35*SL+0.25*LFE|"
+    "FR<0.5*FC+0.707*FR+0.35*BR+0.35*SR+0.25*LFE,alimiter=limit=0.95"
 )
 
 
@@ -65,12 +65,16 @@ def build_audio_hygiene_args(
     disp_args: list[str] = []
     warnings: list[str] = []
 
-    if dialogue_boost_downmix and (channels or 0) >= 6:
-        af.append(DIALOGUE_BOOST_DOWNMIX)
-    elif dialogue_boost_downmix and channels is None and audio_streams:
-        first_ch = int(audio_streams[0].get("channels") or 0)
-        if first_ch >= 6:
+    effective_channels = int(channels) if channels is not None else 0
+    if channels is None and audio_streams:
+        effective_channels = int(audio_streams[0].get("channels") or 0)
+    if dialogue_boost_downmix:
+        if effective_channels >= 6:
             af.append(DIALOGUE_BOOST_DOWNMIX)
+        elif effective_channels > 0:
+            warnings.append(
+                f"Dialogue-boost downmix skipped for {effective_channels}ch input (requires >= 6ch surround)"
+            )
 
     target = LOUDNESS_PROFILES[prof_name]
     if target is not None:
@@ -113,6 +117,8 @@ def build_subtitle_hygiene_args(
     subtitle_streams: list[dict[str, Any]] | None,
     *,
     container: str = "mkv",
+    preserve_subtitles: bool = False,
+    burn_subtitles: bool = False,
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Build container-safe subtitle codec, ISO-639 language, and default/forced flag args."""
     cont = str(container or "mkv").strip().lower().lstrip(".")
@@ -147,12 +153,33 @@ def build_subtitle_hygiene_args(
 
     if cont in ("mp4", "m4v", "mov"):
         if has_bitmap:
-            sub_args.extend(["-sn"])
-            warnings.append("Bitmap subtitles omitted because MP4 does not support them safely")
+            if burn_subtitles or preserve_subtitles:
+                warnings.append(
+                    "Bitmap subtitles detected for MP4; -sn suppressed because subtitle burn-in/preservation is active"
+                )
+                if has_text and not burn_subtitles:
+                    sub_args.extend(["-c:s", "mov_text"])
+                else:
+                    meta_args.clear()
+                    disp_args.clear()
+            else:
+                # Never emit conflicting -metadata:s:s:* / -disposition:s:* alongside -sn
+                sub_args.extend(["-sn"])
+                meta_args.clear()
+                disp_args.clear()
+                warnings.append("Bitmap subtitles omitted because MP4 does not support them safely")
         elif has_text:
-            sub_args.extend(["-c:s", "mov_text"])
+            if burn_subtitles:
+                meta_args.clear()
+                disp_args.clear()
+            else:
+                sub_args.extend(["-c:s", "mov_text"])
     else:
-        sub_args.extend(["-c:s", "copy"])
+        if burn_subtitles:
+            meta_args.clear()
+            disp_args.clear()
+        else:
+            sub_args.extend(["-c:s", "copy"])
     return sub_args, meta_args, disp_args, warnings
 
 
@@ -168,9 +195,12 @@ def build_studio_plan(
     scale_filter: str | None = None,
     loudness_profile: str = "passthrough",
     dialogue_boost_downmix: bool = False,
+    channels: int | None = None,
     audio_streams: list[dict[str, Any]] | None = None,
     subtitle_streams: list[dict[str, Any]] | None = None,
     hygiene_tags: bool = False,
+    preserve_subtitles: bool = False,
+    burn_subtitles: bool = False,
     available_filters: frozenset[str] | None = None,
 ) -> StudioPlan:
     """Assemble full video + audio + subtitle studio plan (no-op when options are off)."""
@@ -184,14 +214,20 @@ def build_studio_plan(
         scale_filter=scale_filter,
         available_filters=available_filters,
     )
+    inferred_channels = channels
+    if inferred_channels is None and audio_streams:
+        inferred_channels = int(audio_streams[0].get("channels") or 0) or None
     af, a_meta, a_disp, a_warn = build_audio_hygiene_args(
         loudness_profile=loudness_profile,
+        channels=inferred_channels,
         dialogue_boost_downmix=dialogue_boost_downmix,
         audio_streams=audio_streams if hygiene_tags else None,
     )
     sub_args, s_meta, s_disp, s_warn = build_subtitle_hygiene_args(
         subtitle_streams if hygiene_tags else None,
         container=container,
+        preserve_subtitles=preserve_subtitles,
+        burn_subtitles=burn_subtitles,
     )
     audio_codec_args = ["-c:a", "aac", "-b:a", "192k"] if af else []
     return StudioPlan(

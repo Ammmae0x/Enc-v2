@@ -269,6 +269,44 @@ class PrefetchManager:
                 return _cache_target_qid, _cache_task, _cache_stage_path
         return qid, None, None
 
+    @staticmethod
+    def _same_atomic_rename_device(
+        ready_path: str,
+        target_dir: str,
+        ready_stat,
+        parent_stat,
+    ) -> bool:
+        """Verify atomic rename compatibility across standard filesystems and Linux OverlayFS.
+
+        On OverlayFS, directory `st_dev` can differ from regular-file `st_dev` even on the
+        exact same mount. Verify parent directory devices first, then probe the regular-file
+        `st_dev` in `target_dir` via an unnamed `O_TMPFILE` fd (zero directory entries written).
+        """
+        if ready_stat.st_dev == parent_stat.st_dev:
+            return True
+        ready_dir = os.path.dirname(os.path.abspath(ready_path)) or "."
+        try:
+            ready_parent_stat = os.stat(ready_dir)
+        except OSError:
+            return False
+        if ready_parent_stat.st_dev != parent_stat.st_dev:
+            return False
+        o_tmpfile = getattr(os, "O_TMPFILE", 0)
+        if not o_tmpfile:
+            return False
+        fd = -1
+        try:
+            fd = os.open(target_dir, o_tmpfile | os.O_RDWR, 0o600)
+            return os.fstat(fd).st_dev == ready_stat.st_dev
+        except OSError:
+            return False
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
     def reusable_ready_bytes(self, qid, target_dl: str, expected_size: int) -> int:
         """Credit only a complete exact cache entry that can be renamed in-place.
 
@@ -287,12 +325,15 @@ class PrefetchManager:
         if os.path.abspath(original_target) != os.path.abspath(target_dl):
             return 0
         try:
+            target_dir = os.path.dirname(os.path.abspath(target_dl)) or "."
             ready_stat = os.stat(ready_path)
-            parent_stat = os.stat(os.path.dirname(os.path.abspath(target_dl)) or ".")
+            parent_stat = os.stat(target_dir)
             if (
                 stat.S_ISREG(ready_stat.st_mode)
                 and ready_stat.st_size == expected_size
-                and ready_stat.st_dev == parent_stat.st_dev
+                and self._same_atomic_rename_device(
+                    ready_path, target_dir, ready_stat, parent_stat
+                )
             ):
                 with self._ready_lock:
                     if self.ready.get(qid) is info:

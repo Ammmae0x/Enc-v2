@@ -415,7 +415,28 @@ async def save2db2(
                 snap = await asyncio.to_thread(_trim_history_for_mongo, snap)
             if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
                 await _write_mongo_shielded(ffmpegdb, {db: snap})
-            elif db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
+            elif db in (
+                "autoname",
+                "cus_rename",
+                "filter",
+                "history",
+                "presets",
+                "window",
+                "settings",
+                "watermark",
+                "failed_jobs",
+                "quarantine",
+                "autorules",
+                "thumb",
+                "webhooks",
+                "web_sessions",
+                "api_keys",
+                "alerts_hub",
+                "workflows",
+                "history_manual_tags",
+                "job_timelines",
+                "adaptive_calibration",
+            ):
                 await _write_mongo_shielded(filterdb, {db: snap})
             elif db == "rss":
                 await _write_mongo_shielded(rssdb, {db: snap})
@@ -428,6 +449,57 @@ async def save2db2(
 
 
 _mirror_buffer = ContextVar("mongo_mirror_buffer", default=None)
+
+
+def is_mongo_store_active() -> bool:
+    """Return True when MongoDB persistence is enabled and `filterdb` is available."""
+    return bool(database) and filterdb is not None
+
+
+def read_mongo_store(store_name: str, default: Any = None) -> Any:
+    """Read and safely unpickle one Media OS store from MongoDB `filterdb`."""
+    if not is_mongo_store_active():
+        return default
+    from .persistence_compat import safe_pickle_loads
+
+    sentinel = object()
+    query = filterdb.find_one(_filter, {store_name: 1})
+    raw = query.get(store_name) if isinstance(query, dict) else None
+    if not raw:
+        return default
+    val = safe_pickle_loads(raw, default=sentinel)
+    return default if val is sentinel else val
+
+
+def mirror_state_stores(stores: dict[str, Any], *, raise_on_error: bool = False) -> bool:
+    """Mirror Media OS / web state stores to MongoDB `filterdb` from either event-loop or worker threads."""
+    if not stores or not is_mongo_store_active():
+        return False
+    buffer = _mirror_buffer.get()
+    if buffer is not None:
+        for name, value in stores.items():
+            buffer.append((copy.deepcopy(value), name))
+        return True
+    try:
+        asyncio.get_running_loop()
+        on_event_loop = True
+    except RuntimeError:
+        on_event_loop = False
+    if on_event_loop:
+        for name, value in stores.items():
+            schedule_mongo_mirror(copy.deepcopy(value), name)
+        return True
+    try:
+        payload = _pickle_fields(stores)
+        filterdb.update_one(_filter, {"$set": payload}, upsert=True)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGS.warning(
+            "[db_utils] Direct Mongo mirror failed for %s: %s", list(stores), exc
+        )
+        if raise_on_error:
+            raise
+        return False
 
 
 def buffered_config_write(buffer, operation, *args, **kwargs):

@@ -664,8 +664,12 @@ async def snapshot(path, query):
         return await asyncio.to_thread(build_wrapped_stats, query.get("period", "weekly"))
     if path == "/api/history/tags":
         from bot.utils import storyboard
-        records = await asyncio.to_thread(lambda: list(dashboard_history_snapshot().get("records") or []))
-        return {"ok": True, "counts": storyboard.tag_summary(records)}
+        counts = await asyncio.to_thread(
+            lambda: storyboard.tag_summary(
+                list(dashboard_history_snapshot().get("records") or [])
+            )
+        )
+        return {"ok": True, "counts": counts}
     if path == "/api/settings":
         return {
             "values": await asyncio.to_thread(current_settings),
@@ -980,7 +984,8 @@ async def change(path, data):
         return await alerts_hub.change(action, data)
     if path == "/api/timelines/replay":
         from bot.utils import job_timeline
-        spec = job_timeline.build_replay_spec(
+        spec = await asyncio.to_thread(
+            job_timeline.build_replay_spec,
             data.get("job_id", ""),
             preset=data.get("preset"),
             crf=data.get("crf"),
@@ -991,7 +996,8 @@ async def change(path, data):
         mode = data.get("mode")
         if mode not in ("recommend", "auto"):
             mode = "recommend"
-        decision = adaptive_brain.decide(
+        decision = await asyncio.to_thread(
+            adaptive_brain.decide,
             name=str(data.get("name") or "media.mkv"),
             input_bytes=int(data.get("input_bytes") or 0),
             duration_seconds=float(data.get("duration_seconds") or 60.0),
@@ -1008,7 +1014,8 @@ async def change(path, data):
         return {"ok": True, "decision": decision.to_dict() if decision else None}
     if path == "/api/studio/plan":
         from bot.utils import media_studio_pipeline
-        plan = media_studio_pipeline.build_studio_plan(
+        plan = await asyncio.to_thread(
+            media_studio_pipeline.build_studio_plan,
             profile=data.get("profile") if isinstance(data.get("profile"), dict) else None,
             container=str(data.get("container") or "mkv"),
             hdr_mode=str(data.get("hdr_mode") or "off"),
@@ -1018,52 +1025,84 @@ async def change(path, data):
             scale_filter=data.get("scale_filter"),
             loudness_profile=str(data.get("loudness_profile") or "passthrough"),
             dialogue_boost_downmix=bool(data.get("dialogue_boost_downmix", False)),
+            channels=int(data["channels"]) if data.get("channels") is not None and not isinstance(data.get("channels"), bool) else None,
             audio_streams=data.get("audio_streams") if isinstance(data.get("audio_streams"), list) else None,
             subtitle_streams=data.get("subtitle_streams") if isinstance(data.get("subtitle_streams"), list) else None,
             hygiene_tags=bool(data.get("hygiene_tags", False)),
+            preserve_subtitles=bool(data.get("preserve_subtitles", False)),
+            burn_subtitles=bool(data.get("burn_subtitles", False)),
         )
         return {"ok": True, "plan": plan.to_dict(), "ffmpeg_args": plan.to_ffmpeg_args()}
     if path.startswith("/api/workflows/"):
         from bot.utils import workflow_engine
         if action == "save":
-            return {"ok": True, "workflow": workflow_engine.save_workflow(data)}
+            saved_wf = await asyncio.to_thread(workflow_engine.save_workflow, data)
+            return {"ok": True, "workflow": saved_wf}
         if action == "delete":
-            removed = workflow_engine.delete_workflow(data.get("id", ""))
+            removed = await asyncio.to_thread(workflow_engine.delete_workflow, data.get("id", ""))
             return {"ok": True, "deleted": removed}
         if action == "dry_run":
             rules = data.get("rules")
-            if not isinstance(rules, list):
-                rules = workflow_engine.list_workflows(include_legacy=True)
+            if rules is None:
+                rules = await asyncio.to_thread(
+                    workflow_engine.list_workflows, include_legacy=True
+                )
+            elif not isinstance(rules, list):
+                raise APIError("rules must be a list of workflow objects", 400)
+            else:
+                rules = await asyncio.to_thread(
+                    workflow_engine.validate_dry_run_rules, rules
+                )
             items = data.get("items")
-            if not isinstance(items, list):
+            if items is None:
                 source = str(data.get("source") or "queue").lower()
+                if source not in ("queue", "history"):
+                    raise APIError("source must be 'queue' or 'history'", 400)
                 if source == "history":
-                    items = list(dashboard_history_snapshot().get("records") or [])
+                    items = await asyncio.to_thread(
+                        lambda: list(dashboard_history_snapshot().get("records") or [])
+                    )
                 else:
                     async with queue_lock:
                         items = [
                             {"id": identity(k), "name": v[0], **(_bot.queue_meta.get(k) or {})}
                             for k, v in _bot.queue.items()
                         ]
-            return {"ok": True, **workflow_engine.dry_run(rules, items, trigger=data.get("trigger"))}
+            elif not isinstance(items, list):
+                raise APIError("items must be a list of objects", 400)
+            else:
+                items = await asyncio.to_thread(
+                    workflow_engine.validate_dry_run_items, items
+                )
+            trigger = data.get("trigger")
+            if trigger is not None and trigger not in workflow_engine.TRIGGERS:
+                raise APIError("Invalid workflow trigger", 400)
+            sim = await asyncio.to_thread(
+                workflow_engine.dry_run, rules, items, trigger=trigger
+            )
+            return {"ok": True, **sim}
         raise web.HTTPNotFound()
     if path.startswith("/api/keys/"):
         from . import rbac
         if action == "create":
-            return {
-                "ok": True,
-                "key": rbac.create_key(
-                    data.get("label", ""),
-                    data.get("role", "viewer"),
-                    ttl_days=data.get("ttl_days"),
-                ),
-            }
+            created = await asyncio.to_thread(
+                rbac.create_key,
+                data.get("label", ""),
+                data.get("role", "viewer"),
+                ttl_days=data.get("ttl_days"),
+            )
+            return {"ok": True, "key": created}
         if action == "revoke":
-            return {"ok": True, "revoked": rbac.revoke_key(data.get("id", ""))}
+            revoked = await asyncio.to_thread(rbac.revoke_key, data.get("id", ""))
+            return {"ok": True, "revoked": revoked}
         raise web.HTTPNotFound()
     if path == "/api/history/tags":
         from bot.utils import storyboard
-        tags = storyboard.set_manual_tags(str(data.get("history_id") or ""), data.get("tags") or [])
+        tags = await asyncio.to_thread(
+            storyboard.set_manual_tags,
+            str(data.get("history_id") or ""),
+            data.get("tags") or [],
+        )
         return {"ok": True, "history_id": str(data.get("history_id") or ""), "tags": tags}
     if path.startswith("/api/encode/"):
         return await encode_action(action, data)

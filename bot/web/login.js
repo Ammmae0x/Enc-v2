@@ -91,4 +91,35 @@
     history.replaceState(null, "", "/login");
     login(magic);
   }
+
+  function readTelegramInitData() {
+    const win = typeof window !== "undefined" ? window : null;
+    const sdkData = win && win.Telegram && win.Telegram.WebApp && win.Telegram.WebApp.initData;
+    if (typeof sdkData === "string" && sdkData.trim()) return sdkData.trim();
+    try {
+      const hash = (location.hash || "").replace(/^#/, "");
+      if (hash) {
+        const fromHash = new URLSearchParams(hash).get("tgWebAppData");
+        if (fromHash && fromHash.trim()) return fromHash.trim();
+      }
+      const fromQuery = new URLSearchParams(location.search || "").get("tgWebAppData");
+      if (fromQuery && fromQuery.trim()) return fromQuery.trim();
+    } catch (_) {}
+    return "";
+  }
+
+  const tgInitData = !magic ? readTelegramInitData() : "";
+  if (tgInitData) {
+    if (location.hash || location.search) {
+      try { history.replaceState(null, "", "/login"); } catch (_) {}
+    }
+    try { (typeof window !== "undefined" ? window : null)?.Telegram?.WebApp?.ready?.(); } catch (_) {}
+    submitBtn.disabled = true;
+    post("/api/auth/telegram", {init_data: tgInitData, remember: true})
+      .then(() => location.replace("/"))
+      .catch((e) => {
+        showError(e && e.message ? e.message : "Telegram Mini App sign-in failed.");
+        submitBtn.disabled = false;
+      });
+  }
 })();

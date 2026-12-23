@@ -85,7 +85,10 @@ def _headroom(required):
             or memory.get("explicit_limit") is False
         ):
             return False
-        return int(memory.get("free_bytes") or 0) >= required * _MIB
+        avail_b = memory.get("available_bytes")
+        if avail_b is None:
+            avail_b = memory.get("free_bytes")
+        return int(avail_b or 0) >= required * _MIB
     except Exception:
         LOG.debug("Unable to establish free memory for visual NSFW scan", exc_info=True)
         return False
@@ -95,8 +98,11 @@ def _retry_headroom(required):
     """An increased address-space cap requires verified cgroup headroom, even locally."""
     try:
         memory = read_container_memory(require_explicit_limit=True)
+        avail_b = memory.get("available_bytes")
+        if avail_b is None:
+            avail_b = memory.get("free_bytes")
         return (memory.get("source") in ("cgroup_v1", "cgroup_v2")
-                and int(memory.get("free_bytes") or 0) >= required * _MIB)
+                and int(avail_b or 0) >= required * _MIB)
     except Exception:
         return False
 

@@ -28,7 +28,7 @@ from .persistence_compat import (
     normalize_queue_meta_dict,
     safe_pickle_load,
 )
-from .sqlite_state import State
+from .sqlite_state import BUILTIN_STORES, State
 
 DELETED_OVERRIDE_SENTINEL: dict[str, bool] = {"__enc_deleted__": True}
 OVERRIDE_STORES = frozenset(
@@ -44,11 +44,12 @@ OVERRIDE_STORES = frozenset(
         "thumb",
     }
 )
+_BUILTIN_STORE_SET = frozenset(BUILTIN_STORES)
 _MAX_MIRROR_THUMB_BYTES = 512 * 1024
 _UNSET = object()
 
-_local_db_lock = threading.Lock()
-_local_db_file_locks: dict[str, threading.Lock] = {}
+_local_db_lock = threading.RLock()
+_local_db_file_locks: dict[str, threading.RLock] = {}
 
 
 _state = None
@@ -104,13 +105,44 @@ def _get_state_status():
         return _state, _sqlite_closed
 
 
+def read_store(name: str, default=None):
+    """Read a state store from local SQLite, falling back to MongoDB filterdb when active."""
+    state, closed = _get_state_status()
+    if state is not None:
+        return state.read(name, default)
+    if closed or name not in _BUILTIN_STORE_SET:
+        return default
+    try:
+        from . import db_utils
+
+        if db_utils.is_mongo_store_active():
+            return db_utils.read_mongo_store(name, default)
+    except Exception as exc:  # noqa: BLE001
+        LOGS.debug("[local_db] Mongo fallback read failed for %s: %s", name, exc)
+    return default
+
+
 def _commit(**stores):
     state, closed = _get_state_status()
+    builtin_updates = {k: v for k, v in stores.items() if k in _BUILTIN_STORE_SET}
     if state is None:
         if closed:
             LOGS.error(
                 "Refusing to commit %s after local SQLite DB was closed.", list(stores)
             )
+            return False
+        if builtin_updates and len(builtin_updates) == len(stores):
+            try:
+                from . import db_utils
+
+                if db_utils.is_mongo_store_active():
+                    return db_utils.mirror_state_stores(
+                        builtin_updates, raise_on_error=False
+                    )
+            except Exception:
+                LOGS.exception(
+                    "Cannot commit %s to MongoDB store.", list(stores)
+                )
         return False
     try:
         with _local_db_lock:
@@ -118,12 +150,24 @@ def _commit(**stores):
             if cur is None:
                 return False
             cur.write(**stores)
-        return True
     except Exception:
         LOGS.exception(
             "Cannot commit %s. Check disk space and database integrity.", list(stores)
         )
         return False
+    if builtin_updates:
+        try:
+            from . import db_utils
+
+            if db_utils.is_mongo_store_active():
+                db_utils.mirror_state_stores(builtin_updates, raise_on_error=False)
+        except Exception as exc:  # noqa: BLE001
+            LOGS.warning(
+                "[local_db] Failed mirroring %s to MongoDB: %s",
+                list(builtin_updates),
+                exc,
+            )
+    return True
 
 
 def _restore_state():
@@ -264,12 +308,12 @@ def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
         return False
 
 
-def _get_file_lock(filepath: str) -> threading.Lock:
+def _get_file_lock(filepath: str) -> threading.RLock:
     norm = os.path.abspath(filepath)
     with _local_db_lock:
         lock = _local_db_file_locks.get(norm)
         if lock is None:
-            lock = threading.Lock()
+            lock = threading.RLock()
             _local_db_file_locks[norm] = lock
         return lock
 

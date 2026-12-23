@@ -34,9 +34,9 @@ _log = logging.getLogger(__name__)
 async def load():
     global _hooks
     async with _lock:
-        state, _ = await asyncio.to_thread(local_db_utils._get_state_status)
-        if state is not None:
-            _hooks = await asyncio.to_thread(state.read, "webhooks", {})
+        raw = await asyncio.to_thread(local_db_utils.read_store, "webhooks", None)
+        if isinstance(raw, dict):
+            _hooks = dict(raw)
 
 
 def snapshot():

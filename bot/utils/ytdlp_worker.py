@@ -153,6 +153,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
             super().__init__(*args, **kwargs)
             self.recorded_meta = {}
             self.recorded_formats = []
+            self.deferred_merge_files = []
 
         def save_cookies(self):
             # Never mutate or rewrite the user's cookies file from the sandbox.
@@ -257,7 +258,6 @@ def _base_ydl_opts(config):
         "js_runtimes": {},
         "buffersize": 65536,
         "noresizebuffer": True,
-        "ffmpeg_location": os.path.join(os.getcwd(), ".no-ffmpeg"),
     }
     cookies_file = config.get("cookies_file")
     if isinstance(cookies_file, str) and cookies_file:
@@ -268,6 +268,55 @@ def _base_ydl_opts(config):
             str(k): str(v) for k, v in headers.items() if k and v is not None
         }
     return opts
+
+
+def _install_parent_deferred_merger():
+    """Allow yt-dlp to download split DASH streams (`bv*+ba`) without spawning ffmpeg in the sandbox.
+
+    The isolated worker blocks `subprocess.Popen` via `sys.addaudithook(audit)`. Pointing
+    `ffmpeg_location` at a nonexistent `.no-ffmpeg` path makes yt-dlp abort DASH merges before
+    downloading a single byte. Instead, keep FFmpegFD/FFmpegPostProcessor disabled (zero
+    subprocesses) while providing a deferred merger PP that preserves split stream files for the
+    parent process's lossless `_merge_streams()` muxer.
+    """
+    import yt_dlp.YoutubeDL as ydl_mod
+    from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP, FFmpegPostProcessor
+
+    def _no_sandbox_ffmpeg(self):
+        return {}
+
+    FFmpegPostProcessor._determine_executables = _no_sandbox_ffmpeg
+
+    class _ParentDeferredMergerPP(FFmpegMergerPP):
+        @property
+        def available(self):
+            return True
+
+        def can_merge(self):
+            return True
+
+        def run(self, info):
+            files = list(info.get("__files_to_merge") or ())
+            if files:
+                to_move = info.setdefault("__files_to_move", {})
+                for path in files:
+                    to_move.setdefault(path, None)
+                if self._downloader is not None:
+                    recorded = getattr(self._downloader, "deferred_merge_files", None)
+                    if isinstance(recorded, list):
+                        req_fmts = info.get("requested_formats") or ()
+                        for idx, path in enumerate(files):
+                            fmt = (
+                                req_fmts[idx]
+                                if idx < len(req_fmts) and isinstance(req_fmts[idx], dict)
+                                else {}
+                            )
+                            recorded.append((path, dict(fmt)))
+            # Return empty delete list so split video/audio streams stay on disk for parent merge.
+            return [], info
+
+    ydl_mod.FFmpegMergerPP = _ParentDeferredMergerPP
+    return _ParentDeferredMergerPP
 
 
 def _run_extract(GuardedDL, config):
@@ -491,6 +540,8 @@ def _run_download(GuardedDL, config):
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
         recorded_formats = ydl.recorded_formats
+        for d_path, d_fmt in getattr(ydl, "deferred_merge_files", ()):
+            _record_file(d_path, d_fmt)
 
     # Prefer recorded finished files; fall back to existing media* files in cwd.
     files = []
@@ -553,6 +604,7 @@ def main():
         if raw_height in (None, "", "best", 0, "0")
         else int(raw_height)
     )
+    _install_parent_deferred_merger()
     sys.addaudithook(audit)
     GuardedDL = _make_guarded_cls(
         RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode

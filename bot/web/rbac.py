@@ -14,12 +14,128 @@ from bot.utils import local_db_utils
 
 ROLES: dict[str, frozenset[str]] = {
     "owner": frozenset({"*"}),
+    "admin": frozenset({"*"}),
     "operator": frozenset(
-        {"read", "queue_write", "encode_control", "studio_write", "workflow_write", "alerts_read"}
+        {
+            "read",
+            "enqueue",
+            "queue_write",
+            "encode_control",
+            "studio_write",
+            "workflow_write",
+        }
     ),
     "viewer": frozenset({"read"}),
     "ingest": frozenset({"read_minimal", "enqueue"}),
 }
+
+_DENY_PERMISSION = "__deny__"
+
+_READ_GET_EXACT = frozenset(
+    {
+        "/",
+        "/app.js",
+        "/app.css",
+        "/api/stream",
+        "/api/queue",
+        "/api/queue/inspect",
+        "/api/history",
+        "/api/history/export",
+        "/api/history/tags",
+        "/api/analytics",
+        "/api/presets",
+        "/api/autorules",
+        "/api/rss",
+        "/api/quarantine",
+        "/api/timelines",
+        "/api/adaptive",
+        "/api/workflows",
+        "/api/wrapped",
+        "/api/wrapped.png",
+        "/api/encode/preview",
+        "/api/encode/compare",
+    }
+)
+_READ_GET_PREFIXES = (
+    "/js/",
+    "/api/history/storyboard/",
+    "/api/media/stream/",
+    "/api/media/thumb/",
+)
+_ADMIN_EXACT = frozenset(
+    {
+        "/logout",
+        "/api/ops",
+        "/api/settings",
+        "/api/webhooks",
+        "/api/alerts",
+        "/api/keys",
+    }
+)
+_ADMIN_PREFIXES = (
+    "/api/auth/",
+    "/api/backup/",
+    "/api/ops/",
+    "/api/settings/",
+    "/api/webhooks/",
+    "/api/alerts/",
+    "/api/keys/",
+)
+_POST_QUEUE_WRITE = frozenset(
+    {
+        "/api/queue/probe_url",
+        "/api/queue/sort",
+        "/api/queue/pause",
+        "/api/queue/drain",
+        "/api/queue/resume",
+        "/api/queue/promote",
+        "/api/queue/move",
+        "/api/queue/preset",
+        "/api/queue/configure",
+        "/api/queue/remove",
+        "/api/queue/clear_idle",
+        "/api/queue/upload_aux",
+    }
+)
+_POST_ENCODE_CONTROL = frozenset(
+    {
+        "/api/encode/pause",
+        "/api/encode/resume",
+        "/api/encode/cancel",
+    }
+)
+_POST_STUDIO_WRITE = frozenset(
+    {
+        "/api/presets/activate",
+        "/api/presets/save",
+        "/api/presets/delete",
+        "/api/studio/plan",
+        "/api/adaptive/decide",
+        "/api/history/tags",
+        "/api/timelines/replay",
+    }
+)
+_POST_WORKFLOW_WRITE = frozenset(
+    {
+        "/api/workflows/save",
+        "/api/workflows/delete",
+        "/api/workflows/dry_run",
+        "/api/autorules/add",
+        "/api/autorules/delete",
+    }
+)
+_POST_ADMIN = frozenset(
+    {
+        "/api/rss/add",
+        "/api/rss/delete",
+        "/api/rss/toggle",
+        "/api/rss/check",
+        "/api/quarantine/replay",
+        "/api/quarantine/clear",
+        "/api/quarantine/replay_all",
+        "/api/quarantine/clear_all",
+    }
+)
 
 STORE_KEY = "api_keys"
 MAX_KEYS = 32
@@ -30,11 +146,9 @@ _loaded = False
 
 
 def is_enabled(state: Any = None) -> bool:
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    return bool(getattr(state, "rbac_enabled", False))
+    return bool(get_runtime_flag("rbac_enabled", False, state))
 
 
 def _digest(raw: str) -> str:
@@ -53,12 +167,15 @@ def _ensure_loaded_locked() -> None:
     global _loaded
     if _loaded:
         return
-    _loaded = True
     try:
         state, _ = local_db_utils._get_state_status()
         if state is None:
-            return
-        raw = state.read(STORE_KEY, None)
+            from bot.utils import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                return
+        raw = local_db_utils.read_store(STORE_KEY, None)
+        _loaded = True
         if isinstance(raw, dict):
             _keys.clear()
             for k, v in list(raw.items())[:MAX_KEYS]:
@@ -70,27 +187,37 @@ def _ensure_loaded_locked() -> None:
 
 
 def required_permission(method: str, path: str) -> str:
-    """Map an HTTP route to its minimum RBAC permission."""
-    if path.startswith(("/api/keys", "/api/auth/revoke")):
+    """Map an HTTP route to its minimum RBAC permission (strict fail-closed)."""
+    m = str(method or "").upper()
+    p = str(path or "")
+    if p in _ADMIN_EXACT or p.startswith(_ADMIN_PREFIXES):
         return "admin"
-    if path == "/api/queue/enqueue":
-        return "enqueue"
-    if path == "/api/overview" and method == "GET":
-        return "read_minimal"
-    if method == "GET":
-        return "read"
-    if path.startswith("/api/queue/"):
-        return "queue_write"
-    if path.startswith("/api/encode/"):
-        return "encode_control"
-    if path.startswith(("/api/presets/", "/api/studio/", "/api/adaptive/")):
-        return "studio_write"
-    if path.startswith(("/api/workflows/", "/api/autorules/")):
-        return "workflow_write"
-    return "admin"
+    if m == "GET":
+        if p == "/api/overview":
+            return "read_minimal"
+        if p in _READ_GET_EXACT or p.startswith(_READ_GET_PREFIXES):
+            return "read"
+        return _DENY_PERMISSION
+    if m == "POST":
+        if p == "/api/queue/enqueue":
+            return "enqueue"
+        if p in _POST_QUEUE_WRITE:
+            return "queue_write"
+        if p in _POST_ENCODE_CONTROL:
+            return "encode_control"
+        if p in _POST_STUDIO_WRITE:
+            return "studio_write"
+        if p in _POST_WORKFLOW_WRITE:
+            return "workflow_write"
+        if p in _POST_ADMIN:
+            return "admin"
+        return _DENY_PERMISSION
+    return _DENY_PERMISSION
 
 
 def role_allows(role: str, permission: str) -> bool:
+    if not permission or permission == _DENY_PERMISSION:
+        return False
     perms = ROLES.get(role)
     if not perms:
         return False
@@ -99,6 +226,21 @@ def role_allows(role: str, permission: str) -> bool:
     if permission == "read_minimal" and "read" in perms:
         return True
     return permission in perms
+
+
+def is_key_active(key_id: str, *, now: float | None = None) -> bool:
+    """Return True iff the key exists, is not revoked, and has not expired."""
+    kid = str(key_id or "").strip()
+    if not kid:
+        return False
+    ts = float(now if now is not None else time.time())
+    with _lock:
+        _ensure_loaded_locked()
+        rec = _keys.get(kid)
+        if not rec or rec.get("revoked"):
+            return False
+        exp = rec.get("expires_at")
+        return not (exp is not None and ts >= float(exp))
 
 
 def create_key(

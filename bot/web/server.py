@@ -62,6 +62,19 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
+TELEGRAM_WEBAPP_CSP = (
+    "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; "
+    "base-uri 'none'; form-action 'self'"
+)
+
+
+def _security_headers() -> dict[str, str]:
+    from .telegram_webapp import is_enabled as tg_webapp_enabled
+
+    if tg_webapp_enabled():
+        return {**SECURITY_HEADERS, "Content-Security-Policy": TELEGRAM_WEBAPP_CSP}
+    return SECURITY_HEADERS
 
 
 class _OverviewSampler:
@@ -92,11 +105,16 @@ class _OverviewSampler:
             await asyncio.gather(task, return_exceptions=True)
 
 
+def _reject_non_finite_json(token: str):
+    raise ValueError(f"Non-finite JSON constant not allowed: {token!r}")
+
+
 async def json_body(request):
     if request.content_type != "application/json":
         raise web.HTTPUnsupportedMediaType()
     try:
-        data = await request.json()
+        raw = await request.text()
+        data = json.loads(raw, parse_constant=_reject_non_finite_json)
     except (ValueError, UnicodeError, LookupError, RecursionError):
         raise web.HTTPBadRequest() from None
     if not isinstance(data, dict):
@@ -292,7 +310,14 @@ def create_app(token=""):
                 elif not public:
                     from . import rbac as _rbac
 
-                    key_info = _rbac.verify_key(raw_bearer) if _rbac.is_enabled() else None
+                    if _rbac.is_enabled():
+                        key_info = (
+                            _rbac.verify_key(raw_bearer)
+                            if _rbac._loaded
+                            else await asyncio.to_thread(_rbac.verify_key, raw_bearer)
+                        )
+                    else:
+                        key_info = None
                     if key_info is not None:
                         perm = _rbac.required_permission(request.method, request.path)
                         if not _rbac.role_allows(key_info["role"], perm):
@@ -362,7 +387,7 @@ def create_app(token=""):
         except (RuntimeError, OSError):
             response = web.json_response({"error": "Operation unavailable"}, status=503)
         if not response.prepared:
-            for hdr, val in SECURITY_HEADERS.items():
+            for hdr, val in _security_headers().items():
                 response.headers.setdefault(hdr, val)
         return response
 
@@ -439,7 +464,7 @@ def create_app(token=""):
         except ValueError as exc:
             raise web.HTTPUnauthorized() from exc
         attempts.pop(key, None)
-        return await issue(request, body.get("remember") is True, False)
+        return await issue(request, body.get("remember") is True, False, webapp=True)
 
     async def list_sessions(request):
         return web.json_response(
@@ -462,7 +487,7 @@ def create_app(token=""):
             raise web.HTTPBadRequest()
         return web.json_response({"ok": True})
 
-    async def issue(request, remember, form):
+    async def issue(request, remember, form, *, webapp: bool = False):
         sid, ttl = await state.create(
             current(request),
             remember,
@@ -475,13 +500,14 @@ def create_app(token=""):
             if (form and not wants_json)
             else web.json_response({"ok": True})
         )
+        secure_req = _is_secure_request(request)
         response.set_cookie(
             COOKIE,
             sid,
             httponly=True,
-            samesite="Strict",
+            samesite="None" if (webapp and secure_req) else "Strict",
             max_age=ttl,
-            secure=_is_secure_request(request),
+            secure=secure_req,
         )
         return response
 
@@ -532,17 +558,29 @@ def create_app(token=""):
         )
 
     async def stream(request):
+        from . import rbac as _rbac
+
         max_streams = int(request.app.get(MAX_SSE_STREAMS_KEY, MAX_SSE_STREAMS))
         if shutdown_event.is_set() or len(active_streams) >= max_streams:
             raise web.HTTPTooManyRequests()
         auth = request.headers.get("Authorization", "")
-        is_bearer = auth.startswith("Bearer ") and matches(auth[7:])
+        rbac_info = request.get(RBAC_KEY)
+        is_master_bearer = auth.startswith("Bearer ") and matches(auth[7:])
+        is_bearer = is_master_bearer or (rbac_info is not None)
         sid = "" if is_bearer else current(request)
+
+        def _auth_still_valid() -> bool:
+            if is_master_bearer:
+                return True
+            if rbac_info is not None:
+                return _rbac.is_enabled() and _rbac.is_key_active(rbac_info.get("id", ""))
+            return state.valid(sid)
+
         close_ev = asyncio.Event()
         interval = max(0.05, float(request.app.get(SSE_INTERVAL_KEY, 2.0)))
         keepalive = max(0.2, float(request.app.get(SSE_KEEPALIVE_KEY, 15.0)))
         headers = {
-            **SECURITY_HEADERS,
+            **_security_headers(),
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-store, no-transform",
             "Connection": "keep-alive",
@@ -579,7 +617,7 @@ def create_app(token=""):
                 return response
 
             while not shutdown_event.is_set() and not close_ev.is_set():
-                if not is_bearer and not state.valid(sid):
+                if not _auth_still_valid():
                     break
                 if request.transport is None or request.transport.is_closing():
                     break
@@ -595,7 +633,7 @@ def create_app(token=""):
                     or request.transport.is_closing()
                 ):
                     break
-                if not is_bearer and not state.valid(sid):
+                if not _auth_still_valid():
                     break
                 ov = await overview_sampler.read()
                 ov_key = _ov_fingerprint(ov)
@@ -744,7 +782,7 @@ def create_app(token=""):
     async def history_storyboard(request):
         import re as _re
 
-        from bot.utils import storyboard
+        from bot.utils import history_utils, storyboard
 
         hid = request.match_info["history_id"]
         if not _re.fullmatch(r"[a-fA-F0-9_-]{4,64}", hid):
@@ -753,8 +791,20 @@ def create_app(token=""):
             raise web.HTTPNotFound()
         jpeg = storyboard.get_cached_strip(hid)
         if jpeg is None:
+            def _is_known_history_id(target_id: str) -> bool:
+                records = history_utils.dashboard_history_snapshot().get("records") or []
+                for rec in records:
+                    if not isinstance(rec, dict):
+                        continue
+                    rid = str(rec.get("history_id") or "").strip() or media.history_id(rec)
+                    if rid == target_id:
+                        return True
+                return False
+
+            known = await asyncio.to_thread(_is_known_history_id, hid)
             jpeg = await asyncio.to_thread(storyboard.generate_placeholder_strip, hid)
-            storyboard.cache_strip(hid, jpeg)
+            if known:
+                storyboard.cache_strip(hid, jpeg)
         return web.Response(body=jpeg, content_type="image/jpeg")
 
     app.router.add_get("/api/wrapped.png", wrapped_png)

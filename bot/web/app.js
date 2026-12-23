@@ -674,6 +674,96 @@
   dialog.showModal();
   return dialog;
  }
+ // Preview a local export of direct media files. No remote profile fetching,
+ // page discovery, extractor probing, or queue mutation is performed here.
+ function parseExportedMediaList(text) {
+  const entries = [], seen = new Set();
+  let invalid = 0, duplicates = 0;
+  if (text.length > 65536) throw new Error("Media list is too large (maximum 65,536 characters).");
+  for (const raw of text.split(/\r?\n/)) {
+   const line = raw.trim();
+   if (!line || line.startsWith("#")) continue;
+   let url;
+   try { url = new URL(line); } catch (_) { invalid++; continue; }
+   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
+    !/\.(mp4|mkv|webm|m4v|mov|avi)$/i.test(url.pathname)) { invalid++; continue; }
+   url.hash = "";
+   if (seen.has(url.href)) { duplicates++; continue; }
+   if (entries.length >= 200) throw new Error("Preview at most 200 direct video files at a time.");
+   seen.add(url.href);
+   let name = url.pathname.split("/").at(-1);
+   try { name = decodeURIComponent(name); } catch (_) {}
+   entries.push({url:url.href,name});
+  }
+  return {entries,invalid,duplicates};
+ }
+ function previewExportedMediaList(onPrepare) {
+  const dialog = studio("Preview exported media list");
+  const info = el("p", "kpi-meta", "Paste or open a text/M3U export of direct video-file URLs you own or are allowed to download. Profile pages and streaming manifests are not fetched. Previewing and selecting items sends no network requests.");
+  const file = el("input"); file.type = "file"; file.accept = ".txt,.m3u"; file.setAttribute("aria-label", "Open exported media list");
+  const source = el("textarea"); source.placeholder = "https://media.example.com/clip.mp4"; source.setAttribute("aria-label", "Exported direct media URLs");
+  const summary = el("p", "kpi-meta"); summary.setAttribute("role", "status");
+  const results = el("div", "card media-list-results"); results.hidden = true;
+  const actions = el("div", "cell-actions");
+  const output = el("textarea"); output.readOnly = true; output.setAttribute("aria-label", "Selected direct media URLs");
+  const selection = el("details"); selection.append(el("summary", "", "Show selected links to copy"), output); selection.hidden = true;
+  let entries = [], selected = new Set(), checks = [], generation = 0;
+  const update = () => {
+   selectAll.disabled = !entries.length || selected.size === entries.length;
+   clearAll.disabled = !selected.size;
+   prepare.disabled = selected.size !== 1;
+   selection.hidden = !selected.size;
+   output.value = entries.filter((_,i)=>selected.has(i)).map(e=>e.url).join("\n");
+   count.textContent = `${selected.size} of ${entries.length} selected`;
+  };
+  const selectAll = el("button", "btn sm", "Select all"); selectAll.type = "button";
+  const clearAll = el("button", "btn sm", "Clear selection"); clearAll.type = "button";
+  const count = el("span", "pill num");
+  const prepare = el("button", "btn sm primary", "Prepare one job"); prepare.type = "button";
+  selectAll.addEventListener("click", () => { selected = new Set(entries.map((_,i)=>i)); checks.forEach(c=>c.checked=true); update(); });
+  clearAll.addEventListener("click", () => { selected.clear(); checks.forEach(c=>c.checked=false); update(); });
+  prepare.addEventListener("click", () => {
+   if (selected.size !== 1) return;
+   const entry = entries[[...selected][0]];
+   if (entry && onPrepare(entry.url)) dialog.close();
+  });
+  actions.append(selectAll,clearAll,count,prepare);
+  const render = () => {
+   selected.clear(); checks = []; entries = []; results.replaceChildren(); results.hidden = true;
+   try {
+    const parsed = parseExportedMediaList(source.value);
+    entries = parsed.entries;
+    summary.textContent = `${entries.length} direct video file(s) · ${parsed.duplicates} duplicate(s) skipped · ${parsed.invalid} unsupported line(s)`;
+    entries.forEach((entry,i) => {
+     const label = el("label");
+     const check = el("input"); check.type = "checkbox";
+     const name = DASHBOARD_PRIVACY.dashboard_hide_filenames ? `Video ${i+1}` : entry.name;
+     label.append(check,el("span","",name));
+     check.addEventListener("change", () => { if(check.checked) selected.add(i); else selected.delete(i); update(); });
+     checks.push(check); results.append(label);
+    });
+    results.hidden = !entries.length;
+   } catch (e) { summary.textContent = e.message; }
+   update();
+  };
+  source.addEventListener("input", () => { generation++; render(); });
+  file.addEventListener("change", async () => {
+   const revision=++generation, chosen=file.files?.[0];
+   if (!chosen) return;
+   try {
+    if (chosen.size > 65536) throw new Error("Media list is too large (maximum 64 KiB).");
+    const text=await chosen.text();
+    if (revision !== generation || !dialog.open) return;
+    source.value=text; render();
+   } catch(e) {
+    if (revision===generation && dialog.open) summary.textContent=(e.message || "Could not read this export.") + " Previous preview unchanged.";
+   }
+  });
+  dialog.addEventListener("close", () => { generation++; });
+  dialog.append(info,file,source,summary,actions,results,selection,
+   el("p","kpi-meta","Prepare one job fills Add Job for your review. Nothing is enqueued until you explicitly press Enqueue URL."));
+  render();
+ }
  function downloadLink(id, label = "Download") {
   const link = el("a", "btn xs", label);
   link.href = "/api/media/stream/" + id + "?download=1";
@@ -2847,8 +2937,15 @@
     S.qDraft.probe?.controller?.abort();
     S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
    }, "btn ghost");
-   fa.append(probeBtn, submitBtn, cancelBtn);
-   for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, cancelBtn]) {
+   const previewList = btn("Preview exported list", () => previewExportedMediaList(url => {
+    if (S.qAddBusy || S.view !== "queue" || !S.qAddOpen) return false;
+    S.qDraft.probe?.controller?.abort();
+    S.qDraft = {url,preset:S.qDraft.preset || "",rename:""};
+    renderQueue(latestQueueData || d);
+    return true;
+   }), "btn sm");
+   fa.append(probeBtn, submitBtn, previewList, cancelBtn);
+   for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, previewList, cancelBtn]) {
     control.disabled = Boolean(S.qAddBusy);
    }
    paintProbe(probe, probeBtn);

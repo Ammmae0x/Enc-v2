@@ -539,3 +539,6 @@ tbody tr:hover{background:var(--row-hover)}
 .ops-log-sources .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .ops-log-sources:empty{display:none}
 @media(max-width:680px){.ops-log-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-log-filter{min-height:53px}.ops-log-filter:first-child{grid-column:1/-1}}
+.media-list-results{max-height:45dvh;overflow-y:auto;overscroll-behavior:contain}
+.media-list-results label{min-height:44px;overflow-wrap:anywhere;cursor:pointer}
+.media-list-results input[type=checkbox]{width:20px;height:20px;flex:0 0 auto}

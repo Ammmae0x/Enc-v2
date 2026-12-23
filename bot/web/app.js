@@ -1207,10 +1207,12 @@
    }, { signal: ac.signal });
    header.append(context);
    if (!saved) {
-    const refreshPair = btn("Refresh pair", () => {
+    const refreshPair = el("button", "btn sm", "Refresh pair");
+    refreshPair.type = "button";
+    refreshPair.addEventListener("click", () => {
      dialog.close();
      return compareFrames(false, getAttempt);
-    }, "btn sm");
+    }, { signal: ac.signal });
     header.append(refreshPair);
    }
    header.append(expand);

@@ -1,0 +1,1929 @@
+{
+  "modules": {
+    "tests/bot/utils/test_ani_utils.py": {
+      "seconds": 0.191,
+      "tests": 19
+    },
+    "tests/bot/utils/test_msg_utils.py": {
+      "seconds": 0.03,
+      "tests": 19
+    },
+    "tests/bot/utils/test_os_utils.py": {
+      "seconds": 0.008,
+      "tests": 3
+    },
+    "tests/bot/utils/test_queue_utils.py": {
+      "seconds": 0.009,
+      "tests": 4
+    },
+    "tests/test_abtest_activation_expected_preset.py": {
+      "seconds": 0.007,
+      "tests": 2
+    },
+    "tests/test_abtest_numeric_preset.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_active_preset_projection.py": {
+      "seconds": 0.004,
+      "tests": 2
+    },
+    "tests/test_adaptive_crf_video_track_duration.py": {
+      "seconds": 2.114,
+      "tests": 2
+    },
+    "tests/test_addendum_markup_quote_fixes.py": {
+      "seconds": 1.54,
+      "tests": 5
+    },
+    "tests/test_analytics_measured_savings.py": {
+      "seconds": 0.052,
+      "tests": 3
+    },
+    "tests/test_analytics_remux_samples.py": {
+      "seconds": 0.005,
+      "tests": 2
+    },
+    "tests/test_analytics_rolling_timestamps.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_analytics_single_category_pass.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_analytics_webhooks.py": {
+      "seconds": 0.094,
+      "tests": 18
+    },
+    "tests/test_async_file_io.py": {
+      "seconds": 1.867,
+      "tests": 7
+    },
+    "tests/test_audio_language_filter_keeps_implicit_subtitle.py": {
+      "seconds": 2.876,
+      "tests": 4
+    },
+    "tests/test_audio_normalization_codec_precedence.py": {
+      "seconds": 1.009,
+      "tests": 3
+    },
+    "tests/test_audit_followups.py": {
+      "seconds": 0.12,
+      "tests": 5
+    },
+    "tests/test_audit_hardening.py": {
+      "seconds": 0.482,
+      "tests": 26
+    },
+    "tests/test_audit_nextgen_fixes.py": {
+      "seconds": 0.546,
+      "tests": 8
+    },
+    "tests/test_audit_phase1_persistence.py": {
+      "seconds": 0.212,
+      "tests": 11
+    },
+    "tests/test_audit_phase2_ffmpeg.py": {
+      "seconds": 0.995,
+      "tests": 6
+    },
+    "tests/test_audit_phase3_security.py": {
+      "seconds": 0.054,
+      "tests": 5
+    },
+    "tests/test_audit_phase4_runtime.py": {
+      "seconds": 0.125,
+      "tests": 10
+    },
+    "tests/test_auto_sample_short_budget.py": {
+      "seconds": 0.012,
+      "tests": 6
+    },
+    "tests/test_auto_split_numeric_part_order.py": {
+      "seconds": 0.006,
+      "tests": 1
+    },
+    "tests/test_auto_split_short_oversize_clip.py": {
+      "seconds": 0.397,
+      "tests": 1
+    },
+    "tests/test_auto_split_short_oversize_part.py": {
+      "seconds": 0.6,
+      "tests": 1
+    },
+    "tests/test_autocrop_delayed_video.py": {
+      "seconds": 1.123,
+      "tests": 1
+    },
+    "tests/test_automatic_quality_video_alignment.py": {
+      "seconds": 7.37,
+      "tests": 6
+    },
+    "tests/test_batch1_regression.py": {
+      "seconds": 0.418,
+      "tests": 6
+    },
+    "tests/test_batch2_regression.py": {
+      "seconds": 0.613,
+      "tests": 8
+    },
+    "tests/test_batch3_regression.py": {
+      "seconds": 0.179,
+      "tests": 9
+    },
+    "tests/test_batch4_regression.py": {
+      "seconds": 2.17,
+      "tests": 6
+    },
+    "tests/test_batch5_stability_audit.py": {
+      "seconds": 0.258,
+      "tests": 11
+    },
+    "tests/test_batch_a_post465_fixes.py": {
+      "seconds": 1.92,
+      "tests": 9
+    },
+    "tests/test_batch_b_watchdog_queue_sheet.py": {
+      "seconds": 0.147,
+      "tests": 4
+    },
+    "tests/test_batch_ladder_recovery.py": {
+      "seconds": 0.025,
+      "tests": 7
+    },
+    "tests/test_batch_preview_duplicate_paths.py": {
+      "seconds": 0.021,
+      "tests": 3
+    },
+    "tests/test_batch_preview_empty_selection.py": {
+      "seconds": 0.006,
+      "tests": 1
+    },
+    "tests/test_batch_preview_file_ids.py": {
+      "seconds": 0.011,
+      "tests": 4
+    },
+    "tests/test_batch_preview_finalize_reservation.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_batch_preview_stale_buttons.py": {
+      "seconds": 0.006,
+      "tests": 2
+    },
+    "tests/test_batch_stale_file_indices.py": {
+      "seconds": 0.004,
+      "tests": 2
+    },
+    "tests/test_bot_commands.py": {
+      "seconds": 0.088,
+      "tests": 8
+    },
+    "tests/test_builtin_preset_video_maps.py": {
+      "seconds": 0.748,
+      "tests": 9
+    },
+    "tests/test_bundle1_persistence_shutdown.py": {
+      "seconds": 4.547,
+      "tests": 15
+    },
+    "tests/test_bundle2_pipeline_tg.py": {
+      "seconds": 1.486,
+      "tests": 17
+    },
+    "tests/test_bundle3_ffmpeg_media_studio.py": {
+      "seconds": 0.057,
+      "tests": 13
+    },
+    "tests/test_bundle4_automation_backup.py": {
+      "seconds": 1.555,
+      "tests": 14
+    },
+    "tests/test_bundle5_infra_polish.py": {
+      "seconds": 0.078,
+      "tests": 17
+    },
+    "tests/test_callback_dispatch.py": {
+      "seconds": 0.078,
+      "tests": 16
+    },
+    "tests/test_callback_navigation_audit.py": {
+      "seconds": 1.784,
+      "tests": 6
+    },
+    "tests/test_cancelled_queue_snapshot.py": {
+      "seconds": 0.026,
+      "tests": 4
+    },
+    "tests/test_caption_fractional_episode_names.py": {
+      "seconds": 0.016,
+      "tests": 7
+    },
+    "tests/test_caption_output_chapter_profile.py": {
+      "seconds": 0.013,
+      "tests": 3
+    },
+    "tests/test_caption_partial_episode_metadata.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_caption_portrait_resolution.py": {
+      "seconds": 0.013,
+      "tests": 6
+    },
+    "tests/test_caption_preview_legacy_history.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_caption_raw_track_languages.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_cgroup_decoder_threads.py": {
+      "seconds": 0.02,
+      "tests": 9
+    },
+    "tests/test_chapter_metadata_measurements.py": {
+      "seconds": 0.009,
+      "tests": 3
+    },
+    "tests/test_chapters_and_anilist_cover.py": {
+      "seconds": 0.041,
+      "tests": 4
+    },
+    "tests/test_ci_shard.py": {
+      "seconds": 0.004,
+      "tests": 2
+    },
+    "tests/test_clean_metadata_track_titles.py": {
+      "seconds": 1.203,
+      "tests": 3
+    },
+    "tests/test_compare_aligned_crop.py": {
+      "seconds": 0.23,
+      "tests": 2
+    },
+    "tests/test_compare_caption_sample_windows.py": {
+      "seconds": 0.01,
+      "tests": 5
+    },
+    "tests/test_compare_delayed_video_tracks.py": {
+      "seconds": 1.558,
+      "tests": 1
+    },
+    "tests/test_compare_frame_copies.py": {
+      "seconds": 0.48,
+      "tests": 2
+    },
+    "tests/test_compare_microclip.py": {
+      "seconds": 2.031,
+      "tests": 2
+    },
+    "tests/test_compare_overlapping_frames.py": {
+      "seconds": 1.27,
+      "tests": 1
+    },
+    "tests/test_compare_primary_video_stream.py": {
+      "seconds": 0.897,
+      "tests": 1
+    },
+    "tests/test_compare_video_track_duration.py": {
+      "seconds": 1.022,
+      "tests": 1
+    },
+    "tests/test_compression_estimator_delayed_video.py": {
+      "seconds": 1.263,
+      "tests": 2
+    },
+    "tests/test_compression_estimator_partial_profile.py": {
+      "seconds": 0.013,
+      "tests": 2
+    },
+    "tests/test_compression_estimator_video_track_duration.py": {
+      "seconds": 0.769,
+      "tests": 2
+    },
+    "tests/test_control_pacer_dispatch_spacing.py": {
+      "seconds": 0.427,
+      "tests": 1
+    },
+    "tests/test_coordinator_peer_cancel.py": {
+      "seconds": 0.011,
+      "tests": 4
+    },
+    "tests/test_crf_probe_empty_video.py": {
+      "seconds": 0.515,
+      "tests": 1
+    },
+    "tests/test_crf_probe_scratch_usage.py": {
+      "seconds": 0.829,
+      "tests": 1
+    },
+    "tests/test_crf_tuner_visible_video_interval.py": {
+      "seconds": 2.877,
+      "tests": 2
+    },
+    "tests/test_crftest_thread_budget.py": {
+      "seconds": 0.012,
+      "tests": 2
+    },
+    "tests/test_crftest_video_track_duration.py": {
+      "seconds": 0.798,
+      "tests": 1
+    },
+    "tests/test_cross_feature.py": {
+      "seconds": 9.587,
+      "tests": 53
+    },
+    "tests/test_dashboard.py": {
+      "seconds": 0.395,
+      "tests": 21
+    },
+    "tests/test_dashboard_active_control_owner.py": {
+      "seconds": 0.016,
+      "tests": 4
+    },
+    "tests/test_dashboard_autorule_revision.py": {
+      "seconds": 0.243,
+      "tests": 4
+    },
+    "tests/test_dashboard_cached_inspection.py": {
+      "seconds": 0.225,
+      "tests": 4
+    },
+    "tests/test_dashboard_compare_actual_timestamp.py": {
+      "seconds": 0.543,
+      "tests": 2
+    },
+    "tests/test_dashboard_compare_cached_owner.py": {
+      "seconds": 0.007,
+      "tests": 2
+    },
+    "tests/test_dashboard_compare_display_aspect.py": {
+      "seconds": 2.096,
+      "tests": 2
+    },
+    "tests/test_dashboard_compare_midflight_identity.py": {
+      "seconds": 0.028,
+      "tests": 6
+    },
+    "tests/test_dashboard_compare_partial_progress.py": {
+      "seconds": 0.387,
+      "tests": 1
+    },
+    "tests/test_dashboard_compare_recovery.py": {
+      "seconds": 0.168,
+      "tests": 1
+    },
+    "tests/test_dashboard_compare_trim_offset.py": {
+      "seconds": 1.628,
+      "tests": 5
+    },
+    "tests/test_dashboard_confirmed_progress.py": {
+      "seconds": 0.12,
+      "tests": 2
+    },
+    "tests/test_dashboard_daily_coherence.py": {
+      "seconds": 0.023,
+      "tests": 8
+    },
+    "tests/test_dashboard_daily_savings_chart.py": {
+      "seconds": 0.117,
+      "tests": 1
+    },
+    "tests/test_dashboard_daily_window_perf.py": {
+      "seconds": 0.044,
+      "tests": 5
+    },
+    "tests/test_dashboard_dense_preview_frame.py": {
+      "seconds": 0.816,
+      "tests": 2
+    },
+    "tests/test_dashboard_direct_telegram_download.py": {
+      "seconds": 0.02,
+      "tests": 2
+    },
+    "tests/test_dashboard_disk_volumes.py": {
+      "seconds": 0.005,
+      "tests": 2
+    },
+    "tests/test_dashboard_encode_progress_projection.py": {
+      "seconds": 0.021,
+      "tests": 10
+    },
+    "tests/test_dashboard_expected_transfer_estimate.py": {
+      "seconds": 0.004,
+      "tests": 2
+    },
+    "tests/test_dashboard_exported_media_list.py": {
+      "seconds": 0.118,
+      "tests": 1
+    },
+    "tests/test_dashboard_foreground_download_owner.py": {
+      "seconds": 0.01,
+      "tests": 3
+    },
+    "tests/test_dashboard_foreground_expected_size.py": {
+      "seconds": 0.006,
+      "tests": 2
+    },
+    "tests/test_dashboard_frame_cancel_cleanup.py": {
+      "seconds": 0.118,
+      "tests": 2
+    },
+    "tests/test_dashboard_frame_slot_deadline.py": {
+      "seconds": 0.058,
+      "tests": 4
+    },
+    "tests/test_dashboard_history_media_admission.py": {
+      "seconds": 0.532,
+      "tests": 8
+    },
+    "tests/test_dashboard_history_mobile_cards.py": {
+      "seconds": 0.168,
+      "tests": 1
+    },
+    "tests/test_dashboard_history_nonfinite_json.py": {
+      "seconds": 0.011,
+      "tests": 1
+    },
+    "tests/test_dashboard_history_page_bounds.py": {
+      "seconds": 0.12,
+      "tests": 2
+    },
+    "tests/test_dashboard_history_partial_rows.py": {
+      "seconds": 0.01,
+      "tests": 1
+    },
+    "tests/test_dashboard_history_playback_fallbacks.py": {
+      "seconds": 0.52,
+      "tests": 18
+    },
+    "tests/test_dashboard_history_snapshot_consistency.py": {
+      "seconds": 0.613,
+      "tests": 3
+    },
+    "tests/test_dashboard_history_summary_single_pass.py": {
+      "seconds": 0.02,
+      "tests": 7
+    },
+    "tests/test_dashboard_inline_upload_owner.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_dashboard_inspect_deadline.py": {
+      "seconds": 0.119,
+      "tests": 1
+    },
+    "tests/test_dashboard_inspection_duplicate_names.py": {
+      "seconds": 0.403,
+      "tests": 8
+    },
+    "tests/test_dashboard_inspection_legacy_metrics.py": {
+      "seconds": 0.01,
+      "tests": 1
+    },
+    "tests/test_dashboard_live_encoder_codec.py": {
+      "seconds": 0.115,
+      "tests": 4
+    },
+    "tests/test_dashboard_live_preview_deadline.py": {
+      "seconds": 0.286,
+      "tests": 2
+    },
+    "tests/test_dashboard_management_table_scroll.py": {
+      "seconds": 0.385,
+      "tests": 3
+    },
+    "tests/test_dashboard_navigation.py": {
+      "seconds": 0.119,
+      "tests": 1
+    },
+    "tests/test_dashboard_nsfw_preflight.py": {
+      "seconds": 0.12,
+      "tests": 2
+    },
+    "tests/test_dashboard_nsfw_runtime_check.py": {
+      "seconds": 0.284,
+      "tests": 7
+    },
+    "tests/test_dashboard_nsfw_runtime_check_ui.py": {
+      "seconds": 0.117,
+      "tests": 1
+    },
+    "tests/test_dashboard_ops_log_scroll.py": {
+      "seconds": 0.168,
+      "tests": 1
+    },
+    "tests/test_dashboard_original_history_playback.py": {
+      "seconds": 0.249,
+      "tests": 7
+    },
+    "tests/test_dashboard_overview_controls.py": {
+      "seconds": 0.176,
+      "tests": 1
+    },
+    "tests/test_dashboard_overview_daily_cache.py": {
+      "seconds": 0.272,
+      "tests": 2
+    },
+    "tests/test_dashboard_pipeline_upload_owner.py": {
+      "seconds": 0.015,
+      "tests": 3
+    },
+    "tests/test_dashboard_prefetch_completed_foreground.py": {
+      "seconds": 0.009,
+      "tests": 3
+    },
+    "tests/test_dashboard_prefetch_display_name.py": {
+      "seconds": 0.014,
+      "tests": 3
+    },
+    "tests/test_dashboard_prefetch_pending.py": {
+      "seconds": 0.013,
+      "tests": 2
+    },
+    "tests/test_dashboard_preset_editor_draft.py": {
+      "seconds": 0.179,
+      "tests": 1
+    },
+    "tests/test_dashboard_preview_audio_tail.py": {
+      "seconds": 0.664,
+      "tests": 2
+    },
+    "tests/test_dashboard_preview_generation.py": {
+      "seconds": 0.655,
+      "tests": 10
+    },
+    "tests/test_dashboard_preview_paused_cache.py": {
+      "seconds": 0.036,
+      "tests": 1
+    },
+    "tests/test_dashboard_preview_primary_video.py": {
+      "seconds": 0.661,
+      "tests": 3
+    },
+    "tests/test_dashboard_preview_rewind.py": {
+      "seconds": 0.006,
+      "tests": 1
+    },
+    "tests/test_dashboard_preview_stale_fallback.py": {
+      "seconds": 0.17,
+      "tests": 8
+    },
+    "tests/test_dashboard_preview_trim_offset.py": {
+      "seconds": 0.358,
+      "tests": 5
+    },
+    "tests/test_dashboard_privacy.py": {
+      "seconds": 0.118,
+      "tests": 1
+    },
+    "tests/test_dashboard_probe_temp_cancel.py": {
+      "seconds": 0.027,
+      "tests": 1
+    },
+    "tests/test_dashboard_queue_conditional.py": {
+      "seconds": 0.204,
+      "tests": 3
+    },
+    "tests/test_dashboard_queue_configure_revision.py": {
+      "seconds": 0.171,
+      "tests": 1
+    },
+    "tests/test_dashboard_queue_finite_metrics.py": {
+      "seconds": 0.01,
+      "tests": 1
+    },
+    "tests/test_dashboard_queue_read_lock.py": {
+      "seconds": 0.016,
+      "tests": 1
+    },
+    "tests/test_dashboard_queue_viewport.py": {
+      "seconds": 1.222,
+      "tests": 1
+    },
+    "tests/test_dashboard_ready_cache.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_dashboard_refresh_defaults.py": {
+      "seconds": 0.228,
+      "tests": 1
+    },
+    "tests/test_dashboard_remove_postcommit.py": {
+      "seconds": 0.018,
+      "tests": 4
+    },
+    "tests/test_dashboard_rss_form_poll.py": {
+      "seconds": 0.326,
+      "tests": 2
+    },
+    "tests/test_dashboard_rss_legacy_chats.py": {
+      "seconds": 0.018,
+      "tests": 5
+    },
+    "tests/test_dashboard_rss_resume_scheduler.py": {
+      "seconds": 0.018,
+      "tests": 5
+    },
+    "tests/test_dashboard_rss_visibility.py": {
+      "seconds": 0.117,
+      "tests": 1
+    },
+    "tests/test_dashboard_saved_compare_lock.py": {
+      "seconds": 0.005,
+      "tests": 2
+    },
+    "tests/test_dashboard_secondary_panel.py": {
+      "seconds": 0.288,
+      "tests": 2
+    },
+    "tests/test_dashboard_settings_save_draft.py": {
+      "seconds": 0.118,
+      "tests": 1
+    },
+    "tests/test_dashboard_snapshot_deadline.py": {
+      "seconds": 0.119,
+      "tests": 1
+    },
+    "tests/test_dashboard_sse_coalesced_overview.py": {
+      "seconds": 0.033,
+      "tests": 4
+    },
+    "tests/test_dashboard_sse_refresh.py": {
+      "seconds": 0.167,
+      "tests": 1
+    },
+    "tests/test_dashboard_today_history_window.py": {
+      "seconds": 0.011,
+      "tests": 3
+    },
+    "tests/test_dashboard_transfer_clock.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_dashboard_transfer_completion.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_dashboard_transfer_finite_metrics.py": {
+      "seconds": 0.019,
+      "tests": 9
+    },
+    "tests/test_dashboard_transfer_identity.py": {
+      "seconds": 0.134,
+      "tests": 6
+    },
+    "tests/test_dashboard_transfer_speed_clock.py": {
+      "seconds": 0.018,
+      "tests": 5
+    },
+    "tests/test_dashboard_transfer_terminal.py": {
+      "seconds": 0.013,
+      "tests": 5
+    },
+    "tests/test_dashboard_upgrade.py": {
+      "seconds": 2.469,
+      "tests": 81
+    },
+    "tests/test_dashboard_upload_callback_owner.py": {
+      "seconds": 0.014,
+      "tests": 2
+    },
+    "tests/test_deep_perf_features_audit.py": {
+      "seconds": 0.289,
+      "tests": 24
+    },
+    "tests/test_deinterlace_samples_video_duration.py": {
+      "seconds": 2.628,
+      "tests": 2
+    },
+    "tests/test_delivery_audit.py": {
+      "seconds": 0.376,
+      "tests": 27
+    },
+    "tests/test_deployment_revision.py": {
+      "seconds": 0.536,
+      "tests": 5
+    },
+    "tests/test_digest_delivery_receipts.py": {
+      "seconds": 0.037,
+      "tests": 11
+    },
+    "tests/test_digest_history_window.py": {
+      "seconds": 0.002,
+      "tests": 1
+    },
+    "tests/test_digest_schedule_persistence.py": {
+      "seconds": 0.03,
+      "tests": 4
+    },
+    "tests/test_download_handler.py": {
+      "seconds": 0.039,
+      "tests": 4
+    },
+    "tests/test_edge_trim_primary_video.py": {
+      "seconds": 1.112,
+      "tests": 2
+    },
+    "tests/test_encode_buttons_and_callbacks.py": {
+      "seconds": 1.82,
+      "tests": 8
+    },
+    "tests/test_encode_duplicate_legacy_history.py": {
+      "seconds": 0.052,
+      "tests": 14
+    },
+    "tests/test_encode_window_persistence.py": {
+      "seconds": 0.024,
+      "tests": 3
+    },
+    "tests/test_encode_window_projection_horizon.py": {
+      "seconds": 0.046,
+      "tests": 2
+    },
+    "tests/test_encoder_output_volume.py": {
+      "seconds": 0.04,
+      "tests": 3
+    },
+    "tests/test_encoder_telegram_progress_buttons.py": {
+      "seconds": 0.075,
+      "tests": 9
+    },
+    "tests/test_encoding_intelligence.py": {
+      "seconds": 0.271,
+      "tests": 47
+    },
+    "tests/test_external_subtitle_utf16_without_bom.py": {
+      "seconds": 0.025,
+      "tests": 6
+    },
+    "tests/test_ffmpeg_progress.py": {
+      "seconds": 0.694,
+      "tests": 38
+    },
+    "tests/test_ffmpeg_stdout.py": {
+      "seconds": 0.02,
+      "tests": 2
+    },
+    "tests/test_ffmpeg_webm_diagnostic.py": {
+      "seconds": 0.597,
+      "tests": 1
+    },
+    "tests/test_filter_complex_quoted_labels.py": {
+      "seconds": 0.315,
+      "tests": 1
+    },
+    "tests/test_final_seam_audit.py": {
+      "seconds": 0.631,
+      "tests": 8
+    },
+    "tests/test_finish_clock.py": {
+      "seconds": 0.051,
+      "tests": 16
+    },
+    "tests/test_finish_clock_invalid_eta.py": {
+      "seconds": 0.025,
+      "tests": 10
+    },
+    "tests/test_flexibility.py": {
+      "seconds": 0.795,
+      "tests": 127
+    },
+    "tests/test_floodwait_incident_regression.py": {
+      "seconds": 0.08,
+      "tests": 10
+    },
+    "tests/test_foreground_disk_volumes.py": {
+      "seconds": 0.017,
+      "tests": 6
+    },
+    "tests/test_forensic_media.py": {
+      "seconds": 11.704,
+      "tests": 14
+    },
+    "tests/test_forensic_queue.py": {
+      "seconds": 0.451,
+      "tests": 12
+    },
+    "tests/test_forensic_remediation.py": {
+      "seconds": 0.905,
+      "tests": 36
+    },
+    "tests/test_forensic_runtime.py": {
+      "seconds": 0.156,
+      "tests": 17
+    },
+    "tests/test_frame_selection_unreadable.py": {
+      "seconds": 0.028,
+      "tests": 2
+    },
+    "tests/test_frame_tools_delayed_video.py": {
+      "seconds": 1.6,
+      "tests": 1
+    },
+    "tests/test_gallery_single_screenshot.py": {
+      "seconds": 0.023,
+      "tests": 3
+    },
+    "tests/test_gallery_skips_unavailable_frame.py": {
+      "seconds": 0.006,
+      "tests": 1
+    },
+    "tests/test_hardsub_full_language_selection.py": {
+      "seconds": 0.008,
+      "tests": 1
+    },
+    "tests/test_hardsub_iso_language_aliases.py": {
+      "seconds": 0.032,
+      "tests": 5
+    },
+    "tests/test_hardsub_numeric_media_pads.py": {
+      "seconds": 2.728,
+      "tests": 2
+    },
+    "tests/test_health_fractional_cpu_quota.py": {
+      "seconds": 0.071,
+      "tests": 5
+    },
+    "tests/test_health_sqlite_label.py": {
+      "seconds": 0.007,
+      "tests": 1
+    },
+    "tests/test_history_analytics_time_bounds.py": {
+      "seconds": 0.006,
+      "tests": 2
+    },
+    "tests/test_history_encode_speed_samples.py": {
+      "seconds": 0.005,
+      "tests": 2
+    },
+    "tests/test_history_eta_nonfinite_resolution.py": {
+      "seconds": 0.02,
+      "tests": 7
+    },
+    "tests/test_history_iso_timestamp_windows.py": {
+      "seconds": 0.007,
+      "tests": 2
+    },
+    "tests/test_history_legacy_lifetime_metrics.py": {
+      "seconds": 0.025,
+      "tests": 7
+    },
+    "tests/test_history_legacy_numeric_fields.py": {
+      "seconds": 0.004,
+      "tests": 1
+    },
+    "tests/test_history_preset_ranking.py": {
+      "seconds": 0.006,
+      "tests": 2
+    },
+    "tests/test_history_read_mapping_fallback.py": {
+      "seconds": 0.024,
+      "tests": 9
+    },
+    "tests/test_history_receipt_write_recovery.py": {
+      "seconds": 0.031,
+      "tests": 8
+    },
+    "tests/test_history_reports_storage_growth.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_history_retention_analytics.py": {
+      "seconds": 0.231,
+      "tests": 7
+    },
+    "tests/test_history_rollup_reconciliation.py": {
+      "seconds": 0.03,
+      "tests": 9
+    },
+    "tests/test_history_row_numeric_projection.py": {
+      "seconds": 0.008,
+      "tests": 3
+    },
+    "tests/test_history_speed_read_snapshot.py": {
+      "seconds": 0.021,
+      "tests": 7
+    },
+    "tests/test_history_stats_savings_rank.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_human_byte_sizes.py": {
+      "seconds": 0.024,
+      "tests": 8
+    },
+    "tests/test_inspect_recommend_corrupt_preset_history.py": {
+      "seconds": 0.006,
+      "tests": 2
+    },
+    "tests/test_journal_checkpoint_requires_real_video.py": {
+      "seconds": 0.753,
+      "tests": 2
+    },
+    "tests/test_journal_delayed_video_checkpoint.py": {
+      "seconds": 1.246,
+      "tests": 3
+    },
+    "tests/test_journal_delivery_receipts_follow_output.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_journal_legacy_pass_indices.py": {
+      "seconds": 0.007,
+      "tests": 2
+    },
+    "tests/test_ladder_and_probe.py": {
+      "seconds": 0.083,
+      "tests": 16
+    },
+    "tests/test_ladder_explicit_video_maps.py": {
+      "seconds": 0.015,
+      "tests": 5
+    },
+    "tests/test_ladder_stream_mapping.py": {
+      "seconds": 0.58,
+      "tests": 1
+    },
+    "tests/test_language_filter_non_cover_video_map.py": {
+      "seconds": 0.779,
+      "tests": 2
+    },
+    "tests/test_live_operations.py": {
+      "seconds": 0.503,
+      "tests": 33
+    },
+    "tests/test_local_inspection_cancel_cleanup.py": {
+      "seconds": 0.056,
+      "tests": 1
+    },
+    "tests/test_local_persistence_safety.py": {
+      "seconds": 0.013,
+      "tests": 2
+    },
+    "tests/test_log_audit_hardening.py": {
+      "seconds": 0.107,
+      "tests": 15
+    },
+    "tests/test_maintenance_upgrade.py": {
+      "seconds": 0.095,
+      "tests": 14
+    },
+    "tests/test_media_plane_concurrency.py": {
+      "seconds": 2.992,
+      "tests": 27
+    },
+    "tests/test_media_profile_coalesced_probe.py": {
+      "seconds": 0.157,
+      "tests": 7
+    },
+    "tests/test_media_profile_duration_tag_precedence.py": {
+      "seconds": 0.009,
+      "tests": 2
+    },
+    "tests/test_media_profile_file_identity.py": {
+      "seconds": 0.457,
+      "tests": 2
+    },
+    "tests/test_media_profile_stream_duration_fallback.py": {
+      "seconds": 0.218,
+      "tests": 2
+    },
+    "tests/test_media_subprocess_wait_cleanup.py": {
+      "seconds": 0.793,
+      "tests": 3
+    },
+    "tests/test_media_tool_finite_timestamps.py": {
+      "seconds": 0.033,
+      "tests": 9
+    },
+    "tests/test_message_chat_id_regression.py": {
+      "seconds": 7.172,
+      "tests": 11
+    },
+    "tests/test_message_client_compatibility.py": {
+      "seconds": 2.157,
+      "tests": 8
+    },
+    "tests/test_milestone1_foundation.py": {
+      "seconds": 0.084,
+      "tests": 5
+    },
+    "tests/test_milestone2_adaptive.py": {
+      "seconds": 0.032,
+      "tests": 4
+    },
+    "tests/test_milestone3_studio.py": {
+      "seconds": 0.135,
+      "tests": 4
+    },
+    "tests/test_milestone4_workflows_rbac.py": {
+      "seconds": 0.034,
+      "tests": 4
+    },
+    "tests/test_milestone5_visuals.py": {
+      "seconds": 0.121,
+      "tests": 4
+    },
+    "tests/test_mkv_media_tool_attachments.py": {
+      "seconds": 2.573,
+      "tests": 4
+    },
+    "tests/test_mkv_trim_all_tracks.py": {
+      "seconds": 0.5,
+      "tests": 1
+    },
+    "tests/test_mobile_preset_even_scale.py": {
+      "seconds": 0.492,
+      "tests": 8
+    },
+    "tests/test_mp4_trim_all_tracks.py": {
+      "seconds": 0.511,
+      "tests": 2
+    },
+    "tests/test_nested_cgroup_memory.py": {
+      "seconds": 0.019,
+      "tests": 5
+    },
+    "tests/test_nextgen_automation_rules_captions.py": {
+      "seconds": 0.297,
+      "tests": 69
+    },
+    "tests/test_nextgen_media_studio_backup.py": {
+      "seconds": 0.947,
+      "tests": 33
+    },
+    "tests/test_nextgen_pipeline_overlap.py": {
+      "seconds": 5.46,
+      "tests": 15
+    },
+    "tests/test_norm_mp4_subtitles.py": {
+      "seconds": 3.367,
+      "tests": 2
+    },
+    "tests/test_norm_output_layout_target.py": {
+      "seconds": 6.658,
+      "tests": 6
+    },
+    "tests/test_norm_stereo_target.py": {
+      "seconds": 1.551,
+      "tests": 1
+    },
+    "tests/test_nsfw_delivery_label.py": {
+      "seconds": 0.095,
+      "tests": 11
+    },
+    "tests/test_nsfw_diverse_sampling.py": {
+      "seconds": 1.6,
+      "tests": 23
+    },
+    "tests/test_nsfw_fallback_seek_window.py": {
+      "seconds": 2.338,
+      "tests": 9
+    },
+    "tests/test_nsfw_localized_chapter_labels.py": {
+      "seconds": 0.299,
+      "tests": 13
+    },
+    "tests/test_nsfw_memory_interruption.py": {
+      "seconds": 1.107,
+      "tests": 4
+    },
+    "tests/test_nsfw_metadata_classifier.py": {
+      "seconds": 0.345,
+      "tests": 31
+    },
+    "tests/test_nsfw_model_warmup.py": {
+      "seconds": 0.284,
+      "tests": 8
+    },
+    "tests/test_nsfw_offline_benchmark.py": {
+      "seconds": 0.182,
+      "tests": 25
+    },
+    "tests/test_nsfw_partial_inference_recovery.py": {
+      "seconds": 0.053,
+      "tests": 7
+    },
+    "tests/test_nsfw_progress_badge.py": {
+      "seconds": 0.139,
+      "tests": 4
+    },
+    "tests/test_nsfw_raw_rgb_worker.py": {
+      "seconds": 0.471,
+      "tests": 7
+    },
+    "tests/test_nsfw_repeated_cancel_cleanup.py": {
+      "seconds": 0.117,
+      "tests": 2
+    },
+    "tests/test_nsfw_runtime_setup_recovery.py": {
+      "seconds": 0.495,
+      "tests": 29
+    },
+    "tests/test_nsfw_sampler_wait.py": {
+      "seconds": 0.205,
+      "tests": 4
+    },
+    "tests/test_nsfw_scan_outcome.py": {
+      "seconds": 0.118,
+      "tests": 17
+    },
+    "tests/test_nsfw_single_frame_clip.py": {
+      "seconds": 0.982,
+      "tests": 6
+    },
+    "tests/test_nsfw_sparse_frame_timing.py": {
+      "seconds": 2.17,
+      "tests": 8
+    },
+    "tests/test_nsfw_upload_progress_badge.py": {
+      "seconds": 0.045,
+      "tests": 6
+    },
+    "tests/test_nsfw_visual_resources.py": {
+      "seconds": 1.372,
+      "tests": 24
+    },
+    "tests/test_nsfw_worker_output_bound.py": {
+      "seconds": 0.069,
+      "tests": 2
+    },
+    "tests/test_nsfw_worker_package_roots.py": {
+      "seconds": 0.154,
+      "tests": 8
+    },
+    "tests/test_oom_retry_thread_scope.py": {
+      "seconds": 0.056,
+      "tests": 16
+    },
+    "tests/test_pencode_regression.py": {
+      "seconds": 0.014,
+      "tests": 2
+    },
+    "tests/test_perf_audit_optimizations.py": {
+      "seconds": 0.711,
+      "tests": 9
+    },
+    "tests/test_persistence_audit.py": {
+      "seconds": 0.749,
+      "tests": 135
+    },
+    "tests/test_persistence_compat.py": {
+      "seconds": 0.074,
+      "tests": 15
+    },
+    "tests/test_photo_normalize_copies.py": {
+      "seconds": 0.141,
+      "tests": 8
+    },
+    "tests/test_pipeline_norm_selected_audio.py": {
+      "seconds": 0.905,
+      "tests": 9
+    },
+    "tests/test_post_upgrade_audit_fixes.py": {
+      "seconds": 1.136,
+      "tests": 8
+    },
+    "tests/test_post_upload_screenshot_flow.py": {
+      "seconds": 4.498,
+      "tests": 5
+    },
+    "tests/test_pre_clear_backup_listing.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_prefetch_async_promotion.py": {
+      "seconds": 0.053,
+      "tests": 10
+    },
+    "tests/test_prefetch_atomic_promotion.py": {
+      "seconds": 0.015,
+      "tests": 2
+    },
+    "tests/test_prefetch_cache_identity.py": {
+      "seconds": 0.087,
+      "tests": 8
+    },
+    "tests/test_prefetch_completed_size.py": {
+      "seconds": 0.034,
+      "tests": 4
+    },
+    "tests/test_prefetch_cross_device_promotion.py": {
+      "seconds": 0.023,
+      "tests": 6
+    },
+    "tests/test_prefetch_disk_volume.py": {
+      "seconds": 0.014,
+      "tests": 4
+    },
+    "tests/test_prefetch_prune_file_race.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_prefetch_replacement_ownership.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_prefetch_resolved_size_budget.py": {
+      "seconds": 0.035,
+      "tests": 7
+    },
+    "tests/test_prefetch_retry_promotion.py": {
+      "seconds": 0.004,
+      "tests": 1
+    },
+    "tests/test_prefetch_stale_selection.py": {
+      "seconds": 0.025,
+      "tests": 6
+    },
+    "tests/test_preset_benchmark_legacy_records.py": {
+      "seconds": 0.018,
+      "tests": 4
+    },
+    "tests/test_preset_compare_visual_duration.py": {
+      "seconds": 3.259,
+      "tests": 2
+    },
+    "tests/test_preset_legacy_timestamps.py": {
+      "seconds": 0.055,
+      "tests": 9
+    },
+    "tests/test_preset_projected_reads.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_preset_summary_cache.py": {
+      "seconds": 0.174,
+      "tests": 2
+    },
+    "tests/test_preset_summary_output_codec.py": {
+      "seconds": 0.013,
+      "tests": 3
+    },
+    "tests/test_preview_source_settings.py": {
+      "seconds": 1.006,
+      "tests": 8
+    },
+    "tests/test_proposal4_controls.py": {
+      "seconds": 0.044,
+      "tests": 4
+    },
+    "tests/test_qplan_excludes_delivery.py": {
+      "seconds": 0.01,
+      "tests": 2
+    },
+    "tests/test_quality_retry_preserves_picture.py": {
+      "seconds": 2.658,
+      "tests": 2
+    },
+    "tests/test_quality_source_offset.py": {
+      "seconds": 0.234,
+      "tests": 30
+    },
+    "tests/test_quarantine_batch_replay.py": {
+      "seconds": 0.014,
+      "tests": 3
+    },
+    "tests/test_quarantine_clear_persistence.py": {
+      "seconds": 0.05,
+      "tests": 7
+    },
+    "tests/test_queue_arabic_episode_decimal.py": {
+      "seconds": 0.006,
+      "tests": 1
+    },
+    "tests/test_queue_bulk_uid_cleanup.py": {
+      "seconds": 0.017,
+      "tests": 2
+    },
+    "tests/test_queue_choice_malformed_rows.py": {
+      "seconds": 0.036,
+      "tests": 8
+    },
+    "tests/test_queue_choice_snapshot.py": {
+      "seconds": 0.024,
+      "tests": 2
+    },
+    "tests/test_queue_clear_protection_snapshot.py": {
+      "seconds": 0.022,
+      "tests": 3
+    },
+    "tests/test_queue_compact_page.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_queue_decimal_release_suffix.py": {
+      "seconds": 0.013,
+      "tests": 3
+    },
+    "tests/test_queue_dedup_legacy_metrics.py": {
+      "seconds": 0.043,
+      "tests": 13
+    },
+    "tests/test_queue_eta_active_owner.py": {
+      "seconds": 0.047,
+      "tests": 7
+    },
+    "tests/test_queue_eta_excludes_remux_speed.py": {
+      "seconds": 0.02,
+      "tests": 6
+    },
+    "tests/test_queue_filter_legacy_sizes.py": {
+      "seconds": 0.018,
+      "tests": 4
+    },
+    "tests/test_queue_filter_target_sizes.py": {
+      "seconds": 0.004,
+      "tests": 1
+    },
+    "tests/test_queue_forecast_rate_aggregation.py": {
+      "seconds": 0.037,
+      "tests": 2
+    },
+    "tests/test_queue_forecast_unknown_metrics.py": {
+      "seconds": 0.021,
+      "tests": 6
+    },
+    "tests/test_queue_fractional_episode_order.py": {
+      "seconds": 0.011,
+      "tests": 3
+    },
+    "tests/test_queue_hol_blocking.py": {
+      "seconds": 0.017,
+      "tests": 4
+    },
+    "tests/test_queue_hud_legacy_history.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_queue_inline_delivery.py": {
+      "seconds": 0.016,
+      "tests": 3
+    },
+    "tests/test_queue_intelligence.py": {
+      "seconds": 1.081,
+      "tests": 14
+    },
+    "tests/test_queue_intelligence_legacy_sizes.py": {
+      "seconds": 0.024,
+      "tests": 6
+    },
+    "tests/test_queue_invalid_night_window.py": {
+      "seconds": 0.003,
+      "tests": 1
+    },
+    "tests/test_queue_manager_return_page.py": {
+      "seconds": 0.009,
+      "tests": 2
+    },
+    "tests/test_queue_page_eta_projection.py": {
+      "seconds": 0.02,
+      "tests": 3
+    },
+    "tests/test_queue_priority_restored_values.py": {
+      "seconds": 0.027,
+      "tests": 8
+    },
+    "tests/test_queue_runway_cairo_dst.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_queue_sort_finite_metrics.py": {
+      "seconds": 0.023,
+      "tests": 5
+    },
+    "tests/test_queue_sort_missing_batch_names.py": {
+      "seconds": 0.019,
+      "tests": 3
+    },
+    "tests/test_quick_wins_preset_bloat_window.py": {
+      "seconds": 1.019,
+      "tests": 6
+    },
+    "tests/test_railway_cpu_oom_smoothing.py": {
+      "seconds": 0.8,
+      "tests": 22
+    },
+    "tests/test_railway_deploy_hardening.py": {
+      "seconds": 1.346,
+      "tests": 5
+    },
+    "tests/test_railway_preset_even_scale.py": {
+      "seconds": 0.755,
+      "tests": 10
+    },
+    "tests/test_reliability_crash_callback_audit.py": {
+      "seconds": 9.176,
+      "tests": 13
+    },
+    "tests/test_reliability_fixes_batch.py": {
+      "seconds": 20.381,
+      "tests": 7
+    },
+    "tests/test_retry_nonfinite_deadlines.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_rss_enclosure_link_order.py": {
+      "seconds": 2.044,
+      "tests": 2
+    },
+    "tests/test_rss_get_short_feed.py": {
+      "seconds": 0.038,
+      "tests": 3
+    },
+    "tests/test_rss_resume_at_poll_shutdown.py": {
+      "seconds": 0.012,
+      "tests": 2
+    },
+    "tests/test_rss_single_poll.py": {
+      "seconds": 5.144,
+      "tests": 6
+    },
+    "tests/test_rss_stale_poll.py": {
+      "seconds": 0.018,
+      "tests": 3
+    },
+    "tests/test_runway_encode_rate_samples.py": {
+      "seconds": 0.018,
+      "tests": 4
+    },
+    "tests/test_sample_montage_visual_duration.py": {
+      "seconds": 1.24,
+      "tests": 1
+    },
+    "tests/test_sample_probe_attached_cover.py": {
+      "seconds": 0.272,
+      "tests": 3
+    },
+    "tests/test_sample_thread_budget.py": {
+      "seconds": 0.013,
+      "tests": 3
+    },
+    "tests/test_sampling_cancel_cleanup.py": {
+      "seconds": 0.013,
+      "tests": 3
+    },
+    "tests/test_screenshot_badge_image_copies.py": {
+      "seconds": 0.025,
+      "tests": 3
+    },
+    "tests/test_screenshot_chapter_retries.py": {
+      "seconds": 0.062,
+      "tests": 6
+    },
+    "tests/test_screenshot_display_aspect.py": {
+      "seconds": 1.283,
+      "tests": 3
+    },
+    "tests/test_screenshot_fresh_output.py": {
+      "seconds": 0.545,
+      "tests": 4
+    },
+    "tests/test_screenshot_gallery.py": {
+      "seconds": 0.443,
+      "tests": 9
+    },
+    "tests/test_screenshot_primary_video_stream.py": {
+      "seconds": 0.454,
+      "tests": 1
+    },
+    "tests/test_screenshot_subsecond_duration.py": {
+      "seconds": 0.45,
+      "tests": 1
+    },
+    "tests/test_screenshot_thread_budget.py": {
+      "seconds": 0.013,
+      "tests": 2
+    },
+    "tests/test_screenshots_distinct_selected_frames.py": {
+      "seconds": 0.027,
+      "tests": 3
+    },
+    "tests/test_series_fractional_episode_order.py": {
+      "seconds": 0.008,
+      "tests": 2
+    },
+    "tests/test_sheet_bounded_jpeg_decode.py": {
+      "seconds": 0.886,
+      "tests": 4
+    },
+    "tests/test_sheet_frame_copies.py": {
+      "seconds": 1.093,
+      "tests": 8
+    },
+    "tests/test_sheet_recovers_corrupt_borrowed_frame.py": {
+      "seconds": 0.577,
+      "tests": 1
+    },
+    "tests/test_sheet_recovers_missing_borrowed_frames.py": {
+      "seconds": 1.159,
+      "tests": 5
+    },
+    "tests/test_smart_auto_highlights.py": {
+      "seconds": 1.221,
+      "tests": 8
+    },
+    "tests/test_smart_guards.py": {
+      "seconds": 1.754,
+      "tests": 7
+    },
+    "tests/test_smart_intake.py": {
+      "seconds": 0.117,
+      "tests": 19
+    },
+    "tests/test_smart_media_polish_batch.py": {
+      "seconds": 0.146,
+      "tests": 10
+    },
+    "tests/test_smart_ops.py": {
+      "seconds": 0.063,
+      "tests": 9
+    },
+    "tests/test_smart_preencode_trio.py": {
+      "seconds": 8.029,
+      "tests": 15
+    },
+    "tests/test_split_caption_retains_label.py": {
+      "seconds": 0.037,
+      "tests": 4
+    },
+    "tests/test_split_chapter_bounds.py": {
+      "seconds": 0.209,
+      "tests": 2
+    },
+    "tests/test_split_chapter_filenames.py": {
+      "seconds": 0.954,
+      "tests": 2
+    },
+    "tests/test_split_scratch_reservation.py": {
+      "seconds": 0.028,
+      "tests": 6
+    },
+    "tests/test_split_short_clip.py": {
+      "seconds": 0.84,
+      "tests": 2
+    },
+    "tests/test_split_upload_outcome.py": {
+      "seconds": 0.033,
+      "tests": 5
+    },
+    "tests/test_sprint1_forensic_fixes.py": {
+      "seconds": 8.375,
+      "tests": 37
+    },
+    "tests/test_sprint2_intelligence_bundle.py": {
+      "seconds": 1.032,
+      "tests": 19
+    },
+    "tests/test_sqlite_state.py": {
+      "seconds": 0.224,
+      "tests": 4
+    },
+    "tests/test_stage1_audit_remediation.py": {
+      "seconds": 2.341,
+      "tests": 17
+    },
+    "tests/test_stage1_forensic_fixes.py": {
+      "seconds": 1.326,
+      "tests": 10
+    },
+    "tests/test_stage1_hd_media.py": {
+      "seconds": 1.539,
+      "tests": 7
+    },
+    "tests/test_stage1_media_tools.py": {
+      "seconds": 1.571,
+      "tests": 9
+    },
+    "tests/test_stage1_p0_regression.py": {
+      "seconds": 1.396,
+      "tests": 10
+    },
+    "tests/test_stage1_p1p2_stabilization.py": {
+      "seconds": 7.444,
+      "tests": 8
+    },
+    "tests/test_stage2_core_pipeline_upgrades.py": {
+      "seconds": 0.742,
+      "tests": 6
+    },
+    "tests/test_stage2_dashboard_realtime.py": {
+      "seconds": 0.44,
+      "tests": 6
+    },
+    "tests/test_stage2_reliability_auth.py": {
+      "seconds": 0.068,
+      "tests": 7
+    },
+    "tests/test_stage2_throughput_pipeline.py": {
+      "seconds": 0.152,
+      "tests": 8
+    },
+    "tests/test_stage2_tracks_history_fallback.py": {
+      "seconds": 0.061,
+      "tests": 6
+    },
+    "tests/test_stage2_ui_confirmations.py": {
+      "seconds": 0.068,
+      "tests": 6
+    },
+    "tests/test_stage3_enqueue_rss.py": {
+      "seconds": 0.901,
+      "tests": 30
+    },
+    "tests/test_stage3_interactive_ux.py": {
+      "seconds": 0.065,
+      "tests": 5
+    },
+    "tests/test_stage3_parsing_security.py": {
+      "seconds": 0.121,
+      "tests": 12
+    },
+    "tests/test_stage3_power_features.py": {
+      "seconds": 0.117,
+      "tests": 7
+    },
+    "tests/test_stage3_queue_observability.py": {
+      "seconds": 0.131,
+      "tests": 12
+    },
+    "tests/test_stage4_analytics_validator.py": {
+      "seconds": 0.063,
+      "tests": 3
+    },
+    "tests/test_stage4_facade_decomposition.py": {
+      "seconds": 0.015,
+      "tests": 3
+    },
+    "tests/test_stage4_media_ux_settings.py": {
+      "seconds": 0.059,
+      "tests": 7
+    },
+    "tests/test_stage4_reliability_lifecycle.py": {
+      "seconds": 0.632,
+      "tests": 8
+    },
+    "tests/test_stage5_residual_remediation.py": {
+      "seconds": 6.5,
+      "tests": 15
+    },
+    "tests/test_standalone_norm_multitrack.py": {
+      "seconds": 4.975,
+      "tests": 3
+    },
+    "tests/test_standalone_samples_delayed_video.py": {
+      "seconds": 1.792,
+      "tests": 2
+    },
+    "tests/test_startup_client_connect.py": {
+      "seconds": 0.111,
+      "tests": 7
+    },
+    "tests/test_still_thread_budget.py": {
+      "seconds": 2.271,
+      "tests": 4
+    },
+    "tests/test_subprocess_pipe_cancellation.py": {
+      "seconds": 4.372,
+      "tests": 6
+    },
+    "tests/test_target_probes_delayed_video.py": {
+      "seconds": 0.867,
+      "tests": 2
+    },
+    "tests/test_target_size_audio_mapping_order.py": {
+      "seconds": 0.031,
+      "tests": 7
+    },
+    "tests/test_target_size_audio_options.py": {
+      "seconds": 0.023,
+      "tests": 5
+    },
+    "tests/test_target_size_automatic_audio.py": {
+      "seconds": 0.914,
+      "tests": 3
+    },
+    "tests/test_target_size_video_track_duration.py": {
+      "seconds": 0.785,
+      "tests": 1
+    },
+    "tests/test_telegram_disk_volumes.py": {
+      "seconds": 0.005,
+      "tests": 1
+    },
+    "tests/test_telegram_gate.py": {
+      "seconds": 0.76,
+      "tests": 7
+    },
+    "tests/test_telegram_pacer.py": {
+      "seconds": 0.927,
+      "tests": 12
+    },
+    "tests/test_telegram_queue_protected_slots.py": {
+      "seconds": 0.02,
+      "tests": 3
+    },
+    "tests/test_telegram_rate_limiting.py": {
+      "seconds": 0.879,
+      "tests": 8
+    },
+    "tests/test_telegram_request_throttling.py": {
+      "seconds": 0.983,
+      "tests": 10
+    },
+    "tests/test_telegram_tagged_episode_sort.py": {
+      "seconds": 0.019,
+      "tests": 3
+    },
+    "tests/test_telegram_transfer_card_unavailable_metrics.py": {
+      "seconds": 0.018,
+      "tests": 4
+    },
+    "tests/test_telegram_transfer_completion_percent.py": {
+      "seconds": 0.017,
+      "tests": 4
+    },
+    "tests/test_telethon146_and_audit_fixes.py": {
+      "seconds": 1.327,
+      "tests": 6
+    },
+    "tests/test_telethon_safe_edit_queue.py": {
+      "seconds": 0.016,
+      "tests": 2
+    },
+    "tests/test_text_watermark_numeric_filter_pad.py": {
+      "seconds": 0.009,
+      "tests": 2
+    },
+    "tests/test_tg_gate_reaper_guard.py": {
+      "seconds": 1.647,
+      "tests": 4
+    },
+    "tests/test_thumbnail_display_aspect.py": {
+      "seconds": 2.805,
+      "tests": 4
+    },
+    "tests/test_thumbnail_fresh_output.py": {
+      "seconds": 0.705,
+      "tests": 3
+    },
+    "tests/test_thumbnail_lifecycle.py": {
+      "seconds": 0.062,
+      "tests": 7
+    },
+    "tests/test_thumbnail_primary_video_stream.py": {
+      "seconds": 1.727,
+      "tests": 2
+    },
+    "tests/test_thumbnail_sizing.py": {
+      "seconds": 0.185,
+      "tests": 18
+    },
+    "tests/test_thumbnail_uncached_window.py": {
+      "seconds": 3.542,
+      "tests": 3
+    },
+    "tests/test_thumbnail_visual_duration.py": {
+      "seconds": 11.377,
+      "tests": 2
+    },
+    "tests/test_thumbnails_delayed_video_track.py": {
+      "seconds": 2.525,
+      "tests": 2
+    },
+    "tests/test_track_policy_language_aliases.py": {
+      "seconds": 0.04,
+      "tests": 8
+    },
+    "tests/test_track_policy_preserves_dispositions.py": {
+      "seconds": 0.479,
+      "tests": 1
+    },
+    "tests/test_track_policy_respects_preset_streams.py": {
+      "seconds": 0.92,
+      "tests": 2
+    },
+    "tests/test_track_policy_subtitle_codec_order.py": {
+      "seconds": 1.879,
+      "tests": 4
+    },
+    "tests/test_track_queue_map_persistence.py": {
+      "seconds": 0.034,
+      "tests": 3
+    },
+    "tests/test_tracks_filtergraph_mapping.py": {
+      "seconds": 1.069,
+      "tests": 3
+    },
+    "tests/test_tracks_picker_pagination.py": {
+      "seconds": 0.009,
+      "tests": 1
+    },
+    "tests/test_transcode_stages.py": {
+      "seconds": 0.033,
+      "tests": 4
+    },
+    "tests/test_trim_requires_video_frames.py": {
+      "seconds": 2.024,
+      "tests": 3
+    },
+    "tests/test_trim_short_duration.py": {
+      "seconds": 0.576,
+      "tests": 1
+    },
+    "tests/test_turbo_direct.py": {
+      "seconds": 0.106,
+      "tests": 9
+    },
+    "tests/test_unattended_resilience_batch.py": {
+      "seconds": 1.511,
+      "tests": 6
+    },
+    "tests/test_unlimited_cgroup_headroom.py": {
+      "seconds": 0.031,
+      "tests": 4
+    },
+    "tests/test_upload_bad_request.py": {
+      "seconds": 0.773,
+      "tests": 2
+    },
+    "tests/test_upload_coordinator.py": {
+      "seconds": 0.046,
+      "tests": 6
+    },
+    "tests/test_upload_safety.py": {
+      "seconds": 0.074,
+      "tests": 5
+    },
+    "tests/test_video_codec_option_precedence.py": {
+      "seconds": 0.855,
+      "tests": 2
+    },
+    "tests/test_video_intel_v2.py": {
+      "seconds": 0.047,
+      "tests": 6
+    },
+    "tests/test_video_intelligence_explicit_video_map.py": {
+      "seconds": 2.14,
+      "tests": 6
+    },
+    "tests/test_video_intelligence_implicit_video_map.py": {
+      "seconds": 3.543,
+      "tests": 5
+    },
+    "tests/test_visual_classifier_video_window.py": {
+      "seconds": 0.71,
+      "tests": 1
+    },
+    "tests/test_visual_report_image_lifetime.py": {
+      "seconds": 0.113,
+      "tests": 2
+    },
+    "tests/test_visual_report_save_cancellation.py": {
+      "seconds": 0.097,
+      "tests": 1
+    },
+    "tests/test_visual_tools_video_track_duration.py": {
+      "seconds": 2.148,
+      "tests": 1
+    },
+    "tests/test_watermark_external_audio.py": {
+      "seconds": 0.368,
+      "tests": 1
+    },
+    "tests/test_watermark_selected_video_angle.py": {
+      "seconds": 1.178,
+      "tests": 3
+    },
+    "tests/test_wzgram_integration.py": {
+      "seconds": 0.056,
+      "tests": 7
+    },
+    "tests/test_x264_oom_lookahead.py": {
+      "seconds": 0.339,
+      "tests": 14
+    },
+    "tests/test_x264_private_thread_budget.py": {
+      "seconds": 0.29,
+      "tests": 13
+    },
+    "tests/test_x265_lookahead_low_memory.py": {
+      "seconds": 0.038,
+      "tests": 8
+    },
+    "tests/test_x265_low_ram_thread_cap.py": {
+      "seconds": 0.028,
+      "tests": 7
+    },
+    "tests/test_x265_numa_pool_budget.py": {
+      "seconds": 0.502,
+      "tests": 20
+    }
+  },
+  "source": "Local pytest JUnit timings, prior verified commit 70d927a810a495e48b55b39a92e396f248a5d576; duration includes setup, call and teardown. New tests/modules use conservative per-test fallback."
+}

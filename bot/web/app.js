@@ -509,6 +509,7 @@
    // loading/error view when a slow navigation is abandoned.
    if (S.pendingViewScroll?.view !== S.view) S.viewScroll.set(S.view, window.scrollY);
    if (S.view === "live") teardownLive();
+   if (S.view === "history") stopHistoryThumbWork();
    S.view = id;
    S.pendingViewScroll = { view: id, top: S.viewScroll.get(id) ?? 0 };
    // A new tab title must not leave the old tab's mutation controls clickable.
@@ -576,6 +577,85 @@
  // refreshes should not restart a failed image or an explicit pending retry.
  const HISTORY_THUMB_TILES = new Map();
  const HISTORY_THUMB_TILE_LIMIT = 100;
+ // Native lazy images can all request Telegram simultaneously within the
+ // browser's preload margin. On a one-download container that turns a page
+ // of thumbnails into a queue of timed-out requests ahead of the player.
+ const HISTORY_THUMB_PENDING = new Map();
+ const HISTORY_THUMB_ENTRIES = new WeakMap();
+ let historyThumbObserver = null, activeHistoryThumb = null, historyWatchCount = 0;
+ function pumpHistoryThumbs() {
+  if (activeHistoryThumb || historyWatchCount) return;
+  for (const [entry, explicit] of HISTORY_THUMB_PENDING) {
+   HISTORY_THUMB_PENDING.delete(entry);
+   if (entry.disposed || !entry.tile.isConnected) continue;
+   if (entry.state !== "idle" && !explicit) continue;
+   activeHistoryThumb = entry;
+   entry.state = "loading";
+   entry.cover.loading = "eager";
+   entry.timer = setTimeout(() => {
+    if (activeHistoryThumb !== entry) return;
+    entry.cover.removeAttribute("src");
+    entry.cover.onerror();
+   }, 40000);
+   entry.cover.src = entry.url;
+   break;
+  }
+ }
+ function releaseHistoryThumb(entry) {
+  clearTimeout(entry.timer);
+  entry.timer = null;
+  if (activeHistoryThumb === entry) activeHistoryThumb = null;
+  pumpHistoryThumbs();
+ }
+ function observeHistoryThumb(entry) {
+  if (typeof IntersectionObserver === "undefined" || entry.state !== "idle") return;
+  if (!historyThumbObserver) {
+   historyThumbObserver = new IntersectionObserver(changes => {
+    for (const change of changes) {
+     const entry = HISTORY_THUMB_ENTRIES.get(change.target);
+     if (!entry || entry.disposed || entry.state !== "idle") continue;
+     if (change.isIntersecting) {
+      if (!HISTORY_THUMB_PENDING.has(entry)) HISTORY_THUMB_PENDING.set(entry, false);
+     }
+     else if (HISTORY_THUMB_PENDING.get(entry) !== true) HISTORY_THUMB_PENDING.delete(entry);
+    }
+    pumpHistoryThumbs();
+   }, {rootMargin:"120px 0px"});
+  }
+  HISTORY_THUMB_ENTRIES.set(entry.tile, entry);
+  historyThumbObserver.observe(entry.tile);
+ }
+ function disposeHistoryThumb(entry) {
+  if (!entry) return;
+  entry.disposed = true;
+  historyThumbObserver?.unobserve(entry.tile);
+  HISTORY_THUMB_PENDING.delete(entry);
+  if (activeHistoryThumb === entry) {
+   entry.cover.removeAttribute("src");
+   releaseHistoryThumb(entry);
+  }
+ }
+ function interruptHistoryThumb(resume) {
+  if (!activeHistoryThumb) return;
+  const entry = activeHistoryThumb;
+  clearTimeout(entry.timer);
+  entry.timer = null;
+  entry.state = "idle";
+  activeHistoryThumb = null;
+  entry.cover.removeAttribute("src");
+  if (resume && entry.tile.isConnected) {
+   const pending = [...HISTORY_THUMB_PENDING];
+   HISTORY_THUMB_PENDING.clear();
+   HISTORY_THUMB_PENDING.set(entry, false);
+   for (const [other, explicit] of pending) if (other !== entry) HISTORY_THUMB_PENDING.set(other, explicit);
+  }
+ }
+ function stopHistoryThumbWork() {
+  HISTORY_THUMB_PENDING.clear();
+  historyThumbObserver?.disconnect();
+  historyThumbObserver = null;
+  interruptHistoryThumb(false);
+ }
  function pruneHistoryThumbTiles(items) {
   // Older history records can refer to the same media ID. Each displayed
   // occurrence needs its own DOM node/retry state, not another row's node.
@@ -589,9 +669,9 @@
   });
   // Do not keep detached old tables alive through cached child nodes.
   const visible = new Set(keys.filter(Boolean));
-  for (const key of HISTORY_THUMB_TILES.keys()) {
-   if (!visible.has(key)) HISTORY_THUMB_TILES.delete(key);
-  }
+  const obsolete = [...HISTORY_THUMB_TILES.keys()].filter(key => !visible.has(key));
+  for (const key of obsolete) HISTORY_THUMB_PENDING.delete(HISTORY_THUMB_TILES.get(key));
+  for (const key of obsolete) { disposeHistoryThumb(HISTORY_THUMB_TILES.get(key)); HISTORY_THUMB_TILES.delete(key); }
   return keys;
  }
  function historyThumb(row, actions = null, cacheKey = row.history_id) {
@@ -604,6 +684,7 @@
    actions.append(cached.retry);
    HISTORY_THUMB_TILES.delete(key);
    HISTORY_THUMB_TILES.set(key, cached);
+   observeHistoryThumb(cached);
    return cached.tile;
   }
   const tile = el("button", "history-thumb-button");
@@ -614,6 +695,7 @@
   const source = "/api/media/thumb/" + row.history_id;
   const retry = actions ? el("button", "btn xs", "Retry preview") : null;
   let attempt = 0;
+  const entry = {row, tile, retry, cover, url:source, state:"idle", disposed:false, timer:null};
   if (retry) {
    retry.type = "button"; retry.hidden = true;
    retry.setAttribute("aria-label", `Retry preview for ${row.name || "encoded video"}`);
@@ -621,37 +703,61 @@
     if (retry.hidden || retry.disabled) return;
     retry.disabled = true;
     fallback.textContent = "Retrying preview…";
-    // Explicit user retry only: no automatic burst of new Telegram requests.
-    cover.loading = "eager";
-    cover.src = `${source}?retry=${Date.now()}-${++attempt}`;
+    // Explicit retries use the same single request queue, ahead of
+    // background thumbnails. Older browsers retain native lazy loading.
+    entry.url = `${source}?retry=${Date.now()}-${++attempt}`;
+    if (typeof IntersectionObserver === "undefined") {
+     cover.loading = "eager"; cover.src = entry.url;
+    } else {
+     entry.state = "idle";
+     const pending = [...HISTORY_THUMB_PENDING];
+     HISTORY_THUMB_PENDING.clear();
+     HISTORY_THUMB_PENDING.set(entry, true);
+     for (const [other, value] of pending) if (other !== entry) HISTORY_THUMB_PENDING.set(other, value);
+     pumpHistoryThumbs();
+    }
    });
    actions.append(retry);
   }
   fallback.hidden = true;
   cover.loading = "lazy"; cover.alt = "";
   cover.onerror = () => {
+   if (entry.disposed || (typeof IntersectionObserver !== "undefined" && entry.state !== "loading")) return;
+   entry.state = "failed";
    cover.hidden = true; fallback.hidden = false;
    fallback.textContent = "Preview unavailable";
    if (retry) { retry.hidden = false; retry.disabled = false; }
+   releaseHistoryThumb(entry);
   };
   cover.onload = () => {
+   if (entry.disposed || (typeof IntersectionObserver !== "undefined" && entry.state !== "loading")) return;
+   entry.state = "loaded";
    cover.hidden = false; fallback.hidden = true;
    if (retry) { retry.hidden = true; retry.disabled = false; }
+   releaseHistoryThumb(entry);
   };
-  cover.src = source;
   tile.append(cover, fallback);
-  const entry = { row, tile, retry };
+  if (typeof IntersectionObserver === "undefined") cover.src = source;
+  else {
+   cover.hidden = true; fallback.hidden = false;
+   fallback.textContent = "Loading preview…";
+   observeHistoryThumb(entry);
+  }
   tile.addEventListener("click", () => watch(entry.row));
   if (key) {
    HISTORY_THUMB_TILES.set(key, entry);
    while (HISTORY_THUMB_TILES.size > HISTORY_THUMB_TILE_LIMIT) {
-    HISTORY_THUMB_TILES.delete(HISTORY_THUMB_TILES.keys().next().value);
+    const oldest = HISTORY_THUMB_TILES.keys().next().value;
+    disposeHistoryThumb(HISTORY_THUMB_TILES.get(oldest));
+    HISTORY_THUMB_TILES.delete(oldest);
    }
   }
   return tile;
  }
  function watch(row) {
   const dialog = studio(row.name || "Playback");
+  historyWatchCount++;
+  interruptHistoryThumb(true);
   const video = el("video"), notice = el("div", "playback-error");
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
@@ -688,7 +794,10 @@
   };
   video.controls = video.playsInline = true;
   video.preload = "metadata";
-  video.poster = "/api/media/thumb/" + row.history_id;
+  // A poster that has not loaded yet competes with metadata/byte ranges.
+  // Reuse only a thumbnail already rendered in History.
+  const poster = [...HISTORY_THUMB_TILES.values()].find(entry => entry.row.history_id === row.history_id && entry.state === "loaded");
+  if (poster) video.poster = poster.cover.src;
   notice.hidden = true;
   notice.setAttribute("role", "status");
   const choose = (alternate) => {
@@ -787,11 +896,14 @@
   tools.append(downloadLink(row.history_id, "Download original"), actions);
   dialog.append(video, tools, notice);
   dialog.addEventListener("close", () => {
+   if (closed) return;
    closed = true;
+   historyWatchCount = Math.max(0, historyWatchCount - 1);
    cancelDiagnostic();
    video.pause();
    video.removeAttribute("src");
    video.load();
+   pumpHistoryThumbs();
   });
  }
  async function compareFrames(saved = false) {

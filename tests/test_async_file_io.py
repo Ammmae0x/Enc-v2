@@ -120,3 +120,50 @@ async def test_owner_flag_persistence(monkeypatch, tmp_path, failed):
         await manage.discap(event, "remux off", None)
         assert not _bot.smart_remux
         manage.msg_sleep_delete.assert_awaited_once()
+
+
+async def test_temporary_directory_creation_cancel_explicitly_cleans(monkeypatch, tmp_path):
+    import tempfile
+
+    from bot.utils.file_io import temporary_directory
+
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    original = tempfile.TemporaryDirectory
+    folders = []
+
+    def slow_creation(**kwargs):
+        folder = original(**kwargs)
+        folders.append(folder)  # Keep a reference; implicit finalizers are not cleanup.
+        loop.call_soon_threadsafe(started.set)
+        if not release.wait(3):
+            raise TimeoutError("synthetic directory creation did not finish")
+        return folder
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", slow_creation)
+    entered = False
+
+    async def work():
+        nonlocal entered
+        async with temporary_directory(dir=tmp_path):
+            entered = True
+
+    task = asyncio.create_task(work())
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        assert Path(folders[0].name).is_dir()
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0.01)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not entered
+        assert not Path(folders[0].name).exists(), "creation must be cleaned even if context was never entered"
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        for folder in folders:
+            folder.cleanup()

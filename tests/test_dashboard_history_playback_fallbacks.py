@@ -168,3 +168,11 @@ def test_history_thumbnail_does_not_crop_tall_images():
     assert "position:absolute" in image_rule
     assert "inset:0" in image_rule
     assert "object-fit:contain" in image_rule
+
+
+def test_history_thumbnail_queue_prioritizes_playback():
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for dashboard renderer")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([shutil.which("node"), str(root / "tests/history_thumb_queue_regression.cjs"),
+                    str(root / "bot/web/app.js")], check=True, timeout=15)

@@ -324,13 +324,15 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  queueSnapshotToken: null, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+  queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
   hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
  try {
   const qLayout = localStorage.getItem("enc_queue_layout");
   if (["auto", "cards", "table"].includes(qLayout)) S.qLayout = qLayout;
+  const qPageSize = localStorage.getItem("enc_queue_page_size");
+  if (["auto", "100", "250", "all"].includes(qPageSize)) S.qPageSize = qPageSize;
   const sp = localStorage.getItem("enc_poll_ms");
   if (["0", "3000", "5000", "15000"].includes(sp)) S.pollMs = Number(sp);
   const lp = localStorage.getItem("enc_live_interval_ms");
@@ -2310,10 +2312,33 @@
     layout.add(new Option(label, value));
    }
    layout.value = S.qLayout || "auto";
-   toolbar = { bar, count, draw: null, hiddenScrollLeft: null };
+   const pageSize = el("select", "queue-layout");
+   pageSize.setAttribute("aria-label", "Queue page size");
+   for (const [value, label] of [["auto", "Auto rows"], ["100", "100 per page"], ["250", "250 per page"], ["all", "All rows"]]) {
+    pageSize.add(new Option(label, value));
+   }
+   pageSize.value = S.qPageSize || "all";
+   const pageNav = el("div", "queue-pages"), pageLabel = el("span", "pill num");
+   pageLabel.setAttribute("aria-live", "polite");
+   toolbar = { bar, count, draw: null, hiddenScrollLeft: null, pageNav, pageLabel,
+    pageIds: [], pageCount: 1, explicitPage: false };
+   const pagePrev = btn("Previous page", () => {
+    S.qPage = Math.max(1, (S.qPage || 1) - 1); toolbar.explicitPage = true; toolbar.draw();
+   }, "btn sm", () => (S.qPage || 1) <= 1);
+   const pageNext = btn("Next page", () => {
+    S.qPage = Math.min(toolbar.pageCount, (S.qPage || 1) + 1); toolbar.explicitPage = true; toolbar.draw();
+   }, "btn sm", () => (S.qPage || 1) >= toolbar.pageCount);
+   toolbar.pagePrev = pagePrev; toolbar.pageNext = pageNext;
+   pageNav.append(pagePrev, pageLabel, pageNext);
    QUEUE_TOOLBARS.set(host, toolbar);
-   search.addEventListener("input", () => { S.qSearch = search.value; toolbar.draw(); });
-   stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; toolbar.draw(); });
+   const resetPage = () => { S.qPage = 1; toolbar.explicitPage = true; toolbar.draw(); };
+   search.addEventListener("input", () => { S.qSearch = search.value; resetPage(); });
+   stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; resetPage(); });
+   pageSize.addEventListener("change", () => {
+    S.qPageSize = pageSize.value;
+    try { localStorage.setItem("enc_queue_page_size", S.qPageSize); } catch (_) {}
+    resetPage();
+   });
    layout.addEventListener("change", () => {
     S.qLayout = layout.value;
     try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
@@ -2321,16 +2346,44 @@
     applyQueueLayout(table);
     restoreQueueViewport(host, viewport);
    });
-   bar.append(search, stageFilter, layout, count);
+   bar.append(search, stageFilter, layout, pageSize, pageNav, count);
   }
   const { bar, count } = toolbar;
   count.textContent = `${items.length} total`;
   const draw = () => {
    const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
-   const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
+   const matches = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
     (stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
     (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q)));
-   count.textContent = q || stage !== "all" ? `${list.length} of ${items.length} jobs` : `${items.length} total`;
+   const mode = S.qPageSize || "all";
+   const limit = mode === "auto" && items.length > 200 ? 100 :
+    (mode === "100" || mode === "250" ? Number(mode) : Infinity);
+   const pages = Math.max(1, Math.ceil(matches.length / limit));
+   let page = S.qPage || 1;
+   // Follow the current reader's visible job through background completion
+   // and insertion, including when its new absolute position crosses pages.
+   // Never override an explicit filter or page navigation.
+   if (pages > 1 && !toolbar.explicitPage && toolbar.pageIds.length) {
+    const ids = viewport?.anchor?.ids || toolbar.pageIds;
+    const anchor = viewport?.anchor?.id || toolbar.pageIds[0];
+    const index = Math.max(0, ids.indexOf(anchor));
+    const byId = new Map(matches.map(({it}, i) => [it.id, i]));
+    let found = byId.get(anchor);
+    for (let i = index + 1; found == null && i < ids.length; i++) found = byId.get(ids[i]);
+    for (let i = index - 1; found == null && i >= 0; i--) found = byId.get(ids[i]);
+    if (found != null) page = Math.floor(found / limit) + 1;
+   }
+   page = Math.min(pages, Math.max(1, page));
+   S.qPage = page; toolbar.explicitPage = false; toolbar.pageCount = pages;
+   const first = Number.isFinite(limit) ? (page - 1) * limit : 0;
+   const list = Number.isFinite(limit) ? matches.slice(first, first + limit) : matches;
+   toolbar.pageIds = list.map(({it}) => it.id);
+   toolbar.pageLabel.textContent = `Page ${page} of ${pages}`;
+   toolbar.pageNav.hidden = pages <= 1;
+   toolbar.pagePrev.disabled = page <= 1 || toolbar.pagePrev.dataset.queueBusy === "true";
+   toolbar.pageNext.disabled = page >= pages || toolbar.pageNext.dataset.queueBusy === "true";
+   count.textContent = pages > 1 ? `${first + 1}–${first + list.length} of ${matches.length}${q || stage !== "all" ? " matches · " + items.length + " total" : " jobs"}` :
+    q || stage !== "all" ? `${matches.length} of ${items.length} jobs` : `${items.length} total`;
    const oldTable = host.querySelector(".queue-table");
    if (!list.length) {
     const message = items.length ? "No jobs match your filter." : "Queue is empty.";

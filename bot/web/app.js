@@ -2671,6 +2671,7 @@
  }
  function renderAutorules(d) {
   const root = $("view-root");
+  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
   $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));
   let editor = root.querySelector(":scope > .autorule-editor");
   if (!editor) {
@@ -2743,6 +2744,7 @@
    for (const child of Array.from(root.children)) if (child !== editor) child.remove();
    root.append(list);
   } else root.replaceChildren(editor, list);
+  if (items.length) list.scrollLeft = tableScrollLeft;
  }
  let latestRssSnapshot;
  const RSS_FORMS = new WeakMap();
@@ -2766,6 +2768,7 @@
  function renderRss(d) {
   latestRssSnapshot = d;
   const root = $("view-root");
+  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
   let form = S.rssAddOpen ? root.querySelector(":scope > .rss-add-form") : null;
   S.rssDraft ||= {};
   const items = d.items || [], presets = d.presets || [];
@@ -2890,6 +2893,8 @@
    if (form) nodes.splice(formPosition, 0, form);
    root.replaceChildren(...nodes);
   }
+  const table = root.querySelector(":scope > .table-wrap");
+  if (table) table.scrollLeft = tableScrollLeft;
  }
  async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
   const qs = frozenQs != null ? frozenQs : historyQueryParams(false).toString();
@@ -3091,6 +3096,8 @@
   }
  }
  function renderQuarantine(d) {
+  const root = $("view-root");
+  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
   const items = d.items || [];
   const rAll = btn(`Replay All (${items.length})`, async () => {
    if (!(await confirmDialog({ title: "Replay all quarantined jobs?", body: `Requeue all ${items.length} held job(s)?`, confirmText: "Replay All" }))) return;
@@ -3104,8 +3111,8 @@
   }, "btn sm danger");
   rAll.disabled = !items.length; cAll.disabled = !items.length;
   $("view-actions").replaceChildren(rAll, cAll);
-  if (!items.length) { $("view-root").replaceChildren(el("div", "empty-state", "Quarantine is empty — no permanently held jobs.")); return; }
-  $("view-root").replaceChildren(makeTable(["Job", "Error Group", "Count", "Last Error", "Actions"], items.map((it) => {
+  if (!items.length) { root.replaceChildren(el("div", "empty-state", "Quarantine is empty — no permanently held jobs.")); return; }
+  root.replaceChildren(makeTable(["Job", "Error Group", "Count", "Last Error", "Actions"], items.map((it) => {
    const tr = el("tr"), nm = el("td", "cell-name"), gp = el("td"), act = el("td"), bx = el("div", "cell-actions");
    nm.append(el("div", "", it.name));
    if (it.timestamp) nm.append(el("div", "kpi-meta num", fmtTime(it.timestamp)));
@@ -3124,6 +3131,8 @@
    tr.append(nm, gp, el("td", "num", `×${it.count}`), el("td", "cell-name mono", it.error_message || "—"), act);
    return tr;
   })));
+  const table = root.querySelector(":scope > .table-wrap");
+  if (table) table.scrollLeft = tableScrollLeft;
  }
  async function downloadBackup() {
   const res = await fetch("/api/backup/download");

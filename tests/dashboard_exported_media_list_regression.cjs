@@ -1,0 +1,12 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const app=fs.readFileSync(process.argv[2],"utf8"),env=vm.createContext({URL});
+vm.runInContext(app.slice(app.indexOf(" function parseExportedMediaList("),app.indexOf(" function previewExportedMediaList(")),env);
+const parse=text=>JSON.parse(JSON.stringify(env.parseExportedMediaList(text)));
+const list=Array.from({length:100},(_,i)=>`https://media.example.test/clip${i}.mp4`);
+const result=parse(["#EXTM3U",...list,"# comment",list[0]+"#t=3","https://media.example.test/profile","https://media.example.test/live.m3u8","file:///tmp/clip.mp4","https://user:secret@media.example.test/clip.mp4","not a URL"].join("\r\n"));
+assert.equal(result.entries.length,100);assert.deepEqual(result.entries.map(x=>x.url),list);
+assert.equal(result.duplicates,1);assert.equal(result.invalid,5);
+assert.deepEqual(parse("https://media.example.test/a%20b.WEBM?format=hd#fragment").entries,[{url:"https://media.example.test/a%20b.WEBM?format=hd",name:"a b.WEBM"}]);
+assert.throws(()=>parse("x".repeat(65537)),/too large/);
+assert.throws(()=>parse(Array.from({length:201},(_,i)=>`https://media.example.test/${i}.mkv`).join("\n")),/200/);

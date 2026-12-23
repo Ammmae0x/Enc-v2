@@ -62,6 +62,8 @@ The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DA
 
 **Overview** shows the active job, progress, speed, bitrate and ETA. Pause and Resume control the running FFmpeg process. Cancel stops the current download or encode. Choose **Cancel & requeue** to move it to the end and keep its settings.
 
+**Queue → Add Job → Preview exported list** locally previews a pasted list or `.txt` / `.m3u` export of direct video-file URLs you own or are permitted to download. It removes duplicate links, reports unsupported lines, supports selection and lets you copy the selected direct links. Prepare one job fills the existing Add Job form for review; no remote profile discovery, probing, enqueueing or downloads occur during preview. Use the existing Enqueue URL action to confirm the individual job.
+
 **Queue** accepts direct media URLs. Use **Probe First** to inspect the streams and suggested preset before enqueueing. The probe reads up to 8 MiB from each end of a range-capable file. Files with metadata outside the sampled ranges may need a local probe. You can set a rename, a ladder such as `720p,480p`, or a target such as `150MB`.
 
 - Use `/l -yt -q 720 URL` or the yt-dlp selector for a public video page. The height limit defaults to 1080p. The isolated downloader accepts a single combined stream, including native HLS. Live streams, external downloaders, JS runtimes and separate video/audio merges are disabled. Availability depends on the provider and its available formats.

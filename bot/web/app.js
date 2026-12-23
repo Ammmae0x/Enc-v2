@@ -2287,7 +2287,23 @@
      const presetState = queuePresetOptions(presets, it.preset);
      for (const [value, label] of presetState.options) sel.add(new Option(label, value));
      sel.value = presetState.value;
-     sel.addEventListener("change", () => mutate("/api/queue/preset", { id: it.id, preset: sel.value, revision: rowState.revision }, sel.value ? `Preset: ${sel.value}` : "Preset cleared").catch((e) => { toast(e.message, "err"); refresh(); }));
+     sel.addEventListener("change", async () => {
+      if (sel.disabled) return;
+      const requested = sel.value;
+      sel.disabled = true;
+      try {
+       await mutate("/api/queue/preset", { id: it.id, preset: requested, revision: rowState.revision }, requested ? `Preset: ${requested}` : "Preset cleared");
+      } catch (e) {
+       toast(e.message, "err");
+       // A refresh may retain this row when its saved preset is unchanged.
+       // Restore the last authoritative value instead of leaving a rejected
+       // optimistic selection displayed as if it had been saved.
+       sel.value = queuePresetOptions(rowState.data.presets || [], rowState.item.preset).value;
+       await refresh();
+      } finally {
+       sel.disabled = false;
+      }
+     });
      pre.append(sel);
     }
     tr.append(pre);

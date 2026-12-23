@@ -761,6 +761,10 @@ def build_sample_segment_args(
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if is_http_url(src):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    # FFmpeg applies per-file thread flags to the next input/output.
+    # Bound both the input decoder and the filter graph, not just x264.
+    if threads and threads > 0 and not opts.fast:
+        argv.extend(["-threads", str(threads), "-filter_threads", str(threads)])
     argv.extend(["-ss", f"{start_s:.3f}", "-i", str(src), "-t", f"{clip_dur:.3f}"])
     if threads and threads > 0:
         argv.extend(["-threads", str(threads)])

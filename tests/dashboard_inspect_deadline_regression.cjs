@@ -1,0 +1,61 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const src = fs.readFileSync(process.argv[2], "utf8");
+const nodes = new Map(), requests = [], timers = new Map();
+let timerId = 0;
+const el = (tag, cls = "", textContent = "") => ({
+ tag, cls, textContent, hidden: false, children: [],
+ append(...children){this.children.push(...children);},
+ replaceChildren(...children){this.children = children;},
+});
+const $ = id => {
+ if (!nodes.has(id)) nodes.set(id, el(id));
+ return nodes.get(id);
+};
+const env = vm.createContext({
+ $, el, AbortController, fmtDur: String, fmtBytes: String,
+ btn: (label, click) => Object.assign(el("button", "", label), {click}),
+ setTimeout: (fn, ms) => { const id=++timerId; timers.set(id,{fn,ms}); return id; },
+ clearTimeout: id => timers.delete(id),
+ req: (path, body, signal) => new Promise(resolve => requests.push({path,body,signal,resolve})),
+});
+vm.runInContext("let inspectController;"+src.slice(src.indexOf(" async function openInspectModal("),src.indexOf(" // Theme"))+
+ "\nthis.cancelInspect = () => { inspectController?.abort(); $('inspect-modal').hidden=true; };", env);
+(async () => {
+ const old = env.openInspectModal("old");
+ assert.equal(timers.size,1,"read-only inspector has a bounded request");
+ const current = env.openInspectModal("new");
+ assert.equal(requests[0].signal.aborted,true);
+ await old;
+ assert.equal(timers.size,1,"obsolete request releases its timer");
+ requests[1].resolve({name:"New job",inspection:{}});
+ await current;
+ assert.equal($("inspect-title").textContent,"New job");
+ assert.equal(timers.size,0);
+ requests[0].resolve({name:"Wrong stale job"});
+ await Promise.resolve();
+ assert.equal($("inspect-title").textContent,"New job");
+
+ const hanging = env.openInspectModal("same");
+ const [{fn,ms}]=timers.values();
+ assert.equal(ms,30000);
+ fn();
+ await hanging;
+ assert.equal(requests.at(-1).signal.aborted,true);
+ assert.equal(timers.size,0);
+ const body = $("inspect-body");
+ assert.match(body.children[0].textContent,/timed out/i);
+ const retry = body.children.find(x=>x.tag==="button"&&x.textContent==="Retry");
+ assert.ok(retry,"retry button is available after a timeout");
+ const retried = retry.click();
+ assert.match(requests.at(-1).path,/id=same$/);
+ assert.equal(timers.size,1);
+ env.cancelInspect();
+ await retried;
+ assert.equal($("inspect-modal").hidden,true);
+ assert.equal(timers.size,0);
+ assert.equal(requests.at(-1).signal.aborted,true);
+ assert.ok(!body.children.some(x=>x.textContent==="Retry"),"closing does not flash a spurious error");
+})().catch(error=>{console.error(error);process.exitCode=1;});

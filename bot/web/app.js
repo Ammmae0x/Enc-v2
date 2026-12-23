@@ -700,6 +700,7 @@
    if (entry.disposed || !entry.tile.isConnected) continue;
    if (entry.state !== "idle" && !explicit) continue;
    activeHistoryThumb = entry;
+   entry.explicit = explicit;
    entry.state = "loading";
    entry.cover.loading = "eager";
    entry.timer = setTimeout(() => {
@@ -723,11 +724,20 @@
    historyThumbObserver = new IntersectionObserver(changes => {
     for (const change of changes) {
      const entry = HISTORY_THUMB_ENTRIES.get(change.target);
-     if (!entry || entry.disposed || entry.state !== "idle") continue;
+     if (!entry || entry.disposed) continue;
+     entry.inView = change.isIntersecting;
+     if (entry.state !== "idle") continue;
      if (change.isIntersecting) {
       if (!HISTORY_THUMB_PENDING.has(entry)) HISTORY_THUMB_PENDING.set(entry, false);
      }
      else if (HISTORY_THUMB_PENDING.get(entry) !== true) HISTORY_THUMB_PENDING.delete(entry);
+    }
+    // A slow background thumbnail for rows the user has already scrolled
+    // past must not delay the newly visible rows. Never interrupt an explicit
+    // retry for scrolling, or cancel work when there is nothing else to load.
+    if (activeHistoryThumb?.inView === false && !activeHistoryThumb.explicit &&
+     [...HISTORY_THUMB_PENDING].some(([entry]) => !entry.disposed && entry.tile.isConnected && entry.state === "idle")) {
+     interruptHistoryThumb(false);
     }
     pumpHistoryThumbs();
    }, {rootMargin:"120px 0px"});
@@ -756,7 +766,7 @@
   if (resume && entry.tile.isConnected) {
    const pending = [...HISTORY_THUMB_PENDING];
    HISTORY_THUMB_PENDING.clear();
-   HISTORY_THUMB_PENDING.set(entry, false);
+   HISTORY_THUMB_PENDING.set(entry, Boolean(entry.explicit));
    for (const [other, explicit] of pending) if (other !== entry) HISTORY_THUMB_PENDING.set(other, explicit);
   }
  }

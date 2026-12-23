@@ -281,6 +281,10 @@ function renderPipelineStage(kind, number, label, stage) {
    sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
    card.append(sizes);
   }
+  const part = stage.fragment_index, parts = stage.fragment_count;
+  if (Number.isSafeInteger(part) && Number.isSafeInteger(parts) && part >= 0 && parts > 0 && part <= parts) {
+   card.append(el("div", "kpi-meta num", `Part ${part} of ${parts}`));
+  }
  }
  if (knownProgress) {
   const bar = svgBar(pct, !paused);
@@ -288,10 +292,18 @@ function renderPipelineStage(kind, number, label, stage) {
   paintConfirmedProgress("overview:" + kind, progressIdentity(stage), pct, !paused, bar, paused ? [] : [pctLabel], null, Boolean(stage.progress_estimated));
  } else {
   stopProgressMotion("overview:" + kind);
-  const moving = el("progress", "stage-unknown-progress");
-  moving.max = 100;
-  moving.setAttribute("aria-label", isPrefetch ? "Prefetch progress unknown" : `${label} progress unknown`);
-  card.append(moving);
+  if (paused || waiting || stale) {
+   // No measured percentage exists, and a stationary transfer should not
+   // appear to advance. The adjacent status pill explains why it is idle.
+   const idle = el("div", "stage-unknown-idle");
+   idle.setAttribute("aria-hidden", "true");
+   card.append(idle);
+  } else {
+   const moving = el("progress", "stage-unknown-progress");
+   moving.max = 100;
+   moving.setAttribute("aria-label", isPrefetch ? "Prefetch progress unknown" : `${label} progress unknown`);
+   card.append(moving);
+  }
  }
  const foot = el("div", "stage-foot num");
  foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active"),

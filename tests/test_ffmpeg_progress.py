@@ -988,3 +988,35 @@ def test_first_stderr_clock_is_accepted_at_monotonic_zero(monkeypatch):
     state.update("out_time_us", "1000000", source="stderr")
     assert state.get_processed_seconds() == 1
     assert state.source == "stderr"
+
+
+@pytest.mark.parametrize("legacy_key,legacy_value", [
+    ("out_time_ms", "6000000"),
+    ("out_time", "00:00:06.000000"),
+])
+def test_resumed_legacy_stdout_does_not_get_stuck_on_stale_stderr_clock(monkeypatch, legacy_key, legacy_value):
+    from types import SimpleNamespace
+    from bot.workers.encoders import encode_progress
+
+    clock = [100.0]
+    monkeypatch.setattr(encode_progress, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0]
+    ))
+    state = FFmpegProgressState()
+    state.update("out_time_us", "1000000", source="stdout")
+    clock[0] += 4
+    state.update("out_time_us", "5000000", source="stderr")
+    assert state.get_processed_seconds() == 5
+    state.update("frame", "180", source="stdout")  # New report precedes its clock field.
+    state.update(legacy_key, legacy_value, source="stdout")
+    assert state.get_processed_seconds() == 6
+    assert state.source == "stdout"
+    state.update("out_time_us", "7000000", source="stdout")
+    assert state.get_processed_seconds() == 7
+
+
+def test_malformed_text_clock_does_not_erase_last_accepted_time():
+    state = FFmpegProgressState()
+    state.update("out_time", "00:00:07.500000")
+    state.update("out_time", "N/A")
+    assert state.get_processed_seconds() == pytest.approx(7.5)

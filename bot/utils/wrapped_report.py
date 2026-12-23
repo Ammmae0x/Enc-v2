@@ -41,29 +41,35 @@ def build_wrapped_stats(
         records = list(snap.get("records") or [])
 
     selected: list[dict[str, Any]] = []
+    tz = history_utils.get_display_tz()
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        ts = history_utils.parse_history_timestamp(rec.get("timestamp"))
-        if ts is None or ts >= cutoff:
+        if (rec.get("status", "completed") not in ("completed", "success")
+                or rec.get("success") is False or rec.get("quarantined")):
+            continue
+        ts = history_utils.parse_history_timestamp(rec.get("timestamp"), tz=tz)
+        if ts is not None and cutoff <= ts <= now:
             selected.append(rec)
 
     total_in = 0
     total_out = 0
+    measured_jobs = 0
     codec_counts: dict[str, int] = {}
     preset_savings: dict[str, list[float]] = {}
     top_saving: dict[str, Any] | None = None
     speed_ratios: list[float] = []
 
     for rec in selected:
-        in_b = int(rec.get("input_bytes") or 0)
-        out_b = int(rec.get("output_bytes") or 0)
+        in_b = history_utils._coerce_nonneg_int(rec.get("input_bytes")) if not isinstance(rec.get("input_bytes"), bool) else 0
+        out_b = history_utils._coerce_nonneg_int(rec.get("output_bytes")) if not isinstance(rec.get("output_bytes"), bool) else 0
         if in_b > 0 and out_b > 0:
             total_in += in_b
             total_out += out_b
+            measured_jobs += 1
             saved_b = in_b - out_b
             saved_pct = (saved_b / in_b) * 100.0
-            if top_saving is None or saved_b > top_saving["saved_bytes"]:
+            if saved_b > 0 and (top_saving is None or saved_b > top_saving["saved_bytes"]):
                 top_saving = {
                     "name": str(rec.get("name") or "media")[:64],
                     "saved_bytes": saved_b,
@@ -74,12 +80,13 @@ def build_wrapped_stats(
             preset_savings.setdefault(pre, []).append(saved_pct)
         codec = str(rec.get("codec") or "unknown").lower()
         codec_counts[codec] = codec_counts.get(codec, 0) + 1
-        media_s = float(rec.get("media_seconds") or 0)
-        enc_s = float(rec.get("encode_seconds") or 0)
-        if media_s > 0 and enc_s > 0:
-            speed_ratios.append(media_s / enc_s)
+        timing = history_utils._encode_timing(rec)
+        if timing:
+            ratio = history_utils._parse_finite_float(timing[0] / timing[1])
+            if ratio is not None:
+                speed_ratios.append(ratio)
 
-    saved_bytes = max(0, total_in - total_out)
+    saved_bytes = total_in - total_out
     best_preset = None
     if preset_savings:
         best_preset_key = max(
@@ -97,16 +104,28 @@ def build_wrapped_stats(
         "period": label,
         "generated_at": round(now, 1),
         "jobs_count": len(selected),
+        "measured_size_jobs": measured_jobs,
         "input_gb": round(total_in / (1024**3), 2),
         "output_gb": round(total_out / (1024**3), 2),
-        "saved_gb": round(saved_bytes / (1024**3), 2),
-        "saved_pct": round(((total_in - total_out) / total_in) * 100.0, 1) if total_in > 0 else 0.0,
+        "saved_bytes": saved_bytes if measured_jobs else None,
+        "saved_gb": round(saved_bytes / (1024**3), 2) if measured_jobs else None,
+        "saved_pct": round((saved_bytes / total_in) * 100.0, 1) if total_in > 0 else None,
         "avg_speed_x": round(sum(speed_ratios) / len(speed_ratios), 2) if speed_ratios else None,
         "top_saving": top_saving,
         "best_preset": best_preset,
         "codec_breakdown": dict(sorted(codec_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
         "adaptive_accuracy_pct": cal.get("accuracy_pct"),
     }
+
+
+def _storage_label(stats: dict[str, Any]) -> tuple[str, str]:
+    gb, pct = stats.get("saved_gb"), stats.get("saved_pct")
+    if gb is None or pct is None:
+        return "STORAGE CHANGE", "—"
+    signed = stats.get("saved_bytes")
+    grew = signed < 0 if signed is not None else pct < 0
+    return ("STORAGE GROWTH" if grew else "STORAGE SAVED",
+            f"{abs(gb):.2f} GB ({abs(pct):.1f}%)")
 
 
 def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
@@ -123,7 +142,7 @@ def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
 
     # Metric tiles
     tiles = [
-        ("STORAGE SAVED", f"{stats.get('saved_gb', 0):.2f} GB ({stats.get('saved_pct', 0):.1f}%)"),
+        _storage_label(stats),
         ("COMPLETED JOBS", str(stats.get("jobs_count", 0))),
         ("AVG SPEED", f"{stats['avg_speed_x']:.2f}x" if stats.get("avg_speed_x") else "—"),
         (
@@ -144,7 +163,7 @@ def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
     best = stats.get("best_preset") or {}
     draw.rounded_rectangle([48, 286, 468, 404], radius=16, fill=(20, 32, 56))
     draw.text((68, 306), "TOP SAVING VIDEO", fill=(148, 163, 184))
-    draw.text((68, 336), str(top.get("name") or "No completed encodes yet")[:48], fill=(241, 245, 249))
+    draw.text((68, 336), str(top.get("name") or "No measured savings")[:48], fill=(241, 245, 249))
     if top:
         draw.text((68, 366), f"Saved {top.get('saved_gb', 0):.2f} GB ({top.get('saved_pct', 0):.1f}%)", fill=(74, 222, 128))
 
@@ -176,9 +195,10 @@ async def wrapped_cmd(event, args, client=None):
     png = render_wrapped_card_png(stats)
     bio = io.BytesIO(png)
     bio.name = f"enc-v2-wrapped-{stats['period']}.png"
+    label, amount = _storage_label(stats)
     caption = (
         f"Enc-v2 {stats['period'].title()} Wrapped\n"
-        f"Jobs: {stats['jobs_count']} · Saved: {stats['saved_gb']:.2f} GB ({stats['saved_pct']:.1f}%)"
+        f"Jobs: {stats['jobs_count']} · {label.title()}: {amount}"
     )
     if stats.get("best_preset"):
         caption += f"\nBest preset: {stats['best_preset']['name']} ({stats['best_preset']['avg_saved_pct']:.1f}%)"

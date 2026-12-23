@@ -598,7 +598,6 @@ def render_compare_png(
             enc_im = None
             src_rgb = None
             enc_rgb = None
-            src_aligned = None
             enc_aligned = None
             src_crop = None
             enc_crop = None
@@ -614,27 +613,21 @@ def render_compare_png(
 
                 sw, sh = src_rgb.size
                 ew, eh = enc_rgb.size
+                # Keep the source alignment as a rectangle, not a large
+                # intermediate image. The final crop needs only its translated coordinates.
+                ax0 = ay0 = 0
                 if sw > 0 and sh > 0 and ew > 0 and eh > 0:
                     s_ar = sw / float(sh)
                     e_ar = ew / float(eh)
                     if abs(s_ar - e_ar) / max(s_ar, e_ar) > 0.03:
                         if e_ar > s_ar:
-                            cw_ar = sw
                             ch_ar = max(2, min(sh, (int(round(sw / e_ar)) // 2) * 2))
-                            ax0 = 0
                             ay0 = max(0, (sh - ch_ar) // 2)
+                            sh = ch_ar
                         else:
-                            ch_ar = sh
                             cw_ar = max(2, min(sw, (int(round(sh * e_ar)) // 2) * 2))
                             ax0 = max(0, (sw - cw_ar) // 2)
-                            ay0 = 0
-                        src_aligned = src_rgb.crop((ax0, ay0, ax0 + cw_ar, ay0 + ch_ar))
-                    else:
-                        src_aligned = src_rgb
-                else:
-                    src_aligned = src_rgb
-
-                sw, sh = src_aligned.size
+                            sw = cw_ar
                 if enc_rgb.size != (sw, sh):
                     enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
                 else:
@@ -650,7 +643,7 @@ def render_compare_png(
                     y0 = max(0, (sh - ch) // 2)
                 box = (x0, y0, x0 + cw, y0 + ch)
 
-                src_crop = src_aligned.crop(box)
+                src_crop = src_rgb.crop((ax0 + x0, ay0 + y0, ax0 + x0 + cw, ay0 + y0 + ch))
                 enc_crop = enc_aligned.crop(box)
                 src_zoom = src_crop.resize((tile_w, tile_h), resample=nearest_resample)
                 enc_zoom = enc_crop.resize((tile_w, tile_h), resample=nearest_resample)
@@ -682,8 +675,6 @@ def render_compare_png(
                 for img_obj in (src_zoom, enc_zoom, src_crop, enc_crop):
                     if img_obj is not None:
                         img_obj.close()
-                if src_aligned is not None and src_aligned is not src_rgb:
-                    src_aligned.close()
                 if enc_aligned is not None and enc_aligned is not enc_rgb:
                     enc_aligned.close()
                 if src_rgb is not None and src_rgb is not src_im:

@@ -3158,6 +3158,7 @@
   await refresh();
  }
  function renderOps(d) {
+  const root = $("view-root");
   if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
   $("view-actions").replaceChildren(
    btn("Sessions", sessions, "btn sm"),
@@ -3211,7 +3212,7 @@
   autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
   bar.append(sr, lvlSel, autoLbl);
 
-  const host = el("div");
+  const host = root.querySelector(".ops-log-host") || el("div", "ops-log-host");
   const draw = (keepPosition = true) => {
    const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
    const src = S.liveLogs;
@@ -3255,8 +3256,18 @@
   S.opsLogDraw = draw;
   sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(false); });
   lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(false); });
-  $("view-root").replaceChildren(kpi, restoreCard(), hd, bar, host,
-   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : []));
+  const nodes = [kpi, restoreCard(), hd, bar, host,
+   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
+  // A full REST refresh must preserve the same log viewport as an SSE redraw.
+  // Do not detach the native host while replacing the surrounding KPI controls.
+  if (host.parentNode === root) {
+   const wanted = new Set(nodes);
+   for (const child of Array.from(root.children)) if (!wanted.has(child)) child.remove();
+   nodes.forEach((node, index) => {
+    const current = root.children[index];
+    if (current !== node) root.insertBefore(node, current || null);
+   });
+  } else root.replaceChildren(...nodes);
   draw();
  }
  let latestSettingsData;

@@ -90,6 +90,33 @@ def load_manifest(path, mode):
     return items
 
 
+def load_labelled_directories(sfw_dir, nsfw_dir):
+    """Collect only directly contained, explicitly selected local media files."""
+    image_ext = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+    video_ext = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".flv"}
+    if sfw_dir is not None and nsfw_dir is not None and sfw_dir.resolve() == nsfw_dir.resolve():
+        raise BenchmarkInputError("Choose different directories for the two labels")
+    items = []
+    for directory, label in ((sfw_dir, "sfw"), (nsfw_dir, "nsfw")):
+        if directory is None:
+            continue
+        directory = directory.resolve()
+        if not directory.is_dir():
+            raise BenchmarkInputError(f"Labelled {label} directory is not available")
+        for source in sorted(directory.iterdir(), key=lambda path: (path.name.casefold(), path.name)):
+            if source.name.startswith(".") or source.is_symlink() or not source.is_file():
+                continue
+            suffix = source.suffix.lower()
+            if suffix not in image_ext and suffix not in video_ext:
+                continue
+            items.append((source, label, [0.0] if suffix in image_ext else None))
+            if len(items) > MAX_ITEMS:
+                raise BenchmarkInputError("Directories exceed 1000 recognized media entries")
+    if not items:
+        raise BenchmarkInputError("No recognized local media in selected directories")
+    return items
+
+
 def automatic_plan(source, mode):
     """Probe only local metadata and use the same primary-picture timing rules."""
     try:
@@ -205,11 +232,16 @@ def summary(rows, *, independent_entries=True):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--sfw-dir", type=Path, help="Explicitly labelled safe local directory")
+    parser.add_argument("--nsfw-dir", type=Path, help="Explicitly labelled positive local directory")
     parser.add_argument("--mode", choices=("balanced", "thorough"), default="thorough")
     parser.add_argument("--model", type=Path, required=True, help="Exact pinned local ONNX file")
     parser.add_argument("--cap", type=int, choices=(384, 512, 768), default=384)
     args = parser.parse_args(argv)
+    using_dirs = args.sfw_dir is not None or args.nsfw_dir is not None
+    if (args.manifest is not None) == using_dirs:
+        parser.error("Choose a manifest or one or both labelled directories")
     if sys.platform != "linux":
         parser.error("Run the offline benchmark on Linux or WSL")
     try:
@@ -217,7 +249,7 @@ def main(argv=None):
         _, _, size, digest, model_env = worker.MODELS[args.mode]
         if not worker._valid_model(args.model, size, digest):
             raise BenchmarkInputError("Local model does not match the pinned checksum")
-        items = load_manifest(args.manifest, args.mode)
+        items = load_labelled_directories(args.sfw_dir, args.nsfw_dir) if using_dirs else load_manifest(args.manifest, args.mode)
     except (OSError, ValueError, ImportError, TypeError, OverflowError) as exc:
         # Do not print raw exceptions for file paths or parse errors.
         message = str(exc) if isinstance(exc, BenchmarkInputError) else "Could not read local benchmark inputs"

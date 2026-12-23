@@ -80,6 +80,14 @@ Create a JSON manifest with local paths relative to the manifest, trusted labels
 python scripts/benchmark_nsfw.py --manifest labelled.json --mode thorough --model /path/to/swiftformer-s.onnx
 ```
 
+Alternatively, if you already have independently labelled local folders, use their explicit paths instead of a manifest:
+
+```bash
+python scripts/benchmark_nsfw.py --sfw-dir /path/to/safe --nsfw-dir /path/to/labelled-positive --mode thorough --model /path/to/swiftformer-s.onnx
+```
+
+Only recognized media directly within the selected folders are included; hidden files, symlinks and nested directories are skipped. Still images use timestamp zero; videos use the shared automatic plan. Folder names are not inferred as labels, and no media are uploaded. One labelled folder is allowed for a control test, but only both classes can establish detection and false-positive behavior.
+
 The report contains per-entry scores (in returned order; a partial scan may omit sample positions), counts of correctly and incorrectly flagged items, uncompleted observations, coverage, precision and F1 among scored items, and accuracy, recall and specificity both among scored items and across all labelled items. The all-labelled recall/specificity also include Wilson 95% intervals when source paths are not repeated; these assume independent samples, and small test sets have wide uncertainty. Conflicting labels on the same resolved source are rejected, and repeated paths are explicitly reported (with intervals suppressed). It excludes source paths and images. Uncompleted scans are not counted as safe. An all-negative set cannot measure positive recall. This uses the shared video sampling and decision rules (or an explicit sample plan), not the bot's metadata classification, automatic memory retry or Railway behavior. Automatic 4K plans require the 768 MiB worker cap; if the requested cap is lower, the entry is reported unavailable instead of attempting to overuse memory. Use independent, representative labels when interpreting the results.
 
 ### Webhook delivery

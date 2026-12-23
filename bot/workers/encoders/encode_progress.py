@@ -93,7 +93,8 @@ class FFmpegProgressState:
                 self.frame = int(val)
         elif key == "fps":
             try:
-                self.fps = float(val) if val != "N/A" else None
+                fps = float(val)
+                self.fps = fps if math.isfinite(fps) and fps >= 0 else None
             except ValueError:
                 self.fps = None
         elif key == "total_size":
@@ -112,13 +113,16 @@ class FFmpegProgressState:
         elif key == "out_time":
             self.out_time = val
         elif key == "speed":
-            self.speed_str = val if val != "N/A" else "N/A"
+            self.speed_str = "N/A"
+            self.speed_factor = None
             clean_spd = val.rstrip("xX").strip()
             try:
                 factor = float(clean_spd)
-                self.speed_factor = factor if factor > 0 else None
+                if math.isfinite(factor) and factor >= 0:
+                    self.speed_str = val
+                    self.speed_factor = factor if factor > 0 else None
             except ValueError:
-                self.speed_factor = None
+                pass
         elif key == "bitrate":
             self.bitrate = val if val != "N/A" else "N/A"
         elif key == "progress":

@@ -904,3 +904,33 @@ def test_legacy_text_progress_handles_negative_and_nonfinite_timestamps(timestam
     state = FFmpegProgressState()
     state.update("out_time", timestamp)
     assert state.get_processed_seconds() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("bad", ["inf", "-inf", "nan", "-1", "garbage"])
+def test_invalid_speed_and_fps_do_not_fake_eta_or_show_nonfinite_metrics(bad):
+    encoder = Encoder("invalid_stream_metrics", duration=10)
+    encoder._start_time = time.time()
+    state = encoder._progress_state
+    state.update("out_time_us", "5000000")
+    state.update("speed", "2.0x")
+    state.update("fps", "25")
+    state.update("speed", bad + "x")
+    state.update("fps", bad)
+    assert state.speed_factor is None
+    assert state.speed_str == "N/A"
+    assert state.fps is None
+    event_text, _ = encoder._format_progress_messages()
+    assert "<b>⏳ ETA:</b> <code>N/A</code>" in event_text
+    assert "<b>⚡ Speed:</b> <code>N/A</code>" in event_text
+
+
+def test_zero_metrics_are_valid_startup_values_without_eta():
+    state = FFmpegProgressState()
+    state.update("speed", "0.00x")
+    state.update("fps", "0")
+    assert state.speed_factor is None
+    assert state.speed_str == "0.00x"
+    assert state.fps == 0
+    state.update("speed", "1.25x")
+    state.update("fps", "25.5")
+    assert state.speed_factor == 1.25 and state.fps == 25.5

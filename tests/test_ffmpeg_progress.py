@@ -877,3 +877,30 @@ async def test_real_ffmpeg_with_stderr_progress_fallback():
         assert "<i>Encoding</i>" in event_text
     finally:
         await encoder.await_completion()
+
+
+def test_legacy_out_time_ms_progress_uses_ffmpeg_microsecond_units():
+    state = FFmpegProgressState()
+    FFmpegProgressParser().feed_chunk(b"out_time_ms=5000000\nprogress=continue\n", state)
+    assert state.get_processed_seconds() == pytest.approx(5)
+    encoder = Encoder("legacy_progress", duration=10)
+    encoder._progress_state = state
+    event_text, _ = encoder._format_progress_messages()
+    assert "50.0%" in event_text
+    assert "Starting FFmpeg..." not in event_text
+    # The explicit newer microsecond field remains authoritative.
+    state.update("out_time_us", "6000000")
+    assert state.get_processed_seconds() == pytest.approx(6)
+
+
+@pytest.mark.parametrize("timestamp,expected", [
+    ("-00:00:01.500000", 0.0),
+    ("-01:02:03.000000", 0.0),
+    ("00:00:inf", 0.0),
+    ("00:00:nan", 0.0),
+    ("00:01:05.250000", 65.25),
+])
+def test_legacy_text_progress_handles_negative_and_nonfinite_timestamps(timestamp, expected):
+    state = FFmpegProgressState()
+    state.update("out_time", timestamp)
+    assert state.get_processed_seconds() == pytest.approx(expected)

@@ -1005,7 +1005,7 @@ class Encoder:
 
             if self._is_paused:
                 status_str = "Paused ⏸"
-            elif state.out_time_us is not None or state.frame is not None:
+            elif state.out_time_us is not None or state.out_time_ms is not None or state.frame is not None or processed_s > 0:
                 status_str = self.operation
             else:
                 status_str = "Starting FFmpeg..."

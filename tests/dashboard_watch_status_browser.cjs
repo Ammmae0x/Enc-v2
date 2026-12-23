@@ -20,7 +20,7 @@ const folder=fs.mkdtempSync(path.join(os.tmpdir(),"enc-watch-status-")),file=pat
    if(req.method()==="HEAD"){head++;return route.fulfill({status:200,body:""});}
    if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
    const asset=assets[p];
-   if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+   if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
    if(p==="/api/history")return route.fulfill({contentType:"application/json",body:JSON.stringify({page:1,total:1,items:[{name:"Synthetic video.webm",history_id:"fixture-key",has_original_source:true,input_bytes:2000,output_bytes:1000}],summary:{total_jobs:1}})});
    if(p==="/api/media/stream/fixture-key"){
     if(held){held=false;await hold;}

@@ -18,7 +18,7 @@ Object.assign(entries[1],{avg_saved_pct:null,saved_gb:null,savings_samples:0,mea
    const request=route.request(),p=new URL(request.url()).pathname;
    if(request.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
    const asset=assets[p];
-   if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
+   if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
    if(p==="/api/history")return route.fulfill({contentType:"application/json",body:JSON.stringify({page:1,total:1,items:[{name:"Synthetic job",input_bytes:2000,output_bytes:1000}],summary:{total_jobs:1}})});
    if(p==="/api/analytics"){
     analyticsRequests++;

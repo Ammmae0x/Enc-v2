@@ -776,9 +776,10 @@ async def test_overview_live_telemetry_and_saved_comparison_flag(client, monkeyp
 
 def test_live_preview_frontend_contract():
     from pathlib import Path
+    from tests.dashboard_source import read_dashboard_js
 
     web_root = Path(server.__file__).parent
-    app_js = (web_root / "app.js").read_text(encoding="utf-8")
+    app_js = read_dashboard_js(web_root)
     app_css = (web_root / "app.css").read_text(encoding="utf-8")
 
     # Dedicated "live" view, icon, and nav wiring
@@ -788,7 +789,8 @@ def test_live_preview_frontend_contract():
     assert 'if (S.view === "live") return "/api/overview";' in app_js
 
     # Old inline preview removed from Overview liveCard(); Open Live Preview button added
-    live_card_src = app_js.split("function liveCard(", 1)[1].split("function field(", 1)[0]
+    overview_js = (web_root / "js" / "views" / "overview.js").read_text(encoding="utf-8")
+    live_card_src = overview_js.split("function liveCard(", 1)[1].split("function renderOverview(", 1)[0]
     assert "addFrame" not in live_card_src
     assert "live-frame" not in live_card_src
     assert "Open Live Preview" in live_card_src
@@ -846,10 +848,10 @@ def test_compare_frames_mobile_contract():
     from pathlib import Path
 
     web_root = Path(server.__file__).parent
-    app_js = (web_root / "app.js").read_text(encoding="utf-8")
+    app_js = (web_root / "js" / "views" / "studio.js").read_text(encoding="utf-8")
     app_css = (web_root / "app.css").read_text(encoding="utf-8")
 
-    compare_src = app_js.split("async function compareFrames(", 1)[1].split("const LIVE =", 1)[0]
+    compare_src = app_js.split("async function compareFrames(", 1)[1].split("const clearLiveTimer =", 1)[0]
     for needle in (
         "split-modes",
         "split-divider",

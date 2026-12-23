@@ -1,0 +1,326 @@
+"""Bounded per-job lifecycle timeline and replay metadata (opt-in, zero-overhead when off)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from collections import OrderedDict
+from typing import Any
+
+from bot.utils import local_db_utils
+
+STAGES: tuple[str, ...] = (
+    "queued",
+    "workflow",
+    "probed",
+    "adaptive_decision",
+    "downloaded",
+    "encoded",
+    "qa_checked",
+    "delivered",
+    "failed",
+)
+
+MAX_JOBS = 120
+MAX_EVENTS_PER_JOB = 16
+MAX_STORE_BYTES = 256 * 1024  # 256 KiB hard cap (safe far below MongoDB 16 MiB BSON)
+MAX_DETAIL_LEN = 160
+STORE_KEY = "job_timelines"
+
+_lock = threading.RLock()
+_jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_loaded = False
+
+
+def is_enabled(state: Any = None) -> bool:
+    """Return True only when job_timeline_enabled is explicitly turned on."""
+    if state is None:
+        from bot.config import conf
+
+        state = conf
+    return bool(getattr(state, "job_timeline_enabled", False))
+
+
+def hash_ffmpeg_args(args: Any) -> str | None:
+    """Return a compact 12-char SHA-256 fingerprint of FFmpeg args without storing secrets/paths."""
+    if not args:
+        return None
+    if isinstance(args, (list, tuple)):
+        raw = " ".join(str(x) for x in args)
+    else:
+        raw = str(args)
+    if not raw.strip():
+        return None
+    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _clean_float(val: Any, ndigits: int = 2) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    import math
+    if not math.isfinite(num):
+        return None
+    return round(num, ndigits)
+
+
+def _clean_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None
+    return num if num >= 0 else None
+
+
+def _trim_store_locked() -> None:
+    while len(_jobs) > MAX_JOBS:
+        _jobs.popitem(last=False)
+    while _jobs:
+        encoded = json.dumps(list(_jobs.values()), separators=(",", ":")).encode("utf-8")
+        if len(encoded) <= MAX_STORE_BYTES:
+            break
+        _jobs.popitem(last=False)
+
+
+def _ensure_loaded_locked() -> None:
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        state, _ = local_db_utils._get_state_status()
+        if state is None:
+            return
+        rows = state.read(STORE_KEY, None)
+        if not isinstance(rows, list):
+            return
+        for row in rows[-MAX_JOBS:]:
+            if isinstance(row, dict) and isinstance(row.get("job_id"), str) and row["job_id"]:
+                _jobs[row["job_id"]] = row
+        _trim_store_locked()
+    except Exception as exc:  # noqa: BLE001 - timeline is strictly best-effort
+        import logging
+        logging.getLogger(__name__).debug("Failed to load job timelines: %s", exc)
+
+
+def reset_memory(*, clear_loaded: bool = True) -> None:
+    """Reset in-memory timeline cache (used by tests and cleanup)."""
+    global _loaded
+    with _lock:
+        _jobs.clear()
+        if clear_loaded:
+            _loaded = False
+
+
+def record_event(
+    job_id: str,
+    stage: str,
+    *,
+    duration_ms: float | None = None,
+    peak_ram_mb: float | None = None,
+    avg_fps: float | None = None,
+    ffmpeg_args: Any = None,
+    ffmpeg_args_hash: str | None = None,
+    detail: str | None = None,
+    meta: dict[str, Any] | None = None,
+    ts: float | None = None,
+    enabled: bool | None = None,
+    persist: bool = False,
+) -> dict[str, Any] | None:
+    """Record one lifecycle event. Zero-overhead no-op when job_timeline_enabled is False."""
+    if enabled is None:
+        enabled = is_enabled()
+    if not enabled:
+        return None
+    jid = str(job_id or "").strip()[:64]
+    if not jid:
+        return None
+    stage_norm = str(stage or "").strip().lower()
+    if stage_norm not in STAGES:
+        raise ValueError(f"Unsupported timeline stage: {stage_norm!r}")
+
+    ev: dict[str, Any] = {
+        "stage": stage_norm,
+        "ts": round(float(ts if ts is not None else time.time()), 3),
+    }
+    dur_i = _clean_int(duration_ms)
+    if dur_i is not None:
+        ev["duration_ms"] = dur_i
+    ram_f = _clean_float(peak_ram_mb, 1)
+    if ram_f is not None and ram_f >= 0:
+        ev["peak_ram_mb"] = ram_f
+    fps_f = _clean_float(avg_fps, 2)
+    if fps_f is not None and fps_f >= 0:
+        ev["avg_fps"] = fps_f
+    args_hash = ffmpeg_args_hash or hash_ffmpeg_args(ffmpeg_args)
+    if isinstance(args_hash, str) and args_hash:
+        ev["ffmpeg_args_hash"] = args_hash[:16]
+    if detail:
+        ev["detail"] = str(detail).strip()[:MAX_DETAIL_LEN]
+
+    with _lock:
+        _ensure_loaded_locked()
+        entry = _jobs.get(jid)
+        if entry is None:
+            entry = {
+                "job_id": jid,
+                "created_at": ev["ts"],
+                "updated_at": ev["ts"],
+                "status": stage_norm,
+                "meta": {},
+                "events": [],
+            }
+            _jobs[jid] = entry
+        else:
+            _jobs.move_to_end(jid)
+        entry["updated_at"] = ev["ts"]
+        entry["status"] = stage_norm
+        if isinstance(meta, dict) and meta:
+            entry_meta = entry.setdefault("meta", {})
+            for key in (
+                "name",
+                "preset",
+                "crf",
+                "codec",
+                "height",
+                "input_bytes",
+                "output_bytes",
+                "saved_pct",
+                "history_id",
+                "source_chat",
+                "source_msg",
+                "adaptive_mode",
+            ):
+                if key in meta and meta[key] is not None:
+                    val = meta[key]
+                    if isinstance(val, str):
+                        val = val[:160]
+                    entry_meta[key] = val
+        events = entry["events"]
+        events.append(ev)
+        if len(events) > MAX_EVENTS_PER_JOB:
+            del events[:-MAX_EVENTS_PER_JOB]
+        _trim_store_locked()
+        snapshot = dict(entry, events=list(events), meta=dict(entry.get("meta") or {}))
+        if persist:
+            _persist_locked()
+    return snapshot
+
+
+def _persist_locked() -> bool:
+    try:
+        rows = list(_jobs.values())
+        return local_db_utils._commit(**{STORE_KEY: rows}) is not False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def flush() -> bool:
+    """Persist current bounded timeline store if enabled."""
+    if not is_enabled():
+        return False
+    with _lock:
+        _ensure_loaded_locked()
+        _trim_store_locked()
+        return _persist_locked()
+
+
+def get_timeline(job_id: str) -> dict[str, Any] | None:
+    """Return a copy of one job's timeline by job_id or linked history_id."""
+    target = str(job_id or "").strip()
+    if not target:
+        return None
+    with _lock:
+        _ensure_loaded_locked()
+        row = _jobs.get(target)
+        if row is None:
+            for item in reversed(_jobs.values()):
+                if (item.get("meta") or {}).get("history_id") == target:
+                    row = item
+                    break
+        if row is None:
+            return None
+        return {
+            **row,
+            "meta": dict(row.get("meta") or {}),
+            "events": [dict(e) for e in (row.get("events") or ())],
+        }
+
+
+def list_timelines(limit: int = 40) -> list[dict[str, Any]]:
+    """Return most-recently-updated bounded job timelines."""
+    cap = max(1, min(int(limit or 40), MAX_JOBS))
+    with _lock:
+        _ensure_loaded_locked()
+        items = list(_jobs.values())[-cap:]
+        items.reverse()
+        return [
+            {
+                **row,
+                "meta": dict(row.get("meta") or {}),
+                "events": [dict(e) for e in (row.get("events") or ())],
+            }
+            for row in items
+        ]
+
+
+def build_replay_spec(
+    job_id: str,
+    *,
+    preset: str | None = None,
+    crf: float | None = None,
+    history_record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a validated 1-click replay specification from a timeline or history record."""
+    tl = get_timeline(job_id)
+    meta = dict((tl or {}).get("meta") or {})
+    if isinstance(history_record, dict):
+        for key in ("name", "preset", "crf", "codec", "source_chat", "source_msg"):
+            if key not in meta and history_record.get(key) is not None:
+                meta[key] = history_record[key]
+    if not meta:
+        raise KeyError("Timeline or history record not found")
+
+    chosen_preset = (
+        str(preset).strip().lower()[:48]
+        if preset is not None and str(preset).strip()
+        else str(meta.get("preset") or "").strip().lower()[:48] or None
+    )
+    chosen_crf: float | None = None
+    if crf is not None and str(crf).strip() != "":
+        val = _clean_float(crf, 1)
+        if val is None or not (0.0 <= val <= 51.0):
+            raise ValueError("CRF must be between 0 and 51")
+        chosen_crf = val
+    elif meta.get("crf") is not None:
+        val = _clean_float(meta.get("crf"), 1)
+        if val is not None and 0.0 <= val <= 51.0:
+            chosen_crf = val
+
+    return {
+        "job_id": str(job_id),
+        "name": str(meta.get("name") or "media")[:160],
+        "preset": chosen_preset,
+        "crf": chosen_crf,
+        "source_chat": meta.get("source_chat"),
+        "source_msg": meta.get("source_msg"),
+        "has_telegram_source": bool(meta.get("source_chat") and meta.get("source_msg")),
+    }
+
+
+def snapshot(limit: int = 40) -> dict[str, Any]:
+    """Dashboard projection for /api/timelines."""
+    return {
+        "enabled": is_enabled(),
+        "stages": list(STAGES),
+        "max_jobs": MAX_JOBS,
+        "max_events_per_job": MAX_EVENTS_PER_JOB,
+        "items": list_timelines(limit=limit) if is_enabled() else [],
+    }

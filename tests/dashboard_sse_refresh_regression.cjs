@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2],"utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 let clock=100, stream, deferOverview=false, pending, nextTimer, deferOps=false, pendingOps;
 let opsDraws=0;
 const requests=[], chrome=[], rendered=[];

@@ -80,7 +80,7 @@ const vars = {
  Option: function (label, value) { return Object.assign(el("option","",label), {value}); },
  mutate: (...args) => { mutation = args; return Promise.resolve({}); },
 };
-const code = fs.readFileSync(process.argv[2], "utf8");
+const code = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const start = code.includes(" function queueViewport(") ? code.indexOf(" function queueViewport(") : code.indexOf(" function renderQueue(");
 vm.createContext(vars);
 vm.runInContext(code.slice(code.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), code.indexOf(" // HTTP Client")), vars);

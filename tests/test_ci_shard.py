@@ -13,8 +13,8 @@ def test_shards_are_disjoint_complete_and_deterministic():
         for module in range(45)
         for case in range(1 + module % 7)
     ]
-    shards = partition_modules(nodeids, 20)
-    assert shards == partition_modules(list(reversed(nodeids)), 20)
+    shards = partition_modules(nodeids, 7)
+    assert shards == partition_modules(list(reversed(nodeids)), 7)
     selected = Counter(module for group in shards for module in group)
     assert set(selected) == {nodeid.split("::", 1)[0] for nodeid in nodeids}
     assert all(count == 1 for count in selected.values())
@@ -25,8 +25,8 @@ def test_shards_are_disjoint_complete_and_deterministic():
 
 def test_invalid_shard_index_rejected():
     with pytest.raises(ValueError):
-        ShardPlugin(0, 20)
+        ShardPlugin(0, 7)
     with pytest.raises(ValueError):
-        ShardPlugin(21, 20)
+        ShardPlugin(8, 7)
     with pytest.raises(ValueError):
         partition_modules([], 0)

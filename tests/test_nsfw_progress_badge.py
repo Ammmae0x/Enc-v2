@@ -90,13 +90,13 @@ def test_dashboard_positive_badge_is_not_scan_status():
     root = Path(__file__).resolve().parents[1]
     code = """
 const fs=require('node:fs'), assert=require('node:assert/strict'), vm=require('node:vm');
-const app=fs.readFileSync(process.argv[1],'utf8');
+const app=require('./tests/dashboard_source.cjs').readDashboardSource(process.argv[1]);
 const el=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items)},setAttribute(k,v){this[k]=v}});
 const c=vm.createContext({el,svgBar:()=>el('svg'),fmtDur:()=> '00:01',fmtNum:()=> '1%',titleCase:s=>s,btn:()=>el('button'),paintConfirmedProgress(){},stopProgressMotion(){},progressIdentity(){return null;}});
-vm.runInContext(app.slice(app.indexOf(' function nsfwScanLabel('),app.indexOf(' function liveCard(')),c);
-vm.runInContext(app.slice(app.indexOf(' function renderPipelineStage('),app.indexOf(' function queueViewport(')),c);
-vm.runInContext(app.slice(app.indexOf(' function liveCard('),app.indexOf(' function field(')),c);
-vm.runInContext(app.slice(app.indexOf(' function updatePreflightIdle('),app.indexOf(' function renderTodayOutput(')),c);
+vm.runInContext(app.slice(app.indexOf('function nsfwScanLabel('),app.indexOf('function liveCard(')),c);
+vm.runInContext(app.slice(app.indexOf('function renderPipelineStage('),app.indexOf('function queueViewport(')),c);
+vm.runInContext(app.slice(app.indexOf('function liveCard('),app.indexOf('function renderOverview(')),c);
+vm.runInContext(app.slice(app.indexOf('function updatePreflightIdle('),app.indexOf('function renderTodayOutput(')),c);
 const hasBadge=x=>x?.text==='🔞 NSFW' || x?.children?.some(hasBadge);
 assert(hasBadge(c.renderPipelineStage('encode','02','Encode',{category:'nsfw',progress:20})));
 assert(!hasBadge(c.renderPipelineStage('encode','02','Encode',{category:'other',progress:20})));

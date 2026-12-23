@@ -18,6 +18,9 @@ EVENTS = (
     "quarantined",
     "queue_drained",
     "disk_guard",
+    "pre_encode",
+    "post_encode",
+    "on_delivery",
 )
 FORMATS = ("discord", "slack", "json")
 MASK = "••••••••"

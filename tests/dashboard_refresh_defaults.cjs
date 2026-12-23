@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2],"utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const code=app.slice(app.indexOf(" const S = {"),app.indexOf(" // HTTP Client"))+"\nthis.state = S;";
 function init(values){
  const env = {localStorage:{getItem:key=>Object.hasOwn(values,key)?values[key]:null}};

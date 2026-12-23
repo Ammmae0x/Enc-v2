@@ -37,7 +37,7 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
   await page.route("**/*",route=>{
    const request=route.request(),p=new URL(request.url()).pathname;
    if(request.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
-   const asset=assets[p];if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+   const asset=assets[p];if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
    if(p==="/api/encode/preview")return route.fulfill({contentType:"image/svg+xml",body:image});
    return route.fulfill({contentType:"application/json",body:JSON.stringify(responses[p]||{})});
   });

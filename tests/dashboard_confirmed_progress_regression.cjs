@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
-const src=fs.readFileSync(process.argv[2],"utf8");
+const src=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const start=src.indexOf(" // Visual interpolation is bounded"),end=src.indexOf(" const svgDailyChart =",start);
 assert.ok(start>=0 && end>start,"confirmed progress animation must exist");
 let clock=0,serial=0,reduced=false;

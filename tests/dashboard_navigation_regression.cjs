@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),vm=require("node:vm");
-const app=fs.readFileSync(process.argv[2],"utf8");
+const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 // The mobile More modal must own keyboard focus while visible, then restore
 // the opener. Short viewports can scroll inside the sheet, not behind it.
 {

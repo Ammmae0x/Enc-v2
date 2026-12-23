@@ -28,10 +28,10 @@ def test_preflight_card_displays_before_encode():
     root = Path(__file__).resolve().parents[1]
     code = """
 const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm');
-const app=fs.readFileSync(process.argv[1],'utf8');
+const app=require('./tests/dashboard_source.cjs').readDashboardSource(process.argv[1]);
 const el=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items)},setAttribute(k,v){this[k]=v}});
 const env=vm.createContext({el});
-vm.runInContext(app.slice(app.indexOf(' function updatePreflightIdle('),app.indexOf(' function renderTodayOutput(')),env);
+vm.runInContext(app.slice(app.indexOf('function updatePreflightIdle('),app.indexOf('function renderTodayOutput(')),env);
 const card=env.renderPreflightStatus({kind:'nsfw_visual',mode:'thorough',samples:16});
 assert.equal(card.role,'status');
 assert.match(card.children[0].text,/NSFW visual scan/);

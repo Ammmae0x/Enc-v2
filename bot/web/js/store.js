@@ -1,0 +1,197 @@
+const VIEWS = [
+ { id: "overview", label: "Overview", sub: "Live container telemetry & pipeline control", p: 1 },
+ { id: "live", label: "Live Preview", mb: "Live", sub: "Real-time encode frame preview & telemetry", p: 1 },
+ { id: "queue", label: "Queue", sub: "Reorder, assign presets, or clear idle jobs", p: 1 },
+ { id: "presets", label: "Presets", sub: "FFmpeg preset studio & performance benchmarks", p: 0 },
+ { id: "autorules", label: "Autorules", sub: "Declarative matcher-to-action routing rules", p: 0 },
+ { id: "rss", label: "RSS", sub: "Subscribe, filter, pause, or poll RSS feeds", p: 0 },
+ { id: "history", label: "Analytics", sub: "Compression metrics, daily trends & encode history", p: 1 },
+ { id: "quarantine", label: "Quarantine", sub: "Held failed jobs ready for replay or cleanup", p: 0 },
+ { id: "ops", label: "Operations", sub: "Error ring logs, portable backups & safe cleanup", p: 0 },
+ { id: "settings", label: "Settings", sub: "Profiles & categorized runtime configuration", p: 1 },
+];
+const GROUPS = [
+ { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "nsfw_visual_mode", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
+ { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
+ { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
+ { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample"] },
+ { id: "privacy", label: "Dashboard Privacy", keys: ["dashboard_hide_filenames", "dashboard_hide_nsfw_badges"] },
+ { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
+ { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
+];
+const PREVIEW_SOURCE_SETTINGS = {
+ screenshot_source: "Screenshots Source",
+ contact_sheet_source: "Contact Sheet Source",
+};
+const PREVIEW_SOURCE_OPTIONS = {
+ original: "Original video (before encoding)",
+ encoded: "Encoded output (after encoding)",
+};
+const S = {
+ view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
+ es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+ queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+ hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
+ setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
+};
+// Dashboard-only display preferences. Do not modify API requests, media,
+// worker settings, detection results or Telegram captions.
+const DASHBOARD_PRIVACY_SETTINGS = {
+ dashboard_hide_filenames: ["Hide filenames", "Hide displayed media filenames and log/error details that could contain them. This browser only; downloads and exports are unchanged."],
+ dashboard_hide_nsfw_badges: ["Hide NSFW badges", "Hide NSFW badges and scan results in this dashboard. Detection and Telegram labels stay unchanged."],
+};
+const DASHBOARD_PRIVACY = {dashboard_hide_filenames:false, dashboard_hide_nsfw_badges:false};
+function readDashboardPrivacy() {
+ for (const key of Object.keys(DASHBOARD_PRIVACY)) {
+  try { DASHBOARD_PRIVACY[key] = localStorage.getItem("enc_" + key) === "1"; } catch (_) {}
+ }
+}
+function setDashboardPrivacy(key, value) {
+ if (!Object.prototype.hasOwnProperty.call(DASHBOARD_PRIVACY, key)) return;
+ DASHBOARD_PRIVACY[key] = Boolean(value);
+ // A preserved Add Job draft may contain a result from before the toggle.
+ S.qDraft?.probe?.controller?.abort();
+ if (S.qDraft) S.qDraft.probe = null;
+ try { localStorage.setItem("enc_" + key, value ? "1" : "0"); } catch (_) {}
+}
+function dashboardPrivacyText(value, hideNames, hideNsfw) {
+ if (typeof value !== "string" || !value) return value;
+ if (hideNames) return "Details hidden";
+ return hideNsfw ? value.replace(/🔞\s*/g, "").replace(/nsfw/gi, "content") : value;
+}
+function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
+ const hideNames = Boolean(privacy.dashboard_hide_filenames), hideNsfw = Boolean(privacy.dashboard_hide_nsfw_badges);
+ if (!data || typeof data !== "object" || (!hideNames && !hideNsfw)) return data;
+ const endpoint = path.split("?")[0];
+ const masked = value => (hideNames && typeof value === "string" && value ? "File name hidden" : value);
+ const media = (item, queue = false) => {
+  if (!item || typeof item !== "object") return item;
+  const result = {...item};
+  if (hideNames) {
+   if (queue && item.name) result._search_name = item.name;
+   if ("name" in item) result.name = masked(item.name);
+   if ("display_name" in item) result.display_name = masked(item.display_name);
+  }
+  if (hideNsfw) {
+   if (item.category === "nsfw") {
+    if (queue) result._search_category = item.category;
+    result.category = null;
+   }
+   if ("nsfw_scan" in item) result.nsfw_scan = null;
+  }
+  return result;
+ };
+ if (endpoint === "/api/overview") {
+  const stages = {};
+  for (const [key, stage] of Object.entries(data.stages || {})) stages[key] = media(stage);
+  return {...data, active_job:media(data.active_job), stages,
+   ...(hideNsfw && data.active_category === "nsfw" ? {active_category:null} : {}),
+   ...(hideNsfw && data.preflight?.kind === "nsfw_visual"
+    ? {preflight:{kind:"visual_scan",samples:data.preflight.samples}} : {})};
+ }
+ if (endpoint === "/api/queue" || endpoint === "/api/history") {
+  return {...data, items:(data.items || []).map(item => media(item, endpoint === "/api/queue"))};
+ }
+ if (endpoint === "/api/queue/inspect" || endpoint === "/api/queue/probe_url") {
+  const result = media(data);
+  if (data.inspection && hideNsfw) {
+   const cls = data.inspection.classification;
+   const rec = data.inspection.recommendation;
+   result.inspection = {...data.inspection,
+    ...(cls?.category === "nsfw" ? {classification:{...cls,category:null}} : {}),
+    ...(rec && typeof rec === "object" ? {recommendation:{...rec,reason:dashboardPrivacyText(rec.reason,false,true),summary:dashboardPrivacyText(rec.summary,false,true)}} : {})};
+  }
+  return result;
+ }
+ if (endpoint === "/api/queue/enqueue") return media(data);
+ if (endpoint === "/api/quarantine") return {...data, items:(data.items || []).map(item => ({
+  ...media(item), error_message:dashboardPrivacyText(item.error_message, hideNames, hideNsfw)
+ }))};
+ if (endpoint === "/api/rss" && hideNames) return {...data, items:(data.items || []).map(item => ({...item,last_title:masked(item.last_title)}))};
+ return data;
+}
+const LIVE = {
+ mounted: false,
+ jobId: null,
+ previewId: null,
+ active: false,
+ paused: false,
+ hasSavedComparison: false,
+ timer: null,
+ ageTimer: null,
+ ctrl: null,
+ inFlight: false,
+ requestManual: false,
+ badge: null,
+ gen: 0,
+ pendingManual: false,
+ objectUrl: null,
+ lastFrameSec: null,
+ lastUpdatedAt: null,
+ errorState: null,
+ hasFrame: false,
+ els: null,
+};
+
+function initStorePrefs() {
+ try {
+  const qLayout = localStorage.getItem("enc_queue_layout");
+  if (["auto", "cards", "table"].includes(qLayout)) S.qLayout = qLayout;
+  const qPageSize = localStorage.getItem("enc_queue_page_size");
+  if (["auto", "100", "250", "all"].includes(qPageSize)) S.qPageSize = qPageSize;
+  const sp = localStorage.getItem("enc_poll_ms");
+  if (["0", "3000", "5000", "15000"].includes(sp)) S.pollMs = Number(sp);
+  const lp = localStorage.getItem("enc_live_interval_ms");
+  if (["0", "3000", "5000", "10000"].includes(lp)) S.liveIntervalMs = Number(lp);
+ } catch (_) {}
+ readDashboardPrivacy();
+}
+
+function extractTelegramInitData() {
+ const wa = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
+ if (wa && typeof wa.initData === "string" && wa.initData.length > 0) return wa.initData;
+ try {
+  const hash = typeof window !== "undefined" ? String(window.location?.hash || "") : "";
+  if (hash.includes("tgWebAppData=")) {
+   const params = new URLSearchParams(hash.replace(/^#/, ""));
+   const raw = params.get("tgWebAppData") || "";
+   if (raw) return raw;
+  }
+ } catch (_) {}
+ return "";
+}
+
+function syncTelegramTheme() {
+ const wa = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
+ if (!wa) return false;
+ try { wa.ready?.(); wa.expand?.(); } catch (_) {}
+ const apply = () => {
+  const tp = wa.themeParams || {};
+  const root = document.documentElement;
+  if (wa.colorScheme === "light" || wa.colorScheme === "dark") {
+   root.dataset.theme = wa.colorScheme;
+  }
+  const map = {
+   "--bg": tp.bg_color,
+   "--surface": tp.secondary_bg_color || tp.section_bg_color,
+   "--text": tp.text_color,
+   "--muted": tp.hint_color,
+   "--accent": tp.button_color,
+   "--accent-text": tp.button_text_color,
+  };
+  for (const [k, v] of Object.entries(map)) {
+   if (typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v)) root.style.setProperty(k, v);
+  }
+  if (Number.isFinite(Number(wa.viewportStableHeight)) && Number(wa.viewportStableHeight) > 0) {
+   root.style.setProperty("--tg-viewport-height", `${Number(wa.viewportStableHeight)}px`);
+  }
+ };
+ apply();
+ try {
+  wa.onEvent?.("themeChanged", apply);
+  wa.onEvent?.("viewportChanged", apply);
+ } catch (_) {}
+ return true;
+}
+
+export { VIEWS, GROUPS, PREVIEW_SOURCE_SETTINGS, PREVIEW_SOURCE_OPTIONS, S, DASHBOARD_PRIVACY_SETTINGS, DASHBOARD_PRIVACY, readDashboardPrivacy, setDashboardPrivacy, dashboardPrivacyText, dashboardPrivacyProjection, LIVE, initStorePrefs, extractTelegramInitData, syncTelegramTheme };

@@ -603,6 +603,25 @@ async def test_f43_settings_import_replies_directly_to_settings_export(tmp_path,
 
 
 @pytest.mark.asyncio
+async def test_settings_export_uses_document_when_compact_json_still_exceeds_limit(monkeypatch):
+    # A future large settings schema must never silently truncate its export.
+    snapshot = {"ffmpeg_nice": 15, "fixture_long_value": "x" * 5000}
+    monkeypatch.setattr(settings_mod, "snapshot_runtime_settings", lambda: snapshot)
+    event = _make_owner_event()
+    exported = []
+
+    async def capture_document(_text, *, file):
+        assert file.name == "settings.json"
+        exported.append(json.load(file))
+
+    event.reply = AsyncMock(side_effect=capture_document)
+    with patch("bot.workers.handlers.settings.reply_message", new=AsyncMock()) as inline:
+        await settings_mod.settings_cmd(event, "export")
+        inline.assert_not_awaited()
+    assert exported == [snapshot]
+
+
+@pytest.mark.asyncio
 async def test_f44_digest_off_survives_reboot_when_env_daily_digest_time_set(tmp_path, monkeypatch):
     """F44: /digest off persists 'off' sentinel and prevents conf.DAILY_DIGEST_TIME resurrection on startup."""
     monkeypatch.setattr(settings_mod, "SETTINGS_FILE", str(tmp_path / ".settings.json"))

@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
-const app=fs.readFileSync(process.argv[2],"utf8"),env=vm.createContext({URL});
+const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]),env=vm.createContext({URL});
 vm.runInContext(app.slice(app.indexOf(" function parseExportedMediaList("),app.indexOf(" function previewExportedMediaList(")),env);
 const parse=text=>JSON.parse(JSON.stringify(env.parseExportedMediaList(text)));
 const list=Array.from({length:100},(_,i)=>`https://media.example.test/clip${i}.mp4`);

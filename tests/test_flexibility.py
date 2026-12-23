@@ -214,7 +214,7 @@ async def test_visual_caption(
         ),
     )
     monkeypatch.setattr(
-        quality, "frame", AsyncMock(return_value=Image.new("RGB", (48, 27)))
+        quality, "frame", AsyncMock(side_effect=lambda *_: Image.new("RGB", (48, 27)))
     )
     seen = []
 

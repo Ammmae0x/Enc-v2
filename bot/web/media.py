@@ -634,7 +634,10 @@ async def save_midpoint(src, out, duration, images, *, source_offset=0.0):
     """Retain the latest quality report's original frames after temporary files expire."""
     global comparison
     try:
-        frames = await asyncio.to_thread(_report_frames, images)
+        # The caller owns these images and may close them on cancellation.
+        from bot.utils.file_io import file_io
+
+        frames = await file_io(_report_frames, images)
     except (ValueError, OSError):
         return
     if frames:

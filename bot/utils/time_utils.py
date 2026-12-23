@@ -155,8 +155,16 @@ def format_finish_clock(
     else:
         cur = now.astimezone(tz_obj)
 
-    delta_s = max(0, int(round(float(eta_s))))
-    end = (cur.astimezone(UTC) + timedelta(seconds=delta_s)).astimezone(tz_obj)
+    try:
+        seconds = float(eta_s)
+        if not math.isfinite(seconds):
+            return "N/A"
+        delta_s = max(0, int(round(seconds)))
+        end = (cur.astimezone(UTC) + timedelta(seconds=delta_s)).astimezone(tz_obj)
+    except (TypeError, ValueError, OverflowError):
+        # A corrupt legacy ETA or unrepresentable calendar projection must
+        # not take down the status/dashboard that displays it.
+        return "N/A"
     days = (end.date() - cur.date()).days
     clock = end.strftime("%I:%M %p").lstrip("0")
     if days <= 0:
@@ -238,25 +246,34 @@ def project_finish_datetime_with_window(
     """Project a local ETA, or return None beyond the bounded window forecast."""
     tz_obj = now.tzinfo or get_display_tz()
     cur = now if now.tzinfo is not None else now.replace(tzinfo=tz_obj)
-    remaining = max(0.0, float(eta_s or 0.0))
+    try:
+        remaining = float(eta_s or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(remaining):
+        return None
+    remaining = max(0.0, remaining)
     cfg = window_cfg if isinstance(window_cfg, dict) else {}
     start_hm = _parse_hhmm_pair(cfg.get("start"))
     end_hm = _parse_hhmm_pair(cfg.get("end"))
     if not remaining:
         return cur
-    if start_hm is None or end_hm is None or start_hm == end_hm:
-        return (cur.astimezone(UTC) + timedelta(seconds=remaining)).astimezone(tz_obj)
+    try:
+        if start_hm is None or end_hm is None or start_hm == end_hm:
+            return (cur.astimezone(UTC) + timedelta(seconds=remaining)).astimezone(tz_obj)
 
-    # Keep projections bounded, but never consume the unprojected remainder
-    # as continuous work after exhausting the recurring window segments.
-    for opened, closed, is_open in iter_encode_window_segments(
-        cur, tz_obj, start_hm, end_hm, segment_limit=1500
-    ):
-        if is_open:
-            avail_s = (closed - opened).total_seconds()
-            if remaining <= avail_s:
-                return (opened + timedelta(seconds=remaining)).astimezone(tz_obj)
-            remaining -= avail_s
+        # Keep projections bounded, but never consume the unprojected remainder
+        # as continuous work after exhausting the recurring window segments.
+        for opened, closed, is_open in iter_encode_window_segments(
+            cur, tz_obj, start_hm, end_hm, segment_limit=1500
+        ):
+            if is_open:
+                avail_s = (closed - opened).total_seconds()
+                if remaining <= avail_s:
+                    return (opened + timedelta(seconds=remaining)).astimezone(tz_obj)
+                remaining -= avail_s
+    except (ValueError, OverflowError):
+        return None
     return None
 
 

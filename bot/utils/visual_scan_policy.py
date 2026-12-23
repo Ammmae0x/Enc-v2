@@ -5,7 +5,7 @@ This module intentionally has no bot imports or runtime side effects.
 import math
 
 
-def sample_plan(start, duration, width, height, mode):
+def sample_plan(start, duration, width, height, mode, *, frame_count=None):
     if not math.isfinite(duration) or duration <= 0:
         return [], 0
     pixels = width * height
@@ -15,6 +15,10 @@ def sample_plan(start, duration, width, height, mode):
     cap = 384 if pixels <= 1920 * 1080 else 768
     count = 16 if mode == "thorough" else 8
     count = min(count, max(1, math.ceil(duration * 4)))
+    # A single-frame clip may have no picture after its first presentation
+    # timestamp. Seeking to the midpoint then produces an empty decode.
+    if count == 1 or (type(frame_count) is int and frame_count == 1) or frame_count == "1":
+        return [start], cap
     return [start + duration * (i + 0.5) / count for i in range(count)], cap
 
 

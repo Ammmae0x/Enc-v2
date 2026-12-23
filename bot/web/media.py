@@ -61,10 +61,10 @@ live_comparison = None
 last_pair = None
 
 
-def _history_locator(row):
+def _history_locator(row, prefix="output"):
     if not isinstance(row, dict):
         return None
-    chat, msg = row.get("output_chat"), row.get("output_msg")
+    chat, msg = row.get(f"{prefix}_chat"), row.get(f"{prefix}_msg")
     if isinstance(chat, str):
         chat = chat.strip()
         if re.fullmatch(r"-?[0-9]+", chat):
@@ -74,6 +74,10 @@ def _history_locator(row):
                 return None
     if not chat or isinstance(chat, bool) or not isinstance(chat, (str, int)):
         return None
+    # Recorded input references are Telegram numeric chat IDs. A link,
+    # external URL or missing lineage is not a playable original.
+    if prefix == "source" and not isinstance(chat, int):
+        return None
     if isinstance(msg, str) and re.fullmatch(r"[0-9]+", msg.strip()):
         try:
             msg = int(msg)
@@ -82,6 +86,10 @@ def _history_locator(row):
     if isinstance(msg, bool) or not isinstance(msg, int) or not 0 < msg < 1 << 31:
         return None
     return chat, msg
+
+
+def history_has_original(row):
+    return _history_locator(row) is not None and _history_locator(row, "source") is not None
 
 
 def history_id(row):
@@ -313,6 +321,11 @@ async def telegram(request, *, session=None):
     chat, message_id = _history_locator(row)
     if request.match_info["kind"] == "thumb":
         return await _history_thumbnail(key, chat, message_id)
+    if getattr(request, "query", {}).get("source") == "original":
+        source = _history_locator(row, "source")
+        if source is None:
+            raise web.HTTPNotFound(text="No recorded Telegram original is available")
+        chat, message_id = source
     admission_timeout = (
         MEDIA_HEAD_SLOT_TIMEOUT
         if getattr(request, "method", "GET") == "HEAD"

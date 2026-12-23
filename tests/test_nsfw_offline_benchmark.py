@@ -44,7 +44,16 @@ def test_aggregate_exposes_unavailable_and_recall_denominator():
     assert result["positive_recall_all_labelled"] == pytest.approx(1/3, abs=1e-6)
     assert result["negative_specificity_scored_only"] == .5
     assert result["negative_specificity_all_labelled"] == pytest.approx(1/3, abs=1e-6)
-    assert bench.summary([{"label": "sfw", "status": "no_flag"}])["positive_recall_all_labelled"] is None
+    assert result["precision_scored"] == .5
+    assert result["f1_scored"] == .5
+    assert result["accuracy_all_labelled"] == pytest.approx(1/3, abs=1e-6)
+    assert result["positive_recall_all_labelled_ci95"][0] < 1/3 < result["positive_recall_all_labelled_ci95"][1]
+    negative_only = bench.summary([{"label": "sfw", "status": "no_flag"}] * 2)
+    assert negative_only["positive_recall_all_labelled"] is None
+    assert negative_only["positive_recall_all_labelled_ci95"] is None
+    assert negative_only["precision_scored"] is None
+    assert negative_only["negative_specificity_all_labelled_ci95"][0] == pytest.approx(.34238, abs=.001)
+    assert negative_only["negative_specificity_all_labelled_ci95"][1] == 1
 
 
 def test_manifest_rejects_invalid_timestamp_and_missing_files_without_paths(tmp_path):
@@ -95,6 +104,9 @@ def test_cli_real_safe_synthetic_video_uses_pinned_model_without_reporting_path(
     assert automatic["status"] == ("no_flag" if complete else "unavailable")
     assert data["summary"]["tn"] == (2 if complete else 1)
     assert data["summary"]["unavailable_negative"] == (0 if complete else 1)
+    assert data["entries"] == 2 and data["unique_sources"] == 1
+    assert data["repeated_sources"] is True
+    assert data["summary"]["negative_specificity_all_labelled_ci95"] is None
     assert data["summary"]["positive_recall_all_labelled"] is None
 
 
@@ -163,3 +175,16 @@ def test_automatic_plan_never_runs_worker_below_required_cap(tmp_path, monkeypat
     assert data["summary"]["unavailable_positive"] == 1
     assert data["summary"]["positive_recall_all_labelled"] == 0
     run.assert_not_called()
+
+
+def test_manifest_rejects_conflicting_labels_for_same_source(tmp_path):
+    src = tmp_path / "private.mp4"
+    src.touch()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"path": src.name, "label": "sfw"},
+        {"path": src.name, "label": "nsfw", "timestamps": [0.1]},
+    ]))
+    with pytest.raises(ValueError, match="Conflicting label") as exc:
+        bench.load_manifest(manifest, "thorough")
+    assert src.name not in str(exc.value)

@@ -3,9 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2], "utf8");
+let focused;
 class Node {
- constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",events:{},disabled:false});}
- setAttribute(){}
+ constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",events:{},attrs:{},disabled:false});}
+ setAttribute(name,value){this.attrs[name]=String(value);}
+ focus(options){focused=this;this.focusOptions=options;}
  get textContent(){return this.text;}
  set textContent(value){this.text=value;}
  addEventListener(name,fn){this.events[name]=fn;}
@@ -33,10 +35,33 @@ vm.runInContext(app.slice(start,app.indexOf(" // Polling & Lifecycle"))+"\nthis.
 const find=label=>walk(root).find(n=>n.text===label);
 const input=()=>walk(root).find(n=>n.tag==="select");
 const settle=()=>new Promise(r=>setImmediate(r));
+const assertSettingLabels=()=>{
+ const fields=walk(root).filter(n=>n.cls==="setting-row"||n.cls==="setting-row dirty");
+ const ids=new Set();
+ for(const row of fields){
+  const label=walk(row).find(n=>n.tag==="label");
+  const ctrl=walk(row.children[1]).find(n=>["input","select"].includes(n.tag));
+  assert.ok(label?.attrs.for,"visible setting text must be a native label");
+  assert.equal(label.attrs.for,ctrl.attrs.id);
+  assert.ok(!ids.has(ctrl.attrs.id),"setting IDs must be unique");
+  ids.add(ctrl.attrs.id);
+  const help=walk(row).find(n=>n.attrs.id===ctrl.attrs["aria-describedby"]);
+  assert.equal(help?.tag,"small","each control must expose its visible help text");
+ }
+ assert.ok(fields.length);
+};
 (async()=>{
  env.draw(data);
+ assertSettingLabels();
+ const tabs=walk(root).find(n=>n.cls==="subtabs");
+ assert.equal(tabs.attrs.role,"group");
+ assert.equal(tabs.attrs["aria-label"],"Settings categories");
+ assert.equal(tabs.children[0].attrs["aria-pressed"],"true");
  const privacyTab=walk(root).find(n=>n.cls==="subtab" && n.text.startsWith("Dashboard Privacy"));
  privacyTab.events.click();
+ assertSettingLabels();
+ assert.equal(focused?.attrs["aria-pressed"],"true","category focus survives rebuilding the controls");
+ assert.equal(focused?.focusOptions.preventScroll,true);
  const hideName=walk(root).filter(n=>n.tag==="input"&&n.type==="checkbox")[0];
  const hideNsfw=walk(root).filter(n=>n.tag==="input"&&n.type==="checkbox")[1];
  hideName.checked=true;hideName.events.change();
@@ -103,6 +128,7 @@ const settle=()=>new Promise(r=>setImmediate(r));
  // blur. Tab-return/runtime refresh must not discard these unblurred edits.
  const editable={...data,values:{...data.values,c:"old",d:42}};
  env.draw(editable);
+ assertSettingLabels();
  const textSetting=()=>walk(root).find(n=>n.tag==="input"&&n.type==="text");
  const numberSetting=()=>walk(root).find(n=>n.tag==="input"&&n.type==="number");
  textSetting().value="new value";textSetting().events.input?.();
@@ -114,6 +140,7 @@ const settle=()=>new Promise(r=>setImmediate(r));
  assert.equal(S.pending.c,"new value!");
  assert.equal(find("Save Changes"),saveButton,"editing an already-dirty setting does not remount the save controls");
  env.draw(editable);
+ assertSettingLabels();
  assert.equal(textSetting().value,"new value!");
  assert.equal(numberSetting().value,"37");
  numberSetting().value="42";numberSetting().events.input?.();

@@ -953,8 +953,7 @@ def compute_history_analytics(
     total_in = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in filtered)
     total_out = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in filtered)
     total_enc_s = sum(_coerce_nonneg_float(r.get("encode_seconds")) for r in filtered)
-    saved_b = max(0, total_in - total_out)
-    saved_pct = ((total_in - total_out) / total_in) * 100.0 if total_in > 0 else 0.0
+    measured_in = measured_out = measured_jobs = 0
 
     groups: dict[str, dict[str, Any]] = {}
     best_rec = None
@@ -962,18 +961,25 @@ def compute_history_analytics(
     for r in filtered:
         in_b = _coerce_nonneg_int(r.get("input_bytes"))
         out_b = _coerce_nonneg_int(r.get("output_bytes"))
-        pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else _parse_finite_float(r.get("saved_pct"))
-        if pct is not None:
+        measured = in_b > 0 and out_b > 0
+        if measured:
+            measured_jobs += 1
+            measured_in += in_b
+            measured_out += out_b
+        pct = ((in_b - out_b) / in_b) * 100.0 if measured else _parse_finite_float(r.get("saved_pct"))
+        if pct is not None and pct <= 100:
             if best_rec is None or pct > best_rec["saved_pct"]:
                 best_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
             if worst_rec is None or pct < worst_rec["saved_pct"]:
                 worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
 
         grp_key = str(r.get("preset") or r.get("codec") or ("remux" if r.get("remuxed") else "default")).strip() or "default"
-        g = groups.setdefault(grp_key, {"label": grp_key, "count": 0, "in_bytes": 0, "out_bytes": 0})
+        g = groups.setdefault(grp_key, {"label": grp_key, "count": 0, "in_bytes": 0, "out_bytes": 0, "measured_size_jobs": 0})
         g["count"] += 1
-        g["in_bytes"] += in_b
-        g["out_bytes"] += out_b
+        if measured:
+            g["in_bytes"] += in_b
+            g["out_bytes"] += out_b
+            g["measured_size_jobs"] += 1
 
     # Compare the exact percentages above; round only for display.
     for record in (best_rec, worst_rec):
@@ -984,7 +990,7 @@ def compute_history_analytics(
     for g in groups.values():
         g_in = g["in_bytes"]
         g_out = g["out_bytes"]
-        g["saved_pct"] = round(((g_in - g_out) / g_in) * 100.0, 1) if g_in > 0 else 0.0
+        g["saved_pct"] = round(((g_in - g_out) / g_in) * 100.0, 1) if g_in > 0 else None
         group_list.append(g)
     group_list.sort(key=lambda x: x["in_bytes"], reverse=True)
 
@@ -994,8 +1000,11 @@ def compute_history_analytics(
         "records": filtered,
         "total_in": total_in,
         "total_out": total_out,
-        "saved_bytes": saved_b,
-        "saved_pct": round(saved_pct, 1),
+        "measured_input_bytes": measured_in,
+        "measured_output_bytes": measured_out,
+        "measured_size_jobs": measured_jobs,
+        "saved_bytes": max(0, measured_in - measured_out),
+        "saved_pct": round(100.0 * (measured_in - measured_out) / measured_in, 1) if measured_jobs else None,
         "avg_encode_s": (total_enc_s / len(filtered)) if filtered else 0.0,
         "avg_speed_x": round(average_encode_speed(filtered), 2),
         "best": best_rec,
@@ -1035,9 +1044,14 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         f"<b>📈 Encode Analytics — {win_lbl}</b>",
         f"• <b>Jobs:</b> <code>{st['count']}</code> | <b>Avg Speed:</b> <code>{speed_txt}</code> | "
         f"<b>Avg Time:</b> <code>{html_escape(time_formatter(st['avg_encode_s']))}</code>",
-        f"• <b>Volume:</b> <code>{html_escape(_hbs0(st['total_in']))} → {html_escape(_hbs0(st['total_out']))}</code>",
-        format_storage_change_html(st["total_in"], st["total_out"], savings_label="Net Saved"),
     ]
+    measured = st["measured_size_jobs"]
+    if measured:
+        label = "Volume" if measured == st["count"] else f"Measured volume ({measured}/{st['count']} jobs)"
+        lines.append(f"• <b>{label}:</b> <code>{html_escape(_hbs0(st['measured_input_bytes']))} → {html_escape(_hbs0(st['measured_output_bytes']))}</code>")
+        lines.append(format_storage_change_html(st["measured_input_bytes"], st["measured_output_bytes"], savings_label="Net Saved"))
+    else:
+        lines.append("• <b>Storage change:</b> unknown (no recorded input/output size pairs)")
     if st["best"]:
         b = st["best"]
         lines.append(
@@ -1057,16 +1071,20 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         lines.append("\n<b>Best presets by efficiency</b>")
         for row in leaders:
             quality = f" · SSIM {row['avg_ssim']:.3f}" if row["avg_ssim"] is not None else ""
-            lines.append(f"{html_escape(row['name'][:24])} · {row['avg_saved_pct']:.1f}% saved · "
+            saved = (f"{row['avg_saved_pct']:.1f}% saved ({row['savings_samples']}/{row['completed']} samples)"
+                     if row['avg_saved_pct'] is not None else "savings unknown")
+            lines.append(f"{html_escape(row['name'][:24])} · {saved} · "
                          f"{row['avg_speed']:.2f}×{quality}")
 
     if st["groups"]:
         grp_lines = []
         for g in st["groups"][:8]:
-            grp_lines.append(
-                f"{g['label']:<12} | {g['count']:>3} jobs | "
-                f"{_hbs0(g['in_bytes'])} → {_hbs0(g['out_bytes'])} ({g['saved_pct']:.1f}%)"
-            )
+            coverage = g["measured_size_jobs"]
+            volume = (f"{_hbs0(g['in_bytes'])} → {_hbs0(g['out_bytes'])} ({g['saved_pct']:.1f}%)"
+                      if coverage else "size savings unknown")
+            if coverage != g["count"]:
+                volume += f" [{coverage}/{g['count']} size samples]"
+            grp_lines.append(f"{g['label']:<12} | {g['count']:>3} jobs | {volume}")
         lines.append("")
         lines.append("<b>By Preset / Codec:</b>")
         lines.append(expandable_quote("\n".join(grp_lines)))
@@ -1187,16 +1205,24 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
 
     # Choose per-group bars when >= 2 groups exist, else recent 8 individual jobs
     bars: list[tuple[str, float, float]] = []
-    if len(st["groups"]) >= 2:
+    measured_groups = [g for g in st["groups"] if g["measured_size_jobs"]]
+    if len(measured_groups) >= 2:
         subtitle = "Raw vs Encoded Size (GB) by Preset / Codec"
-        for g in st["groups"][:8]:
+        for g in measured_groups[:8]:
             bars.append((str(g["label"])[:14], g["in_bytes"] / (1024**3), g["out_bytes"] / (1024**3)))
     else:
-        subtitle = "Raw vs Encoded Size (GB) — Recent Jobs"
-        for idx, r in enumerate(st["records"][-8:], start=1):
+        subtitle = "Raw vs Encoded Size (GB) — Recent Measured Jobs"
+        measured_rows = [r for r in st["records"] if _coerce_nonneg_int(r.get("input_bytes")) > 0 and _coerce_nonneg_int(r.get("output_bytes")) > 0]
+        for idx, r in enumerate(measured_rows[-8:], start=1):
             nm = str(r.get("name") or f"Job {idx}")
             short = (nm[:12] + "…") if len(nm) > 13 else nm
             bars.append((short, _coerce_nonneg_int(r.get("input_bytes")) / (1024**3), _coerce_nonneg_int(r.get("output_bytes")) / (1024**3)))
+    coverage = st["measured_size_jobs"]
+    if coverage:
+        delta = st["measured_input_bytes"] - st["measured_output_bytes"]
+        storage = f"{'Saved' if delta >= 0 else 'Growth'} {_hbs0(abs(delta))} ({abs(st['saved_pct']):.1f}%)"
+    else:
+        storage = "Storage change unknown"
 
     w, h = 960, 520
     img = Image.new("RGB", (w, h), (18, 21, 28))
@@ -1226,7 +1252,7 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
         draw.text((22, 14), f"Encode Analytics ({st['window'].upper()}) — {st['count']} Jobs", font=f_title, fill=(242, 245, 250))
         draw.text(
             (22, 44),
-            f"{subtitle}   |   Saved {_hbs0(st['saved_bytes'])} ({st['saved_pct']:.1f}%)",
+            f"{subtitle}   |   {storage} · {coverage}/{st['count']} size samples",
             font=f_sub,
             fill=(158, 174, 200),
         )

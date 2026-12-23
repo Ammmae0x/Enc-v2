@@ -2483,16 +2483,24 @@
   for (const [period, value] of Object.entries(data.trends)) {
    const panel = el("div");
    const peak = Math.max(1, ...value.daily.map(d => d.jobs));
-   panel.append(el("strong", "", period + " · " + value.jobs + " jobs · " + fmtNum(value.saved_bytes / 1e9, " GB saved")),
+   const measured = Number.isInteger(value.measured_size_jobs) ? value.measured_size_jobs : null;
+   const saved = value.saved_bytes;
+   const storage = measured === 0 || !Number.isFinite(saved) ? "Size savings unknown"
+    : saved === 0 ? "No net size change"
+    : fmtNum(Math.abs(saved) / 1e9, saved < 0 ? " GB growth" : " GB saved");
+   const coverage = measured == null ? "" : ` · ${measured}/${value.jobs} size samples`;
+   panel.append(el("strong", "", period + " · " + value.jobs + " jobs · " + storage + coverage),
     svgSpark(value.daily.map(d => 100 * d.jobs / peak), 0), el("div", "kpi-meta", "Jobs per day"));
    trends.append(panel);
   }
-  card.append(trends, pills);
+  card.append(trends, pills, el("p", "kpi-meta", "Savings coverage: samples / completed jobs. GB uses only jobs with both recorded file sizes."));
   for (const [label, rows] of [["Preset", data.presets], ["Codec", data.codecs]]) {
    if (!rows.length) continue;
    const table = makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
     const tr = el("tr");
-    for (const cell of [r.name, r.jobs, fmtNum(r.avg_saved_pct, "%", 1), fmtNum(r.saved_gb), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
+    const withCoverage = (amount, samples) => Number.isInteger(samples) && Number.isInteger(r.completed)
+     ? `${amount} (${samples}/${r.completed})` : amount;
+    for (const cell of [r.name, r.jobs, withCoverage(fmtNum(r.avg_saved_pct, "%", 1), r.savings_samples), withCoverage(fmtNum(r.saved_gb), r.measured_size_jobs), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
     return tr;
    }));
    table.dataset.analyticsTable = label;

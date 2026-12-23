@@ -170,3 +170,54 @@ async def test_failed_thumbnail_fetch_does_not_cache_or_leak_key_lock(history_cl
     response = await client.get(path)
     assert response.status == 200 and await response.read() == jpeg()
     assert execute.await_count == 2 and not media._thumb_locks
+
+
+async def test_cancelled_thumbnail_keeps_slots_until_decode_finishes(history_client, monkeypatch):
+    import threading
+
+    _, key = history_client
+    execute = AsyncMock(return_value=media_item())
+    monkeypatch.setattr(media.tg_gate, "execute", execute)
+
+    async def stream(picture, **kwargs):
+        yield jpeg()
+
+    monkeypatch.setattr(media.pyro, "stream_media", stream)
+    started = asyncio.Event()
+    release = threading.Event()
+    finished = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def blocked_decode(data):
+        loop.call_soon_threadsafe(started.set)
+        try:
+            if not release.wait(3):
+                raise TimeoutError("synthetic decode did not resume")
+            return "image/jpeg"
+        finally:
+            loop.call_soon_threadsafe(finished.set)
+
+    monkeypatch.setattr(media, "_image_mime", blocked_decode)
+    request = NS(match_info={"history_id": key, "kind": "thumb"}, method="GET")
+    task = asyncio.create_task(media.telegram(request))
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        task.cancel()
+        await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.sleep(0.01)
+        assert not task.done(), "Pillow decode still owns the admission slots"
+        assert media.slots._value == 1
+        assert media._thumb_locks[key].lock.locked()
+        with pytest.raises(web.HTTPServiceUnavailable):
+            await asyncio.wait_for(media.telegram(request), 0.3)
+        assert execute.await_count == 1
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(finished.wait(), 1)
+
+    assert media.slots._value == 2
+    assert key not in media._thumb_locks
+    assert key not in media.thumbs

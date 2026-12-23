@@ -18,6 +18,7 @@ from pyrogram.errors import RPCError
 
 from bot import pyro
 from bot.config import _bot
+from bot.utils.file_io import file_io
 from bot.utils.media_profile import source_trim_offset
 from bot.utils.media_sampling import display_frame_scale
 from bot.utils.tg_gate import tg_gate
@@ -191,7 +192,9 @@ async def _thumbnail(item):
                 except (OSError, ValueError, TypeError, AttributeError, RuntimeError, RPCError):
                     had_error = True
                     continue
-                mime = await asyncio.to_thread(_image_mime, data)
+                # Keep both media admission slots held until the bounded
+                # Pillow decode completes, even if the client cancels.
+                mime = await file_io(_image_mime, data)
                 if mime:
                     return data, mime
     except TimeoutError:
@@ -654,8 +657,6 @@ async def save_midpoint(src, out, duration, images, *, source_offset=0.0):
     global comparison
     try:
         # The caller owns these images and may close them on cancellation.
-        from bot.utils.file_io import file_io
-
         frames = await file_io(_report_frames, images)
     except (ValueError, OSError):
         return

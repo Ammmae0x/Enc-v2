@@ -173,8 +173,22 @@ def _remove_job_metadata(keys_to_clean):
 def _finish_removals(keys):
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
+    keys = tuple(keys)
+    if len(keys) == 1:
+        remove_active_queue_uid(keys[0])
+    elif keys:
+        # Bulk removal already knows every affected queue ID. Scanning the
+        # entire UID index separately per deleted job is quadratic.
+        removed = set(keys)
+        for uid, qid in list(_active_queue_uids.items()):
+            try:
+                matches = qid in removed
+            except TypeError:
+                # A malformed legacy value cannot match a valid queue key.
+                continue
+            if matches:
+                _active_queue_uids.pop(uid, None)
     for key in keys:
-        remove_active_queue_uid(key)
         cancel_prefetch(target_qid=key)
 
 

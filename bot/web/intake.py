@@ -194,12 +194,10 @@ def _resume_rss_scheduler() -> None:
     rss_chat = str(getattr(conf, "RSS_CHAT", "") or "").strip()
     if not rss_chat or rss_chat == "0":
         return
-    sched = rss_utils.scheduler
-    if sched.state == 2:
-        sched.resume()
-    elif not sched.running:
-        rss_utils.schedule_rss()
-        sched.start()
+    # Match the Telegram subscription/resume path: the RSS job can be paused
+    # or removed while the shared scheduler remains running. Wake just that
+    # job without restarting or resuming unrelated scheduled work.
+    rss_utils.resume_rss_job()
 
 
 def _primary_owner_id() -> int:

@@ -22,11 +22,12 @@ const S={view:"settings",setCat:"general",setSearch:"",pending:{b:true}};
 const data={values:{a:"original",b:false},choices:{a:["original","encoded"]},profiles:["balanced"]};
 const req=(...args)=>{requests.push(args);return new Promise((res,rej)=>{resolve=res;reject=rej;});};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
- GROUPS:[{id:"general",label:"General",keys:["a","b","c","d"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
+ GROUPS:[{id:"general",label:"General",keys:["a","b","c","d"]},{id:"privacy",label:"Dashboard Privacy",keys:["dashboard_hide_filenames","dashboard_hide_nsfw_badges"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
  titleCase:String,Option:function(label,value){return Object.assign(el("option","",label),{value});},req,
  confirmDialog:async d=>{dialog=d;return true;},toast:()=>{},refresh:async()=>{env.draw({...data,values:{a:"encoded",b:true}});},
  mutate:async(path,payload)=>req(path,payload)};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 const start=app.includes(" let latestSettingsData;")?app.indexOf(" let latestSettingsData;"):app.indexOf(" function renderSettings(");
 vm.runInContext(app.slice(start,app.indexOf(" // Polling & Lifecycle"))+"\nthis.draw=renderSettings;",env);
 const find=label=>walk(root).find(n=>n.text===label);
@@ -34,6 +35,20 @@ const input=()=>walk(root).find(n=>n.tag==="select");
 const settle=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  env.draw(data);
+ const privacyTab=walk(root).find(n=>n.cls==="subtab" && n.text.startsWith("Dashboard Privacy"));
+ privacyTab.events.click();
+ const hideName=walk(root).filter(n=>n.tag==="input"&&n.type==="checkbox")[0];
+ const hideNsfw=walk(root).filter(n=>n.tag==="input"&&n.type==="checkbox")[1];
+ hideName.checked=true;hideName.events.change();
+ assert.equal(env.dashboardPrivacyProjection("/api/queue",{items:[{name:"secret.mkv",category:"nsfw"}]}).items[0].name,"File name hidden");
+ assert.equal(env.dashboardPrivacyProjection("/api/queue",{items:[{name:"secret.mkv",category:"nsfw"}]}).items[0].category,"nsfw");
+ hideNsfw.checked=true;hideNsfw.events.change();
+ assert.equal(env.dashboardPrivacyProjection("/api/queue",{items:[{name:"secret.mkv",category:"nsfw"}]}).items[0].category,null);
+ assert.equal(requests.length,0,"browser-only toggles must not POST server settings");
+ assert.deepEqual(S.pending,{b:true},"privacy controls must not alter pending runtime settings");
+ hideName.checked=false;hideName.events.change();
+ hideNsfw.checked=false;hideNsfw.events.change();
+ walk(root).find(n=>n.cls==="subtab" && n.text.startsWith("General")).events.click();
  const search=()=>walk(root).find(n=>n.tag==="input"&&n.type==="search");
  const profileHost=()=>root.children[2];
  const category=()=>walk(root).find(n=>n.cls==="subtab");

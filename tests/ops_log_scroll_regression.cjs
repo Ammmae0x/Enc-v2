@@ -32,6 +32,7 @@ const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
  restoreCard:()=>el("div"),fmtDur:String,fmtTime:String,fmtNum:String,
  sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
 env.draw({logs:Array.from({length:250},(_,i)=>record(i+1))});
 const list=()=>root.querySelector(".log-list");

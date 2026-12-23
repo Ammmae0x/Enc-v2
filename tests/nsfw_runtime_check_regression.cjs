@@ -29,6 +29,7 @@ const env={S,AbortController,
  req:(...args)=>{requests.push(args);return new Promise(res=>{resolve=res;});},
  toast:()=>{},refresh:async()=>{},confirmDialog:async()=>true};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" let latestSettingsData;"),app.indexOf(" // Polling & Lifecycle"))+"\nthis.draw=renderSettings;",env);
 const find=label=>walk(root).find(n=>n.text===label);
 const settle=()=>new Promise(r=>setImmediate(r));

@@ -309,6 +309,7 @@
   { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
   { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
   { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample"] },
+  { id: "privacy", label: "Dashboard Privacy", keys: ["dashboard_hide_filenames", "dashboard_hide_nsfw_badges"] },
   { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
  ];
@@ -335,6 +336,83 @@
   const lp = localStorage.getItem("enc_live_interval_ms");
   if (["0", "3000", "5000", "10000"].includes(lp)) S.liveIntervalMs = Number(lp);
  } catch (_) {}
+ // Dashboard-only display preferences. Do not modify API requests, media,
+ // worker settings, detection results or Telegram captions.
+ const DASHBOARD_PRIVACY_SETTINGS = {
+  dashboard_hide_filenames: ["Hide filenames", "Hide displayed media filenames and log/error details that could contain them. This browser only; downloads and exports are unchanged."],
+  dashboard_hide_nsfw_badges: ["Hide NSFW badges", "Hide NSFW badges and scan results in this dashboard. Detection and Telegram labels stay unchanged."],
+ };
+ const DASHBOARD_PRIVACY = {dashboard_hide_filenames:false, dashboard_hide_nsfw_badges:false};
+ function readDashboardPrivacy() {
+  for (const key of Object.keys(DASHBOARD_PRIVACY)) {
+   try { DASHBOARD_PRIVACY[key] = localStorage.getItem("enc_" + key) === "1"; } catch (_) {}
+  }
+ }
+ function setDashboardPrivacy(key, value) {
+  if (!Object.prototype.hasOwnProperty.call(DASHBOARD_PRIVACY, key)) return;
+  DASHBOARD_PRIVACY[key] = Boolean(value);
+  // A preserved Add Job draft may contain a result from before the toggle.
+  S.qDraft?.probe?.controller?.abort();
+  if (S.qDraft) S.qDraft.probe = null;
+  try { localStorage.setItem("enc_" + key, value ? "1" : "0"); } catch (_) {}
+ }
+ function dashboardPrivacyText(value, hideNames, hideNsfw) {
+  if (typeof value !== "string" || !value) return value;
+  if (hideNames) return "Details hidden";
+  return hideNsfw ? value.replace(/🔞\s*/g, "").replace(/nsfw/gi, "content") : value;
+ }
+ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
+  const hideNames = Boolean(privacy.dashboard_hide_filenames), hideNsfw = Boolean(privacy.dashboard_hide_nsfw_badges);
+  if (!data || typeof data !== "object" || (!hideNames && !hideNsfw)) return data;
+  const endpoint = path.split("?")[0];
+  const masked = value => (hideNames && typeof value === "string" && value ? "File name hidden" : value);
+  const media = (item, queue = false) => {
+   if (!item || typeof item !== "object") return item;
+   const result = {...item};
+   if (hideNames) {
+    if (queue && item.name) result._search_name = item.name;
+    if ("name" in item) result.name = masked(item.name);
+    if ("display_name" in item) result.display_name = masked(item.display_name);
+   }
+   if (hideNsfw) {
+    if (item.category === "nsfw") {
+     if (queue) result._search_category = item.category;
+     result.category = null;
+    }
+    if ("nsfw_scan" in item) result.nsfw_scan = null;
+   }
+   return result;
+  };
+  if (endpoint === "/api/overview") {
+   const stages = {};
+   for (const [key, stage] of Object.entries(data.stages || {})) stages[key] = media(stage);
+   return {...data, active_job:media(data.active_job), stages,
+    ...(hideNsfw && data.active_category === "nsfw" ? {active_category:null} : {}),
+    ...(hideNsfw && data.preflight?.kind === "nsfw_visual"
+     ? {preflight:{kind:"visual_scan",samples:data.preflight.samples}} : {})};
+  }
+  if (endpoint === "/api/queue" || endpoint === "/api/history") {
+   return {...data, items:(data.items || []).map(item => media(item, endpoint === "/api/queue"))};
+  }
+  if (endpoint === "/api/queue/inspect" || endpoint === "/api/queue/probe_url") {
+   const result = media(data);
+   if (data.inspection && hideNsfw) {
+    const cls = data.inspection.classification;
+    const rec = data.inspection.recommendation;
+    result.inspection = {...data.inspection,
+     ...(cls?.category === "nsfw" ? {classification:{...cls,category:null}} : {}),
+     ...(rec && typeof rec === "object" ? {recommendation:{...rec,reason:dashboardPrivacyText(rec.reason,false,true),summary:dashboardPrivacyText(rec.summary,false,true)}} : {})};
+   }
+   return result;
+  }
+  if (endpoint === "/api/queue/enqueue") return media(data);
+  if (endpoint === "/api/quarantine") return {...data, items:(data.items || []).map(item => ({
+   ...media(item), error_message:dashboardPrivacyText(item.error_message, hideNames, hideNsfw)
+  }))};
+  if (endpoint === "/api/rss" && hideNames) return {...data, items:(data.items || []).map(item => ({...item,last_title:masked(item.last_title)}))};
+  return data;
+ }
+ readDashboardPrivacy();
  // HTTP Client
  async function req(path, body, signal) {
   const opts = body instanceof FormData ? { method: "POST", headers: { "X-Enc-Dashboard": "1" }, body } : body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
@@ -343,8 +421,15 @@
   if (res.status === 401) { location.replace("/login"); throw new Error("Session expired"); }
   let data = null;
   try { data = await res.json(); } catch (_) {}
-  if (!res.ok) throw Object.assign(new Error((data && data.error) || (res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`)), { status: res.status });
-  return data;
+  if (!res.ok) {
+   const fallback = res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`;
+   const detail = data?.error;
+   const message = DASHBOARD_PRIVACY.dashboard_hide_filenames && detail
+    ? fallback + " (details hidden)"
+    : dashboardPrivacyText(detail, false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges) || fallback;
+   throw Object.assign(new Error(message), { status: res.status });
+  }
+  return dashboardPrivacyProjection(path, data);
  }
  async function reqSnapshot(path, signal) {
   // Background dashboard reads must not lose their polling cadence to a
@@ -1431,6 +1516,7 @@
   const preset = choices(presetState.options, presetState.value);
   const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
   const rename = el("input"), target = el("input"), ladder = el("input");
+  if (DASHBOARD_PRIVACY.dashboard_hide_filenames) rename.type = "password";
   rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";
   ladder.value = (it.ladder || []).map(n => n + "p").join(",");
   target.placeholder = "150MB"; ladder.placeholder = "720p,480p";
@@ -1858,10 +1944,10 @@
   });
  }
  function updatePreflightIdle(els, scan, category) {
-  const running = scan?.kind === "nsfw_visual";
+  const running = scan?.kind === "nsfw_visual" || scan?.kind === "visual_scan";
   els.idleBadge.textContent = running ? "Preflight" : "Idle";
   els.idleBadge.className = running ? "pill info" : "pill";
-  els.idleTitle.textContent = running ? "Visual NSFW scan in progress" : "No active encode running";
+  els.idleTitle.textContent = running ? (scan.kind === "visual_scan" ? "Visual preflight in progress" : "Visual NSFW scan in progress") : "No active encode running";
   const count = Number.isInteger(scan?.samples) && scan.samples > 0 ? ` up to ${scan.samples} frames` : " sampled frames";
   els.idleText.textContent = running
    ? `Checking${count} before encoding. Live frames appear when the encode starts.`
@@ -1872,12 +1958,12 @@
   }
  }
  function renderPreflightStatus(scan) {
-  if (scan?.kind !== "nsfw_visual") return null;
+  if (!["nsfw_visual", "visual_scan"].includes(scan?.kind)) return null;
   const card = el("section", "health-strip");
   card.setAttribute("role", "status");
   const label = scan.mode === "thorough" ? "Thorough" : "Balanced";
   const limit = Number.isInteger(scan.samples) && scan.samples > 0 ? ` · up to ${scan.samples} frames` : "";
-  card.append(el("span", "pill info", "NSFW visual scan"), el("span", "kpi-meta", `Before encoding · ${label}${limit}`));
+  card.append(el("span", "pill info", scan.kind === "visual_scan" ? "Visual preflight" : "NSFW visual scan"), el("span", "kpi-meta", scan.kind === "visual_scan" ? `Before encoding${limit}` : `Before encoding · ${label}${limit}`));
   return card;
  }
  function renderTodayOutput(today = {}) {
@@ -2069,7 +2155,7 @@
    const fc = el("section", "card spacer-bot");
    fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
    const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
-   const rIn = el("input"); rIn.type = "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
+   const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
    const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
    const presetState = queuePresetOptions(presets, S.qDraft.preset, "Default active preset");
    for (const [value, label] of presetState.options) pSel.add(new Option(label, value));
@@ -2241,7 +2327,7 @@
    const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
    const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
     (stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
-    (!q || `${it.name} ${it.preset || ""} ${it.category || ""}`.toLowerCase().includes(q)));
+    (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q)));
    count.textContent = q || stage !== "all" ? `${list.length} of ${items.length} jobs` : `${items.length} total`;
    const oldTable = host.querySelector(".queue-table");
    if (!list.length) {
@@ -2902,8 +2988,11 @@
    };
    const mkSel = (lbl, opts, cur, cb) => {
     const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
-    for (const o of opts || []) s.add(new Option(o, o));
-    if (cur && !(opts || []).includes(cur)) s.add(new Option(`${cur} (no retained matches)`, cur));
+    for (const o of opts || []) s.add(new Option(lbl === "All categories" && DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges && o === "nsfw" ? "Hidden category" : o, o));
+    if (cur && !(opts || []).includes(cur)) {
+     const visible = lbl === "All categories" && DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges && cur === "nsfw" ? "Hidden category" : cur;
+     s.add(new Option(`${visible} (no retained matches)`, cur));
+    }
     s.value = cur || "";
     s.addEventListener("change", () => { cb(s.value); runSearch(); });
     return s;
@@ -3138,8 +3227,8 @@
     if (rec.seq != null) row.dataset.logSeq = String(rec.seq);
     const rl = String(rec.level || "INFO").toUpperCase();
     const cls = rl === "ERROR" || rl === "CRITICAL" ? "crit" : rl === "WARNING" ? "warn" : "info";
-    meta.append(el("span", "pill " + cls, rl), el("span", "mono", rec.logger || "bot"), el("span", "num", fmtTime(rec.ts)));
-    row.append(meta, el("div", "log-msg", rec.message || ""));
+    meta.append(el("span", "pill " + cls, rl), el("span", "mono", dashboardPrivacyText(rec.logger || "bot", false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges)), el("span", "num", fmtTime(rec.ts)));
+    row.append(meta, el("div", "log-msg", dashboardPrivacyText(rec.message || "", DASHBOARD_PRIVACY.dashboard_hide_filenames, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges)));
     list.append(row);
    }
    host.replaceChildren(list);
@@ -3236,7 +3325,7 @@
     if (S.view === "settings") renderSettings(latestSettingsData);
    }
   };
-  const vals = d.values || {}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
+  const vals = {...(d.values || {}), ...DASHBOARD_PRIVACY}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
   const seen = new Set();
   const groups = GROUPS.map((g) => {
    const keys = g.keys.filter((k) => Object.prototype.hasOwnProperty.call(vals, k));
@@ -3319,7 +3408,7 @@
   const drawFields = () => {
    const q = S.setSearch.trim().toLowerCase();
    const grp = groups.find((g) => g.id === S.setCat) || groups[0];
-   const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)}`.toLowerCase().includes(q)) : grp.keys;
+   const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)} ${DASHBOARD_PRIVACY_SETTINGS[k]?.[0] || ""}`.toLowerCase().includes(q)) : grp.keys;
    if (!keys.length) { fHost.replaceChildren(el("div", "empty-state", "No settings match your filter.")); return; }
    const list = el("div", "setting-list");
    for (const k of keys) {
@@ -3327,7 +3416,8 @@
     const row = el("div", "setting-row" + (isD ? " dirty" : "")), info = el("div", "setting-info"), ctrl = el("div", "setting-ctrl");
     const lim = limits[k];
     const sourceLabel = PREVIEW_SOURCE_SETTINGS[k];
-    info.append(el("strong", "", k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k)), sourceLabel
+    const localSetting = DASHBOARD_PRIVACY_SETTINGS[k];
+    info.append(el("strong", "", localSetting?.[0] || (k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k))), localSetting ? el("small", "", localSetting[1]) : sourceLabel
      ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
      : k === "nsfw_visual_mode"
       ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
@@ -3335,6 +3425,11 @@
     if (k === "nsfw_visual_mode") info.append(nsfwRuntimeTestControls());
     const setV = (nv) => {
      if (S.settingsBusy) return;
+     if (localSetting) {
+      setDashboardPrivacy(k, nv);
+      vals[k] = Boolean(nv);
+      return;
+     }
      const wasDirty = Object.prototype.hasOwnProperty.call(S.pending, k);
      if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
      const dirty = Object.prototype.hasOwnProperty.call(S.pending, k);
@@ -3350,6 +3445,7 @@
      s.value = String(cur); s.addEventListener("change", () => setV(s.value)); ctrl.append(s);
     } else if (typeof orig === "boolean") {
      const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);
+     if (localSetting) cb.setAttribute("aria-label", localSetting[0]);
      cb.addEventListener("change", () => setV(cb.checked)); ctrl.append(cb);
     } else if (typeof orig === "number") {
      const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
@@ -3428,7 +3524,7 @@
    es.addEventListener("overview", (ev) => {
     if (S.es !== es) return;
     try {
-     const ov = JSON.parse(ev.data);
+     const ov = dashboardPrivacyProjection("/api/overview", JSON.parse(ev.data));
      S.sseLive = true;
      if (S.view === "overview") { renderOverview(ov); restoreNavigationScroll(S.view); }
      else if (S.view === "live") { updateLive(ov); restoreNavigationScroll(S.view); }

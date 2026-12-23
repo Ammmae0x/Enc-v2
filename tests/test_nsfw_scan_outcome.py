@@ -96,3 +96,37 @@ async def test_worker_result_records_actual_fallback_mode_and_unavailable(monkey
     third = {}
     assert await nsfw_visual.visual_score(source, profile, "balanced", outcome=third) is None
     assert third == {"status": "unavailable", "mode": "balanced", "reason": "allocation"}
+
+
+@pytest.mark.parametrize("mode,duration,results,expected", [
+    ("balanced", 60, [[0.03] * 2],
+     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 2}),
+    ("thorough", 60, [[0.03] * 15],
+     {"status": "unavailable", "reason": "incomplete", "mode": "thorough", "samples": 15}),
+    ("thorough", 60, [None, [0.03] * 8],
+     {"status": "no_flag", "mode": "balanced", "samples": 8}),
+    ("thorough", 60, [None, [0.03] * 3],
+     {"status": "unavailable", "reason": "incomplete", "mode": "balanced", "samples": 3}),
+    ("balanced", 0.2, [[0.03]],
+     {"status": "no_flag", "mode": "balanced", "samples": 1}),
+    ("balanced", 60, [[0.03, 0.93]],
+     {"status": "flagged", "mode": "balanced", "samples": 2}),
+    ("balanced", 60, [[0.03] * 8 + [0.99]],
+     {"status": "unavailable", "reason": "invalid", "mode": "balanced"}),
+])
+async def test_worker_coverage_distinguishes_partial_and_complete_no_flag(
+    monkeypatch, tmp_path, mode, duration, results, expected
+):
+    source = tmp_path / "synthetic.mkv"
+    source.touch()
+    profile = {"width": 640, "height": 360, "duration": duration}
+    monkeypatch.setattr(nsfw_visual, "_failed_until", {})
+    monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(nsfw_visual, "_headroom", lambda _: True)
+    worker = AsyncMock(side_effect=results)
+    monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
+    outcome = {}
+    score = await nsfw_visual.visual_score(source, profile, mode, outcome=outcome)
+    assert outcome == expected
+    assert score == (0.93 if expected["status"] == "flagged" else None)
+    assert worker.await_count == len(results)

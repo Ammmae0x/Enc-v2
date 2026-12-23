@@ -125,6 +125,9 @@ assert.ok(activeKnown.some(e=>e.text==="250.0 MB of 1.25 GB"));
 
 const unavailableScan = walk(vars.draw("encode", "02", "Encode", {progress:25,nsfw_scan:{status:"unavailable",reason:"runtime"}}));
 assert.ok(unavailableScan.some(e=>e.text==="NSFW scan unavailable · model runtime"));
+const partialScan = walk(vars.draw("encode","02","Encode",{progress:25,nsfw_scan:{status:"unavailable",reason:"incomplete",samples:3}}));
+assert.ok(partialScan.some(e=>e.text==="NSFW scan unavailable · incomplete · 3 frames"));
+assert.ok(!partialScan.some(e=>/no flag|safe/i.test(e.text??"")));
 const cleanScan = walk(vars.activeCard({stage:"encode",progress_pct:25,nsfw_scan:{status:"no_flag",samples:8}}));
 assert.ok(cleanScan.some(e=>e.text==="NSFW scan: no flag · 8 frames"));
 assert.ok(!cleanScan.some(e=>/safe/i.test(e.text??"")));

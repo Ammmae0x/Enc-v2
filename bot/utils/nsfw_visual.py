@@ -527,7 +527,8 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 record("skipped", "memory")
                 return None
             started = time.monotonic()
-            _active_scan = (mode, len(stamps))
+            planned = len(stamps)
+            _active_scan = (mode, planned)
 
             async def attempt(attempt_mode, plan, attempt_cap):
                 LOG.info("Visual NSFW %s scan started: planned=%d cap=%d MiB",
@@ -583,7 +584,8 @@ async def visual_score(src, profile, mode, *, outcome=None):
                         fallback, fallback_cap = _plan(profile, "balanced")
                         if fallback and fallback_cap == cap:
                             LOG.info("Visual NSFW thorough incomplete; attempting bounded balanced fallback")
-                            _active_scan = ("balanced", len(fallback))
+                            planned = len(fallback)
+                            _active_scan = ("balanced", planned)
                             mode = "balanced"
                             try:
                                 async with asyncio.timeout(remaining):
@@ -612,14 +614,21 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 LOG.info("Visual NSFW scan had no usable frames; using metadata")
                 record("unavailable", "no_frames")
                 return None
-            if not _valid_scores(scores):
-                LOG.warning("Visual NSFW scan returned invalid confidence values; using metadata")
+            if not _valid_scores(scores) or len(scores) > planned:
+                LOG.warning("Visual NSFW scan returned invalid scores or coverage; using metadata")
                 record("unavailable", "invalid")
                 return None
             score = _positive_score(scores)
             LOG.info("Visual NSFW scan: %d sampled frame(s), max=%.3f, >=0.65=%d, %s",
                      len(scores), max(scores), sum(v >= 0.65 for v in scores),
                      "flagged" if score is not None else "no affirmative result")
+            if score is None and len(scores) < planned:
+                # A decode, inference or deadline interruption can still yield
+                # valid positive evidence, but not a completed negative scan.
+                LOG.info("Visual NSFW scan incomplete: scored=%d/%d; no affirmative result",
+                         len(scores), planned)
+                record("unavailable", "incomplete", samples=len(scores))
+                return None
             record("flagged" if score is not None else "no_flag", samples=len(scores))
             return score
         finally:

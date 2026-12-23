@@ -1542,7 +1542,7 @@
    runtime:"model runtime",allocation:"allocation limit",unsupported:"unsupported",incomplete:"incomplete",no_frames:"no usable frames",invalid:"invalid result"};
   if (scan.status === "skipped" || scan.status === "unavailable") {
    const title = scan.status === "skipped" ? "NSFW scan skipped" : "NSFW scan unavailable";
-   return {text:title + (reasons[scan.reason] ? " · " + reasons[scan.reason] : ""),style:"warn"};
+   return {text:title + (reasons[scan.reason] ? " · " + reasons[scan.reason] : "") + frames,style:"warn"};
   }
   return null;
  }

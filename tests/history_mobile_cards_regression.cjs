@@ -50,7 +50,7 @@ const env = vm.createContext({
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div","secondary-panel"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
- btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
+ btn:(label,fn,cls,disabledWhen)=>Object.assign(el("button",cls,label),{click:fn,disabledWhen}),
  pruneHistoryThumbTiles:items=>{const seen=new Map();return items.map(row=>{if(!row.history_id)return null;const n=seen.get(row.history_id)||0;seen.set(row.history_id,n+1);return `${row.history_id}:${n}`;});}, historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
  watch:row=>{watched=row;},downloadLink:id=>Object.assign(el("a","btn xs","Download"),{href:`/api/media/stream/${id}?download=1`}),
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
@@ -179,6 +179,33 @@ assert.ok(all($("view-actions")).some(n=>n.text==="Refresh History" && !n.disabl
 assert.match(css,/\.history-toolbar select\{min-width:0;max-width:100%\}/);
 assert.match(css,/\.history-toolbar select,\.history-toolbar input,\.history-toolbar button\{min-height:44px\}/);
 assert.match(css,/\.history-refresh,\.history-export\{min-height:44px\}/,"History header actions have mobile-sized tap targets");
+
+// One action resets every History control, including a stale facet and draft.
+state.hist = {page:2,q:"committed",searchDraft:"draft",preset:"removed preset",codec:"libx265",category:"nsfw",sort:"size"};
+env.renderHistory({page:2,total:51,items:[media],facets:{presets:["other"]}});
+const reset = () => withClass($("view-root"),"history-reset")[0];
+assert.equal(reset().disabled,false);
+const beforeReset = refreshes;
+reset().click();
+assert.deepEqual(state.hist,{page:1,q:"",searchDraft:"",preset:"",codec:"",category:"",sort:"newest"});
+assert.equal(search().value,"");
+for (const name of ["All presets","All codecs","All categories"]) assert.equal(filter(name).value,"");
+assert.equal(filter("Sort order").value,"newest");
+assert.equal(reset().disabled,true);
+assert.equal(reset().disabledWhen(),true,"real async button helper keeps the completed reset disabled");
+assert.equal(refreshes,beforeReset+1);
+reset().click();
+assert.equal(refreshes,beforeReset+1,"duplicate reset cannot start a second refresh");
+$("view-actions").children[0].click();
+assert.equal(exported.query,"q=committed&category=nsfw","in-flight reset retains the old displayed export snapshot");
+env.renderHistory({page:1,total:51,items:[media]});
+assert.equal(reset().disabled,true);
+input=search(); input.value="unsubmitted"; input.events.input();
+assert.equal(reset().disabled,false);
+reset().click();
+assert.equal(refreshes,beforeReset+1,"draft-only clear does not request or replace the results");
+assert.equal(state.hist.searchDraft,"");
+assert.equal(reset().disabled,true);
 
 // The aggregate may save bytes while the unweighted average job grows.
 // Missing legacy sizes must not be counted as real zero-byte files.

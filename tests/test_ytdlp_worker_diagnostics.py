@@ -370,3 +370,208 @@ async def test_download_and_extract_drain_noisy_stderr_and_log_scrubbed(monkeypa
         assert "rc=1" in rendered
         assert "SYNTHETIC_WORKER_STDERR_TAIL" in rendered
         assert "LEAK_COOKIE_1" not in rendered
+
+
+# ---------------------------------------------------------------------------
+# 4. YouTube / XVideos / XNXX compatibility regressions
+# ---------------------------------------------------------------------------
+
+
+async def test_normalize_url_scheme_and_validate_uppercase_scheme(monkeypatch):
+    upper_xv = "Https://www.xvideos.com/video.kkabh4ea0/rebeca_linares_hardcore_facial"
+    upper_mixed = "HTTP://example.com/Search-Video/eAE9==/End?Foo=Bar"
+    assert (
+        yt._normalize_url_scheme(upper_xv)
+        == "https://www.xvideos.com/video.kkabh4ea0/rebeca_linares_hardcore_facial"
+    )
+    assert (
+        worker._normalize_url_scheme(upper_mixed)
+        == "http://example.com/Search-Video/eAE9==/End?Foo=Bar"
+    )
+
+    monkeypatch.setattr(yt, "resolve_and_validate_public_http_url", AsyncMock(return_value=upper_xv))
+    monkeypatch.setattr(yt.importlib.util, "find_spec", lambda _: object())
+    clean, quality = await yt.validate(upper_xv, "720")
+    assert clean == "https://www.xvideos.com/video.kkabh4ea0/rebeca_linares_hardcore_facial"
+    assert quality == 720
+
+    sanitized = yt._sanitize_extracted_items(
+        [{"url": upper_xv, "id": "kkabh4ea0", "extractor": "XVideos", "title": "Clip"}]
+    )
+    assert sanitized[0]["url"].startswith("https://")
+
+
+def test_normalize_entry_prefers_canonical_webpage_url_over_signed_cdn():
+    # Full video info dict (XVideos/XNXX style): expiring signed m3u8 in `url` must NOT win.
+    full = worker._normalize_entry(
+        {
+            "id": "14cdjl52",
+            "extractor": "XNXX",
+            "title": "Sample",
+            "webpage_url": "Https://www.xnxx.com/video-14cdjl52/sample_slug",
+            "original_url": "https://www.xnxx.com/search-video/eAE9==/hash",
+            "url": "https://hls-cdn77.xnxx-cdn.com/sig==,1798116907/hls-1080p.m3u8",
+            "duration": 299,
+        }
+    )
+    assert full["url"] == "https://www.xnxx.com/video-14cdjl52/sample_slug"
+
+    # Full dict without webpage_url falls back to normalized original_url before signed `url`.
+    fallback = worker._normalize_entry(
+        {
+            "id": "kkabh4ea0",
+            "extractor": "XVideos",
+            "original_url": "Https://www.xvideos.com/video.kkabh4ea0/slug",
+            "url": "https://hls-cdn77.xvideos-cdn.com/sig==,123/hls-360p.m3u8",
+        }
+    )
+    assert fallback["url"] == "https://www.xvideos.com/video.kkabh4ea0/slug"
+
+    # Flat playlist entry (`_type: "url"`) still prefers `url` over a parent `webpage_url`.
+    flat = worker._normalize_entry(
+        {
+            "_type": "url",
+            "id": "abc123",
+            "url": "https://www.youtube.com/watch?v=abc123",
+            "webpage_url": "https://www.youtube.com/playlist?list=PL1",
+            "ie_key": "Youtube",
+        }
+    )
+    assert flat["url"] == "https://www.youtube.com/watch?v=abc123"
+
+
+def test_extract_logger_captures_sanitized_detail_when_info_is_none(monkeypatch):
+    events = []
+    monkeypatch.setattr(worker, "emit_event", lambda t, p, blocking=True: events.append((t, p)) or True)
+
+    class BotBlockedYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            self.opts["logger"].error(
+                "ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you're not a bot Cookie: sid=LEAK_YT"
+            )
+
+    with pytest.raises(SystemExit) as exc_info:
+        worker._run_extract(BotBlockedYDL, {"url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ"})
+    assert exc_info.value.code == 1
+    assert len(events) == 1
+    etype, payload = events[0]
+    assert etype == "error"
+    assert payload["message"] == "No metadata returned for URL"
+    assert "Sign in to confirm" in payload["detail"]
+    assert "LEAK_YT" not in payload["detail"]
+
+
+def test_progress_hook_tracks_hls_estimate_and_backfills_deferred_merge_meta(monkeypatch, tmp_path):
+    events = []
+    monkeypatch.setattr(worker, "emit_event", lambda t, p, blocking=True: events.append((t, p)) or True)
+    monkeypatch.setattr(worker, "_PROGRESS_INTERVAL", 0.0)
+    monkeypatch.chdir(tmp_path)
+
+    (tmp_path / "media.f248.webm").write_bytes(b"V" * 16)
+    (tmp_path / "media.f251.webm").write_bytes(b"A" * 16)
+
+    class SplitDashYDL:
+        def __init__(self, opts):
+            self.opts = opts
+            self.recorded_meta = {"id": "yt1", "extractor": "youtube", "title": "DASH", "height": 720}
+            self.recorded_formats = []
+            self.deferred_merge_files = [
+                ("media.f251.webm", {"format_id": "251", "vcodec": "none", "acodec": "opus", "ext": "webm", "protocol": "https"}),
+                ("media.f248.webm", {"format_id": "248", "vcodec": "vp9", "acodec": "none", "ext": "webm", "protocol": "https"}),
+            ]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            hook = self.opts["progress_hooks"][0]
+            # Audio finishes first with empty codec metadata (must be backfilled and sorted after video).
+            hook({"status": "downloading", "filename": "media.f251.webm", "downloaded_bytes": 1000, "total_bytes_estimate": 8000})
+            hook({"status": "downloading", "filename": "media.f251.webm", "downloaded_bytes": 2000, "total_bytes_estimate": 4000})
+            hook({"status": "finished", "filename": "media.f251.webm", "downloaded_bytes": 2500, "total_bytes_estimate": 9000, "info_dict": {}})
+            hook({"status": "finished", "filename": "media.f248.webm", "downloaded_bytes": 5000, "total_bytes_estimate": 15000, "info_dict": {}})
+            return 0
+
+    worker._run_download(SplitDashYDL, {"url": TEST_URL, "height": 720})
+    progress_events = [p for t, p in events if t == "progress"]
+    # Second downloading sample reflects revised 4000 estimate instead of sticky 8000 spike.
+    assert progress_events[1]["total_bytes"] == 4000
+    # Finished samples snap to exact downloaded sizes (2500, then 2500+5000=7500).
+    assert progress_events[2]["downloaded_bytes"] == 2500
+    assert progress_events[2]["total_bytes"] == 2500
+    assert progress_events[3]["downloaded_bytes"] == 7500
+    assert progress_events[3]["total_bytes"] == 7500
+
+    result_event = next(p for t, p in events if t == "result")
+    assert [f["path"] for f in result_event["files"]] == ["media.f248.webm", "media.f251.webm"]
+    assert result_event["files"][0]["vcodec"] == "vp9"
+    assert result_event["files"][1]["acodec"] == "opus"
+
+
+async def test_youtube_dash_vp9_opus_merge_and_long_redirect_ssrf(tmp_path, monkeypatch):
+    vp9 = tmp_path / "media.f248.webm"
+    opus = tmp_path / "media.f251.webm"
+    await asyncio.to_thread(
+        subprocess.run,
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=green:s=320x240:r=10:d=1",
+            "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "40", "-deadline", "realtime", str(vp9),
+        ],
+        check=True,
+    )
+    await asyncio.to_thread(
+        subprocess.run,
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-c:a", "libopus", str(opus),
+        ],
+        check=True,
+    )
+    merged = await yt._merge_streams(
+        [
+            {"path": vp9.name, "vcodec": "vp9", "acodec": "none", "protocol": "https"},
+            {"path": opus.name, "vcodec": "none", "acodec": "opus", "protocol": "https"},
+        ],
+        tmp_path,
+        reserve=0,
+    )
+    profile = await yt.inspect_local_media(merged)
+    assert profile["height"] == 240
+    assert profile["vcodec"] == "vp9"
+    assert any(a.get("codec_name") == "opus" for a in (profile.get("audio_tracks") or ()))
+
+    # Redirect chain with long == path is authorized, while loopback redirect is blocked.
+    authorized = []
+
+    def _auth(u):
+        authorized.append(u)
+        if "127.0.0.1" in u:
+            raise PermissionError("Destination blocked")
+
+    monkeypatch.setattr(worker, "authorize", _auth)
+
+    class StubRedirect:
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return newurl
+
+    worker._make_guarded_cls(StubRedirect, object, type("B", (), {}), height_cap=720, mode="download")
+    req = SimpleNamespace(full_url="https://www.xnxx.com/search-video/eAE9==/hash")
+    assert StubRedirect().redirect_request(req, None, 302, "Found", {}, "/video-14cdjl52/slug") == "/video-14cdjl52/slug"
+    assert authorized[-1] == "https://www.xnxx.com/video-14cdjl52/slug"
+    with pytest.raises(PermissionError):
+        StubRedirect().redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
+

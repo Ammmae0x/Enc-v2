@@ -104,9 +104,23 @@ def parse_quality(height: Any = None) -> str | int:
     raise ValueError("Choose 'best' or a maximum height between 144 and 4320")
 
 
+def _normalize_url_scheme(raw_url: str) -> str:
+    """Lowercase only the HTTP(S) scheme prefix, preserving path/query casing and padding."""
+    text = str(raw_url or "").strip()
+    if "://" not in text:
+        return text
+    scheme, rest = text.split("://", 1)
+    low_scheme = scheme.lower()
+    if low_scheme in ("http", "https"):
+        return f"{low_scheme}://{rest}"
+    return text
+
+
 async def validate(url: str, height: Any = None) -> tuple[str, str | int]:
     """Validate public HTTP(S) URL, quality selection, and yt-dlp availability."""
-    url = await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+    url = _normalize_url_scheme(
+        await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+    )
     quality = parse_quality(height)
     if not await asyncio.to_thread(importlib.util.find_spec, "yt_dlp"):
         raise ValueError(
@@ -560,7 +574,7 @@ def _sanitize_extracted_items(raw_items: list[Any]) -> list[dict[str, Any]]:
     for raw in raw_items:
         if not isinstance(raw, dict):
             continue
-        item_url = str(raw.get("url") or "").strip()
+        item_url = _normalize_url_scheme(str(raw.get("url") or "").strip())
         if not item_url:
             continue
         try:
@@ -679,8 +693,10 @@ async def extract_collection(
 
     Never downloads media bytes. Runs inside the SSRF-guarded isolated worker process.
     """
-    clean_url = await resolve_and_validate_public_http_url(
-        url, fail_closed_on_dns_error=True
+    clean_url = _normalize_url_scheme(
+        await resolve_and_validate_public_http_url(
+            url, fail_closed_on_dns_error=True
+        )
     )
     if not await asyncio.to_thread(importlib.util.find_spec, "yt_dlp"):
         raise ValueError(

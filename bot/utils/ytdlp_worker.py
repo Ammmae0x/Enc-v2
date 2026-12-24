@@ -138,10 +138,34 @@ def _entry_sort_key(entry):
     return (0, 0.0)
 
 
+def _normalize_url_scheme(raw_url):
+    """Lowercase only the HTTP(S) scheme prefix while preserving path/query casing and padding."""
+    text = str(raw_url or "").strip()
+    if "://" not in text:
+        return text
+    scheme, rest = text.split("://", 1)
+    low_scheme = scheme.lower()
+    if low_scheme in ("http", "https"):
+        return f"{low_scheme}://{rest}"
+    return text
+
+
 def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
     if not isinstance(entry, dict):
         return None
-    raw_url = str(entry.get("url") or entry.get("webpage_url") or "").strip()
+    entry_type = str(entry.get("_type") or "").lower()
+    is_flat_entry = entry_type in ("url", "url_transparent")
+    if is_flat_entry:
+        raw_url = str(entry.get("url") or entry.get("webpage_url") or "").strip()
+    else:
+        # Full video dicts put expiring signed CDN manifests in `url`; prefer canonical page URL.
+        raw_url = str(
+            entry.get("webpage_url")
+            or entry.get("original_url")
+            or entry.get("url")
+            or ""
+        ).strip()
+    raw_url = _normalize_url_scheme(raw_url)
     if not raw_url:
         return None
     extractor = str(
@@ -508,6 +532,27 @@ def _install_parent_deferred_merger():
     return _ParentDeferredMergerPP
 
 
+class _ErrorCaptureLogger:
+    """Capture the last sanitized yt-dlp error while forwarding error lines to stderr."""
+
+    def __init__(self):
+        self.last_error = ""
+
+    def debug(self, msg):
+        return
+
+    def warning(self, msg):
+        return
+
+    def error(self, msg):
+        text = str(msg or "")
+        if text:
+            self.last_error = _sanitize_detail(text, max_len=300)
+            with contextlib.suppress(OSError):
+                sys.stderr.write(text + "\n")
+                sys.stderr.flush()
+
+
 def _run_extract(GuardedDL, config):
     max_items = max(1, min(500, int(config.get("max_items") or 50)))
     start = config.get("start")
@@ -523,6 +568,7 @@ def _run_extract(GuardedDL, config):
     else:
         fetch_cap = 500
 
+    err_logger = _ErrorCaptureLogger()
     opts = _base_ydl_opts(config)
     opts.update(
         {
@@ -532,15 +578,17 @@ def _run_extract(GuardedDL, config):
             "ignoreerrors": "only_download",
             "playlistend": fetch_cap + 1,
             "retries": 3,
+            "logger": err_logger,
         }
     )
+    target_url = _normalize_url_scheme(config["url"])
     with GuardedDL(opts) as ydl:
-        info = ydl.extract_info(config["url"], download=False)
+        info = ydl.extract_info(target_url, download=False)
     if not isinstance(info, dict):
-        emit_event(
-            "error",
-            {"code": "failed", "message": "No metadata returned for URL"},
-        )
+        payload = {"code": "failed", "message": "No metadata returned for URL"}
+        if err_logger.last_error:
+            payload["detail"] = err_logger.last_error
+        emit_event("error", payload)
         sys.exit(1)
 
     fallback_extractor = str(
@@ -577,10 +625,10 @@ def _run_extract(GuardedDL, config):
 
     kind = _classify_kind(info, len(entries))
     if kind == "single" and not entries:
-        emit_event(
-            "error",
-            {"code": "failed", "message": "No playable videos found at URL"},
-        )
+        payload = {"code": "failed", "message": "No playable videos found at URL"}
+        if err_logger.last_error:
+            payload["detail"] = err_logger.last_error
+        emit_event("error", payload)
         sys.exit(1)
 
     if order == "newest":
@@ -627,34 +675,46 @@ def _run_download(GuardedDL, config):
     state_lock = threading.Lock()
     stream_bytes = {}
     stream_totals = {}
+    stream_exact_totals = {}
     finished_files = []
     last_emit = [0.0]
 
     def _record_file(path, info_dict):
         if not path or not isinstance(path, str):
             return
-        if path in [f["path"] for f in finished_files]:
-            return
-        finished_files.append(
-            {
-                "path": path,
-                "vcodec": str(info_dict.get("vcodec") or ""),
-                "acodec": str(info_dict.get("acodec") or ""),
-                "protocol": str(info_dict.get("protocol") or ""),
-                "ext": str(info_dict.get("ext") or ""),
-                "format_id": str(info_dict.get("format_id") or ""),
-            }
-        )
+        fields = {
+            "vcodec": str(info_dict.get("vcodec") or ""),
+            "acodec": str(info_dict.get("acodec") or ""),
+            "protocol": str(info_dict.get("protocol") or ""),
+            "ext": str(info_dict.get("ext") or ""),
+            "format_id": str(info_dict.get("format_id") or ""),
+        }
+        for existing in finished_files:
+            if existing["path"] == path:
+                # Backfill missing stream metadata when deferred_merge_files runs after progress_hook.
+                for key, val in fields.items():
+                    if not existing.get(key) and val:
+                        existing[key] = val
+                return
+        finished_files.append({"path": path, **fields})
 
     def progress_hook(progress):
         status = progress.get("status")
         filename = str(progress.get("filename") or progress.get("tmpfilename") or "")
         downloaded = int(progress.get("downloaded_bytes") or 0)
-        total = int(
-            progress.get("total_bytes")
-            or progress.get("total_bytes_estimate")
-            or 0
+        raw_exact = progress.get("total_bytes")
+        raw_est = progress.get("total_bytes_estimate")
+        exact_total = (
+            int(raw_exact)
+            if isinstance(raw_exact, (int, float)) and not isinstance(raw_exact, bool) and raw_exact > 0
+            else 0
         )
+        est_total = (
+            int(raw_est)
+            if isinstance(raw_est, (int, float)) and not isinstance(raw_est, bool) and raw_est > 0
+            else 0
+        )
+        total = exact_total or est_total
 
         disk = os.statvfs(".")
         remaining = max(0, total - downloaded)
@@ -664,8 +724,15 @@ def _run_download(GuardedDL, config):
         with state_lock:
             if filename:
                 stream_bytes[filename] = max(stream_bytes.get(filename, 0), downloaded)
-                if total > 0:
-                    stream_totals[filename] = max(stream_totals.get(filename, 0), total)
+                if status == "finished":
+                    # Snap finished stream total to actual byte count rather than keeping inflated HLS spikes.
+                    stream_exact_totals[filename] = stream_bytes[filename]
+                    stream_totals[filename] = stream_bytes[filename]
+                elif exact_total > 0:
+                    stream_exact_totals[filename] = max(exact_total, stream_bytes[filename])
+                    stream_totals[filename] = stream_exact_totals[filename]
+                elif est_total > 0 and filename not in stream_exact_totals:
+                    stream_totals[filename] = max(est_total, stream_bytes[filename])
             if status == "finished" and progress.get("filename"):
                 _record_file(
                     progress["filename"],
@@ -723,8 +790,9 @@ def _run_download(GuardedDL, config):
         }
     )
 
+    target_url = _normalize_url_scheme(config["url"])
     with GuardedDL(opts) as ydl:
-        code = ydl.download([config["url"]])
+        code = ydl.download([target_url])
         if code:
             emit_event(
                 "error",

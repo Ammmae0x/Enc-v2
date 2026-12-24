@@ -6,6 +6,8 @@ import { queuePresetOptions } from "./queue.js";
 
 let latestRssSnapshot;
 const RSS_FORMS = new WeakMap();
+const RSS_HEADERS = new WeakMap();
+const RSS_TABLES = new WeakMap();
 function syncRssForm(form, presets) {
  const controls = form && RSS_FORMS.get(form);
  if (!controls) return;
@@ -26,19 +28,49 @@ function syncRssForm(form, presets) {
 function renderRss(d) {
  latestRssSnapshot = d;
  const root = $("view-root");
- const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
+ const oldTable = root.querySelector(":scope > .table-wrap");
+ const tableScrollLeft = oldTable?.scrollLeft || 0;
  let form = S.rssAddOpen ? root.querySelector(":scope > .rss-add-form") : null;
  S.rssDraft ||= {};
  const items = d.items || [], presets = d.presets || [];
  S.rssRunning = Boolean(d.running);
- const addB = btn(S.rssAddOpen ? "Hide Form" : "Add Feed", () => { S.rssAddOpen = !S.rssAddOpen; renderRss(latestRssSnapshot); }, "btn sm primary");
- const chkB = btn(d.running ? "Checking…" : "Check Feeds Now", async () => {
-  const res = await req("/api/rss/check", {});
-  toast(res.message || (res.started ? "RSS poll started in background" : "RSS check skipped"), res.started ? "ok" : "info");
-  await refresh();
- }, "btn sm");
- chkB.disabled = Boolean(d.running || !d.rss_chat_configured);
- $("view-actions").replaceChildren(addB, chkB, btn("Refresh", refresh, "btn sm ghost"));
+ const actionRoot = $("view-actions");
+ let header = RSS_HEADERS.get(root);
+ if (!header) {
+  header = { data: d, checking: false };
+  header.add = btn("Add Feed", () => {
+   if (S.rssAddBusy) return;
+   S.rssAddOpen = !S.rssAddOpen;
+   renderRss(latestRssSnapshot);
+  }, "btn sm primary", () => Boolean(S.rssAddBusy));
+  const checkDisabled = () => Boolean(header.checking || header.data.running || !header.data.rss_chat_configured);
+  header.sync = () => {
+   header.add.textContent = S.rssAddOpen ? "Hide Form" : "Add Feed";
+   header.add.disabled = Boolean(S.rssAddBusy) || header.add.dataset?.queueBusy === "true";
+   header.check.textContent = header.checking || header.data.running ? "Checking…" : "Check Feeds Now";
+   header.check.disabled = checkDisabled() || header.check.dataset?.queueBusy === "true";
+  };
+  header.check = btn("Check Feeds Now", async () => {
+   if (checkDisabled()) return;
+   header.checking = true;
+   header.sync();
+   try {
+    const res = await req("/api/rss/check", {});
+    toast(res.message || (res.started ? "RSS poll started in background" : "RSS check skipped"), res.started ? "ok" : "info");
+    await refresh();
+   } finally {
+    header.checking = false;
+    header.sync();
+   }
+  }, "btn sm", checkDisabled);
+  header.refresh = btn("Refresh", refresh, "btn sm ghost");
+  RSS_HEADERS.set(root, header);
+ }
+ header.data = d;
+ header.sync();
+ if ([header.add, header.check, header.refresh].some(node => node.parentNode !== actionRoot)) {
+  actionRoot.replaceChildren(header.add, header.check, header.refresh);
+ }
  const nodes = [];
  if (!d.rss_chat_configured || d.running) {
   const strip = el("div", "health-strip");
@@ -76,6 +108,7 @@ function renderRss(d) {
   const syncMountedForm = () => {
    if (S.view === "rss" && S.rssAddOpen) {
     syncRssForm(root.querySelector(":scope > .rss-add-form"), latestRssSnapshot?.presets || []);
+    RSS_HEADERS.get(root)?.sync();
    }
   };
   const submit = btn("Add RSS Feed", async () => {
@@ -99,6 +132,7 @@ function renderRss(d) {
     if (S.view === "rss") await refresh();
    } finally {
     S.rssAddBusy = false;
+    RSS_HEADERS.get(root)?.sync();
     syncMountedForm();
    }
   }, "btn primary");
@@ -114,10 +148,14 @@ function renderRss(d) {
   form = fc;
  }
  if (form) syncRssForm(form, presets);
+ const tableKey = JSON.stringify(items);
+ const retainedTable = oldTable && RSS_TABLES.get(oldTable) === tableKey;
  if (!items.length) {
-  nodes.push(el("div", "empty-state", "No RSS feeds configured yet. Click \"Add Feed\" to subscribe."));
+  nodes.push(el("div", "empty-state", 'No RSS feeds configured yet. Click "Add Feed" to subscribe.'));
+ } else if (retainedTable) {
+  nodes.push(oldTable);
  } else {
-  nodes.push(makeTable(["Feed", "Status", "Routing & Filters", "Last Entry", "Actions"], items.map((it) => {
+  const newTable = makeTable(["Feed", "Status", "Routing & Filters", "Last Entry", "Actions"], items.map((it) => {
    const tr = el("tr"), fd = el("td", "cell-name"), st = el("td"), rt = el("td"), le = el("td", "cell-name"), act = el("td"), bx = el("div", "cell-actions");
    fd.append(el("div", "", it.title), el("div", "kpi-meta mono", it.link));
    st.append(el("span", "pill " + (it.paused ? "warn" : "ok"), it.paused ? "Paused" : "Active"));
@@ -140,17 +178,21 @@ function renderRss(d) {
    act.append(bx);
    tr.append(fd, st, rt, le, act);
    return tr;
-  })));
+  }));
+  RSS_TABLES.set(newTable, tableKey);
+  nodes.push(newTable);
  }
- if (form?.parentNode === root) {
-  // A running check updates the feed list, not the in-progress subscription form.
-  for (const child of Array.from(root.children)) if (child !== form) child.remove();
-  root.prepend(...nodes.slice(0, formPosition));
-  root.append(...nodes.slice(formPosition));
- } else {
-  if (form) nodes.splice(formPosition, 0, form);
-  root.replaceChildren(...nodes);
- }
+ if (form) nodes.splice(formPosition, 0, form);
+ // Keep unchanged feed controls and the edit form mounted. A poll must not
+ // dismiss focus or create a second actionable button while one is pending.
+ const wanted = new Set(nodes);
+ for (const child of Array.from(root.children)) if (!wanted.has(child)) child.remove();
+ nodes.forEach((node, index) => {
+  if (root.children[index] === node) return;
+  const next = root.children[index];
+  if (next) root.insertBefore(node, next);
+  else root.append(node);
+ });
  const table = root.querySelector(":scope > .table-wrap");
  if (table) table.scrollLeft = tableScrollLeft;
 }

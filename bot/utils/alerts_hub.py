@@ -138,20 +138,30 @@ def _record_sent(key: tuple[str, str], ts: float, cooldown_sec: int) -> None:
     _last_sent_exp[key] = ts + cooldown_sec
 
 
-async def _load_locked(*, force: bool = False) -> None:
+async def _load_locked(*, force: bool = False) -> bool:
     global _rules, _loaded
     if _loaded and not force:
-        return
-    state, _ = await asyncio.to_thread(local_db_utils._get_state_status)
-    if state is None:
-        from bot.utils import db_utils
+        return True
+    try:
+        state, closed = await asyncio.to_thread(local_db_utils._get_state_status)
+        if state is not None:
+            raw = await asyncio.to_thread(state.read, STORE_KEY, {})
+        elif closed:
+            return False
+        else:
+            from bot.utils import db_utils
 
-        if not db_utils.is_mongo_store_active():
-            return
-    raw = await asyncio.to_thread(local_db_utils.read_store, STORE_KEY, {})
-    _loaded = True
-    if isinstance(raw, dict):
+            if not db_utils.is_mongo_store_active():
+                return True
+            # Distinguish a backend failure from a legitimately missing store.
+            raw = await asyncio.to_thread(db_utils.read_mongo_store, STORE_KEY, {})
+        if not isinstance(raw, dict):
+            return False
         _rules = dict(raw)
+        _loaded = True
+        return True
+    except Exception:  # noqa: BLE001 - preserve cached rules and retry later
+        return False
 
 
 async def load() -> None:
@@ -185,6 +195,14 @@ def snapshot() -> dict[str, Any]:
     }
 
 
+async def loaded_snapshot() -> dict[str, Any]:
+    """Hydrate once on demand before presenting the existing masked snapshot."""
+    async with _lock:
+        if not await _load_locked():
+            raise RuntimeError("Alert storage could not be loaded")
+        return snapshot()
+
+
 def _mask_target(channel: str, target: str) -> str:
     if channel == "telegram":
         return "Owner DM"
@@ -207,7 +225,8 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
         raise APIError("Use a 1–48 character alert channel name")
 
     async with _lock:
-        await _load_locked(force=False)
+        if not await _load_locked(force=False):
+            raise APIError("Alert storage could not be loaded", 503)
         old = _rules.get(name, {})
         updated = dict(_rules)
         if action == "save":
@@ -396,13 +415,17 @@ async def evaluate_and_notify(metrics: dict[str, Any], *, enabled: bool | None =
     """Zero-overhead no-op when disabled; evaluates rules and notifies matching channels."""
     if enabled is None:
         enabled = is_enabled()
-    if not enabled or not _rules:
+    if not enabled:
         return 0
     conditions = detect_conditions(metrics)
     if not conditions:
         return 0
+    async with _lock:
+        if not await _load_locked():
+            return 0
+        rules = list(_rules.values())
     sent = 0
-    for rule in list(_rules.values()):
+    for rule in rules:
         if not rule.get("enabled", True):
             continue
         subscribed = set(rule.get("events", ()))

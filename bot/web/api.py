@@ -648,8 +648,8 @@ async def snapshot(path, query):
         from bot.utils.job_timeline import snapshot as timelines_snapshot
         return await asyncio.to_thread(timelines_snapshot)
     if path == "/api/alerts":
-        from bot.utils.alerts_hub import snapshot as alerts_snapshot
-        return await asyncio.to_thread(alerts_snapshot)
+        from bot.utils.alerts_hub import loaded_snapshot
+        return await loaded_snapshot()
     if path == "/api/adaptive":
         from bot.utils.adaptive_brain import calibration_snapshot
         return await asyncio.to_thread(calibration_snapshot)

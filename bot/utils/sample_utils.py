@@ -853,6 +853,15 @@ def build_concat_args(list_file: str, out_path: str) -> list[str]:
     return argv
 
 
+async def _release_sample_scratch(seg_paths: list[str], list_file: str | None = None) -> None:
+    """Release this run's temporary clips only after final packaging succeeds."""
+    for scratch in (*seg_paths, *((list_file,) if list_file else ())):
+        try:
+            await file_io(Path(scratch).unlink, missing_ok=True)
+        except OSError as exc:
+            LOGS.debug("[sample_utils] Failed to release sample scratch: %s", exc)
+
+
 async def generate_sample_montage(
     src: str,
     work_dir: str,
@@ -955,11 +964,7 @@ async def generate_sample_montage(
                 raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
             # The final MP4 is now complete. Release this run's scratch clips
             # before the potentially long upload, without touching its source.
-            for scratch in (*seg_paths, list_file):
-                try:
-                    await file_io(Path(scratch).unlink, missing_ok=True)
-                except OSError as exc:
-                    LOGS.debug("[sample_utils] Failed to release sample scratch: %s", exc)
+            await _release_sample_scratch(seg_paths, list_file)
             return out_path, segments, drawtext_fallback_used
 
         # Fast mode uses MKV intermediate slices so MKV-only codecs never crash;
@@ -979,6 +984,7 @@ async def generate_sample_montage(
             remux_copy.extend(["-movflags", "+faststart", out_path])
             rc, _, _ = await run_subprocess_exec(remux_copy, timeout=120.0)
             if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+                await _release_sample_scratch(seg_paths)
                 return out_path, segments, drawtext_fallback_used
             if has_audio and not opts.mute:
                 remux_aac = [
@@ -989,8 +995,10 @@ async def generate_sample_montage(
                 ]
                 rc, _, _ = await run_subprocess_exec(remux_aac, timeout=120.0)
                 if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+                    await _release_sample_scratch(seg_paths)
                     return out_path, segments, drawtext_fallback_used
             _move_or_copy(seg_paths[0], out_mkv)
+            await _release_sample_scratch(seg_paths)
             return out_mkv, segments, drawtext_fallback_used
 
         list_file = os.path.join(work_dir, "concat.txt")
@@ -1005,6 +1013,7 @@ async def generate_sample_montage(
         concat_argv = build_concat_args(list_file, out_path)
         rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
         if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+            await _release_sample_scratch(seg_paths, list_file)
             return out_path, segments, drawtext_fallback_used
         if has_audio and not opts.mute:
             concat_aac = [
@@ -1015,11 +1024,13 @@ async def generate_sample_montage(
             ]
             rc_aac, _, _ = await run_subprocess_exec(concat_aac, timeout=180.0)
             if rc_aac == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+                await _release_sample_scratch(seg_paths, list_file)
                 return out_path, segments, drawtext_fallback_used
 
         rc_mkv, _, err_mkv = await run_subprocess_exec(build_concat_args(list_file, out_mkv), timeout=180.0)
         if rc_mkv != 0 or not await file_io(os.path.isfile, out_mkv) or await file_io(os.path.getsize, out_mkv) == 0:
             raise RuntimeError(f"Sample concat failed: {err_mkv.strip() or err_txt.strip() or f'exit {rc_mkv}'}")
+        await _release_sample_scratch(seg_paths, list_file)
         return out_mkv, segments, drawtext_fallback_used
 
 

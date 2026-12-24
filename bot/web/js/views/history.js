@@ -686,11 +686,16 @@ function renderHistory(d) {
   qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…";
   qIn.setAttribute("aria-label", "Search encode history");
   qIn.value = S.hist.searchDraft ?? S.hist.q;
-  qIn.addEventListener("input", () => { S.hist.searchDraft = qIn.value; });
+  const hasCommittedFilters = () => Boolean(S.hist.q || S.hist.preset || S.hist.codec || S.hist.category || S.hist.sort !== "newest");
+  const hasFilters = () => hasCommittedFilters() || Boolean(qIn.value);
+  qIn.addEventListener("input", () => {
+   S.hist.searchDraft = qIn.value;
+   resetBtn.disabled = !hasFilters();
+  });
   // Keep the unsubmitted text separate from the query used for results/export.
   const runSearch = () => {
    S.hist.searchDraft = qIn.value;
-   S.hist.q = qIn.value; S.hist.page = 1; return refresh();
+   S.hist.q = qIn.value; S.hist.page = 1; resetBtn.disabled = !hasFilters(); return refresh();
   };
   const mkSel = (lbl, opts, cur, cb) => {
    const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
@@ -709,14 +714,22 @@ function renderHistory(d) {
   }
   sortS.addEventListener("change", () => { S.hist.sort = sortS.value; runSearch(); });
   qIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) runSearch(); });
-  bar.append(
-   qIn,
-   mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
-   mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v)),
-   mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v)),
-   sortS,
-   btn("Search", runSearch, "btn sm primary")
-  );
+  const presetS = mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v));
+  const codecS = mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v));
+  const categoryS = mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v));
+  const resetBtn = btn("Reset filters", () => {
+   if (!hasFilters()) return;
+   const committed = hasCommittedFilters();
+   Object.assign(S.hist, {q:"", searchDraft:"", preset:"", codec:"", category:"", sort:"newest"});
+   qIn.value = presetS.value = codecS.value = categoryS.value = "";
+   sortS.value = "newest";
+   resetBtn.disabled = true;
+   // Clearing an unsubmitted draft alone must not replace the current results.
+   if (committed) { S.hist.page = 1; return refresh(); }
+  }, "btn sm history-reset", () => !hasFilters());
+  resetBtn.disabled = !hasFilters();
+  bar.append(qIn, presetS, codecS, categoryS, sortS,
+   btn("Search", runSearch, "btn sm primary"), resetBtn);
  }
  // Keep one semantic table on desktop and label every metric for its narrow card layout.
  const historyCell = (label, ...content) => {

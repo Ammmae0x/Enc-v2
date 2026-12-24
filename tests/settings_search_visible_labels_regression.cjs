@@ -22,6 +22,7 @@ const env=vm.createContext({S,$:id=>id==="view-root"?root:actions,el,btn:(label,
 const start=src.indexOf(" let latestSettingsData;"),end=src.indexOf(" // Polling & Lifecycle",start);
 vm.runInContext(src.slice(start,end)+"\nthis.draw=renderSettings;",env);
 env.draw({values:{screenshot_source:"original",contact_sheet_source:"original",auto_sheet:false,auto_crop:false},
+ stt_readiness:{status:"prerequisites_present",automatic_available:false,model_loaded:false},
  choices:{screenshot_source:["original","encoded"],contact_sheet_source:["original","encoded"]}});
 const search=()=>walk(root).find(n=>n.tag==="input"&&n.type==="search");
 const labels=()=>walk(root).filter(n=>n.tag==="label").map(n=>n.textContent);
@@ -31,3 +32,10 @@ assert.deepEqual(filter("screenshot_source"),["Screenshots Source"]);
 assert.deepEqual(filter("Media Previews"),["Screenshots Source","Contact Sheet Source","Auto Sheet"]);
 assert.deepEqual(filter("Video & Encoding"),["Auto Crop"]);
 assert.deepEqual(S.pending,{});
+
+assert.deepEqual(filter("speech to text"),[]);
+assert.ok(walk(root).some(n=>n.textContent==="Automatic STT unavailable"));
+assert.ok(walk(root).some(n=>n.textContent.includes("inference not verified")));
+assert.ok(!walk(root).some(n=>n.textContent==="No settings match your filter."));
+filter("Screenshots Source");
+assert.ok(!walk(root).some(n=>n.textContent==="Automatic STT unavailable"));

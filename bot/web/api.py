@@ -671,8 +671,11 @@ async def snapshot(path, query):
         )
         return {"ok": True, "counts": counts}
     if path == "/api/settings":
+        from bot.utils.stt_readiness import local_stt_readiness
+
         return {
             "values": await asyncio.to_thread(current_settings),
+            "stt_readiness": await asyncio.to_thread(local_stt_readiness),
             "profiles": list(intel_settings.PROFILES),
             "profile_details": {
                 k: dict(v) for k, v in intel_settings.PROFILES.items()

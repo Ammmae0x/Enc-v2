@@ -66,6 +66,23 @@ Then, with an existing output directory:
   contain errors, especially with background noise, accents, overlapping
   speakers, quiet speech, or non-English speech.
 
+## Local runtime readiness (without changing the Docker image)
+
+A separately provisioned local native runtime can be inspected in **Settings
+→ Video & Encoding → English subtitles · Speech-to-text**. Set the
+operator-controlled environment variable `ENC_STT_RUNTIME_DIR` to an existing
+absolute directory containing the trusted native `whisper-cli` executable,
+`ggml-small.en-q5_1.bin` and `ggml-silero-v6.2.0.bin`. The dashboard
+reports missing or unusable files, missing FFmpeg, and confirmed/unknown or
+insufficient cgroup memory headroom. It requires 640 MiB available
+(512 MiB worker cap plus 128 MiB reserve) to report prerequisites present.
+
+This is a read-only diagnostic, not model installation, a load or
+compatibility test, or an automatic transcription switch. It does not expose
+the directory or file names in the dashboard API. Use the local CLI's
+preflight and isolated inference tests on authorized media to validate the
+runtime itself. Do not run inference concurrently with encoding.
+
 ## Initial test evidence
 
 Local CPU INT8 evaluation using the public-domain JFK speech fixture from

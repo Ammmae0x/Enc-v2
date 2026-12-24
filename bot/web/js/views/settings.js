@@ -208,6 +208,33 @@ function renderSettings(d, focusCategory = null) {
   }
   profHost.append(ph, pg);
  }
+ const sttHost = el("div");
+ const showSttStatus = () => {
+  const query = S.setSearch.trim().toLowerCase();
+  return Boolean(d.stt_readiness && (query
+   ? "speech-to-text speech to text stt english subtitles transcription video & encoding".includes(query)
+   : S.setCat === "video"));
+ };
+ const drawSttStatus = () => {
+  const data = d.stt_readiness;
+  if (!showSttStatus()) { sttHost.replaceChildren(); return; }
+  const messages = {
+   not_configured: "Local runtime not configured.",
+   files_missing: "Required files are missing.",
+   files_unusable: "Runtime files are not usable.",
+   ffmpeg_missing: "FFmpeg or FFprobe is unavailable.",
+   memory_unknown: "Container memory headroom could not be confirmed.",
+   memory_low: "Not enough memory headroom right now.",
+   prerequisites_present: "Local files and memory prerequisites are present; inference not verified."
+  };
+  const card = el("section", "card spacer-bot");
+  const status = el("span", "pill warn", "Automatic STT unavailable");
+  status.setAttribute("role", "status");
+  card.append(el("h2", "", "English subtitles · Speech-to-text"), status,
+   el("p", "kpi-meta", messages[data.status] || "Readiness unknown."),
+   el("p", "kpi-meta", "Local runtime only. This diagnostic does not run inference or enable automatic subtitles."));
+  sttHost.replaceChildren(card);
+ };
  const fHost = el("div"), uHost = el("div");
  const drawUnsaved = () => {
   syncCategoryBadges();
@@ -236,7 +263,11 @@ function renderSettings(d, focusCategory = null) {
   // Search exactly what the user sees, as well as technical setting names
   // and category labels, so visible labels are not impossible to find.
   const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)} ${settingLabel(k)} ${categoryLabels.get(k) || ""}`.toLowerCase().includes(q)) : grp.keys;
-  if (!keys.length) { fHost.replaceChildren(el("div", "empty-state", "No settings match your filter.")); return; }
+  if (!keys.length) {
+   if (showSttStatus()) fHost.replaceChildren();
+   else fHost.replaceChildren(el("div", "empty-state", "No settings match your filter."));
+   return;
+  }
   const list = el("div", "setting-list");
   for (const k of keys) {
    const orig = vals[k], isD = Object.prototype.hasOwnProperty.call(S.pending, k), cur = isD ? S.pending[k] : orig;
@@ -307,12 +338,12 @@ function renderSettings(d, focusCategory = null) {
  sr.addEventListener("input", () => {
   S.setSearch = sr.value;
   syncProfileVisibility();
-  drawFields();
+  drawFields(); drawSttStatus();
  });
  syncProfileVisibility();
- drawFields(); drawUnsaved();
+ drawFields(); drawUnsaved(); drawSttStatus();
  const root = $("view-root");
- root.replaceChildren(tabs, bar, profHost, fHost, uHost);
+ root.replaceChildren(tabs, bar, profHost, sttHost, fHost, uHost);
  if (focusCategory) categoryButtons.get(focusCategory)?.focus?.({ preventScroll: true });
  if (S.settingsBusy) {
   for (const control of root.querySelectorAll("button, input, select")) control.disabled = true;

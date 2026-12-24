@@ -1393,11 +1393,32 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
         ("recent_downloads", "dl_samples", "rolling_dl_mbps", 3.0),
         ("recent_uploads", "ul_samples", "rolling_ul_mbps", 2.0),
     ):
-        samples = [r["mbps"] for r in throughput.get(recent, ())
-                   if r.get("mbps", 0) > 0 and r.get("ts", now) >= now - 86400]
-        count_value = len(samples) if recent in throughput else throughput.get(count, 0)
+        # Forecast only from finite, positive observations in this clock
+        # window. A system-clock rollback can leave previously recorded
+        # samples in the future; those cannot describe the current window.
+        if recent in throughput:
+            samples = []
+            raw_samples = throughput.get(recent)
+            for row in raw_samples if isinstance(raw_samples, (list, tuple)) else ():
+                if not isinstance(row, dict):
+                    continue
+                raw_rate, raw_ts = row.get("mbps"), row.get("ts", now)
+                if isinstance(raw_rate, bool) or isinstance(raw_ts, bool):
+                    continue
+                rate = _parse_finite_float(raw_rate)
+                timestamp = _parse_finite_float(raw_ts)
+                if rate is not None and rate > 0 and timestamp is not None and now - 86400 <= timestamp <= now:
+                    samples.append(rate)
+            count_value = len(samples)
+            measured = median(samples) if samples else 0.0
+        else:
+            # Legacy callers may supply aggregate-only numeric strings.
+            raw_count, raw_rate = throughput.get(count), throughput.get(rolling)
+            count_value = _coerce_nonneg_int(raw_count) if not isinstance(raw_count, bool) else 0
+            measured = _coerce_nonneg_float(raw_rate) if not isinstance(raw_rate, bool) else 0.0
+            if not measured:
+                count_value = 0
         counts.append(count_value)
-        measured = median(samples) if samples else throughput.get(rolling, 0)
         rates.append(measured if count_value >= 3 and measured > 0 else fallback)
     cohort = {}
     all_rates = []

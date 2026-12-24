@@ -92,3 +92,55 @@ def test_runway_normalizes_restored_queue_metadata():
     ]
     expected = compute_queue_runway(expected_jobs, **common)
     assert compute_queue_runway(restored_jobs, **common) == expected
+
+
+def test_runway_rejects_future_and_invalid_transfer_observations():
+    now = 1_800_000_000.0
+    jobs = [{"size_bytes": 2 * 1024**3, "media_seconds": 60, "preset": "HD"}] * 300
+    history = [{"timestamp": now, "media_seconds": 60, "encode_seconds": 120, "preset": "HD"}] * 8
+    valid = [{"mbps": 2.0, "ts": now - i} for i in range(3)]
+    common = {"history_entries": history, "window_cfg": None, "now": now}
+    expected = compute_queue_runway(
+        jobs, throughput_stats={"recent_downloads": valid, "recent_uploads": valid}, **common,
+    )
+    future_samples = valid + [{"mbps": 1000, "ts": now + i + 1} for i in range(8)]
+    assert compute_queue_runway(
+        jobs, throughput_stats={"recent_downloads": future_samples, "recent_uploads": future_samples}, **common,
+    ) == expected
+    mixed = [
+        {"mbps": str(r["mbps"]), "ts": str(r["ts"])} for r in valid
+    ] + [
+        {"mbps": 1000, "ts": now + 1},
+        {"mbps": 1000, "ts": now + 10},
+        {"mbps": 1000, "ts": now + 20},
+        {"mbps": 1000, "ts": now - 86401},
+        {"mbps": float("inf"), "ts": now},
+        {"mbps": True, "ts": now},
+        {"mbps": 1000, "ts": True},
+        {"mbps": 1000, "ts": "invalid"},
+        None,
+    ]
+    actual = compute_queue_runway(
+        jobs, throughput_stats={"recent_downloads": mixed, "recent_uploads": mixed}, **common,
+    )
+    assert actual == expected
+    assert actual["sample_coverage"] == "medium"
+
+
+def test_runway_does_not_claim_coverage_from_invalid_legacy_transfer_totals():
+    now = 1_800_000_000.0
+    jobs = [{"size_bytes": 1024**3, "media_seconds": 120}] * 100
+    history = [{"timestamp": now, "media_seconds": 120, "encode_seconds": 200}] * 8
+    common = {"history_entries": history, "window_cfg": None, "now": now}
+    expected = compute_queue_runway(jobs, throughput_stats={}, **common)
+    assert compute_queue_runway(
+        jobs, throughput_stats={"dl_samples": "8", "rolling_dl_mbps": "inf",
+                                "ul_samples": True, "rolling_ul_mbps": "bad"}, **common,
+    ) == expected
+    assert compute_queue_runway(
+        jobs, throughput_stats={"recent_downloads": None, "recent_uploads": "bad"}, **common,
+    ) == expected
+    measured = {"dl_samples": 8, "rolling_dl_mbps": 4, "ul_samples": 8, "rolling_ul_mbps": 3}
+    assert compute_queue_runway(
+        jobs, throughput_stats={k: str(v) for k, v in measured.items()}, **common,
+    ) == compute_queue_runway(jobs, throughput_stats=measured, **common)

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 RATE = 16000
 WINDOW = 45
@@ -56,9 +57,7 @@ def probe_duration(source, audio_track, max_duration):
     return duration
 
 
-def decode_pcm(source, track, start, end):
-    import numpy as np
-
+def decode_pcm_bytes(source, track, start, end):
     # Decode only independently bounded local PCM, not the whole movie into RAM.
     result = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
@@ -70,7 +69,85 @@ def decode_pcm(source, track, start, end):
     )
     if len(result.stdout) > 2 * RATE * (end - start + 1):
         raise ValueError("Decoded audio exceeded its window")
-    return np.frombuffer(result.stdout, dtype="<i2").astype(np.float32) / 32768
+    return result.stdout
+
+
+def decode_pcm(source, track, start, end):
+    import numpy as np
+    return np.frombuffer(decode_pcm_bytes(source, track, start, end), dtype="<i2").astype(np.float32) / 32768
+
+
+def cpp_cues(data, start, end, left, right):
+    """Validate native word timestamps and combine owned words into readable cues."""
+    if data.get("model", {}).get("multilingual") is not False or data.get("params", {}).get("language") != "en":
+        raise ValueError("Use an English-only whisper.cpp model")
+    entries = data.get("transcription")
+    if not isinstance(entries, list) or len(entries) > 10000:
+        raise ValueError("Invalid native transcription result")
+    if entries and data.get("result", {}).get("language") != "en":
+        raise ValueError("Unexpected native transcription language")
+    words = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        offsets = item.get("offsets")
+        if not isinstance(offsets, dict):
+            continue
+        a, b = offsets.get("from"), offsets.get("to")
+        if type(a) is not int or type(b) is not int or b <= a:
+            continue
+        a, b = start + a / 1000, start + b / 1000
+        raw = item.get("text")
+        if not isinstance(raw, str) or a < start - .05 or b > end + .05 or not left <= (a + b) / 2 < right:
+            continue
+        text = re.sub(r"[\x00-\x1f\x7f]+", " ", raw).strip()
+        if not text:
+            continue
+        a, b = max(left, a), min(right, b)
+        if words and (len(" ".join(w[2] for w in words)) + len(text) + 1 > 48 or b - words[0][0] > 5):
+            yield words[0][0], words[-1][1], " ".join(w[2] for w in words)
+            words = []
+        words.append((a, b, text))
+    if words:
+        yield words[0][0], words[-1][1], " ".join(w[2] for w in words)
+
+
+def native_segments(args, source, output, duration):
+    # The native engine is optional and expressly pre-provisioned by the caller.
+    # No downloads, services or additional default dependencies.
+    cli = Path(args.whisper_cli).resolve(strict=True)
+    model = Path(args.model).resolve(strict=True)
+    vad = Path(args.vad_model).resolve(strict=True)
+    if not all(p.is_file() for p in (cli, model, vad)) or not os.access(cli, os.X_OK):
+        raise ValueError("Provide local whisper-cli, English-only GGML model and VAD files")
+    _, beam = PROFILES[args.profile]
+    # Native decoding has a larger memory footprint. Always limit it to a
+    # 24s core plus overlap even in the balanced mode.
+    for start, end, left, right in windows(duration, 24):
+        pcm = decode_pcm_bytes(source, args.audio_track, start, end)
+        if not pcm:
+            continue
+        with tempfile.TemporaryDirectory(prefix="native-", dir=output) as work:
+            path = Path(work)
+            wav = path / "window.wav"
+            with wave.open(str(wav), "wb") as stream:
+                stream.setnchannels(1)
+                stream.setsampwidth(2)
+                stream.setframerate(RATE)
+                stream.writeframes(pcm)
+            result = path / "words"
+            subprocess.run(
+                [str(cli), "-m", str(model), "-f", str(wav), "-l", "en", "-t", "1",
+                 "-bs", str(beam), "-ng", "--vad", "-vm", str(vad), "-nf", "-mc", "0",
+                 "-ml", "1", "-sow", "-oj", "-of", str(result)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=180, check=True,
+            )
+            with (path / "words.json").open("rb") as stream:
+                raw = stream.read(1_000_001)
+            if len(raw) > 1_000_000:
+                raise ValueError("Native result exceeded its window limit")
+            yield from cpp_cues(json.loads(raw), start, end, left, right)
 
 
 def owned_cues(segments, start, end, left, right):
@@ -132,54 +209,56 @@ def render_cues(cues):
     return srt.getvalue(), txt.getvalue(), count
 
 
-def time_budget(duration):
+def time_budget(duration, backend="faster-whisper"):
     """Scale a default local-only deadline with the input; never unbounded."""
     if not math.isfinite(duration) or not 0 < duration <= MAX_DURATION:
         raise ValueError("Invalid media duration")
-    return min(MAX_TIMEOUT, max(900, math.ceil(duration + 120)))
+    factor = 2.5 if backend == "whispercpp" else 1
+    return min(MAX_TIMEOUT, max(900, math.ceil(duration * factor + 120)))
 
 
-def worker(args, output):
+def faster_whisper_segments(args, source, duration):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
     if not model_path.is_dir() or any(not (model_path / name).is_file() for name in required):
         raise ValueError("A complete local CTranslate2 model is required")
-    source = Path(args.source).resolve(strict=True)
-    if not source.is_file():
-        raise ValueError("Choose a regular local media file")
-    duration = probe_duration(source, args.audio_track, args.max_duration)
     from faster_whisper import WhisperModel
 
     model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
                          cpu_threads=1, num_workers=1, local_files_only=True)
     if list(model.supported_languages) != ["en"]:
         raise ValueError("Use an English-only model (base.en recommended)")
-
     core, beam = PROFILES[args.profile]
+    for start, end, left, right in windows(duration, core):
+        samples = decode_pcm(source, args.audio_track, start, end)
+        if not samples.size:
+            continue
+        segments, _ = model.transcribe(
+            samples, language="en", task="transcribe", beam_size=beam,
+            vad_filter=True, word_timestamps=True, temperature=0,
+            condition_on_previous_text=False, no_speech_threshold=0.6,
+            log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
+        )
+        yield from owned_cues(segments, start, end, left, right)
 
-    def collect():
-        for start, end, left, right in windows(duration, core):
-            samples = decode_pcm(source, args.audio_track, start, end)
-            if not samples.size:
-                continue
-            segments, _ = model.transcribe(
-                samples, language="en", task="transcribe", beam_size=beam,
-                vad_filter=True, word_timestamps=True, temperature=0,
-                condition_on_previous_text=False, no_speech_threshold=0.6,
-                log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
-            )
-            yield from owned_cues(segments, start, end, left, right)
 
+def worker(args, output):
+    source = Path(args.source).resolve(strict=True)
+    if not source.is_file():
+        raise ValueError("Choose a regular local media file")
+    duration = probe_duration(source, args.audio_track, args.max_duration)
+    cues = native_segments(args, source, output, duration) if args.backend == "whispercpp" else faster_whisper_segments(args, source, duration)
     # Files remain hidden in the temporary workspace until the supervisor
     # verifies success. A timeout/overflow never publishes partial sidecars.
     with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
          (output / "transcript.txt").open("w", encoding="utf-8") as txt:
-        count = write_cues(collect(), srt, txt)
+        count = write_cues(cues, srt, txt)
     # Use a private metrics file; native libraries may write arbitrary console warnings.
     import resource
     (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count,
-                      "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}), encoding="utf-8")
+                      "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
+                      "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
 
 def terminate(process):
@@ -212,7 +291,9 @@ def supervise(args, output):
                ORT_DISABLE_TELEMETRY="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     command = [sys.executable, str(Path(__file__).resolve()), str(Path(args.source).resolve()),
                "--model", str(Path(args.model).resolve()), "--audio-track", str(args.audio_track),
-               "--max-duration", str(args.max_duration), "--profile", args.profile, "--worker-output", str(output)]
+               "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
+    if args.backend == "whispercpp":
+        command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()), "--vad-model", str(Path(args.vad_model).resolve())])
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
     available = cgroup_available_mib()
@@ -221,7 +302,7 @@ def supervise(args, output):
     if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
         raise RuntimeError("Unable to establish container memory headroom")
     duration = probe_duration(Path(args.source).resolve(), args.audio_track, args.max_duration)
-    timeout = args.timeout if args.timeout is not None else time_budget(duration)
+    timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
     peak = 0
     p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
@@ -252,7 +333,7 @@ def supervise(args, output):
             raise RuntimeError("Offline transcription worker failed; confirm local model, audio track and dependencies")
         with (output / "metrics.json").open("rb") as stream:
             report = json.loads(stream.read(4096))
-        if report["worker_peak_mib"] > args.memory_mib:
+        if max(report["worker_peak_mib"], report["child_peak_mib"]) > args.memory_mib:
             raise RuntimeError("Worker exceeded configured memory threshold")
         report["sampled_tree_peak_mib"] = round(peak / 1024**2, 1)
         report["wall_seconds"] = round(time.monotonic() - start, 2)
@@ -261,10 +342,19 @@ def supervise(args, output):
         terminate(p)
 
 
+def request_stop(_signum, _frame):
+    # The supervisor's finally block kills its isolated worker group and the
+    # temporary output directory is removed before exiting.
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="Authorized local audio/video file")
-    parser.add_argument("--model", required=True, help="Pre-provisioned local English-only CTranslate2 model")
+    parser.add_argument("--model", required=True, help="Pre-provisioned local English-only model")
+    parser.add_argument("--backend", choices=("faster-whisper", "whispercpp"), default="faster-whisper")
+    parser.add_argument("--whisper-cli", help="Local native whisper-cli executable")
+    parser.add_argument("--vad-model", help="Local native GGML VAD model")
     parser.add_argument("--output-dir", type=Path, default=Path("."))
     parser.add_argument("--audio-track", type=int, default=0)
     parser.add_argument("--profile", choices=PROFILES, default="balanced",
@@ -274,6 +364,8 @@ def main(argv=None):
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):
+        parser.error("Native backend requires --whisper-cli and --vad-model")
     if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION
             and (args.timeout is None or 1 <= args.timeout <= MAX_TIMEOUT) and 128 <= args.memory_mib <= 2048):
         parser.error("Invalid resource or audio track bounds")
@@ -283,6 +375,7 @@ def main(argv=None):
         if args.worker_output is not None:
             worker(args, args.worker_output)
             return 0
+        signal.signal(signal.SIGTERM, request_stop)
         source = Path(args.source).resolve(strict=True)
         if not source.is_file():
             raise ValueError("Choose a regular local media file")
@@ -296,6 +389,8 @@ def main(argv=None):
             path = Path(tmp)
             report = supervise(args, path)
             # Exclusive links prevent silently overwriting an existing sidecar.
+            # Defer cancellation just during this tiny two-file commit/rollback.
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
             created = []
             try:
                 for src, target in zip(("captions.srt", "transcript.txt"), targets):
@@ -305,8 +400,13 @@ def main(argv=None):
                 for target in created:
                     target.unlink(missing_ok=True)
                 raise
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         print(json.dumps(report))
         return 0
+    except KeyboardInterrupt:
+        print("Transcription cancelled; no incomplete sidecars published", file=sys.stderr)
+        return 130
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ImportError) as exc:
         # Expected diagnostics only; do not include arbitrary media names.
         print(f"Transcription failed: {exc}", file=sys.stderr)

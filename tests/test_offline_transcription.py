@@ -1,14 +1,16 @@
 """Pure regression coverage; no model, media download, or optional imports."""
 from io import StringIO
+import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, local_progress, main,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, faster_whisper_segments, local_progress, main, native_segments,
     owned_cues, read_local_progress, render_cues,
     time_budget, windows, write_cues,
 )
@@ -148,6 +150,66 @@ class OfflineTranscriptionTests(unittest.TestCase):
             self.assertNotIn("100%", stderr.getvalue())
             self.assertFalse((root / "example.srt").exists())
             self.assertFalse((root / "example.txt").exists())
+
+    def test_faster_skips_exact_silence_not_low_volume(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+                (root / name).touch()
+            model = Mock(supported_languages=["en"])
+            model.transcribe.return_value = ([], None)
+            fake_runtime = SimpleNamespace(WhisperModel=Mock(return_value=model))
+            muted = Mock(size=100)
+            muted.any.return_value = False
+            nonzero = Mock(size=100)
+            nonzero.any.return_value = True
+            finished = Mock()
+            args = SimpleNamespace(model=str(root), profile="accurate", audio_track=0)
+            with patch.dict(sys.modules, {"faster_whisper": fake_runtime}), \
+                 patch("scripts.transcribe_video.decode_pcm", side_effect=[muted, nonzero, muted]):
+                self.assertEqual(list(faster_whisper_segments(args, root / "fixture.wav", 60, finished)), [])
+            model.transcribe.assert_called_once()
+            self.assertIs(model.transcribe.call_args.args[0], nonzero)
+            self.assertEqual(finished.call_count, 3)
+            self.assertEqual([call.kwargs.get("silent", False) for call in finished.call_args_list], [True, False, True])
+
+    def test_native_validates_first_silence_and_preserves_nonzero_context(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("cli", "model.bin", "vad.bin"):
+                (root / name).touch()
+            (root / "cli").chmod(0o700)
+            args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
+                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0)
+            def fake_run(command, **_kwargs):
+                path = Path(command[command.index("-of") + 1] + ".json")
+                path.write_text(json.dumps({
+                    "model": {"multilingual": False}, "params": {"language": "en"},
+                    "result": {"language": "en"}, "transcription": [
+                        {"offsets": {"from": 4000, "to": 4500}, "text": "hello"}
+                    ]}), encoding="utf-8")
+            zeros = bytes(20)
+            quiet_pcm = bytes(18) + b"\x01\x00"
+            finished = Mock()
+            with patch("scripts.transcribe_video.decode_pcm_bytes", side_effect=[zeros, zeros, quiet_pcm]), \
+                 patch("scripts.transcribe_video.subprocess.run", side_effect=fake_run) as launches:
+                cues = list(native_segments(args, root / "fixture.wav", root, 60, finished))
+            self.assertEqual(launches.call_count, 2)
+            # First model's simulated hallucination on digital silence is never emitted.
+            self.assertEqual(cues, [(49, 49.5, "hello")])
+            self.assertEqual([call.kwargs.get("silent", False) for call in finished.call_args_list], [False, True, False])
+
+            def invalid_model(command, **_kwargs):
+                path = Path(command[command.index("-of") + 1] + ".json")
+                path.write_text(json.dumps({
+                    "model": {"multilingual": True}, "params": {"language": "en"},
+                    "transcription": []
+                }), encoding="utf-8")
+            with patch("scripts.transcribe_video.decode_pcm_bytes", return_value=zeros), \
+                 patch("scripts.transcribe_video.subprocess.run", side_effect=invalid_model) as launches:
+                with self.assertRaisesRegex(ValueError, "English-only"):
+                    list(native_segments(args, root / "fixture.wav", root, 60))
+            self.assertEqual(launches.call_count, 1)
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

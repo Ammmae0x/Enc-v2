@@ -36,6 +36,12 @@ const type=(n,value)=>{n.value=value;n.events.input?.();};
  assert.equal(composerBase,"ffmpeg -i {} -c:v libx265 {}");
  actions.children[0].click();
  let f=fields(); assert.equal(f.length,3);
+ const labels=walk(root).filter(n=>n.tag==="label");
+ assert.equal(labels.length,3);
+ assert.equal(new Set(f.map(n=>n.id)).size,3,"each editor field needs a unique native label target");
+ for(let i=0;i<f.length;i++) {
+  assert.ok(f[i].id && labels[i].htmlFor===f[i].id,"visible label must identify its input");
+ }
  type(f[0],"mobile-test");type(f[1],"new description");type(f[2],"ffmpeg -i {} -c:v libx265 {}");
  const beforeFields=f.slice();
  f[2].focus(); f[2].setSelectionRange(7,12,"backward");f[2].scrollTop=120;

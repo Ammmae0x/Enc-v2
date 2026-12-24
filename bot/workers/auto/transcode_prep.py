@@ -557,6 +557,8 @@ def evaluate_media_os_workflows(
 ) -> dict[str, Any]:
     """Evaluate opt-in DAG workflows (`workflow_engine`) without overriding explicit CLI flags."""
     from bot.utils import workflow_engine
+    from bot.utils.autorule_utils import apply_autorule_actions_to_meta
+    from bot.utils.video_filters import is_hdr_profile
 
     if not workflow_engine.is_enabled():
         return {}
@@ -565,12 +567,14 @@ def evaluate_media_os_workflows(
         return {}
     meta = src_meta if isinstance(src_meta, dict) else {}
     explicit = set(qmeta_dict.get("explicit_fields") or ())
+    if "priority" in explicit:
+        explicit.add("pri")
     item = {
         "id": str(queue_id),
         "name": str(name or ""),
         "size_bytes": int(meta.get("size_bytes") or qmeta_dict.get("size_bytes") or 0),
         "height": int(meta.get("height") or qmeta_dict.get("height") or 0),
-        "hdr": bool(meta.get("is_hdr") or decisions.get("is_hdr")),
+        "hdr": bool(is_hdr_profile(meta) or meta.get("is_hdr") or decisions.get("is_hdr")),
         "codec": str(meta.get("vcodec") or meta.get("codec") or ""),
         "duration_sec": float(input_duration or meta.get("duration") or 0.0),
         "content_class": str(decisions.get("category") or qmeta_dict.get("category") or "general"),
@@ -590,12 +594,12 @@ def evaluate_media_os_workflows(
             if preset_name:
                 qmeta_dict["preset"] = preset_name
                 applied["preset"] = preset_name
-        elif kind == "set_priority" and params.get("priority") is not None and "priority" not in explicit:
-            qmeta_dict["priority"] = params["priority"]
-            applied["priority"] = params["priority"]
-        elif kind == "set_target_size" and params.get("target_size") and "target" not in explicit:
-            qmeta_dict["target_size"] = str(params["target_size"])
-            applied["target_size"] = str(params["target_size"])
+        elif kind == "set_priority" and params.get("priority") is not None:
+            if apply_autorule_actions_to_meta(qmeta_dict, {"pri": params["priority"]}, explicit_fields=explicit):
+                applied["priority"] = params["priority"]
+        elif kind == "set_target_size" and params.get("target_size"):
+            if apply_autorule_actions_to_meta(qmeta_dict, {"target": params["target_size"]}, explicit_fields=explicit):
+                applied["target_size"] = str(params["target_size"])
         elif kind == "adaptive_per_title":
             mode = str(params.get("mode") or "recommend").strip().lower()
             if mode in ("recommend", "auto"):
@@ -662,27 +666,6 @@ async def _evaluate_post_probe_autorules(
         if src_meta is None and dl and await file_io(facade.file_exists, dl):
             src_meta = await facade.probe_media_details(dl)
 
-        if wf_active:
-            try:
-                wf_applied = await file_io(
-                    evaluate_media_os_workflows,
-                    queue_id,
-                    name=name,
-                    src_meta=src_meta,
-                    input_duration=input_duration,
-                    qmeta_dict=qmeta_dict,
-                    decisions=decisions,
-                )
-                if wf_applied and not classify_job and not any(rule_has_probe_matchers(r) for r in rules):
-                    resolved_pre = None
-                    if wf_applied.get("preset"):
-                        p_entry = await file_io(get_preset, wf_applied["preset"])
-                        if isinstance(p_entry, dict) and p_entry.get("command"):
-                            resolved_pre = p_entry["command"]
-                    return wf_applied, resolved_pre, src_meta, qmeta_dict
-            except Exception as wf_exc:  # noqa: BLE001
-                facade.LOGS.debug(f"[workflow_engine] Evaluation skipped: {wf_exc}")
-
         if classify_job:
             if not decisions.get("category"):
                 nsfw_mode = policies.get("nsfw_visual_mode", "off") if mode != "off" else "off"
@@ -713,6 +696,33 @@ async def _evaluate_post_probe_autorules(
             if queue_id is not None and isinstance(qmeta_map, dict):
                 qmeta_map[queue_id] = qmeta_dict
             facade.LOGS.info("Category %s for %s", decisions["category"], name)
+
+        wf_applied = {}
+        if wf_active:
+            try:
+                # Use the available classification before evaluating on-probe rules.
+                # When classification is disabled, only use metadata for workflow matching.
+                wf_decisions = decisions
+                if not decisions.get("category") and not qmeta_dict.get("category"):
+                    kind, _ = classify(name, src_meta or {}, overrides=overrides)
+                    wf_decisions = {**decisions, "category": kind}
+                wf_applied = await file_io(
+                    evaluate_media_os_workflows,
+                    queue_id,
+                    name=name,
+                    src_meta=src_meta,
+                    input_duration=input_duration,
+                    qmeta_dict=qmeta_dict,
+                    decisions=wf_decisions,
+                )
+                if wf_decisions is not decisions:
+                    for key in ("workflow_matches", "workflow_adaptive_mode", "workflow_preprocess"):
+                        if key in wf_decisions:
+                            decisions[key] = wf_decisions[key]
+                if wf_applied and queue_id is not None and isinstance(qmeta_map, dict):
+                    qmeta_map[queue_id] = qmeta_dict
+            except Exception as wf_exc:  # noqa: BLE001
+                facade.LOGS.debug(f"[workflow_engine] Evaluation skipped: {wf_exc}")
         height_val = (
             int((src_meta or {}).get("height") or qmeta_dict.get("height") or 0) or None
         )
@@ -760,12 +770,12 @@ async def _evaluate_post_probe_autorules(
             actions.setdefault("preset", binding["preset"])
         if "auto_spoiler" in binding and qmeta_dict.get("spoiler") is None:
             actions.setdefault("spoiler", binding["auto_spoiler"])
-        if not actions:
+        if not actions and not wf_applied:
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
-        applied = apply_autorule_actions_to_meta(
+        applied = {**wf_applied, **apply_autorule_actions_to_meta(
             qmeta_dict, actions, explicit_fields=explicit_fields
-        )
+        )}
         if applied and queue_id is not None and isinstance(qmeta_map, dict):
             qmeta_map[queue_id] = qmeta_dict
 

@@ -1,6 +1,8 @@
 """Prepare, encode and verify a local delivery artifact."""
 from __future__ import annotations
 
+import math
+
 from . import transcode as tc
 
 
@@ -87,7 +89,7 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
         media_studio_pipeline,
         preprocess_studio,
     )
-    from bot.utils.target_size import replace_crf_in_command
+    from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
     jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
 
@@ -138,8 +140,12 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             if decision is not None:
                 ctx.decisions["adaptive_decision"] = decision.to_dict()
                 ctx.decisions["adaptive_mode"] = decision.mode
+                ctx.decisions["adaptive_applied"] = False
                 if decision.mode == "auto" and not getattr(ctx, "target_size_note", None) and not _is_ladder_job:
-                    cmd = replace_crf_in_command(cmd, int(round(decision.recommended_crf)))
+                    requested_crf = int(round(decision.recommended_crf))
+                    cmd = replace_crf_in_command(cmd, requested_crf)
+                    actual_crf = _extract_numeric_crf(cmd)
+                    ctx.decisions["adaptive_applied"] = bool(actual_crf and actual_crf[1] == requested_crf)
                 if job_timeline.is_enabled() and jid:
                     await tc.asyncio.to_thread(
                         job_timeline.record_event,
@@ -196,6 +202,32 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
 
     return cmd
+
+
+def _adaptive_calibration_decision(ctx):
+    """Only calibrate against an encode that actually used the recommendation."""
+    decisions = ctx.decisions
+    decision = decisions.get("adaptive_decision")
+    if not isinstance(decision, dict) or decision.get("mode") != "auto" or not decisions.get("adaptive_applied"):
+        return None
+    if any(getattr(ctx, key, None) for key in ("_ckpt", "kept_original_path", "smart_remuxed", "hw_fallback_used")):
+        return None
+    if decisions.get("quality_retry") or getattr(getattr(ctx, "encode", None), "_oom_fallback_used", False):
+        return None
+    if (getattr(ctx, "_qmeta_job", None) or {}).get("retry_crf") is not None:
+        return None
+    return decision
+
+
+def _encode_duration_ms(ctx) -> float | None:
+    """Do not invent an elapsed duration when either timestamp is unknown."""
+    try:
+        start, end = float(ctx._set), float(ctx.eet)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if not (math.isfinite(start) and math.isfinite(end) and 0 < start <= end):
+        return None
+    return (end - start) * 1000.0
 
 
 async def encode_media(ctx: tc.TranscodeJob):
@@ -1875,17 +1907,18 @@ async def encode_media(ctx: tc.TranscodeJob):
     try:
         from bot.utils import adaptive_brain, job_timeline
 
-        if adaptive_brain.is_enabled() and isinstance(ctx.decisions.get("adaptive_decision"), dict) and _sg_out_b > 0:
+        calibration_decision = _adaptive_calibration_decision(ctx)
+        if adaptive_brain.is_enabled() and calibration_decision is not None and _sg_out_b > 0:
             await tc.asyncio.to_thread(
                 adaptive_brain.record_actual_outcome,
-                ctx.decisions["adaptive_decision"],
+                calibration_decision,
                 _sg_out_b,
                 input_bytes=_sg_in_b,
                 persist=True,
             )
         jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
         if job_timeline.is_enabled() and jid:
-            enc_ms = max(0.0, (float(getattr(ctx, "eet", 0) or tc.time.time()) - float(getattr(ctx, "_set", 0) or 0)) * 1000.0)
+            enc_ms = _encode_duration_ms(ctx)
             saved_pct = round(((_sg_in_b - _sg_out_b) / _sg_in_b) * 100.0, 1) if _sg_in_b > 0 and _sg_out_b > 0 else None
             await tc.asyncio.to_thread(
                 job_timeline.record_event,

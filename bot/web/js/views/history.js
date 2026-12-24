@@ -611,6 +611,7 @@ async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
  toast(`Exported ${count} row(s) to CSV`, "ok");
 }
 const HISTORY_TABLE_SIGNATURES = new WeakMap();
+const HISTORY_PAGER_STATE = new WeakMap();
 function renderHistory(d) {
  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
  const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -759,12 +760,32 @@ function renderHistory(d) {
   HISTORY_TABLE_SIGNATURES.set(tbl, rowSignature);
  }
  const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
- const pager = el("div", "pager"), pb = el("div", "cell-actions");
- const prev = btn("Previous", () => { S.hist.page = Math.max(1, S.hist.page - 1); return refresh(); }, "btn sm");
- const next = btn("Next", () => { S.hist.page += 1; return refresh(); }, "btn sm");
- prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
- pb.append(prev, next);
- pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
+ let pager = root.querySelector(".history-pager");
+ let pageState = pager && HISTORY_PAGER_STATE.get(pager);
+ if (!pageState) {
+  pager = el("div", "pager history-pager");
+  const pb = el("div", "cell-actions"), label = el("span", "kpi-meta num");
+  label.setAttribute("aria-live", "polite");
+  pageState = { label, page: d.page, pages };
+  const navigate = delta => {
+   const target = pageState.page + delta;
+   // The visible page is authoritative until new results arrive. Repeated
+   // taps must not advance past an outstanding request's target.
+   if (target < 1 || target > pageState.pages || S.hist.page === target) return;
+   S.hist.page = target;
+   return refresh();
+  };
+  pageState.prev = btn("Previous", () => navigate(-1), "btn sm", () => pageState.page <= 1);
+  pageState.next = btn("Next", () => navigate(1), "btn sm", () => pageState.page >= pageState.pages);
+  pb.append(pageState.prev, pageState.next);
+  pager.append(label, pb);
+  HISTORY_PAGER_STATE.set(pager, pageState);
+ }
+ pageState.page = d.page; pageState.pages = pages;
+ const pageLabel = `Page ${d.page} of ${pages} (${d.total || 0} total)`;
+ if (pageState.label.textContent !== pageLabel) pageState.label.textContent = pageLabel;
+ pageState.prev.disabled = d.page <= 1 || pageState.prev.dataset.queueBusy === "true";
+ pageState.next.disabled = d.page >= pages || pageState.next.dataset.queueBusy === "true";
  nodes.push(chartCard, bar, tbl, pager);
  if (d.analytics) nodes.push(analyticsCard(d.analytics));
  else if (d.secondaryPending) {

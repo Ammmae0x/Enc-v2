@@ -756,6 +756,7 @@ def build_sample_segment_args(
     src_height: int = 720,
     allow_drawtext: bool = True,
     threads: int | None = None,
+    faststart: bool = True,
 ) -> list[str]:
     """Build FFmpeg exec argv for extracting/encoding a single sample segment."""
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
@@ -812,7 +813,9 @@ def build_sample_segment_args(
     else:
         argv.append("-an")
 
-    argv.extend(["-movflags", "+faststart", str(seg_out)])
+    if faststart:
+        argv.extend(["-movflags", "+faststart"])
+    argv.append(str(seg_out))
     return argv
 
 
@@ -876,6 +879,9 @@ async def generate_sample_montage(
                 src_height=src_height,
                 allow_drawtext=allow_drawtext,
                 threads=threads,
+                # Multi-clip samples are private intermediates. The final
+                # concat alone needs a browser-ready moov atom at the front.
+                faststart=total_segs == 1,
             )
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv), timeout=180.0)
             if (rc != 0 or not await file_io(os.path.isfile, seg_path) or await file_io(os.path.getsize, seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
@@ -892,6 +898,7 @@ async def generate_sample_montage(
                     src_height=src_height,
                     allow_drawtext=False,
                     threads=threads,
+                    faststart=total_segs == 1,
                 )
                 rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv_retry), timeout=180.0)
 
@@ -921,6 +928,13 @@ async def generate_sample_montage(
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(concat_argv), timeout=180.0)
             if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
                 raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
+            # The final MP4 is now complete. Release this run's scratch clips
+            # before the potentially long upload, without touching its source.
+            for scratch in (*seg_paths, list_file):
+                try:
+                    await file_io(Path(scratch).unlink, missing_ok=True)
+                except OSError as exc:
+                    LOGS.debug("[sample_utils] Failed to release sample scratch: %s", exc)
             return out_path, segments, drawtext_fallback_used
 
         # Fast mode uses MKV intermediate slices so MKV-only codecs never crash;

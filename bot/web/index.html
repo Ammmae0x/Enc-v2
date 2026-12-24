@@ -62,7 +62,10 @@
             <span class="workspace-eyebrow">Enc Control Room</span>
             <div class="view-title-row">
               <h1 id="view-title">Overview</h1>
-              <button type="button" class="btn ghost sm quick-nav-trigger" id="quick-nav-toggle" aria-haspopup="dialog" aria-controls="quick-nav-dialog" aria-expanded="false" aria-keyshortcuts="Control+K Meta+K"><span>Jump to</span><kbd aria-hidden="true">Ctrl K</kbd></button>
+              <div class="workspace-actions">
+                <button type="button" class="btn ghost sm quick-nav-trigger" id="quick-nav-toggle" aria-haspopup="dialog" aria-controls="quick-nav-dialog" aria-expanded="false" aria-keyshortcuts="Control+K Meta+K"><span>Jump to</span><kbd aria-hidden="true">Ctrl K</kbd></button>
+                <button type="button" class="btn ghost sm display-trigger" id="display-toggle" aria-haspopup="dialog" aria-controls="display-dialog" aria-expanded="false">Display</button>
+              </div>
             </div>
             <p class="view-sub" id="view-sub">Live job controls and container telemetry</p>
           </div>
@@ -98,6 +101,35 @@
     <p class="kpi-meta" id="quick-nav-count" role="status" aria-live="polite"></p>
     <div class="quick-nav-results" id="quick-nav-results" role="group" aria-label="Matching sections"></div>
     <p class="kpi-meta quick-nav-hint">Enter opens the first match · ↑ ↓ navigate · Esc closes</p>
+  </dialog>
+
+  <dialog class="studio display-dialog" id="display-dialog" aria-labelledby="display-title">
+    <div class="quick-nav-head"><h2 id="display-title">Workspace appearance</h2><button type="button" class="btn ghost sm" id="display-close">Close</button></div>
+    <p class="kpi-meta">Applies instantly on this browser only. Does not change encoding settings or the queue.</p>
+    <div class="display-section" role="group" aria-labelledby="display-theme-label">
+      <strong id="display-theme-label">Color theme</strong>
+      <div class="display-choices theme-choices">
+        <button type="button" class="display-choice" data-display-theme="dark"><span class="theme-swatch cobalt"></span><strong>Cobalt</strong><small>Dark</small></button>
+        <button type="button" class="display-choice" data-display-theme="light"><span class="theme-swatch porcelain"></span><strong>Porcelain</strong><small>Light</small></button>
+        <button type="button" class="display-choice" data-display-theme="dusk"><span class="theme-swatch dusk"></span><strong>Dusk</strong><small>Warm dark</small></button>
+      </div>
+    </div>
+    <div class="display-section" role="group" aria-labelledby="display-density-label">
+      <strong id="display-density-label">Information density</strong>
+      <div class="display-choices">
+        <button type="button" class="display-choice" data-display-density="comfortable"><strong>Comfortable</strong><small>Spacious cards</small></button>
+        <button type="button" class="display-choice" data-display-density="compact"><strong>Compact</strong><small>More data on screen</small></button>
+      </div>
+    </div>
+    <div class="display-section" role="group" aria-labelledby="display-width-label">
+      <strong id="display-width-label">Desktop workspace width</strong>
+      <div class="display-choices">
+        <button type="button" class="display-choice" data-display-width="standard"><strong>Standard</strong><small>Readable width</small></button>
+        <button type="button" class="display-choice" data-display-width="wide"><strong>Wide</strong><small>Use available space</small></button>
+      </div>
+      <p class="kpi-meta">Mobile layout is unchanged by this option.</p>
+    </div>
+    <div class="display-footer"><span id="display-status" class="kpi-meta" role="status" aria-live="polite">Saved on this browser</span><button type="button" class="btn sm" id="display-reset">Reset appearance</button></div>
   </dialog>
 
   <div class="modal-backdrop" id="confirm-modal" hidden>

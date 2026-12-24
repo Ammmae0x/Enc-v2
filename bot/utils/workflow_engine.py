@@ -73,27 +73,30 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
             _loaded = False
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            from bot.utils import db_utils
+        from bot.utils.media_report_store import read_media_store
 
-            if not db_utils.is_mongo_store_active():
-                return
-        raw = local_db_utils.read_store(STORE_KEY, None)
-        _loaded = True
+        configured, raw = read_media_store(STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if raw is not None and not isinstance(raw, list):
+            raise ValueError("Invalid stored media collection")
         if isinstance(raw, list):
             _workflows.clear()
             for row in raw[:MAX_WORKFLOWS]:
                 if isinstance(row, dict):
                     _workflows.append(row)
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001
         import logging
         logging.getLogger(__name__).debug("Failed to load workflows: %s", exc)
+        return False
 
 
 def _validate_bounded_value(val: Any, *, depth: int = 0) -> Any:
@@ -517,7 +520,8 @@ def list_workflows(*, include_legacy: bool = True) -> list[dict[str, Any]]:
 def save_workflow(raw: dict[str, Any]) -> dict[str, Any]:
     wf = validate_workflow(raw)
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Workflow storage could not be loaded")
         updated = [r for r in _workflows if r.get("id") != wf["id"]]
         if len(updated) >= MAX_WORKFLOWS:
             raise ValueError(f"Maximum {MAX_WORKFLOWS} workflows reached")
@@ -533,7 +537,8 @@ def save_workflow(raw: dict[str, Any]) -> dict[str, Any]:
 def delete_workflow(workflow_id: str) -> bool:
     wid = str(workflow_id or "").strip()
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Workflow storage could not be loaded")
         updated = [r for r in _workflows if r.get("id") != wid]
         if len(updated) == len(_workflows):
             return False

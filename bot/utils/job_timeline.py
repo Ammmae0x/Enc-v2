@@ -100,28 +100,32 @@ def _trim_store_locked() -> None:
         total -= size + (1 if _jobs else 0)
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            from bot.utils import db_utils
+        from bot.utils.media_report_store import read_media_store
 
-            if not db_utils.is_mongo_store_active():
-                return
-        rows = local_db_utils.read_store(STORE_KEY, None)
-        _loaded = True
-        if not isinstance(rows, list):
-            return
+        configured, rows = read_media_store(STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if rows is not None and not isinstance(rows, list):
+            raise ValueError("Invalid stored media collection")
+        if rows is None:
+            _loaded = True
+            return True
         for row in rows[-MAX_JOBS:]:
             if isinstance(row, dict) and isinstance(row.get("job_id"), str) and row["job_id"]:
                 _jobs[row["job_id"]] = row
         _trim_store_locked()
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001 - timeline is strictly best-effort
         import logging
         logging.getLogger(__name__).debug("Failed to load job timelines: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -180,7 +184,8 @@ def record_event(
         ev["detail"] = str(detail).strip()[:MAX_DETAIL_LEN]
 
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            return None
         entry = _jobs.get(jid)
         if entry is None:
             entry = {
@@ -241,7 +246,8 @@ def flush() -> bool:
     if not is_enabled():
         return False
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            return False
         _trim_store_locked()
         return _persist_locked()
 

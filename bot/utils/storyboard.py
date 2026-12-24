@@ -37,26 +37,29 @@ def is_enabled(state: Any = None) -> bool:
     return bool(getattr(state, "storyboard_enabled", False))
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            from bot.utils import db_utils
+        from bot.utils.media_report_store import read_media_store
 
-            if not db_utils.is_mongo_store_active():
-                return
-        raw = local_db_utils.read_store(TAGS_STORE_KEY, None)
-        _loaded = True
+        configured, raw = read_media_store(TAGS_STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:500]:
                 if isinstance(k, str) and isinstance(v, list):
                     _manual_tags[k] = [str(t) for t in v[:MAX_TAGS_PER_ITEM]]
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001
         import logging
         logging.getLogger(__name__).debug("Failed to load storyboard manual tags: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -122,7 +125,8 @@ def set_manual_tags(history_id: str, tags: list[str]) -> list[str]:
         raise ValueError("tags must be a list of strings")
     cleaned = list(dict.fromkeys(normalize_tag(t) for t in tags))[:MAX_TAGS_PER_ITEM]
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Tag storage could not be loaded")
         updated = dict(_manual_tags)
         if cleaned:
             updated[hid] = cleaned

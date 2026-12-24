@@ -55,26 +55,29 @@ def bucket_key(
     )
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            from bot.utils import db_utils
+        from bot.utils.media_report_store import read_media_store
 
-            if not db_utils.is_mongo_store_active():
-                return
-        raw = local_db_utils.read_store(CALIBRATION_STORE_KEY, None)
-        _loaded = True
+        configured, raw = read_media_store(CALIBRATION_STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:MAX_CALIBRATION_BUCKETS]:
                 if isinstance(k, str) and isinstance(v, dict):
                     _calibration[k] = dict(v)
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001 - best-effort priors
         import logging
         logging.getLogger(__name__).debug("Failed to load adaptive calibration: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -329,7 +332,8 @@ def record_actual_outcome(
     abs_err_pct = round(abs(delta_mb) / actual_mb * 100.0, 1)
 
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Calibration storage could not be loaded")
         existing = dict(_calibration.get(key) or {"count": 0, "ratio_bias": 1.0, "mae_mb": 0.0, "mape_pct": 0.0})
         cnt = int(existing.get("count", 0))
         if cnt == 0:

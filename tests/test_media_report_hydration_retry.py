@@ -1,0 +1,93 @@
+"""Configured media report storage errors must never become empty-cache writes."""
+from unittest.mock import Mock
+
+import pytest
+
+from bot.utils import adaptive_brain, db_utils, job_timeline, local_db_utils, storyboard, workflow_engine
+
+
+@pytest.fixture
+def transient_media_store(monkeypatch):
+    collections = {
+        "history_manual_tags": {"old-history": ["#keep"]},
+        "workflows": [{"id": "old-workflow", "priority": 10}],
+        "job_timelines": [{"job_id": "old-job", "events": [], "meta": {}}],
+        "adaptive_calibration": {"old-bucket": {"count": 1, "ratio_bias": 1.0}},
+    }
+    modules = (adaptive_brain, job_timeline, storyboard, workflow_engine)
+    for module in modules:
+        module.reset_memory()
+    failing = True
+
+    def load(name, default):
+        if failing:
+            raise OSError("synthetic storage read failure")
+        return collections.get(name, default)
+
+    def recover():
+        nonlocal failing
+        failing = False
+
+    monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (None, False))
+    monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: True)
+    monkeypatch.setattr(db_utils, "read_mongo_store", load)
+    write = Mock(return_value=True)
+    monkeypatch.setattr(local_db_utils, "_commit", write)
+    try:
+        yield recover, write
+    finally:
+        for module in modules:
+            module.reset_memory()
+
+
+def test_tags_retry_and_keep_previous_collection(transient_media_store):
+    recover, write = transient_media_store
+    with pytest.raises(RuntimeError):
+        storyboard.set_manual_tags("new-history", ["favorite"])
+    write.assert_not_called()
+    assert not storyboard._loaded
+    recover()
+    assert storyboard.set_manual_tags("new-history", ["favorite"]) == ["#favorite"]
+    assert write.call_args.kwargs["history_manual_tags"] == {
+        "old-history": ["#keep"], "new-history": ["#favorite"],
+    }
+
+
+def test_workflow_retry_does_not_overwrite_saved_rules(transient_media_store):
+    recover, write = transient_media_store
+    rule = {
+        "id": "new-workflow", "name": "Synthetic rule", "trigger": "on_probe",
+        "condition": {"field": "height", "op": ">=", "value": 1080},
+        "actions": [{"type": "select_preset", "params": {"preset": "hevc_bal"}}],
+    }
+    with pytest.raises(RuntimeError):
+        workflow_engine.save_workflow(rule)
+    write.assert_not_called()
+    assert not workflow_engine._loaded
+    recover()
+    workflow_engine.save_workflow(rule)
+    assert {r["id"] for r in write.call_args.kwargs["workflows"]} == {"old-workflow", "new-workflow"}
+
+
+def test_timeline_retry_does_not_flush_empty_cache(transient_media_store, monkeypatch):
+    recover, write = transient_media_store
+    monkeypatch.setattr(job_timeline, "is_enabled", lambda *a, **kw: True)
+    assert job_timeline.record_event("new-job", "encoded", persist=True) is None
+    assert not job_timeline.flush()
+    write.assert_not_called()
+    assert not job_timeline._loaded
+    recover()
+    assert job_timeline.record_event("new-job", "encoded", persist=True)
+    assert {r["job_id"] for r in write.call_args.kwargs["job_timelines"]} == {"old-job", "new-job"}
+
+
+def test_calibration_retry_preserves_other_buckets(transient_media_store):
+    recover, write = transient_media_store
+    decision = {"bucket_key": "new-bucket", "predicted_output_mb": 1.0}
+    with pytest.raises(RuntimeError):
+        adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
+    write.assert_not_called()
+    assert not adaptive_brain._loaded
+    recover()
+    adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
+    assert set(write.call_args.kwargs["adaptive_calibration"]) == {"old-bucket", "new-bucket"}

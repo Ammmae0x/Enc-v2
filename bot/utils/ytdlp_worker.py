@@ -1,10 +1,13 @@
 """Isolated yt-dlp process. The parent authorizes URLs and TCP destinations over stdio."""
 
 import contextlib
+import http.client
+import importlib.util
 import ipaddress
 import itertools
 import json
 import os
+import queue
 import re
 import ssl
 import sys
@@ -12,10 +15,13 @@ import threading
 import time
 import traceback
 import urllib.parse
+from pathlib import Path
 
 _channel = threading.Lock()
 _PROGRESS_INTERVAL = 0.4
 _MAX_NO_ALPN_HOSTS = 128
+_RANGE_CHUNK_SIZE = 4 * 1024 * 1024
+_DEFAULT_BUFFER_SIZE = 262144
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SCRUB_PATTERNS = (
     (
@@ -34,7 +40,7 @@ _SCRUB_PATTERNS = (
     (re.compile(r"\b\d{6,14}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED_BOT_TOKEN]"),
     (
         re.compile(
-            r"(?i)(?<![a-z0-9_])((?:api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
+            r"(?i)(?<![a-z0-9_])((?:account[_-]?token|api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|ex|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
         ),
         r"\1[REDACTED]",
     ),
@@ -240,14 +246,298 @@ def _build_no_alpn_ssl_context(handler, *, legacy_ssl_support=None):
     return ctx
 
 
+def _load_filehost_extractors():
+    """Load sibling filehost_extractors.py safely under `python3 -I` isolated mode."""
+    mod_path = Path(__file__).with_name("filehost_extractors.py")
+    if not mod_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("filehost_extractors", str(mod_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _KeepAlivePool:
+    """Bounded per-thread HTTP/HTTPS keep-alive connection pool with clean teardown."""
+
+    def __init__(self, *, max_per_thread=8, idle_timeout=30.0):
+        self._tls = threading.local()
+        self._all_lock = threading.Lock()
+        self._all_conns = set()
+        self._closed = False
+        self._max_per_thread = max_per_thread
+        self._idle_timeout = idle_timeout
+
+    def _bucket(self):
+        bucket = getattr(self._tls, "idle", None)
+        if bucket is None:
+            bucket = {}
+            self._tls.idle = bucket
+        return bucket
+
+    def take(self, key):
+        with self._all_lock:
+            if self._closed:
+                return None
+        bucket = self._bucket()
+        now = time.monotonic()
+        entries = bucket.get(key)
+        while entries:
+            conn, ts = entries.pop()
+            with self._all_lock:
+                self._all_conns.discard(conn)
+            if now - ts <= self._idle_timeout and getattr(conn, "sock", None) is not None:
+                return conn
+            with contextlib.suppress(OSError):
+                conn.close()
+        return None
+
+    def put(self, key, conn):
+        if getattr(conn, "sock", None) is None:
+            with contextlib.suppress(OSError):
+                conn.close()
+            return
+        with self._all_lock:
+            if self._closed:
+                closed = True
+            else:
+                closed = False
+        if closed:
+            with contextlib.suppress(OSError):
+                conn.close()
+            return
+        bucket = self._bucket()
+        if sum(len(v) for v in bucket.values()) >= self._max_per_thread:
+            with contextlib.suppress(OSError):
+                conn.close()
+            return
+        bucket.setdefault(key, []).append((conn, time.monotonic()))
+        with self._all_lock:
+            if self._closed:
+                self._all_conns.discard(conn)
+                late_close = True
+            else:
+                self._all_conns.add(conn)
+                late_close = False
+        if late_close:
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    def close_all(self):
+        with self._all_lock:
+            self._closed = True
+            conns = list(self._all_conns)
+            self._all_conns.clear()
+        for conn in conns:
+            with contextlib.suppress(OSError):
+                conn.close()
+
+
+def _make_pooled_response(resp, conn, pool, pool_key, url):
+    """Wrap http.client.HTTPResponse in an addinfourl subclass so UrllibRH accepts HTTPError.fp."""
+    import urllib.response
+
+    class _PooledHTTPResponse(urllib.response.addinfourl):
+        def __init__(self):
+            super().__init__(resp, resp.headers, url, resp.status)
+            self._resp = resp
+            self._conn = conn
+            self._pool = pool
+            self._pool_key = pool_key
+            self._returned = False
+            self._eof = False
+            self._closed = False
+            self.reason = resp.reason
+            self.msg = resp.reason
+
+        @property
+        def closed(self):
+            return self._closed
+
+        def readable(self):
+            return True
+
+        def _release(self, *, reuse):
+            if self._returned:
+                return
+            self._returned = True
+            self._closed = True
+            if hasattr(self, "_closer"):
+                self._closer.close_called = True
+            pooled_conn = self._conn
+            self._conn = None
+            with contextlib.suppress(OSError):
+                self._resp.close()
+            if pooled_conn is None:
+                return
+            if (
+                reuse
+                and not getattr(self._resp, "will_close", True)
+                and getattr(pooled_conn, "sock", None) is not None
+            ):
+                self._pool.put(self._pool_key, pooled_conn)
+            else:
+                with contextlib.suppress(OSError):
+                    pooled_conn.close()
+
+        def read(self, amt=None):
+            if self._closed:
+                return b""
+            data = self._resp.read(amt)
+            if not data or self._resp.isclosed():
+                self._eof = True
+                self._release(reuse=True)
+            return data
+
+        def readline(self, limit=-1):
+            if self._closed:
+                return b""
+            data = self._resp.readline(limit)
+            if not data or self._resp.isclosed():
+                self._eof = True
+                self._release(reuse=True)
+            return data
+
+        def readinto(self, b):
+            if self._closed:
+                return 0
+            n = self._resp.readinto(b)
+            if not n or self._resp.isclosed():
+                self._eof = True
+                self._release(reuse=True)
+            return n
+
+        def close(self):
+            if self._returned:
+                return
+            reuse = self._eof or self._resp.isclosed() or self.status in (204, 304)
+            self._release(reuse=reuse)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
+    return _PooledHTTPResponse()
+
+
+def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, no_alpn=False, legacy_ssl=False):
+    """Build a yt-dlp HTTPHandler subclass reusing TCP+TLS sockets across fragments/chunks."""
+    import urllib.error
+
+    class _KeepAliveHTTPHandler(base_http_handler):
+        def _pooled_open(self, conn_factory, req, scheme, *, context=None):
+            if req.headers.get("Ytdl-socks-proxy"):
+                return self.do_open(conn_factory, req, **({"context": context} if context else {}))
+            host_port = req.host
+            if not host_port:
+                raise urllib.error.URLError("no host given")
+            headers = dict(req.unredirected_hdrs)
+            headers.update({k: v for k, v in req.headers.items() if k not in headers})
+            headers = {k.title(): v for k, v in headers.items()}
+            headers["Connection"] = "keep-alive"
+            headers.setdefault("Host", host_port)
+            parsed = urllib.parse.urlsplit(req.get_full_url())
+            hostname = parsed.hostname or host_port
+            port = parsed.port or (443 if scheme == "https" else 80)
+            pool_key = (scheme, hostname.lower(), port, bool(no_alpn), bool(legacy_ssl))
+            method = req.get_method()
+            data = req.data
+            can_retry = method in ("GET", "HEAD", "OPTIONS") and data is None
+
+            for attempt in range(2):
+                conn = pool.take(pool_key)
+                reused = conn is not None
+                if conn is None:
+                    conn = conn_factory(host_port, timeout=req.timeout)
+                    conn._create_connection = create_connection
+                    if self._source_address is not None:
+                        conn.source_address = (self._source_address, 0)
+                try:
+                    conn.request(
+                        method,
+                        req.selector,
+                        body=data,
+                        headers=headers,
+                        encode_chunked=req.has_header("Transfer-encoding"),
+                    )
+                    resp = conn.getresponse()
+                except (
+                    http.client.RemoteDisconnected,
+                    http.client.BadStatusLine,
+                    ConnectionResetError,
+                    BrokenPipeError,
+                ) as exc:
+                    with contextlib.suppress(OSError):
+                        conn.close()
+                    if reused and can_retry and attempt == 0:
+                        continue
+                    raise urllib.error.URLError(exc) from exc
+                except OSError as exc:
+                    with contextlib.suppress(OSError):
+                        conn.close()
+                    if isinstance(exc, PermissionError):
+                        raise
+                    raise urllib.error.URLError(exc) from exc
+                except http.client.HTTPException as exc:
+                    with contextlib.suppress(OSError):
+                        conn.close()
+                    raise urllib.error.URLError(exc) from exc
+
+                wrapped = _make_pooled_response(resp, conn, pool, pool_key, req.get_full_url())
+                if method == "HEAD" or resp.status in (204, 304):
+                    wrapped._eof = True
+                return wrapped
+            raise urllib.error.URLError("Keep-alive retry exhausted")
+
+        def http_open(self, req):
+            if req.headers.get("Ytdl-socks-proxy"):
+                return super().http_open(req)
+            return self._pooled_open(http.client.HTTPConnection, req, "http")
+
+        def https_open(self, req):
+            if req.headers.get("Ytdl-socks-proxy"):
+                return super().https_open(req)
+            ctx = self._context
+            return self._pooled_open(
+                lambda h, timeout=None: http.client.HTTPSConnection(h, timeout=timeout, context=ctx),
+                req,
+                "https",
+                context=ctx,
+            )
+
+    return _KeepAliveHTTPHandler
+
+
+def _parse_content_range_total(header_val):
+    """Extract total byte length from `Content-Range: bytes 0-0/<total>`."""
+    m = re.match(r"^bytes\s+(\d+)-(\d+)/(\d+)$", str(header_val or "").strip(), re.IGNORECASE)
+    if not m:
+        return None
+    start, end, total = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if total <= 0 or end < start:
+        return None
+    return start, end, total
+
+
 def _make_no_alpn_urllib_rh(UrllibRH):
-    """Wrap UrllibRH to retry HTTPS HTTP 410 rejections once without ALPN http/1.1."""
+    """Wrap UrllibRH with keep-alive pooling and HTTP 410 retry without ALPN http/1.1."""
     if not (hasattr(UrllibRH, "_make_sslcontext") and hasattr(UrllibRH, "_send")):
         return UrllibRH
     try:
         from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
     except ImportError:
         return UrllibRH
+
+    real_urllib_rh = None
+    with contextlib.suppress(ImportError):
+        from yt_dlp.networking import _urllib as _ydl_urllib_mod
+
+        real_urllib_rh = _ydl_urllib_mod.UrllibRH
 
     class _NoAlpnRetryUrllibRH(UrllibRH):
         RH_KEY = getattr(UrllibRH, "RH_KEY", "Urllib")
@@ -258,6 +548,7 @@ def _make_no_alpn_urllib_rh(UrllibRH):
             self._tls = threading.local()
             self._state_lock = threading.Lock()
             self._no_alpn_hosts = {}
+            self._conn_pool = _KeepAlivePool()
 
         def _host_needs_no_alpn(self, host):
             if not host:
@@ -287,6 +578,53 @@ def _make_no_alpn_urllib_rh(UrllibRH):
             prev = getattr(self._tls, "build_no_alpn", False)
             self._tls.build_no_alpn = bool(no_alpn)
             try:
+                has_proxy = isinstance(proxies, dict) and any(v for v in proxies.values())
+                if real_urllib_rh is not None and issubclass(UrllibRH, real_urllib_rh) and not has_proxy:
+                    import urllib.request
+
+                    from yt_dlp.networking._helper import create_connection
+                    from yt_dlp.networking._urllib import (
+                        DataHandler,
+                        FileHandler,
+                        FTPHandler,
+                        HTTPCookieProcessor,
+                        HTTPDefaultErrorHandler,
+                        HTTPErrorProcessor,
+                        HTTPHandler,
+                        ProxyHandler,
+                        RedirectHandler,
+                        UnknownHandler,
+                    )
+
+                    ka_cls = _make_keepalive_http_handler(
+                        HTTPHandler,
+                        create_connection,
+                        self._conn_pool,
+                        no_alpn=no_alpn,
+                        legacy_ssl=bool(legacy_ssl_support),
+                    )
+                    opener = urllib.request.OpenerDirector()
+                    handlers = [
+                        ProxyHandler(proxies),
+                        ka_cls(
+                            debuglevel=int(bool(self.verbose)),
+                            context=self._make_sslcontext(legacy_ssl_support=legacy_ssl_support),
+                            source_address=self.source_address,
+                        ),
+                        HTTPCookieProcessor(cookiejar),
+                        DataHandler(),
+                        UnknownHandler(),
+                        HTTPDefaultErrorHandler(),
+                        FTPHandler(),
+                        HTTPErrorProcessor(),
+                        RedirectHandler(),
+                    ]
+                    if self.enable_file_urls:
+                        handlers.append(FileHandler())
+                    for handler in handlers:
+                        opener.add_handler(handler)
+                    opener.addheaders = []
+                    return opener
                 return super()._create_instance(
                     proxies=proxies,
                     cookiejar=cookiejar,
@@ -294,6 +632,16 @@ def _make_no_alpn_urllib_rh(UrllibRH):
                 )
             finally:
                 self._tls.build_no_alpn = prev
+
+        def _clear_instances(self):
+            self._conn_pool.close_all()
+            if hasattr(super(), "_clear_instances"):
+                super()._clear_instances()
+
+        def close(self):
+            self._clear_instances()
+            if hasattr(super(), "close"):
+                super().close()
 
         def _get_instance(self, **kwargs):
             kwargs["no_alpn"] = bool(getattr(self._tls, "no_alpn", False))
@@ -343,6 +691,313 @@ def _make_no_alpn_urllib_rh(UrllibRH):
     return _NoAlpnRetryUrllibRH
 
 
+def _unwrap_permission_error(exc):
+    """Return an underlying PermissionError wrapped by yt-dlp/urllib exceptions, if any."""
+    seen = set()
+    cur = exc
+    for _ in range(6):
+        if cur is None or id(cur) in seen:
+            return None
+        seen.add(id(cur))
+        if isinstance(cur, PermissionError):
+            return cur
+        nxt = getattr(cur, "cause", None) or getattr(cur, "reason", None) or cur.__cause__ or cur.__context__
+        cur = nxt if isinstance(nxt, BaseException) else None
+    return None
+
+
+def _download_ranged_http(
+    ydl,
+    name,
+    info,
+    *,
+    range_connections,
+    threshold_bytes,
+    buffer_size,
+    reserve,
+    chunk_size=_RANGE_CHUNK_SIZE,
+):
+    """Download a large direct HTTP(S) file using bounded parallel byte-range workers writing via os.pwrite.
+
+    Returns (True, True) on success, or None to fall back gracefully to single-stream HttpFD.
+    Raises PermissionError immediately on SSRF blocks and OSError on low disk headroom.
+    """
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
+    from yt_dlp.networking.exceptions import IncompleteRead, TransportError
+
+    url = str(info.get("url") or "")
+    if not url.lower().startswith(("http://", "https://")):
+        return None
+    req_headers = dict(info.get("http_headers") or {})
+    if info.get("http_headers") is None and hasattr(ydl, "_calc_headers"):
+        req_headers = dict(ydl._calc_headers(info))
+
+    probe_headers = {**req_headers, "Range": "bytes=0-0"}
+    try:
+        probe = ydl.urlopen(Request(url, headers=probe_headers))
+    except PermissionError:
+        raise
+    except YdlHTTPError as err:
+        resp = getattr(err, "response", None)
+        if resp is not None:
+            with contextlib.suppress(OSError, ValueError):
+                resp.close()
+        return None
+    except (OSError, http.client.HTTPException, TransportError) as exc:
+        perm = _unwrap_permission_error(exc)
+        if perm is not None:
+            raise perm from exc
+        return None
+
+    try:
+        if getattr(probe, "status", None) != 206:
+            return None
+        parsed_range = _parse_content_range_total(probe.headers.get("Content-Range"))
+        if parsed_range is None:
+            return None
+        start_b, end_b, total = parsed_range
+        if start_b != 0 or end_b != 0 or total < threshold_bytes:
+            return None
+        final_url = str(getattr(probe, "url", None) or url)
+        # Drain the 1-byte probe body so the keep-alive socket returns cleanly to the pool.
+        with contextlib.suppress(OSError, TransportError):
+            probe.read(64)
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            probe.close()
+
+    disk = os.statvfs(".")
+    if disk.f_bavail * disk.f_frsize <= reserve + max(1 << 20, total):
+        raise OSError("Insufficient disk headroom")
+
+    parent_dir = os.path.dirname(name)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = f"{name}.part"
+    num_workers = min(range_connections, max(2, (total + chunk_size - 1) // chunk_size))
+    slice_size = max(chunk_size, (total + num_workers - 1) // num_workers)
+    work_q = queue.Queue()
+    offset = 0
+    while offset < total:
+        end = min(total - 1, offset + slice_size - 1)
+        work_q.put((offset, end))
+        offset = end + 1
+
+    state_lock = threading.Lock()
+    hook_lock = threading.Lock()
+    bytes_written = [0]
+    last_disk_check = [0]
+    last_emitted = [0]
+    retry_after = [None]
+    t0 = time.monotonic()
+    abort_event = threading.Event()
+    fallback_event = threading.Event()
+    throttled_event = threading.Event()
+    fatal_error = [None]
+    hooks = list(getattr(ydl, "_progress_hooks", ()))
+
+    def _emit_hooks(payload, done_now=None):
+        with hook_lock:
+            if done_now is not None:
+                if done_now < last_emitted[0]:
+                    return
+                last_emitted[0] = done_now
+            for hook in hooks:
+                hook(payload)
+
+    def _record_fatal(exc):
+        with state_lock:
+            if fatal_error[0] is None:
+                fatal_error[0] = exc
+        abort_event.set()
+
+    fd = os.open(tmp_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+    succeeded = False
+    try:
+        def _worker():
+            while not abort_event.is_set():
+                try:
+                    start, end = work_q.get_nowait()
+                except queue.Empty:
+                    return
+                pos = start
+                for attempt in range(4):
+                    if abort_event.is_set():
+                        return
+                    hdrs = {**req_headers, "Range": f"bytes={pos}-{end}"}
+                    resp = None
+                    try:
+                        resp = ydl.urlopen(Request(final_url, headers=hdrs))
+                        if getattr(resp, "status", None) in (429, 503):
+                            ra = resp.headers.get("Retry-After")
+                            if ra and str(ra).strip().isdigit():
+                                val = float(ra)
+                                with state_lock:
+                                    retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
+                            throttled_event.set()
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        if getattr(resp, "status", None) != 206:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        cr = _parse_content_range_total(resp.headers.get("Content-Range"))
+                        if cr is None or cr[0] != pos or cr[2] != total:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        while pos <= end and not abort_event.is_set():
+                            want = min(buffer_size, end - pos + 1)
+                            data = resp.read(want)
+                            if not data:
+                                break
+                            mv = memoryview(data)
+                            w_off = 0
+                            while w_off < len(mv):
+                                n = os.pwrite(fd, mv[w_off:], pos + w_off)
+                                if n <= 0:
+                                    raise OSError("Short write to download file")
+                                w_off += n
+                            pos += w_off
+                            with state_lock:
+                                bytes_written[0] += w_off
+                                done_now = bytes_written[0]
+                                need_disk_check = (done_now - last_disk_check[0]) >= (1 << 20)
+                                if need_disk_check:
+                                    last_disk_check[0] = done_now
+                            if need_disk_check:
+                                st = os.statvfs(".")
+                                rem = max(0, total - done_now)
+                                if st.f_bavail * st.f_frsize <= reserve + max(1 << 20, rem):
+                                    raise OSError("Insufficient disk headroom")
+                            elapsed = max(0.001, time.monotonic() - t0)
+                            speed = done_now / elapsed
+                            eta = int(max(0, total - done_now) / speed) if speed > 0 else None
+                            _emit_hooks(
+                                {
+                                    "status": "downloading",
+                                    "filename": name,
+                                    "tmpfilename": tmp_path,
+                                    "downloaded_bytes": done_now,
+                                    "total_bytes": total,
+                                    "speed": speed,
+                                    "eta": eta,
+                                    "info_dict": info,
+                                },
+                                done_now=done_now,
+                            )
+                        if abort_event.is_set():
+                            return
+                        if pos > end:
+                            break
+                        if attempt >= 3:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                    except PermissionError as exc:
+                        _record_fatal(exc)
+                        return
+                    except YdlHTTPError as err:
+                        err_resp = getattr(err, "response", None)
+                        ra = None
+                        if err_resp is not None:
+                            ra = err_resp.headers.get("Retry-After") if hasattr(err_resp, "headers") else None
+                            with contextlib.suppress(OSError, ValueError):
+                                err_resp.close()
+                        status = getattr(err, "status", None)
+                        if status in (429, 503):
+                            if ra and str(ra).strip().isdigit():
+                                val = float(ra)
+                                with state_lock:
+                                    retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
+                            throttled_event.set()
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        if status in (416, 403, 405, 501):
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        if attempt >= 3:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        time.sleep(_exp_sleep(attempt + 1))
+                    except OSError as exc:
+                        if "Insufficient disk headroom" in str(exc):
+                            _record_fatal(exc)
+                            return
+                        if attempt >= 3:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        time.sleep(_exp_sleep(attempt + 1))
+                    except (http.client.HTTPException, IncompleteRead, TransportError) as exc:
+                        perm = _unwrap_permission_error(exc)
+                        if perm is not None:
+                            _record_fatal(perm)
+                            return
+                        if attempt >= 3:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        time.sleep(_exp_sleep(attempt + 1))
+                    finally:
+                        if resp is not None:
+                            with contextlib.suppress(OSError, ValueError):
+                                resp.close()
+
+        threads = [
+            threading.Thread(target=_worker, name=f"yt-range-{idx}", daemon=True)
+            for idx in range(num_workers)
+        ]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+
+        if fatal_error[0] is not None:
+            raise fatal_error[0]
+        if (
+            not fallback_event.is_set()
+            and bytes_written[0] == total
+            and os.fstat(fd).st_size == total
+            and os.path.isfile(tmp_path)
+        ):
+            succeeded = True
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        if not succeeded:
+            with contextlib.suppress(OSError):
+                os.remove(tmp_path)
+
+    if not succeeded:
+        if throttled_event.is_set():
+            ydl._last_ranged_throttled = True
+            wait_s = retry_after[0] if retry_after[0] is not None else 1.5
+            if wait_s > 0:
+                time.sleep(min(5.0, wait_s))
+        return None
+
+    os.replace(tmp_path, name)
+    elapsed = max(0.001, time.monotonic() - t0)
+    _emit_hooks(
+        {
+            "status": "finished",
+            "filename": name,
+            "downloaded_bytes": total,
+            "total_bytes": total,
+            "speed": total / elapsed,
+            "eta": 0,
+            "info_dict": info,
+        }
+    )
+    return True, True
+
+
 def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode):
     if not getattr(RedirectHandler.redirect_request, "_enc_guarded", False):
         redirect = RedirectHandler.redirect_request
@@ -355,6 +1010,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
         RedirectHandler.redirect_request = checked_redirect
 
     safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH)
+    filehost_mod = _load_filehost_extractors()
 
     class GuardedDL(YoutubeDL):
         def __init__(self, *args, **kwargs):
@@ -362,6 +1018,13 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
             self.recorded_meta = {}
             self.recorded_formats = []
             self.deferred_merge_files = []
+            self._range_connections = 1
+            self._range_threshold_bytes = 8 * 1024 * 1024
+            self._range_reserve = 0
+            self._range_buffer_size = _DEFAULT_BUFFER_SIZE
+            self._last_ranged_throttled = False
+            if filehost_mod is not None and hasattr(filehost_mod, "register_filehost_extractors"):
+                filehost_mod.register_filehost_extractors(self)
 
         def save_cookies(self):
             # Never mutate or rewrite the user's cookies file from the sandbox.
@@ -373,6 +1036,39 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
         def urlopen(self, req):
             authorize(req if isinstance(req, str) else req.url)
             return super().urlopen(req)
+
+        def dl(self, name, info, subtitle=False, test=False):
+            self._last_ranged_throttled = False
+            if (
+                mode == "download"
+                and not subtitle
+                and not test
+                and name != "-"
+                and self._range_connections > 1
+                and not info.get("requested_formats")
+            ):
+                proto = str(info.get("protocol") or "").lower()
+                ext = str(info.get("ext") or "").lower()
+                if proto in ("", "http", "https") and ext not in ("m3u8", "m3u8_native", "mpd"):
+                    res = _download_ranged_http(
+                        self,
+                        name,
+                        self._copy_infodict(info) if hasattr(self, "_copy_infodict") else dict(info),
+                        range_connections=self._range_connections,
+                        threshold_bytes=self._range_threshold_bytes,
+                        buffer_size=self._range_buffer_size,
+                        reserve=self._range_reserve,
+                    )
+                    if res is not None:
+                        return res
+                    if self._last_ranged_throttled and "http_chunk_size" in self.params:
+                        # Avoid hammering a 429/503 host with extra Range requests in HttpFD fallback.
+                        saved_chunk = self.params.pop("http_chunk_size")
+                        try:
+                            return super().dl(name, info, subtitle, test)
+                        finally:
+                            self.params["http_chunk_size"] = saved_chunk
+            return super().dl(name, info, subtitle, test)
 
         def process_info(self, info):
             if mode == "extract":
@@ -447,6 +1143,12 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
 
 
 def _base_ydl_opts(config):
+    raw_buf = config.get("buffer_size")
+    try:
+        buf_size = int(raw_buf) if raw_buf not in (None, "") else _DEFAULT_BUFFER_SIZE
+    except (TypeError, ValueError):
+        buf_size = _DEFAULT_BUFFER_SIZE
+    buf_size = max(65536, min(1048576, buf_size))
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -464,7 +1166,7 @@ def _base_ydl_opts(config):
         },
         "enable_file_urls": False,
         "js_runtimes": {},
-        "buffersize": 65536,
+        "buffersize": buf_size,
         "noresizebuffer": True,
     }
     cookies_file = config.get("cookies_file")
@@ -774,6 +1476,27 @@ def _run_download(GuardedDL, config):
         )
 
     opts = _base_ydl_opts(config)
+    raw_chunk = config.get("http_chunk_size")
+    try:
+        http_chunk_size = int(raw_chunk) if raw_chunk not in (None, "") else 10 * 1024 * 1024
+    except (TypeError, ValueError):
+        http_chunk_size = 10 * 1024 * 1024
+    http_chunk_size = max(1 << 20, min(64 << 20, http_chunk_size))
+
+    raw_range_conns = config.get("range_connections")
+    try:
+        range_conns = int(raw_range_conns) if raw_range_conns not in (None, "") else min(4, concurrent)
+    except (TypeError, ValueError):
+        range_conns = min(4, concurrent)
+    range_conns = max(1, min(6, range_conns))
+
+    raw_thresh = config.get("range_threshold_bytes")
+    try:
+        range_thresh = int(raw_thresh) if raw_thresh not in (None, "") else 8 * 1024 * 1024
+    except (TypeError, ValueError):
+        range_thresh = 8 * 1024 * 1024
+    range_thresh = max(1 << 20, min(256 << 20, range_thresh))
+
     opts.update(
         {
             "format": _build_format_selector(height_cap),
@@ -781,7 +1504,7 @@ def _run_download(GuardedDL, config):
             "noplaylist": True,
             "playlistend": 1,
             "concurrent_fragment_downloads": concurrent,
-            "http_chunk_size": 10 * 1024 * 1024,
+            "http_chunk_size": http_chunk_size,
             "hls_prefer_native": True,
             "fixup": "never",
             "outtmpl": "media.%(ext)s",
@@ -792,6 +1515,10 @@ def _run_download(GuardedDL, config):
 
     target_url = _normalize_url_scheme(config["url"])
     with GuardedDL(opts) as ydl:
+        ydl._range_connections = range_conns
+        ydl._range_threshold_bytes = range_thresh
+        ydl._range_reserve = reserve
+        ydl._range_buffer_size = opts["buffersize"]
         code = ydl.download([target_url])
         if code:
             emit_event(

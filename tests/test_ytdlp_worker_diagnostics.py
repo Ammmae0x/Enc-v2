@@ -683,6 +683,7 @@ def test_worker_isolated_imports_only_from_extra_sys_path_and_blocks_cwd(tmp_pat
         encoding="utf-8",
     )
     (pkg / "networking" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "networking" / "exceptions.py").write_text("class HTTPError(Exception): pass\n", encoding="utf-8")
     (pkg / "networking" / "_urllib.py").write_text(
         "class RedirectHandler:\n"
         "    def redirect_request(self, req, fp, code, msg, headers, newurl): return newurl\n"

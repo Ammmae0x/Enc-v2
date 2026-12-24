@@ -175,7 +175,12 @@ def _extract_yt_collection_flags(
                         )
                     order_val = ov
                 else:
-                    if not str(val).strip().isdigit():
+                    raw_val = str(val).strip()
+                    if key == "limit" and raw_val.lower() == "all":
+                        from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
+
+                        limit_val = MAX_PLAYLIST_ITEMS_LIMIT
+                    elif not raw_val.isdigit():
                         return (
                             raw_args,
                             None,
@@ -185,19 +190,30 @@ def _extract_yt_collection_flags(
                             skip_preview,
                             f"Invalid integer for --{key}: {val}",
                         )
-                    num = int(str(val).strip())
-                    if key == "limit":
-                        if not 1 <= num <= 500:
-                            return raw_args, None, None, None, order_val, skip_preview, "Item limit must be between 1 and 500"
-                        limit_val = num
-                    elif key == "start":
-                        if num < 1:
-                            return raw_args, None, None, None, order_val, skip_preview, "Start index must be >= 1"
-                        start_val = num
-                    elif key == "end":
-                        if num < 1:
-                            return raw_args, None, None, None, order_val, skip_preview, "End index must be >= 1"
-                        end_val = num
+                    else:
+                        num = int(raw_val)
+                        if key == "limit":
+                            from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
+
+                            if not 1 <= num <= MAX_PLAYLIST_ITEMS_LIMIT:
+                                return (
+                                    raw_args,
+                                    None,
+                                    None,
+                                    None,
+                                    order_val,
+                                    skip_preview,
+                                    f"Item limit must be between 1 and {MAX_PLAYLIST_ITEMS_LIMIT} (or 'all')",
+                                )
+                            limit_val = num
+                        elif key == "start":
+                            if num < 1:
+                                return raw_args, None, None, None, order_val, skip_preview, "Start index must be >= 1"
+                            start_val = num
+                        elif key == "end":
+                            if num < 1:
+                                return raw_args, None, None, None, order_val, skip_preview, "End index must be >= 1"
+                            end_val = num
                 break
         if not matched:
             kept.append(tok)
@@ -283,6 +299,7 @@ async def _enqueue_yt_collection_items(
             str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
         }
         before = QueueSnapshot()
+        staged_by_pri: dict[int, list[tuple[Any, list[Any]]]] = {2: [], 1: [], 0: []}
         for idx, item in enumerate(fresh):
             item_name = (
                 force_name
@@ -290,9 +307,9 @@ async def _enqueue_yt_collection_items(
                 else unique_queue_filename(item.get("title") or "video", existing_names)
             )
             existing_names.add(item_name)
-            seed = f"yt_{base_msg_id}_{idx}_{facade.secrets.token_hex(3)}"
+            seed = f"yt_{base_msg_id}_{idx}_{facade.secrets.token_hex(4)}"
             _l_qid = (chat_id, seed)
-            if _l_qid in queue:
+            while _l_qid in queue or _l_qid in facade._bot.queue_meta:
                 _l_qid = (chat_id, f"{seed}_{facade.secrets.token_hex(2)}")
             _l_entry = [
                 item_name,
@@ -360,10 +377,10 @@ async def _enqueue_yt_collection_items(
                 meta["yt_uploader"] = item["uploader"]
             if coll_title:
                 meta["yt_collection"] = coll_title
-            facade._insert_queue_item_with_priority(
-                queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
-            )
+            pri_bucket = 2 if _eff_pri >= 2 else 0 if _eff_pri <= 0 else 1
+            staged_by_pri[pri_bucket].append((_l_qid, _l_entry))
             added += 1
+        _batch_insert_queue_items(queue, staged_by_pri, facade._bot.queue_meta, facade)
         saved = await before.persist(facade.save2db)
     return (added if saved else 0), len(skipped), saved
 
@@ -489,6 +506,74 @@ def _get_in_flight_upload_qids() -> frozenset[Any]:
         return upload_pipeline.in_flight_qids
     except Exception:
         return frozenset()
+
+
+def _batch_insert_queue_items(
+    queue: dict,
+    staged_by_pri: dict[int, list[tuple[Any, list[Any]]]],
+    meta_map: dict,
+    facade: Any,
+) -> None:
+    """Insert staged (HIGH=2, NORMAL=1, LOW=0) items into `queue` in one O(N) pass."""
+    high_items = staged_by_pri.get(2) or []
+    normal_items = staged_by_pri.get(1) or []
+    low_items = staged_by_pri.get(0) or []
+    if not queue:
+        for group in (high_items, normal_items, low_items):
+            for qid, entry in group:
+                queue[qid] = entry
+        return
+    if not high_items:
+        has_low_tail = False
+        if normal_items:
+            items_view = list(queue.items())
+            active_id = getattr(facade.einfo, "queue_id", None)
+            protected_ids = set(facade._get_in_flight_upload_qids())
+            if active_id is not None:
+                protected_ids.add(active_id)
+            start_pending = 1
+            if protected_ids:
+                for idx, (k, _) in enumerate(items_view):
+                    if k in protected_ids:
+                        start_pending = max(start_pending, idx + 1)
+            has_low_tail = any(
+                facade._get_item_priority(meta_map, k) < 1 for k, _ in items_view[start_pending:]
+            )
+        if not has_low_tail:
+            for qid, entry in normal_items:
+                queue[qid] = entry
+            for qid, entry in low_items:
+                queue[qid] = entry
+            return
+
+    items = list(queue.items())
+    active_id = getattr(facade.einfo, "queue_id", None)
+    protected_ids = set(facade._get_in_flight_upload_qids())
+    if active_id is not None:
+        protected_ids.add(active_id)
+    start_pending = 1
+    if protected_ids:
+        for idx, (k, _) in enumerate(items):
+            if k in protected_ids:
+                start_pending = max(start_pending, idx + 1)
+
+    prefix = items[:start_pending]
+    tail = items[start_pending:]
+    ex_high: list[tuple[Any, Any]] = []
+    ex_norm: list[tuple[Any, Any]] = []
+    ex_low: list[tuple[Any, Any]] = []
+    for k, v in tail:
+        p = facade._get_item_priority(meta_map, k)
+        if p >= 2:
+            ex_high.append((k, v))
+        elif p <= 0:
+            ex_low.append((k, v))
+        else:
+            ex_norm.append((k, v))
+
+    rebuilt = [*prefix, *ex_high, *high_items, *ex_norm, *normal_items, *ex_low, *low_items]
+    queue.clear()
+    queue.update(rebuilt)
 
 
 def _insert_queue_item_with_priority(
@@ -1420,6 +1505,13 @@ async def enleech(event, args: str, client, direct=False):
                     "acrf_flag": acrf_flag,
                     "explicit_ar_fields": list(explicit_ar_fields),
                 }
+                from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
+
+                trunc_hint = (
+                    f" (limit reached — use --limit {MAX_PLAYLIST_ITEMS_LIMIT} or --limit all)"
+                    if extracted.get("truncated")
+                    else ""
+                )
                 if len(fresh) == 1 or yt_skip_preview or direct:
                     added_n, dup_n, saved = await _enqueue_yt_collection_items(
                         fresh,
@@ -1435,6 +1527,7 @@ async def enleech(event, args: str, client, direct=False):
                         event,
                         f"<b>✅ Enqueued {added_n} video(s)</b> from "
                         f"<code>{facade.html_escape(extracted.get('title') or extracted['kind'])}</code>\n"
+                        f"• Discovered: <code>{extracted['total_discovered']}</code>{trunc_hint}\n"
                         f"• Quality: <code>{facade.html_escape(str(yt_height))}</code> · "
                         f"Skipped duplicates: <code>{total_skip}</code>",
                         parse_mode="html",
@@ -1470,16 +1563,16 @@ async def enleech(event, args: str, client, direct=False):
                 btns.append(
                     [facade.ui_button("Cancel", data=f"ytc_no_{tok}", style="danger")]
                 )
-                trunc_note = " (limit reached)" if extracted.get("truncated") else ""
+                safe_title = facade.html_escape(str(extracted.get("title") or "Collection")[:160])
                 preview_html = (
                     f"<b>📥 {facade.html_escape(extracted['kind'].title())} Detected</b>\n"
-                    f"<b>{facade.html_escape(extracted.get('title') or 'Collection')}</b>\n"
-                    f"• Discovered: <code>{extracted['total_discovered']}</code>{trunc_note}\n"
+                    f"<b>{safe_title}</b>\n"
+                    f"• Discovered: <code>{extracted['total_discovered']}</code>{trunc_hint}\n"
                     f"• Skipped duplicates: <code>{len(skipped)}</code>\n"
                     f"• Ready to queue (lazy): <code>{len(fresh)}</code> · "
                     f"Quality: <code>{facade.html_escape(str(yt_height))}</code>\n"
                     f"{sample_lines}"
-                )
+                )[:3900]
                 return await facade.reply_message(
                     event,
                     preview_html,

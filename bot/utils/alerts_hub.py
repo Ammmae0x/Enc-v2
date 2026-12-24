@@ -258,9 +258,6 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
             raise APIError("Unknown alert channel", 404)
         elif action == "delete":
             del updated[name]
-            for k in [k for k in _last_sent if k[0] == name]:
-                _last_sent.pop(k, None)
-                _last_sent_exp.pop(k, None)
         elif action == "test":
             ok = await dispatch_rule(
                 old,
@@ -277,6 +274,12 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if ok is False:
             raise APIError("Alerts storage unavailable", 503)
         _rules = updated
+        if action == "delete":
+            # Keep the existing cooldown state if persistence refuses the
+            # deletion. Only remove it after the saved rule actually changes.
+            for k in [k for k in _last_sent if k[0] == name]:
+                _last_sent.pop(k, None)
+                _last_sent_exp.pop(k, None)
     return {"ok": True}
 
 

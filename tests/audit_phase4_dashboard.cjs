@@ -166,7 +166,10 @@ async function runRefreshAndSse() {
     renderOverview: (d) => rendered.push(["overview", d]),
   });
   env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
-  vm.runInContext(section(appSrc, "function closeSSE", "document.addEventListener("), env);
+  // The router now also defines a keyboard listener inside initQuickNav.
+  // End at the actual top-level visibility listener rather than cutting a
+  // nested function body in half. All lifecycle assertions remain unchanged.
+  vm.runInContext(section(appSrc, "function closeSSE", 'document.addEventListener("visibilitychange"'), env);
 
   // SSE error must back off sseBackoffMs without touching HTTP backoffMs
   env.connectSSE();

@@ -14,6 +14,9 @@ def _parse_pos_float(val: Any) -> float:
 
 
 def _parse_duration_any(val: Any) -> float:
+    # A legacy boolean flag cannot establish a measured duration.
+    if isinstance(val, bool):
+        return 0.0
     direct = _parse_pos_float(val)
     if direct > 0.0:
         return direct
@@ -86,7 +89,7 @@ def visual_track_start_offset(meta: dict[str, Any]) -> float:
         if not isinstance(track, dict) or (track.get("disposition") or {}).get("attached_pic"):
             continue
         # A duration tag alone may contain a track ending timestamp rather than a length.
-        if not _parse_pos_float(track.get("duration")):
+        if not _parse_duration_any(track.get("duration")):
             break
         try:
             delta = float(track.get("start_time")) - float(fmt.get("start_time"))

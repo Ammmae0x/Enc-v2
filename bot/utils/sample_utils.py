@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import json
 import math
@@ -1285,7 +1285,9 @@ async def run_crftest(
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
     await file_io(os.makedirs, work_dir, exist_ok=True)
-    async with get_media_tool_semaphore():
+    # All generated clips are disposable; isolate them from any files the
+    # caller already owns in work_dir and clean them on every exit.
+    async with get_media_tool_semaphore(), temporary_directory(dir=work_dir, prefix="crftest-") as scratch_dir:
         meta = await probe_media_details(src)
         video_start, duration = _visual_sampling_interval(meta)
         if duration <= 0:
@@ -1344,7 +1346,7 @@ async def run_crftest(
         slice_parts: list[str] = []
         actual_sample_dur = 0.0
         for idx, (st_s, dur_s) in enumerate(segments):
-            part_path = os.path.join(work_dir, f"slice_{idx:02d}.mkv")
+            part_path = os.path.join(scratch_dir, f"slice_{idx:02d}.mkv")
             argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
             if is_http_url(src):
                 argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
@@ -1365,11 +1367,11 @@ async def run_crftest(
                 part_dur = 0.0
             actual_sample_dur += part_dur if part_dur > 0 else dur_s
 
-        master_slice = os.path.join(work_dir, "crftest_input.mkv")
+        master_slice = os.path.join(scratch_dir, "crftest_input.mkv")
         if len(slice_parts) == 1:
             master_slice = slice_parts[0]
         else:
-            list_path = os.path.join(work_dir, "slices.txt")
+            list_path = os.path.join(scratch_dir, "slices.txt")
             await file_io(Path(list_path).write_text,
                 "\n".join(
                     "file '" + os.path.abspath(p).replace("'", r"'\''") + "'"
@@ -1380,6 +1382,13 @@ async def run_crftest(
             rc, _, err_txt = await run_subprocess_exec(build_concat_args(list_path, master_slice), timeout=120.0)
             if rc != 0 or not await file_io(os.path.isfile, master_slice) or await file_io(os.path.getsize, master_slice) == 0:
                 raise RuntimeError(f"Sample slice concat failed: {err_txt.strip() or f'exit {rc}'}")
+            # The master is complete. Slices and concat list are no longer
+            # needed and can otherwise double scratch usage for the CRF loop.
+            for consumed in (*slice_parts, list_path):
+                try:
+                    await file_io(Path(consumed).unlink, missing_ok=True)
+                except OSError as exc:
+                    LOGS.debug("[sample_utils] Failed to release CRF scratch: %s", exc)
 
         if actual_sample_dur <= 0:
             actual_sample_dur = sum(d for _, d in segments)
@@ -1418,7 +1427,7 @@ async def run_crftest(
         for idx, crf_val in enumerate(crfs):
             if on_status:
                 await on_status(f"🧪 Testing `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}` (`{idx + 1}/{len(crfs)}`)…")
-            test_out = os.path.join(work_dir, f"crf_{crf_val}.mp4")
+            test_out = os.path.join(scratch_dir, f"crf_{crf_val}.mp4")
             argv = _build_crftest_argv(settings, crf_val, test_out)
 
             t0 = time.monotonic()
@@ -1453,6 +1462,12 @@ async def run_crftest(
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
 
             sample_bytes = await file_io(os.path.getsize, test_out)
+            # The report only uses size and elapsed time, not the encoded
+            # test file. Keep at most one such output on disk at a time.
+            try:
+                await file_io(Path(test_out).unlink, missing_ok=True)
+            except OSError as exc:
+                LOGS.debug("[sample_utils] Failed to release CRF output: %s", exc)
             video_bps = (sample_bytes * 8.0) / actual_sample_dur
             proj_video_bytes = int((sample_bytes / actual_sample_dur) * duration)
             proj_total_bytes = proj_video_bytes + proj_audio_bytes

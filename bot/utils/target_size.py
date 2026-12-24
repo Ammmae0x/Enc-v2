@@ -290,10 +290,29 @@ async def _run_probe_slices(
     timeout_per_slice: float = 25.0,
 ) -> int:
     """Encode distributed short slices at `crf_val` and return total video bytes."""
+    from bot.config import _bot, conf
     from bot.utils.os_utils import _helper_ffmpeg_threads
-    from bot.workers.encoders.encode import apply_ffmpeg_nice_args
+    from bot.utils.telemetry import read_container_memory, read_container_vcpus
+    from bot.workers.encoders.encode import apply_cgroup_tune, apply_ffmpeg_nice_args
 
     ht = str(_helper_ffmpeg_threads())
+    # A decoder-side -threads is not an output encoder or filter limit.
+    # In small containers the disposable CRF encodes must use the same
+    # resource policy as the final encode, rather than host-sized pools.
+    # Snapshot the budget once for all slices; honor the opt-out and leave
+    # nonlocal inputs and larger/unknown memory budgets unchanged.
+    tune_budget = None
+    if getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True)):
+        if await file_io(os.path.isfile, src_path):
+            try:
+                memory = await file_io(read_container_memory)
+                limit = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
+                if 0 < limit <= 4 * 1024**3:
+                    vcpus = float(await file_io(read_container_vcpus) or 0)
+                    if math.isfinite(vcpus) and vcpus > 0:
+                        tune_budget = (limit, vcpus)
+            except (OSError, TypeError, ValueError, AttributeError):
+                pass
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
         # Each measured sample is disposable; keep only one on disk at a time.
@@ -325,6 +344,9 @@ async def _run_probe_slices(
                 str(int(round(crf_val))),
                 out_p,
             ]
+            if tune_budget is not None:
+                limit, vcpus = tune_budget
+                argv, _ = apply_cgroup_tune(argv, cgroup_mem_bytes=limit, cgroup_vcpus=vcpus)
             argv = apply_ffmpeg_nice_args(argv)
             rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
             if rc != 0 or not await file_io(os.path.isfile, out_p):

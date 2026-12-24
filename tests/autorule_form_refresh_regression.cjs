@@ -18,9 +18,9 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-let calls=[],requests=[];
+let calls=[],requests=[],openedDialog;
 const env=vm.createContext({
- S:{view:"autorules"},$:id=>id==="view-root"?root:actions,
+ S:{view:"autorules"},studio:title=>{openedDialog=new Node("dialog","",title);return openedDialog;},$:id=>id==="view-root"?root:actions,
  el:(...args)=>new Node(...args),btn:(label,click)=>Object.assign(new Node("button","",label),{click}),
  makeTable:(_h,rows)=>Object.assign(new Node("table"),{children:rows}),
  req:async(...args)=>{requests.push(args);return new Promise((resolve,reject)=>calls.push({resolve,reject}));},
@@ -35,6 +35,10 @@ const details=()=>walk(root).find(n=>n.tag==="details");
 const button=label=>walk(root).find(n=>n.tag==="button"&&(n.textContent??n.text)===label);
 (async()=>{
  env.draw(snapshot);
+ assert.equal(actions.children[0].text,"Workflow Simulator");
+ await actions.children[0].click();
+ assert.equal(openedDialog.text,"DAG Workflow Simulator");
+ assert.equal(openedDialog.children.length,1);
  const first=input();first.value="re:example -> preset=fast720";first.fire("input");first.focus();
  const reference=details();reference.open=true;reference.fire("toggle");
  env.draw({...snapshot,revision:"b"});

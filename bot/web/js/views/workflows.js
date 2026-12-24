@@ -1,7 +1,9 @@
 import { mutate, req } from "../api.js";
 import { refresh } from "../router.js";
-import { S } from "../store.js";
-import { $, btn, confirmDialog, el, fmtNum, makeTable, toast } from "../ui.js";
+import { DASHBOARD_PRIVACY, S } from "../store.js";
+import { $, btn, confirmDialog, el, fmtNum, makeTable, studio, toast } from "../ui.js";
+
+import { openPresetComposer } from "./studio.js";
 
 let latestPresetsData;
 const PRESET_EDITORS = new WeakMap();
@@ -17,7 +19,9 @@ function renderPresets(d) {
   S.preForm = !S.preForm; renderPresets(latestPresetsData || d);
  }, "btn sm primary");
  toggle.disabled = Boolean(S.preBusy);
- $("view-actions").replaceChildren(toggle);
+ const composer = btn("Preset Composer", () => openPresetComposer(active.command || ""), "btn sm ghost");
+ composer.disabled = Boolean(S.preBusy);
+ $("view-actions").replaceChildren(toggle, composer);
  const nodes = [];
  const ac = el("section", "card"), aTop = el("div", "card-label");
  aTop.append(el("span", "", "Active FFmpeg Configuration"), el("span", "pill ok", active.name || "Custom"));
@@ -146,7 +150,13 @@ function syncAutoruleEditor(editor) {
 function renderAutorules(d) {
  const root = $("view-root");
  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
- $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));
+ $("view-actions").replaceChildren(
+  btn("Workflow Simulator", async () => {
+   const dlg = studio("DAG Workflow Simulator");
+   dlg.append(await openWorkflowSimulator(dlg));
+  }, "btn sm ghost"),
+  el("span", "pill num", `${d.total || 0} rules`)
+ );
  let editor = root.querySelector(":scope > .autorule-editor");
  if (!editor) {
   editor = el("div", "autorule-editor");
@@ -221,21 +231,44 @@ function renderAutorules(d) {
  if (items.length) list.scrollLeft = tableScrollLeft;
 }
 
-async function openWorkflowSimulator() {
+async function openWorkflowSimulator(dialog = null) {
  const card = el("div", "card");
  card.append(el("div", "card-label", "DAG Workflow Dry-Run Simulator"));
  const srcSel = el("select");
  for (const v of ["queue", "history"]) srcSel.append(Object.assign(el("option", "", v), { value: v }));
  const out = el("p", "kpi-meta", "Preview exact workflow matches before activating.");
+ out.setAttribute("role", "status");
  const results = el("div", "wf-results");
+ let active = null, closed = false;
+ dialog?.addEventListener("close", () => {
+  closed = true;
+  active?.abort();
+ }, {once: true});
  const runBtn = btn("Run Dry-Run", async () => {
-  const res = await req("/api/workflows/dry_run", { source: srcSel.value });
-  out.textContent = `Matched ${res.matched_count || 0} of ${res.total_items || 0} ${srcSel.value} item(s).`;
-  results.replaceChildren(
-   ...(res.matches || []).slice(0, 20).map((m) =>
-    el("div", "wf-match", `${m.name} → ${(m.matched_workflows || []).join(", ")}`)
-   )
-  );
+  if (active || closed) return;
+  const source = srcSel.value;
+  const controller = new AbortController();
+  active = controller;
+  runBtn.disabled = srcSel.disabled = true;
+  out.textContent = "Checking workflow matches…";
+  results.replaceChildren();
+  try {
+   const res = await req("/api/workflows/dry_run", { source }, controller.signal);
+   if (closed || controller.signal.aborted) return;
+   const matches = Array.isArray(res.matches) ? res.matches.slice(0, 20) : [];
+   out.textContent = `Matched ${res.matched_count || 0} of ${res.total_items || 0} ${source} item(s).`;
+   if ((res.matched_count || 0) > matches.length) out.textContent += ` Showing first ${matches.length}.`;
+   results.replaceChildren(...matches.map((m) => {
+    const name = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "File name hidden" : (m.name || "Media");
+    const workflows = Array.isArray(m.matched_workflows) ? m.matched_workflows.join(", ") : "";
+    return el("div", "wf-match", `${name} → ${workflows}`);
+   }));
+  } catch (error) {
+   if (!closed && !controller.signal.aborted) out.textContent = error.message || "Dry-run failed. Try again.";
+  } finally {
+   if (active === controller) active = null;
+   if (!closed) runBtn.disabled = srcSel.disabled = false;
+  }
  }, "btn sm primary");
  card.append(srcSel, runBtn, out, results);
  return card;

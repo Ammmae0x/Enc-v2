@@ -228,6 +228,9 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 
 .empty-state{padding:34px 20px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--border);border-radius:var(--radius)}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap}
+.history-page-control{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.history-page-jump{width:68px;min-width:0}
+@media(max-width:899px){.history-pager .btn,.history-page-jump{min-height:44px}.history-page-jump{font-size:16px}}
 .spacer-top{margin-top:16px}
 .spacer-bot{margin-bottom:14px}
 

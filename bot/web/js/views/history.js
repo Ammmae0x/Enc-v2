@@ -780,21 +780,50 @@ function renderHistory(d) {
   const pb = el("div", "cell-actions"), label = el("span", "kpi-meta num");
   label.setAttribute("aria-live", "polite");
   pageState = { label, page: d.page, pages };
-  const navigate = delta => {
-   const target = pageState.page + delta;
+  const navigate = target => {
    // The visible page is authoritative until new results arrive. Repeated
    // taps must not advance past an outstanding request's target.
-   if (target < 1 || target > pageState.pages || S.hist.page === target) return;
+   if (!Number.isInteger(target) || target < 1 || target > pageState.pages || S.hist.page === target) return;
    S.hist.page = target;
    return refresh();
   };
-  pageState.prev = btn("Previous", () => navigate(-1), "btn sm", () => pageState.page <= 1);
-  pageState.next = btn("Next", () => navigate(1), "btn sm", () => pageState.page >= pageState.pages);
-  pb.append(pageState.prev, pageState.next);
+  pageState.prev = btn("Previous", () => navigate(pageState.page - 1), "btn sm", () => pageState.page <= 1);
+  pageState.next = btn("Next", () => navigate(pageState.page + 1), "btn sm", () => pageState.page >= pageState.pages);
+  const jump = pageState.jump = el("input", "history-page-jump num");
+  jump.type = "number"; jump.min = "1"; jump.step = "1";
+  jump.setAttribute("aria-label", "Jump to history page");
+  const targetPage = () => /^\d+$/.test(jump.value) ? Number(jump.value) : NaN;
+  const canJump = () => {
+   const target = targetPage();
+   return Number.isInteger(target) && target >= 1 && target <= pageState.pages && target !== S.hist.page;
+  };
+  const goToPage = () => {
+   if (canJump()) {
+    const task = navigate(targetPage());
+    pageState.go.disabled = !canJump();
+    return task;
+   }
+  };
+  pageState.go = btn("Go", goToPage, "btn sm history-page-go", () => !canJump());
+  pageState.syncJump = () => { pageState.go.disabled = !canJump(); };
+  jump.addEventListener("input", pageState.syncJump);
+  jump.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) goToPage(); });
+  const jumpLabel = el("label", "history-page-control", "Page");
+  jumpLabel.append(jump);
+  pb.append(pageState.prev, jumpLabel, pageState.go, pageState.next);
   pager.append(label, pb);
   HISTORY_PAGER_STATE.set(pager, pageState);
  }
+ // Keep a number being edited across same-page reloads, but reconcile it
+ // to the server's confirmed page after navigation or a changed filter.
+ if (pageState.jumpQuery !== frozenQs || pageState.page !== d.page) {
+  pageState.jump.value = String(d.page);
+  pageState.jumpQuery = frozenQs;
+ }
  pageState.page = d.page; pageState.pages = pages;
+ pageState.jump.max = String(pages);
+ pageState.jump.disabled = pages <= 1;
+ pageState.syncJump();
  const pageLabel = `Page ${d.page} of ${pages} (${d.total || 0} total)`;
  if (pageState.label.textContent !== pageLabel) pageState.label.textContent = pageLabel;
  pageState.prev.disabled = d.page <= 1 || pageState.prev.dataset.queueBusy === "true";

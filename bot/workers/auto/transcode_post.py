@@ -30,27 +30,8 @@ async def deliver(ctx: tc.TranscodeJob):
     _cap_in_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
     _cap_out_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
     try:
-        from bot.utils import alerts_hub, job_timeline, storyboard
+        from bot.utils import alerts_hub
 
-        jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
-        if storyboard.is_enabled() and jid:
-            strip = await tc.asyncio.to_thread(
-                storyboard.generate_placeholder_strip, f"{jid}:{fname}"
-            )
-            storyboard.cache_strip(jid, strip)
-        if job_timeline.is_enabled() and jid:
-            await tc.asyncio.to_thread(
-                job_timeline.record_event,
-                jid,
-                "delivered",
-                meta={
-                    "name": str(ctx.name or fname or ""),
-                    "preset": ctx._job_preset_name,
-                    "input_bytes": _cap_in_bytes or None,
-                    "output_bytes": _cap_out_bytes or None,
-                },
-                persist=True,
-            )
         if alerts_hub.is_enabled():
             disk = await tc.asyncio.to_thread(tc.shutil.disk_usage, ".")
             disk_pct = (disk.used / disk.total * 100.0) if disk.total else 0.0
@@ -681,6 +662,7 @@ async def deliver(ctx: tc.TranscodeJob):
             ),
             avg_fps=_seq_avg_fps,
             lineage=tc.job_lineage(ctx.decisions, tg_result, ctx.chat_id),
+            timeline_job_id=str(ctx._id or ctx.queue_id),
         )
     except Exception as _hist_exc:
         tc.LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")

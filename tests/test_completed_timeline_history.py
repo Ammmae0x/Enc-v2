@@ -1,0 +1,43 @@
+"""A delivered timeline is linked to the exact saved history record."""
+from unittest.mock import AsyncMock
+
+import pytest
+
+from bot.config import _bot
+from bot.utils import history_utils, job_timeline, storyboard
+from bot.web.media import history_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("save_success", [True, False])
+async def test_history_commit_links_only_confirmed_delivery(monkeypatch, save_success):
+    monkeypatch.setattr(_bot, "encode_history", {})
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
+    monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
+    monkeypatch.setattr(history_utils, "save2db2", AsyncMock(return_value=save_success))
+    monkeypatch.setattr("bot.utils.local_db_utils._commit", lambda **kw: True)
+    job_timeline.reset_memory()
+    storyboard.reset_memory()
+    try:
+        job_timeline.record_event("synthetic-job", "encoded", persist=False)
+        await history_utils.record_encode_history(
+            name="synthetic.mkv", input_bytes=500, output_bytes=100,
+            elapsed_s=2.0, lineage={"output_chat": 1111, "output_msg": 2222},
+            timeline_job_id="synthetic-job",
+        )
+        timeline = job_timeline.get_timeline("synthetic-job")
+        if save_success:
+            row = _bot.encode_history["records"][-1]
+            hid = history_id(row)
+            assert timeline["status"] == "delivered"
+            assert timeline["meta"]["history_id"] == hid
+            assert job_timeline.get_timeline(hid)["job_id"] == "synthetic-job"
+            assert storyboard.get_cached_strip(hid).startswith(b"\xff\xd8")
+            assert storyboard.get_cached_strip("synthetic-job") is None
+        else:
+            assert timeline["status"] == "encoded"
+            assert "history_id" not in timeline["meta"]
+            assert not _bot.encode_history.get("records")
+    finally:
+        job_timeline.reset_memory()
+        storyboard.reset_memory()

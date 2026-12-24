@@ -454,6 +454,7 @@ async def test_upload_job_context_immutability_and_einfo_ejob_isolation(tmp_path
     assert captured_upload_kwargs["has_spoiler"] is True
     assert captured_history_kwargs["preset"] == "anime"
     assert captured_history_kwargs["codec"] == "libx265"
+    assert captured_history_kwargs["timeline_job_id"] == ctx.enc_id
 
     # Stage 2 globals for Job 2 were NEVER clobbered by Stage 3's skip(q1, touch_ejob=False)
     assert einfo.queue_id == q2

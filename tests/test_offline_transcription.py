@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, faster_whisper_segments, local_progress, main, native_segments, preflight,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, decode_pcm_bytes, faster_whisper_segments, local_progress, main, native_segments, preflight, probe_audio,
     owned_cues, read_local_progress, render_cues,
     time_budget, windows, write_cues,
 )
@@ -164,11 +164,12 @@ class OfflineTranscriptionTests(unittest.TestCase):
             nonzero = Mock(size=100)
             nonzero.any.return_value = True
             finished = Mock()
-            args = SimpleNamespace(model=str(root), profile="accurate", audio_track=0)
+            args = SimpleNamespace(model=str(root), profile="accurate", audio_track=0, audio_channel="right")
             with patch.dict(sys.modules, {"faster_whisper": fake_runtime}), \
-                 patch("scripts.transcribe_video.decode_pcm", side_effect=[muted, nonzero, muted]):
+                 patch("scripts.transcribe_video.decode_pcm", side_effect=[muted, nonzero, muted]) as decode:
                 self.assertEqual(list(faster_whisper_segments(args, root / "fixture.wav", 60, finished)), [])
             model.transcribe.assert_called_once()
+            self.assertTrue(all(call.args[-1] == "right" for call in decode.call_args_list))
             self.assertIs(model.transcribe.call_args.args[0], nonzero)
             self.assertEqual(finished.call_count, 3)
             self.assertEqual([call.kwargs.get("silent", False) for call in finished.call_args_list], [True, False, True])
@@ -180,7 +181,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 (root / name).touch()
             (root / "cli").chmod(0o700)
             args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
-                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0, native_threads=2)
+                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0, native_threads=2, audio_channel="left")
             def fake_run(command, **_kwargs):
                 path = Path(command[command.index("-of") + 1] + ".json")
                 path.write_text(json.dumps({
@@ -191,10 +192,11 @@ class OfflineTranscriptionTests(unittest.TestCase):
             zeros = bytes(20)
             quiet_pcm = bytes(18) + b"\x01\x00"
             finished = Mock()
-            with patch("scripts.transcribe_video.decode_pcm_bytes", side_effect=[zeros, zeros, quiet_pcm]), \
+            with patch("scripts.transcribe_video.decode_pcm_bytes", side_effect=[zeros, zeros, quiet_pcm]) as decode, \
                  patch("scripts.transcribe_video.subprocess.run", side_effect=fake_run) as launches:
                 cues = list(native_segments(args, root / "fixture.wav", root, 60, finished))
             self.assertEqual(launches.call_count, 2)
+            self.assertTrue(all(call.args[-1] == "left" for call in decode.call_args_list))
             for call in launches.call_args_list:
                 command = call.args[0]
                 self.assertEqual(command[command.index("-t") + 1], "2")
@@ -222,16 +224,18 @@ class OfflineTranscriptionTests(unittest.TestCase):
             source = root / "fixture.wav"
             source.touch()
             args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
-                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None)
+                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
-                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.probe_audio", return_value=(120, 2)), \
                  patch("scripts.transcribe_video.cgroup_available_mib", return_value=768):
                 report = preflight(args, source, root)
                 self.assertEqual(report["status"], "preflight_passed")
                 self.assertFalse(report["model_loaded"])
                 self.assertEqual(report["planned_windows"], 5)
                 self.assertEqual(report["inference_threads"], 1)
+                self.assertEqual(report["audio_channel"], "mix")
+                self.assertEqual(report["input_channels"], 2)
                 self.assertEqual(report["available_container_mib"], 768)
                 self.assertEqual(report["wall_timeout_seconds"], 900)
             self.assertFalse((root / "fixture.srt").exists())
@@ -245,11 +249,11 @@ class OfflineTranscriptionTests(unittest.TestCase):
             (root / "cli").chmod(0o700)
             args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
                                    vad_model=str(root / "vad.bin"), backend="whispercpp", profile="accurate",
-                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None,
+                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None,
                                    native_threads=2)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
-                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.probe_audio", return_value=(120, 2)), \
                  patch("scripts.transcribe_video.cgroup_available_mib", return_value=768):
                 report = preflight(args, root / "fixture.wav", root)
             self.assertEqual(report["inference_threads"], 2)
@@ -268,14 +272,14 @@ class OfflineTranscriptionTests(unittest.TestCase):
             source = root / "fixture.wav"
             source.touch()
             args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
-                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None)
+                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "module is missing"):
                     preflight(args, source, root)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
-                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.probe_audio", return_value=(120, 2)), \
                  patch("scripts.transcribe_video.cgroup_available_mib", return_value=500):
                 with self.assertRaisesRegex(ValueError, "model files"):
                     preflight(args, source, root)
@@ -297,6 +301,53 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 run.assert_not_called()
             self.assertFalse((root / "fixture.srt").exists())
             self.assertFalse((root / "fixture.txt").exists())
+
+    def test_probe_explicit_channel_requires_stereo(self):
+        def response(channels):
+            return SimpleNamespace(stdout=json.dumps({
+                "format": {"duration": "11.0"}, "streams": [{"index": 0, "channels": channels}]
+            }).encode())
+        for channels in (1, 6, None):
+            with patch("scripts.transcribe_video.subprocess.run", return_value=response(channels)):
+                self.assertEqual(probe_audio("fixture.wav", 0, 60, "mix"), (11.0, channels))
+                for selected in ("left", "right", "recover"):
+                    with self.assertRaisesRegex(ValueError, "two-channel"):
+                        probe_audio("fixture.wav", 0, 60, selected)
+        with patch("scripts.transcribe_video.subprocess.run", return_value=response(2)):
+            for selected in ("mix", "left", "right", "recover"):
+                self.assertEqual(probe_audio("fixture.wav", 0, 60, selected), (11.0, 2))
+
+    def test_channel_filter_only_changes_for_explicit_selection(self):
+        filters = {"mix": "aresample=async=1:first_pts=0",
+                   "left": "pan=mono|c0=c0,aresample=async=1:first_pts=0",
+                   "right": "pan=mono|c0=c1,aresample=async=1:first_pts=0"}
+        for channel, expected in filters.items():
+            with patch("scripts.transcribe_video.subprocess.run",
+                       return_value=SimpleNamespace(stdout=b"\x01\x00")) as run:
+                self.assertEqual(decode_pcm_bytes("fixture.wav", 2, 0, 1, channel), b"\x01\x00")
+                command = run.call_args.args[0]
+                self.assertEqual(command[command.index("-af") + 1], expected)
+                self.assertEqual(command[command.index("-map") + 1], "0:a:2")
+                self.assertEqual(command[command.index("-protocol_whitelist") + 1], "file,pipe")
+
+    def test_recovery_only_for_exact_zero_nonempty_mix(self):
+        zero, quiet = b"\x00\x00", b"\x01\x00"
+        for mixed, left, expected, calls, recovered in (
+            (quiet, zero, quiet, 1, 0),
+            (b"", quiet, b"", 1, 0),
+            (zero, zero, zero, 2, 0),
+            (zero, quiet, quiet, 2, 1),
+        ):
+            stats = {"recovered_windows": 0}
+            with patch("scripts.transcribe_video.subprocess.run", side_effect=[
+                SimpleNamespace(stdout=mixed), SimpleNamespace(stdout=left)
+            ]) as run:
+                self.assertEqual(decode_pcm_bytes("fixture.wav", 0, 0, 1, "recover", stats=stats), expected)
+                self.assertEqual(run.call_count, calls)
+                self.assertEqual(stats["recovered_windows"], recovered)
+                if calls == 2:
+                    command = run.call_args.args[0]
+                    self.assertTrue(command[command.index("-af") + 1].startswith("pan=mono|c0=c0,"))
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

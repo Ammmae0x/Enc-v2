@@ -1005,6 +1005,22 @@ def _extract_audio_stream_bps(stream: dict[str, Any]) -> float:
     return 0.0
 
 
+def _simple_implicit_audio_stream(tokens: list[str], streams: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Identify FFmpeg's auto-selected audio for a plain single-input command."""
+    options = [str(token).lower().split("=", 1)[0] for token in tokens]
+    if not streams or options.count("-i") != 1 or any(
+        option in ("-map", "-filter_complex", "-filter_complex_script", "-lavfi", "-discard")
+        or option.startswith("-discard:") for option in options
+    ):
+        return None
+    # Use the same default-disposition / channel-count ordering already
+    # verified for the target-size predictor. Explicit/complex paths retain
+    # their existing stream handling.
+    from bot.utils.target_size import _auto_audio_index
+
+    return streams[_auto_audio_index(streams)]
+
+
 def _resolve_mapped_audio_streams(
     tokens: list[str],
     profile: dict[str, Any] | None,
@@ -1037,7 +1053,8 @@ def _resolve_mapped_audio_streams(
             map_specs.append(str(tok).split("=", 1)[1].strip())
 
     if not map_specs:
-        return streams[:1]
+        automatic = _simple_implicit_audio_stream(tokens, streams)
+        return [automatic] if automatic is not None else streams[:1]
 
     selected: list[dict[str, Any]] = []
     for spec in map_specs:
@@ -1443,9 +1460,12 @@ def optimize_audio_args(
             if _find_audio_fc_pad(str(tokens[idx_t + 1])) is not None:
                 return tokens, None
 
-    primary = next((s for s in audio_streams if isinstance(s, dict)), None)
-    if primary is None:
+    streams = [s for s in audio_streams if isinstance(s, dict)]
+    if not streams:
         return tokens, None
+    primary = _simple_implicit_audio_stream(tokens, streams)
+    if primary is None:
+        primary = streams[0]
 
     codec, kbps, channels = _stream_kbps_and_channels(primary)
     is_surround = channels >= 5

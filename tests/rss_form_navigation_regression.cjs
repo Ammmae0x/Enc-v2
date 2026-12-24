@@ -7,11 +7,18 @@ class Node {
  constructor(tag, cls="", text="") {
   Object.assign(this,{tag,cls,text,children:[],parentNode:null,value:"",events:{},disabled:false});
  }
+ get textContent() { return this.text; }
+ set textContent(value) { this.text = value; }
  setAttribute() {}
  addEventListener(event, fn) { this.events[event]=fn; }
  fire(event) { this.events[event]?.({target:this}); }
  add(value) { this.append(value); }
  append(...items) { for(const n of items) { n.parentNode=this; this.children.push(n); } }
+ insertBefore(node, sibling) {
+  if (node.parentNode) node.remove();
+  node.parentNode=this;
+  this.children.splice(this.children.indexOf(sibling),0,node);
+ }
  prepend(...items) { for(const n of items)n.parentNode=this;this.children.unshift(...items); }
  remove() { this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null; }
  replaceChildren(...items) { for(const n of this.children)n.parentNode=null; this.children=[];this.append(...items); }

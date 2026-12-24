@@ -7,10 +7,17 @@ class Node {
  constructor(tag, cls="", text="") {
   Object.assign(this,{tag,cls,text,children:[],parentNode:null,value:"",events:{},scrollLeft:0,disabled:false});
  }
+ get textContent() { return this.text; }
+ set textContent(value) { this.text = value; }
  setAttribute() {}
  addEventListener(event, fn) { this.events[event]=fn; }
  add(value) { this.append(value); }
  append(...items) { for(const n of items) { n.parentNode=this; this.children.push(n); } }
+ insertBefore(node, sibling) {
+  if (node.parentNode) node.remove();
+  node.parentNode=this;
+  this.children.splice(this.children.indexOf(sibling),0,node);
+ }
  prepend(...items) { for(const n of items)n.parentNode=this;this.children.unshift(...items); }
  remove() { this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null; }
  replaceChildren(...items) { for(const n of this.children)n.parentNode=null; this.children=[];this.append(...items); }
@@ -44,7 +51,13 @@ for(const view of cases) {
  before.scrollLeft=165;
  ctx[view]({...samples[view],revision:"b"});
  const after=root.querySelector(":scope > .table-wrap");
- assert.notEqual(after,before,view+" snapshot should replace displayed data");
+ if(view==="rss"){
+  assert.equal(after,before,"identical RSS rows keep their actual controls mounted");
+  ctx.rss({...samples.rss,items:[{...samples.rss.items[0],paused:true}]});
+  const changed=root.querySelector(":scope > .table-wrap");
+  assert.notEqual(changed,before,"changed RSS data refreshes the table");
+  assert.equal(changed.scrollLeft,165);
+ } else assert.notEqual(after,before,view+" snapshot should replace displayed data");
  assert.equal(after.scrollLeft,165,view+" must keep horizontally scrolled position through refresh");
  root.replaceChildren();
  ctx[view](samples[view]);

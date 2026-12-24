@@ -611,6 +611,8 @@ async def enqueue_direct_url(
     }
     if url_uid:
         meta["file_unique_id"] = url_uid
+    if allow_duplicate:
+        meta["force_dup"] = True
     if yt_quality is not None:
         meta["yt_height"] = yt_quality
         meta["yt_url"] = normalize_media_url(clean_url)

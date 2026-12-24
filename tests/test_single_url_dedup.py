@@ -175,7 +175,7 @@ async def test_web_single_url_dedup_queue_history_and_force(monkeypatch):
     assert res_hist["duplicate"] is True and res_hist["enqueued"] == 0 and res_hist["duplicates_skipped"] == 1
     assert len(fake_bot.queue) == 0
 
-    # force=True bypasses dedup cleanly.
+    # force=True bypasses dedup cleanly and persists force_dup=True for boot survival.
     res_force = await intake.enqueue_direct_url(
         {"url": PH_WWW, "yt": True, "quality": "best", "force": True},
         identity_fn=lambda qid: str(qid),
@@ -183,6 +183,8 @@ async def test_web_single_url_dedup_queue_history_and_force(monkeypatch):
     )
     assert res_force["ok"] is True and not res_force.get("duplicate")
     assert len(fake_bot.queue) == 1
+    forced_web_qid = next(iter(fake_bot.queue))
+    assert fake_bot.queue_meta[forced_web_qid]["force_dup"] is True
 
     # Direct HTTP (non-yt-dlp) also stores file_unique_id and deduplicates.
     direct_url = "https://cdn.example.com/files/episode1.mkv"
@@ -274,9 +276,11 @@ async def test_telegram_enleech_single_url_dedup_queue_and_history(monkeypatch):
     assert len(fake_bot.queue) == 0
     assert replies and "duplicate" in replies[0].lower() and "history" in replies[0].lower()
 
-    # 4. force_dup=True bypasses dedup.
+    # 4. force_dup=True bypasses dedup and persists force_dup=True in queue_meta.
     await qe.enleech(_FakeEvent(), PH_MOBILE, None, force_dup=True)
     assert len(fake_bot.queue) == 1
+    forced_tg_qid = next(iter(fake_bot.queue))
+    assert fake_bot.queue_meta[forced_tg_qid]["force_dup"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -372,3 +376,134 @@ async def test_boot_auto_prune_removes_duplicates_and_noops_when_clean(monkeypat
         _bot.batch_queue.update(orig_b)
         _bot.encode_history = orig_h
         _bot.queue_version = orig_v
+
+
+def test_find_duplicate_queue_qids_respects_force_dup_and_scope():
+    uid_hist = yt.dedup_url_key(PH_OTHER)
+    queue = {
+        (1, "q_first"): _make_entry("first.mkv", PH_WWW),
+        (1, "q_forced_copy"): _make_entry("forced.mkv", PH_MOBILE),
+        (1, "q_third_non_forced"): _make_entry("third.mkv", PH_EMBED),
+        (1, "q_hist_normal"): _make_entry("hist_normal.mkv", PH_OTHER),
+        (1, "q_hist_forced"): _make_entry("hist_forced.mkv", PH_OTHER),
+        (1, "q_hist_dup"): _make_entry("hist_dup.mkv", PH_OTHER),
+        (1, "q_prot"): _make_entry("prot.mkv", "https://example.com/active.mp4"),
+        (1, "q_before_prot"): _make_entry("before_prot.mkv", "https://example.com/active.mp4"),
+    }
+    meta = {
+        (1, "q_forced_copy"): {"force_dup": True},
+        (1, "q_hist_forced"): {"force_dup": True, "file_unique_id": uid_hist},
+    }
+    hist_seen = {uid_hist: {"name": "done.mkv", "ts": 1.0}}
+    protected = {(1, "q_prot")}
+
+    # scope="both": prunes non-forced intra-queue dups (q_third_non_forced, q_before_prot)
+    # and non-forced history matches (q_hist_normal, q_hist_dup), while keeping force_dup and protected.
+    assert yt.find_duplicate_queue_qids(
+        queue, meta, hist_seen, (), protected_qids=protected, scope="both"
+    ) == [(1, "q_third_non_forced"), (1, "q_hist_normal"), (1, "q_hist_dup"), (1, "q_before_prot")]
+
+    # scope="queue_only": preserves first occurrence of PH_OTHER even though it is in history,
+    # while pruning duplicate queued copies (q_hist_dup) and non-forced dups of q_first/q_prot.
+    assert yt.find_duplicate_queue_qids(
+        queue, meta, hist_seen, (), protected_qids=protected, scope="queue_only"
+    ) == [(1, "q_third_non_forced"), (1, "q_hist_dup"), (1, "q_before_prot")]
+
+    # scope="history_only": prunes non-forced history matches only, keeping multiple queued copies
+    # not in history (q_first, q_forced_copy, q_third_non_forced, q_before_prot) and forced history copy.
+    assert yt.find_duplicate_queue_qids(
+        queue, meta, hist_seen, (), protected_qids=protected, scope="history_only"
+    ) == [(1, "q_hist_normal"), (1, "q_hist_dup")]
+
+    # Invalid scope safely falls back to "both".
+    assert yt.find_duplicate_queue_qids(
+        queue, meta, hist_seen, (), protected_qids=protected, scope="bogus"
+    ) == [(1, "q_third_non_forced"), (1, "q_hist_normal"), (1, "q_hist_dup"), (1, "q_before_prot")]
+
+
+@pytest.mark.asyncio
+async def test_boot_auto_prune_honors_force_dup_and_configured_scope():
+    uid_hist = yt.dedup_url_key(PH_OTHER)
+    orig_q = dict(_bot.queue)
+    orig_m = dict(_bot.queue_meta)
+    orig_b = dict(_bot.batch_queue)
+    orig_h = _bot.encode_history
+    orig_v = _bot.queue_version
+    orig_scope = getattr(_bot, "queue_dedup_scope", "both")
+
+    def _seed():
+        _bot.queue.clear()
+        _bot.queue_meta.clear()
+        _bot.batch_queue.clear()
+        _bot.queue.update(
+            {
+                (1, "h1"): _make_entry("hist_first.mkv", PH_OTHER),
+                (1, "h2"): _make_entry("hist_second.mkv", PH_OTHER),
+                (1, "p1"): _make_entry("pend_first.mkv", PH_WWW),
+                (1, "p2_forced"): _make_entry("pend_forced.mkv", PH_MOBILE),
+                (1, "p3"): _make_entry("pend_third.mkv", PH_EMBED),
+            }
+        )
+        _bot.queue_meta.update(
+            {
+                (1, "p2_forced"): {"force_dup": True},
+            }
+        )
+        _bot.encode_history = {"seen_unique_ids": {uid_hist: {"name": "done.mkv", "ts": 1.0}}}
+
+    try:
+        # 1. queue_only: skips history_records_for_dedup(), keeps h1 (history match), prunes h2 and p3, keeps p2_forced.
+        _seed()
+        _bot.queue_dedup_scope = "queue_only"
+        save_mock = AsyncMock(return_value=True)
+        hist_mock = AsyncMock()
+        with (
+            patch.object(db_utils, "save2db_queue_and_batches", save_mock),
+            patch("bot.utils.history_utils.history_records_for_dedup", hist_mock),
+            patch("bot.utils.queue_utils.get_protected_qids", return_value=set()),
+            patch.object(after_mod.conf, "DATABASE_URL", ""),
+        ):
+            pruned = await after_mod.prune_duplicate_queue_on_boot()
+        assert pruned == 2
+        assert list(_bot.queue.keys()) == [(1, "h1"), (1, "p1"), (1, "p2_forced")]
+        hist_mock.assert_not_called()
+
+        # 2. history_only: prunes h1 and h2 (in history), preserves p1, p2_forced, and p3 (not in history).
+        _seed()
+        _bot.queue_dedup_scope = "history_only"
+        save_mock.reset_mock()
+        with (
+            patch.object(db_utils, "save2db_queue_and_batches", save_mock),
+            patch("bot.utils.history_utils.history_records_for_dedup", return_value=()),
+            patch("bot.utils.queue_utils.get_protected_qids", return_value=set()),
+            patch.object(after_mod.conf, "DATABASE_URL", ""),
+        ):
+            pruned = await after_mod.prune_duplicate_queue_on_boot()
+        assert pruned == 2
+        assert list(_bot.queue.keys()) == [(1, "p1"), (1, "p2_forced"), (1, "p3")]
+
+        # 3. both (and invalid scope fallback): prunes h1, h2, and p3, preserving p1 and p2_forced.
+        for bad_or_both in ("both", "invalid_value"):
+            _seed()
+            _bot.queue_dedup_scope = bad_or_both
+            save_mock.reset_mock()
+            with (
+                patch.object(db_utils, "save2db_queue_and_batches", save_mock),
+                patch("bot.utils.history_utils.history_records_for_dedup", return_value=()),
+                patch("bot.utils.queue_utils.get_protected_qids", return_value=set()),
+                patch.object(after_mod.conf, "DATABASE_URL", ""),
+            ):
+                pruned = await after_mod.prune_duplicate_queue_on_boot()
+            assert pruned == 3
+            assert list(_bot.queue.keys()) == [(1, "p1"), (1, "p2_forced")]
+    finally:
+        _bot.queue.clear()
+        _bot.queue.update(orig_q)
+        _bot.queue_meta.clear()
+        _bot.queue_meta.update(orig_m)
+        _bot.batch_queue.clear()
+        _bot.batch_queue.update(orig_b)
+        _bot.encode_history = orig_h
+        _bot.queue_version = orig_v
+        _bot.queue_dedup_scope = orig_scope
+

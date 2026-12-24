@@ -259,27 +259,44 @@ def find_duplicate_queue_qids(
     history_records: Any = (),
     *,
     protected_qids: Any = (),
+    scope: str = "both",
 ) -> list[Any]:
-    """Return non-protected duplicate queue IDs matching history, protected jobs, or earlier queued jobs."""
+    """Return non-protected, non-forced duplicate queue IDs per the configured dedup scope."""
+    norm_scope = str(scope or "both").strip().lower()
+    if norm_scope not in ("both", "queue", "queue_only", "history", "history_only"):
+        norm_scope = "both"
+    include_queue = norm_scope not in ("history", "history_only")
+    include_history = norm_scope not in ("queue", "queue_only")
+
     q_map = queue or {}
     meta_map = queue_meta or {}
     protected = set(protected_qids or ())
-    seen = collect_existing_dedup_keys(
-        history_seen=history_seen,
-        history_records=history_records,
-        scope="history",
+    seen = (
+        collect_existing_dedup_keys(
+            history_seen=history_seen,
+            history_records=history_records,
+            scope="history",
+        )
+        if include_history
+        else set()
     )
-    for qid in protected:
-        if qid in q_map:
-            seen.update(_queue_entry_dedup_keys(q_map[qid], meta_map.get(qid)))
+    if include_queue:
+        for qid in protected:
+            if qid in q_map:
+                seen.update(_queue_entry_dedup_keys(q_map[qid], meta_map.get(qid)))
     to_remove: list[Any] = []
     for qid, item in q_map.items():
         if qid in protected:
             continue
-        item_keys = _queue_entry_dedup_keys(item, meta_map.get(qid))
+        meta = meta_map.get(qid)
+        item_keys = _queue_entry_dedup_keys(item, meta)
+        if isinstance(meta, dict) and meta.get("force_dup"):
+            if include_queue:
+                seen.update(item_keys)
+            continue
         if item_keys and (item_keys & seen):
             to_remove.append(qid)
-        else:
+        elif include_queue:
             seen.update(item_keys)
     return to_remove
 

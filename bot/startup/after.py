@@ -546,14 +546,26 @@ async def prune_duplicate_queue_on_boot() -> int:
     if not _bot.queue:
         return 0
 
+    raw_scope = getattr(_bot, "queue_dedup_scope", "both")
+    dedup_scope = str(raw_scope or "both").strip().lower()
+    if dedup_scope not in ("both", "queue", "queue_only", "history", "history_only"):
+        dedup_scope = "both"
+    need_history = dedup_scope not in ("queue", "queue_only")
     history_unhydrated = use_mongo and local_db_utils.is_store_unhydrated("history")
     hist = getattr(_bot, "encode_history", None)
     seen_ids = (
         hist.get("seen_unique_ids")
-        if (not history_unhydrated and isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict))
+        if (
+            need_history
+            and not history_unhydrated
+            and isinstance(hist, dict)
+            and isinstance(hist.get("seen_unique_ids"), dict)
+        )
         else {}
     )
-    hist_records = () if history_unhydrated else history_records_for_dedup()
+    hist_records = (
+        () if (not need_history or history_unhydrated) else history_records_for_dedup()
+    )
 
     async with queue_lock, batch_lock:
         if not _bot.queue:
@@ -565,6 +577,7 @@ async def prune_duplicate_queue_on_boot() -> int:
             seen_ids,
             hist_records,
             protected_qids=protected,
+            scope=dedup_scope,
         )
         if not dups:
             return 0

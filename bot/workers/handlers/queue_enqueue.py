@@ -1714,6 +1714,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
                     **({"file_unique_id": url_uid} if url_uid else {}),
+                    **({"force_dup": True} if force_dup else {}),
                 )
                 if yt_requested:
                     _qm = facade._bot.queue_meta.setdefault(_l_qid, {})

@@ -1008,7 +1008,8 @@ async def change(path, data):
         return {"ok": True, "decision": decision.to_dict() if decision else None}
     if path == "/api/studio/plan":
         from bot.utils import media_studio_pipeline
-        plan = media_studio_pipeline.build_studio_plan(
+        plan = await asyncio.to_thread(
+            media_studio_pipeline.build_studio_plan,
             profile=data.get("profile") if isinstance(data.get("profile"), dict) else None,
             container=str(data.get("container") or "mkv"),
             hdr_mode=str(data.get("hdr_mode") or "off"),
@@ -1018,9 +1019,12 @@ async def change(path, data):
             scale_filter=data.get("scale_filter"),
             loudness_profile=str(data.get("loudness_profile") or "passthrough"),
             dialogue_boost_downmix=bool(data.get("dialogue_boost_downmix", False)),
-            audio_streams=data.get("audio_streams") if isinstance(data.get("audio_streams"), list) else None,
-            subtitle_streams=data.get("subtitle_streams") if isinstance(data.get("subtitle_streams"), list) else None,
+            channels=data.get("channels"),
+            audio_streams=data.get("audio_streams"),
+            subtitle_streams=data.get("subtitle_streams"),
             hygiene_tags=bool(data.get("hygiene_tags", False)),
+            preserve_subtitles=bool(data.get("preserve_subtitles", False)),
+            burn_subtitles=bool(data.get("burn_subtitles", False)),
         )
         return {"ok": True, "plan": plan.to_dict(), "ffmpeg_args": plan.to_ffmpeg_args()}
     if path.startswith("/api/workflows/"):

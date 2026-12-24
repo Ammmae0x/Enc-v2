@@ -735,7 +735,7 @@ function renderHistory(d) {
   nm.append(el("div", "history-name", r.name || "—"));
   if (r.history_id) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
-   if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id), "btn xs ghost"));
+   if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id, r), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
    if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id);
   }
@@ -822,7 +822,7 @@ function renderHistory(d) {
  }
 }
 
-async function openTimelineModal(jobId) {
+async function openTimelineModal(jobId, historyResult = null) {
  const dialog = studio("Job Lifecycle Time Machine");
  const body = el("div", "timeline-list");
  dialog.append(body);
@@ -847,17 +847,49 @@ async function openTimelineModal(jobId) {
     body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
     return dialog;
    }
-   for (const ev of item.events || []) {
+   // Only confirmed delivery events carry an exact History identity.
+   // Encoding passes and background uploads can overlap; a slice between
+   // two delivery events would not establish ownership of the other stages.
+   const result = historyResult?.history_id === jobId ? historyResult : null;
+   const linkedResult = Boolean(result || item.job_id !== jobId);
+   let wholeJob = !linkedResult;
+   const events = Array.isArray(item.events) ? item.events : [];
+   const appendEvent = ev => {
     body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
+   };
+   function renderScope() {
+    body.replaceChildren();
+    if (linkedResult) {
+     const toggle = btn(wholeJob ? "Show selected result" : "Show whole job", () => {
+      wholeJob = !wholeJob;
+      renderScope();
+     }, "btn sm");
+     body.append(toggle);
+    }
+    if (!wholeJob) {
+     body.append(el("strong", "", "Selected History result"));
+     if (result) {
+      const meta = [result.preset ? "Preset " + result.preset : "", result.crf != null ? "CRF " + result.crf : ""].filter(Boolean);
+      if (meta.length) body.append(el("p", "kpi-meta", meta.join(" · ")));
+     }
+     const delivery = events.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
+     if (delivery.length) delivery.forEach(appendEvent);
+     else body.append(el("p", "kpi-meta", "This result's delivery event is no longer retained or was not recorded."));
+     body.append(el("p", "kpi-meta", "Other stages are recorded at job level and may belong to another output."));
+     return;
+    }
+    body.append(el("strong", "", "Whole job · all retained stages"));
+    events.forEach(appendEvent);
+    const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
+    const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
+    const replayBtn = btn("Replay with Preset/CRF", async () => {
+     await req("/api/timelines/replay", { job_id: item.job_id, preset: replayPreset.value, crf: replayCrf.value });
+     toast("Replay spec prepared", "ok");
+    }, "btn sm primary");
+    const row = el("div", "cell-actions"); row.append(replayPreset, replayCrf, replayBtn);
+    body.append(row);
    }
-   const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
-   const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
-   const replayBtn = btn("Replay with Preset/CRF", async () => {
-    await req("/api/timelines/replay", { job_id: item.job_id, preset: replayPreset.value, crf: replayCrf.value });
-    toast("Replay spec prepared", "ok");
-   }, "btn sm primary");
-   const row = el("div", "cell-actions"); row.append(replayPreset, replayCrf, replayBtn);
-   dialog.append(row);
+   renderScope();
   } catch (e) {
    if (!closed && !controller.signal.aborted) {
     const error = el("p", "kpi-meta", e.message || "Could not load timeline");

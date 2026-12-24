@@ -66,14 +66,14 @@ function analyticsCard(data) {
    svgSpark(value.daily.map(d => 100 * d.jobs / peak), 0), el("div", "kpi-meta", "Jobs per day"));
   trends.append(panel);
  }
- card.append(trends, pills, el("p", "kpi-meta", "Savings coverage: samples / completed jobs. GB uses only jobs with both recorded file sizes."));
+ card.append(trends, pills, el("p", "kpi-meta", "Coverage: samples / completed jobs. GB uses measured file sizes; speed excludes remuxes and unmeasured timings."));
  for (const [label, rows] of [["Preset", data.presets], ["Codec", data.codecs]]) {
   if (!rows.length) continue;
   const table = makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
    const tr = el("tr");
    const withCoverage = (amount, samples) => Number.isInteger(samples) && Number.isInteger(r.completed)
     ? `${amount} (${samples}/${r.completed})` : amount;
-   for (const cell of [r.name, r.jobs, withCoverage(fmtNum(r.avg_saved_pct, "%", 1), r.savings_samples), withCoverage(fmtNum(r.saved_gb), r.measured_size_jobs), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
+   for (const cell of [r.name, r.jobs, withCoverage(fmtNum(r.avg_saved_pct, "%", 1), r.savings_samples), withCoverage(fmtNum(r.saved_gb), r.measured_size_jobs), withCoverage(fmtNum(r.speed_samples === 0 ? null : r.avg_speed, "×"), r.speed_samples), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
    return tr;
   }));
   table.dataset.analyticsTable = label;

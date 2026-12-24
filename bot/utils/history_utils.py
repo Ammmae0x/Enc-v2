@@ -1106,8 +1106,8 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
             quality = f" · SSIM {row['avg_ssim']:.3f}" if row["avg_ssim"] is not None else ""
             saved = (f"{row['avg_saved_pct']:.1f}% saved ({row['savings_samples']}/{row['completed']} samples)"
                      if row['avg_saved_pct'] is not None else "savings unknown")
-            lines.append(f"{html_escape(row['name'][:24])} · {saved} · "
-                         f"{row['avg_speed']:.2f}×{quality}")
+            speed = (f"{row['avg_speed']:.2f}×" if row["speed_samples"] else "speed unknown")
+            lines.append(f"{html_escape(row['name'][:24])} · {saved} · {speed}{quality}")
 
     if st["groups"]:
         grp_lines = []

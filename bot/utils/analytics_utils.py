@@ -44,10 +44,15 @@ def _summary(label, rows):
     ]
     speeds, scores, savings, saved_sizes = [], [], [], []
     for r in good:
-        elapsed = number(r.get("encode_seconds", r.get("encode_sec")))
-        duration = number(r.get("media_seconds", r.get("duration")))
+        raw_elapsed = r.get("encode_seconds", r.get("encode_sec"))
+        raw_duration = r.get("media_seconds", r.get("duration"))
+        elapsed = number(raw_elapsed) if not isinstance(raw_elapsed, bool) else 0
+        duration = number(raw_duration) if not isinstance(raw_duration, bool) else 0
         if not r.get("remuxed") and elapsed > 0 and duration > 0:
-            speeds.append(number(duration / elapsed))
+            # A rejected or non-finite ratio is missing evidence, not 0×.
+            ratio = number(duration / elapsed, None)
+            if ratio is not None and ratio > 0:
+                speeds.append(ratio)
         ssim = number(r.get("ssim"), -1)
         if 0 <= ssim <= 1:
             scores.append(ssim)
@@ -85,6 +90,7 @@ def _summary(label, rows):
         "saved_gb": round(sum(saved_sizes) / 1e9, 6) if saved_sizes else None,
         "measured_size_jobs": len(saved_sizes),
         "avg_speed": round(speed, 3),
+        "speed_samples": len(speeds),
         "avg_ssim": round(quality, 5) if quality is not None else None,
         "success_rate": round(success * 100, 2),
         "quarantine_rate": round(100 * held / len(rows), 2),

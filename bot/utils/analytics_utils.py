@@ -2,6 +2,7 @@
 
 import math
 import time
+from array import array
 from collections import defaultdict
 from statistics import fmean
 
@@ -37,57 +38,73 @@ def _measured_sizes(record):
     return size_in, size_out
 
 
-def _summary(label, rows):
-    good = [
-        r
-        for r in rows
-        if r.get("status", "completed") in ("completed", "success")
-        and r.get("success") is not False
-        and not r.get("quarantined")
-    ]
-    speeds, scores, savings, saved_sizes = [], [], [], []
-    for r in good:
-        raw_elapsed = r.get("encode_seconds", r.get("encode_sec"))
-        raw_duration = r.get("media_seconds", r.get("duration"))
-        elapsed = number(raw_elapsed)
-        duration = number(raw_duration)
-        if not r.get("remuxed") and elapsed > 0 and duration > 0:
-            # A rejected or non-finite ratio is missing evidence, not 0×.
-            ratio = number(duration / elapsed, None)
-            if ratio is not None and ratio > 0:
-                speeds.append(ratio)
-        ssim = number(r.get("ssim"), -1)
-        if 0 <= ssim <= 1:
-            scores.append(ssim)
-        sizes = _measured_sizes(r)
-        if sizes is not None:
-            size, output = sizes
-            saved = size - output
-            saved_sizes.append(saved)
-            pct = number(100 * saved / size, None)
-        else:
-            # Older rows may retain a real percentage without both sizes. It
-            # contributes to the percentage average, never the measured bytes.
-            pct = number(r.get("saved_pct"), None)
-        if pct is not None and pct <= 100:
-            savings.append(pct)
+def _measure_row(record):
+    """One finite projection shared by preset, codec, category and trend summaries."""
+    held = bool(record.get("quarantined") or record.get("status") == "quarantined")
+    good = (record.get("status", "completed") in ("completed", "success")
+            and record.get("success") is not False and not record.get("quarantined"))
+    if not good:
+        return False, held, None, None, None, None
+    elapsed = number(record.get("encode_seconds", record.get("encode_sec")))
+    duration = number(record.get("media_seconds", record.get("duration")))
+    speed = None
+    if not record.get("remuxed") and elapsed > 0 and duration > 0:
+        ratio = number(duration / elapsed, None)
+        if ratio is not None and ratio > 0:
+            speed = ratio
+    ssim = number(record.get("ssim"), -1)
+    score = ssim if 0 <= ssim <= 1 else None
+    sizes = _measured_sizes(record)
+    saved = None
+    if sizes is not None:
+        size, output = sizes
+        saved = size - output
+        pct = number(100 * saved / size, None)
+    else:
+        pct = number(record.get("saved_pct"), None)
+    return True, held, speed, score, (pct if pct is not None and pct <= 100 else None), saved
+
+
+class _RankTally:
+    __slots__ = ("jobs", "completed", "held", "speeds", "scores", "savings", "saved_sizes")
+
+    def __init__(self):
+        self.jobs = self.completed = self.held = 0
+        self.speeds, self.scores, self.savings, self.saved_sizes = (array("d") for _ in range(4))
+
+    def add(self, measured):
+        good, held, speed, score, pct, saved = measured
+        self.jobs += 1
+        self.completed += good
+        self.held += held
+        if speed is not None:
+            self.speeds.append(speed)
+        if score is not None:
+            self.scores.append(score)
+        if pct is not None:
+            self.savings.append(pct)
+        if saved is not None:
+            self.saved_sizes.append(saved)
+
+    def summary(self, label):
+        return _summarize_values(label, self.jobs, self.completed, self.held,
+                                 self.speeds, self.scores, self.savings, self.saved_sizes)
+
+
+def _summarize_values(label, jobs, completed, held, speeds, scores, savings, saved_sizes):
     savings_pct = fmean(savings) if savings else None
     speed = fmean(speeds) if speeds else 0
     quality = fmean(scores) if scores else None
-    success = len(good) / len(rows)
-    # Bound speed's contribution and discount unreliable presets. Unknown SSIM is neutral.
+    success = completed / jobs
     efficiency = success * (
         0.5 * max(0, min(100, savings_pct if savings_pct is not None else 0))
         + 30 * (quality if quality is not None else 0.9)
         + 20 * speed / (1 + speed)
     )
-    held = sum(
-        bool(r.get("quarantined") or r.get("status") == "quarantined") for r in rows
-    )
     return {
         "name": label,
-        "jobs": len(rows),
-        "completed": len(good),
+        "jobs": jobs,
+        "completed": completed,
         "avg_saved_pct": round(savings_pct, 2) if savings_pct is not None else None,
         "savings_samples": len(savings),
         "saved_gb": round(sum(saved_sizes) / 1e9, 6) if saved_sizes else None,
@@ -96,9 +113,36 @@ def _summary(label, rows):
         "speed_samples": len(speeds),
         "avg_ssim": round(quality, 5) if quality is not None else None,
         "success_rate": round(success * 100, 2),
-        "quarantine_rate": round(100 * held / len(rows), 2),
+        "quarantine_rate": round(100 * held / jobs, 2),
         "efficiency": round(efficiency, 3),
     }
+
+
+def _summary(label, rows):
+    # Single-axis ranking remains cheap and does not retain arrays for other
+    # axes. Lists are faster here because each grouped history row is visited once.
+    completed = held = 0
+    speeds, scores, savings, saved_sizes = [], [], [], []
+    for row in rows:
+        good, is_held, speed, score, pct, saved = _measure_row(row)
+        completed += good
+        held += is_held
+        if speed is not None:
+            speeds.append(speed)
+        if score is not None:
+            scores.append(score)
+        if pct is not None:
+            savings.append(pct)
+        if saved is not None:
+            saved_sizes.append(saved)
+    return _summarize_values(label, len(rows), completed, held, speeds, scores, savings, saved_sizes)
+
+
+def _sorted_tallies(groups):
+    return sorted(
+        (tally.summary(label) for label, tally in groups.items()),
+        key=lambda v: (-v["efficiency"], -v["completed"], v["name"]),
+    )
 
 
 def _rank(rows, key="preset"):
@@ -145,26 +189,20 @@ def analytics(records=None, *, now=None):
         _records() if records is None else [r for r in records if isinstance(r, dict)]
     )
     now = time.time() if now is None else now
-    category_rows = {category: [] for category in CATEGORIES}
-    for row in rows:
-        category_rows[_category(row)].append(row)
-    categories = {}
-    for category, group in category_rows.items():
-        ranks = _rank(group)
-        categories[category] = {
-            "best_preset": ranks[0]["name"]
-            if ranks and ranks[0]["completed"]
-            else None,
-            "presets": ranks,
-        }
+    presets, codecs = defaultdict(_RankTally), defaultdict(_RankTally)
+    category_groups = {category: defaultdict(_RankTally) for category in CATEGORIES}
     daily = [
         {"timestamp": now - day * 86400, "jobs": 0, "saved_bytes": 0, "measured_size_jobs": 0}
         for day in range(30, 0, -1)
     ]
     timezone = get_display_tz()
     for r in rows:
-        if (r.get("status", "completed") not in ("completed", "success")
-                or r.get("success") is False or r.get("quarantined")):
+        measured = _measure_row(r)
+        preset = str(r.get("preset") or "default")
+        presets[preset].add(measured)
+        codecs[str(r.get("codec") or "default")].add(measured)
+        category_groups[_category(r)][preset].add(measured)
+        if not measured[0]:
             continue
         timestamp = parse_history_timestamp(r.get("timestamp"), tz=timezone)
         if timestamp is None:
@@ -176,9 +214,18 @@ def analytics(records=None, *, now=None):
             # bucket, so the last seven buckets match the 7-day stats window.
             day = daily[-1 - max(0, math.ceil(age / 86400) - 1)]
             day["jobs"] += 1
-            if (sizes := _measured_sizes(r)) is not None:
-                day["saved_bytes"] += int(sizes[0] - sizes[1])
+            if measured[5] is not None:
+                day["saved_bytes"] += int(measured[5])
                 day["measured_size_jobs"] += 1
+    categories = {}
+    for category, group in category_groups.items():
+        ranks = _sorted_tallies(group)
+        categories[category] = {
+            "best_preset": ranks[0]["name"]
+            if ranks and ranks[0]["completed"]
+            else None,
+            "presets": ranks,
+        }
     trends = {}
     for days in (7, 30):
         series = daily[-days:]
@@ -189,8 +236,8 @@ def analytics(records=None, *, now=None):
             "daily": series,
         }
     return {
-        "presets": _rank(rows),
-        "codecs": _rank(rows, "codec"),
+        "presets": _sorted_tallies(presets),
+        "codecs": _sorted_tallies(codecs),
         "categories": categories,
         "trends": trends,
     }

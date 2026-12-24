@@ -134,12 +134,47 @@ def entry_dedup_keys(entry: dict[str, Any]) -> set[str]:
     cid = canonical_item_id(entry)
     if cid:
         keys.add(cid)
-    for url_field in ("canonical_url", "url", "yt_url"):
+    uid = str(entry.get("file_unique_id") or "").strip()
+    if uid:
+        keys.add(uid)
+    for url_field in ("canonical_url", "url", "yt_url", "source_url", "webpage_url"):
         raw = entry.get(url_field)
         if isinstance(raw, str) and raw.strip():
             uk = dedup_url_key(raw)
             if uk:
                 keys.add(uk)
+    return keys
+
+
+def _queue_entry_dedup_keys(item: Any, meta: Any) -> set[str]:
+    """Extract canonical dedup keys from one queued entry and its metadata."""
+    keys: set[str] = set()
+    if isinstance(item, (list, tuple)) and len(item) >= 3:
+        try:
+            au = item[2][4]
+            uri = au[1] if isinstance(au, (list, tuple)) and len(au) >= 2 else None
+        except (IndexError, TypeError):
+            uri = None
+        if isinstance(uri, str) and uri.lower().startswith(("http://", "https://")):
+            uk = dedup_url_key(uri)
+            if uk:
+                keys.add(uk)
+    if isinstance(meta, dict):
+        uid = str(meta.get("file_unique_id") or "").strip()
+        if uid:
+            keys.add(uid)
+        for field in ("yt_url", "source_url"):
+            raw = meta.get(field)
+            if isinstance(raw, str) and raw.strip():
+                uk = dedup_url_key(raw)
+                if uk:
+                    keys.add(uk)
+        if meta.get("yt_extractor") and meta.get("yt_id"):
+            keys.add(
+                canonical_item_id(
+                    {"extractor": meta["yt_extractor"], "id": meta["yt_id"]}
+                )
+            )
     return keys
 
 
@@ -184,34 +219,13 @@ def collect_existing_dedup_keys(
 ) -> set[str]:
     """Gather canonical dedup keys from active queue and/or encode history."""
     keys: set[str] = set()
-    if scope != "history_only":
+    include_queue = scope not in ("history", "history_only")
+    include_history = scope not in ("queue", "queue_only")
+    if include_queue:
         for qid, item in (queue or {}).items():
-            if isinstance(item, (list, tuple)) and len(item) >= 3:
-                try:
-                    au = item[2][4]
-                    uri = au[1] if isinstance(au, (list, tuple)) and len(au) >= 2 else None
-                except (IndexError, TypeError):
-                    uri = None
-                if isinstance(uri, str) and uri.lower().startswith(("http://", "https://")):
-                    uk = dedup_url_key(uri)
-                    if uk:
-                        keys.add(uk)
             meta = (queue_meta or {}).get(qid)
-            if isinstance(meta, dict):
-                uid = str(meta.get("file_unique_id") or "").strip()
-                if uid:
-                    keys.add(uid)
-                if meta.get("yt_url"):
-                    uk = dedup_url_key(str(meta["yt_url"]))
-                    if uk:
-                        keys.add(uk)
-                if meta.get("yt_extractor") and meta.get("yt_id"):
-                    keys.add(
-                        canonical_item_id(
-                            {"extractor": meta["yt_extractor"], "id": meta["yt_id"]}
-                        )
-                    )
-    if scope != "queue_only":
+            keys.update(_queue_entry_dedup_keys(item, meta))
+    if include_history:
         if isinstance(history_seen, dict):
             for uid in history_seen:
                 text = str(uid or "").strip()
@@ -236,6 +250,38 @@ def collect_existing_dedup_keys(
                     )
                 )
     return keys
+
+
+def find_duplicate_queue_qids(
+    queue: dict[Any, Any] | None,
+    queue_meta: dict[Any, Any] | None,
+    history_seen: dict[str, Any] | None = None,
+    history_records: Any = (),
+    *,
+    protected_qids: Any = (),
+) -> list[Any]:
+    """Return non-protected duplicate queue IDs matching history, protected jobs, or earlier queued jobs."""
+    q_map = queue or {}
+    meta_map = queue_meta or {}
+    protected = set(protected_qids or ())
+    seen = collect_existing_dedup_keys(
+        history_seen=history_seen,
+        history_records=history_records,
+        scope="history",
+    )
+    for qid in protected:
+        if qid in q_map:
+            seen.update(_queue_entry_dedup_keys(q_map[qid], meta_map.get(qid)))
+    to_remove: list[Any] = []
+    for qid, item in q_map.items():
+        if qid in protected:
+            continue
+        item_keys = _queue_entry_dedup_keys(item, meta_map.get(qid))
+        if item_keys and (item_keys & seen):
+            to_remove.append(qid)
+        else:
+            seen.update(item_keys)
+    return to_remove
 
 
 def partition_duplicates(

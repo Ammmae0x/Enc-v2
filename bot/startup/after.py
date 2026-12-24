@@ -527,6 +527,67 @@ def _start_visual_model_warmup():
     return track_background_task(warm_visual_model(mode), name="nsfw_model_warmup")
 
 
+async def prune_duplicate_queue_on_boot() -> int:
+    """Safely prune duplicate pending queue entries on startup once state hydration completes."""
+    from bot import batch_lock
+    from bot.utils import db_utils, local_db_utils
+    from bot.utils.history_utils import history_records_for_dedup
+    from bot.utils.queue_utils import QueueSnapshot, bump_queue_version, get_protected_qids
+    from bot.utils.ytdlp_utils import find_duplicate_queue_qids
+
+    use_mongo = bool(conf.DATABASE_URL)
+    if use_mongo and any(
+        local_db_utils.is_store_unhydrated(k) for k in ("queue", "queue_meta", "batches")
+    ):
+        LOGS.warning(
+            "[dedup] Skipping boot duplicate-queue prune: MongoDB queue/batch state is unhydrated."
+        )
+        return 0
+    if not _bot.queue:
+        return 0
+
+    history_unhydrated = use_mongo and local_db_utils.is_store_unhydrated("history")
+    hist = getattr(_bot, "encode_history", None)
+    seen_ids = (
+        hist.get("seen_unique_ids")
+        if (not history_unhydrated and isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict))
+        else {}
+    )
+    hist_records = () if history_unhydrated else history_records_for_dedup()
+
+    async with queue_lock, batch_lock:
+        if not _bot.queue:
+            return 0
+        protected = get_protected_qids(_bot.queue)
+        dups = find_duplicate_queue_qids(
+            _bot.queue,
+            _bot.queue_meta,
+            seen_ids,
+            hist_records,
+            protected_qids=protected,
+        )
+        if not dups:
+            return 0
+        before = QueueSnapshot(deleting=True)
+        for qid in dups:
+            _bot.queue.pop(qid, None)
+            _bot.queue_meta.pop(qid, None)
+            if isinstance(getattr(_bot, "batch_queue", None), dict):
+                _bot.batch_queue.pop(qid, None)
+        if not await before.persist(db_utils.save2db_queue_and_batches):
+            LOGS.warning("[dedup] Failed persisting boot duplicate-queue prune; rolled back.")
+            return 0
+        try:
+            from bot.workers.handlers.queue import sync_active_queue_uids
+
+            sync_active_queue_uids()
+        except Exception:
+            pass
+        bump_queue_version()
+    LOGS.info("[dedup] Auto-pruned %d duplicate pending queue item(s) on boot.", len(dups))
+    return len(dups)
+
+
 async def on_startup():
     try:
         from bot.workers.handlers.e_callbacks import log_callback_registry
@@ -550,6 +611,10 @@ async def on_startup():
             load_quarantine()
         except (OSError, TypeError, ValueError) as error:
             LOGS.warning("Could not load quarantine: %s", error)
+        try:
+            await prune_duplicate_queue_on_boot()
+        except Exception as _dup_exc:
+            LOGS.warning("[dedup] Boot duplicate-queue prune failed: %s", _dup_exc)
         init_encode_window_on_startup()
         init_daily_digest_on_startup()
         from bot.web import start_dashboard

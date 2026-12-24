@@ -409,7 +409,9 @@ function renderQueue(d) {
      // Only the explicit Hide Add Job or Cancel controls close it.
      S.qDraft.probe?.controller?.abort();
      S.qDraft = { url: "", preset: "", rename: "" };
-     if (res.collection) {
+     if (res.duplicate) {
+      toast(res.message || "Duplicate URL skipped — already in queue or history", "info");
+     } else if (res.collection) {
       toast(`Queued ${res.enqueued ?? 0} video(s) (${res.duplicates_skipped ?? 0} duplicate(s) skipped)`, "ok");
      } else {
       toast(`Queued ${res.name || "media URL"}`, "ok");

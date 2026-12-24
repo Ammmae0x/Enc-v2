@@ -593,17 +593,27 @@ async def enqueue_direct_url(
         ),
     ]
 
+    from bot.utils.ytdlp_utils import (
+        collect_existing_dedup_keys,
+        dedup_url_key,
+        entry_dedup_keys,
+        normalize_media_url,
+    )
+
+    is_http_url = str(clean_url).lower().startswith(("http://", "https://"))
+    url_uid = dedup_url_key(clean_url) if is_http_url else ""
+    allow_duplicate = bool(data.get("force") or data.get("allow_duplicate"))
+
     meta = {
         "source": "web",
         "priority": 1,
         "source_chat_id": owner_id,
     }
+    if url_uid:
+        meta["file_unique_id"] = url_uid
     if yt_quality is not None:
-        from bot.utils.ytdlp_utils import dedup_url_key, normalize_media_url
-
         meta["yt_height"] = yt_quality
         meta["yt_url"] = normalize_media_url(clean_url)
-        meta["file_unique_id"] = dedup_url_key(clean_url)
     if resolved_preset:
         meta["preset"] = resolved_preset
     if ladder_heights:
@@ -612,7 +622,34 @@ async def enqueue_direct_url(
         meta["target_size_bytes"], meta["target_size_label"] = target_bytes, target_label
     meta["explicit_fields"] = explicit_fields
 
+    seen_ids: dict[str, Any] = {}
+    hist_records: tuple[dict[str, Any], ...] = ()
+    if not allow_duplicate and url_uid:
+        seen_ids, hist_records = _history_dedup_inputs()
+
     async with queue_lock:
+        if not allow_duplicate and url_uid:
+            existing_keys = collect_existing_dedup_keys(
+                queue=_bot.queue,
+                queue_meta=_bot.queue_meta,
+                history_seen=seen_ids,
+                history_records=hist_records,
+                scope="both",
+            )
+            cand_keys = entry_dedup_keys(
+                {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
+            )
+            if cand_keys & existing_keys:
+                return {
+                    "ok": True,
+                    "duplicate": True,
+                    "enqueued": 0,
+                    "duplicates_skipped": 1,
+                    "detected_mode": detected_mode,
+                    "revision": _bot.queue_version,
+                    "name": None,
+                    "message": "Duplicate URL skipped (already in queue or history).",
+                }
         if force_name is None:
             existing_names = {
                 item[0] for item in _bot.queue.values() if isinstance(item, (list, tuple)) and item

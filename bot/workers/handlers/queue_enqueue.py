@@ -1137,7 +1137,7 @@ def _available_link_qid(queue, chat_id, source_id, command_id):
     return qid
 
 
-async def enleech(event, args: str, client, direct=False):
+async def enleech(event, args: str, client, direct=False, *, force_dup: bool = False):
     """
     Adds a link or torrent link to encoding queue:
         Requires a reply to link or the link as argument
@@ -1614,9 +1614,29 @@ async def enleech(event, args: str, client, direct=False):
             return await _fail_reply(f"`{file.error}`")
         if not facade.is_video_file(file.name):
             return await _fail_reply(no_dl_spt_msg)
+        from bot.utils.history_utils import history_records_for_dedup
+        from bot.utils.ytdlp_utils import (
+            collect_existing_dedup_keys,
+            dedup_url_key,
+            entry_dedup_keys,
+            normalize_media_url,
+        )
+
         already_in_queue = False
+        already_duplicate_url = False
+        is_http_url = isinstance(uri, str) and uri.lower().startswith(("http://", "https://"))
         yt_norm_url = normalize_media_url(uri) if yt_requested else ""
-        yt_uid = dedup_url_key(uri) if yt_requested else ""
+        url_uid = dedup_url_key(uri) if is_http_url else ""
+        seen_ids: dict[str, object] = {}
+        hist_records = ()
+        if not force_dup and url_uid:
+            hist = getattr(facade._bot, "encode_history", None)
+            seen_ids = (
+                hist.get("seen_unique_ids")
+                if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict)
+                else {}
+            )
+            hist_records = history_records_for_dedup()
         async with (
             report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
             facade.queue_lock,
@@ -1625,15 +1645,20 @@ async def enleech(event, args: str, client, direct=False):
                 if file.name in item:
                     already_in_queue = True
                     break
-                if yt_requested and yt_uid:
-                    q_meta = facade._bot.queue_meta.get(q_k) or {}
-                    if isinstance(q_meta, dict) and (
-                        q_meta.get("file_unique_id") == yt_uid
-                        or (q_meta.get("yt_url") and dedup_url_key(str(q_meta["yt_url"])) == yt_uid)
-                    ):
-                        already_in_queue = True
-                        break
-            if not already_in_queue:
+            if not already_in_queue and not force_dup and url_uid:
+                existing_keys = collect_existing_dedup_keys(
+                    queue=queue,
+                    queue_meta=facade._bot.queue_meta,
+                    history_seen=seen_ids,
+                    history_records=hist_records,
+                    scope="both",
+                )
+                cand_keys = entry_dedup_keys(
+                    {"url": uri, "webpage_url": uri, "file_unique_id": url_uid}
+                )
+                if cand_keys & existing_keys:
+                    already_duplicate_url = True
+            if not already_in_queue and not already_duplicate_url:
                 _l_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
                 _l_entry = [
                     file.name,
@@ -1688,7 +1713,7 @@ async def enleech(event, args: str, client, direct=False):
                     autorule_actions=_ar_actions,
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
-                    **({"file_unique_id": yt_uid} if yt_requested and yt_uid else {}),
+                    **({"file_unique_id": url_uid} if url_uid else {}),
                 )
                 if yt_requested:
                     _qm = facade._bot.queue_meta.setdefault(_l_qid, {})
@@ -1699,6 +1724,8 @@ async def enleech(event, args: str, client, direct=False):
                     queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
                 )
                 saved = await before.persist(facade.save2db)
+        if already_duplicate_url:
+            return await event.reply("**Duplicate URL skipped — already in queue or history.**")
         if already_in_queue:
             return await event.reply("**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**")
         if not saved:

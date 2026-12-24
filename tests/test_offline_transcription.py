@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, faster_whisper_segments, local_progress, main, native_segments,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, faster_whisper_segments, local_progress, main, native_segments, preflight,
     owned_cues, read_local_progress, render_cues,
     time_budget, windows, write_cues,
 )
@@ -210,6 +210,64 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "English-only"):
                     list(native_segments(args, root / "fixture.wav", root, 60))
             self.assertEqual(launches.call_count, 1)
+
+    def test_preflight_plans_without_loading_model_or_writing_sidecars(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+                (root / name).write_bytes(b"test")
+            source = root / "fixture.wav"
+            source.touch()
+            args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
+                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None)
+            with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
+                 patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
+                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.cgroup_available_mib", return_value=768):
+                report = preflight(args, source, root)
+                self.assertEqual(report["status"], "preflight_passed")
+                self.assertFalse(report["model_loaded"])
+                self.assertEqual(report["planned_windows"], 5)
+                self.assertEqual(report["available_container_mib"], 768)
+                self.assertEqual(report["wall_timeout_seconds"], 900)
+            self.assertFalse((root / "fixture.srt").exists())
+            self.assertFalse((root / "fixture.txt").exists())
+
+    def test_preflight_rejects_incomplete_runtime_and_low_memory(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "fixture.wav"
+            source.touch()
+            args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
+                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None)
+            with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
+                 patch("scripts.transcribe_video.importlib.util.find_spec", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "module is missing"):
+                    preflight(args, source, root)
+            with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
+                 patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
+                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.cgroup_available_mib", return_value=500):
+                with self.assertRaisesRegex(ValueError, "model files"):
+                    preflight(args, source, root)
+                for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+                    (root / name).write_bytes(b"test")
+                with self.assertRaisesRegex(RuntimeError, "memory headroom"):
+                    preflight(args, source, root)
+
+    def test_preflight_cli_does_not_launch_worker(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "fixture.wav"
+            source.touch()
+            command = [str(source), "--model", str(root), "--output-dir", str(root), "--preflight"]
+            with patch("scripts.transcribe_video.signal.signal"), \
+                 patch("scripts.transcribe_video.preflight", return_value={"status": "preflight_passed"}), \
+                 patch("scripts.transcribe_video.supervise") as run, redirect_stdout(StringIO()):
+                self.assertEqual(main(command), 0)
+                run.assert_not_called()
+            self.assertFalse((root / "fixture.srt").exists())
+            self.assertFalse((root / "fixture.txt").exists())
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

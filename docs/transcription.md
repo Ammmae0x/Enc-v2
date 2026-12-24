@@ -284,3 +284,37 @@ mode and two-channel count without sidecars; a mono recover request was
 rejected without files. Native uses the same bounded PCM decoder;
 the native process handoff was checked with a controlled dummy executable,
 not a new native model accuracy benchmark.
+
+### Optional low-volume speech boost
+
+For especially quiet audio, append `--quiet-boost` (off by default).
+After the bounded local mono decoder/channel recovery, it measures the
+absolute peak of each 16-bit PCM window. Nonempty windows below about
+-24 dBFS can be amplified toward -12 dBFS, with gain capped at 32x
+(approximately +30 dB). It never reduces normal-volume windows or amplifies
+exact digital silence. PCM sample count, source timing and underlying file
+are unchanged. The cap and target prevent clipping from the gain itself;
+this is not noise removal and can amplify background noise. Use it only
+when a quiet recording needs it. Preflight reports the optional setting;
+the final JSON includes `boosted_windows` and `max_boost_db`.
+
+A controlled 11-second public-domain JFK sample was attenuated by factors
+of 64, 128 and 256 before running actual local base.en accurate inference.
+At 64 and 128, both versions recognized all 22 reference words. At 256
+(peak 100 out of 32768), the ordinary path made three omissions;
+the capped boost reduced the error count to one substitution (3/22 to
+1/22). Testing a larger 64x cap did not improve that substitution, so the
+lower 32x cap was kept. On that fixture the boosted sampled process-tree
+peak was 322.1 MiB under a 512 MiB limit. A normal-volume control produced
+byte-identical SRT/TXT with and without the flag, with zero boosted windows.
+The default path on the quietest sample was also byte-identical to before
+the change. Three seconds of exact silence produced zero cues and zero
+boosts. These are local controlled fixtures, not a general accuracy claim.
+
+For a second local control, the first three public LibriSpeech validation
+utterances (24.155s; 59 reference words) were attenuated by the same 256x
+factor. Actual base.en accurate inference made 4/59 vs 3/59 errors with the
+opt-in boost (6.78% vs 5.08% WER); peak sampled tree 358.0 vs 348.8 MiB,
+single local runs. Both produced four cues. Preflight verified the setting
+without sidecars and the native handoff was checked using a controlled
+dummy executable asserting the 32x PCM gain, not a native model WER test.

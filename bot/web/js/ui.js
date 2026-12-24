@@ -245,6 +245,63 @@ const setTheme = (t) => {
 };
 let savedTheme = "dark";
 const flipTheme = () => setTheme(nextTheme(document.documentElement.dataset.theme));
+// Browser-local appearance settings. Keep these out of runtime settings,
+// queue state, API calls and unsaved server-side changes.
+const DISPLAY_DENSITIES = ["comfortable", "compact"];
+const DISPLAY_WIDTHS = ["standard", "wide"];
+const setDensity = value => {
+ const density = DISPLAY_DENSITIES.includes(value) ? value : "comfortable";
+ document.documentElement.dataset.density = density;
+ try { localStorage.setItem("enc_density", density); } catch (_) {}
+};
+const setWorkspaceWidth = value => {
+ const width = DISPLAY_WIDTHS.includes(value) ? value : "standard";
+ document.documentElement.dataset.workspaceWidth = width;
+ try { localStorage.setItem("enc_workspace_width", width); } catch (_) {}
+};
+function initDisplayPreferences() {
+ let density = "comfortable", width = "standard";
+ try { density = localStorage.getItem("enc_density") || density; width = localStorage.getItem("enc_workspace_width") || width; } catch (_) {}
+ setDensity(density); setWorkspaceWidth(width);
+ const trigger = $("display-toggle"), dialog = $("display-dialog");
+ if (!trigger || !dialog) return;
+ const status = $("display-status");
+ const choices = [
+  ["theme", THEME_ORDER, setTheme, "displayTheme"],
+  ["density", DISPLAY_DENSITIES, setDensity, "displayDensity"],
+  ["workspaceWidth", DISPLAY_WIDTHS, setWorkspaceWidth, "displayWidth"],
+ ];
+ const controls = choices.map(([key, values, setter, dataKey]) => ({
+  key, values, setter, dataKey,
+  buttons: Array.from(dialog.querySelectorAll(`[data-display-${dataKey.slice(7).toLowerCase()}]`)),
+ }));
+ const sync = () => {
+  for (const {key,buttons,dataKey} of controls) {
+   for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[dataKey] === document.documentElement.dataset[key]));
+  }
+ };
+ const saved = () => { sync(); if (status) status.textContent = "Appearance updated on this browser"; };
+ for (const {buttons,values,setter,dataKey} of controls) {
+  for (const button of buttons) button.addEventListener("click", () => {
+   if (!values.includes(button.dataset[dataKey])) return;
+   setter(button.dataset[dataKey]); saved();
+  });
+ }
+ trigger.addEventListener("click", () => {
+  if (dialog.open || document.querySelector("dialog[open]") || ["confirm-modal","inspect-modal","more-sheet"].some(id => !$(id)?.hidden)) return;
+  sync(); if (status) status.textContent = "Saved on this browser";
+  dialog.showModal(); trigger.setAttribute("aria-expanded","true");
+  $("display-close")?.focus();
+ });
+ $("display-close")?.addEventListener("click", () => dialog.close());
+ $("display-reset")?.addEventListener("click", () => {
+  setTheme("dark"); setDensity("comfortable"); setWorkspaceWidth("standard"); saved();
+ });
+ dialog.addEventListener("close", () => {
+  trigger.setAttribute("aria-expanded","false"); trigger.focus({preventScroll:true});
+ });
+}
+
 function studio(title) {
  const dialog = el("dialog", "studio");
  const head = el("div", "card-label");
@@ -289,6 +346,7 @@ function initUI() {
  });
  try { savedTheme = localStorage.getItem("enc_theme") || "dark"; } catch (_) {}
  setTheme(savedTheme);
+ initDisplayPreferences();
  $("theme-toggle").addEventListener("click", flipTheme);
  $("mb-theme-toggle").addEventListener("click", flipTheme);
 }

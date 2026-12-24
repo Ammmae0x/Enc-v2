@@ -57,6 +57,17 @@ async def test_repeated_reply_enqueue_unique_qids(monkeypatch, handlers, torrent
         id=42, text="https://8.8.8.8/file", file=None, reply=AsyncMock(), client=None
     )
     for i in range(2):
+        reply_msg = (
+            reply
+            if torrent
+            else NS(
+                id=42,
+                text=f"https://8.8.8.8/file{i}",
+                file=None,
+                reply=AsyncMock(),
+                client=None,
+            )
+        )
         event = NS(
             id=50 + i,
             sender_id=1,
@@ -65,7 +76,7 @@ async def test_repeated_reply_enqueue_unique_qids(monkeypatch, handlers, torrent
             reply_to=None,
             reply_to_msg_id=42,
             reply=AsyncMock(),
-            get_reply_message=AsyncMock(return_value=reply),
+            get_reply_message=AsyncMock(return_value=reply_msg),
         )
         if torrent:
             await queue.enleech2(event, f"-s {i}", None)

@@ -45,3 +45,41 @@ def test_badge_failure_preserves_original_when_reusing_frame(monkeypatch, tmp_pa
     monkeypatch.setattr(screenshot_utils.Image.Image, "save", fail)
     assert not screenshot_utils.overlay_timestamp_badge(str(path), "00:12")
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("orientation", [1, 6])
+def test_badge_releases_large_source_before_jpeg_save(monkeypatch, tmp_path, orientation):
+    path = tmp_path / "large.jpg"
+    with Image.new("RGB", (1800, 1000), "navy") as im:
+        exif = im.getexif()
+        exif[274] = orientation
+        im.save(path, "JPEG", exif=exif)
+    source = []
+    original_open = Image.open
+    original_save = Image.Image.save
+    original_resize = Image.Image.resize
+    checked = []
+
+    def open_image(*args, **kwargs):
+        image = original_open(*args, **kwargs)
+        source.append(image)
+        return image
+
+    def resize(image, *args, **kwargs):
+        if orientation == 6 and image is not source[0]:
+            with pytest.raises(ValueError):
+                source[0].getpixel((0, 0))
+        return original_resize(image, *args, **kwargs)
+
+    def save(image, *args, **kwargs):
+        with pytest.raises(ValueError):
+            source[0].getpixel((0, 0))
+        checked.append(image.size)
+        return original_save(image, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", open_image)
+    monkeypatch.setattr(Image.Image, "resize", resize)
+    monkeypatch.setattr(Image.Image, "save", save)
+    monkeypatch.setattr(screenshot_utils, "get_hd_photo_mode", lambda: "off")
+    assert screenshot_utils.overlay_timestamp_badge(str(path), "00:42")
+    assert checked == [(1280, 711) if orientation == 1 else (711, 1280)]

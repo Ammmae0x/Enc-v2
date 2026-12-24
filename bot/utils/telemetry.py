@@ -140,6 +140,8 @@ def read_container_memory(
                 "used_bytes": used_b,
                 "limit_bytes": limit_b,
                 "free_bytes": free_b,
+                "available_bytes": free_b,
+                "available_mb": round(free_b / (1024 * 1024), 1),
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
                 "explicit_limit": finite_limit,
@@ -153,7 +155,7 @@ def read_container_memory(
     if finite_v2:
         # Peak allocation is bounded by the smallest configured limit, even
         # when a larger ancestor is the current free-memory bottleneck.
-        row = dict(min(finite_v2, key=lambda row: row["free_bytes"]))
+        row = dict(min(finite_v2, key=lambda row: row["available_bytes"]))
         row["effective_limit_bytes"] = min(item["limit_bytes"] for item in finite_v2)
         # Percentage-based admission guards also need the most saturated
         # ancestor, which may not be the absolute free-memory bottleneck.
@@ -186,6 +188,8 @@ def read_container_memory(
                 "used_bytes": used_b,
                 "limit_bytes": limit_b,
                 "free_bytes": free_b,
+                "available_bytes": free_b,
+                "available_mb": round(free_b / (1024 * 1024), 1),
                 "pct": round(pct, 1),
                 "source": "cgroup_v1",
                 "explicit_limit": finite_limit,
@@ -199,6 +203,8 @@ def read_container_memory(
         "used_bytes": host_used,
         "limit_bytes": host_total,
         "free_bytes": host_avail,
+        "available_bytes": host_avail,
+        "available_mb": round(host_avail / (1024 * 1024), 1),
         "pct": round(pct, 1),
         "source": "host",
         "explicit_limit": False,

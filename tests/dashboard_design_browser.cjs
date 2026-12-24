@@ -48,10 +48,11 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
    await page.locator((desktop?"#sidebar-nav":primary?"#bottom-nav":"#more-nav")+` [data-nav="${id}"]`).click();
    await page.waitForFunction(label=>document.querySelector("#view-title")?.textContent===label&&!/^Loading /.test(document.querySelector("#view-root")?.textContent||"")&&document.querySelector("#view-root")?.childElementCount>0,label);
   };
-  for(const theme of ["dark","light"]){
-   if(theme==="light")await page.getByRole("button",{name:"Toggle color theme"}).click();
-   const tokens=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return Object.fromEntries(["--surface","--surface-2","--muted","--ink","--accent","--accent-ink","--warn","--crit","--info"].map(k=>[k,s.getPropertyValue(k).trim()]));});
-   for(const color of ["--muted","--ink","--accent","--warn","--crit","--info"])assert.ok(contrast(tokens[color],tokens["--surface"])>=4.5,`${theme} ${color} contrast`);
+  for(const theme of ["dark","light","dusk"]){
+   if(theme!=="dark")await page.getByRole("button",{name:"Toggle color theme"}).click();
+   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
+   const tokens=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return Object.fromEntries(["--surface","--surface-2","--muted","--ink","--accent","--accent-ink","--warn","--crit","--info","--success"].map(k=>[k,s.getPropertyValue(k).trim()]));});
+   for(const color of ["--muted","--ink","--accent","--warn","--crit","--info","--success"])assert.ok(contrast(tokens[color],tokens["--surface"])>=4.5,`${theme} ${color} contrast`);
    assert.ok(contrast(tokens["--accent"],tokens["--accent-ink"])>=4.5);
    assert.equal(await page.locator("#sidebar-nav .nav-group-title").count(),4);
    assert.equal(await page.locator("#sidebar-nav .nav-item").count(),10);
@@ -70,7 +71,7 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
    }
   }
   assert.equal(posts,0);
-  await page.close();console.log(`Workspace design: 10 views, ${width}px, both themes and AA text contrast`);
+  await page.close();console.log(`Workspace design: 10 views, ${width}px, three themes and AA text contrast`);
  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

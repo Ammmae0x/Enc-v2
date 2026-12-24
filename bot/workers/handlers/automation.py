@@ -574,7 +574,10 @@ async def autorule_preview_callback(client, query):
     user, _, _, data = extract_callback_identity(query)
     if not user_is_owner(user):
         return await safe_callback_answer(query, "Only the owner can apply or cancel rules.", show_alert=True)
-    _, action, token = data.split("_", 2)
+    parts = data.split("_", 2) if isinstance(data, str) else []
+    if len(parts) != 3 or parts[0] != "ar" or parts[1] not in ("apply", "cancel") or not parts[2]:
+        return await safe_callback_answer(query, "Unknown proposal action.", show_alert=True)
+    _, action, token = parts
     entry = _RULE_PROPOSALS.get(token)
     if not entry or entry[0] != user or entry[1] < time.monotonic():
         return await safe_callback_answer(query, "Proposal expired or belongs to another owner.", show_alert=True)

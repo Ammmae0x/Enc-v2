@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from bot import LOGS
 from bot.config import _bot, conf
+from bot.utils.log_utils import scrub_log_secrets
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
     resolve_and_validate_public_http_url,
@@ -439,6 +441,80 @@ async def _drain_stderr(stream, *, tail_limit: int = 8192) -> bytes:
     return bytes(tail)
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_WORKER_SCRUB_PATTERNS = (
+    (
+        re.compile(
+            r"""(?i)(["'](?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)["']\s*:\s*["'])([^"']*)(["'])"""
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            r"(?i)\b((?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)\s*:\s*)([^\r\n]+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(?i)(?<![a-z0-9_])((?:api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+)
+
+
+def _scrub_worker_text(text: Any, *, max_len: int = 800, from_tail: bool = False) -> str:
+    """Scrub cookies, auth headers, tokens, and ANSI escapes before collapsing to a single line."""
+    raw = _ANSI_ESCAPE_RE.sub("", str(text or ""))
+    if not raw:
+        return ""
+    for pat, repl in _WORKER_SCRUB_PATTERNS:
+        raw = pat.sub(repl, raw)
+    raw = scrub_log_secrets(raw)
+    cleaned = " ".join(raw.split())
+    if len(cleaned) > max_len:
+        if from_tail:
+            return "…" + cleaned[-(max_len - 1) :]
+        return cleaned[: max_len - 1] + "…"
+    return cleaned
+
+
+async def _read_stderr_tail(stderr_task: asyncio.Task[bytes] | None) -> str:
+    if stderr_task is None or stderr_task.cancelled():
+        return ""
+    try:
+        raw = (
+            stderr_task.result()
+            if stderr_task.done()
+            else await asyncio.wait_for(stderr_task, timeout=1.0)
+        )
+    except (TimeoutError, asyncio.CancelledError, OSError):
+        return ""
+    return raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+
+
+def _log_worker_failure(
+    operation: str,
+    rc: int,
+    error_box: dict[str, Any],
+    stderr_text: str,
+) -> None:
+    err_code = _scrub_worker_text(error_box.get("code") or "", max_len=40) or "unknown"
+    safe_msg = _scrub_worker_text(error_box.get("message") or "", max_len=240)
+    safe_detail = _scrub_worker_text(error_box.get("detail") or "", max_len=300)
+    safe_stderr = _scrub_worker_text(stderr_text, max_len=800, from_tail=True)
+    LOGS.error(
+        "[ytdlp] %s worker failed rc=%s code=%s message=%r detail=%r stderr=%r",
+        operation,
+        rc,
+        err_code,
+        safe_msg,
+        safe_detail,
+        safe_stderr,
+    )
+
+
 async def _authorize(
     proc,
     *,
@@ -523,7 +599,7 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         env={"PATH": os.defpath, "HOME": folder},
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
         limit=_WORKER_LINE_LIMIT,
         **popen_kw,
     )
@@ -550,7 +626,12 @@ def _terminate_proc_group(proc) -> None:
         pass
 
 
-async def _cleanup_worker(proc, reader, folder: str) -> None:
+async def _cleanup_worker(
+    proc,
+    reader,
+    folder: str,
+    stderr_task: asyncio.Task[bytes] | None = None,
+) -> None:
     if proc is not None:
         if proc.returncode is None:
             _terminate_proc_group(proc)
@@ -562,12 +643,21 @@ async def _cleanup_worker(proc, reader, folder: str) -> None:
     if reader is not None:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
+    if stderr_task is not None:
+        if not stderr_task.done():
+            stderr_task.cancel()
+        await asyncio.gather(stderr_task, return_exceptions=True)
     await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
-async def _shielded_cleanup_worker(proc, reader, folder: str) -> None:
+async def _shielded_cleanup_worker(
+    proc,
+    reader,
+    folder: str,
+    stderr_task: asyncio.Task[bytes] | None = None,
+) -> None:
     """Shield cleanup against task cancellation so child process groups are always reaped."""
-    cleanup_task = asyncio.create_task(_cleanup_worker(proc, reader, folder))
+    cleanup_task = asyncio.create_task(_cleanup_worker(proc, reader, folder, stderr_task))
     try:
         await asyncio.shield(cleanup_task)
     except asyncio.CancelledError:
@@ -625,7 +715,7 @@ async def extract_collection(
     cookies_file, headers = _resolve_cookies_and_headers()
     result_box: dict[str, Any] = {}
     error_box: dict[str, Any] = {}
-    proc = reader = None
+    proc = reader = stderr_task = None
     try:
         payload: dict[str, Any] = {
             "mode": "extract",
@@ -641,6 +731,7 @@ async def extract_collection(
         if headers:
             payload["headers"] = headers
         proc = await _spawn_worker(folder, payload)
+        stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
         reader = asyncio.create_task(
             _authorize(
                 proc,
@@ -657,6 +748,8 @@ async def extract_collection(
         if rc:
             err_code = error_box.get("code")
             if err_code == "unsupported" and _fallback_extractor is not None and has_gallery_dl():
+                stderr_tail = await _read_stderr_tail(stderr_task)
+                _log_worker_failure("extract", rc, error_box, stderr_tail)
                 return await _fallback_extractor(
                     clean_url,
                     max_items=max_items,
@@ -665,6 +758,8 @@ async def extract_collection(
                     order=norm_order,
                     cancelled=cancelled,
                 )
+            stderr_tail = await _read_stderr_tail(stderr_task)
+            _log_worker_failure("extract", rc, error_box, stderr_tail)
             msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
             raise RuntimeError(msg)
         items = _sanitize_extracted_items(list(result_box.get("items") or ()))
@@ -684,7 +779,7 @@ async def extract_collection(
             "items": items,
         }
     finally:
-        await _shielded_cleanup_worker(proc, reader, folder)
+        await _shielded_cleanup_worker(proc, reader, folder, stderr_task)
 
 
 def _safe_child_path(folder: Path, rel_path: str) -> Path:
@@ -835,7 +930,7 @@ async def download(
     fragments = effective_concurrent_fragments(concurrent_fragments)
     result_box: dict[str, Any] = {}
     error_box: dict[str, Any] = {}
-    proc = reader = None
+    proc = reader = stderr_task = None
     try:
         payload: dict[str, Any] = {
             "mode": "download",
@@ -849,6 +944,7 @@ async def download(
         if headers:
             payload["headers"] = headers
         proc = await _spawn_worker(folder, payload)
+        stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
         reader = asyncio.create_task(
             _authorize(
                 proc,
@@ -863,7 +959,10 @@ async def download(
                     raise asyncio.CancelledError
                 await _guard(folder, reserve)
                 await asyncio.wait({reader}, timeout=0.25)
-            if await reader:
+            rc = await reader
+            if rc:
+                stderr_tail = await _read_stderr_tail(stderr_task)
+                _log_worker_failure("download", rc, error_box, stderr_tail)
                 err_msg = error_box.get("message")
                 raise RuntimeError(
                     str(err_msg)
@@ -904,4 +1003,4 @@ async def download(
         await asyncio.to_thread(os.replace, source, target)
         return str(target)
     finally:
-        await _shielded_cleanup_worker(proc, reader, folder)
+        await _shielded_cleanup_worker(proc, reader, folder, stderr_task)

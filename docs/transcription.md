@@ -200,3 +200,26 @@ utterance. The candidate bypassed five of eight inference calls;
 elapsed 63.98s before versus 60.92s after, with sampled process-tree peaks
 481.0 MiB and 480.9 MiB respectively. This is one local comparison with
 long exact-zero gaps, not a general speedup or additional accuracy claim.
+
+### Read-only preflight
+
+Append `--preflight` to either local CLI command to check the chosen file,
+audio track, duration, configured runtime/model files, output target and
+available container memory before starting. It returns JSON with the planned
+number of windows, beam size, memory cap and wall timeout, without creating
+sidecars or starting a speech inference worker. For example:
+
+```sh
+.venv-stt/bin/python scripts/transcribe_video.py /path/to/authorized-video.mp4 \
+    --model /path/to/base-en --output-dir /path/to/output \
+    --profile accurate --memory-mib 512 --preflight
+```
+
+A successful preflight has `status: preflight_passed` and
+`model_loaded: false`. It checks local prerequisites, not engine binary
+compatibility or model validity, true inference memory, or availability of
+an isolated encoding slot. An unknown finite container budget remains a
+failure on Railway, and an insufficient budget is rejected; on an unbounded
+local environment the available container memory field may be null. Actual
+transcription repeats the runtime memory guard. Preflight is not
+a production deployment or successful inference.

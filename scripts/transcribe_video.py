@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import io
+import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -333,6 +335,48 @@ def cgroup_available_mib(root=Path("/sys/fs/cgroup")):
     return None
 
 
+def check_headroom(memory_mib):
+    available = cgroup_available_mib()
+    if available is not None and available < memory_mib + 128:
+        raise RuntimeError("Insufficient container memory headroom")
+    if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
+        raise RuntimeError("Unable to establish container memory headroom")
+    return available
+
+
+def preflight(args, source, dest):
+    """Read-only local setup check; no speech inference, files, or model load."""
+    for binary in ("ffmpeg", "ffprobe"):
+        if not shutil.which(binary):
+            raise RuntimeError(f"Required local executable is missing: {binary}")
+    for module in ("psutil",) + (("faster_whisper", "numpy") if args.backend == "faster-whisper" else ()):
+        if importlib.util.find_spec(module) is None:
+            raise RuntimeError(f"Required local Python module is missing: {module}")
+    if args.backend == "whispercpp":
+        cli = Path(args.whisper_cli).resolve(strict=True)
+        paths = [Path(args.model), Path(args.vad_model)]
+        if not cli.is_file() or not os.access(cli, os.X_OK):
+            raise ValueError("Provide an executable local whisper-cli")
+    else:
+        model = Path(args.model)
+        paths = [model / name for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")]
+    if any(not path.is_file() or path.stat().st_size <= 0 for path in paths):
+        raise ValueError("Required local model files are missing or empty")
+    if not os.access(dest, os.W_OK):
+        raise ValueError("Output directory is not writable")
+    duration = probe_duration(source, args.audio_track, args.max_duration)
+    available = check_headroom(args.memory_mib)
+    core, beam = PROFILES[args.profile]
+    if args.backend == "whispercpp":
+        core = 24
+    return {"status": "preflight_passed", "model_loaded": False,
+            "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
+            "duration": duration, "planned_windows": math.ceil(duration / core),
+            "core_seconds": core, "beam_size": beam, "memory_limit_mib": args.memory_mib,
+            "available_container_mib": None if available is None else round(available, 1),
+            "wall_timeout_seconds": args.timeout if args.timeout is not None else time_budget(duration, args.backend)}
+
+
 def supervise(args, output):
     import psutil
 
@@ -347,11 +391,7 @@ def supervise(args, output):
         command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()), "--vad-model", str(Path(args.vad_model).resolve())])
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
-    available = cgroup_available_mib()
-    if available is not None and available < args.memory_mib + 128:
-        raise RuntimeError("Insufficient container memory headroom")
-    if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
-        raise RuntimeError("Unable to establish container memory headroom")
+    check_headroom(args.memory_mib)
     duration = probe_duration(Path(args.source).resolve(), args.audio_track, args.max_duration)
     timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
@@ -426,9 +466,12 @@ def main(argv=None):
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
     parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
+    parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.preflight and args.worker_output is not None:
+        parser.error("Preflight cannot be combined with worker execution")
     if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):
         parser.error("Native backend requires --whisper-cli and --vad-model")
     if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION
@@ -448,8 +491,11 @@ def main(argv=None):
         if not dest.is_dir():
             raise ValueError("Choose an existing output directory")
         targets = [dest / (source.stem + ".srt"), dest / (source.stem + ".txt")]
-        if any(t.exists() for t in targets):
+        if any(t.exists() or t.is_symlink() for t in targets):
             raise ValueError("Transcript already exists; refusing to overwrite")
+        if args.preflight:
+            print(json.dumps(preflight(args, source, dest)))
+            return 0
         with tempfile.TemporaryDirectory(prefix=".enc-stt-", dir=dest) as tmp:
             path = Path(tmp)
             report = supervise(args, path)

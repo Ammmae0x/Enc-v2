@@ -83,6 +83,15 @@ the directory or file names in the dashboard API. Use the local CLI's
 preflight and isolated inference tests on authorized media to validate the
 runtime itself. Do not run inference concurrently with encoding.
 
+To preview an existing locally generated SRT without uploading it, open
+**Dashboard → Analytics → Watch**, select the matching original or encoded
+video, then select the local SRT in the caption file picker (up to 1 MiB).
+The browser adds a selectable English text track; choose CC to hide it or
+Clear local subtitles to remove it. The file is not transmitted, saved, or
+embedded by this viewer. Switching source/compatible variants or closing
+Watch clears the temporary cues so they cannot appear on a different edit.
+
+
 ## Initial test evidence
 
 Local CPU INT8 evaluation using the public-domain JFK speech fixture from

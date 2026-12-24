@@ -39,8 +39,18 @@ const folder=fs.mkdtempSync(path.join(os.tmpdir(),"enc-watch-status-")),file=pat
   release();
   await page.waitForFunction(()=>document.querySelector("dialog video")?.readyState>=2,{timeout:10000});
   await badge.getByText("Ready",{exact:true}).waitFor({timeout:5000});
+  // Load a local generated-style caption, verify native cue rendering data
+  // and no extra request to the server. The synthetic video has no audio.
+  const captionPicker=dialog.getByLabel("Load local SRT subtitles");
+  await captionPicker.setInputFiles({name:"test.srt",mimeType:"text/plain",
+   buffer:Buffer.from("1\n00:00:00,100 --> 00:00:02,000\nLocal subtitle\n")});
+  await page.waitForFunction(()=>document.querySelector("dialog video")?.textTracks[0]?.cues?.length===1);
+  assert.equal(await video.evaluate(v=>v.textTracks[0].mode),"showing");
+  assert.equal(await video.evaluate(v=>v.textTracks[0].cues[0].text),"Local subtitle");
+  assert.equal(posts,0,"local caption loading must not upload files");
   await video.evaluate(v=>v.play());
   await badge.getByText("Playing",{exact:true}).waitFor({timeout:5000});
+  await page.waitForFunction(()=>document.querySelector("dialog video")?.textTracks[0]?.activeCues?.length===1);
   await video.evaluate(v=>{v.pause();v.currentTime=3;});
   await page.waitForFunction(()=>{const v=document.querySelector("dialog video");return v&&!v.seeking&&v.currentTime>=2.9;});
   assert.equal(await badge.textContent(),"Ready");

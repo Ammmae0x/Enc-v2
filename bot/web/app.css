@@ -176,6 +176,7 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .cell-name{min-width:170px;overflow-wrap:anywhere;font-weight:500}
 .cell-sub{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .cell-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.watch-local-subtitles input[type=file]{max-width:100%;min-width:0}
 
 .form-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:10px 0}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}

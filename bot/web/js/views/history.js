@@ -303,6 +303,31 @@ function historyThumb(row, actions = null, cacheKey = row.history_id) {
  }
  return tile;
 }
+// Only a user-selected local SRT, never an API request or a generated transcript.
+function parseLocalSrt(text) {
+ const normalized = String(text).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+ if (!normalized || normalized.length > 1048576) throw new Error("Choose a non-empty SRT up to 1 MiB.");
+ const blocks = normalized.split(/\n[ \t]*\n+/);
+ if (blocks.length > 10000) throw new Error("Too many subtitle cues.");
+ const stamp = /^(\d{2}):([0-5]\d):([0-5]\d),(\d{3})$/;
+ const seconds = value => {
+  const m = stamp.exec(value);
+  if (!m) throw new Error("Invalid SRT timestamp.");
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+ };
+ return blocks.map(block => {
+  const lines = block.split("\n");
+  if (/^\d+$/.test(lines[0].trim())) lines.shift();
+  const range = (lines.shift() || "").trim().split(/\s+-->\s+/);
+  if (range.length !== 2) throw new Error("Invalid SRT cue timing.");
+  const start = seconds(range[0]), end = seconds(range[1]), caption = lines.join("\n").trim();
+  if (end <= start || !caption || caption.length > 2048) throw new Error("Invalid SRT cue.");
+  // VTTCue accepts limited markup; treat local speech transcription as text.
+  const plain = caption.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { start, end, text: plain };
+ });
+}
+
 function watch(row) {
  const dialog = studio(row.name || "Playback");
  historyWatchCount++;
@@ -323,6 +348,55 @@ function watch(row) {
   return source + (params.length ? "?" + params.join("&") : "");
  };
  let compatible = false, closed = false, diagnostic = null, resumeAt = null;
+ let localTrack = null, subtitleGeneration = 0;
+ const subtitleTools = el("div", "cell-actions watch-local-subtitles"), subtitlePicker = el("input");
+ const subtitleStatus = el("span", "kpi-meta", "Local SRT · no upload");
+ subtitleStatus.setAttribute("role", "status");
+ subtitlePicker.type = "file"; subtitlePicker.accept = ".srt";
+ subtitlePicker.setAttribute("aria-label", "Load local SRT subtitles");
+ const removeCues = () => {
+  if (!localTrack) return;
+  localTrack.mode = "hidden";
+  for (const cue of Array.from(localTrack.cues || [])) localTrack.removeCue(cue);
+  localTrack.mode = "disabled";
+ };
+ const clearSubtitles = () => {
+  subtitleGeneration++;
+  subtitlePicker.value = "";
+  removeCues();
+  clearSubtitleBtn.disabled = true;
+  subtitleStatus.textContent = "Local SRT · no upload";
+ };
+ const clearSubtitleBtn = btn("Clear local subtitles", clearSubtitles, "btn xs");
+ clearSubtitleBtn.disabled = true;
+ subtitlePicker.onchange = async () => {
+  const file = subtitlePicker.files?.[0], generation = ++subtitleGeneration;
+  subtitlePicker.value = "";
+  if (!file) return;
+  let replacingCues = false;
+  try {
+   if (!/\.srt$/i.test(file.name) || file.size > 1048576) throw new Error("Choose an SRT up to 1 MiB.");
+   const cues = parseLocalSrt(await file.text());
+   if (closed || generation !== subtitleGeneration) return;
+   if (typeof video.addTextTrack !== "function" || typeof VTTCue !== "function")
+    throw new Error("Local subtitles are not supported in this browser.");
+   const nativeCues = cues.map(c => new VTTCue(c.start, c.end, c.text));
+   if (!localTrack) localTrack = video.addTextTrack("subtitles", "English (local SRT)", "en");
+   replacingCues = true;
+   removeCues();
+   localTrack.mode = "hidden";
+   for (const cue of nativeCues) localTrack.addCue(cue);
+   localTrack.mode = "showing";
+   clearSubtitleBtn.disabled = false;
+   subtitleStatus.textContent = cues.length + " local cues loaded · select CC to hide";
+  } catch (_) {
+   if (closed || generation !== subtitleGeneration) return;
+   if (replacingCues) { removeCues(); clearSubtitleBtn.disabled = true; }
+   // Never turn a bad local captions file into a video playback error.
+   subtitleStatus.textContent = "Unable to load SRT. Use a valid matching file up to 1 MiB.";
+  }
+ };
+ subtitleTools.append(subtitlePicker, clearSubtitleBtn, subtitleStatus);
  let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false, playbackState = null;
  let positionTouched = false, metadataReady = false;
  const bookmarkKey = () => JSON.stringify([row.history_id, original]);
@@ -445,6 +519,7 @@ function watch(row) {
  const choose = (alternate, useOriginal = original) => {
   if (closed || (useOriginal && !row.has_original_source)) return;
   cancelDiagnostic();
+  if (useOriginal !== original || alternate !== compatible) clearSubtitles();
   // Retry of the same source restores playback position; original and
   // encoded files can have different trims/durations, so a deliberate
   // source switch starts that file independently at the beginning.
@@ -579,13 +654,14 @@ function watch(row) {
  const tools = el("div", "toolbar");
  // Keep recovery controls available even when playback stalls without firing error.
  tools.append(download, actions);
- dialog.append(variants, sourceHint, video, playbackStatus, tools, notice);
+ dialog.append(variants, sourceHint, video, playbackStatus, tools, subtitleTools, notice);
  dialog.addEventListener("close", () => {
   if (closed) return;
   saveBookmark();
   closed = true;
   historyWatchCount = Math.max(0, historyWatchCount - 1);
   cancelDiagnostic();
+  clearSubtitles();
   video.pause();
   video.removeAttribute("src");
   video.load();

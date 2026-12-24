@@ -384,6 +384,43 @@ env.watch({...row,history_id:"bookmark-limit-104"});loadMetadata(bookmarkVideo()
 assert.equal(bookmarkButton().textContent,"Resume @ 00:10");
 dialog.events.close();
 
+// Local SRT preview stays in the browser and belongs only to the exact video variant.
+env.VTTCue = class { constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});} };
+env.watch({...row,history_id:"caption-demo",has_original_source:true});
+const captionVideo=walk(dialog).find(n=>n.tag==="video");
+const captionPicker=walk(dialog).find(n=>n["aria-label"]==="Load local SRT subtitles");
+const captionClear=walk(dialog).find(n=>n.textContent==="Clear local subtitles");
+const track={mode:"disabled",cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};
+let tracks=0;
+captionVideo.addTextTrack=()=>{tracks++;return track};
+const requestsBefore=checks.length;
+const srt="1\r\n00:00:01,000 --> 00:00:02,000\r\nHello <world> & friends\r\n";
+const attach=async text=>{captionPicker.files=[{name:"local.srt",size:text.length,text:async()=>text}];await captionPicker.onchange()};
+await attach(srt);
+assert.equal(track.mode,"showing");
+assert.equal(track.cues.length,1);
+assert.equal(track.cues[0].startTime,1);
+assert.equal(track.cues[0].endTime,2);
+assert.equal(track.cues[0].text,"Hello &lt;world&gt; &amp; friends");
+assert.equal(captionClear.disabled,false);
+await attach("1\n00:00:08,000 --> 00:00:07,000\nBad");
+assert.equal(track.cues.length,1,"invalid captions cannot overwrite valid local cues");
+assert.equal(checks.length,requestsBefore,"local captions do not make network requests");
+walk(dialog).find(n=>n.textContent==="Original (before encode)").click();
+assert.equal(track.mode,"disabled");
+assert.equal(track.cues.length,0,"changing source clears potentially mismatched timestamps");
+await attach(srt);
+assert.equal(tracks,1,"reuse text track rather than accumulating tracks");
+captionClear.click();
+assert.equal(track.cues.length,0);
+let resolveCaption;
+captionPicker.files=[{name:"local.srt",size:srt.length,text:()=>new Promise(resolve=>resolveCaption=resolve)}];
+const pendingCaption=captionPicker.onchange();
+dialog.events.close();
+resolveCaption(srt);
+await pendingCaption;
+assert.equal(track.cues.length,0,"async file read cannot reattach after dialog closes");
+
 // A busy diagnostic HEAD does not establish why the original media GET failed.
 for (const status of [429,503]) {
  env.watch(row);

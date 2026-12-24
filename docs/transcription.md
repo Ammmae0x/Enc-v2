@@ -83,6 +83,28 @@ the directory or file names in the dashboard API. Use the local CLI's
 preflight and isolated inference tests on authorized media to validate the
 runtime itself. Do not run inference concurrently with encoding.
 
+Once the operator has provisioned the three local runtime files (using the
+pinned native engine and model described below), pause the queue and wait for
+the bot's active encode and media workers to finish. On the Linux host that
+contains the volume, run:
+
+```sh
+ENC_STT_RUNTIME_DIR=/absolute/path/to/volume/stt \
+    python scripts/check_stt_runtime.py --idle-confirmed
+```
+
+This explicit smoke test verifies the pinned English model hash, invokes the
+native model on a temporary four-second digital-silent WAV using the same
+512 MiB cap and a 90-second deadline, checks for empty captions and measured
+memory, and removes all temporary files. It does not upload anything or write
+the runtime directory. A successful report `silence_smoke_passed` establishes
+only that the local native invocation worked on silence with the current
+memory conditions, not speech accuracy, production concurrency, or automatic
+bot availability. Missing runtime files or low memory fail without publishing
+any captions. The idle confirmation is the operator's responsibility; the
+standalone command cannot inspect every active bot job.
+
+
 To preview an existing locally generated SRT without uploading it, open
 **Dashboard → Analytics → Watch**, select the matching original or encoded
 video, then select the local SRT in the caption file picker (up to 1 MiB).

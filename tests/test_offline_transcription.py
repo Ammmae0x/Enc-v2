@@ -2,11 +2,14 @@
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, owned_cues, render_cues,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, local_progress, main,
+    owned_cues, read_local_progress, render_cues,
     time_budget, windows, write_cues,
 )
 
@@ -48,8 +51,9 @@ class OfflineTranscriptionTests(unittest.TestCase):
         self.assertEqual(time_budget(10), 900)
         self.assertEqual(time_budget(3600), 3720)
         self.assertEqual(time_budget(3600, "whispercpp"), 9120)
-        self.assertEqual(time_budget(MAX_DURATION, "whispercpp"), MAX_TIMEOUT)
-        self.assertEqual(time_budget(MAX_DURATION), MAX_TIMEOUT)
+        self.assertEqual(time_budget(MAX_DURATION, "whispercpp"), 36120)
+        self.assertEqual(time_budget(MAX_DURATION), 14520)
+        self.assertLess(time_budget(MAX_DURATION, "whispercpp"), MAX_TIMEOUT)
         plan = list(windows(MAX_DURATION))
         self.assertEqual(plan[0][0], 0)
         self.assertEqual(plan[-1][1], MAX_DURATION)
@@ -104,6 +108,46 @@ class OfflineTranscriptionTests(unittest.TestCase):
         cues = list(cpp_cues(data, 0, 20, 0, 20))
         self.assertEqual(sum(len(t.split()) for _, _, t in cues), 10)
         self.assertTrue(all(b-a <= 5 and len(t) <= 48 for a,b,t in cues))
+
+    def test_local_progress_is_monotonic_and_bounded(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(read_local_progress(root, 100, 0), 0)
+            local_progress(root, 24)
+            self.assertEqual(read_local_progress(root, 100, 0), 24)
+            self.assertFalse((root / "progress.tmp").exists())
+            for invalid in (12, 101, float("nan"), float("inf")):
+                local_progress(root, invalid)
+                self.assertEqual(read_local_progress(root, 100, 24), 24)
+            local_progress(root, 100)
+            self.assertEqual(read_local_progress(root, 100, 24), 100)
+
+    def test_completion_only_after_successful_sidecar_publication(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "example.wav"
+            source.touch()
+            command = [str(source), "--model", str(root), "--output-dir", str(root), "--progress"]
+            def fake_supervise(_args, output):
+                (output / "captions.srt").write_text("test", encoding="utf-8")
+                (output / "transcript.txt").write_text("test", encoding="utf-8")
+                return {"duration": 1, "cues": 1}
+            stdout, stderr = StringIO(), StringIO()
+            with patch("scripts.transcribe_video.supervise", fake_supervise), \
+                 patch("scripts.transcribe_video.signal.signal"), redirect_stdout(stdout), redirect_stderr(stderr):
+                self.assertEqual(main(command), 0)
+            self.assertIn("100%", stderr.getvalue())
+            self.assertIn('"cues": 1', stdout.getvalue())
+            self.assertEqual((root / "example.txt").read_text(), "test")
+            (root / "example.txt").unlink()
+            (root / "example.srt").unlink()
+            stderr = StringIO()
+            with patch("scripts.transcribe_video.supervise", side_effect=RuntimeError("test failure")), \
+                 patch("scripts.transcribe_video.signal.signal"), redirect_stderr(stderr):
+                self.assertEqual(main(command), 1)
+            self.assertNotIn("100%", stderr.getvalue())
+            self.assertFalse((root / "example.srt").exists())
+            self.assertFalse((root / "example.txt").exists())
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

@@ -105,6 +105,43 @@ assert.equal(all($("view-root")).find(n=>n.text==="Next"),next);
 assert.equal(next.disabled,true,"last page disables the retained Next control");
 assert.equal(all($("view-root")).find(n=>n.text==="Previous").disabled,false);
 assert.ok(all($("view-root")).some(n=>n.textContent==="Page 2 of 2 (52 total)" && n.attributes["aria-live"]==="polite"));
+// Jump directly to any retained page rather than requesting each intervening page.
+env.renderHistory({page:2,total:2000,items:[media,legacy]});
+const jump = withClass($("view-root"),"history-page-jump")[0];
+const goPage = withClass($("view-root"),"history-page-go")[0];
+assert.equal(jump.attributes["aria-label"],"Jump to history page");
+assert.equal(jump.max,"40");
+assert.equal(jump.value,"2");
+assert.ok(goPage.disabled);
+const jumpRefreshes=refreshes;
+for (const invalid of ["","0","41","3.5","1e1","-2"]) {
+ jump.value=invalid; jump.events.input();
+ assert.equal(goPage.disabled,true);
+ goPage.click();
+}
+assert.equal(refreshes,jumpRefreshes,"invalid drafts never request a page");
+jump.value="40"; jump.events.input(); jump.focus();
+env.renderHistory({page:2,total:2000,items:[media,legacy]});
+assert.equal(withClass($("view-root"),"history-page-jump")[0],jump);
+assert.equal(document.activeElement,jump);
+assert.equal(jump.value,"40");
+assert.equal(goPage.disabled,false);
+jump.events.keydown({key:"Enter",isComposing:true});
+assert.equal(refreshes,jumpRefreshes);
+jump.events.keydown({key:"Enter",isComposing:false});
+assert.equal(state.hist.page,40);
+assert.equal(refreshes,jumpRefreshes+1);
+goPage.click();
+assert.equal(refreshes,jumpRefreshes+1,"one refresh directly to page 40");
+env.renderHistory({page:5,total:240,items:[media,legacy]});
+assert.equal(jump.value,"5","server clamped page reconciles input");
+assert.equal(jump.max,"5");
+assert.ok(goPage.disabled);
+env.renderHistory({page:1,total:2,items:[media,legacy]});
+assert.ok(jump.disabled);
+assert.ok(goPage.disabled);
+env.renderHistory({page:2,total:52,items:[media,legacy]});
+
 // Scope rules must leave the normal desktop table unchanged and activate
 // the two-column cards only on the same narrow breakpoint as Queue.
 assert.match(css,/\.history-cell-label\{display:none\}/);

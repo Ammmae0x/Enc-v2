@@ -983,8 +983,7 @@ def compute_history_analytics(
                 continue
         filtered.append(rec)
 
-    total_in = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in filtered)
-    total_out = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in filtered)
+    total_in = total_out = 0
     total_enc_s = sum(_coerce_nonneg_float(r.get("encode_seconds")) for r in filtered)
     measured_in = measured_out = measured_jobs = 0
 
@@ -994,6 +993,8 @@ def compute_history_analytics(
     for r in filtered:
         in_b = _coerce_nonneg_int(r.get("input_bytes"))
         out_b = _coerce_nonneg_int(r.get("output_bytes"))
+        total_in += in_b
+        total_out += out_b
         measured = in_b > 0 and out_b > 0
         if measured:
             measured_jobs += 1

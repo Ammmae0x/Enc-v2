@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import time
 import uuid
 from collections.abc import Callable
@@ -1605,6 +1606,23 @@ async def run_compression_estimator(
                 "target_h": src_height or None,
             })
 
+        # The same software video probe may appear in a built-in profile
+        # and an audio-only customization of the active template. Keep
+        # measurements local to this estimator call and only reuse an exact
+        # argv match on an unchanged regular source file.
+        measured_video: dict[tuple, int] = {}
+
+        async def local_identity():
+            if not is_distinct_active or is_http_url(src):
+                return None
+            try:
+                st = await file_io(os.stat, src)
+            except OSError:
+                return None
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
         results: list[dict[str, Any]] = []
         failed_profiles: dict[str, str] = {}
         probe_dir = os.path.join(work_dir, f"est_{uuid.uuid4().hex[:8]}")
@@ -1646,21 +1664,31 @@ async def run_compression_estimator(
 
                 audio_bytes = _estimate_audio_bytes(tmpl, source_duration, meta)
                 try:
-                    slice_video_bytes = await asyncio.wait_for(
-                        _run_probe_slices(
-                            src,
-                            enc_args,
-                            rc_flag,
-                            slices,
-                            crf_val,
-                            probe_dir,
-                            spec["key"],
-                            timeout_per_slice=25.0,
-                        ),
-                        timeout=60.0,
+                    identity = await local_identity() if settings.get("vcodec") == "libx265" else None
+                    probe_key = (identity, tuple(enc_args), rc_flag, crf_val, tuple(slices))
+                    slice_video_bytes = (
+                        measured_video.get(probe_key)
+                        if identity is not None and spec["key"] == "active"
+                        else None
                     )
-                    if slice_video_bytes <= 0:
-                        raise RuntimeError("Empty compression sample")
+                    if slice_video_bytes is None:
+                        slice_video_bytes = await asyncio.wait_for(
+                            _run_probe_slices(
+                                src,
+                                enc_args,
+                                rc_flag,
+                                slices,
+                                crf_val,
+                                probe_dir,
+                                spec["key"],
+                                timeout_per_slice=25.0,
+                            ),
+                            timeout=60.0,
+                        )
+                        if slice_video_bytes <= 0:
+                            raise RuntimeError("Empty compression sample")
+                        if identity is not None and spec["key"] != "active" and await local_identity() == identity:
+                            measured_video[probe_key] = slice_video_bytes
                 except (OSError, RuntimeError, TimeoutError) as exc:
                     failed_profiles[spec["key"]] = spec["label"]
                     LOGS.debug("Compression probe unavailable for %s: %s", spec["key"], exc)

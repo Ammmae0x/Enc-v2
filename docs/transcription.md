@@ -250,3 +250,37 @@ were 483.2 and 484.0 MiB. A deliberate 128 MiB cap with two threads stopped
 with exit 1 and no published or partial sidecars. These are paired local
 measurements on two narrow speech fixtures, not a claim of general accuracy
 or safe concurrent work in a production container.
+
+### Stereo channel selection and exact-cancellation recovery
+
+The default `--audio-channel mix` retains the original mono downmix.
+For a selected two-channel audio track, `--audio-channel left` or
+`--audio-channel right` extracts only that channel before resampling. The
+opt-in `--audio-channel recover` keeps every nonzero mixed window exactly
+as decoded. Only a nonempty, entirely zero decoded window (including
+overlap context) is decoded a second time from the left channel. If that
+channel is nonzero it is used; truly silent windows remain silent. No
+energy threshold or automatic channel switching is applied to nonzero
+mixes. Explicit selection/recovery is rejected for mono, multichannel, or
+unknown channel-count tracks. The final JSON includes `audio_channel`,
+`input_channels`, and `recovered_windows`; preflight reports the
+selected channel mode and stream channel count before inference.
+
+A local 11-second fixture used the same public-domain JFK utterance in
+both stereo channels with opposite polarity. The default Mono mix was
+exactly zero over the decoded window and produced empty SRT/TXT. Both
+explicit channels returned the 22 reference words in one identical
+subtitle cue; the ordinary in-phase stereo control was byte-identical
+before and after this change. This synthetic fault is a test of phase
+cancellation rather than an estimate of how often it occurs in real
+recordings. Use channel selection only for explicitly chosen local media.
+
+The actual base.en accurate recover run produced the same SRT/TXT as both
+explicit channels, 22/22 words, `recovered_windows=1`, sampled tree peak
+325.0 MiB under the 512 MiB cap. In-phase stereo recovery produced the same
+ordinary captions with zero recoveries; a three-second truly muted stereo
+fixture produced zero cues and zero recoveries. Preflight returned the
+mode and two-channel count without sidecars; a mono recover request was
+rejected without files. Native uses the same bounded PCM decoder;
+the native process handoff was checked with a controlled dummy executable,
+not a new native model accuracy benchmark.

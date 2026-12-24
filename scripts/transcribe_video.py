@@ -28,6 +28,7 @@ MAX_CHARS = 2_000_000
 MAX_DURATION = 4 * 3600
 MAX_TIMEOUT = 12 * 3600
 PROFILES = {"balanced": (45, 3), "accurate": (24, 5)}
+AUDIO_CHANNELS = {"mix": "", "left": "pan=mono|c0=c0,", "right": "pan=mono|c0=c1,", "recover": ""}
 
 
 def windows(duration, core=WINDOW):
@@ -43,29 +44,51 @@ def windows(duration, core=WINDOW):
         yield start, end, left, right
 
 
-def probe_duration(source, audio_track, max_duration):
+def probe_audio(source, audio_track, max_duration, audio_channel="mix"):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams",
-         f"a:{audio_track}", "-show_entries", "format=duration:stream=index",
+         f"a:{audio_track}", "-show_entries", "format=duration:stream=index,channels",
          "-of", "json", str(source)],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=True,
     )
     data = json.loads(result.stdout)
     if not data.get("streams"):
         raise ValueError("Selected audio track is missing")
+    channels = data["streams"][0].get("channels")
+    channels = channels if type(channels) is int and channels > 0 else None
+    if audio_channel not in AUDIO_CHANNELS:
+        raise ValueError("Unknown audio channel selection")
+    if audio_channel != "mix" and channels != 2:
+        raise ValueError("Stereo selection/recovery requires a two-channel audio track")
     duration = float(data.get("format", {}).get("duration", 0))
     if not math.isfinite(duration) or not 0 < duration <= max_duration:
         raise ValueError("Duration unknown or exceeds the configured limit; no partial transcript")
-    return duration
+    return duration, channels
 
 
-def decode_pcm_bytes(source, track, start, end):
+def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None):
     # Decode only independently bounded local PCM, not the whole movie into RAM.
+    # Explicit stereo selection precedes resampling/downmix; normal mixing
+    # stays byte-for-byte the original FFmpeg filter path.
+    if audio_channel not in AUDIO_CHANNELS:
+        raise ValueError("Unknown audio channel selection")
+    if audio_channel == "recover":
+        # Explicit opt-in only. Preserve every nonzero mix (even very quiet
+        # speech) and try one channel only for exact digital cancellation.
+        mixed = decode_pcm_bytes(source, track, start, end, "mix")
+        if mixed and mixed.count(0) == len(mixed):
+            left = decode_pcm_bytes(source, track, start, end, "left")
+            if left and left.count(0) != len(left):
+                if stats is not None:
+                    stats["recovered_windows"] = stats.get("recovered_windows", 0) + 1
+                return left
+        return mixed
+    audio_filter = AUDIO_CHANNELS[audio_channel] + "aresample=async=1:first_pts=0"
     result = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
          "-threads", "1", "-ss", f"{start:.6f}", "-i", str(source), "-map", f"0:a:{track}",
          "-vn", "-sn", "-dn", "-t", f"{end - start:.6f}",
-         "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(RATE),
+         "-af", audio_filter, "-ac", "1", "-ar", str(RATE),
          "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=40, check=True,
     )
@@ -74,9 +97,9 @@ def decode_pcm_bytes(source, track, start, end):
     return result.stdout
 
 
-def decode_pcm(source, track, start, end):
+def decode_pcm(source, track, start, end, audio_channel="mix", stats=None):
     import numpy as np
-    return np.frombuffer(decode_pcm_bytes(source, track, start, end), dtype="<i2").astype(np.float32) / 32768
+    return np.frombuffer(decode_pcm_bytes(source, track, start, end, audio_channel, stats=stats), dtype="<i2").astype(np.float32) / 32768
 
 
 def cpp_cues(data, start, end, left, right):
@@ -114,7 +137,7 @@ def cpp_cues(data, start, end, left, right):
         yield words[0][0], words[-1][1], " ".join(w[2] for w in words)
 
 
-def native_segments(args, source, output, duration, finished=lambda _, **kwargs: None):
+def native_segments(args, source, output, duration, finished=lambda _, **kwargs: None, stats=None):
     # The native engine is optional and expressly pre-provisioned by the caller.
     # No downloads, services or additional default dependencies.
     cli = Path(args.whisper_cli).resolve(strict=True)
@@ -127,7 +150,7 @@ def native_segments(args, source, output, duration, finished=lambda _, **kwargs:
     # 24s core plus overlap even in the balanced mode.
     verified_model = False
     for start, end, left, right in windows(duration, 24):
-        pcm = decode_pcm_bytes(source, args.audio_track, start, end)
+        pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel, stats=stats)
         if not pcm:
             finished(right)
             continue
@@ -232,7 +255,7 @@ def time_budget(duration, backend="faster-whisper"):
     return min(MAX_TIMEOUT, max(900, math.ceil(duration * factor + 120)))
 
 
-def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None):
+def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
@@ -246,7 +269,7 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
         raise ValueError("Use an English-only model (base.en recommended)")
     core, beam = PROFILES[args.profile]
     for start, end, left, right in windows(duration, core):
-        samples = decode_pcm(source, args.audio_track, start, end)
+        samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats)
         if not samples.size:
             finished(right)
             continue
@@ -287,8 +310,9 @@ def worker(args, output):
     source = Path(args.source).resolve(strict=True)
     if not source.is_file():
         raise ValueError("Choose a regular local media file")
-    duration = probe_duration(source, args.audio_track, args.max_duration)
+    duration, channels = probe_audio(source, args.audio_track, args.max_duration, args.audio_channel)
     silent_windows = 0
+    channel_stats = {"recovered_windows": 0}
 
     def finished(seconds, *, silent=False):
         nonlocal silent_windows
@@ -297,9 +321,9 @@ def worker(args, output):
         if args.progress:
             local_progress(output, seconds)
     if args.backend == "whispercpp":
-        cues = native_segments(args, source, output, duration, finished)
+        cues = native_segments(args, source, output, duration, finished, stats=channel_stats)
     else:
-        cues = faster_whisper_segments(args, source, duration, finished)
+        cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats)
     # Files remain hidden in the temporary workspace until the supervisor
     # verifies success. A timeout/overflow never publishes partial sidecars.
     with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
@@ -309,6 +333,8 @@ def worker(args, output):
     import resource
     (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count, "silent_windows_skipped": silent_windows,
                       "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
+                      "audio_channel": args.audio_channel, "input_channels": channels,
+                      "recovered_windows": channel_stats["recovered_windows"],
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
@@ -365,13 +391,14 @@ def preflight(args, source, dest):
         raise ValueError("Required local model files are missing or empty")
     if not os.access(dest, os.W_OK):
         raise ValueError("Output directory is not writable")
-    duration = probe_duration(source, args.audio_track, args.max_duration)
+    duration, channels = probe_audio(source, args.audio_track, args.max_duration, args.audio_channel)
     available = check_headroom(args.memory_mib)
     core, beam = PROFILES[args.profile]
     if args.backend == "whispercpp":
         core = 24
     return {"status": "preflight_passed", "model_loaded": False,
             "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
+            "audio_channel": args.audio_channel, "input_channels": channels,
             "duration": duration, "planned_windows": math.ceil(duration / core),
             "core_seconds": core, "beam_size": beam,
             "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
@@ -387,6 +414,7 @@ def supervise(args, output):
                ORT_DISABLE_TELEMETRY="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     command = [sys.executable, str(Path(__file__).resolve()), str(Path(args.source).resolve()),
                "--model", str(Path(args.model).resolve()), "--audio-track", str(args.audio_track),
+               "--audio-channel", args.audio_channel,
                "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
     if args.progress:
         command.append("--progress")
@@ -397,7 +425,7 @@ def supervise(args, output):
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
     check_headroom(args.memory_mib)
-    duration = probe_duration(Path(args.source).resolve(), args.audio_track, args.max_duration)
+    duration, _ = probe_audio(Path(args.source).resolve(), args.audio_track, args.max_duration, args.audio_channel)
     timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
     peak = 0
@@ -466,6 +494,8 @@ def main(argv=None):
     parser.add_argument("--vad-model", help="Local native GGML VAD model")
     parser.add_argument("--output-dir", type=Path, default=Path("."))
     parser.add_argument("--audio-track", type=int, default=0)
+    parser.add_argument("--audio-channel", choices=AUDIO_CHANNELS, default="mix",
+                        help="Stereo channel or opt-in recovery of exact-zero mix; mix remains default")
     parser.add_argument("--profile", choices=PROFILES, default="balanced",
                         help="Accurate uses shorter context cores and a wider decoding beam")
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")

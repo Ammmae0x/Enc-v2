@@ -30,6 +30,7 @@ MAX_DETAIL_LEN = 160
 STORE_KEY = "job_timelines"
 
 _lock = threading.RLock()
+_commit_lock = threading.Lock()
 _jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
 # Cache sizes only for rows created here with no externally mutable values.
 # Entries restored from a backend (or with legacy non-scalar metadata) remain
@@ -292,28 +293,47 @@ def record_event(
             ) and all(type(value) in scalars for value in ev.values())
         _trim_store_locked(cacheable_id=jid if cacheable else None, use_cached=not persist)
         snapshot = dict(entry, events=[dict(event) for event in events], meta=_copy_timeline_meta(entry.get("meta") or {}))
-        if persist:
-            _persist_locked()
+    if persist:
+        with _commit_lock:
+            with _lock:
+                rows = _snapshot_rows_locked()
+            _persist_rows(rows)
     return snapshot
 
 
-def _persist_locked() -> bool:
+def _snapshot_rows_locked() -> list[dict[str, Any]]:
+    return [
+        dict(
+            entry,
+            events=[dict(event) for event in (entry.get("events") or ())],
+            meta=_copy_timeline_meta(entry.get("meta") or {}),
+        )
+        for entry in _jobs.values()
+    ]
+
+
+def _persist_rows(rows: list[dict[str, Any]]) -> bool:
     try:
-        rows = list(_jobs.values())
         return local_db_utils._commit(**{STORE_KEY: rows}) is not False
     except Exception:  # noqa: BLE001
         return False
+
+
+def _persist_locked() -> bool:
+    return _persist_rows(_snapshot_rows_locked())
 
 
 def flush() -> bool:
     """Persist current bounded timeline store if enabled."""
     if not is_enabled():
         return False
-    with _lock:
-        if not _ensure_loaded_locked():
-            return False
-        _trim_store_locked()
-        return _persist_locked()
+    with _commit_lock:
+        with _lock:
+            if not _ensure_loaded_locked():
+                return False
+            _trim_store_locked()
+            rows = _snapshot_rows_locked()
+        return _persist_rows(rows)
 
 
 def get_timeline(job_id: str) -> dict[str, Any] | None:

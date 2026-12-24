@@ -795,7 +795,33 @@ async def encode_media(ctx: tc.TranscodeJob):
             except Exception as _ts_exc:
                 tc.LOGS.warning(f"[target_size] Probe failed (falling back to template CRF): {_ts_exc}")
 
-        cmd = tc._build_ffmpeg_exec(ffmpeg_tmpl, ctx.dl, ctx.out, ep_info=_ep_meta, metadata=_file_meta)
+        _allow_shell_fb = True
+        try:
+            from bot.utils import preset_utils as _pu_exec
+
+            _raw_tmpl = str(ctx.nani or "").strip()
+            _q_pname = _qmeta_cur.get("preset") if isinstance(_qmeta_cur, dict) else None
+            if _q_pname:
+                _p_entry = _pu_exec.get_preset(_q_pname)
+                if _p_entry and _p_entry.get("custom"):
+                    _allow_shell_fb = False
+            if _allow_shell_fb and _raw_tmpl:
+                _custom_map, _ = _pu_exec._read_raw_store()
+                if any(
+                    str((v.get("command") if isinstance(v, dict) else v) or "").strip() == _raw_tmpl
+                    for v in _custom_map.values()
+                ):
+                    _allow_shell_fb = False
+        except Exception:
+            pass
+        cmd = tc._build_ffmpeg_exec(
+            ffmpeg_tmpl,
+            ctx.dl,
+            ctx.out,
+            ep_info=_ep_meta,
+            metadata=_file_meta,
+            allow_shell_fallback=_allow_shell_fb,
+        )
         if _resolved_map_args:
             if (
                 any(str(t).lower().startswith(("-disposition:a", "-disposition:s")) for t in (cmd if isinstance(cmd, (list, tuple)) else str(cmd).split()))

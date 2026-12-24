@@ -45,6 +45,32 @@ OVERRIDE_STORES = frozenset(
     }
 )
 _BUILTIN_STORE_SET = frozenset(BUILTIN_STORES)
+NON_BUILTIN_MONGO_STORES = frozenset(
+    {
+        "batches",
+        "queue",
+        "queue_meta",
+        "t_users",
+        "autoname",
+        "cus_rename",
+        "ffmpeg",
+        "ffmpeg2",
+        "ffmpeg3",
+        "ffmpeg4",
+        "filter",
+        "mux_args",
+        "rss",
+        "history",
+        "presets",
+        "window",
+        "settings",
+        "watermark",
+        "failed_jobs",
+        "quarantine",
+        "autorules",
+        "thumb",
+    }
+)
 _MAX_MIRROR_THUMB_BYTES = 512 * 1024
 _UNSET = object()
 
@@ -55,6 +81,7 @@ _local_db_file_locks: dict[str, threading.RLock] = {}
 _state = None
 _sqlite_closed = False
 _unhydrated_mongo_stores: set[str] = set()
+_unhydrated_mongo_keys: set[str] = set()
 
 
 def snapshot_paths():
@@ -96,6 +123,7 @@ def close_local_db():
     global _state, _sqlite_closed
     with _local_db_lock:
         _unhydrated_mongo_stores.clear()
+        _unhydrated_mongo_keys.clear()
         if _state is not None:
             _state.close()
             _state = None
@@ -108,27 +136,34 @@ def _get_state_status():
 
 
 def mark_store_unhydrated(name: str) -> None:
-    """Record that a built-in store failed startup hydration from MongoDB."""
-    if name not in _BUILTIN_STORE_SET:
-        return
-    with _local_db_lock:
-        _unhydrated_mongo_stores.add(name)
+    """Record that a built-in store or legacy MongoDB key failed startup hydration."""
+    if name in _BUILTIN_STORE_SET:
+        with _local_db_lock:
+            _unhydrated_mongo_stores.add(name)
+    elif name in NON_BUILTIN_MONGO_STORES:
+        with _local_db_lock:
+            _unhydrated_mongo_keys.add(name)
 
 
 def mark_store_hydrated(name: str) -> None:
-    """Clear any pending unhydrated-from-MongoDB mark for a built-in store."""
-    if name not in _BUILTIN_STORE_SET:
-        return
-    with _local_db_lock:
-        _unhydrated_mongo_stores.discard(name)
+    """Clear any pending unhydrated-from-MongoDB mark for a store or legacy key."""
+    if name in _BUILTIN_STORE_SET:
+        with _local_db_lock:
+            _unhydrated_mongo_stores.discard(name)
+    elif name in NON_BUILTIN_MONGO_STORES:
+        with _local_db_lock:
+            _unhydrated_mongo_keys.discard(name)
 
 
 def is_store_unhydrated(name: str) -> bool:
-    """Return True when a built-in store has an unresolved MongoDB hydration failure."""
-    if name not in _BUILTIN_STORE_SET:
-        return False
-    with _local_db_lock:
-        return name in _unhydrated_mongo_stores
+    """Return True when a built-in store or legacy MongoDB key has an unresolved hydration failure."""
+    if name in _BUILTIN_STORE_SET:
+        with _local_db_lock:
+            return name in _unhydrated_mongo_stores
+    if name in NON_BUILTIN_MONGO_STORES:
+        with _local_db_lock:
+            return name in _unhydrated_mongo_keys
+    return False
 
 
 def read_store(name: str, default=None):
@@ -223,6 +258,9 @@ def _commit(**stores):
                     "Cannot commit %s to MongoDB store.", list(stores)
                 )
         return False
+    from .sqlite_state import WriteReceipt
+
+    receipt = WriteReceipt()
     reserved_seqs = None
     try:
         with _local_db_lock:
@@ -237,7 +275,7 @@ def _commit(**stores):
                         blocked,
                     )
                     return False
-            cur.write(**stores)
+            receipt.run(lambda: cur.write(**stores))
             if builtin_updates:
                 from . import db_utils
 
@@ -249,6 +287,17 @@ def _commit(**stores):
         )
         return False
     if reserved_seqs:
+        def _rollback_if_latest(db_mod) -> None:
+            try:
+                with _local_db_lock:
+                    if _state is not None and db_mod.is_latest_mongo_store_seq(reserved_seqs):
+                        receipt.rollback()
+            except Exception:  # noqa: BLE001
+                LOGS.exception(
+                    "[local_db] Failed rolling back SQLite commit for %s.",
+                    list(builtin_updates),
+                )
+
         try:
             from . import db_utils
 
@@ -258,12 +307,14 @@ def _commit(**stores):
                     raise_on_error=False,
                     _seqs=reserved_seqs,
                 ):
+                    _rollback_if_latest(db_utils)
                     LOGS.warning(
                         "[local_db] Failed mirroring %s to MongoDB.",
                         list(builtin_updates),
                     )
                     return False
         except Exception as exc:  # noqa: BLE001
+            _rollback_if_latest(db_utils)
             LOGS.warning(
                 "[local_db] Failed mirroring %s to MongoDB: %s",
                 list(builtin_updates),

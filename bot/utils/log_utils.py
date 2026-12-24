@@ -25,20 +25,37 @@ _live_log_seq = 0
 _SECRET_PATTERNS = (
     (re.compile(r"(?i)(dashboard code\s+|(?:[?&]code|challenge_id|enc_session)=)[a-z0-9_-]+"), r"\1[REDACTED]"),
     (re.compile(r"\b\d{6,14}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED_BOT_TOKEN]"),
+    (re.compile(r"\benc_[A-Za-z0-9]+_[A-Za-z0-9_-]{12,}\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
     (
         re.compile(
-            r"(?i)((?:token|api[_-]?key|password|passwd|secret|auth(?:orization)?)\s*[=:]\s*)([^\s,;\"'&]{4,})"
+            r"(?i)((?:set-cookie|cookie|proxy-authorization|x-api-key|x-auth-[a-z0-9-]+|authorization)\s*:\s*)([^\r\n]+)"
         ),
         r"\1[REDACTED]",
     ),
-    (re.compile(r"(?i)(mongodb(?:\+srv)?://[^:\s/@]+:)([^@\s/]+)(@)"), r"\1[REDACTED]\3"),
-    (re.compile(r"(?i)(https?://[^:\s/@]+:)([^@\s/]+)(@)"), r"\1[REDACTED]\3"),
+    (
+        re.compile(
+            r"(?i)([?&](?:sig|signature|x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|policy|key-pair-id|hdnts|auth_key|keyapi|tgwebappdata|ex|is|hm)=)([^&\s\"'#]+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(?i)((?:token|api[_-]?key|keyapi|password|passwd|secret|auth(?:orization)?|x-api-key|x-auth-[a-z0-9-]+|cookie|set-cookie|proxy-authorization)\s*[=:]\s*)([^\s,;\"'&]{4,})"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(?i)((?:mongodb(?:\+srv)?|rediss?|postgres(?:ql)?|mysql|amqps?|ftps?|socks5h?|https?)://[^:\s/@]+:)([^@\s/]+)(@)"
+        ),
+        r"\1[REDACTED]\3",
+    ),
 )
 
 
 def scrub_log_secrets(text: str) -> str:
-    """Redact bot tokens, API keys, bearer secrets, and DB passwords from log messages."""
+    """Redact bot tokens, API keys, bearer secrets, headers, signed query tokens, and DB passwords."""
     cleaned = str(text or "")
     if not cleaned:
         return ""
@@ -113,7 +130,7 @@ class _LiveLogRingHandler(logging.Handler):
 
 
 class _SecretScrubFilter(logging.Filter):
-    """Scrub secrets from root log records before file/stdout handlers emit them."""
+    """Scrub secrets from root log records and formatted tracebacks before file/stdout handlers emit them."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -122,6 +139,16 @@ class _SecretScrubFilter(logging.Filter):
             if scrubbed != rendered:
                 record.msg = scrubbed
                 record.args = ()
+            if record.exc_text:
+                scrubbed_exc = scrub_log_secrets(record.exc_text)
+                if scrubbed_exc != record.exc_text:
+                    record.exc_text = scrubbed_exc
+            elif record.exc_info and isinstance(record.exc_info, tuple) and record.exc_info[0] is not None:
+                tb_text = "".join(traceback.format_exception(*record.exc_info))
+                scrubbed_tb = scrub_log_secrets(tb_text)
+                if scrubbed_tb != tb_text:
+                    record.exc_text = scrubbed_tb.rstrip("\n")
+                    record.exc_info = None
         except Exception:
             pass
         return True
@@ -321,10 +348,11 @@ async def group_logger(
 
         if not trace or trace.strip() == "NoneType: None":
             return
+        safe_trace = scrub_log_secrets(trace)
         msg = await tg_gate.execute(
             tele.send_message,
             conf.LOG_CHANNEL,
-            f"**#{pre}\n\n⛱️ Summary of what happened:**\n`{trace}`\n\n**To restict error messages to logs set the** `conf.LOGS_IN_CHANNEL` **env var to** `False`. {enmoji()}",
+            f"**#{pre}\n\n⛱️ Summary of what happened:**\n`{safe_trace}`\n\n**To restict error messages to logs set the** `conf.LOGS_IN_CHANNEL` **env var to** `False`. {enmoji()}",
             max_retries=1,
             raise_on_flood=False,
         )

@@ -791,10 +791,24 @@ def validate_backup_payload(
         else:
             presets_map = raw_pre
             deleted_list = []
+        from bot.utils.preset_utils import validate_preset_command
+
         for pk, pv in presets_map.items():
-            if isinstance(pv, dict):
+            if isinstance(pv, str):
+                if not pv.strip():
+                    return False, f"Preset {pk!r} command cannot be empty.", None
+                try:
+                    validate_preset_command(pv)
+                except ValueError as exc:
+                    return False, f"Preset {pk!r} command rejected: {exc}", None
+            elif isinstance(pv, dict):
                 if "command" in pv and pv["command"] is not None and not isinstance(pv["command"], str):
                     return False, f"Preset {pk!r} 'command' must be a string.", None
+                if isinstance(pv.get("command"), str) and pv["command"].strip():
+                    try:
+                        validate_preset_command(pv["command"])
+                    except ValueError as exc:
+                        return False, f"Preset {pk!r} command rejected: {exc}", None
                 if "updated_at" in pv and pv["updated_at"] is not None:
                     if isinstance(pv["updated_at"], bool):
                         return False, f"Preset {pk!r} 'updated_at' must be numeric.", None
@@ -804,6 +818,8 @@ def validate_backup_payload(
                             raise ValueError("non-finite")
                     except (TypeError, ValueError):
                         return False, f"Preset {pk!r} 'updated_at' must be a finite number.", None
+            elif pv is not None:
+                return False, f"Preset {pk!r} must be a string or object.", None
         norm_presets = {
             "presets": copy.deepcopy(presets_map),
             "deleted_builtins": deleted_list,
@@ -861,6 +877,7 @@ def _restore_presets(
         _read_raw_store,
         _write_raw_store,
         normalize_preset_name,
+        validate_preset_command,
     )
 
     incoming_raw = norm_presets.get("presets") or {}
@@ -872,10 +889,12 @@ def _restore_presets(
         except ValueError:
             continue
         if isinstance(v, str) and v.strip():
-            valid_incoming[key] = {"command": v.strip(), "description": "", "updated_at": time.time(), "custom": True}
+            valid_cmd = validate_preset_command(v)
+            valid_incoming[key] = {"command": valid_cmd, "description": "", "updated_at": time.time(), "custom": True}
         elif isinstance(v, dict) and str(v.get("command") or "").strip():
+            valid_cmd = validate_preset_command(str(v["command"]))
             valid_incoming[key] = {
-                "command": str(v["command"]).strip(),
+                "command": valid_cmd,
                 "description": str(v.get("description") or "").strip(),
                 "updated_at": float(v.get("updated_at") or time.time()),
                 "custom": True,

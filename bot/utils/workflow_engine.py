@@ -55,6 +55,7 @@ MAX_PAYLOAD_LIST_LEN = 64
 MAX_PAYLOAD_STR_LEN = 1024
 
 _lock = threading.RLock()
+_commit_lock = threading.Lock()
 _workflows: list[dict[str, Any]] = []
 _loaded = False
 
@@ -587,33 +588,37 @@ def list_workflows(*, include_legacy: bool = True) -> list[dict[str, Any]]:
 
 def save_workflow(raw: dict[str, Any]) -> dict[str, Any]:
     wf = validate_workflow(raw)
-    with _lock:
-        if not _ensure_loaded_locked():
-            raise RuntimeError("Workflow storage could not be loaded")
-        updated = [r for r in _workflows if r.get("id") != wf["id"]]
-        if len(updated) >= MAX_WORKFLOWS:
-            raise ValueError(f"Maximum {MAX_WORKFLOWS} workflows reached")
-        updated.append(wf)
-        updated.sort(key=lambda r: int(r.get("priority", 100)))
+    with _commit_lock:
+        with _lock:
+            if not _ensure_loaded_locked():
+                raise RuntimeError("Workflow storage could not be loaded")
+            updated = [r for r in _workflows if r.get("id") != wf["id"]]
+            if len(updated) >= MAX_WORKFLOWS:
+                raise ValueError(f"Maximum {MAX_WORKFLOWS} workflows reached")
+            updated.append(wf)
+            updated.sort(key=lambda r: int(r.get("priority", 100)))
         if local_db_utils._commit(**{STORE_KEY: updated}) is False:
             raise RuntimeError("Workflow storage unavailable")
-        _workflows.clear()
-        _workflows.extend(updated)
+        with _lock:
+            _workflows.clear()
+            _workflows.extend(updated)
     return wf
 
 
 def delete_workflow(workflow_id: str) -> bool:
     wid = str(workflow_id or "").strip()
-    with _lock:
-        if not _ensure_loaded_locked():
-            raise RuntimeError("Workflow storage could not be loaded")
-        updated = [r for r in _workflows if r.get("id") != wid]
-        if len(updated) == len(_workflows):
-            return False
+    with _commit_lock:
+        with _lock:
+            if not _ensure_loaded_locked():
+                raise RuntimeError("Workflow storage could not be loaded")
+            updated = [r for r in _workflows if r.get("id") != wid]
+            if len(updated) == len(_workflows):
+                return False
         if local_db_utils._commit(**{STORE_KEY: updated}) is False:
             raise RuntimeError("Workflow storage unavailable")
-        _workflows.clear()
-        _workflows.extend(updated)
+        with _lock:
+            _workflows.clear()
+            _workflows.extend(updated)
     return True
 
 

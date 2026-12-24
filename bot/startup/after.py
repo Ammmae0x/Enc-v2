@@ -279,59 +279,90 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             import bot.utils.db_utils as _db_utils
             from bot.workers.handlers.settings import save_settings_store
 
+            from bot.utils import local_db_utils
+
             failed = False
-            try:
-                if await asyncio.to_thread(save_settings_store) is False:
-                    failed = True
-                    LOGS.error("[shutdown] CRITICAL: save_settings_store returned False")
-            except Exception as exc:
-                failed = True
-                LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
-            flush_tasks = [
-                ("queue_and_batches", _db_utils.save2db_queue_and_batches()),
-                ("rss", _db_utils.save2db2(_bot.rss_dict, "rss")),
-                ("history", _db_utils.save2db2(_bot.encode_history, "history")),
-                ("temp_users", _db_utils.save2db2(False)),
-            ]
-            if getattr(_bot, "quarantine", None) is not None:
+            use_mongo = bool(conf.DATABASE_URL)
+            if use_mongo and local_db_utils.is_store_unhydrated("settings"):
+                LOGS.warning("[shutdown] Skipping settings flush: MongoDB 'settings' is unhydrated.")
+            else:
                 try:
-                    from bot.utils import quarantine_utils
-
-                    q_mirrors: list = []
-                    await asyncio.to_thread(
+                    s_mirrors: list = []
+                    s_res = await asyncio.to_thread(
                         _db_utils.buffered_config_write,
-                        q_mirrors,
-                        quarantine_utils.commit,
-                        _bot.quarantine,
-                        bool(conf.DATABASE_URL),
+                        s_mirrors,
+                        save_settings_store,
                     )
-                    for m_data, m_db in q_mirrors:
+                    for m_data, m_db in s_mirrors:
                         _db_utils.schedule_mongo_mirror(m_data, m_db)
-                except Exception as exc:
-                    failed = True
-                    LOGS.warning(f"[shutdown] Error saving quarantine store: {exc}")
-            if getattr(_bot, "failed_jobs", None) is not None:
-                try:
-                    from bot.workers.auto.transcode import persist_failed_jobs
-
-                    fj_mirrors: list = []
-                    fj_res = await asyncio.to_thread(
-                        _db_utils.buffered_config_write,
-                        fj_mirrors,
-                        persist_failed_jobs,
-                    )
-                    for m_data, m_db in fj_mirrors:
-                        _db_utils.schedule_mongo_mirror(m_data, m_db)
-                    if fj_res is False:
+                    if s_res is False:
                         failed = True
-                        LOGS.error("[shutdown] CRITICAL: persist_failed_jobs returned False")
+                        LOGS.error("[shutdown] CRITICAL: save_settings_store returned False")
                 except Exception as exc:
                     failed = True
-                    LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
+                    LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
+            flush_tasks = []
+            if not (use_mongo and any(local_db_utils.is_store_unhydrated(k) for k in ("queue", "queue_meta", "batches"))):
+                flush_tasks.append(("queue_and_batches", _db_utils.save2db_queue_and_batches()))
+            else:
+                LOGS.warning("[shutdown] Skipping queue_and_batches flush: MongoDB key(s) unhydrated.")
+            if not (use_mongo and local_db_utils.is_store_unhydrated("rss")):
+                flush_tasks.append(("rss", _db_utils.save2db2(_bot.rss_dict, "rss")))
+            else:
+                LOGS.warning("[shutdown] Skipping rss flush: MongoDB 'rss' is unhydrated.")
+            if not (use_mongo and local_db_utils.is_store_unhydrated("history")):
+                flush_tasks.append(("history", _db_utils.save2db2(_bot.encode_history, "history")))
+            else:
+                LOGS.warning("[shutdown] Skipping history flush: MongoDB 'history' is unhydrated.")
+            if not (use_mongo and local_db_utils.is_store_unhydrated("t_users")):
+                flush_tasks.append(("temp_users", _db_utils.save2db2(False)))
+            else:
+                LOGS.warning("[shutdown] Skipping temp_users flush: MongoDB 't_users' is unhydrated.")
+            if getattr(_bot, "quarantine", None) is not None:
+                if use_mongo and local_db_utils.is_store_unhydrated("quarantine"):
+                    LOGS.warning("[shutdown] Skipping quarantine flush: MongoDB 'quarantine' is unhydrated.")
+                else:
+                    try:
+                        from bot.utils import quarantine_utils
+
+                        q_mirrors: list = []
+                        await asyncio.to_thread(
+                            _db_utils.buffered_config_write,
+                            q_mirrors,
+                            quarantine_utils.commit,
+                            _bot.quarantine,
+                            use_mongo,
+                        )
+                        for m_data, m_db in q_mirrors:
+                            _db_utils.schedule_mongo_mirror(m_data, m_db)
+                    except Exception as exc:
+                        failed = True
+                        LOGS.warning(f"[shutdown] Error saving quarantine store: {exc}")
+            if getattr(_bot, "failed_jobs", None) is not None:
+                if use_mongo and local_db_utils.is_store_unhydrated("failed_jobs"):
+                    LOGS.warning("[shutdown] Skipping failed_jobs flush: MongoDB 'failed_jobs' is unhydrated.")
+                else:
+                    try:
+                        from bot.workers.auto.transcode import persist_failed_jobs
+
+                        fj_mirrors: list = []
+                        fj_res = await asyncio.to_thread(
+                            _db_utils.buffered_config_write,
+                            fj_mirrors,
+                            persist_failed_jobs,
+                        )
+                        for m_data, m_db in fj_mirrors:
+                            _db_utils.schedule_mongo_mirror(m_data, m_db)
+                        if fj_res is False:
+                            failed = True
+                            LOGS.error("[shutdown] CRITICAL: persist_failed_jobs returned False")
+                    except Exception as exc:
+                        failed = True
+                        LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
             # Persist opt-in local timelines within the existing shutdown budget.
             from bot.utils import job_timeline
 
-            if job_timeline.is_enabled():
+            if job_timeline.is_enabled() and not (use_mongo and local_db_utils.is_store_unhydrated("job_timelines")):
                 flush_tasks.append(("job_timelines", asyncio.to_thread(job_timeline.flush)))
             flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
             if callable(flush_mirrors):

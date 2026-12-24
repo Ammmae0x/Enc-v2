@@ -521,8 +521,16 @@ async def thing():
             ctx.forward_task.cancel()
         try:
             for tmp_p in (ctx.out, ctx.o_out, ctx._out):
-                if tmp_p and (_valid_ckpt_out is None or os.path.abspath(tmp_p) != _valid_ckpt_out):
-                    await asyncio.to_thread(s_remove, tmp_p)
+                if not tmp_p:
+                    continue
+                if _valid_ckpt_out is not None and os.path.abspath(tmp_p) == _valid_ckpt_out:
+                    continue
+                if tmp_p is ctx.out and (
+                    ctx.kept_original_path
+                    or (ctx.dl and os.path.abspath(tmp_p) == os.path.abspath(ctx.dl))
+                ):
+                    continue
+                await asyncio.to_thread(s_remove, tmp_p)
             if thumb2:
                 await asyncio.to_thread(s_remove, thumb2)
             if ctx.isolated_thumb:

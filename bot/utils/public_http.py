@@ -2,11 +2,34 @@
 
 import ipaddress
 from contextlib import asynccontextmanager
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
 from bot.web.intake import _is_forbidden_ip, resolve_and_validate_public_http_url
+
+_SENSITIVE_REDIRECT_HEADERS = frozenset(
+    {"authorization", "cookie", "x-api-key", "proxy-authorization"}
+)
+
+
+def _origin_tuple(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    scheme = (parts.scheme or "").lower()
+    host = (parts.hostname or "").lower().rstrip(".")
+    port = parts.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+def _strip_sensitive_headers(req_kwargs: dict) -> dict:
+    headers = req_kwargs.get("headers")
+    if not headers:
+        return req_kwargs
+    items = headers.items() if hasattr(headers, "items") else headers
+    filtered = {k: v for k, v in items if str(k).lower() not in _SENSITIVE_REDIRECT_HEADERS}
+    updated = dict(req_kwargs)
+    updated["headers"] = filtered
+    return updated
 
 
 class PublicResolver(aiohttp.ThreadedResolver):
@@ -22,6 +45,7 @@ class PublicResolver(aiohttp.ThreadedResolver):
 @asynccontextmanager
 async def request(method, url, *, timeout=10, **kwargs):
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
+    req_kwargs = dict(kwargs)
     async with aiohttp.ClientSession(
         connector=connector,
         timeout=aiohttp.ClientTimeout(total=timeout),
@@ -33,7 +57,7 @@ async def request(method, url, *, timeout=10, **kwargs):
                 url, fail_closed_on_dns_error=True
             )
             async with session.request(
-                method, url, allow_redirects=False, **kwargs
+                method, url, allow_redirects=False, **req_kwargs
             ) as response:
                 if response.status not in (301, 302, 303, 307, 308):
                     yield response
@@ -48,5 +72,7 @@ async def request(method, url, *, timeout=10, **kwargs):
                     )
                     yield response
                     return
+                if _origin_tuple(next_url) != _origin_tuple(url):
+                    req_kwargs = _strip_sensitive_headers(req_kwargs)
                 url = next_url
         raise ValueError("Too many redirects")

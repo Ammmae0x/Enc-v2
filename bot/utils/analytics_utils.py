@@ -13,6 +13,9 @@ CATEGORIES = ("anime", "movie", "series", "general")
 
 
 def number(value, default=0.0):
+    # A legacy flag is not a measured duration, byte count, percentage or SSIM.
+    if isinstance(value, bool):
+        return default
     try:
         result = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -46,8 +49,8 @@ def _summary(label, rows):
     for r in good:
         raw_elapsed = r.get("encode_seconds", r.get("encode_sec"))
         raw_duration = r.get("media_seconds", r.get("duration"))
-        elapsed = number(raw_elapsed) if not isinstance(raw_elapsed, bool) else 0
-        duration = number(raw_duration) if not isinstance(raw_duration, bool) else 0
+        elapsed = number(raw_elapsed)
+        duration = number(raw_duration)
         if not r.get("remuxed") and elapsed > 0 and duration > 0:
             # A rejected or non-finite ratio is missing evidence, not 0×.
             ratio = number(duration / elapsed, None)

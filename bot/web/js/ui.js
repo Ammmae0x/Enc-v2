@@ -228,15 +228,23 @@ async function openInspectModal(jobId) {
  }
 }
 // Theme
+const THEME_ORDER = ["dark", "light", "dusk"];
+const THEME_NAMES = {dark:"Cobalt", light:"Porcelain", dusk:"Dusk"};
+const THEME_CHROME = {dark:"#10182c", light:"#ffffff", dusk:"#201823"};
+const nextTheme = current => THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
 const setTheme = (t) => {
- const v = t === "light" ? "light" : "dark";
+ const v = THEME_ORDER.includes(t) ? t : "dark";
  document.documentElement.dataset.theme = v;
- $("theme-toggle").textContent = v === "light" ? "Dark" : "Light";
- $("mb-theme-toggle").textContent = v === "light" ? "Dark" : "Light";
+ const next = nextTheme(v);
+ for (const button of [$("theme-toggle"), $("mb-theme-toggle")]) {
+  button.textContent = next === "dark" ? "Dark" : next === "light" ? "Light" : "Dusk";
+  button.title = `Current theme: ${THEME_NAMES[v]}. Switch to ${THEME_NAMES[next]}.`;
+ }
+ document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_CHROME[v]);
  try { localStorage.setItem("enc_theme", v); } catch (_) {}
 };
 let savedTheme = "dark";
-const flipTheme = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+const flipTheme = () => setTheme(nextTheme(document.documentElement.dataset.theme));
 function studio(title) {
  const dialog = el("dialog", "studio");
  const head = el("div", "card-label");

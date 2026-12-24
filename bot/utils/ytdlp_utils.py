@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import signal
+import site
 import sys
 import tempfile
 from collections.abc import Callable
@@ -670,7 +671,50 @@ def _sanitize_extracted_items(raw_items: list[Any]) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _collect_worker_site_paths(folder: str) -> list[str]:
+    """Collect existing absolute site-packages paths excluding the untrusted download folder."""
+    folder_real = os.path.realpath(folder)
+    candidates: list[str] = []
+    try:
+        candidates.extend(site.getsitepackages())
+    except (AttributeError, OSError):
+        pass
+    try:
+        spec = importlib.util.find_spec("yt_dlp")
+    except (ImportError, ValueError, AttributeError):
+        spec = None
+    if spec is not None:
+        locs = getattr(spec, "submodule_search_locations", None)
+        if locs:
+            for loc in locs:
+                if isinstance(loc, str) and loc:
+                    candidates.append(str(Path(loc).parent))
+        else:
+            origin = getattr(spec, "origin", None)
+            if isinstance(origin, str) and origin not in ("", "built-in", "frozen"):
+                candidates.append(str(Path(origin).parent))
+
+    out: list[str] = []
+    seen_real: set[str] = set()
+    for raw in candidates:
+        if not isinstance(raw, str) or not raw.strip() or not os.path.isabs(raw):
+            continue
+        if not os.path.isdir(raw):
+            continue
+        real = os.path.realpath(raw)
+        if real == folder_real or real.startswith(folder_real + os.sep):
+            continue
+        if real in seen_real:
+            continue
+        seen_real.add(real)
+        out.append(raw)
+    return out
+
+
 async def _spawn_worker(folder: str, payload: dict[str, Any]):
+    worker_payload = dict(payload)
+    if "extra_sys_path" not in worker_payload:
+        worker_payload["extra_sys_path"] = _collect_worker_site_paths(folder)
     popen_kw = {"start_new_session": True} if os.name != "nt" else {}
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -684,7 +728,7 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         limit=_WORKER_LINE_LIMIT,
         **popen_kw,
     )
-    proc.stdin.write((json.dumps(payload) + "\n").encode())
+    proc.stdin.write((json.dumps(worker_payload) + "\n").encode())
     await proc.stdin.drain()
     return proc
 

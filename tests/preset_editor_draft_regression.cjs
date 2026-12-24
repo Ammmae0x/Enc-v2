@@ -19,8 +19,8 @@ class Node {
 const root=new Node("div"),actions=new Node("div"),el=(...args)=>new Node(...args);
 const S={view:"presets",preForm:false,preEdit:null};
 const initial={active:{},catalog:[{name:"fast",description:"old",command:"old cmd",active:false,custom:true}]};
-let resolve,reject,requests=[],toasts=[],allowDiscard=true,confirmations=0;
-const env={S,$:id=>id==="view-root"?root:actions,el,document:doc,window:{scrollTo(){}},
+let resolve,reject,requests=[],toasts=[],allowDiscard=true,confirmations=0,composerBase=null;
+const env={S,openPresetComposer:command=>{composerBase=command;},$:id=>id==="view-root"?root:actions,el,document:doc,window:{scrollTo(){}},
  btn:(label,click,cls)=>Object.assign(el("button",cls,label),{click}),
  fmtNum:v=>String(v),toast:(...args)=>toasts.push(args),
  req:(path,body)=>{requests.push({path,body});return new Promise((res,rej)=>{resolve=res;reject=rej;});},
@@ -31,7 +31,10 @@ vm.runInContext(app.slice(start,app.indexOf(" function renderAutorules("))+"\nth
 const find=text=>walk(root).find(n=>n.text===text), fields=()=>walk(root).filter(n=>["input","textarea"].includes(n.tag));
 const type=(n,value)=>{n.value=value;n.events.input?.();};
 (async()=>{
- env.draw(initial); actions.children[0].click();
+ env.draw({...initial,active:{command:"ffmpeg -i {} -c:v libx265 {}"}});
+ assert.equal(actions.children[1].text,"Preset Composer");actions.children[1].click();
+ assert.equal(composerBase,"ffmpeg -i {} -c:v libx265 {}");
+ actions.children[0].click();
  let f=fields(); assert.equal(f.length,3);
  type(f[0],"mobile-test");type(f[1],"new description");type(f[2],"ffmpeg -i {} -c:v libx265 {}");
  const beforeFields=f.slice();

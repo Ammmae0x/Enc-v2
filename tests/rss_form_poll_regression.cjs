@@ -7,11 +7,18 @@ class Node {
  constructor(tag, cls = "", text = "") {
   Object.assign(this,{tag,cls,text,children:[],parentNode:null,value:"",events:{}});
  }
+ get textContent() { return this.text; }
+ set textContent(value) { this.text = value; }
  setAttribute() {}
  addEventListener(event, fn) { this.events[event]=fn; }
  fire(event) { this.events[event]?.({target:this}); }
  add(value) { this.append(value); }
  append(...nodes) { for(const n of nodes){n.parentNode=this;this.children.push(n);} }
+ insertBefore(node, sibling) {
+  if (node.parentNode) node.remove();
+  node.parentNode=this;
+  this.children.splice(this.children.indexOf(sibling),0,node);
+ }
  prepend(...nodes) { for(const n of nodes)n.parentNode=this;this.children.unshift(...nodes); }
  remove() { this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null; }
  replaceChildren(...nodes) { for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes); }
@@ -53,6 +60,21 @@ env.draw({...view,running:false,rss_chat_configured:true});
 assert.equal(walk(actions).find(n=>n.text==="Check Feeds Now").disabled,false);
 assert.equal(form(),before,"configuration refresh must preserve the subscription draft");
 (async()=>{
+ const check=walk(actions).find(n=>n.text==="Check Feeds Now");
+ let requests=0, release;
+ env.req=async(path)=>{assert.equal(path,"/api/rss/check");requests++;return new Promise(resolve=>{release=resolve;});};
+ const inflight=check.click();
+ assert.equal(check.disabled,true);
+ env.draw({...view,running:false,rss_chat_configured:true});
+ assert.equal(walk(actions).find(n=>n.text==="Checking…"),check,"refresh must keep the busy check control mounted");
+ assert.equal(check.disabled,true);
+ await check.click();
+ assert.equal(requests,1,"a refresh cannot launch another check while the first is pending");
+ release({started:true});
+ await inflight;
+ assert.equal(check.disabled,false);
+ assert.equal(check.text,"Check Feeds Now");
+ env.req=async(...args)=>{submitted=args;};
  await walk(form()).find(n=>n.text==="Add RSS Feed").click();
  assert.equal(JSON.stringify(submitted),JSON.stringify(["/api/rss/add",{title:"Evening series",url:"https://example.invalid/feed",inf:"1080p"}]));
 })().catch(error=>{console.error(error);process.exitCode=1;});

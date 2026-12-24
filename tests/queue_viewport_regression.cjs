@@ -132,6 +132,14 @@ vars.draw(data);
 assert.equal(table().scrollLeft,122,"unchanged refresh must preserve horizontal swipe");
 assert.equal(table(),previous,"unchanged refresh must not remount the scroll container");
 assert.equal(table().dataset.queueLayout,"table","manual layout must survive refresh");
+switcher.value = "cards";
+switcher.events.change();
+assert.equal(table().dataset.queueLayout,"cards");
+assert.equal(table().scrollLeft,0,"cards should not retain a table swipe");
+vars.draw(data);
+switcher.value = "table";
+switcher.events.change();
+assert.equal(table().scrollLeft,122,"switching back to table restores the previous swipe after cards refresh");
 assert.equal(rows()[13],anchor,"unchanged refresh must not rebuild identical rows");
 assert.equal($("view-root").querySelector('[data-role="q-search"]'),composingSearch,"refresh must not replace the search input during text composition");
 assert.equal(vars.document.activeElement,composingSearch);
@@ -600,6 +608,8 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  nameFilter.value="";nameFilter.events.input();
  assert.equal(table().dataset.queueLayout,"cards");
  assert.equal(table().scrollLeft,0,"do not restore a table swipe into cards mode");
+ switcher.value="table";switcher.events.change();
+ assert.equal(table().scrollLeft,55,"restore table scroll after an empty filter and a temporary card layout");
 
  // Exercise header buttons constructed with the real busy-state helper.
  $("view-root").replaceChildren();

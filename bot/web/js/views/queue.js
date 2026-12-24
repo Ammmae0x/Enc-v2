@@ -157,13 +157,25 @@ function queueViewport(scroller) {
    };
   }
  }
- return { left: scroller.scrollLeft, top: window.scrollY, anchor };
+ return { left: scroller.scrollLeft, layout: scroller.dataset.queueLayout, top: window.scrollY, anchor };
 }
 function restoreQueueViewport(host, viewport) {
  if (!viewport) return;
  const scroller = host.querySelector(".queue-table");
  if (!scroller) return;
- scroller.scrollLeft = viewport.left;
+ const toolbar = QUEUE_TOOLBARS.get(host);
+ const layout = scroller.dataset.queueLayout;
+ if (layout === "cards") {
+  if (toolbar && viewport.layout === "table") toolbar.tableScrollLeft = viewport.left;
+  // Card layout has no horizontal range. Keep the last table position
+  // separately so the browser's native clamp cannot discard it.
+  scroller.scrollLeft = 0;
+ } else if (viewport.layout === "cards" && toolbar?.tableScrollLeft != null) {
+  scroller.scrollLeft = toolbar.tableScrollLeft;
+  toolbar.tableScrollLeft = null;
+ } else {
+  scroller.scrollLeft = viewport.left;
+ }
  let top = viewport.top;
  if (viewport.anchor) {
   const { id, index, ids } = viewport.anchor;
@@ -460,7 +472,7 @@ function renderQueue(d) {
   pageSize.value = S.qPageSize || "all";
   const pageNav = el("div", "queue-pages"), pageLabel = el("span", "pill num");
   pageLabel.setAttribute("aria-live", "polite");
-  toolbar = { bar, count, draw: null, hiddenScrollLeft: null, pageNav, pageLabel,
+  toolbar = { bar, count, draw: null, hiddenScrollLeft: null, tableScrollLeft: null, pageNav, pageLabel,
    pageIds: [], pageCount: 1, explicitPage: false };
   const pagePrev = btn("Previous page", () => {
    S.qPage = Math.max(1, (S.qPage || 1) - 1); toolbar.explicitPage = true; toolbar.draw();
@@ -530,8 +542,12 @@ function renderQueue(d) {
    // A filter with no matches temporarily unmounts the scroll container.
    // Preserve a user's horizontal position until a result returns, but
    // do not carry it over into an entirely different, newly filled queue.
-   if (!items.length) toolbar.hiddenScrollLeft = null;
-   else if (oldTable) toolbar.hiddenScrollLeft = oldTable.scrollLeft;
+   if (!items.length) {
+    toolbar.hiddenScrollLeft = null;
+    toolbar.tableScrollLeft = null;
+   } else if (oldTable?.dataset.queueLayout === "table") {
+    toolbar.hiddenScrollLeft = oldTable.scrollLeft;
+   }
    if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
    return;
   }
@@ -698,7 +714,12 @@ function renderQueue(d) {
    host.replaceChildren(table);
    if (toolbar.hiddenScrollLeft != null) {
     if (table.dataset.queueLayout === "table") table.scrollLeft = toolbar.hiddenScrollLeft;
+    else toolbar.tableScrollLeft = toolbar.hiddenScrollLeft;
     toolbar.hiddenScrollLeft = null;
+   }
+   if (table.dataset.queueLayout === "table" && toolbar.tableScrollLeft != null) {
+    table.scrollLeft = toolbar.tableScrollLeft;
+    toolbar.tableScrollLeft = null;
    }
   }
  };

@@ -131,17 +131,7 @@ _MISSING = object()
 def get_runtime_flag(key: str, default=_MISSING, state=None):
     """Read a mutable runtime Media OS setting from `_bot` first, falling back to `conf`."""
     fallback = DEFAULTS.get(key, False) if default is _MISSING else default
-    if state is not None:
-        return getattr(state, key, fallback)
-    from bot.config import _bot, conf
-
-    bot_val = getattr(_bot, key, _MISSING)
-    conf_val = getattr(conf, key, _MISSING)
-    if bot_val is not _MISSING and bot_val != fallback:
-        return bot_val
-    if conf_val is not _MISSING:
-        return conf_val
-    return fallback if bot_val is _MISSING else bot_val
+    return get_runtime_media_setting(key, fallback, state=state)
 
 
 def get_runtime_media_setting(key: str, default, state=None):

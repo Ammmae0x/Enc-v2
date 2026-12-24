@@ -244,7 +244,7 @@ def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
 
 
 async def record_failure(*args, timeline_job_id=None, **kwargs):
-    """Serialize the failure write; do not hold config_lock during optional reporting."""
+    """Serialize file-backed failure records with restore; run optional reporting outside config_lock."""
     import asyncio
     from bot import config_lock
     from bot.utils import db_utils

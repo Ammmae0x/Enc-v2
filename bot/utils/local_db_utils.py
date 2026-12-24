@@ -48,7 +48,7 @@ _BUILTIN_STORE_SET = frozenset(BUILTIN_STORES)
 _MAX_MIRROR_THUMB_BYTES = 512 * 1024
 _UNSET = object()
 
-_local_db_lock = threading.RLock()
+_local_db_lock = threading.RLock()  # restore checks local thumbnail state recursively
 _local_db_file_locks: dict[str, threading.RLock] = {}
 
 

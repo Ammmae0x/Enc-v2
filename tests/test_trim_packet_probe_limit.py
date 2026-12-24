@@ -21,3 +21,9 @@ async def test_trim_packet_probe_waits_for_existing_media_tool_slot(monkeypatch)
         assert not entered.is_set()
     assert await pending is True
     assert entered.is_set()
+
+
+def test_legacy_stream_copy_progress_requires_a_measurable_output():
+    assert sample_utils._progress_has_stream_copy_output("out_time_us=1000000\nprogress=end\n")
+    assert sample_utils._progress_has_stream_copy_output("out_time=00:00:01.250000\nprogress=end\n")
+    assert not sample_utils._progress_has_stream_copy_output("out_time_us=0\ntotal_size=0\nprogress=end\n")

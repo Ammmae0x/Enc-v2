@@ -1,4 +1,5 @@
 """Configured media report storage errors must never become empty-cache writes."""
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -6,8 +7,8 @@ import pytest
 from bot.utils import adaptive_brain, db_utils, job_timeline, local_db_utils, storyboard, workflow_engine
 
 
-@pytest.fixture
-def transient_media_store(monkeypatch):
+@pytest.fixture(params=("sqlite", "mongo"))
+def transient_media_store(monkeypatch, request):
     collections = {
         "history_manual_tags": {"old-history": ["#keep"]},
         "workflows": [{"id": "old-workflow", "priority": 10}],
@@ -28,9 +29,12 @@ def transient_media_store(monkeypatch):
         nonlocal failing
         failing = False
 
-    monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (None, False))
-    monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: True)
-    monkeypatch.setattr(db_utils, "read_mongo_store", load)
+    if request.param == "sqlite":
+        monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (SimpleNamespace(read=load), False))
+    else:
+        monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (None, False))
+        monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: True)
+        monkeypatch.setattr(db_utils, "read_mongo_store", load)
     write = Mock(return_value=True)
     monkeypatch.setattr(local_db_utils, "_commit", write)
     try:

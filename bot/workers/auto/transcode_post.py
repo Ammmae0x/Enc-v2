@@ -828,7 +828,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 _min_dur = get_effective_auto_sample_min_duration()
                 _s_opts, _plan = build_auto_sample_options(
                     _dur,
-                    getattr(tc.conf, "AUTO_SAMPLE_ARGS", "-res 720 -q 26"),
+                    getattr(tc.conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
                     min_duration=_min_dur,
                 )
                 if _s_opts is None or _plan is None:

@@ -50,7 +50,7 @@ class Config:
             self.ALLOW_ACTION = config("ALLOW_ACTION", default=True, cast=bool)
             self.AUTO_SAMPLE = config("AUTO_SAMPLE", default=False, cast=bool)
             self.AUTO_SAMPLE_ARGS = config(
-                "AUTO_SAMPLE_ARGS", default="-res 720 -q 26", cast=str
+                "AUTO_SAMPLE_ARGS", default="-res 480 -q 32 -preset superfast -fps 24", cast=str
             )
             self.AUTO_SAMPLE_MIN_DURATION = config(
                 "AUTO_SAMPLE_MIN_DURATION", default=90, cast=int

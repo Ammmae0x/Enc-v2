@@ -67,7 +67,7 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 |----------|------|---------|-------------|
 | `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a screenshot-synced highlight reel after completed encodes |
 | `AUTO_SAMPLE_MIN_DURATION` | int | `90` | Minimum video duration (seconds) required to trigger `AUTO_SAMPLE` (shorter videos skip cleanly) |
-| `AUTO_SAMPLE_ARGS` | str | `-res 720 -q 26` | Style/quality flags (`-res`, `-q`, `-mute`, `-fast`, `-nostamp`) passed to smart auto-sample generation |
+| `AUTO_SAMPLE_ARGS` | str | `-res 480 -q 32 -preset superfast -fps 24` | Lightweight automatic Highlight preview; explicit `-res`, `-q`, `-preset`, `-fps`, `-mute`, `-fast`, `-nostamp` override defaults. Manual `/sample` and main encode are unchanged. |
 | `AUTO_SHEET` | bool | `False` | Auto-generate & upload a `4x4` tiled contact sheet photo after completed encodes |
 | `AUTO_SPLIT_2GB` | bool | `True` | Automatically split Telegram uploads > `1.95 GiB` into lossless keyframe-aligned parts (Turbo still receives full file) |
 | `STALL_TIMEOUT_SEC` | int | `300` | Alert with Retry/Skip/Snooze buttons if active FFmpeg has zero CPU/output progress for N seconds (`0` disables) |

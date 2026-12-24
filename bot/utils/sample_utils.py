@@ -23,6 +23,8 @@ from bot.utils.bot_utils import hbs
 from bot.utils.os_utils import _parse_positive_float, sanitize_filename
 
 DEFAULT_SAMPLE_FONT = "fonts/Imprima_Love.ttf"
+DEFAULT_AUTO_SAMPLE_ARGS = "-res 480 -q 32 -preset superfast -fps 24"
+_SAMPLE_PRESETS = frozenset(("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"))
 
 # Dedicated concurrency guard so /sample & /crftest never stall behind queued encodes
 # and never overload CPU concurrently.
@@ -374,6 +376,8 @@ class SampleOptions:
     auto_min_duration: int | None = None
     sync_timestamps: bool = False
     font_path: str = DEFAULT_SAMPLE_FONT
+    video_preset: str = "veryfast"
+    max_fps: int = 60
 
 
 def _parse_trim_spec(raw: str) -> tuple[float, float]:
@@ -446,6 +450,16 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
                 if r_val < 144 or r_val > 2160:
                     raise ValueError(f"Unsupported -res height: {raw_r}")
                 opts.resolution = r_val
+        elif low in ("-preset", "--preset"):
+            preset = _next_val(tok).strip().lower()
+            if preset not in _SAMPLE_PRESETS:
+                raise ValueError("Unsupported H.264 sample preset")
+            opts.video_preset = preset
+        elif low in ("-fps", "--fps"):
+            fps = int(_next_val(tok))
+            if not 1 <= fps <= 60:
+                raise ValueError("-fps cap must be between 1 and 60")
+            opts.max_fps = fps
         elif low in ("-fast", "--fast"):
             opts.fast = True
         elif low in ("-mute", "--mute"):
@@ -577,7 +591,9 @@ def build_auto_sample_options(
     min_duration: float | None = None,
 ) -> tuple[SampleOptions | None, tuple[int, float] | None]:
     """Build screenshot-synced SampleOptions using `compute_auto_sample_plan()`."""
-    opts, _ = parse_sample_args(args_str or "")
+    # Auto-generated highlights are lightweight previews, not another full
+    # encode. User-supplied args follow the defaults so explicit options win.
+    opts, _ = parse_sample_args(f"{DEFAULT_AUTO_SAMPLE_ARGS} {args_str or ''}")
     plan = compute_auto_sample_plan(
         duration,
         min_duration=min_duration,
@@ -754,6 +770,7 @@ def build_sample_segment_args(
     *,
     has_audio: bool,
     src_height: int = 720,
+    source_fps: float = 0,
     allow_drawtext: bool = True,
     threads: int | None = None,
     faststart: bool = True,
@@ -782,6 +799,10 @@ def build_sample_segment_args(
         return argv
 
     vf_parts: list[str] = []
+    # A preview cap should reduce work before resizing and drawing text; retain
+    # the source rate for slower clips and the unchanged ordinary /sample path.
+    if opts.max_fps < 60 and source_fps > opts.max_fps:
+        vf_parts.append(f"fps={opts.max_fps}")
     if opts.resolution and opts.resolution > 0:
         vf_parts.append(f"scale=-2:'trunc(min(ih,{opts.resolution})/2)*2'")
     else:
@@ -798,10 +819,10 @@ def build_sample_segment_args(
     argv.extend([
         "-pix_fmt", "yuv420p",
         "-c:v", "libx264",
-        "-preset", "veryfast",
+        "-preset", opts.video_preset,
         "-crf", str(opts.crf),
         "-fps_mode", "cfr",
-        "-fpsmax", "60",
+        "-fpsmax", str(opts.max_fps),
     ])
 
     if has_audio and not opts.mute:
@@ -857,6 +878,7 @@ async def generate_sample_montage(
 
         has_audio = bool(meta["has_audio"])
         src_height = int(meta["height"] or 720)
+        source_fps = _parse_positive_float(meta.get("fps"))
         threads = _sample_ffmpeg_threads()
 
         allow_drawtext = bool(opts.stamp and opts.font_path and await file_io(os.path.isfile, opts.font_path) and not opts.fast)
@@ -877,6 +899,7 @@ async def generate_sample_montage(
                 opts,
                 has_audio=has_audio,
                 src_height=src_height,
+                source_fps=source_fps,
                 allow_drawtext=allow_drawtext,
                 threads=threads,
                 # Multi-clip samples are private intermediates. The final
@@ -896,6 +919,7 @@ async def generate_sample_montage(
                     opts,
                     has_audio=has_audio,
                     src_height=src_height,
+                    source_fps=source_fps,
                     allow_drawtext=False,
                     threads=threads,
                     faststart=total_segs == 1,

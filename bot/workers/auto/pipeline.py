@@ -1339,7 +1339,7 @@ class UploadPipelineManager:
                         min_dur = get_effective_auto_sample_min_duration()
                         s_opts, plan = build_auto_sample_options(
                             dur,
-                            getattr(conf, "AUTO_SAMPLE_ARGS", "-res 720 -q 26"),
+                            getattr(conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
                             min_duration=min_dur,
                         )
                         if s_opts is None or plan is None:

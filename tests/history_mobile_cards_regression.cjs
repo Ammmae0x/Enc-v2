@@ -35,7 +35,7 @@ const $ = id => {
  if (!containers.has(id)) containers.set(id, el("div"));
  return containers.get(id);
 };
-let watched, exported, refreshes = 0, tableBuilds = 0;
+let watched, exported, refreshes = 0, tableBuilds = 0, kpiBuilds = 0, chartBuilds = 0;
 const makeTable = (headers,rows) => {
  tableBuilds++;
  const table = el("div","panel table-wrap");
@@ -48,7 +48,7 @@ const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"
 const env = vm.createContext({
  $,el,makeTable,S:state,document,window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
- kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
+ kpiCard:(label,value,meta)=>{kpiBuilds++;return Object.assign(el("div","test-kpi",label),{value,meta})},svgDailyChart:()=>{chartBuilds++;return el("svg")},analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div","secondary-panel"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls,disabledWhen)=>Object.assign(el("button",cls,label),{click:fn,disabledWhen}),
  pruneHistoryThumbTiles:items=>{const seen=new Map();return items.map(row=>{if(!row.history_id)return null;const n=seen.get(row.history_id)||0;seen.set(row.history_id,n+1);return `${row.history_id}:${n}`;});}, historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
@@ -368,3 +368,23 @@ env.renderHistory(flagPage);
 const flagRestoredTable=withClass($("view-root"),"history-table")[0];
 assert.ok(!all(flagRestoredTable).some(n=>n.text==="Timeline"||n.text==="Storyboard"));
 assert.equal(withClass(flagRestoredTable,"history-job")[0].events.pointerenter,undefined);
+
+// Keep the rendered chart and summary mounted on an unchanged History poll.
+const metricPage={page:1,total:1,items:[media],summary:{total_jobs:1,total_input_bytes:20,total_output_bytes:5,total_saved_bytes:15,avg_ssim:.98},
+ daily:Array.from({length:14},(_,i)=>({date:"2026-12-"+String(i+1).padStart(2,"0"),saved_gb:i,jobs:1}))};
+env.renderHistory(metricPage);
+const kpiBefore=$("view-root").querySelector(".history-kpi-grid"), chartBefore=$("view-root").querySelector(".history-daily-chart");
+const initialKpis=kpiBuilds,initialCharts=chartBuilds;
+for(let i=0;i<30;i++) env.renderHistory({...metricPage,daily:metricPage.daily.map(d=>({...d,unrelated:i}))});
+assert.equal(kpiBuilds,initialKpis,"30 stable polls must not recreate 120 summary cards");
+assert.equal(chartBuilds,initialCharts,"30 stable polls must not recreate 30 chart trees");
+assert.equal($("view-root").querySelector(".history-kpi-grid"),kpiBefore);
+assert.equal($("view-root").querySelector(".history-daily-chart"),chartBefore);
+env.renderHistory({...metricPage,summary:{...metricPage.summary,total_saved_bytes:-5}});
+assert.notEqual($("view-root").querySelector(".history-kpi-grid"),kpiBefore);
+assert.ok(all($("view-root")).some(n=>n.text==="Net Growth"));
+assert.equal($("view-root").querySelector(".history-daily-chart"),chartBefore);
+const changedKpi=$("view-root").querySelector(".history-kpi-grid");
+env.renderHistory({...metricPage,summary:{...metricPage.summary,total_saved_bytes:-5},daily:metricPage.daily.map((d,i)=>i?d:{...d,saved_gb:-.5,jobs:2})});
+assert.equal($("view-root").querySelector(".history-kpi-grid"),changedKpi);
+assert.notEqual($("view-root").querySelector(".history-daily-chart"),chartBefore);

@@ -25,18 +25,18 @@ _CACHED_FFMPEG_FILTERS: frozenset[str] | None = None
 
 def is_enabled(state: Any = None) -> bool:
     """Return True when any Media OS Studio pre-processing option is enabled on `_bot` (or `conf`)."""
-    from bot.utils.intel_settings import get_runtime_flag
+    from bot.utils.intel_settings import get_runtime_media_setting
 
-    hdr = str(get_runtime_flag("studio_hdr_tonemap_mode", "off", state) or "off").strip().lower()
-    denoise = str(get_runtime_flag("studio_denoise_preset", "off", state) or "off").strip().lower()
-    loudness = str(get_runtime_flag("studio_loudness_profile", "passthrough", state) or "passthrough").strip().lower()
+    hdr = str(get_runtime_media_setting("studio_hdr_tonemap_mode", "off", state) or "off").strip().lower()
+    denoise = str(get_runtime_media_setting("studio_denoise_preset", "off", state) or "off").strip().lower()
+    loudness = str(get_runtime_media_setting("studio_loudness_profile", "passthrough", state) or "passthrough").strip().lower()
     return bool(
         hdr not in ("", "off")
         or denoise not in ("", "off")
         or loudness not in ("", "passthrough")
-        or get_runtime_flag("studio_auto_chapters", False, state)
-        or get_runtime_flag("studio_dialogue_boost_downmix", False, state)
-        or get_runtime_flag("studio_track_hygiene", False, state)
+        or get_runtime_media_setting("studio_auto_chapters", False, state)
+        or get_runtime_media_setting("studio_dialogue_boost_downmix", False, state)
+        or get_runtime_media_setting("studio_track_hygiene", False, state)
     )
 
 

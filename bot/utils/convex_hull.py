@@ -11,9 +11,9 @@ STANDARD_RUNGS: tuple[int, ...] = (2160, 1440, 1080, 720, 540, 480, 360)
 
 def is_enabled(state: Any = None) -> bool:
     """Return True when adaptive per-title convex-hull mode is active on runtime `_bot` (or `conf`)."""
-    from bot.utils.intel_settings import get_runtime_flag
+    from bot.utils.intel_settings import get_runtime_media_setting
 
-    mode = str(get_runtime_flag("adaptive_per_title_mode", "off", state) or "off").strip().lower()
+    mode = str(get_runtime_media_setting("adaptive_per_title_mode", "off", state) or "off").strip().lower()
     return mode in ("recommend", "auto")
 
 CONTENT_PROFILES: dict[str, dict[str, Any]] = {

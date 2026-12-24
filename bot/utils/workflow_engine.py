@@ -59,9 +59,9 @@ _loaded = False
 
 
 def is_enabled(state: Any = None) -> bool:
-    from bot.utils.intel_settings import get_runtime_flag
+    from bot.utils.intel_settings import get_runtime_media_setting
 
-    return bool(get_runtime_flag("workflow_engine_enabled", False, state))
+    return bool(get_runtime_media_setting("workflow_engine_enabled", False, state))
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:

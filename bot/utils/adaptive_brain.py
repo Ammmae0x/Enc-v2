@@ -23,9 +23,9 @@ _loaded = False
 
 
 def get_mode(state: Any = None) -> str:
-    from bot.utils.intel_settings import get_runtime_flag
+    from bot.utils.intel_settings import get_runtime_media_setting
 
-    raw = str(get_runtime_flag("adaptive_per_title_mode", "off", state) or "off").strip().lower()
+    raw = str(get_runtime_media_setting("adaptive_per_title_mode", "off", state) or "off").strip().lower()
     return raw if raw in MODES else "off"
 
 

@@ -144,6 +144,16 @@ def get_runtime_flag(key: str, default=_MISSING, state=None):
     return fallback if bot_val is _MISSING else bot_val
 
 
+def get_runtime_media_setting(key: str, default, state=None):
+    """Read an ordinary encoding or workflow control, preserving explicit OFF."""
+    if state is not None:
+        return getattr(state, key, default)
+    from bot.config import _bot, conf
+
+    value = getattr(_bot, key, _MISSING)
+    return getattr(conf, key, default) if value is _MISSING else value
+
+
 def snapshot(state):
     return {k: getattr(state, k, v) for k, v in DEFAULTS.items()}
 

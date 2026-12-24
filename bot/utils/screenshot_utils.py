@@ -125,6 +125,8 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                 # belongs to the badge operation and may be edited in memory.
                 needs_transpose = ImageOps and raw_img.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
                 work_img = ImageOps.exif_transpose(raw_img) if needs_transpose else raw_img
+                if work_img is not raw_img:
+                    raw_img.close()
                 pill_base = None
                 overlay = None
                 composited = None
@@ -137,10 +139,11 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                         new_h = max(2, int(round(work_img.height * scale)))
                         resampling = getattr(Image, "Resampling", Image).LANCZOS
                         resized = work_img.resize((new_w, new_h), resampling)
-                        if work_img is not raw_img:
-                            work_img.close()
+                        work_img.close()
                         work_img = resized
                     final_img = work_img.convert("RGB") if work_img.mode != "RGB" else work_img
+                    if final_img is not work_img:
+                        work_img.close()
                     w, h = final_img.size
 
                     font_size = max(16, min(40, int(h * 0.04)))

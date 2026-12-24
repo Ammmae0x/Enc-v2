@@ -737,7 +737,7 @@ function renderHistory(d) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
    if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id, r), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
-   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id);
+   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id, tags);
   }
   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
@@ -975,9 +975,9 @@ async function openWrappedModal(period = "weekly") {
  return dialog;
 }
 
-function attachStoryboardHover(targetEl, historyId) {
+function attachStoryboardHover(targetEl, historyId, actions = null) {
  if (!targetEl || !historyId) return;
- let strip = null;
+ let strip = null, pinned = false;
  const show = () => {
   if (!strip) {
    strip = el("img", "storyboard-strip");
@@ -986,10 +986,29 @@ function attachStoryboardHover(targetEl, historyId) {
    strip.loading = "lazy";
   }
   if (!strip.parentNode) targetEl.append(strip);
+  toggle?.setAttribute("aria-expanded", "true");
  };
- const hide = () => { if (strip && strip.parentNode) strip.remove(); };
- targetEl.addEventListener("pointerenter", show);
- targetEl.addEventListener("pointerleave", hide);
+ const hide = () => {
+  if (strip && strip.parentNode) strip.remove();
+  toggle?.setAttribute("aria-expanded", "false");
+ };
+ const toggle = actions ? btn("Storyboard", () => {
+  pinned = !pinned;
+  toggle.setAttribute("aria-pressed", String(pinned));
+  if (pinned) show();
+  else hide();
+ }, "btn xs ghost") : null;
+ if (toggle) {
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-pressed", "false");
+  actions.append(toggle);
+ }
+ // Touch has no persistent hover. Only explicit activation should reveal a
+ // strip on a phone; keyboard users can use the same native button.
+ targetEl.addEventListener("pointerenter", event => {
+  if (event?.pointerType !== "touch") show();
+ });
+ targetEl.addEventListener("pointerleave", () => { if (!pinned) hide(); });
 }
 
 export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover };

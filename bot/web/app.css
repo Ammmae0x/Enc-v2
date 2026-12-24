@@ -375,6 +375,8 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 @media(max-width:600px){.studio{width:min(96vw,880px);max-height:92dvh;padding:12px 14px;border-radius:12px}.studio>*+*{margin-top:10px}.split-view{max-height:55dvh}.split-badge{top:8px;font-size:10.5px;padding:2px 7px}.split-badge-left{left:8px}.split-badge-right{right:8px}.split-handle{width:34px;height:34px}}
 .history-thumb-button{position:relative;display:grid;place-items:center;width:104px;height:74px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);padding:0;overflow:hidden;cursor:pointer;margin-bottom:6px;color:var(--muted);font:inherit}.history-thumb-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.history-thumb{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;object-position:center}.history-thumb-fallback{font-size:11px;line-height:1.25;text-align:center;padding:5px}
 
+.storyboard-strip{display:block;width:min(100%,480px);max-width:100%;height:auto;grid-column:1/-1;border-radius:6px;border:1px solid var(--border);margin-top:6px}
+
 .history-cell-label{display:none}
 .history-toolbar select{min-width:0;max-width:100%}
 @media(max-width:680px){

@@ -20,14 +20,32 @@ const env = vm.createContext({
  AbortController, encodeURIComponent,
 });
 vm.runInContext(source.slice(source.indexOf("async function openTimelineModal("), source.indexOf("async function openWrappedModal(")), env);
-const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"]}, events:[{stage:"delivered"}]}]};
+const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"],preset:"preset-b",crf:27}, events:[
+ {stage:"encoded",duration_ms:111}, {stage:"delivered",history_id:"first/id",duration_ms:10},
+ {stage:"encoded",duration_ms:999}, {stage:"delivered",history_id:"later",duration_ms:20},
+]}]};
+const descendants = node => [node, ...node.children.flatMap(descendants)];
+const texts = node => descendants(node).map(n=>n.text).join("\n");
 (async () => {
- const opening=env.openTimelineModal("first/id");
+ const opening=env.openTimelineModal("first/id", {history_id:"first/id",preset:"preset-a",crf:23});
  assert.equal(requested[0]?.url,"/api/timelines?job_id=first%2Fid");
  assert.match(dialogs[0].children[0].children[0].text,/Loading timeline/);
  requested[0].resolve(data);
  const dialog=await opening;
- assert.match(dialog.children[0].children[0].text, /^delivered/);
+ assert.match(texts(dialog), /Selected History result/);
+ assert.match(texts(dialog), /preset-a/);
+ assert.match(texts(dialog), /CRF 23/);
+ assert.match(texts(dialog), /delivered · 10ms/);
+ assert.doesNotMatch(texts(dialog), /999ms|delivered · 20ms|preset-b|CRF 27|Replay with/);
+ const whole=descendants(dialog).find(n=>n.text==="Show whole job");
+ assert.ok(whole);
+ whole.click();
+ assert.match(texts(dialog), /Whole job/);
+ assert.match(texts(dialog), /999ms/);
+ assert.ok(descendants(dialog).some(n=>n.text==="Replay with Preset/CRF"));
+ descendants(dialog).find(n=>n.text==="Show selected result").click();
+ assert.doesNotMatch(texts(dialog), /999ms|Replay with/);
+
  const another=env.openTimelineModal("first/id");
  requested[1].reject(new Error("Dashboard update timed out"));
  const failed=await another;
@@ -39,7 +57,7 @@ const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", histor
  assert.match(body.children[0].text,/Loading timeline/);
  requested[2].resolve(data);
  await retried;
- assert.match(body.children[0].text,/^delivered/);
+ assert.match(texts(body),/delivered · 10ms/);
  const closing=env.openTimelineModal("first/id");
  const closed=dialogs[2];
  closed.events.close();
@@ -47,4 +65,13 @@ const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", histor
  requested[3].resolve(data);
  await closing;
  assert.equal(closed.children.length,1,"no replay controls mounted on a closed dialog");
+ const aged=env.openTimelineModal("first/id");
+ requested[4].resolve({enabled:true,items:[{...data.items[0],events:[{stage:"encoded",duration_ms:999},{stage:"delivered",history_id:"later",duration_ms:20}]}]});
+ const agedDialog=await aged;
+ assert.match(texts(agedDialog),/delivery event is no longer retained/i);
+ assert.doesNotMatch(texts(agedDialog),/999ms|20ms|preset-b|CRF 27|Replay with/);
+ assert.equal(descendants(agedDialog).filter(n=>n.tag==="input").length,0);
+ const direct=env.openTimelineModal("job");
+ requested[5].resolve(data);
+ assert.match(texts(await direct),/999ms/,"explicit whole job identity still shows all events");
 })().catch(error => {console.error(error); process.exitCode=1;});

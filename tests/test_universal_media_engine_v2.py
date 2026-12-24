@@ -916,3 +916,288 @@ def test_coomer_kemono_namespaced_ids_prevent_cross_service_creator_collisions()
     assert [pa["id"], pb["id"], pc["id"]] == [a["id"], b["id"], c["id"]]
     fresh_p, skipped_p = yt.partition_duplicates([pa, pb, pc], {}, {}, {}, ())
     assert len(fresh_p) == 3 and len(skipped_p) == 0
+
+
+# ---------------------------------------------------------------------------
+# 6. Benchmark Audit Fixes (UA/retry, pre-byte stall, Sendvid, 403, image, mode)
+# ---------------------------------------------------------------------------
+
+
+async def test_direct_http_browser_ua_disconnect_retry_and_image_rejection(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import aiohttp
+
+    from bot.utils import http_pool
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "downloads").mkdir()
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 0)
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda u, **kw: u))
+
+    class FakeContent:
+        def __init__(self, chunks):
+            self._chunks = list(chunks)
+
+        async def iter_chunked(self, size):
+            for ch in self._chunks:
+                yield ch
+
+    class FakeResp:
+        def __init__(self, status=200, headers=None, content_length=0, chunks=()):
+            self.status = status
+            self.headers = headers or {}
+            self.content_length = content_length
+            self.content = FakeContent(chunks)
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+    # 1. Initial GET disconnects once, retries with browser UA, ranged workers get 500 -> fallback GET disconnects once -> retry succeeds.
+    seen_calls = []
+    mp4_head = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 40
+    total_sz = 9 << 20
+    non_range_calls = {"n": 0}
+
+    @asynccontextmanager
+    async def _get(url, headers=None, **kw):
+        hdrs = dict(headers or {})
+        seen_calls.append({"url": url, "headers": hdrs})
+        if "Range" in hdrs:
+            yield FakeResp(500, {"Content-Type": "text/plain"}, 0, ())
+            return
+        non_range_calls["n"] += 1
+        n = non_range_calls["n"]
+        if n == 1:
+            raise aiohttp.ServerDisconnectedError("dropped initial")
+        if n == 2:
+            yield FakeResp(200, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"}, total_sz, ())
+            return
+        if n == 3:
+            raise aiohttp.ServerDisconnectedError("dropped fallback")
+        yield FakeResp(200, {"Content-Type": "video/mp4"}, len(mp4_head), (mp4_head,))
+
+    monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_get)))
+    dl = Downloader(sender=1, uri="https://93.184.216.34/catbox.mp4", folder="downloads/")
+    res = await dl._download_http_direct("catbox.mp4", None)
+    assert res.is_complete is True
+    assert non_range_calls["n"] == 4
+    for call in seen_calls:
+        assert call["headers"].get("User-Agent") == mr.DEFAULT_BROWSER_UA
+    assert any("Range" in c["headers"] for c in seen_calls)
+    (tmp_path / "downloads" / "catbox.mp4").unlink()
+
+    # 2. Image Content-Type rejected cleanly.
+    @asynccontextmanager
+    async def _img_ctype(url, headers=None, **kw):
+        assert (headers or {}).get("User-Agent") == mr.DEFAULT_BROWSER_UA
+        yield FakeResp(200, {"Content-Type": "image/jpeg"}, 64, (b"\xff\xd8\xff\xe0" + b"\x00" * 60,))
+
+    monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_img_ctype)))
+    with pytest.raises(RuntimeError, match="image or non-video payload"):
+        await dl._download_http_direct("avatar.mp4", None)
+    assert not list((tmp_path / "downloads").iterdir())
+
+    # 3. Video Content-Type with JPEG magic bytes rejected cleanly.
+    @asynccontextmanager
+    async def _img_magic(url, headers=None, **kw):
+        yield FakeResp(200, {"Content-Type": "video/mp4"}, 64, (b"\xff\xd8\xff\xe0" + b"\x00" * 60,))
+
+    monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_img_magic)))
+    with pytest.raises(RuntimeError, match="image or non-video payload"):
+        await dl._download_http_direct("avatar2.mp4", None)
+    assert not list((tmp_path / "downloads").iterdir())
+
+
+async def test_pre_first_byte_stall_watchdog_retries_and_aborts(tmp_path, monkeypatch):
+    monkeypatch.setattr(yt, "validate", AsyncMock(side_effect=lambda u, h=None: (u, h or "best")))
+    monkeypatch.setattr(yt, "_guard", AsyncMock())
+    monkeypatch.setattr(yt, "_MIN_FIRST_BYTE_STALL_TIMEOUT_S", 0.08)
+
+    procs = []
+
+    async def spawn_silent_hang(*args, cwd, **kwargs):
+        stream = asyncio.StreamReader()  # Never emits progress or EOF
+        kill_mock = Mock()
+        proc = SimpleNamespace(
+            returncode=None,
+            stdin=Mock(write=Mock(), drain=AsyncMock(), close=Mock()),
+            stdout=stream,
+            wait=AsyncMock(return_value=-9),
+            kill=kill_mock,
+        )
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_silent_hang)
+    with pytest.raises(RuntimeError, match="Download stalled") as exc_info:
+        await yt.download("https://93.184.216.34/hang_no_bytes.mp4", tmp_path / "hang.mkv", "best", stall_timeout=0.08)
+    assert len(procs) == 2
+    assert all(p.kill.called for p in procs)
+    assert mr.classify_media_error(str(exc_info.value))["category"] == "timeout"
+
+
+def test_sendvid_filters_og_video_wrapper_and_ranks_sources():
+    # extract_html5_or_kvs_sources places og:video below <source> and JSON-LD contentUrl at equal height.
+    page = (
+        '<meta property="og:video" content="https://example.com/wrapper.mp4"/>'
+        '<video><source src="https://cdn.example.com/real.mp4" type="video/mp4"></video>'
+    )
+    parsed = ea.extract_html5_or_kvs_sources(page, "https://example.com/watch")
+    assert [f["url"] for f in parsed["formats"]] == [
+        "https://example.com/wrapper.mp4",
+        "https://cdn.example.com/real.mp4",
+    ]
+
+    page_ld = (
+        '<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://cdn.example.com/ld.mp4"}</script>'
+        '<meta property="og:video" content="https://example.com/og.mp4"/>'
+    )
+    parsed_ld = ea.extract_html5_or_kvs_sources(page_ld, "https://example.com/watch")
+    assert parsed_ld["formats"][-1]["url"] == "https://cdn.example.com/ld.mp4"
+
+    # SendvidIE filters out sendvid.com/<id>.mp4 HTML wrapper and prioritizes var video_source + <source>.
+    sv = ea.SendvidIE()
+    sv.set_downloader(_dummy_ydl())
+    sv_html = (
+        '<title>SV Real</title>'
+        '<meta property="og:video" content="https://sendvid.com/7ujezpbp.mp4"/>'
+        '<meta property="og:video:secure_url" content="https://www.sendvid.com/7ujezpbp.mp4?foo=1"/>'
+        '<video><source src="https://videos3.sendvid.com/6f/77/7ujezpbp.mp4?tok=1" type="video/mp4"></video>'
+        '<script>var video_source = "https://videos3.sendvid.com/6f/77/7ujezpbp.mp4?tok=1";</script>'
+    )
+    sv._download_webpage = lambda *a, **kw: sv_html
+    res = sv._real_extract("https://sendvid.com/7ujezpbp")
+    urls = [f["url"] for f in res["formats"]]
+    assert urls == ["https://videos3.sendvid.com/6f/77/7ujezpbp.mp4?tok=1"]
+
+    # Unconditional var video_source extraction even when og:video was present in HTML.
+    sv._download_webpage = lambda *a, **kw: (
+        '<meta property="og:video" content="https://sendvid.com/abc123.mp4"/>'
+        '<script>var video_source = "https://videos2.sendvid.com/aa/bb/abc123.mp4";</script>'
+    )
+    res2 = sv._real_extract("https://sendvid.com/abc123")
+    assert res2["formats"][-1]["url"] == "https://videos2.sendvid.com/aa/bb/abc123.mp4"
+
+
+def test_classify_media_error_forbidden_and_no_formats():
+    assert mr.classify_media_error("yt-dlp failed", "ERROR: HTTP Error 403: Forbidden")["category"] == "forbidden"
+    assert mr.classify_media_error("Rule34Video: No video formats found!")["category"] == "extractor_no_formats"
+    assert mr.classify_media_error("No formats found for URL")["category"] == "extractor_no_formats"
+    # More specific categories continue to take precedence over 403.
+    assert mr.classify_media_error("HTTP Error 403", "Cloudflare just a moment")["category"] == "js_wall"
+    assert mr.classify_media_error("HTTP Error 403", "geo restriction in your country")["category"] == "geo_blocked"
+    assert mr.classify_media_error("HTTP Error 403", "Please sign in with cookies")["category"] == "cookie_required"
+    assert mr.classify_media_error("HTTP Error 429", "403 quota exceeded")["category"] == "rate_limited"
+    assert mr.classify_media_error("HTTP Error 404", "403 not found")["category"] == "expired_or_404"
+
+
+async def test_looks_like_image_magic_and_inspect_value_error_handling(tmp_path, monkeypatch):
+    assert mr.looks_like_image_magic(b"\xff\xd8\xff\xe0\x00\x10JFIF") is True
+    assert mr.looks_like_image_magic(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") is True
+    assert mr.looks_like_image_magic(b"GIF87a\x01\x00\x01\x00") is True
+    assert mr.looks_like_image_magic(b"GIF89a\x01\x00\x01\x00") is True
+    assert mr.looks_like_image_magic(b"RIFF\x24\x00\x00\x00WEBP") is True
+    assert mr.looks_like_image_magic(b"BM\x36\x00\x00\x00") is True
+    assert mr.looks_like_image_magic(b'  <svg xmlns="http://www.w3.org/2000/svg"></svg>') is True
+    assert mr.looks_like_image_magic(b'<?xml version="1.0"?><svg></svg>') is True
+
+    # Non-image video headers must not false-positive.
+    assert mr.looks_like_image_magic(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00") is False
+    assert mr.looks_like_image_magic(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81") is False
+    ts_buf = bytearray(400)
+    ts_buf[0] = ts_buf[188] = ts_buf[376] = 0x47
+    assert mr.looks_like_image_magic(bytes(ts_buf)) is False
+    assert mr.looks_like_image_magic(b"RIFF\x24\x00\x00\x00AVI ") is False
+    assert mr.looks_like_image_magic(b"") is False
+
+    monkeypatch.setattr(yt, "validate", AsyncMock(side_effect=lambda u, h=None: (u, h or "best")))
+    monkeypatch.setattr(yt, "_guard", AsyncMock())
+    inspect_mock = AsyncMock(side_effect=ValueError("No readable streams in sampled media"))
+    monkeypatch.setattr(yt, "inspect_local_media", inspect_mock)
+
+    # 1. Image magic rejected before inspect_local_media runs.
+    async def spawn_jpeg(*args, cwd, **kwargs):
+        (Path(cwd) / "media.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 64)
+        stream = asyncio.StreamReader()
+        stream.feed_data((json.dumps({"type": "result", "files": [{"path": "media.jpg"}]}) + "\n").encode())
+        stream.feed_eof()
+        return SimpleNamespace(returncode=0, stdin=Mock(write=Mock(), drain=AsyncMock(), close=Mock()), stdout=stream, wait=AsyncMock(return_value=0), kill=Mock())
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_jpeg)
+    with pytest.raises(RuntimeError, match="image or non-video payload"):
+        await yt.download("https://93.184.216.34/avatar.jpg", tmp_path / "avatar.mkv", "best")
+    assert inspect_mock.await_count == 0
+
+    # 2. ValueError from inspect_local_media converted cleanly to RuntimeError (non_video).
+    async def spawn_corrupt(*args, cwd, **kwargs):
+        (Path(cwd) / "media.bin").write_bytes(b"\x00\x01\x02\x03" * 32)
+        stream = asyncio.StreamReader()
+        stream.feed_data((json.dumps({"type": "result", "files": [{"path": "media.bin"}]}) + "\n").encode())
+        stream.feed_eof()
+        return SimpleNamespace(returncode=0, stdin=Mock(write=Mock(), drain=AsyncMock(), close=Mock()), stdout=stream, wait=AsyncMock(return_value=0), kill=Mock())
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_corrupt)
+    with pytest.raises(RuntimeError, match="playable public video file"):
+        await yt.download("https://93.184.216.34/bad.bin", tmp_path / "bad.mkv", "best")
+    assert inspect_mock.await_count == 1
+
+
+def test_ytdlp_worker_emits_download_mode_in_progress_events(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    events = []
+    monkeypatch.setattr(worker, "emit_event", lambda ev, payload, **kw: events.append((ev, dict(payload))))
+    monkeypatch.setattr(worker, "_load_media_registry", lambda: None)
+
+    class StubGuardedDL:
+        def __init__(self, opts):
+            self.opts = opts
+            self.recorded_meta = {}
+            self.recorded_formats = []
+            self.deferred_merge_files = ()
+            self._download_mode = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def download(self, urls):
+            hook = self.opts["progress_hooks"][0]
+            self._download_mode = "hls-native"
+            hook(
+                {
+                    "status": "downloading",
+                    "filename": "media.mp4",
+                    "downloaded_bytes": 1024,
+                    "total_bytes": 4096,
+                    "speed": 2048.0,
+                    "eta": 2,
+                    "fragment_index": 1,
+                    "fragment_count": 4,
+                }
+            )
+            hook(
+                {
+                    "status": "finished",
+                    "filename": "media.mp4",
+                    "downloaded_bytes": 4096,
+                    "total_bytes": 4096,
+                    "download_mode": "ranged-4",
+                }
+            )
+            (tmp_path / "media.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32)
+            return 0
+
+    worker._run_download(StubGuardedDL, {"url": "https://93.184.216.34/v.mp4", "height": "best", "reserve": 0})
+    progress_events = [p for ev, p in events if ev == "progress"]
+    assert len(progress_events) == 2
+    assert progress_events[0]["download_mode"] == "hls-native"
+    assert progress_events[1]["download_mode"] == "ranged-4"
+    for key in ("status", "downloaded_bytes", "total_bytes", "speed", "eta", "fragment_index", "fragment_count", "filename"):
+        assert key in progress_events[0]
+

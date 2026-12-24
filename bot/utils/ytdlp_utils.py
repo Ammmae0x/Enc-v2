@@ -1007,6 +1007,9 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
     return any(tok in detail for tok in ("http error 403", "http error 410", "403 forbidden", "410 gone", "token expired", "signature expired"))
 
 
+_MIN_FIRST_BYTE_STALL_TIMEOUT_S = 60.0
+
+
 def _file_starts_with_html(path: Path) -> bool:
     try:
         with open(path, "rb") as fh:
@@ -1014,6 +1017,15 @@ def _file_starts_with_html(path: Path) -> bool:
     except OSError:
         return False
     return media_registry.looks_like_html_or_error_page(head)
+
+
+def _file_starts_with_image(path: Path) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(512)
+    except OSError:
+        return False
+    return media_registry.looks_like_image_magic(head)
 
 
 async def download(
@@ -1053,6 +1065,7 @@ async def download(
         error_box: dict[str, Any] = {}
         proc = reader = stderr_task = None
         t0 = time.monotonic()
+        attempt_started = t0
         last_byte_ts = [t0]
         max_bytes = [0]
         saw_progress = [False]
@@ -1095,20 +1108,31 @@ async def download(
                 )
             )
             stalled = False
+            stall_reason = ""
+            first_byte_timeout = (
+                max(eff_stall, _MIN_FIRST_BYTE_STALL_TIMEOUT_S) if eff_stall > 0 else 0.0
+            )
             async with asyncio.timeout(3600):
                 while not reader.done():
                     if cancelled():
                         raise asyncio.CancelledError
                     await _guard(folder, reserve)
-                    if eff_stall > 0 and saw_progress[0] and (time.monotonic() - last_byte_ts[0]) >= eff_stall:
-                        stalled = True
-                        break
+                    if eff_stall > 0:
+                        now = time.monotonic()
+                        if saw_progress[0] and (now - last_byte_ts[0]) >= eff_stall:
+                            stalled = True
+                            stall_reason = f"no new data for {eff_stall:.0f}s"
+                            break
+                        if not saw_progress[0] and (now - attempt_started) >= first_byte_timeout:
+                            stalled = True
+                            stall_reason = f"no data received within {first_byte_timeout:.0f}s"
+                            break
                     await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
                 if stalled:
                     if attempt == 0:
-                        LOGS.warning("[ytdlp] download stalled host=%s after %.1fs; retrying once", host, eff_stall)
+                        LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
                         continue
-                    raise RuntimeError(f"Download stalled (no new data for {eff_stall:.0f}s)")
+                    raise RuntimeError(f"Download stalled ({stall_reason})")
                 rc = await reader
                 if rc:
                     stderr_tail = await _read_stderr_tail(stderr_task)
@@ -1151,7 +1175,13 @@ async def download(
                 raise RuntimeError("Empty video from yt-dlp")
             if await asyncio.to_thread(_file_starts_with_html, source):
                 raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
-            profile = await inspect_local_media(source)
+            if await asyncio.to_thread(_file_starts_with_image, source):
+                raise RuntimeError("Server returned an image or non-video payload instead of a playable video")
+            try:
+                profile = await inspect_local_media(source)
+            except ValueError as exc:
+                classified = media_registry.classify_media_error(str(exc), "non-video")
+                raise RuntimeError(classified["summary"]) from exc
             actual_height = profile.get("height", 0) or 0
             effective_edge = effective_video_short_edge(profile)
             if quality == "best":

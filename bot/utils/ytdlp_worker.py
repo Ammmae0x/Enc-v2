@@ -1009,6 +1009,7 @@ def _download_ranged_http(
                                     "total_bytes": total,
                                     "speed": speed,
                                     "eta": eta,
+                                    "download_mode": f"ranged-{num_workers}",
                                     "info_dict": info,
                                 },
                                 done_now=done_now,
@@ -1118,6 +1119,7 @@ def _download_ranged_http(
             "total_bytes": total,
             "speed": total / elapsed,
             "eta": 0,
+            "download_mode": f"ranged-{num_workers}",
             "info_dict": info,
         }
     )
@@ -1563,6 +1565,7 @@ def _run_download(GuardedDL, config):
     stream_exact_totals = {}
     finished_files = []
     last_emit = [0.0]
+    active_ydl = [None]
 
     def _record_file(path, info_dict):
         if not path or not isinstance(path, str):
@@ -1654,6 +1657,11 @@ def _run_download(GuardedDL, config):
                 if isinstance(frag_cnt, (int, float)) and not isinstance(frag_cnt, bool)
                 else None,
                 "filename": os.path.basename(filename) if filename else None,
+                "download_mode": str(
+                    progress.get("download_mode")
+                    or getattr(active_ydl[0], "_download_mode", "")
+                    or ""
+                ),
             },
             blocking=force,
         )
@@ -1706,6 +1714,7 @@ def _run_download(GuardedDL, config):
         if hdrs:
             opts["http_headers"] = hdrs
     with GuardedDL(opts) as ydl:
+        active_ydl[0] = ydl
         ydl._range_connections = range_conns
         ydl._range_threshold_bytes = range_thresh
         ydl._range_reserve = reserve
@@ -1718,6 +1727,7 @@ def _run_download(GuardedDL, config):
                 portrait_opts = dict(opts)
                 portrait_opts["format"] = f"bestvideo*[width<={height_cap}]+bestaudio/best[width<={height_cap}]"
                 with GuardedDL(portrait_opts) as ydl_p:
+                    active_ydl[0] = ydl_p
                     ydl_p._range_connections = range_conns
                     ydl_p._range_threshold_bytes = range_thresh
                     ydl_p._range_reserve = reserve

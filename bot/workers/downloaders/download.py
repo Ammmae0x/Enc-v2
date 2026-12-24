@@ -528,6 +528,29 @@ class Downloader:
         def available_bytes():
             return shutil.disk_usage(base_folder).free - reserve
 
+        req_headers = {"User-Agent": media_registry.DEFAULT_BROWSER_UA}
+
+        def _reject_non_video_ctype(ctype_val: str) -> None:
+            ct = str(ctype_val or "").lower().split(";", 1)[0].strip()
+            if ct.startswith(("text/html", "application/xhtml+xml")):
+                raise RuntimeError(
+                    "Server returned an HTML/challenge page instead of a playable video"
+                )
+            if ct.startswith("image/"):
+                raise RuntimeError(
+                    "Server returned an image or non-video payload instead of a playable video"
+                )
+
+        def _reject_non_video_magic(head: bytes) -> None:
+            if media_registry.looks_like_html_or_error_page(head):
+                raise RuntimeError(
+                    "Server returned an HTML/challenge page instead of a playable video"
+                )
+            if media_registry.looks_like_image_magic(head):
+                raise RuntimeError(
+                    "Server returned an image or non-video payload instead of a playable video"
+                )
+
         async def _try_ranged_direct(
             final_url: str,
             total: int,
@@ -584,7 +607,7 @@ class Downloader:
                         if self.is_cancelled:
                             abort.set()
                             raise asyncio.CancelledError()
-                        hdrs = {"Range": f"bytes={pos}-{end_b}"}
+                        hdrs = {**req_headers, "Range": f"bytes={pos}-{end_b}"}
                         try:
                             async with session.get(
                                 final_url, headers=hdrs, timeout=timeout, allow_redirects=False
@@ -596,6 +619,8 @@ class Downloader:
                                 if r_resp.status != 206:
                                     abort.set()
                                     return False
+                                r_hdrs = getattr(r_resp, "headers", None) or {}
+                                _reject_non_video_ctype(str(r_hdrs.get("Content-Type") or ""))
                                 while pos <= end_b and not abort.is_set():
                                     async for chunk in r_resp.content.iter_chunked(262_144):
                                         if self.is_cancelled:
@@ -605,11 +630,7 @@ class Downloader:
                                             return False
                                         if pos == 0 and not first_bytes[0]:
                                             first_bytes[0] = chunk[:512]
-                                            if media_registry.looks_like_html_or_error_page(first_bytes[0]):
-                                                abort.set()
-                                                raise RuntimeError(
-                                                    "Server returned an HTML/challenge page instead of a playable video"
-                                                )
+                                            _reject_non_video_magic(first_bytes[0])
                                         take = chunk[: end_b - pos + 1]
                                         if not take:
                                             continue
@@ -677,112 +698,133 @@ class Downloader:
                             continue
                 await file_io(os.close, fd)
 
+        async def _stream_response_to_tmp(stream_resp, initial_remaining: int) -> int:
+            stream_done = since_check = 0
+            rem = initial_remaining
+            async with aiofiles.open(tmp_path, "wb") as out_fh:
+                async for chunk in stream_resp.content.iter_chunked(262_144):
+                    if self.is_cancelled:
+                        raise asyncio.CancelledError()
+                    if stream_done == 0:
+                        _reject_non_video_magic(chunk[:512])
+                    if since_check >= 8 << 20:
+                        rem = await file_io(available_bytes)
+                        since_check = 0
+                    if len(chunk) > rem:
+                        raise RuntimeError("Insufficient disk space during HTTP download")
+                    rem -= len(chunk)
+                    since_check += len(chunk)
+                    stream_done += len(chunk)
+                    await out_fh.write(chunk)
+            return stream_done
+
         try:
             for hop in range(6):
-                current_url = await resolve_and_validate_public_http_url(
-                    current_url, fail_closed_on_dns_error=True
-                )
-                async with session.get(
-                    current_url, timeout=timeout, allow_redirects=False
-                ) as resp:
-                    if resp.status in (301, 302, 303, 307, 308):
-                        loc = resp.headers.get("Location")
-                        if not loc or hop >= 5:
-                            raise RuntimeError("Too many or invalid redirects")
-                        current_url = urljoin(current_url, loc)
-                        continue
-                    resp.raise_for_status()
-                    if resp.status != 200:
-                        raise RuntimeError(f"HTTP download returned status {resp.status}")
-                    headers = getattr(resp, "headers", None) or {}
-                    ctype = str(headers.get("Content-Type") or "").lower()
-                    if ctype.startswith(("text/html", "application/xhtml+xml")):
-                        raise RuntimeError(
-                            "Server returned an HTML/challenge page instead of a playable video"
-                        )
-                    total = int(resp.content_length or 0)
-                    remaining = await file_io(available_bytes)
-                    if total > remaining:
-                        raise RuntimeError("Insufficient disk space for HTTP download")
-
-                    accept_ranges = str(headers.get("Accept-Ranges") or "").lower()
-                    dl_mode = "direct-stream"
-                    used_ranged = False
-                    if "bytes" in accept_ranges and total >= (8 << 20) and policy.range_connections > 1:
-                        resp.close()
-                        for conns in ([policy.range_connections, 2] if policy.range_connections > 2 else [policy.range_connections]):
-                            if await _try_ranged_direct(current_url, total, conns, initial_remaining=remaining):
-                                used_ranged = True
-                                dl_mode = f"direct-ranged-{conns}"
-                                done = total
+                redirected = False
+                for disc_attempt in range(2):
+                    if self.is_cancelled:
+                        raise asyncio.CancelledError()
+                    current_url = await resolve_and_validate_public_http_url(
+                        current_url, fail_closed_on_dns_error=True
+                    )
+                    try:
+                        async with session.get(
+                            current_url, headers=req_headers, timeout=timeout, allow_redirects=False
+                        ) as resp:
+                            if resp.status in (301, 302, 303, 307, 308):
+                                loc = resp.headers.get("Location")
+                                if not loc or hop >= 5:
+                                    raise RuntimeError("Too many or invalid redirects")
+                                current_url = urljoin(current_url, loc)
+                                redirected = True
                                 break
-                        if not used_ranged:
-                            dl_mode = "direct-fallback"
-                            # Fall back cleanly to single-stream download on this URL.
-                            if await file_io(os.path.exists, tmp_path):
-                                await file_io(os.remove, tmp_path)
-                            async with session.get(
-                                current_url, timeout=timeout, allow_redirects=False
-                            ) as retry_resp:
-                                retry_resp.raise_for_status()
-                                done = since_check = 0
-                                async with aiofiles.open(tmp_path, "wb") as out_fh:
-                                    async for chunk in retry_resp.content.iter_chunked(262_144):
+                            resp.raise_for_status()
+                            if resp.status != 200:
+                                raise RuntimeError(f"HTTP download returned status {resp.status}")
+                            headers = getattr(resp, "headers", None) or {}
+                            _reject_non_video_ctype(str(headers.get("Content-Type") or ""))
+                            total = int(resp.content_length or 0)
+                            remaining = await file_io(available_bytes)
+                            if total > remaining:
+                                raise RuntimeError("Insufficient disk space for HTTP download")
+
+                            accept_ranges = str(headers.get("Accept-Ranges") or "").lower()
+                            dl_mode = "direct-stream"
+                            used_ranged = False
+                            if "bytes" in accept_ranges and total >= (8 << 20) and policy.range_connections > 1:
+                                resp.close()
+                                for conns in ([policy.range_connections, 2] if policy.range_connections > 2 else [policy.range_connections]):
+                                    if await _try_ranged_direct(current_url, total, conns, initial_remaining=remaining):
+                                        used_ranged = True
+                                        dl_mode = f"direct-ranged-{conns}"
+                                        done = total
+                                        break
+                                if not used_ranged:
+                                    dl_mode = "direct-fallback"
+                                    # Fall back cleanly to single-stream download on this URL.
+                                    for fb_attempt in range(2):
                                         if self.is_cancelled:
                                             raise asyncio.CancelledError()
-                                        if done == 0 and media_registry.looks_like_html_or_error_page(chunk[:512]):
-                                            raise RuntimeError(
-                                                "Server returned an HTML/challenge page instead of a playable video"
+                                        if await file_io(os.path.exists, tmp_path):
+                                            await file_io(os.remove, tmp_path)
+                                        current_url = await resolve_and_validate_public_http_url(
+                                            current_url, fail_closed_on_dns_error=True
+                                        )
+                                        try:
+                                            async with session.get(
+                                                current_url,
+                                                headers=req_headers,
+                                                timeout=timeout,
+                                                allow_redirects=False,
+                                            ) as retry_resp:
+                                                retry_resp.raise_for_status()
+                                                fb_hdrs = getattr(retry_resp, "headers", None) or {}
+                                                _reject_non_video_ctype(str(fb_hdrs.get("Content-Type") or ""))
+                                                fb_remaining = await file_io(available_bytes)
+                                                done = await _stream_response_to_tmp(retry_resp, fb_remaining)
+                                                break
+                                        except aiohttp.ServerDisconnectedError:
+                                            if fb_attempt >= 1 or self.is_cancelled:
+                                                raise
+                                            LOGS.warning(
+                                                "[http] fallback server disconnected host=%s; retrying once",
+                                                (urlsplit(current_url).hostname or "").lower(),
                                             )
-                                        if since_check >= 8 << 20:
-                                            remaining = await file_io(available_bytes)
-                                            since_check = 0
-                                        if len(chunk) > remaining:
-                                            raise RuntimeError("Insufficient disk space during HTTP download")
-                                        remaining -= len(chunk)
-                                        since_check += len(chunk)
-                                        done += len(chunk)
-                                        await out_fh.write(chunk)
-                    else:
-                        done = since_check = 0
-                        async with aiofiles.open(tmp_path, "wb") as out_fh:
-                            async for chunk in resp.content.iter_chunked(262_144):
-                                if self.is_cancelled:
-                                    raise asyncio.CancelledError()
-                                if done == 0 and media_registry.looks_like_html_or_error_page(chunk[:512]):
-                                    raise RuntimeError(
-                                        "Server returned an HTML/challenge page instead of a playable video"
-                                    )
-                                if since_check >= 8 << 20:
-                                    remaining = await file_io(available_bytes)
-                                    since_check = 0
-                                if len(chunk) > remaining:
-                                    raise RuntimeError("Insufficient disk space during HTTP download")
-                                remaining -= len(chunk)
-                                since_check += len(chunk)
-                                done += len(chunk)
-                                await out_fh.write(chunk)
-                    if done <= 0:
-                        raise RuntimeError("HTTP download returned empty body")
-                    await file_io(os.replace, tmp_path, target_path)
-                    self.path = target_path
-                    elapsed = max(0.001, time.monotonic() - t0)
-                    size_mb = done / (1024 * 1024)
-                    LOGS.info(
-                        "[http] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f",
-                        (urlsplit(current_url).hostname or "").lower(),
-                        dl_mode,
-                        size_mb,
-                        size_mb / elapsed,
-                        elapsed,
-                    )
-                    return SimpleNamespace(
-                        is_complete=True,
-                        name=os.path.basename(target_path),
-                        total_length=total or done,
-                        files=[SimpleNamespace(path=target_path)],
-                        gid=None,
-                    )
+                            else:
+                                done = await _stream_response_to_tmp(resp, remaining)
+                            break
+                    except aiohttp.ServerDisconnectedError:
+                        if disc_attempt >= 1 or self.is_cancelled:
+                            raise
+                        if await file_io(os.path.exists, tmp_path):
+                            await file_io(os.remove, tmp_path)
+                        LOGS.warning(
+                            "[http] server disconnected host=%s; retrying once",
+                            (urlsplit(current_url).hostname or "").lower(),
+                        )
+                if redirected:
+                    continue
+                if done <= 0:
+                    raise RuntimeError("HTTP download returned empty body")
+                await file_io(os.replace, tmp_path, target_path)
+                self.path = target_path
+                elapsed = max(0.001, time.monotonic() - t0)
+                size_mb = done / (1024 * 1024)
+                LOGS.info(
+                    "[http] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f",
+                    (urlsplit(current_url).hostname or "").lower(),
+                    dl_mode,
+                    size_mb,
+                    size_mb / elapsed,
+                    elapsed,
+                )
+                return SimpleNamespace(
+                    is_complete=True,
+                    name=os.path.basename(target_path),
+                    total_length=total or done,
+                    files=[SimpleNamespace(path=target_path)],
+                    gid=None,
+                )
             raise RuntimeError("Too many redirects")
         except BaseException:
             if await file_io(os.path.exists, tmp_path):

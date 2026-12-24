@@ -90,7 +90,21 @@ withClass(first,"history-thumb-button")[0].click(); assert.equal(watched,media);
 assert.equal(all(first).find(n=>n.tag==="a").href,"/api/media/stream/first?download=1");
 assert.equal(all(second).filter(n=>n.tag==="a").length,0);
 $("view-actions").children[0].click(); assert.equal(exported.count,51); assert.equal(exported.query,"q=clip&category=nsfw");
-const next=all($("view-root")).find(n=>n.text==="Next"); next.click(); assert.equal(state.hist.page,2); assert.equal(refreshes,1);
+const next=all($("view-root")).find(n=>n.text==="Next"); next.focus();
+env.renderHistory({page:1,total:52,items:[media,legacy]});
+assert.equal(all($("view-root")).find(n=>n.text==="Next"),next,"history refresh must retain native pager controls");
+assert.equal(document.activeElement,next);
+next.click(); assert.equal(state.hist.page,2); assert.equal(refreshes,1);
+// The visible page is still 1 while the new snapshot is pending. A rapid
+// second tap (or a callback already queued by the browser) must not skip it.
+next.click(); assert.equal(state.hist.page,2,"pager targets the rendered page, not an uncommitted request");
+assert.equal(refreshes,1,"duplicate navigation must not start a second refresh");
+// A clamped response must update the same controls with the latest bounds.
+env.renderHistory({page:2,total:52,items:[media,legacy]});
+assert.equal(all($("view-root")).find(n=>n.text==="Next"),next);
+assert.equal(next.disabled,true,"last page disables the retained Next control");
+assert.equal(all($("view-root")).find(n=>n.text==="Previous").disabled,false);
+assert.ok(all($("view-root")).some(n=>n.textContent==="Page 2 of 2 (52 total)" && n.attributes["aria-live"]==="polite"));
 // Scope rules must leave the normal desktop table unchanged and activate
 // the two-column cards only on the same narrow breakpoint as Queue.
 assert.match(css,/\.history-cell-label\{display:none\}/);

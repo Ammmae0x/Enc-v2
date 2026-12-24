@@ -53,7 +53,7 @@ const context = {
 };
 vm.runInNewContext(
   app.slice(app.indexOf("const HISTORY_THUMB_TILES"), app.indexOf("function historyThumb")) +
-  app.slice(app.indexOf("function renderHistory"), app.indexOf("function renderQuarantine")),
+  app.slice(app.indexOf("const HISTORY_TABLE_SIGNATURES"), app.indexOf("function renderQuarantine")),
   context,
 );
 context.renderHistory({page: 2, total: 80, items: []});

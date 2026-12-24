@@ -29,7 +29,7 @@ const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/ja
   await page.goto("http://enc-dashboard-fixture.test/");
   await page.locator((width>=900?"#sidebar-nav":"#bottom-nav")+' [data-nav="queue"]').click();
   await page.getByRole("button",{name:"Add Job",exact:true}).click();
-  await page.getByRole("button",{name:"Preview exported list",exact:true}).click();
+  await page.getByRole("button",{name:"Bulk URL preview",exact:true}).click();
   const dialog=page.locator("dialog"),input=dialog.getByLabel("Exported direct media URLs"),checks=dialog.getByRole("checkbox");
   const urls=Array.from({length:50},(_,i)=>`https://media.example.test/clip${i}.mp4`);
   await dialog.getByLabel("Open exported media list").setInputFiles({name:"export.m3u",mimeType:"text/plain",buffer:Buffer.from(["#EXTM3U",...urls,urls[0],"https://media.example.test/profile"].join("\n"))});
@@ -72,7 +72,7 @@ const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/ja
   assert.equal(posts.length,0,"selection only prepares a single job; it does not enqueue it");
   assert.equal(external,0,"preview cannot access any media host");
   await page.getByRole("button",{name:"Enqueue URL",exact:true}).click();
-  await page.waitForFunction(()=>!document.querySelector('[data-role="q-url"]'));
+  await page.waitForFunction(()=>{const input=document.querySelector('[data-role="q-url"]');return input && !input.disabled && input.value==="";});
   assert.deepEqual(posts,[{p:"/api/queue/enqueue",data:{url:urls[29]}}]);
   await page.close();console.log(`${width}px: 50 local preview rows; exact selection across edits, delayed-file race, replacement reset and manual confirmation; zero media-host requests.`);
  }

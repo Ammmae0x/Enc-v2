@@ -1929,23 +1929,24 @@ def _progress_has_stream_copy_output(progress: str) -> bool:
 
 async def _output_has_video_packet(out_path: str) -> bool:
     """Verify via fast 1-packet ffprobe read that a stream-copied clip actually contains video."""
-    rc, stdout, _ = await run_subprocess_exec(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "V:0",
-            "-read_intervals",
-            "%+#1",
-            "-show_entries",
-            "packet=pts_time,dts_time,size",
-            "-of",
-            "csv=p=0",
-            str(out_path),
-        ],
-        timeout=15.0,
-    )
+    async with get_media_tool_semaphore():
+        rc, stdout, _ = await run_subprocess_exec(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "V:0",
+                "-read_intervals",
+                "%+#1",
+                "-show_entries",
+                "packet=pts_time,dts_time,size",
+                "-of",
+                "csv=p=0",
+                str(out_path),
+            ],
+            timeout=15.0,
+        )
     if rc == 0:
         return any(line.strip() for line in stdout.splitlines())
     return False

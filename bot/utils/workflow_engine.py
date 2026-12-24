@@ -7,6 +7,7 @@ import operator
 import re
 import threading
 import time
+from copy import deepcopy
 from typing import Any
 
 from bot.utils import autorule_utils, local_db_utils
@@ -283,7 +284,59 @@ def _extract_item_field(item: dict[str, Any], field: str) -> Any:
     return None
 
 
+def _legacy_workflow_matches(matchers: dict[str, Any], item: dict[str, Any]) -> bool:
+    """Simulate original autorule conditions without changing the saved rule."""
+    if not isinstance(matchers, dict) or any(
+        key not in autorule_utils._VALID_MATCHER_KEYS for key in matchers
+    ):
+        return False
+    ctx = dict(item)
+    aliases = {
+        "filename": ("name",),
+        "chat_id": ("source_chat_id", "source_chat"),
+        "forward_from_chat_id": ("forward_from_chat",),
+        "size_bytes": ("input_bytes",),
+        "duration": ("duration_sec", "media_seconds"),
+        "vcodec": ("codec",),
+        "category": ("content_class",),
+        "hdr": ("is_hdr",),
+        "alangs": ("audio_languages",),
+        "slangs": ("subtitle_languages",),
+    }
+    for key, candidates in aliases.items():
+        if ctx.get(key) is None:
+            ctx[key] = next((ctx.get(alias) for alias in candidates if ctx.get(alias) is not None), None)
+    if ctx.get("size_bytes") is None and ctx.get("size_mb") is not None:
+        try:
+            ctx["size_bytes"] = round(float(ctx["size_mb"]) * 1_048_576)
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    # Only use actual per-track metadata. A combined language list cannot
+    # prove a subtitle match and an audio match separately.
+    if isinstance(item.get("audio_streams"), list) or isinstance(item.get("subtitle_streams"), list):
+        try:
+            fields = autorule_utils.extract_profile_autorule_fields(item)
+            if isinstance(item.get("audio_streams"), list):
+                for key in ("acodecs", "channels_list", "alangs"):
+                    if ctx.get(key) is None:
+                        ctx[key] = fields[key]
+            if isinstance(item.get("subtitle_streams"), list) and ctx.get("slangs") is None:
+                ctx["slangs"] = fields["slangs"]
+        except (TypeError, ValueError, KeyError, OverflowError):
+            return False
+    try:
+        if not autorule_utils._matches_enqueue_conditions(matchers, ctx):
+            return False
+        matches, _missing = autorule_utils._matches_probe_conditions(matchers, ctx)
+        return matches
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return False
+
+
 def eval_condition(node: dict[str, Any], item: dict[str, Any]) -> bool:
+    if "legacy_matchers" in node:
+        return _legacy_workflow_matches(node["legacy_matchers"], item)
     if "all" in node:
         return all(eval_condition(child, item) for child in node["all"])
     if "any" in node:
@@ -339,50 +392,11 @@ def import_legacy_autorules(rules: list[dict[str, Any]] | None = None) -> list[d
         raw_actions = rule.get("actions") if isinstance(rule.get("actions"), dict) else None
 
         if matchers is not None:
-            for pat in matchers.get("re") or ():
-                if isinstance(pat, str) and pat:
-                    clauses.append({"field": "name_regex", "op": "matches", "value": pat})
-            for cond in matchers.get("size") or ():
-                if isinstance(cond, dict) and cond.get("op") in OPS and cond.get("bytes") is not None:
-                    clauses.append(
-                        {
-                            "field": "size_mb",
-                            "op": cond["op"],
-                            "value": round(float(cond["bytes"]) / 1_048_576.0, 3),
-                        }
-                    )
-            for cond in matchers.get("height") or ():
-                if isinstance(cond, dict) and cond.get("op") in OPS and cond.get("value") is not None:
-                    clauses.append({"field": "height", "op": cond["op"], "value": int(cond["value"])})
-            for cond in matchers.get("dur") or ():
-                if isinstance(cond, dict) and cond.get("op") in OPS and cond.get("seconds") is not None:
-                    clauses.append(
-                        {"field": "duration_sec", "op": cond["op"], "value": float(cond["seconds"])}
-                    )
-            cats = [str(c).strip().lower() for c in (matchers.get("category") or ()) if str(c).strip()]
-            if len(cats) == 1:
-                clauses.append({"field": "content_class", "op": "==", "value": cats[0]})
-            elif len(cats) > 1:
-                clauses.append({"field": "content_class", "op": "in", "value": cats})
-            vcodecs = [str(c).strip().lower() for c in (matchers.get("vcodec") or ()) if str(c).strip()]
-            if len(vcodecs) == 1:
-                clauses.append({"field": "codec", "op": "==", "value": vcodecs[0]})
-            elif len(vcodecs) > 1:
-                clauses.append({"field": "codec", "op": "in", "value": vcodecs})
-            if isinstance(matchers.get("hdr"), bool):
-                clauses.append({"field": "hdr", "op": "==", "value": matchers["hdr"]})
-            langs: list[str] = []
-            for lk in ("alang", "slang"):
-                for lang in matchers.get(lk) or ():
-                    ls = str(lang).strip().lower()
-                    if ls and ls not in langs:
-                        langs.append(ls)
-            if len(langs) == 1:
-                clauses.append({"field": "languages", "op": "contains", "value": langs[0]})
-            elif len(langs) > 1:
-                clauses.append(
-                    {"any": [{"field": "languages", "op": "contains", "value": lg} for lg in langs]}
-                )
+            # The existing legacy evaluator knows all of the legacy matcher
+            # semantics, including distinct audio and subtitle language groups.
+            # Keep the whole matcher set rather than projecting it into an
+            # incomplete DAG that might broaden a narrow rule into a wildcard.
+            clauses.append({"legacy_matchers": deepcopy(matchers)})
 
         # Backward compatibility for flat legacy dicts
         if rule.get("pattern") or rule.get("regex"):
@@ -429,7 +443,7 @@ def import_legacy_autorules(rules: list[dict[str, Any]] | None = None) -> list[d
             actions.append({"type": "set_priority", "params": {"priority": rule["priority"]}})
         if rule.get("target_size"):
             actions.append({"type": "set_target_size", "params": {"target_size": str(rule["target_size"])}})
-        if not actions:
+        if not actions and raw_actions is None:
             actions.append({"type": "adaptive_per_title", "params": {"mode": "recommend"}})
 
         is_probe_rule = bool(matchers is not None and autorule_utils.rule_has_probe_matchers(rule))
@@ -444,6 +458,7 @@ def import_legacy_autorules(rules: list[dict[str, Any]] | None = None) -> list[d
                 "condition": {"all": clauses} if len(clauses) > 1 else clauses[0],
                 "actions": actions,
                 "legacy": True,
+                **({"legacy_actions": deepcopy(raw_actions)} if raw_actions is not None else {}),
             }
         )
     return converted

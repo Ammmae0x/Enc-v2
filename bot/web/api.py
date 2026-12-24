@@ -664,8 +664,12 @@ async def snapshot(path, query):
         return await asyncio.to_thread(build_wrapped_stats, query.get("period", "weekly"))
     if path == "/api/history/tags":
         from bot.utils import storyboard
-        records = await asyncio.to_thread(lambda: list(dashboard_history_snapshot().get("records") or []))
-        return {"ok": True, "counts": storyboard.tag_summary(records)}
+        counts = await asyncio.to_thread(
+            lambda: storyboard.tag_summary(
+                list(dashboard_history_snapshot().get("records") or [])
+            )
+        )
+        return {"ok": True, "counts": counts}
     if path == "/api/settings":
         return {
             "values": await asyncio.to_thread(current_settings),

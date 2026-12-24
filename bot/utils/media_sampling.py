@@ -4,12 +4,16 @@ from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import os
 import re
+import stat
+from collections import OrderedDict
 from pathlib import Path
 from statistics import mean
 
 from bot.utils.telemetry import read_container_memory
 
 _SLOT = asyncio.Semaphore(1)
+_IDET_CACHE: OrderedDict[tuple, bool] = OrderedDict()
+_IDET_CACHE_MAX = 32
 
 
 async def run(*args, timeout=15, probe=False, required=False):
@@ -78,31 +82,60 @@ async def run(*args, timeout=15, probe=False, required=False):
                     raise
 
 
-def interlaced(log):
+def _idet_counts(log):
     summaries = re.findall(
         r"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)",
         log,
     )
-    if not summaries:
-        return False
     # FFmpeg can emit an initial empty report while initializing the filter.
-    t, b, p = map(int, summaries[-1])
+    return tuple(map(int, summaries[-1])) if summaries else None
+
+
+def _idet_decision(counts):
+    if counts is None:
+        return False
+    t, b, p = counts
     return t + b + p >= 30 and t + b >= 0.70 * (t + b + p)
+
+
+def interlaced(log):
+    return _idet_decision(_idet_counts(log))
+
+
+def _idet_identity(src):
+    try:
+        st = os.stat(src)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return (os.path.abspath(src), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 async def idet(src, d, *, start_time=0.0, video_map="0:V:0"):
     seek = d * 0.15
-    return interlaced(
+    at, length = start_time + seek, min(5, d - seek)
+    # Multi-pass or retried local jobs can sample the same unchanged
+    # source and window. Reuse only a successful, meaningful observation,
+    # not an inconclusive or failed scan; do not cache nonlocal inputs.
+    local = bool(src and "://" not in str(src))
+    identity = await file_io(_idet_identity, src) if local else None
+    key = (identity, at, length, video_map)
+    if identity is not None and key in _IDET_CACHE:
+        _IDET_CACHE.move_to_end(key)
+        return _IDET_CACHE[key]
+
+    counts = _idet_counts(
         await run(
             "-ss",
-            start_time + seek,
+            at,
             "-i",
             src,
             "-map",
             video_map,
             "-an",
             "-t",
-            min(5, d - seek),
+            length,
             "-frames:v",
             150,
             "-vf",
@@ -112,6 +145,14 @@ async def idet(src, d, *, start_time=0.0, video_map="0:V:0"):
             "-",
         )
     )
+    result = _idet_decision(counts)
+    if identity is not None and counts is not None and sum(counts) >= 30:
+        if await file_io(_idet_identity, src) == identity:
+            _IDET_CACHE[key] = result
+            _IDET_CACHE.move_to_end(key)
+            while len(_IDET_CACHE) > _IDET_CACHE_MAX:
+                _IDET_CACHE.popitem(last=False)
+    return result
 
 
 def edge(log, length, tail):

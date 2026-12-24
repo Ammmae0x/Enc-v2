@@ -162,14 +162,24 @@ class HullPoint:
 
 
 def compute_pareto_hull(points: list[HullPoint]) -> list[HullPoint]:
-    """Mark upper-left Pareto-optimal points (non-dominated in bitrate vs SSIM)."""
-    ordered = sorted(points, key=lambda p: (p.est_kbps, -p.est_ssim))
-    best_ssim = -1.0
+    """Mark non-dominated points in bitrate, SSIM and PSNR."""
+    ordered = sorted(
+        points, key=lambda p: (p.est_kbps, -p.est_ssim, -p.est_psnr, not p.meets_floor)
+    )
+    frontier: list[HullPoint] = []
     result: list[HullPoint] = []
     for pt in ordered:
-        is_hull = pt.est_ssim > best_ssim + 1e-6
+        # SSIM and PSNR can disagree for measured candidates. An SSIM-only
+        # frontier can discard the cheapest candidate satisfying both floors.
+        # Preserve measured floor eligibility even when rounded metrics tie.
+        is_hull = not any(
+            prev.est_ssim >= pt.est_ssim
+            and prev.est_psnr >= pt.est_psnr
+            and (prev.meets_floor or not pt.meets_floor)
+            for prev in frontier
+        )
         if is_hull:
-            best_ssim = pt.est_ssim
+            frontier.append(pt)
         result.append(
             HullPoint(
                 height=pt.height,

@@ -2,6 +2,7 @@ import base64
 import copy
 import os
 import pickle
+import threading
 import time
 from contextvars import ContextVar
 from typing import Any
@@ -415,7 +416,28 @@ async def save2db2(
                 snap = await asyncio.to_thread(_trim_history_for_mongo, snap)
             if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
                 await _write_mongo_shielded(ffmpegdb, {db: snap})
-            elif db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
+            elif db in (
+                "autoname",
+                "cus_rename",
+                "filter",
+                "history",
+                "presets",
+                "window",
+                "settings",
+                "watermark",
+                "failed_jobs",
+                "quarantine",
+                "autorules",
+                "thumb",
+                "webhooks",
+                "web_sessions",
+                "api_keys",
+                "alerts_hub",
+                "workflows",
+                "history_manual_tags",
+                "job_timelines",
+                "adaptive_calibration",
+            ):
                 await _write_mongo_shielded(filterdb, {db: snap})
             elif db == "rss":
                 await _write_mongo_shielded(rssdb, {db: snap})
@@ -428,6 +450,152 @@ async def save2db2(
 
 
 _mirror_buffer = ContextVar("mongo_mirror_buffer", default=None)
+
+_mongo_store_seq_lock = threading.Lock()
+_mongo_store_seq: dict[str, int] = {}
+_mongo_store_latest: dict[str, tuple[int, Any]] = {}
+_mongo_store_written_seq: dict[str, int] = {}
+_mongo_store_io_locks: dict[str, threading.Lock] = {}
+
+
+def _get_mongo_store_io_lock(store_name: str) -> threading.Lock:
+    with _mongo_store_seq_lock:
+        lock = _mongo_store_io_locks.get(store_name)
+        if lock is None:
+            lock = threading.Lock()
+            _mongo_store_io_locks[store_name] = lock
+        return lock
+
+
+def reserve_mongo_store_seq(stores: dict[str, Any]) -> dict[str, int]:
+    """Atomically reserve strictly monotonic sequence numbers and snapshot payloads per store.
+
+    Safe to call while holding `_local_db_lock` (in-memory only, zero network I/O).
+    """
+    seqs: dict[str, int] = {}
+    with _mongo_store_seq_lock:
+        for name, value in stores.items():
+            seq = _mongo_store_seq.get(name, 0) + 1
+            _mongo_store_seq[name] = seq
+            _mongo_store_latest[name] = (seq, copy.deepcopy(value))
+            seqs[name] = seq
+    return seqs
+
+
+def _flush_single_mongo_store(
+    store_name: str,
+    min_seq: int,
+    *,
+    raise_on_error: bool = False,
+) -> bool:
+    """Persist the newest reserved snapshot for `store_name` to MongoDB in strict monotonic order."""
+    if not is_mongo_store_active():
+        return False
+    io_lock = _get_mongo_store_io_lock(store_name)
+    with io_lock:
+        with _mongo_store_seq_lock:
+            written = _mongo_store_written_seq.get(store_name, 0)
+            latest = _mongo_store_latest.get(store_name)
+            if latest is None or written >= latest[0]:
+                if latest is not None and written >= latest[0]:
+                    _mongo_store_latest.pop(store_name, None)
+                return written >= min_seq
+            target_seq, snap = latest
+        try:
+            payload = _pickle_fields({store_name: snap})
+            filterdb.update_one(_filter, {"$set": payload}, upsert=True)
+        except Exception as exc:  # noqa: BLE001
+            LOGS.warning(
+                "[db_utils] Direct Mongo mirror failed for %s: %s",
+                [store_name],
+                exc,
+            )
+            if raise_on_error:
+                raise
+            return False
+        with _mongo_store_seq_lock:
+            new_written = max(_mongo_store_written_seq.get(store_name, 0), target_seq)
+            _mongo_store_written_seq[store_name] = new_written
+            cur_latest = _mongo_store_latest.get(store_name)
+            if cur_latest is not None and cur_latest[0] <= new_written:
+                _mongo_store_latest.pop(store_name, None)
+        return True
+
+
+def _schedule_state_store_mirror_task(store_name: str, seq: int) -> None:
+    """Schedule a non-blocking monotonic MongoDB mirror on the running event loop."""
+
+    async def _run():
+        try:
+            await asyncio.to_thread(
+                _flush_single_mongo_store,
+                store_name,
+                seq,
+                raise_on_error=False,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            LOGS.warning(f"[db_utils] Mongo mirror failed for '{store_name}': {exc}")
+
+    from bot.utils.bot_utils import track_background_task
+
+    task = track_background_task(_run(), name=f"mongo_mirror:{store_name}")
+    _PENDING_MIRRORS.add(task)
+    task.add_done_callback(_PENDING_MIRRORS.discard)
+
+
+def is_mongo_store_active() -> bool:
+    """Return True when MongoDB persistence is enabled and `filterdb` is available."""
+    return bool(database) and filterdb is not None
+
+
+def read_mongo_store(store_name: str, default: Any = None) -> Any:
+    """Read and safely unpickle one Media OS store from MongoDB `filterdb`."""
+    if not is_mongo_store_active():
+        return default
+    from .persistence_compat import safe_pickle_loads
+
+    sentinel = object()
+    query = filterdb.find_one(_filter, {store_name: 1})
+    raw = query.get(store_name) if isinstance(query, dict) else None
+    if not raw:
+        return default
+    val = safe_pickle_loads(raw, default=sentinel)
+    if val is sentinel:
+        raise ValueError(f"Failed to deserialize MongoDB store {store_name!r}")
+    return val
+
+
+def mirror_state_stores(
+    stores: dict[str, Any],
+    *,
+    raise_on_error: bool = False,
+    _seqs: dict[str, int] | None = None,
+) -> bool:
+    """Mirror Media OS / web state stores to MongoDB `filterdb` in strict monotonic per-store order."""
+    if not stores or not is_mongo_store_active():
+        return False
+    buffer = _mirror_buffer.get()
+    if buffer is not None:
+        for name, value in stores.items():
+            buffer.append((copy.deepcopy(value), name))
+        return True
+    seqs = _seqs if _seqs is not None else reserve_mongo_store_seq(stores)
+    try:
+        asyncio.get_running_loop()
+        on_event_loop = True
+    except RuntimeError:
+        on_event_loop = False
+    if on_event_loop:
+        for name in sorted(seqs):
+            _schedule_state_store_mirror_task(name, seqs[name])
+        return True
+    all_ok = True
+    for name in sorted(seqs):
+        if not _flush_single_mongo_store(name, seqs[name], raise_on_error=raise_on_error):
+            all_ok = False
+    return all_ok
 
 
 def buffered_config_write(buffer, operation, *args, **kwargs):
@@ -450,6 +618,13 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
     try:
         asyncio.get_running_loop()
     except RuntimeError:
+        return
+
+    from .sqlite_state import BUILTIN_STORES
+
+    if db in BUILTIN_STORES and filterdb is not None:
+        seqs = reserve_mongo_store_seq({db: data})
+        _schedule_state_store_mirror_task(db, seqs[db])
         return
 
     async def _run():

@@ -158,6 +158,108 @@ def build_deinterlace_filter(
     return None, "Interlaced frames detected but neither bwdif nor yadif filter is available"
 
 
+_SCALE_FORBIDDEN_CHARS = set(",;'\"`[]\\\n\r\t\x00$|&<>() ")
+_SCALE_ALLOWED_FLAGS = frozenset(
+    {
+        "lanczos",
+        "bicubic",
+        "bilinear",
+        "spline",
+        "fast_bilinear",
+        "area",
+        "neighbor",
+        "gauss",
+        "sinc",
+        "accurate_rnd",
+        "full_chroma_int",
+        "full_chroma_inp",
+    }
+)
+_SCALE_ASPECT_MODES = frozenset({"disable", "decrease", "increase"})
+
+
+def _validate_scale_dim(raw: str, name: str) -> str:
+    if not re.fullmatch(r"(?:-1|-2|[1-9][0-9]{0,4})", raw):
+        raise ValueError(f"Invalid scale {name} dimension: {raw!r}")
+    val = int(raw)
+    if val not in (-1, -2) and not (16 <= val <= 15360):
+        raise ValueError(f"Scale {name} out of bounds (16..15360 or -1/-2): {raw!r}")
+    return str(val)
+
+
+def validate_scale_filter(scale_filter: Any) -> str | None:
+    """Validate and normalize an FFmpeg scale filter against a strict allowlist (prevents filtergraph injection)."""
+    if scale_filter is None:
+        return None
+    if not isinstance(scale_filter, str):
+        raise ValueError("scale_filter must be a string")
+    raw = scale_filter.strip()
+    if not raw or raw.lower() == "keep":
+        return None
+    if len(raw) > 128 or any(ch in _SCALE_FORBIDDEN_CHARS or ord(ch) < 32 for ch in raw):
+        raise ValueError("Invalid characters in scale_filter")
+    expr = raw[6:] if raw.startswith("scale=") else raw
+    if not expr or "=" in expr.split(":", 1)[0] and not expr.split(":", 1)[0].startswith(("w=", "h=")):
+        raise ValueError("Invalid scale_filter syntax")
+
+    parts = expr.split(":")
+    if len(parts) < 2 or len(parts) > 5:
+        raise ValueError("scale_filter must specify width:height with at most 3 safe options")
+
+    seen_keys: set[str] = set()
+    w_val: str | None = None
+    h_val: str | None = None
+    extra_opts: list[str] = []
+
+    if "=" not in parts[0] and "=" not in parts[1]:
+        w_val = _validate_scale_dim(parts[0], "width")
+        h_val = _validate_scale_dim(parts[1], "height")
+        opt_parts = parts[2:]
+    else:
+        opt_parts = parts
+
+    for part in opt_parts:
+        if "=" not in part:
+            raise ValueError(f"Unexpected positional scale option: {part!r}")
+        key, val = part.split("=", 1)
+        if not key or not val or key in seen_keys:
+            raise ValueError(f"Invalid or duplicate scale option: {part!r}")
+        seen_keys.add(key)
+        if key == "w":
+            if w_val is not None:
+                raise ValueError("Duplicate width in scale_filter")
+            w_val = _validate_scale_dim(val, "width")
+        elif key == "h":
+            if h_val is not None:
+                raise ValueError("Duplicate height in scale_filter")
+            h_val = _validate_scale_dim(val, "height")
+        elif key == "flags":
+            flag_tokens = val.split("+")
+            if not flag_tokens or any(tok not in _SCALE_ALLOWED_FLAGS for tok in flag_tokens):
+                raise ValueError(f"Unsupported scale flags: {val!r}")
+            extra_opts.append(f"flags={'+'.join(flag_tokens)}")
+        elif key == "force_original_aspect_ratio":
+            if val not in _SCALE_ASPECT_MODES:
+                raise ValueError(f"Unsupported force_original_aspect_ratio: {val!r}")
+            extra_opts.append(f"force_original_aspect_ratio={val}")
+        elif key == "force_divisible_by":
+            if not re.fullmatch(r"[1-9][0-9]?", val) or not (1 <= int(val) <= 64):
+                raise ValueError(f"Invalid force_divisible_by: {val!r}")
+            extra_opts.append(f"force_divisible_by={int(val)}")
+        else:
+            raise ValueError(f"Unsupported scale option: {key!r}")
+
+    if w_val is None or h_val is None:
+        raise ValueError("scale_filter must specify both width and height")
+    if int(w_val) < 0 and int(h_val) < 0:
+        raise ValueError("scale_filter cannot set both width and height negative")
+
+    normalized = f"scale={w_val}:{h_val}"
+    if extra_opts:
+        normalized = f"{normalized}:{':'.join(extra_opts)}"
+    return normalized
+
+
 def plan_preprocessing(
     profile: dict[str, Any] | None = None,
     *,
@@ -207,10 +309,8 @@ def plan_preprocessing(
     if dn_warn:
         warnings.append(dn_warn)
 
-    if scale_filter and str(scale_filter).strip() and str(scale_filter).strip() != "keep":
-        sc = str(scale_filter).strip()
-        if not sc.startswith("scale="):
-            sc = f"scale={sc}"
+    sc = validate_scale_filter(scale_filter)
+    if sc:
         vfilters.append(sc)
         steps.append(f"scale:{sc}")
 

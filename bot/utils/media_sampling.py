@@ -16,12 +16,13 @@ async def run(*args, timeout=15, probe=False, required=False):
     from bot.config import _bot
 
     async with asyncio.timeout(timeout), _SLOT:
-        if (
-            not required
-            and read_container_memory()["free_bytes"]
-            < getattr(_bot, "sampling_min_free_ram_mb", 128) * 1024**2
-        ):
-            raise RuntimeError("Insufficient headroom for media sampling")
+        if not required:
+            mem = read_container_memory()
+            avail_b = mem.get("available_bytes")
+            if avail_b is None:
+                avail_b = mem.get("free_bytes", 0)
+            if avail_b < getattr(_bot, "sampling_min_free_ram_mb", 128) * 1024**2:
+                raise RuntimeError("Insufficient headroom for media sampling")
         base = (
             ["ffprobe", "-v", "error"]
             if probe

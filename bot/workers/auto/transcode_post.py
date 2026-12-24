@@ -29,6 +29,17 @@ async def deliver(ctx: tc.TranscodeJob):
     fname = tc.path_split(ctx.out)[1]
     _cap_in_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
     _cap_out_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
+    try:
+        from bot.utils import alerts_hub
+
+        if alerts_hub.is_enabled():
+            disk = await tc.asyncio.to_thread(tc.shutil.disk_usage, ".")
+            disk_pct = (disk.used / disk.total * 100.0) if disk.total else 0.0
+            await alerts_hub.evaluate_and_notify(
+                {"disk_pct": disk_pct, "queue_length": len(getattr(tc._bot, "queue", {}) or {})}
+            )
+    except Exception as _mos_post_exc:  # noqa: BLE001
+        tc.LOGS.debug(f"[media_os] Post-delivery hooks skipped: {_mos_post_exc}")
     pcap, _cap_ctx, _cap_tmpl, _cap_out_profile = await tc._build_effective_job_caption(
         name=ctx.name,
         fname=fname,

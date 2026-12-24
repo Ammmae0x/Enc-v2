@@ -46,7 +46,22 @@ class Auth:
             State, Path(local_db_utils.local_qdb).with_name("bot_state.sqlite3"), {}
         )
         try:
-            self.sessions = await asyncio.to_thread(self.db.read, "web_sessions", {})
+            if self.db is state:
+                stored = await asyncio.to_thread(
+                    local_db_utils.read_store, "web_sessions", None
+                )
+            else:
+                stored = await asyncio.to_thread(self.db.read, "web_sessions", None)
+            if stored is None:
+                from bot.utils import db_utils
+
+                if db_utils.is_mongo_store_active():
+                    stored = await asyncio.to_thread(
+                        db_utils.read_mongo_store, "web_sessions", {}
+                    )
+                    if isinstance(stored, dict) and stored:
+                        await asyncio.to_thread(self.db.write, web_sessions=stored)
+            self.sessions = stored if isinstance(stored, dict) else {}
             if len(self.live()) != len(self.sessions):
                 async with self.lock:
                     await self.commit(self.live())
@@ -137,7 +152,42 @@ class Auth:
         return {k: v for k, v in self.sessions.items() if self.valid(k)}
 
     def write(self, rows):
-        return self.db.write(web_sessions=rows) is not False
+        db = getattr(self, "db", None)
+        state, _ = local_db_utils._get_state_status()
+        if db is None or db is state:
+            return local_db_utils._commit(web_sessions=rows) is not False
+        if local_db_utils.is_store_unhydrated("web_sessions"):
+            return False
+        from bot.utils import db_utils
+
+        reserved = None
+        with db.lock:
+            ok = db.write(web_sessions=rows) is not False
+            if ok and db_utils.is_mongo_store_active():
+                reserved = db_utils.reserve_mongo_store_seq({"web_sessions": rows})
+        if not ok:
+            return False
+        if reserved:
+            try:
+                if not db_utils.mirror_state_stores(
+                    {"web_sessions": rows},
+                    raise_on_error=False,
+                    _seqs=reserved,
+                ):
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "[web.auth] Failed mirroring web_sessions to MongoDB."
+                    )
+                    return False
+            except Exception as exc:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc
+                )
+                return False
+        return True
 
     async def commit(self, rows, revoke_all=False):
         try:

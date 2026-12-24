@@ -222,8 +222,29 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
         return 0
 
 
+_RECENT_FAILURE_WINDOW_SECONDS = 600
+
+
+def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
+    """Count only actual recent failure rows instead of lifetime retained rows."""
+    recent = []
+    for row in records:
+        if not isinstance(row, dict) or row.get("err_type") in ("CANCELLED", "SHUTDOWN"):
+            continue
+        try:
+            timestamp = float(row.get("timestamp"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if now - _RECENT_FAILURE_WINDOW_SECONDS <= timestamp <= now:
+            recent.append(row)
+    return {
+        "recent_failures": len(recent),
+        "oom_events_recent": sum(row.get("category") == "OOM" for row in recent),
+    }
+
+
 async def record_failure(*args, timeline_job_id=None, **kwargs):
-    """Serialize file-backed failure records with restore, returning callbacks and Mongo mirrors to the event loop."""
+    """Serialize file-backed failure records with restore; run optional reporting outside config_lock."""
     import asyncio
     from bot import config_lock
     from bot.utils import db_utils
@@ -250,9 +271,13 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
                 db_utils.schedule_mongo_mirror(data, db)
             for callback in callbacks:
                 callback()
+        metrics = _recent_failure_metrics(
+            getattr(facade._bot, "failed_jobs", None) or (), now=facade.time.time(),
+        )
+        metrics["queue_length"] = len(getattr(facade._bot, "queue", None) or ())
 
-    # Ordinary timeline bookkeeping only; do not introduce new outbound alert
-    # behavior as part of this isolated encoding split.
+    # Only run optional reporting for a completed failure record. Cancellation
+    # and shutdown are normal lifecycle events, not failed encode alerts.
     if kwargs.get("err_type") not in ("CANCELLED", "SHUTDOWN"):
         try:
             from bot.utils import job_timeline
@@ -271,6 +296,13 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
                     persist=True,
                 )
         except Exception:  # noqa: BLE001 - optional media report
+            pass
+        try:
+            from bot.utils import alerts_hub
+
+            if alerts_hub.is_enabled():
+                await alerts_hub.evaluate_and_notify(metrics)
+        except Exception:  # noqa: BLE001 - optional notification
             pass
     return result
 

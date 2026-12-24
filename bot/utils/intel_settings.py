@@ -128,6 +128,12 @@ DEFAULTS = MappingProxyType(
 _MISSING = object()
 
 
+def get_runtime_flag(key: str, default=_MISSING, state=None):
+    """Read a mutable runtime Media OS setting from `_bot` first, falling back to `conf`."""
+    fallback = DEFAULTS.get(key, False) if default is _MISSING else default
+    return get_runtime_media_setting(key, fallback, state=state)
+
+
 def get_runtime_media_setting(key: str, default, state=None):
     """Read an ordinary encoding or workflow control, preserving explicit OFF."""
     if state is not None:

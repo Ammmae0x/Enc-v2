@@ -648,8 +648,8 @@ async def snapshot(path, query):
         from bot.utils.job_timeline import snapshot as timelines_snapshot
         return await asyncio.to_thread(timelines_snapshot)
     if path == "/api/alerts":
-        from bot.utils.alerts_hub import snapshot as alerts_snapshot
-        return await asyncio.to_thread(alerts_snapshot)
+        from bot.utils.alerts_hub import loaded_snapshot
+        return await loaded_snapshot()
     if path == "/api/adaptive":
         from bot.utils.adaptive_brain import calibration_snapshot
         return await asyncio.to_thread(calibration_snapshot)
@@ -1085,16 +1085,16 @@ async def change(path, data):
     if path.startswith("/api/keys/"):
         from . import rbac
         if action == "create":
-            return {
-                "ok": True,
-                "key": rbac.create_key(
-                    data.get("label", ""),
-                    data.get("role", "viewer"),
-                    ttl_days=data.get("ttl_days"),
-                ),
-            }
+            created = await asyncio.to_thread(
+                rbac.create_key,
+                data.get("label", ""),
+                data.get("role", "viewer"),
+                ttl_days=data.get("ttl_days"),
+            )
+            return {"ok": True, "key": created}
         if action == "revoke":
-            return {"ok": True, "revoked": rbac.revoke_key(data.get("id", ""))}
+            revoked = await asyncio.to_thread(rbac.revoke_key, data.get("id", ""))
+            return {"ok": True, "revoked": revoked}
         raise web.HTTPNotFound()
     if path == "/api/history/tags":
         from bot.utils import storyboard

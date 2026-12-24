@@ -171,15 +171,27 @@ def load_db(_db, _key, var, var_type=None):
         query = _db.find_one({"_id": bot_id}, {_key: 1})
     except Exception as e:
         LOGS.error(f"[load_db] MongoDB query error for key {_key}: {e}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
-    raw = query.get(_key) if query else None
+    raw = query.get(_key) if isinstance(query, dict) else None
     if not raw:
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_hydrated(_key)
         return
 
     out = safe_pickle_loads(raw, default=_UNSET)
     if out is _UNSET:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
     if is_deleted_override_sentinel(out) or (out is None and _key in OVERRIDE_STORES):
@@ -201,6 +213,10 @@ def load_db(_db, _key, var, var_type=None):
 
     if out is None:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
     if var_type == "list":
@@ -236,6 +252,22 @@ def load_db(_db, _key, var, var_type=None):
         target = str(var or thumb)
         if restore_thumb_from_payload(out, target):
             LOGS.info(f"[load_db] Restored custom thumbnail to {target}.")
+    elif var_type == "state_store":
+        from bot.utils import local_db_utils
+
+        try:
+            state, closed = local_db_utils._get_state_status()
+            if state is None and not closed:
+                state = local_db_utils.init_local_db()
+            if state is None:
+                local_db_utils.mark_store_unhydrated(_key)
+                return
+            state.write(**{_key: out})
+            local_db_utils.mark_store_hydrated(_key)
+            LOGS.info(f"[load_db] Restored state store {_key} from MongoDB.")
+        except Exception as e:
+            local_db_utils.mark_store_unhydrated(_key)
+            LOGS.error(f"[load_db] Failed restoring state store {_key} to SQLite: {e}")
     else:
         try:
             if isinstance(out, str):
@@ -244,6 +276,20 @@ def load_db(_db, _key, var, var_type=None):
                 atomic_write_text(var, str(out) + "\n")
         except Exception as e:
             LOGS.error(f"[load_db] Failed to write file {var} for key {_key}: {e}")
+
+
+def load_mongo_media_os_stores(_filterdb) -> None:
+    """Ensure local state is initialized and hydrate all Media OS / web stores from MongoDB."""
+    from bot.utils import local_db_utils
+    from bot.utils.sqlite_state import BUILTIN_STORES
+
+    state, closed = local_db_utils._get_state_status()
+    if state is None and not closed:
+        local_db_utils.init_local_db()
+    if _filterdb is None:
+        return
+    for store_name in BUILTIN_STORES:
+        load_db(_filterdb, store_name, None, "state_store")
 
 
 if conf.DATABASE_URL:
@@ -274,6 +320,7 @@ if conf.DATABASE_URL:
     load_db(filterdb, "quarantine", ".quarantine.json")
     load_db(filterdb, "autorules", ".autorules.json")
     load_db(filterdb, "thumb", thumb, "thumb")
+    load_mongo_media_os_stores(filterdb)
     other_ff = [
         ("ffmpeg2", ffmpeg_file2),
         ("ffmpeg3", ffmpeg_file3),

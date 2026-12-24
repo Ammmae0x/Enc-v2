@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import time
 from typing import Any
@@ -26,37 +27,147 @@ MASK = "••••••••"
 MAX_RULES = 16
 STORE_KEY = "alerts_hub"
 DEFAULT_COOLDOWN_SEC = 900
+MIN_COOLDOWN_SEC = 0
+MAX_COOLDOWN_SEC = 86400
+MAX_COOLDOWN_ENTRIES = 1024
 
 _lock = _LoopBoundLock()
 _rules: dict[str, dict[str, Any]] = {}
 _last_sent: dict[tuple[str, str], float] = {}
+_last_sent_exp: dict[tuple[str, str], float] = {}
+_loaded = False
 _log = logging.getLogger(__name__)
 
 
 def is_enabled(state: Any = None) -> bool:
     """Return True only when alerts_hub_enabled is explicitly enabled."""
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_flag
 
-        state = conf
-    return bool(getattr(state, "alerts_hub_enabled", False))
+    return bool(get_runtime_flag("alerts_hub_enabled", False, state))
 
 
-def reset_memory() -> None:
+def reset_memory(*, clear_loaded: bool = True) -> None:
     """Clear in-memory alert rules and cooldowns (used by tests)."""
+    global _loaded
     _rules.clear()
     _last_sent.clear()
+    _last_sent_exp.clear()
+    if clear_loaded:
+        _loaded = False
+
+
+def _validate_cooldown_sec(raw: Any) -> int:
+    """Validate cooldown_sec as a finite integer in [0, 86400], raising APIError(400) otherwise."""
+    from bot.web.ops import APIError
+
+    if isinstance(raw, bool) or raw is None:
+        raise APIError(f"cooldown_sec must be an integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise APIError(f"cooldown_sec must be a finite integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+        val = int(raw)
+    elif isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            raise APIError(f"cooldown_sec must be an integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+        try:
+            fval = float(s)
+        except ValueError:
+            raise APIError(f"cooldown_sec must be an integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}") from None
+        if not math.isfinite(fval) or not fval.is_integer():
+            raise APIError(f"cooldown_sec must be a finite integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+        val = int(fval)
+    else:
+        raise APIError(f"cooldown_sec must be an integer between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+    if not (MIN_COOLDOWN_SEC <= val <= MAX_COOLDOWN_SEC):
+        raise APIError(f"cooldown_sec must be between {MIN_COOLDOWN_SEC} and {MAX_COOLDOWN_SEC}")
+    return val
+
+
+def _coerce_runtime_cooldown(raw: Any) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_COOLDOWN_SEC
+    try:
+        fval = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_COOLDOWN_SEC
+    if not math.isfinite(fval):
+        return DEFAULT_COOLDOWN_SEC
+    return max(MIN_COOLDOWN_SEC, min(MAX_COOLDOWN_SEC, int(fval)))
+
+
+def _prune_cooldowns(now_ts: float) -> None:
+    """Remove expired cooldown entries and enforce the hard MAX_COOLDOWN_ENTRIES RAM cap."""
+    expired = [
+        k
+        for k, exp in list(_last_sent_exp.items())
+        if now_ts >= exp
+    ]
+    for k in expired:
+        _last_sent_exp.pop(k, None)
+        _last_sent.pop(k, None)
+    # Also prune entries inserted directly into _last_sent without an explicit expiry
+    stale = [
+        k
+        for k, sent_ts in list(_last_sent.items())
+        if k not in _last_sent_exp and (now_ts - sent_ts) >= MAX_COOLDOWN_SEC
+    ]
+    for k in stale:
+        _last_sent.pop(k, None)
+    if len(_last_sent) > MAX_COOLDOWN_ENTRIES:
+        excess = len(_last_sent) - MAX_COOLDOWN_ENTRIES
+        oldest_keys = sorted(_last_sent, key=lambda k: _last_sent[k])[:excess]
+        for k in oldest_keys:
+            _last_sent.pop(k, None)
+            _last_sent_exp.pop(k, None)
+
+
+def _record_sent(key: tuple[str, str], ts: float, cooldown_sec: int) -> None:
+    _prune_cooldowns(ts)
+    if cooldown_sec <= 0:
+        _last_sent.pop(key, None)
+        _last_sent_exp.pop(key, None)
+        return
+    if key not in _last_sent and len(_last_sent) >= MAX_COOLDOWN_ENTRIES:
+        oldest = min(_last_sent, key=lambda k: _last_sent[k])
+        _last_sent.pop(oldest, None)
+        _last_sent_exp.pop(oldest, None)
+    _last_sent[key] = ts
+    _last_sent_exp[key] = ts + cooldown_sec
+
+
+async def _load_locked(*, force: bool = False) -> bool:
+    global _rules, _loaded
+    if _loaded and not force:
+        return True
+    try:
+        state, closed = await asyncio.to_thread(local_db_utils._get_state_status)
+        if state is not None:
+            raw = await asyncio.to_thread(local_db_utils.read_store, STORE_KEY, {})
+        elif closed:
+            return False
+        else:
+            from bot.utils import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                return True
+            # Distinguish a backend failure from a legitimately missing store.
+            raw = await asyncio.to_thread(db_utils.read_mongo_store, STORE_KEY, {})
+        if not isinstance(raw, dict):
+            return False
+        _rules = dict(raw)
+        _loaded = True
+        return True
+    except Exception:  # noqa: BLE001 - preserve cached rules and retry later
+        return False
 
 
 async def load() -> None:
-    """Load persisted alert rules from SQLite state."""
-    global _rules
+    """Load persisted alert rules from SQLite/MongoDB state."""
     async with _lock:
-        state, _ = await asyncio.to_thread(local_db_utils._get_state_status)
-        if state is not None:
-            raw = await asyncio.to_thread(state.read, STORE_KEY, {})
-            if isinstance(raw, dict):
-                _rules = raw
+        await _load_locked(force=True)
 
 
 def snapshot() -> dict[str, Any]:
@@ -69,7 +180,7 @@ def snapshot() -> dict[str, Any]:
                 "channel": row["channel"],
                 "enabled": bool(row.get("enabled", True)),
                 "events": list(row.get("events", [])),
-                "cooldown_sec": int(row.get("cooldown_sec", DEFAULT_COOLDOWN_SEC)),
+                "cooldown_sec": _coerce_runtime_cooldown(row.get("cooldown_sec", DEFAULT_COOLDOWN_SEC)),
                 "has_target": bool(row.get("target")),
                 "target": _mask_target(row["channel"], row.get("target", "")),
                 "secret": MASK if row.get("secret") else "",
@@ -82,6 +193,14 @@ def snapshot() -> dict[str, Any]:
         "events": list(ALERT_TYPES),
         "max_rules": MAX_RULES,
     }
+
+
+async def loaded_snapshot() -> dict[str, Any]:
+    """Hydrate once on demand before presenting the existing masked snapshot."""
+    async with _lock:
+        if not await _load_locked():
+            raise RuntimeError("Alert storage could not be loaded")
+        return snapshot()
 
 
 def _mask_target(channel: str, target: str) -> str:
@@ -106,6 +225,8 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
         raise APIError("Use a 1–48 character alert channel name")
 
     async with _lock:
+        if not await _load_locked(force=False):
+            raise APIError("Alert storage could not be loaded", 503)
         old = _rules.get(name, {})
         updated = dict(_rules)
         if action == "save":
@@ -124,9 +245,12 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
             enabled = data.get("enabled", old.get("enabled", True))
             if type(enabled) is not bool:
                 raise APIError("enabled must be a boolean")
-            cooldown = int(data.get("cooldown_sec", old.get("cooldown_sec", DEFAULT_COOLDOWN_SEC)))
-            if not (30 <= cooldown <= 86400):
-                raise APIError("cooldown_sec must be between 30 and 86400")
+            raw_cooldown = (
+                data["cooldown_sec"]
+                if "cooldown_sec" in data
+                else old.get("cooldown_sec", DEFAULT_COOLDOWN_SEC)
+            )
+            cooldown = _validate_cooldown_sec(raw_cooldown)
             raw_target = data.get("target")
             if channel == "telegram":
                 target = "owner_dm"
@@ -169,6 +293,12 @@ async def change(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if ok is False:
             raise APIError("Alerts storage unavailable", 503)
         _rules = updated
+        if action == "delete":
+            # Keep the existing cooldown state if persistence refuses the
+            # deletion. Only remove it after the saved rule actually changes.
+            for k in [k for k in _last_sent if k[0] == name]:
+                _last_sent.pop(k, None)
+                _last_sent_exp.pop(k, None)
     return {"ok": True}
 
 
@@ -221,9 +351,9 @@ async def dispatch_rule(
         return False
     ts = float(now if now is not None else time.monotonic())
     key = (rule["name"], event_type)
-    cooldown = int(rule.get("cooldown_sec", DEFAULT_COOLDOWN_SEC))
+    cooldown = _coerce_runtime_cooldown(rule.get("cooldown_sec", DEFAULT_COOLDOWN_SEC))
     last = _last_sent.get(key)
-    if not force and last is not None and (ts - last) < cooldown:
+    if not force and cooldown > 0 and last is not None and (ts - last) < cooldown:
         return False
 
     channel = rule["channel"]
@@ -240,7 +370,7 @@ async def dispatch_rule(
                 f"Enc-v2 Alert [{severity.upper()}] · {event_type}\n{message[:1500]}",
                 disable_web_page_preview=True,
             )
-            _last_sent[key] = ts
+            _record_sent(key, ts, cooldown)
             return True
         except Exception:  # noqa: BLE001
             _log.debug("Telegram alert delivery failed for %s", rule["name"])
@@ -252,7 +382,7 @@ async def dispatch_rule(
     try:
         async with asyncio.timeout(10), request("POST", rule["target"], data=body, headers=headers) as resp:
             if 200 <= resp.status < 300:
-                _last_sent[key] = ts
+                _record_sent(key, ts, cooldown)
                 return True
     except Exception:  # noqa: BLE001
         _log.debug("Alert channel %s delivery failed", rule["name"])
@@ -285,13 +415,17 @@ async def evaluate_and_notify(metrics: dict[str, Any], *, enabled: bool | None =
     """Zero-overhead no-op when disabled; evaluates rules and notifies matching channels."""
     if enabled is None:
         enabled = is_enabled()
-    if not enabled or not _rules:
+    if not enabled:
         return 0
     conditions = detect_conditions(metrics)
     if not conditions:
         return 0
+    async with _lock:
+        if not await _load_locked():
+            return 0
+        rules = list(_rules.values())
     sent = 0
-    for rule in list(_rules.values()):
+    for rule in rules:
         if not rule.get("enabled", True):
             continue
         subscribed = set(rule.get("events", ()))

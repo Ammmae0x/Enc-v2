@@ -11,15 +11,15 @@ from urllib.parse import parse_qsl
 
 from bot.config import conf
 
-DEFAULT_MAX_AUTH_AGE = 86400
+DEFAULT_MAX_AUTH_AGE = 300
 MAX_FUTURE_SKEW = 60
 
 
 def is_enabled(state: Any = None) -> bool:
     """Return True only when telegram_webapp_enabled is explicitly enabled."""
-    if state is None:
-        state = conf
-    return bool(getattr(state, "telegram_webapp_enabled", False))
+    from bot.utils.intel_settings import get_runtime_flag
+
+    return bool(get_runtime_flag("telegram_webapp_enabled", False, state))
 
 
 def _owner_ids(owner_raw: str | None = None) -> set[int]:
@@ -91,12 +91,12 @@ def verify_init_data(
         user = json.loads(user_raw) if user_raw else None
     except ValueError as exc:
         raise ValueError("Invalid user JSON") from exc
-    if not isinstance(user, dict) or isinstance(user.get("id"), bool):
-        raise TypeError("Missing Telegram user")
-    try:
-        user_id = int(user["id"])
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Invalid Telegram user id") from exc
+    if not isinstance(user, dict) or "id" not in user:
+        raise ValueError("Missing Telegram user")
+    raw_uid = user.get("id")
+    if isinstance(raw_uid, bool) or not isinstance(raw_uid, int) or raw_uid <= 0:
+        raise ValueError("Invalid Telegram user id")
+    user_id = raw_uid
 
     allowed = _owner_ids(owner_raw)
     if not allowed or user_id not in allowed:

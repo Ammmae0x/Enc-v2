@@ -25,9 +25,10 @@ const env = vm.createContext({
 vm.runInContext(workflows.slice(workflows.indexOf("async function openWorkflowSimulator("), workflows.indexOf("\nexport {")), env);
 vm.runInContext(store.slice(store.indexOf("const GROUPS ="), store.indexOf("const PREVIEW_SOURCE_SETTINGS ="))+"\nthis.groups=GROUPS;",env);
 const media = env.groups.find(g => g.id === "media_os");
-assert.equal(media.keys.length, 13);
-assert.ok(media.keys.includes("wrapped_report_enabled"));
-assert.ok(media.keys.includes("workflow_engine_enabled"));
+assert.equal(media.keys.length, 16);
+for (const key of ["wrapped_report_enabled", "workflow_engine_enabled", "alerts_hub_enabled", "rbac_enabled", "telegram_webapp_enabled"]) {
+ assert.ok(media.keys.includes(key), `Missing Media OS setting ${key}`);
+}
 assert.equal(new Set(media.keys).size, media.keys.length);
 assert.ok(env.groups.filter(g => g.id !== "media_os").every(g => g.keys.every(k => !media.keys.includes(k))));
 (async () => {

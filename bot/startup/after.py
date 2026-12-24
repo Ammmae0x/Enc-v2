@@ -525,8 +525,9 @@ async def on_startup():
         from bot.workers.auto import maintenance
 
         maintenance.configure(scheduler)
-        from bot.utils import webhook_utils
+        from bot.utils import alerts_hub, webhook_utils
         await webhook_utils.load()
+        await alerts_hub.load()
         await start_dashboard()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()

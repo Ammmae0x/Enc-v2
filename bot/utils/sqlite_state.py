@@ -189,6 +189,18 @@ class WriteReceipt:
                     state.db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (store, key, *previous))
 
 
+BUILTIN_STORES: tuple[str, ...] = (
+    "webhooks",
+    "web_sessions",
+    "api_keys",
+    "alerts_hub",
+    "workflows",
+    "history_manual_tags",
+    "job_timelines",
+    "adaptive_calibration",
+)
+
+
 class State:
     def __init__(self, path, paths):
         if Path(path).exists() and Path(path).stat().st_size == 0:
@@ -218,11 +230,7 @@ class State:
                     db.execute("PRAGMA user_version=1")
                 elif version != 1:
                     raise ValueError(f"Unsupported state schema {version}")
-                db.execute("INSERT OR IGNORE INTO stores VALUES('webhooks')")
-                db.execute("INSERT OR IGNORE INTO stores VALUES('web_sessions')")
-                # Register only ordinary media report collections; no schema
-                # version change or new credential/session stores.
-                for store_name in ("workflows", "history_manual_tags", "job_timelines", "adaptive_calibration"):
+                for store_name in BUILTIN_STORES:
                     db.execute("INSERT OR IGNORE INTO stores VALUES(?)", (store_name,))
                 for name, filename in paths.items():
                     if db.execute(

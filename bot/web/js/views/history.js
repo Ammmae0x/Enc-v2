@@ -1,4 +1,4 @@
-import { req } from "../api.js";
+import { req, reqSnapshot } from "../api.js";
 import { svgDailyChart } from "../charts.js";
 import { historyQueryParams, refresh, secondaryPanelPlaceholder } from "../router.js";
 import { DASHBOARD_PRIVACY, S } from "../store.js";
@@ -805,27 +805,49 @@ async function openTimelineModal(jobId) {
  const dialog = studio("Job Lifecycle Time Machine");
  const body = el("div", "timeline-list");
  dialog.append(body);
- try {
-  const snap = await req("/api/timelines?job_id=" + encodeURIComponent(jobId));
-  const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId)));
-  if (!item) {
-   body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
-   return dialog;
+ let closed = false, active = null;
+ dialog.addEventListener("close", () => {
+  closed = true;
+  active?.abort();
+ }, { once: true });
+ async function load() {
+  if (closed || active) return;
+  const controller = new AbortController();
+  active = controller;
+  const status = el("p", "kpi-meta", "Loading timeline…");
+  status.setAttribute("role", "status");
+  body.replaceChildren(status);
+  try {
+   const snap = await reqSnapshot("/api/timelines?job_id=" + encodeURIComponent(jobId), controller.signal);
+   if (closed || controller.signal.aborted) return;
+   body.replaceChildren();
+   const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId)));
+   if (!item) {
+    body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
+    return dialog;
+   }
+   for (const ev of item.events || []) {
+    body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
+   }
+   const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
+   const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
+   const replayBtn = btn("Replay with Preset/CRF", async () => {
+    await req("/api/timelines/replay", { job_id: item.job_id, preset: replayPreset.value, crf: replayCrf.value });
+    toast("Replay spec prepared", "ok");
+   }, "btn sm primary");
+   const row = el("div", "cell-actions"); row.append(replayPreset, replayCrf, replayBtn);
+   dialog.append(row);
+  } catch (e) {
+   if (!closed && !controller.signal.aborted) {
+    const error = el("p", "kpi-meta", e.message || "Could not load timeline");
+    error.setAttribute("role", "alert");
+    body.replaceChildren(error, btn("Retry", load, "btn sm"));
+   }
+  } finally {
+   if (active === controller) active = null;
   }
-  for (const ev of item.events || []) {
-   body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
-  }
-  const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
-  const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
-  const replayBtn = btn("Replay with Preset/CRF", async () => {
-   await req("/api/timelines/replay", { job_id: item.job_id, preset: replayPreset.value, crf: replayCrf.value });
-   toast("Replay spec prepared", "ok");
-  }, "btn sm primary");
-  const row = el("div", "cell-actions"); row.append(replayPreset, replayCrf, replayBtn);
-  dialog.append(row);
- } catch (e) {
-  body.append(el("p", "kpi-meta", e.message || "Could not load timeline"));
  }
+ await load();
  return dialog;
 }
 

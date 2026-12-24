@@ -154,30 +154,33 @@ def _backfill_daily_history(
     now_ts: float | None = None,
 ) -> dict[str, dict[str, int]]:
     """Backfill compact per-day rollups from existing records and legacy `daily` totals."""
-    rollup: dict[str, dict[str, int]] = {}
+    observed: dict[date, dict[str, int]] = {}
     end = time.time() if now_ts is None else now_ts
     tz = get_display_tz()
     oldest = datetime.fromtimestamp(end, tz=tz).date() - timedelta(days=MAX_DAILY_HISTORY_DAYS - 1)
     # Skip only rows provably before the local-day window even across DST.
     utc_floor = datetime.combine(oldest, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
-    cutoff = oldest.isoformat()
     for rec in records:
         stamp = parse_history_timestamp(rec.get("timestamp"), tz=tz)
         if stamp is None or stamp > end or stamp < utc_floor:
             continue
         try:
-            key = datetime.fromtimestamp(stamp, tz=tz).date().isoformat()
+            day = datetime.fromtimestamp(stamp, tz=tz).date()
         except (OSError, OverflowError, ValueError):
             continue
-        if key < cutoff:
+        if day < oldest:
             continue
-        entry = rollup.get(key)
+        entry = observed.get(day)
         if entry is None:
             entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
-            rollup[key] = entry
+            observed[day] = entry
         entry["jobs"] += 1
         entry["input_bytes"] += _coerce_nonneg_int(rec.get("input_bytes"))
         entry["output_bytes"] += _coerce_nonneg_int(rec.get("output_bytes"))
+
+    # Date keys avoid repeated ISO serialization for every retained row.
+    # Preserve the persisted string-keyed format and legacy merging.
+    rollup = {day.isoformat(): entry for day, entry in observed.items()}
 
     def _merge_legacy_day(key: str, raw_entry: dict[str, Any]) -> None:
         norm = _normalize_day_key(key)
@@ -305,6 +308,8 @@ def _get_history_lock() -> asyncio.Lock:
 
 
 def _coerce_nonneg_int(val: Any) -> int:
+    if type(val) is int:
+        return max(0, val)
     try:
         return max(0, int(val or 0))
     except (ValueError, TypeError, OverflowError):

@@ -143,7 +143,7 @@ python scripts/transcribe_video.py /path/to/authorized-video.mp4 \
 
 This backend uses at most 30 seconds of PCM per native process
 (24-second cores and up to three seconds of overlap on both sides), VAD,
-CPU only, one thread and word-level timing. It groups words into subtitle
+CPU only, one thread by default and word-level timing. It groups words into subtitle
 cues after midpoint ownership and streams them to private temporary files.
 It uses the same sampled memory and deadline supervisor, with an additional
 native child high-water mark check. It does not replace the default
@@ -223,3 +223,30 @@ failure on Railway, and an insufficient budget is rejected; on an unbounded
 local environment the available container memory field may be null. Actual
 transcription repeats the runtime memory guard. Preflight is not
 a production deployment or successful inference.
+
+### Optional two-thread native inference
+
+For a separate local run with two available CPUs, append
+`--native-threads 2` to the whisper.cpp command. The default remains one
+thread and the faster-whisper backend stays unchanged. Preflight and the final
+JSON report the configured inference thread count. The model size, window
+size, beam, VAD, timing and sampled-memory guard are unchanged. Two threads may
+use more CPU; do not enable concurrent transcription and encoding based on
+this local benchmark.
+
+Both runs used the pinned small.en Q5_1 model, accurate profile, 512 MiB cap and
+the same two-CPU affinity subset. The 180-second digital-silence/normal-and-quiet
+JFK fixture above produced byte-identical SRT/TXT (six cues) on one and two
+threads. Wall time was 58.00s vs 44.12s (23.9% lower), with 481.4 MiB vs
+482.1 MiB sampled process-tree peak. This was one local paired run, not a
+Railway deployment or a general throughput guarantee.
+
+A second paired run used the first five utterances from the same public
+LibriSpeech validation sample (64.455s, 151 reference words), with the run
+order reversed. One and two threads produced 19 identical cues and
+byte-identical SRT/TXT; both had 13 word errors (8.61% WER).
+Wall time was 104.63s vs 74.27s (29.0% lower); sampled process-tree peaks
+were 483.2 and 484.0 MiB. A deliberate 128 MiB cap with two threads stopped
+with exit 1 and no published or partial sidecars. These are paired local
+measurements on two narrow speech fixtures, not a claim of general accuracy
+or safe concurrent work in a production container.

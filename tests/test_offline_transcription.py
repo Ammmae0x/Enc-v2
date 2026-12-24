@@ -180,7 +180,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 (root / name).touch()
             (root / "cli").chmod(0o700)
             args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
-                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0)
+                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0, native_threads=2)
             def fake_run(command, **_kwargs):
                 path = Path(command[command.index("-of") + 1] + ".json")
                 path.write_text(json.dumps({
@@ -195,6 +195,9 @@ class OfflineTranscriptionTests(unittest.TestCase):
                  patch("scripts.transcribe_video.subprocess.run", side_effect=fake_run) as launches:
                 cues = list(native_segments(args, root / "fixture.wav", root, 60, finished))
             self.assertEqual(launches.call_count, 2)
+            for call in launches.call_args_list:
+                command = call.args[0]
+                self.assertEqual(command[command.index("-t") + 1], "2")
             # First model's simulated hallucination on digital silence is never emitted.
             self.assertEqual(cues, [(49, 49.5, "hello")])
             self.assertEqual([call.kwargs.get("silent", False) for call in finished.call_args_list], [False, True, False])
@@ -228,10 +231,36 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 self.assertEqual(report["status"], "preflight_passed")
                 self.assertFalse(report["model_loaded"])
                 self.assertEqual(report["planned_windows"], 5)
+                self.assertEqual(report["inference_threads"], 1)
                 self.assertEqual(report["available_container_mib"], 768)
                 self.assertEqual(report["wall_timeout_seconds"], 900)
             self.assertFalse((root / "fixture.srt").exists())
             self.assertFalse((root / "fixture.txt").exists())
+
+    def test_native_preflight_reports_requested_thread_count(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("cli", "model.bin", "vad.bin"):
+                (root / name).write_bytes(b"test")
+            (root / "cli").chmod(0o700)
+            args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
+                                   vad_model=str(root / "vad.bin"), backend="whispercpp", profile="accurate",
+                                   audio_track=0, max_duration=3600, memory_mib=512, timeout=None,
+                                   native_threads=2)
+            with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
+                 patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
+                 patch("scripts.transcribe_video.probe_duration", return_value=120), \
+                 patch("scripts.transcribe_video.cgroup_available_mib", return_value=768):
+                report = preflight(args, root / "fixture.wav", root)
+            self.assertEqual(report["inference_threads"], 2)
+            self.assertEqual(report["planned_windows"], 5)
+
+    def test_native_thread_cli_validation(self):
+        for options in (["--native-threads", "3", "--backend", "whispercpp"],
+                        ["--native-threads", "2"]):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main(["example.wav", "--model", "example", *options])
+            self.assertEqual(raised.exception.code, 2)
 
     def test_preflight_rejects_incomplete_runtime_and_low_memory(self):
         with TemporaryDirectory() as tmp:

@@ -24,21 +24,28 @@ Then, with an existing output directory:
 ```sh
 .venv-stt/bin/python scripts/transcribe_video.py /path/to/authorized-video.mp4 \
     --model /path/to/base-en --output-dir /path/to/output \
-    --memory-mib 512 --timeout 900
+    --memory-mib 512 --profile balanced
 ```
 
 - First audio stream by default; choose a zero-based audio stream using
   `--audio-track`. English only, transcription rather than translation.
-- CPU INT8, one inference thread and one worker. FFmpeg decodes only 45-second
-  core windows with up to three seconds of context on either side; recognition
-  operates on 16 kHz mono PCM. The native PyAV file reader is not needed.
+- CPU INT8, one inference thread and one worker. The default `balanced`
+  profile uses 45-second core windows and beam size 3. Optionally set
+  `--profile accurate` for 24-second cores and beam size 5. Each core has
+  up to three seconds of context on either side; recognition operates on
+  16 kHz mono PCM. No native PyAV file reader is needed.
 - Word timestamps are assigned to one window according to their midpoint and
   converted to non-overlapping subtitle cues. VAD and confidence thresholds
   reduce non-speech hallucinations; they cannot guarantee perfect recognition.
   Speech around a window boundary can still be omitted or repeated if model
   timestamps disagree.
-- Default maximum source duration is 30 minutes; set `--max-duration` to a
-  value of at most 7200 seconds. Larger inputs are rejected, not truncated.
+- Default maximum source duration is one hour; set `--max-duration` to
+  at most 14400 seconds (four hours). Larger inputs are rejected, not
+  truncated. The default wall deadline scales with duration plus 120 seconds
+  (at least 900, at most 14400); override with `--timeout` if needed.
+  Subtitle cues are streamed to temporary files as they are recognized,
+  not accumulated in RAM, and published only on full success. Four hours
+  is the configurable upper limit, not a four-hour real-world benchmark.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,
   and checks visible container memory headroom (128 MiB reserve). It publishes
   sidecars only after successful completion. This is **not** a hard kernel
@@ -70,3 +77,33 @@ Before automatic bot integration, verify the exact deployed Python/runtime
 and model, real container headroom, longer varied authorized speech fixtures,
 cancellation and source lifetime. The current bot, live dashboard and
 production configuration are unchanged.
+
+
+## Profile comparison (local, not Railway)
+
+A 152.695-second fixture combined 15 different utterances from the public
+[LibriSpeech validation sample](https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy)
+(read English; one speaker, 335 reference words). The word-error metric
+uses lowercased words ignoring punctuation.
+
+| Model / profile | Word errors | WER | Peak sampled tree RSS |
+|---|---:|---:|---:|
+| base.en balanced | 38 | 11.34% | 400.9 MiB |
+| base.en accurate | 36 | 10.75% | 399.8 MiB |
+| small.en accurate (isolated 768 MiB cap) | 34 | 10.15% | 692.7 MiB |
+
+At the normal 512 MiB setting small.en was stopped before publishing sidecars.
+The isolated larger-cap measurement is **not** a recommendation to increase
+the production cap: on a 1 GiB service, existing bot and encoder memory plus
+the reserve can make small.en infeasible. The default remains base.en with
+balanced decoding. Accurate is an opt-in tradeoff: 48.7s on this fixture
+versus 32.47s balanced, for a small measured improvement on one speaker.
+No profile guarantees better recognition for every recording.
+
+The final streaming writer and accurate profile processed all 73 utterances
+from that dataset in a 517.535-second (8.6-minute) local recording: 111 cues,
+95 errors over 1150 reference words (8.26% WER), last cue ended at 8:37.050,
+peak sampled tree RSS 396.2 MiB, 147.4 seconds elapsed. This full-run timing
+was observed while another isolated comparison was running and is not an
+uncontended speed benchmark. The longer fixture is still clean read speech
+from one speaker, not proof of accuracy for noisy or overlapping dialogue.

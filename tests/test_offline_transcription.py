@@ -1,10 +1,14 @@
 """Pure regression coverage; no model, media download, or optional imports."""
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
-from scripts.transcribe_video import cgroup_available_mib, owned_cues, render_cues, windows
+from scripts.transcribe_video import (
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, owned_cues, render_cues,
+    time_budget, windows, write_cues,
+)
 
 
 class OfflineTranscriptionTests(unittest.TestCase):
@@ -13,6 +17,10 @@ class OfflineTranscriptionTests(unittest.TestCase):
         self.assertEqual(plan, [(0, 48, 0, 45), (42, 93, 45, 90), (87, 103, 90, 103)])
         with self.assertRaises(ValueError):
             list(windows(float("nan")))
+        core, beam = PROFILES["accurate"]
+        self.assertEqual(beam, 5)
+        self.assertEqual(list(windows(60, core)), [(0, 27, 0, 24), (21, 51, 24, 48), (45, 60, 48, 60)])
+        self.assertTrue(all(end - start <= 30 for start, end, *_ in windows(300, core)))
 
     def test_context_words_have_one_owner(self):
         word = lambda a, b, t: SimpleNamespace(start=a, end=b, word=t)
@@ -35,6 +43,39 @@ class OfflineTranscriptionTests(unittest.TestCase):
         self.assertIn("00:00:01,200 --> 00:00:02,000", srt)
         self.assertEqual((text, count), ("Hello\nworld\n", 2))
         self.assertEqual(render_cues([]), ("", "", 0))
+
+    def test_long_duration_budget_and_complete_window_coverage(self):
+        self.assertEqual(time_budget(10), 900)
+        self.assertEqual(time_budget(3600), 3720)
+        self.assertEqual(time_budget(MAX_DURATION), MAX_TIMEOUT)
+        plan = list(windows(MAX_DURATION))
+        self.assertEqual(plan[0][0], 0)
+        self.assertEqual(plan[-1][1], MAX_DURATION)
+        self.assertTrue(all(a[3] == b[2] for a, b in zip(plan, plan[1:])))
+        self.assertTrue(all(end - start <= 51 for start, end, *_ in plan))
+        with self.assertRaises(ValueError):
+            time_budget(MAX_DURATION + 1)
+
+    def test_streaming_cues_and_legacy_adapter_match(self):
+        cues = [(0.2, 1.2, "Hello"), (1.2, 3, "world")]
+        srt, txt = StringIO(), StringIO()
+        count = write_cues(iter(cues), srt, txt)
+        self.assertEqual((srt.getvalue(), txt.getvalue(), count), render_cues(cues))
+        self.assertEqual(srt.getvalue(), "1\n00:00:00,200 --> 00:00:01,200\nHello\n\n2\n00:00:01,200 --> 00:00:03,000\nworld\n")
+        self.assertEqual(txt.getvalue(), "Hello\nworld\n")
+
+    def test_streams_many_cues_without_materializing_transcript(self):
+        class Sink:
+            count = 0
+            largest = 0
+            def write(self, text):
+                self.count += 1
+                self.largest = max(self.largest, len(text))
+        srt, txt = Sink(), Sink()
+        cues = ((i * .5, i * .5 + .4, "word") for i in range(28_800))
+        self.assertEqual(write_cues(cues, srt, txt), 28_800)
+        self.assertEqual(txt.count, 28_800)
+        self.assertLess(srt.largest, 100)
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

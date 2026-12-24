@@ -806,8 +806,8 @@ async function openTimelineModal(jobId) {
  const body = el("div", "timeline-list");
  dialog.append(body);
  try {
-  const snap = await req("/api/timelines");
-  const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId);
+  const snap = await req("/api/timelines?job_id=" + encodeURIComponent(jobId));
+  const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId)));
   if (!item) {
    body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
    return dialog;

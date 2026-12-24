@@ -646,7 +646,7 @@ async def snapshot(path, query):
         return await asyncio.to_thread(ops.ops_snapshot)
     if path == "/api/timelines":
         from bot.utils.job_timeline import snapshot as timelines_snapshot
-        return await asyncio.to_thread(timelines_snapshot)
+        return await asyncio.to_thread(timelines_snapshot, job_id=query.get("job_id"))
     if path == "/api/alerts":
         from bot.utils.alerts_hub import loaded_snapshot
         return await loaded_snapshot()

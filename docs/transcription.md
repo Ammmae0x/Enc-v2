@@ -107,3 +107,56 @@ peak sampled tree RSS 396.2 MiB, 147.4 seconds elapsed. This full-run timing
 was observed while another isolated comparison was running and is not an
 uncontended speed benchmark. The longer fixture is still clean read speech
 from one speaker, not proof of accuracy for noisy or overlapping dialogue.
+
+## Optional native backend (whisper.cpp)
+
+The local CLI also accepts a pre-built, trusted Linux CPU
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) executable and an
+English-only, quantized GGML model plus a local
+[Silero VAD model](https://huggingface.co/ggml-org/whisper-vad).
+No native engine or model is installed automatically.
+
+```sh
+python scripts/transcribe_video.py /path/to/authorized-video.mp4 \
+    --backend whispercpp \
+    --whisper-cli /path/to/whisper-cli \
+    --model /path/to/ggml-small.en-q5_1.bin \
+    --vad-model /path/to/ggml-silero-v6.2.0.bin \
+    --profile accurate --memory-mib 512 --output-dir /path/to/output
+```
+
+This backend uses at most 30 seconds of PCM per native process
+(24-second cores and up to three seconds of overlap on both sides), VAD,
+CPU only, one thread and word-level timing. It groups words into subtitle
+cues after midpoint ownership and streams them to private temporary files.
+It uses the same sampled memory and deadline supervisor, with an additional
+native child high-water mark check. It does not replace the default
+faster-whisper backend. Model loading every window can be slower; choose
+the backend according to measured accuracy and available resources.
+
+Tested with whisper.cpp v1.9.6 (commit
+`96ec4d9823e9d0211944172da35f9f29134af990`), locally compiled for CPU,
+and official [small.en Q5_1 weights](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-small.en-q5_1.bin)
+(SHA256 `bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30`)
+with Silero v6.2.0. The native comparison used exactly the same 152.695s,
+335-word LibriSpeech recording:
+
+| Backend | Word errors / WER | Peak sampled process-tree RSS | Wall time |
+|---|---:|---:|---:|
+| faster-whisper base.en accurate | 36 / 10.75% | 399.8 MiB | 48.7s |
+| whisper.cpp small.en Q5_1 accurate | 28 / 8.36% | 484.7 MiB | 262.49s |
+
+Native whole-file decoding exceeded 512 MiB and was stopped; the bounded
+window implementation completed at the same cap. It generated 44 cues, last
+ended at 2:31.980. A four-second muted fixture produced zero cues; an
+intentional 128 MiB limit cancelled without publishing sidecars. SIGTERM
+cancellation was verified using a controlled local dummy child process:
+the supervisor exited and removed incomplete outputs with no live descendant.
+The native default deadline scales at 2.5 times source duration plus 120
+seconds (up to the same maximum). Measurements were local, with a brief
+concurrent muted/cancellation test, not Railway performance or a general WER
+claim. The native option reduces small-model memory substantially compared
+with the previous 692.7 MiB CTranslate2 small.en measurement, but is slower
+than realtime on this one-thread fixture. Keep the faster base.en path
+as default, and use native as an explicit quality-first option only when
+the memory and time budget allow.

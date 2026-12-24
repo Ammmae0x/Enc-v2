@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, owned_cues, render_cues,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, owned_cues, render_cues,
     time_budget, windows, write_cues,
 )
 
@@ -47,6 +47,8 @@ class OfflineTranscriptionTests(unittest.TestCase):
     def test_long_duration_budget_and_complete_window_coverage(self):
         self.assertEqual(time_budget(10), 900)
         self.assertEqual(time_budget(3600), 3720)
+        self.assertEqual(time_budget(3600, "whispercpp"), 9120)
+        self.assertEqual(time_budget(MAX_DURATION, "whispercpp"), MAX_TIMEOUT)
         self.assertEqual(time_budget(MAX_DURATION), MAX_TIMEOUT)
         plan = list(windows(MAX_DURATION))
         self.assertEqual(plan[0][0], 0)
@@ -76,6 +78,32 @@ class OfflineTranscriptionTests(unittest.TestCase):
         self.assertEqual(write_cues(cues, srt, txt), 28_800)
         self.assertEqual(txt.count, 28_800)
         self.assertLess(srt.largest, 100)
+
+    def test_native_word_offsets_and_overlap_ownership(self):
+        def entry(a, b, text):
+            return {"offsets": {"from": a, "to": b}, "text": text}
+        def data(entries):
+            return {"model": {"multilingual": False}, "params": {"language": "en"},
+                    "result": {"language": "en"}, "transcription": entries}
+        a = data([entry(22000, 23000, " first"), entry(24000, 25000, " second")])
+        b = data([entry(1000, 2000, " first"), entry(3000, 4000, " second"),
+                  entry(4000, 5000, " third"), entry(-1000, 20, " invalid")])
+        self.assertEqual(list(cpp_cues(a, 0, 27, 0, 24)), [(22, 23, "first")])
+        self.assertEqual(list(cpp_cues(b, 21, 51, 24, 48)), [(24, 26, "second third")])
+        self.assertEqual(list(cpp_cues(data([]), 0, 27, 0, 24)), [])
+        a["model"]["multilingual"] = True
+        with self.assertRaises(ValueError):
+            list(cpp_cues(a, 0, 27, 0, 24))
+
+    def test_native_cues_are_bounded_and_reject_invalid_offsets(self):
+        entries = [{"offsets": {"from": i*1000, "to": i*1000+200}, "text": " phrase"}
+                   for i in range(10)]
+        entries.append({"offsets": {"from": "bad", "to": 2000}, "text": "invalid"})
+        data = {"model": {"multilingual": False}, "params": {"language": "en"},
+                "result": {"language": "en"}, "transcription": entries}
+        cues = list(cpp_cues(data, 0, 20, 0, 20))
+        self.assertEqual(sum(len(t.split()) for _, _, t in cues), 10)
+        self.assertTrue(all(b-a <= 5 and len(t) <= 48 for a,b,t in cues))
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

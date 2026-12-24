@@ -11,7 +11,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from bot.utils import local_db_utils
 
@@ -167,17 +167,24 @@ def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: 
 
 
 def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, tile_h: int = 90) -> bytes:
-    """Render a deterministic lightweight preview strip when local frames aren't cached."""
+    """Render a labelled fallback, not a timeline of measured video frames."""
     digest = hashlib.sha256(seed.encode("utf-8", errors="replace")).digest()
     frames: list[Image.Image] = []
+    try:
+        font = ImageFont.load_default(size=max(10, min(16, tile_w // 10, tile_h // 4)))
+    except TypeError:  # Pillow 10.0 uses the fixed-size bundled font.
+        font = ImageFont.load_default()
     for idx in range(max(2, min(8, tiles))):
         r = 16 + (digest[(idx * 3) % len(digest)] % 90)
         g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
         b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
         im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
         draw = ImageDraw.Draw(im)
-        draw.rectangle([6, tile_h - 18, tile_w - 6, tile_h - 6], fill=(10, 15, 25))
-        draw.text((10, tile_h - 17), f"{int((idx + 0.5) * 100 / tiles)}%", fill=(226, 232, 240))
+        # A generated tile is not footage or evidence of sampled positions.
+        # Put the missing-data message in the image itself, even if the
+        # caller shows only the JPEG and no surrounding explanatory UI.
+        draw.rectangle([0, tile_h // 3, tile_w - 1, tile_h * 2 // 3], fill=(10, 15, 25))
+        draw.text((tile_w // 2, tile_h // 2), "No cached frame", font=font, anchor="mm", fill=(226, 232, 240))
         frames.append(im)
     return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
 

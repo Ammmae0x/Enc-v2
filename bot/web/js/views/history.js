@@ -725,7 +725,7 @@ function renderHistory(d) {
   td.append(heading, ...content);
   return td;
  };
- const rowSignature = JSON.stringify(items);
+ const rowSignature = JSON.stringify([items, d.job_timeline_enabled === true, d.storyboard_enabled === true]);
  const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
   && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
  const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {

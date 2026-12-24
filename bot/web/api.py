@@ -1025,9 +1025,9 @@ async def change(path, data):
             scale_filter=data.get("scale_filter"),
             loudness_profile=str(data.get("loudness_profile") or "passthrough"),
             dialogue_boost_downmix=bool(data.get("dialogue_boost_downmix", False)),
-            channels=int(data["channels"]) if data.get("channels") is not None and not isinstance(data.get("channels"), bool) else None,
-            audio_streams=data.get("audio_streams") if isinstance(data.get("audio_streams"), list) else None,
-            subtitle_streams=data.get("subtitle_streams") if isinstance(data.get("subtitle_streams"), list) else None,
+            channels=data.get("channels"),
+            audio_streams=data.get("audio_streams"),
+            subtitle_streams=data.get("subtitle_streams"),
             hygiene_tags=bool(data.get("hygiene_tags", False)),
             preserve_subtitles=bool(data.get("preserve_subtitles", False)),
             burn_subtitles=bool(data.get("burn_subtitles", False)),
@@ -1101,7 +1101,7 @@ async def change(path, data):
         tags = await asyncio.to_thread(
             storyboard.set_manual_tags,
             str(data.get("history_id") or ""),
-            data.get("tags") or [],
+            data.get("tags") if data.get("tags") is not None else [],
         )
         return {"ok": True, "history_id": str(data.get("history_id") or ""), "tags": tags}
     if path.startswith("/api/encode/"):

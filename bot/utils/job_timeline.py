@@ -84,11 +84,20 @@ def _clean_int(val: Any) -> int | None:
 def _trim_store_locked() -> None:
     while len(_jobs) > MAX_JOBS:
         _jobs.popitem(last=False)
-    while _jobs:
-        encoded = json.dumps(list(_jobs.values()), separators=(",", ":")).encode("utf-8")
-        if len(encoded) <= MAX_STORE_BYTES:
+    # The JSON array is two bracket bytes, plus the encoded records and
+    # exactly one comma between neighbours. Measure each record only once.
+    if not _jobs:
+        return
+    sizes = [
+        len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
+        for record in _jobs.values()
+    ]
+    total = 2 + sum(sizes) + len(sizes) - 1
+    for size in sizes:
+        if total <= MAX_STORE_BYTES:
             break
         _jobs.popitem(last=False)
+        total -= size + (1 if _jobs else 0)
 
 
 def _ensure_loaded_locked() -> None:

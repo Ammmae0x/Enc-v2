@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
 import threading
 import time
@@ -67,27 +68,37 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
             _loaded = False
 
 
+def _finite_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def compute_auto_tags(record: dict[str, Any]) -> list[str]:
     """Derive deterministic smart tags from a history record."""
     if not isinstance(record, dict):
         return []
     tags: list[str] = []
-    saved = record.get("saved_pct")
+    saved = _finite_number(record.get("saved_pct"))
     if saved is None:
-        in_b = float(record.get("input_bytes") or 0)
-        out_b = float(record.get("output_bytes") or 0)
-        if in_b > 0 and out_b > 0:
+        in_b = _finite_number(record.get("input_bytes"))
+        out_b = _finite_number(record.get("output_bytes"))
+        if in_b is not None and out_b is not None and in_b > 0 and out_b > 0:
             saved = ((in_b - out_b) / in_b) * 100.0
     if isinstance(saved, (int, float)) and saved >= 50.0:
         tags.append("#huge-saving")
     if record.get("hdr") or record.get("is_hdr") or str(record.get("category") or "").lower() == "hdr_10bit":
         tags.append("#hdr")
-    height = record.get("height")
+    height = _finite_number(record.get("height"))
     if isinstance(height, (int, float)) and height >= 1800:
         tags.append("#4k")
-    media_s = float(record.get("media_seconds") or 0)
-    enc_s = float(record.get("encode_seconds") or 0)
-    if media_s > 0 and enc_s > 0 and (enc_s / media_s) >= 2.0:
+    media_s = _finite_number(record.get("media_seconds"))
+    enc_s = _finite_number(record.get("encode_seconds"))
+    if media_s is not None and enc_s is not None and media_s > 0 and enc_s > 0 and (enc_s / media_s) >= 2.0:
         tags.append("#slow")
     if record.get("remuxed"):
         tags.append("#remuxed")
@@ -107,7 +118,9 @@ def set_manual_tags(history_id: str, tags: list[str]) -> list[str]:
     hid = str(history_id or "").strip()
     if not hid or len(hid) > 64:
         raise ValueError("Invalid history_id")
-    cleaned = list(dict.fromkeys(normalize_tag(t) for t in (tags or [])))[:MAX_TAGS_PER_ITEM]
+    if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
+        raise ValueError("tags must be a list of strings")
+    cleaned = list(dict.fromkeys(normalize_tag(t) for t in tags))[:MAX_TAGS_PER_ITEM]
     with _lock:
         _ensure_loaded_locked()
         updated = dict(_manual_tags)

@@ -47,6 +47,31 @@ class StudioPlan:
         return asdict(self)
 
 
+def _validate_streams(streams: list[dict[str, Any]] | None, label: str) -> None:
+    if streams is None:
+        return
+    if not isinstance(streams, list):
+        raise ValueError(f"{label} must be a list")
+    for stream in streams:
+        if not isinstance(stream, dict):
+            raise ValueError(f"{label} entries must be objects")
+        for field in ("tags", "disposition"):
+            if stream.get(field) is not None and not isinstance(stream[field], dict):
+                raise ValueError(f"{label} {field} must be an object")
+
+
+def _channel_count(value: Any) -> int:
+    # FFprobe can omit channels for an unknown layout. Do not coerce booleans
+    # or truncate floating point input into an apparently valid layout.
+    if value is None:
+        return 0
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or not 0 <= value <= 64:
+        raise ValueError("channels must be an integer between 0 and 64")
+    return value
+
+
 def build_audio_hygiene_args(
     *,
     loudness_profile: str = "passthrough",
@@ -65,9 +90,10 @@ def build_audio_hygiene_args(
     disp_args: list[str] = []
     warnings: list[str] = []
 
-    effective_channels = int(channels) if channels is not None else 0
-    if channels is None and audio_streams:
-        effective_channels = int(audio_streams[0].get("channels") or 0)
+    _validate_streams(audio_streams, "audio_streams")
+    effective_channels = _channel_count(channels)
+    if not effective_channels and audio_streams:
+        effective_channels = _channel_count(audio_streams[0].get("channels"))
     if dialogue_boost_downmix:
         if effective_channels >= 6:
             af.append(DIALOGUE_BOOST_DOWNMIX)
@@ -126,6 +152,7 @@ def build_subtitle_hygiene_args(
     meta_args: list[str] = []
     disp_args: list[str] = []
     warnings: list[str] = []
+    _validate_streams(subtitle_streams, "subtitle_streams")
     if not subtitle_streams:
         return sub_args, meta_args, disp_args, warnings
 
@@ -204,6 +231,11 @@ def build_studio_plan(
     available_filters: frozenset[str] | None = None,
 ) -> StudioPlan:
     """Assemble full video + audio + subtitle studio plan (no-op when options are off)."""
+    _validate_streams(audio_streams, "audio_streams")
+    _validate_streams(subtitle_streams, "subtitle_streams")
+    inferred_channels = _channel_count(channels)
+    if not inferred_channels and audio_streams:
+        inferred_channels = _channel_count(audio_streams[0].get("channels"))
     pp = preprocess_studio.plan_preprocessing(
         profile,
         hdr_mode=hdr_mode,
@@ -214,9 +246,6 @@ def build_studio_plan(
         scale_filter=scale_filter,
         available_filters=available_filters,
     )
-    inferred_channels = channels
-    if inferred_channels is None and audio_streams:
-        inferred_channels = int(audio_streams[0].get("channels") or 0) or None
     af, a_meta, a_disp, a_warn = build_audio_hygiene_args(
         loudness_profile=loudness_profile,
         channels=inferred_channels,

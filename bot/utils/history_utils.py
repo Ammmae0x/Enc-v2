@@ -1228,7 +1228,7 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
 
 
 def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | None = None) -> str:
-    """Render a dark-theme Pillow bar chart comparing Raw vs Encoded GB across presets or recent jobs."""
+    """Render a dark-theme Pillow bar chart using an appropriate binary size unit."""
     import os
 
     from PIL import Image, ImageDraw, ImageFont
@@ -1238,19 +1238,27 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
         raise ValueError("No encode history records available for chart.")
 
     # Choose per-group bars when >= 2 groups exist, else recent 8 individual jobs
-    bars: list[tuple[str, float, float]] = []
+    bars: list[tuple[str, int, int]] = []
     measured_groups = [g for g in st["groups"] if g["measured_size_jobs"]]
     if len(measured_groups) >= 2:
-        subtitle = "Raw vs Encoded Size (GB) by Preset / Codec"
+        scope = "by Preset / Codec"
         for g in measured_groups[:8]:
-            bars.append((str(g["label"])[:14], g["in_bytes"] / (1024**3), g["out_bytes"] / (1024**3)))
+            bars.append((str(g["label"])[:14], g["in_bytes"], g["out_bytes"]))
     else:
-        subtitle = "Raw vs Encoded Size (GB) — Recent Measured Jobs"
+        scope = "— Recent Measured Jobs"
         measured_rows = [r for r in st["records"] if _coerce_nonneg_int(r.get("input_bytes")) > 0 and _coerce_nonneg_int(r.get("output_bytes")) > 0]
         for idx, r in enumerate(measured_rows[-8:], start=1):
             nm = str(r.get("name") or f"Job {idx}")
             short = (nm[:12] + "…") if len(nm) > 13 else nm
-            bars.append((short, _coerce_nonneg_int(r.get("input_bytes")) / (1024**3), _coerce_nonneg_int(r.get("output_bytes")) / (1024**3)))
+            bars.append((short, _coerce_nonneg_int(r.get("input_bytes")), _coerce_nonneg_int(r.get("output_bytes"))))
+    peak_bytes = max((max(raw, encoded) for _, raw, encoded in bars), default=0)
+    unit, divisor = next(
+        ((label, scale) for label, scale in (
+            ("GiB", 1024**3), ("MiB", 1024**2), ("KiB", 1024), ("B", 1)
+        ) if peak_bytes >= scale),
+        ("B", 1),
+    )
+    subtitle = f"Raw vs Encoded Size ({unit}) {scope}"
     coverage = st["measured_size_jobs"]
     if coverage:
         delta = st["measured_input_bytes"] - st["measured_output_bytes"]
@@ -1293,13 +1301,13 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
 
         # Legend
         draw.rectangle([w - 220, 22, w - 204, 36], fill=(92, 134, 214))
-        draw.text((w - 196, 21), "Raw GB", font=f_lbl, fill=(220, 228, 240))
+        draw.text((w - 196, 21), f"Raw {unit}", font=f_lbl, fill=(220, 228, 240))
         draw.rectangle([w - 115, 22, w - 99, 36], fill=(54, 194, 132))
-        draw.text((w - 91, 21), "Encoded GB", font=f_lbl, fill=(220, 228, 240))
+        draw.text((w - 91, 21), f"Encoded {unit}", font=f_lbl, fill=(220, 228, 240))
 
         # Plot area
         px1, py1, px2, py2 = 68, 102, w - 34, h - 72
-        max_val = max(max(a, b) for _, a, b in bars) if bars else 1.0
+        max_val = peak_bytes / divisor if bars else 1.0
         max_val = max(0.01, max_val * 1.15)
 
         for step in range(5):
@@ -1313,10 +1321,10 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
         slot_w = (px2 - px1) / max(1, n)
         bar_w = max(12, min(36, int(slot_w * 0.32)))
 
-        for idx, (lbl, raw_gb, enc_gb) in enumerate(bars):
+        for idx, (lbl, raw_bytes, enc_bytes) in enumerate(bars):
             cx = int(px1 + (idx + 0.5) * slot_w)
-            h_raw = max(2, int((raw_gb / max_val) * (py2 - py1)))
-            h_enc = max(2, int((enc_gb / max_val) * (py2 - py1)))
+            h_raw = max(2, int((raw_bytes / divisor / max_val) * (py2 - py1)))
+            h_enc = max(2, int((enc_bytes / divisor / max_val) * (py2 - py1)))
 
             draw.rounded_rectangle([cx - bar_w - 3, py2 - h_raw, cx - 3, py2], radius=4, fill=(92, 134, 214))
             draw.rounded_rectangle([cx + 3, py2 - h_enc, cx + bar_w + 3, py2], radius=4, fill=(54, 194, 132))

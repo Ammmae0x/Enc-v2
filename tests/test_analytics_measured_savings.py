@@ -90,3 +90,49 @@ def test_telegram_stats_and_chart_use_measured_pairs(monkeypatch, tmp_path):
     assert out.exists()
     assert any("Growth" in text and "1/2 size samples" in text for text in labels)
     assert not any("Legacy" in text for text in labels)
+
+
+def test_history_chart_selects_scale_for_small_files(monkeypatch, tmp_path):
+    from PIL import ImageDraw
+
+    records = [
+        {"name": "Small sample", "preset": "fast", "input_bytes": 20 * 1024,
+         "output_bytes": 5 * 1024, "timestamp": 1_800_000_000},
+    ]
+    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    labels = []
+    bars = []
+    original_text = ImageDraw.ImageDraw.text
+    original_bar = ImageDraw.ImageDraw.rounded_rectangle
+
+    def text(self, xy, value, *args, **kwargs):
+        labels.append(value)
+        return original_text(self, xy, value, *args, **kwargs)
+
+    def bar(self, xy, *args, **kwargs):
+        bars.append(xy)
+        return original_bar(self, xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rounded_rectangle", bar)
+    history_utils.render_history_chart(str(tmp_path / "small.png"))
+    assert "Raw KiB" in labels and "Encoded KiB" in labels
+    raw_height, encoded_height = (box[3] - box[1] for box in bars)
+    assert raw_height > 200 and encoded_height > 40
+    assert 3.9 < raw_height / encoded_height < 4.1
+
+    # Every scale uses the same unit in the heading and legend.
+    for power, unit in ((0, "B"), (2, "MiB"), (3, "GiB")):
+        records[0].update(input_bytes=3 * 1024**power, output_bytes=1024**power)
+        labels.clear()
+        bars.clear()
+        history_utils.render_history_chart(str(tmp_path / f"scale-{power}.png"))
+        assert f"Raw {unit}" in labels and f"Encoded {unit}" in labels
+        assert any(f"Size ({unit})" in text for text in labels)
+
+    records[0].pop("output_bytes")
+    labels.clear()
+    bars.clear()
+    history_utils.render_history_chart(str(tmp_path / "unknown.png"))
+    assert not bars
+    assert any("Storage change unknown" in text for text in labels)

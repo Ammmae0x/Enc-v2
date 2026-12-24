@@ -650,7 +650,6 @@ function renderHistory(d) {
  } else {
   viewActions.replaceChildren(expBtn, refreshHistory, ...(wrapped ? [wrapped] : []));
  }
- const kpi = el("section", "kpi-grid");
  const count = sum.total_jobs ?? totalCount;
  const measured = Number.isInteger(sum.measured_size_jobs) ? sum.measured_size_jobs : null;
  const net = measured != null ? sum.measured_saved_bytes : sum.total_saved_bytes;
@@ -660,12 +659,20 @@ function renderHistory(d) {
  const netDetail = [];
  if (Number.isFinite(pct)) netDetail.push(net === 0 ? "No net size change" : `${pct.toFixed(1)}% ${net < 0 ? "growth" : "reduction"}`);
  if (measured != null) netDetail.push(`${measured}/${count} jobs with both sizes`);
- kpi.append(
-  kpiCard("Filtered Jobs", String(sum.total_jobs ?? d.total ?? 0), `Remux: ${sum.remux_count || 0} · SW Fallback: ${sum.fallback_count || 0}`),
-  kpiCard(measured != null && measured < count ? "Recorded Volume" : "Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`),
-  kpiCard(net < 0 ? "Net Growth" : "Net Saved", fmtBytes(Number.isFinite(net) ? Math.abs(net) : null), netDetail.join(" · ") || "—"),
-  kpiCard("Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes")
- );
+ const summaryCards = [
+  ["Filtered Jobs", String(sum.total_jobs ?? d.total ?? 0), `Remux: ${sum.remux_count || 0} · SW Fallback: ${sum.fallback_count || 0}`],
+  [measured != null && measured < count ? "Recorded Volume" : "Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`],
+  [net < 0 ? "Net Growth" : "Net Saved", fmtBytes(Number.isFinite(net) ? Math.abs(net) : null), netDetail.join(" · ") || "—"],
+  ["Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes"]
+ ];
+ // Compare exactly the visible summary strings, not unrelated history fields.
+ const summaryKey = JSON.stringify(summaryCards);
+ let kpi = root.querySelector(".history-kpi-grid");
+ if (!kpi || kpi.dataset.historySummary !== summaryKey) {
+  kpi = el("section", "kpi-grid history-kpi-grid");
+  kpi.dataset.historySummary = summaryKey;
+  kpi.append(...summaryCards.map(card => kpiCard(...card)));
+ }
  const nodes = [kpi];
  if (Number(life.total_jobs || 0) > Number(life.retained_records || 0)) {
   const parts = [
@@ -675,8 +682,14 @@ function renderHistory(d) {
   if (life.total_saved_bytes != null) parts.push(`Lifetime saved: ${fmtBytes(life.total_saved_bytes)}`);
   nodes.push(el("div", "kpi-meta num spacer-bot", parts.join(" · ")));
  }
- const chartCard = el("section", "card");
- chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
+ const chartKey = JSON.stringify(Array.isArray(d.daily)
+  ? d.daily.map(row => [row?.date, row?.saved_gb, row?.jobs]) : []);
+ let chartCard = root.querySelector(".history-daily-chart");
+ if (!chartCard || chartCard.dataset.historyChart !== chartKey) {
+  chartCard = el("section", "card history-daily-chart");
+  chartCard.dataset.historyChart = chartKey;
+  chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
+ }
  const toolbarKey = JSON.stringify([frozenQs, fac.presets || [], fac.codecs || [], fac.categories || []]);
  let bar = root.querySelector(".history-toolbar"), qIn = bar?.querySelector(".history-search");
  if (!bar || bar.dataset.historyToolbar !== toolbarKey || !qIn) {

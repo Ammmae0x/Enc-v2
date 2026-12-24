@@ -1235,17 +1235,34 @@ def _normalize_telegram_jpeg(
 
     os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
     tmp_out = f"{dst_path}.{uuid.uuid4().hex[:8]}.tmp"
-    raw_img = None
-    work_img = None
-    rgb_img = None
-    resized = None
+    owned_images = {}
+
+    def track_image(image):
+        if image is not source_image:
+            owned_images[id(image)] = image
+        return image
+
+    def release_image(image):
+        # Objects may alias each other (e.g. the RGB source is already
+        # upright). Close each owned handle exactly once, never the caller's.
+        owned = owned_images.pop(id(image), None)
+        if owned is not None:
+            try:
+                owned.close()
+            except Exception:
+                pass
+
     try:
-        raw_img = source_image if source_image is not None else Image.open(src_path)
+        raw_img = track_image(source_image if source_image is not None else Image.open(src_path))
         # EXIF transpose copies the entire image even if no transform is needed.
         # The source's pixels remain unchanged, whether owned or borrowed.
         needs_transpose = ImageOps is not None and raw_img.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
-        work_img = ImageOps.exif_transpose(raw_img) if needs_transpose else raw_img
-        rgb_img = work_img if work_img.mode == "RGB" else work_img.convert("RGB")
+        work_img = track_image(ImageOps.exif_transpose(raw_img)) if needs_transpose else raw_img
+        if work_img is not raw_img:
+            release_image(raw_img)
+        rgb_img = work_img if work_img.mode == "RGB" else track_image(work_img.convert("RGB"))
+        if rgb_img is not work_img:
+            release_image(work_img)
         w, h = rgb_img.size
         if w <= 0 or h <= 0:
             return None
@@ -1266,8 +1283,9 @@ def _normalize_telegram_jpeg(
                 new_w = max(1, int(math.floor(new_w * ratio)))
                 new_h = max(1, int(math.floor(new_h * ratio)))
             resampling = getattr(Image, "Resampling", Image).LANCZOS
-            resized = rgb_img.resize((new_w, new_h), resampling)
-            target = resized
+            target = track_image(rgb_img.resize((new_w, new_h), resampling))
+            if target is not rgb_img:
+                release_image(rgb_img)
 
         save_extra = {"subsampling": subsampling} if subsampling is not None else {}
         saved = False
@@ -1283,14 +1301,8 @@ def _normalize_telegram_jpeg(
     except Exception:
         return None
     finally:
-        closed_handles = set()
-        for handle in (resized, rgb_img, work_img, raw_img):
-            if handle is not None and handle is not source_image and id(handle) not in closed_handles:
-                closed_handles.add(id(handle))
-                try:
-                    handle.close()
-                except Exception:
-                    pass
+        for handle in tuple(owned_images.values()):
+            release_image(handle)
         if os.path.exists(tmp_out):
             try:
                 os.remove(tmp_out)

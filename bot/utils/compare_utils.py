@@ -484,6 +484,32 @@ def _format_psnr_val(val: float | None) -> str:
     return f"{val:.2f} dB"
 
 
+def _aligned_compare_crop(image, size, box, resample):
+    """Return exactly the resize-then-crop pixels without a full integer upscale."""
+    if image.size == size:
+        return image.crop(box)
+    iw, ih = image.size
+    ow, oh = size
+    factor = ow // iw if iw else 0
+    # Bicubic needs two input pixels of support on either side. An exact
+    # integer scale keeps the interpolation phase identical after translating
+    # by whole input pixels; arbitrary ratios retain the full resize path.
+    if (factor in (2, 3, 4) and (iw * factor, ih * factor) == size
+            and resample == getattr(Image, "Resampling", Image).BICUBIC):
+        left, top, right, bottom = box
+        x0 = max(0, left // factor - 2)
+        y0 = max(0, top // factor - 2)
+        x1 = min(iw, (right + factor - 1) // factor + 2)
+        y1 = min(ih, (bottom + factor - 1) // factor + 2)
+        if (x1 - x0) * (y1 - y0) < iw * ih:
+            with image.crop((x0, y0, x1, y1)) as region:
+                with region.resize(((x1 - x0) * factor, (y1 - y0) * factor), resample=resample) as aligned:
+                    return aligned.crop((left - x0 * factor, top - y0 * factor,
+                                         right - x0 * factor, bottom - y0 * factor))
+    with image.resize(size, resample=resample) as aligned:
+        return aligned.crop(box)
+
+
 def render_compare_png(
     frame_pairs: list[tuple[float, int, str, str]],
     out_path: str,
@@ -598,7 +624,6 @@ def render_compare_png(
             enc_im = None
             src_rgb = None
             enc_rgb = None
-            enc_aligned = None
             src_crop = None
             enc_crop = None
             src_zoom = None
@@ -646,11 +671,7 @@ def render_compare_png(
                 src_zoom = src_crop.resize((tile_w, tile_h), resample=nearest_resample)
 
                 enc_rgb = enc_im if enc_im.mode == "RGB" else enc_im.convert("RGB")
-                if enc_rgb.size != (sw, sh):
-                    enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
-                else:
-                    enc_aligned = enc_rgb
-                enc_crop = enc_aligned.crop(box)
+                enc_crop = _aligned_compare_crop(enc_rgb, (sw, sh), box, bicubic_resample)
                 enc_zoom = enc_crop.resize((tile_w, tile_h), resample=nearest_resample)
 
                 y_pos = header_h + pad + row_idx * (tile_h + pad)
@@ -680,8 +701,6 @@ def render_compare_png(
                 for img_obj in (src_zoom, enc_zoom, src_crop, enc_crop):
                     if img_obj is not None:
                         img_obj.close()
-                if enc_aligned is not None and enc_aligned is not enc_rgb:
-                    enc_aligned.close()
                 if src_rgb is not None and src_rgb is not src_im:
                     src_rgb.close()
                 if enc_rgb is not None and enc_rgb is not enc_im:

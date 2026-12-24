@@ -39,7 +39,7 @@ def test_compare_converts_only_non_rgb_frames(monkeypatch, tmp_path, mode):
 def test_compare_releases_source_before_full_encoded_alignment(monkeypatch, tmp_path, mode):
     source = tmp_path / "source.png"
     encoded = tmp_path / "encoded.png"
-    with Image.new(mode, (1280, 720), "red") as im:
+    with Image.new(mode, (1000, 560), "red") as im:
         im.save(source)
     with Image.new("RGB", (640, 360), "blue") as im:
         im.save(encoded)
@@ -70,7 +70,7 @@ def test_compare_releases_source_before_full_encoded_alignment(monkeypatch, tmp_
 
     def observe_resize(image, size, *args, **kwargs):
         nonlocal full_alignments
-        if size == (1280, 720) and image.size == (640, 360):
+        if size == (1000, 560) and image.size == (640, 360):
             full_alignments += 1
             assert opened_sources and all(id(im) in closed for im in opened_sources)
             assert all(id(im) in closed for im in converted_sources)

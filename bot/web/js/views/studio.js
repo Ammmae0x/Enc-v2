@@ -907,30 +907,78 @@ function openPresetComposer(baseCmd = "") {
  const diffBox = el("p", "kpi-meta");
  const warnBox = el("p", "kpi-meta");
 
- const updatePreview = async () => {
+ const copyButton = btn("Copy Command", () => navigator.clipboard?.writeText(preview.textContent), "btn sm primary");
+ let planKey = null, extra = [], debounce = null, requestController = null, revision = 0, closed = false;
+ // Quote FFmpeg argv (notably filter graphs) as individual POSIX shell arguments.
+ const quoteArg = value => {
+  const token = String(value);
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(token) ? token : "'" + token.replace(/'/g, "'\\''") + "'";
+ };
+ const renderPreview = () => {
   const pixFmt = bitDepth.value === "10" ? "yuv420p10le" : "yuv420p";
   const baseParts = ["ffmpeg", "-i", "input.mkv", "-c:v", codec.value, "-preset", speed.value, "-crf", crf.value, "-pix_fmt", pixFmt];
-  let extra = [];
-  try {
-   const res = await req("/api/studio/plan", {
-    container: "mkv",
-    hdr_mode: hdr.value,
-    denoise_preset: denoise.value,
-    scale_filter: scale.value,
-    loudness_profile: lufs.value,
-    hygiene_tags: hygiene.checked,
-   });
-   if (Array.isArray(res?.ffmpeg_args)) extra = res.ffmpeg_args;
-   warnBox.textContent = (res?.plan?.warnings || []).join(" · ") || "No validation warnings.";
-  } catch (_) {
-   warnBox.textContent = "Preview built locally (server studio planner unavailable).";
-  }
-  const cmdStr = [...baseParts, ...extra, "output.mkv"].join(" ");
+  const cmdStr = [...baseParts, ...extra, "output.mkv"].map(quoteArg).join(" ");
   preview.textContent = cmdStr;
   diffBox.textContent = baseCmd ? (cmdStr === baseCmd ? "Identical to base preset." : "Modified vs base preset: " + baseCmd.slice(0, 64)) : "New composed command.";
  };
+ const updatePreview = (immediate = false) => {
+  if (closed) return;
+  const payload = {
+   container: "mkv",
+   hdr_mode: hdr.value,
+   denoise_preset: denoise.value,
+   scale_filter: scale.value,
+   loudness_profile: lufs.value,
+   hygiene_tags: hygiene.checked,
+  };
+  // CRF, codec, bit depth and encoder speed only change local argv; no server
+  // planner call is necessary if its own inputs have not changed.
+  const key = JSON.stringify(payload);
+  if (key === planKey) {
+   renderPreview();
+   return;
+  }
+  planKey = key;
+  const generation = ++revision;
+  if (debounce !== null) clearTimeout(debounce);
+  requestController?.abort();
+  requestController = null;
+  extra = [];
+  copyButton.disabled = true;
+  warnBox.textContent = "Validating Studio options…";
+  renderPreview();
+  const requestPlan = async () => {
+   debounce = null;
+   const controller = new AbortController();
+   requestController = controller;
+   try {
+    const res = await req("/api/studio/plan", payload, controller.signal);
+    if (closed || generation !== revision || controller.signal.aborted) return;
+    if (!Array.isArray(res?.ffmpeg_args)) throw new Error("Invalid Studio plan");
+    extra = res.ffmpeg_args;
+    warnBox.textContent = (res?.plan?.warnings || []).join(" · ") || "No validation warnings.";
+   } catch (_) {
+    if (closed || generation !== revision || controller.signal.aborted) return;
+    warnBox.textContent = "Preview built locally (server studio planner unavailable).";
+   } finally {
+    if (!closed && generation === revision && !controller.signal.aborted) {
+     requestController = null;
+     copyButton.disabled = false;
+     renderPreview();
+    }
+   }
+  };
+  if (immediate === true) requestPlan();
+  else debounce = setTimeout(requestPlan, 180);
+ };
+ dialog.addEventListener("close", () => {
+  closed = true;
+  ++revision;
+  if (debounce !== null) clearTimeout(debounce);
+  requestController?.abort();
+ }, { once: true });
 
- for (const ctl of [codec, bitDepth, speed, scale, hdr, denoise, lufs, hygiene]) ctl.addEventListener("change", updatePreview);
+ for (const ctl of [codec, bitDepth, speed, scale, hdr, denoise, lufs, hygiene]) ctl.addEventListener("change", () => updatePreview());
  const grid = el("div", "studio-grid");
  const wrap = (label, node) => { const f = el("label", "field"); f.append(el("span", "field-label", label), node); return f; };
  grid.append(
@@ -945,8 +993,8 @@ function openPresetComposer(baseCmd = "") {
   wrap("Subtitle/ISO-639 Hygiene", hygiene),
  );
  dialog.append(grid, el("div", "card-label", "Live FFmpeg Command"), preview, diffBox, warnBox);
- dialog.append(btn("Copy Command", () => navigator.clipboard?.writeText(preview.textContent), "btn sm primary"));
- updatePreview();
+ dialog.append(copyButton);
+ updatePreview(true);
  return dialog;
 }
 

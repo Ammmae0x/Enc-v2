@@ -506,6 +506,7 @@ async def deliver(ctx: tc.TranscodeJob):
             ctx.name,
             _err_detail or "Upload failed",
             job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
             err_type="UPLOAD",
         )
         tc._record_quiet_job_outcome(ok=False)

@@ -222,8 +222,29 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
         return 0
 
 
-async def record_failure(*args, **kwargs):
-    """Serialize file-backed failure records with restore, returning callbacks and Mongo mirrors to the event loop."""
+_RECENT_FAILURE_WINDOW_SECONDS = 600
+
+
+def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
+    """Count only actual recent failure rows instead of lifetime retained rows."""
+    recent = []
+    for row in records:
+        if not isinstance(row, dict) or row.get("err_type") in ("CANCELLED", "SHUTDOWN"):
+            continue
+        try:
+            timestamp = float(row.get("timestamp"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if now - _RECENT_FAILURE_WINDOW_SECONDS <= timestamp <= now:
+            recent.append(row)
+    return {
+        "recent_failures": len(recent),
+        "oom_events_recent": sum(row.get("category") == "OOM" for row in recent),
+    }
+
+
+async def record_failure(*args, timeline_job_id=None, **kwargs):
+    """Serialize the failure write; do not hold config_lock during optional reporting."""
     import asyncio
     from bot import config_lock
     from bot.utils import db_utils
@@ -241,7 +262,7 @@ async def record_failure(*args, **kwargs):
             _callbacks=callbacks,
         ))
         try:
-            return await asyncio.shield(task)
+            result = await asyncio.shield(task)
         except asyncio.CancelledError:
             await asyncio.gather(task, return_exceptions=True)
             raise
@@ -250,35 +271,40 @@ async def record_failure(*args, **kwargs):
                 db_utils.schedule_mongo_mirror(data, db)
             for callback in callbacks:
                 callback()
-            try:
-                from bot.utils import alerts_hub, job_timeline
+        metrics = _recent_failure_metrics(
+            getattr(facade._bot, "failed_jobs", None) or (), now=facade.time.time(),
+        )
+        metrics["queue_length"] = len(getattr(facade._bot, "queue", None) or ())
 
-                if job_timeline.is_enabled() and args:
-                    qid_arg = args[0]
-                    name_arg = args[1] if len(args) > 1 else ""
-                    reason_arg = args[2] if len(args) > 2 else ""
-                    await asyncio.to_thread(
-                        job_timeline.record_event,
-                        str(qid_arg),
-                        "failed",
-                        detail=str(reason_arg or "")[:160],
-                        meta={"name": str(name_arg or "")},
-                        persist=True,
-                    )
-                if alerts_hub.is_enabled():
-                    failed_list = list(getattr(facade._bot, "failed_jobs", None) or ())
-                    oom_recent = sum(
-                        1 for f in failed_list[-10:] if isinstance(f, dict) and f.get("category") == "OOM"
-                    )
-                    await alerts_hub.evaluate_and_notify(
-                        {
-                            "recent_failures": len(failed_list),
-                            "oom_events_recent": oom_recent,
-                            "queue_length": len(getattr(facade._bot, "queue", None) or ()),
-                        }
-                    )
-            except Exception:  # noqa: BLE001
-                pass
+    # Only run optional reporting for a completed failure record. Cancellation
+    # and shutdown are normal lifecycle events, not failed encode alerts.
+    if kwargs.get("err_type") not in ("CANCELLED", "SHUTDOWN"):
+        try:
+            from bot.utils import job_timeline
+
+            qid = args[0] if args else kwargs.get("queue_id")
+            name = args[1] if len(args) > 1 else kwargs.get("name")
+            reason = args[2] if len(args) > 2 else kwargs.get("reason")
+            jid = timeline_job_id or qid
+            if job_timeline.is_enabled() and jid is not None:
+                await asyncio.to_thread(
+                    job_timeline.record_event,
+                    str(jid),
+                    "failed",
+                    detail=str(reason or "")[:160],
+                    meta={"name": str(name or "")},
+                    persist=True,
+                )
+        except Exception:  # noqa: BLE001 - optional media report
+            pass
+        try:
+            from bot.utils import alerts_hub
+
+            if alerts_hub.is_enabled():
+                await alerts_hub.evaluate_and_notify(metrics)
+        except Exception:  # noqa: BLE001 - optional notification
+            pass
+    return result
 
 
 def _record_failed_job(

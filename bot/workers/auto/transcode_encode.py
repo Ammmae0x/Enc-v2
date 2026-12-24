@@ -545,6 +545,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.name,
             val_err or "Input validation failed",
             job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
             err_type="INPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
@@ -1465,6 +1466,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.name,
                         f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
                         job_val=ctx.job_val,
+                        timeline_job_id=ctx._id,
                         err_type="ENCODE_ERR",
                     )
                     tc._record_quiet_job_outcome(ok=False)
@@ -1565,6 +1567,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.name,
                         err_detail or f"FFmpeg exited with code {ctx.encode.process.returncode}",
                         job_val=ctx.job_val,
+                        timeline_job_id=ctx._id,
                         err_type=err_type or "ENCODE",
                         notices=(ctx.msg_t, ctx.op),
                     )
@@ -1612,6 +1615,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.name,
                     out_err or "Output validation failed",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx._id,
                     err_type="OUTPUT_INVALID",
                 )
                 tc._record_quiet_job_outcome(ok=False)
@@ -1806,6 +1810,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.name,
                     mux_err_detail or f"FFmpeg mux exited with code {ctx.encode.process.returncode}",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx._id,
                     err_type=mux_err_type or "MUX_ERROR",
                 )
                 tc._record_quiet_job_outcome(ok=False)
@@ -1868,6 +1873,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.name,
             final_err or "Output validation failed",
             job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
             err_type="OUTPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
@@ -1925,6 +1931,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 ctx.name,
                 _bloat_reason,
                 job_val=ctx.job_val,
+                timeline_job_id=ctx._id,
                 err_type="BLOAT_GUARD",
             )
             if failure and not (ctx.op or ctx.msg_p):

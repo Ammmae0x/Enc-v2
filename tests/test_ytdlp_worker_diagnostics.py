@@ -575,3 +575,170 @@ async def test_youtube_dash_vp9_opus_merge_and_long_redirect_ssrf(tmp_path, monk
     with pytest.raises(PermissionError):
         StubRedirect().redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
 
+
+async def test_spawn_worker_populates_filtered_extra_sys_path(tmp_path, monkeypatch):
+    import os
+
+    good_site = tmp_path / "good_site"
+    good_site.mkdir()
+    spec_site = tmp_path / "spec_site"
+    (spec_site / "yt_dlp").mkdir(parents=True)
+    (spec_site / "yt_dlp" / "__init__.py").write_text("", encoding="utf-8")
+    cwd_dir = tmp_path / "download_cwd"
+    cwd_sub = cwd_dir / "nested"
+    cwd_sub.mkdir(parents=True)
+    missing_dir = tmp_path / "does_not_exist"
+
+    monkeypatch.setattr(
+        yt.site,
+        "getsitepackages",
+        lambda: [
+            str(good_site),
+            "",
+            "relative/site-packages",
+            str(cwd_dir),
+            str(cwd_sub),
+            str(missing_dir),
+            str(good_site),
+        ],
+    )
+    monkeypatch.setattr(
+        yt.importlib.util,
+        "find_spec",
+        lambda name: SimpleNamespace(
+            submodule_search_locations=[str(spec_site / "yt_dlp")],
+            origin=str(spec_site / "yt_dlp" / "__init__.py"),
+        )
+        if name == "yt_dlp"
+        else None,
+    )
+
+    captured = {}
+
+    class FakeStdin:
+        def __init__(self):
+            self.buf = b""
+
+        def write(self, data):
+            self.buf += data
+
+        async def drain(self):
+            return None
+
+    async def _fake_exec(*args, **kwargs):
+        proc = SimpleNamespace(stdin=FakeStdin(), stdout=None, stderr=None, returncode=0)
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        captured["proc"] = proc
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+    orig_payload = {"mode": "extract", "url": TEST_URL}
+    await yt._spawn_worker(str(cwd_dir), orig_payload)
+
+    assert "extra_sys_path" not in orig_payload
+    assert "-I" in captured["args"]
+    assert captured["kwargs"]["env"] == {"PATH": os.defpath, "HOME": str(cwd_dir)}
+    sent = json.loads(captured["proc"].stdin.buf.decode("utf-8"))
+    assert sent["extra_sys_path"] == [str(good_site), str(spec_site)]
+
+    # Explicit caller-supplied extra_sys_path is preserved as-is.
+    await yt._spawn_worker(str(cwd_dir), {"mode": "extract", "url": TEST_URL, "extra_sys_path": [str(good_site)]})
+    sent_override = json.loads(captured["proc"].stdin.buf.decode("utf-8"))
+    assert sent_override["extra_sys_path"] == [str(good_site)]
+
+
+def test_worker_isolated_imports_only_from_extra_sys_path_and_blocks_cwd(tmp_path):
+    import os
+
+    cwd_dir = tmp_path / "untrusted_cwd"
+    cwd_dir.mkdir()
+    # Decoy module in cwd must never be imported even when passed in extra_sys_path.
+    (cwd_dir / "yt_dlp.py").write_text("raise RuntimeError('HIJACKED_FROM_CWD')\n", encoding="utf-8")
+
+    custom_site = tmp_path / "fedora_local_site"
+    pkg = custom_site / "yt_dlp"
+    (pkg / "networking").mkdir(parents=True)
+    (pkg / "postprocessor").mkdir(parents=True)
+    (pkg / "extractor").mkdir(parents=True)
+    (pkg / "__init__.py").write_text(
+        "class YoutubeDL:\n"
+        "    def __init__(self, opts):\n"
+        "        self.params = opts\n"
+        "        self._ies = {}\n"
+        "        self._ies_instances = {}\n"
+        "    def __enter__(self):\n"
+        "        return self\n"
+        "    def __exit__(self, *args):\n"
+        "        return False\n"
+        "    def extract_info(self, url, download=False):\n"
+        "        return {'id': 'probe1', 'title': 'Isolated OK', 'extractor': 'custom_site_probe', 'webpage_url': url, 'ie_key': 'Probe'}\n",
+        encoding="utf-8",
+    )
+    (pkg / "YoutubeDL.py").write_text("FFmpegMergerPP = object\n", encoding="utf-8")
+    (pkg / "utils.py").write_text(
+        "class DownloadError(Exception): pass\n"
+        "class UnsupportedError(Exception): pass\n"
+        "class ExtractorError(Exception): pass\n",
+        encoding="utf-8",
+    )
+    (pkg / "networking" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "networking" / "_urllib.py").write_text(
+        "class RedirectHandler:\n"
+        "    def redirect_request(self, req, fp, code, msg, headers, newurl): return newurl\n"
+        "class UrllibRH: pass\n",
+        encoding="utf-8",
+    )
+    (pkg / "postprocessor" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "postprocessor" / "ffmpeg.py").write_text(
+        "class FFmpegPostProcessor: pass\n"
+        "class FFmpegMergerPP(FFmpegPostProcessor): pass\n",
+        encoding="utf-8",
+    )
+    (pkg / "extractor" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "extractor" / "common.py").write_text(
+        "class InfoExtractor:\n"
+        "    def __init__(self, downloader=None): self._downloader = downloader\n"
+        "    @classmethod\n"
+        "    def ie_key(cls): return cls.__name__[:-2] if cls.__name__.endswith('IE') else cls.__name__\n"
+        "    def set_downloader(self, downloader): self._downloader = downloader\n",
+        encoding="utf-8",
+    )
+
+    worker_path = str(Path(worker.__file__).absolute())
+    # -I -S strips all system/pyenv site-packages, simulating Fedora 42 excluding /usr/local/lib/... under -I.
+    payload = {
+        "mode": "extract",
+        "url": TEST_URL,
+        "extra_sys_path": [str(cwd_dir), "relative/bad", str(custom_site)],
+    }
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", worker_path],
+        input=(json.dumps(payload) + "\n").encode("utf-8"),
+        capture_output=True,
+        cwd=str(cwd_dir),
+        env={"PATH": os.defpath, "HOME": str(cwd_dir)},
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace") + proc.stdout.decode("utf-8", errors="replace")
+    lines = [ln for ln in proc.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    event = json.loads(lines[-1])
+    assert event["type"] == "result"
+    assert event["extractor"] == "custom_site_probe"
+    assert event["items"][0]["id"] == "probe1"
+
+    # Without extra_sys_path under -I -S, importing yt_dlp fails cleanly with ModuleNotFoundError.
+    proc_no_path = subprocess.run(
+        [sys.executable, "-I", "-S", worker_path],
+        input=(json.dumps({"mode": "extract", "url": TEST_URL}) + "\n").encode("utf-8"),
+        capture_output=True,
+        cwd=str(cwd_dir),
+        env={"PATH": os.defpath, "HOME": str(cwd_dir)},
+        check=False,
+    )
+    assert proc_no_path.returncode == 1
+    err_event = json.loads(proc_no_path.stdout.decode("utf-8", errors="replace").splitlines()[-1])
+    assert err_event["type"] == "error"
+    assert "ModuleNotFoundError" in err_event["detail"]
+
+

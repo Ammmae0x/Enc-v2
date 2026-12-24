@@ -1579,13 +1579,35 @@ def _run_download(GuardedDL, config):
     emit_event("result", {"files": files, **recorded_meta})
 
 
+def _append_extra_sys_path(paths):
+    """Append verified absolute site-packages dirs (never cwd/relative paths) to sys.path."""
+    if not isinstance(paths, (list, tuple)):
+        return
+    cwd_real = os.path.realpath(os.getcwd())
+    existing = {os.path.realpath(p) for p in sys.path if isinstance(p, str) and p}
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.strip() or not os.path.isabs(raw):
+            continue
+        if not os.path.isdir(raw):
+            continue
+        real = os.path.realpath(raw)
+        if real == cwd_real or real.startswith(cwd_real + os.sep):
+            continue
+        if real in existing or raw in sys.path:
+            continue
+        sys.path.append(raw)
+        existing.add(real)
+
+
 def main():
     try:
+        config = json.loads(sys.stdin.readline())
+        _append_extra_sys_path(config.get("extra_sys_path"))
+
         from yt_dlp import YoutubeDL
         from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
         from yt_dlp.utils import DownloadError, UnsupportedError
 
-        config = json.loads(sys.stdin.readline())
         mode = str(config.get("mode") or "download").lower()
         raw_height = config.get("height", "best")
         height_cap = (

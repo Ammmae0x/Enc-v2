@@ -30,9 +30,13 @@ function renderPresets(d) {
  let ed = S.preEdit;
  if (S.preForm && !ed) ed = S.preEdit = { name: "", description: "", command: "", originalName: null, dirty: false };
  const cachedEditor = PRESET_EDITORS.get(root);
- if (S.preForm && cachedEditor?.draft === ed && cachedEditor.busy === Boolean(S.preBusy)) {
+ if (S.preForm && cachedEditor?.draft === ed) {
   // Keep the native multiline editor and mobile text composition alive
-  // while unrelated preset cards or active statistics refresh.
+  // while unrelated cards refresh or a save is pending.
+  // Only the editor controls are re-enabled after a failed save.
+  for (const control of cachedEditor.node.querySelectorAll("button, input, textarea, select")) {
+   control.disabled = Boolean(S.preBusy);
+  }
   nodes.push(cachedEditor.node);
  } else if (S.preForm) {
   const fc = el("section", "card spacer-top");
@@ -72,7 +76,7 @@ function renderPresets(d) {
    }, "btn ghost")
   );
   fc.append(gr, f3, fa);
-  PRESET_EDITORS.set(root, { draft: ed, busy: Boolean(S.preBusy), node: fc });
+  PRESET_EDITORS.set(root, { draft: ed, node: fc });
   nodes.push(fc);
  } else if (!ed) {
   PRESET_EDITORS.delete(root);

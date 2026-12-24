@@ -106,11 +106,20 @@ const svgDailyChart = (daily) => {
  const wrap = el("div", "chart-wrap");
  const rows = Array.isArray(daily) && daily.length ? daily : [];
  if (!rows.length) { wrap.append(el("div", "empty-state", "No daily compression data yet.")); return wrap; }
- const W = 560, H = 168, top = 20, bot = 138, plotH = bot - top;
+ // Leave room for the largest negative bar's value above the date row.
+ const W = 560, H = 168, top = 20, bot = 130, plotH = bot - top;
  const values = rows.map(d => { const n = Number(d?.saved_gb); return Number.isFinite(n) ? n : 0; });
  const maxGB = Math.max(0.1, ...values), minGB = Math.min(0, ...values), span = maxGB - minGB;
  const zeroY = top + (maxGB / span) * plotH;
- const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day net savings in GB; negative values mean output grew" });
+ // The API supplies thousandths of a GB. Do not round a measured 1 MB
+ // saving or growth to zero, or hide the exact values behind hover alone.
+ const describeDay = (d, gb) => {
+  const amount = gb !== 0 && Math.abs(gb) < 0.001 ? String(gb) : gb.toFixed(3).replace(/(\.\d{2})0$/, "$1");
+  const detail = gb < 0 ? `${amount} GB net savings (output grew)` : `${amount} GB saved`;
+  return `${d?.date || ""}: ${detail} (${d?.jobs || 0} job${d?.jobs === 1 ? "" : "s"})`;
+ };
+ const descriptions = rows.map((d, i) => describeDay(d, values[i]));
+ const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day net savings in GB; negative values mean output grew. " + descriptions.join("; ") });
  for (let g = 0; g <= 3; g++) s.append(svg("line", { x1: 8, y1: (top + (plotH * g) / 3).toFixed(1), x2: W - 8, y2: (top + (plotH * g) / 3).toFixed(1), class: "chart-grid" }));
  s.append(svg("line", { x1: 8, y1: zeroY.toFixed(1), x2: W - 8, y2: zeroY.toFixed(1), class: "chart-zero" }));
  const slotW = (W - 20) / rows.length, barW = Math.max(10, slotW - 10);
@@ -121,13 +130,14 @@ const svgDailyChart = (daily) => {
   const y = gb < 0 ? zeroY : gb > 0 ? zeroY - bh : Math.max(top, Math.min(bot - bh, zeroY - bh / 2));
   const rect = svg("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: 4, class: gb > 0 ? "chart-bar" : gb < 0 ? "chart-bar negative" : "chart-bar empty" });
   const tip = svg("title");
-  const detail = gb < 0 ? `${gb.toFixed(2)} GB net savings (output grew)` : `${gb.toFixed(2)} GB saved`;
-  tip.textContent = `${d?.date || ""}: ${detail} (${d?.jobs || 0} job${d?.jobs === 1 ? "" : "s"})`;
+  tip.textContent = descriptions[i];
   rect.append(tip);
   s.append(rect);
   if (gb !== 0) {
    const vt = svg("text", { x: (x + barW / 2).toFixed(1), y: (gb < 0 ? y + bh + 11 : y - 5).toFixed(1), class: "chart-val num" });
-   vt.textContent = Math.abs(gb) >= 10 ? gb.toFixed(0) : gb.toFixed(1);
+   vt.textContent = Math.abs(gb) < 0.001 ? (gb < 0 ? "−<0.001" : "<0.001")
+    : Math.abs(gb) < 0.1 ? gb.toFixed(3).replace(/0+$/, "")
+    : Math.abs(gb) >= 10 ? gb.toFixed(0) : gb.toFixed(1);
    s.append(vt);
   }
   if (i % 2 === 0 || i === rows.length - 1) {

@@ -91,12 +91,12 @@ def verify_init_data(
         user = json.loads(user_raw) if user_raw else None
     except ValueError as exc:
         raise ValueError("Invalid user JSON") from exc
-    if not isinstance(user, dict) or "id" not in user or isinstance(user.get("id"), bool):
+    if not isinstance(user, dict) or "id" not in user:
         raise ValueError("Missing Telegram user")
-    try:
-        user_id = int(user["id"])
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Invalid Telegram user id") from exc
+    raw_uid = user.get("id")
+    if isinstance(raw_uid, bool) or not isinstance(raw_uid, int) or raw_uid <= 0:
+        raise ValueError("Invalid Telegram user id")
+    user_id = raw_uid
 
     allowed = _owner_ids(owner_raw)
     if not allowed or user_id not in allowed:

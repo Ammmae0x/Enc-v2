@@ -156,9 +156,9 @@ def validate_condition(node: Any, depth: int = 0) -> dict[str, Any]:
     if op not in (*OPS.keys(), "in", "contains", "matches"):
         raise ValueError(f"Unsupported condition operator: {op!r}")
     value = _validate_bounded_value(node.get("value"), depth=1)
-    if field == "name_regex":
+    if field == "name_regex" or op == "matches":
         if not isinstance(value, str) or not value or len(value) > 256:
-            raise ValueError("name_regex requires a non-empty pattern <= 256 chars")
+            raise ValueError("Regex pattern requires a non-empty string <= 256 chars")
         compile_safe_regex(value, re.IGNORECASE, max_len=256)
         op = "matches"
     return {"field": field, "op": op, "value": value}

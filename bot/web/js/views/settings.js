@@ -341,9 +341,24 @@ async function apiKeysPanel() {
   card.append(el("p", "kpi-meta", snap.enabled ? "RBAC enforced on scoped keys" : "Disabled (enable rbac_enabled)"));
   for (const item of snap.items || []) {
    const row = el("div", "key-row");
-   row.append(el("span", "", `${item.label} (${item.role}) ${item.revoked ? "[revoked]" : ""}`));
+   const labelSpan = el("span", "", `${item.label} (${item.role})${item.revoked ? " [revoked]" : ""}`);
+   row.append(labelSpan);
    if (!item.revoked) {
-    row.append(btn("Revoke", async () => { await req("/api/keys/revoke", { id: item.id }); toast("Key revoked", "ok"); }, "btn xs"));
+    const revokeBtn = btn("Revoke", async () => {
+     if (revokeBtn.disabled) return;
+     revokeBtn.disabled = true;
+     try {
+      await req("/api/keys/revoke", { id: item.id });
+      item.revoked = true;
+      labelSpan.textContent = `${item.label} (${item.role}) [revoked]`;
+      revokeBtn.remove();
+      toast("Key revoked", "ok");
+     } catch (err) {
+      revokeBtn.disabled = false;
+      toast(err?.message || "Failed to revoke key", "err");
+     }
+    }, "btn xs");
+    row.append(revokeBtn);
    }
    list.append(row);
   }

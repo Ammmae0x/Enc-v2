@@ -148,22 +148,39 @@ class Auth:
 
     def write(self, rows):
         db = getattr(self, "db", None)
-        if db is None:
-            from bot.utils import local_db_utils
-
+        state, _ = local_db_utils._get_state_status()
+        if db is None or db is state:
             return local_db_utils._commit(web_sessions=rows) is not False
-        ok = db.write(web_sessions=rows) is not False
-        if ok:
-            try:
-                from bot.utils import db_utils
+        from bot.utils import db_utils
 
-                if db_utils.is_mongo_store_active():
-                    db_utils.mirror_state_stores({"web_sessions": rows})
+        reserved = None
+        with db.lock:
+            ok = db.write(web_sessions=rows) is not False
+            if ok and db_utils.is_mongo_store_active():
+                reserved = db_utils.reserve_mongo_store_seq({"web_sessions": rows})
+        if not ok:
+            return False
+        if reserved:
+            try:
+                if not db_utils.mirror_state_stores(
+                    {"web_sessions": rows},
+                    raise_on_error=False,
+                    _seqs=reserved,
+                ):
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "[web.auth] Failed mirroring web_sessions to MongoDB."
+                    )
+                    return False
             except Exception as exc:  # noqa: BLE001
                 import logging
 
-                logging.getLogger(__name__).debug("[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc)
-        return ok
+                logging.getLogger(__name__).warning(
+                    "[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc
+                )
+                return False
+        return True
 
     async def commit(self, rows, revoke_all=False):
         try:

@@ -34,7 +34,11 @@ _log = logging.getLogger(__name__)
 async def load():
     global _hooks
     async with _lock:
-        raw = await asyncio.to_thread(local_db_utils.read_store, "webhooks", None)
+        try:
+            raw = await asyncio.to_thread(local_db_utils.read_store, "webhooks", None)
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("Failed to load webhooks from state store: %s", exc)
+            return
         if isinstance(raw, dict):
             _hooks = dict(raw)
 

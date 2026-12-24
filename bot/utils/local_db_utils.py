@@ -106,23 +106,40 @@ def _get_state_status():
 
 
 def read_store(name: str, default=None):
-    """Read a state store from local SQLite, falling back to MongoDB filterdb when active."""
+    """Read a state store from local SQLite WAL, falling back to MongoDB filterdb when active.
+
+    Persistence contract:
+      1. Startup Hydrate: `bot/__main__.py` initializes local SQLite WAL; when
+         `DATABASE_URL` is configured, `bot/startup/before.py` hydrates all 8
+         `BUILTIN_STORES` from MongoDB `filterdb` into SQLite.
+      2. Runtime Read: reads come from local SQLite WAL (or MongoDB fallback
+         when local SQLite is not yet initialized). Transient backend errors
+         ALWAYS propagate so callers never mistake read errors for empty stores.
+    """
     state, closed = _get_state_status()
     if state is not None:
         return state.read(name, default)
     if closed or name not in _BUILTIN_STORE_SET:
         return default
-    try:
-        from . import db_utils
+    from . import db_utils
 
-        if db_utils.is_mongo_store_active():
-            return db_utils.read_mongo_store(name, default)
-    except Exception as exc:  # noqa: BLE001
-        LOGS.debug("[local_db] Mongo fallback read failed for %s: %s", name, exc)
+    if db_utils.is_mongo_store_active():
+        return db_utils.read_mongo_store(name, default)
     return default
 
 
 def _commit(**stores):
+    """Atomically commit stores to local SQLite WAL and mirror built-in stores to MongoDB in monotonic order.
+
+    Persistence contract:
+      3. Atomic Local Write: `_local_db_lock` serializes SQLite WAL commits and
+         atomically reserves per-store monotonic MongoDB mirror sequence numbers
+         (in-memory only, zero network I/O while holding `_local_db_lock`).
+      4. Monotonic Ordered Mirror: MongoDB `filterdb` mirrors execute outside
+         `_local_db_lock` under per-store I/O locks so stale snapshots can never
+         overwrite newer writes. In Mongo mode, mirror failure propagates as
+         `False` rather than silently reporting success.
+    """
     state, closed = _get_state_status()
     builtin_updates = {k: v for k, v in stores.items() if k in _BUILTIN_STORE_SET}
     if state is None:
@@ -136,37 +153,55 @@ def _commit(**stores):
                 from . import db_utils
 
                 if db_utils.is_mongo_store_active():
-                    return db_utils.mirror_state_stores(
-                        builtin_updates, raise_on_error=False
+                    return bool(
+                        db_utils.mirror_state_stores(
+                            builtin_updates, raise_on_error=False
+                        )
                     )
             except Exception:
                 LOGS.exception(
                     "Cannot commit %s to MongoDB store.", list(stores)
                 )
         return False
+    reserved_seqs = None
     try:
         with _local_db_lock:
             cur = _state
             if cur is None:
                 return False
             cur.write(**stores)
+            if builtin_updates:
+                from . import db_utils
+
+                if db_utils.is_mongo_store_active():
+                    reserved_seqs = db_utils.reserve_mongo_store_seq(builtin_updates)
     except Exception:
         LOGS.exception(
             "Cannot commit %s. Check disk space and database integrity.", list(stores)
         )
         return False
-    if builtin_updates:
+    if reserved_seqs:
         try:
             from . import db_utils
 
             if db_utils.is_mongo_store_active():
-                db_utils.mirror_state_stores(builtin_updates, raise_on_error=False)
+                if not db_utils.mirror_state_stores(
+                    builtin_updates,
+                    raise_on_error=False,
+                    _seqs=reserved_seqs,
+                ):
+                    LOGS.warning(
+                        "[local_db] Failed mirroring %s to MongoDB.",
+                        list(builtin_updates),
+                    )
+                    return False
         except Exception as exc:  # noqa: BLE001
             LOGS.warning(
                 "[local_db] Failed mirroring %s to MongoDB: %s",
                 list(builtin_updates),
                 exc,
             )
+            return False
     return True
 
 

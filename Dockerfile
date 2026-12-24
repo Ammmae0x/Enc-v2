@@ -33,12 +33,22 @@ RUN dnf -qq -y update && \
     dnf clean all && \
     rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /tmp/*
 
-# 3. Install pinned FFmpeg stable release branch matching container architecture (no rolling master-latest)
+# 3. Install pinned FFmpeg stable release with explicit SHA-256 verification (no floating latest)
+ARG FFMPEG_RELEASE_TAG=autobuild-2026-11-30-12-45
+ARG FFMPEG_BUILD_PREFIX=ffmpeg-n8.1.3-1018-g945159fc5b
 ARG FFMPEG_VERSION=8.1
-RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
-    pkg="ffmpeg-n${FFMPEG_VERSION}-latest-linux${arch}-gpl-${FFMPEG_VERSION}" && \
+ARG FFMPEG_SHA256_64=3bd3f0fbc19de29dc1ab395ca8539cd4f202d6a95be6a7ff7a8e2ddb966f92da
+ARG FFMPEG_SHA256_ARM64=ecc3b94e08441bbb1d1ed4e1d27c6000d8f8e7069a74661db639b8228fce6fdd
+RUN arch=$(uname -m) && \
+    case "${arch}" in \
+        x86_64)  ff_arch="64";    expected_sha="${FFMPEG_SHA256_64}" ;; \
+        aarch64) ff_arch="arm64"; expected_sha="${FFMPEG_SHA256_ARM64}" ;; \
+        *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
+    esac && \
+    pkg="${FFMPEG_BUILD_PREFIX}-linux${ff_arch}-gpl-${FFMPEG_VERSION}" && \
     curl -fsSL -o /tmp/ffmpeg.tar.xz \
-        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/${pkg}.tar.xz" && \
+        "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/${pkg}.tar.xz" && \
+    printf '%s  /tmp/ffmpeg.tar.xz\n' "${expected_sha}" | sha256sum -c - && \
     tar -xf /tmp/ffmpeg.tar.xz -C /tmp && \
     install -m 0755 \
         "/tmp/${pkg}/bin/ffmpeg" \

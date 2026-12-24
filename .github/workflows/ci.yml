@@ -41,6 +41,11 @@ jobs:
             tests/test_video_intel_v2.py tests/test_chapters_and_anilist_cover.py \
             tests/test_ladder_and_probe.py
 
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: Check dashboard JS syntax
         run: find bot/web -name '*.js' -print0 | xargs -0 -n1 node --check
 

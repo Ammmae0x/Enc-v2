@@ -313,7 +313,7 @@ def create_app(token=""):
                     if _rbac.is_enabled():
                         key_info = (
                             _rbac.verify_key(raw_bearer)
-                            if _rbac._loaded
+                            if _rbac.is_snapshot_ready()
                             else await asyncio.to_thread(_rbac.verify_key, raw_bearer)
                         )
                     else:
@@ -512,13 +512,16 @@ def create_app(token=""):
         return response
 
     async def logout(request):
+        from .telegram_webapp import is_enabled as tg_webapp_enabled
+
         await state.revoke(current(request))
         response = web.json_response({"ok": True})
+        secure_req = _is_secure_request(request)
         response.del_cookie(
             COOKIE,
             httponly=True,
-            samesite="Strict",
-            secure=_is_secure_request(request),
+            samesite="None" if (tg_webapp_enabled() and secure_req) else "Strict",
+            secure=secure_req,
         )
         return response
 

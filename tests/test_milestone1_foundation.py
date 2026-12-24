@@ -158,7 +158,7 @@ def test_telegram_init_data_verification():
 async def test_server_pwa_es_modules_and_telegram_login(monkeypatch):
     monkeypatch.setattr(conf, "BOT_TOKEN", "123456:TEST-BOT-TOKEN", raising=False)
     monkeypatch.setattr(conf, "OWNER", "777", raising=False)
-    monkeypatch.setattr(conf, "telegram_webapp_enabled", False, raising=False)
+    monkeypatch.setattr(_bot, "telegram_webapp_enabled", False, raising=False)
     monkeypatch.setattr(_bot, "job_timeline_enabled", False, raising=False)
 
     async with TestClient(TestServer(create_app(SECRET))) as client:
@@ -184,7 +184,7 @@ async def test_server_pwa_es_modules_and_telegram_login(monkeypatch):
         ).status == 403
 
         # Requires X-Enc-Dashboard header even when enabled
-        monkeypatch.setattr(conf, "telegram_webapp_enabled", True, raising=False)
+        monkeypatch.setattr(_bot, "telegram_webapp_enabled", True, raising=False)
         assert (await client.post("/api/auth/telegram", json={"init_data": init})).status == 403
 
         # Valid initData exchanges cleanly for a session cookie

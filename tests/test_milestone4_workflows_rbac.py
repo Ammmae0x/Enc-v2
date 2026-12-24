@@ -67,8 +67,10 @@ def test_workflow_engine_dag_legacy_compat_and_dry_run():
 
 @pytest.mark.asyncio
 async def test_rbac_scoped_api_keys_and_enforcement(monkeypatch):
+    from bot.config import _bot
+
     rbac.reset_memory()
-    monkeypatch.setattr(conf, "rbac_enabled", True, raising=False)
+    monkeypatch.setattr(_bot, "rbac_enabled", True, raising=False)
     with patch("bot.utils.local_db_utils._commit", return_value=True):
         viewer = rbac.create_key("ci-viewer", role="viewer", ttl_days=7)
         ingest = rbac.create_key("rss-ingest", role="ingest", ttl_days=7)

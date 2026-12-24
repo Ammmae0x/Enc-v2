@@ -780,16 +780,38 @@ async def _merge_streams(
                 except TimeoutError:
                     continue
         if proc.returncode:
+            stderr_tail = ""
+            try:
+                raw_tail = await asyncio.wait_for(stderr_task, timeout=1.0)
+                stderr_tail = " ".join(
+                    raw_tail.decode("utf-8", errors="replace").split()
+                )[-240:].strip()
+            except (TimeoutError, asyncio.CancelledError, OSError):
+                stderr_tail = ""
+            if stderr_tail:
+                raise RuntimeError(
+                    f"Failed to merge downloaded video and audio streams: {stderr_tail}"
+                )
             raise RuntimeError("Failed to merge downloaded video and audio streams")
         if not (await asyncio.to_thread(merged.stat)).st_size:
             raise RuntimeError("Merged media file is empty")
         return merged
     except BaseException:
-        _terminate_proc_group(proc)
-        await proc.wait()
+        async def _reap_merge_proc() -> None:
+            if proc.returncode is None:
+                _terminate_proc_group(proc)
+            await proc.wait()
+
+        reap_task = asyncio.create_task(_reap_merge_proc())
+        try:
+            await asyncio.shield(reap_task)
+        except asyncio.CancelledError:
+            await asyncio.gather(reap_task, return_exceptions=True)
+            raise
         raise
     finally:
-        stderr_task.cancel()
+        if not stderr_task.done():
+            stderr_task.cancel()
         await asyncio.gather(stderr_task, return_exceptions=True)
 
 

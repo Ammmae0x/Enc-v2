@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlencode
 
 import pytest
@@ -338,11 +338,17 @@ def test_crit03_media_os_flags_read_runtime_bot_state(monkeypatch):
 
 
 def test_crit04_ytdlp_worker_dash_deferred_merger_no_broken_ffmpeg(tmp_path):
+    import importlib
+
+    yt_dlp = pytest.importorskip("yt_dlp")
     opts = ytdlp_worker._base_ydl_opts({"allow_private": True})
     assert "ffmpeg_location" not in opts
 
-    ytdlp_worker._install_parent_deferred_merger()
-    import yt_dlp
+    deferred_cls = ytdlp_worker._install_parent_deferred_merger()
+    ydl_mod = importlib.import_module("yt_dlp.YoutubeDL")
+    ffmpeg_pp_mod = importlib.import_module("yt_dlp.postprocessor.ffmpeg")
+    assert ydl_mod.FFmpegMergerPP is deferred_cls
+    assert ffmpeg_pp_mod.FFmpegMergerPP is deferred_cls
 
     v_file = tmp_path / "clip.f137.mp4"
     a_file = tmp_path / "clip.f140.m4a"
@@ -350,33 +356,35 @@ def test_crit04_ytdlp_worker_dash_deferred_merger_no_broken_ffmpeg(tmp_path):
     a_file.write_bytes(b"audio-bytes")
 
     # Verify FFmpegMergerPP works for bestvideo*+bestaudio/best without spawning subprocesses
-    with patch("subprocess.Popen", side_effect=AssertionError("subprocess forbidden")):
-        with yt_dlp.YoutubeDL(
+    with (
+        patch("subprocess.Popen", side_effect=AssertionError("subprocess forbidden")),
+        yt_dlp.YoutubeDL(
             {
                 "quiet": True,
                 "no_warnings": True,
                 "format": "bestvideo*+bestaudio/best",
                 "outtmpl": str(tmp_path / "%(id)s.%(ext)s"),
             }
-        ) as ydl:
-            ydl.deferred_merge_files = []
-            pp = yt_dlp.YoutubeDL.FFmpegMergerPP(ydl)
-            assert pp.available is True
-            assert pp.can_merge() is True
-            info = {
-                "id": "dash1",
-                "ext": "mp4",
-                "filepath": str(tmp_path / "dash1.mp4"),
-                "__files_to_merge": [str(v_file), str(a_file)],
-                "requested_formats": [
-                    {"filepath": str(v_file), "vcodec": "avc1", "acodec": "none"},
-                    {"filepath": str(a_file), "vcodec": "none", "acodec": "mp4a"},
-                ],
-            }
-            files_to_delete, returned = pp.run(info)
-            assert files_to_delete == []
-            assert [p for p, _ in ydl.deferred_merge_files] == [str(v_file), str(a_file)]
-            assert v_file.exists() and a_file.exists()
+        ) as ydl,
+    ):
+        ydl.deferred_merge_files = []
+        pp = ydl_mod.FFmpegMergerPP(ydl)
+        assert pp.available is True
+        assert pp.can_merge() is True
+        info = {
+            "id": "dash1",
+            "ext": "mp4",
+            "filepath": str(tmp_path / "dash1.mp4"),
+            "__files_to_merge": [str(v_file), str(a_file)],
+            "requested_formats": [
+                {"filepath": str(v_file), "vcodec": "avc1", "acodec": "none"},
+                {"filepath": str(a_file), "vcodec": "none", "acodec": "mp4a"},
+            ],
+        }
+        files_to_delete, _returned = pp.run(info)
+        assert files_to_delete == []
+        assert [p for p, _ in ydl.deferred_merge_files] == [str(v_file), str(a_file)]
+        assert v_file.exists() and a_file.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1138,3 +1146,662 @@ async def test_low19_alerts_last_sent_bounded_and_wrapped_flag_and_gib(monkeypat
     assert stats["output_gib"] == 1.0
     label, amount = wrapped_report._storage_label(stats)
     assert label == "STORAGE SAVED" and "1.00 GiB" in amount
+
+
+# ---------------------------------------------------------------------------
+# R-01: Monotonic persistence ordering, mirror failure propagation & RBAC retry
+# ---------------------------------------------------------------------------
+
+
+def test_r01_multithreaded_commit_race_prevents_stale_mongo_overwrite(tmp_path, monkeypatch):
+    import threading
+
+    from bot.utils.persistence_compat import safe_pickle_loads
+
+    st = sqlite_state.State(str(tmp_path / "r01_race.sqlite3"), {})
+    t1_ready_to_mirror = threading.Event()
+    t1_proceed = threading.Event()
+    t2_mirrored = threading.Event()
+    mongo_docs: dict[str, dict] = {}
+
+    class FakeFilterDB:
+        def update_one(self, query, update, upsert=False):
+            doc_id = query["_id"]
+            base = dict(mongo_docs.get(doc_id) or {"_id": doc_id})
+            base.update(update.get("$set") or {})
+            mongo_docs[doc_id] = base
+
+    orig_mirror = db_utils.mirror_state_stores
+
+    def controlled_mirror(stores, *, raise_on_error=False, _seqs=None):
+        api_keys_val = stores.get("api_keys") or {}
+        if api_keys_val.get("k1", {}).get("revoked") is False:
+            # Thread 1 finished SQLite write and released _local_db_lock, now paused before Mongo write.
+            t1_ready_to_mirror.set()
+            assert t1_proceed.wait(timeout=5.0)
+        res = orig_mirror(stores, raise_on_error=raise_on_error, _seqs=_seqs)
+        if api_keys_val.get("k1", {}).get("revoked") is True:
+            t2_mirrored.set()
+        return res
+
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        monkeypatch.setattr(db_utils, "database", "mongodb://synthetic/test", raising=False)
+        monkeypatch.setattr(db_utils, "filterdb", FakeFilterDB(), raising=False)
+        monkeypatch.setattr(db_utils, "mirror_state_stores", controlled_mirror)
+
+        results: dict[str, bool] = {}
+
+        def worker1():
+            results["t1"] = local_db_utils._commit(api_keys={"k1": {"revoked": False}})
+
+        def worker2():
+            assert t1_ready_to_mirror.wait(timeout=5.0)
+            results["t2"] = local_db_utils._commit(api_keys={"k1": {"revoked": True}})
+            t1_proceed.set()
+
+        th1 = threading.Thread(target=worker1)
+        th2 = threading.Thread(target=worker2)
+        th1.start()
+        th2.start()
+        th1.join(timeout=10.0)
+        th2.join(timeout=10.0)
+
+        assert results == {"t1": True, "t2": True}
+        assert t2_mirrored.is_set()
+        raw_blob = mongo_docs[bot_id]["api_keys"]
+        persisted = safe_pickle_loads(raw_blob)
+        # Thread 1's older revoked=False snapshot MUST NEVER overwrite Thread 2's revoked=True write!
+        assert persisted == {"k1": {"revoked": True}}
+        assert st.read("api_keys") == {"k1": {"revoked": True}}
+    finally:
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+
+
+def test_r01_failing_mongo_mirror_propagates_false_from_commit_and_auth_write(tmp_path, monkeypatch):
+    st = sqlite_state.State(str(tmp_path / "r01_fail.sqlite3"), {})
+    standalone = sqlite_state.State(str(tmp_path / "r01_auth.sqlite3"), {})
+
+    class FailingFilterDB:
+        def update_one(self, query, update, upsert=False):
+            raise OSError("synthetic mongo outage")
+
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        monkeypatch.setattr(db_utils, "database", "mongodb://synthetic/test", raising=False)
+        monkeypatch.setattr(db_utils, "filterdb", FailingFilterDB(), raising=False)
+
+        assert local_db_utils._commit(api_keys={"k1": {"id": "k1", "revoked": False}}) is False
+
+        auth_obj = web_auth.Auth()
+        auth_obj.db = standalone
+        assert auth_obj.write({"sess1": {"expires_at": 9999999999.0}}) is False
+    finally:
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+        standalone.close()
+
+
+def test_r01_transient_mongo_read_error_never_poisons_rbac_loaded(monkeypatch):
+    rbac.reset_memory(clear_loaded=True)
+    failing = True
+    existing_token = "enc_deadbeef0001_supersecretvalue123456"
+    saved = {
+        "deadbeef0001": {
+            "id": "deadbeef0001",
+            "label": "existing",
+            "role": "viewer",
+            "token_hash": rbac._digest(existing_token),
+            "created_at": 100.0,
+            "expires_at": None,
+            "last_used_at": None,
+            "revoked": False,
+        }
+    }
+
+    def flaky_read(name, default=None):
+        if failing:
+            raise OSError("transient mongo timeout")
+        return dict(saved) if name == rbac.STORE_KEY else default
+
+    commit_mock = MagicMock(return_value=True)
+    monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (None, False))
+    monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: True)
+    monkeypatch.setattr(db_utils, "read_mongo_store", flaky_read)
+    monkeypatch.setattr(local_db_utils, "_commit", commit_mock)
+    try:
+        assert rbac.verify_key(existing_token) is None
+        assert rbac._loaded is False
+        with pytest.raises(RuntimeError, match="unavailable"):
+            rbac.create_key("new-key", role="viewer")
+        commit_mock.assert_not_called()
+        assert rbac._loaded is False
+
+        # Once backend recovers, existing key hydrates and subsequent create_key preserves it.
+        failing = False
+        verified = rbac.verify_key(existing_token)
+        assert verified is not None and verified["id"] == "deadbeef0001"
+        assert rbac._loaded is True
+        created = rbac.create_key("second-key", role="operator")
+        committed = commit_mock.call_args.kwargs[rbac.STORE_KEY]
+        assert set(committed) == {"deadbeef0001", created["id"]}
+    finally:
+        rbac.reset_memory(clear_loaded=True)
+
+
+# ---------------------------------------------------------------------------
+# R-02: RBAC dynamic matrix (GET/HEAD/POST), lock-free reads, 32-key pruning,
+#       strict input validation, Mini App logout SameSite & live CSP toggle
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r02_dynamic_rbac_route_matrix_get_head_post_and_unknown_routes(monkeypatch):
+    rbac.reset_memory()
+    monkeypatch.setattr(_bot, "rbac_enabled", True, raising=False)
+    with patch("bot.utils.local_db_utils._commit", return_value=True):
+        admin_k = rbac.create_key("adm", role="admin", ttl_days=7)
+        op_k = rbac.create_key("op", role="operator", ttl_days=7)
+        view_k = rbac.create_key("vw", role="viewer", ttl_days=7)
+        ing_k = rbac.create_key("ing", role="ingest", ttl_days=7)
+
+        async with TestClient(TestServer(create_app(SECRET))) as client:
+            # Anonymous denied 401
+            assert (await client.get("/api/overview")).status == 401
+            assert (await client.head("/api/overview")).status == 401
+
+            # HEAD mirrors GET RBAC permissions identically
+            for hdr, exp_ov, exp_q, exp_set in (
+                ({"Authorization": f"Bearer {admin_k['token']}"}, 200, 200, 200),
+                ({"Authorization": f"Bearer {op_k['token']}"}, 200, 200, 403),
+                ({"Authorization": f"Bearer {view_k['token']}"}, 200, 200, 403),
+                ({"Authorization": f"Bearer {ing_k['token']}"}, 200, 403, 403),
+            ):
+                assert (await client.head("/api/overview", headers=hdr)).status == exp_ov
+                assert (await client.head("/api/queue", headers=hdr)).status == exp_q
+                assert (await client.head("/api/settings", headers=hdr)).status == exp_set
+
+            # Viewer cannot access any admin GET or POST route
+            v_hdr = {"Authorization": f"Bearer {view_k['token']}"}
+            for admin_get in (
+                "/api/auth/sessions",
+                "/api/backup/download",
+                "/api/ops",
+                "/api/settings",
+                "/api/webhooks",
+                "/api/alerts",
+                "/api/keys",
+            ):
+                assert (await client.get(admin_get, headers=v_hdr)).status == 403, admin_get
+
+            # Operator has enqueue scope; unknown path & unknown method fail closed (403) even for admin
+            assert rbac.role_allows("operator", rbac.required_permission("POST", "/api/queue/enqueue")) is True
+            a_hdr = {"Authorization": f"Bearer {admin_k['token']}"}
+            assert (await client.get("/api/unmapped_secret_route", headers=a_hdr)).status == 403
+            assert (await client.delete("/api/settings", headers=a_hdr)).status == 403
+    rbac.reset_memory()
+
+
+def test_r02_lock_free_verify_key_during_slow_commit(monkeypatch):
+    import threading
+
+    rbac.reset_memory()
+    in_commit = threading.Event()
+    release_commit = threading.Event()
+    slow = False
+
+    def fake_commit(**stores):
+        if slow:
+            in_commit.set()
+            assert release_commit.wait(timeout=5.0)
+        return True
+
+    monkeypatch.setattr(local_db_utils, "_commit", fake_commit)
+    monkeypatch.setattr(local_db_utils, "_get_state_status", lambda: (None, False))
+    monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: False)
+    try:
+        k1 = rbac.create_key("fast-key", role="viewer", ttl_days=7)
+        rbac._loaded = True
+        slow = True
+        creator = threading.Thread(target=lambda: rbac.create_key("slow-key", role="viewer", ttl_days=7))
+        creator.start()
+        assert in_commit.wait(timeout=5.0)
+        # While create_key is blocked inside _commit, verify_key & is_key_active MUST NOT block!
+        verified = rbac.verify_key(k1["token"])
+        assert verified is not None and verified["id"] == k1["id"]
+        assert rbac.is_key_active(k1["id"]) is True
+        release_commit.set()
+        creator.join(timeout=5.0)
+    finally:
+        release_commit.set()
+        rbac.reset_memory()
+
+
+def test_r02_32_revoked_plus_33rd_active_key_survives_restart(tmp_path):
+    st = sqlite_state.State(str(tmp_path / "r02_keys.sqlite3"), {})
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        rbac.reset_memory(clear_loaded=True)
+        for idx in range(rbac.MAX_KEYS):
+            created = rbac.create_key(f"old-{idx}", role="viewer", ttl_days=7, now=1000.0 + idx)
+            assert rbac.revoke_key(created["id"]) is True
+        active_33 = rbac.create_key("active-33", role="operator", ttl_days=7, now=2000.0)
+
+        # Simulate process restart: wipe memory, reload from SQLite
+        rbac.reset_memory(clear_loaded=True)
+        verified = rbac.verify_key(active_33["token"], now=2001.0)
+        assert verified is not None and verified["id"] == active_33["id"]
+        assert verified["role"] == "operator"
+    finally:
+        rbac.reset_memory(clear_loaded=True)
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+
+
+@pytest.mark.asyncio
+async def test_r02_input_validation_webapp_float_uid_logout_samesite_and_csp_toggle(monkeypatch):
+    # Strict create_key validation
+    for bad_label in (123, True, ["x"], {"a": 1}):
+        with pytest.raises(ValueError):
+            rbac.create_key(bad_label, role="viewer")
+    for bad_ttl in (True, False, 1.5, float("nan"), float("inf"), 0, 3651, "7"):
+        with pytest.raises(ValueError):
+            rbac.create_key("valid-label", role="viewer", ttl_days=bad_ttl)
+
+    # Strict verify_init_data user.id validation (reject float 777.9, bool, non-positive)
+    token = "123456:R02-TOKEN"
+    for bad_uid in (777.9, 777.0, True, False, 0, -777, "777"):
+        init = _sign_init_data(token, {"id": bad_uid})
+        with pytest.raises(ValueError):
+            telegram_webapp.verify_init_data(init, token, owner_raw="777")
+
+    # Live CSP toggle: conf=True + _bot=False MUST revert CSP to frame-ancestors 'none'
+    monkeypatch.setattr(conf, "BOT_TOKEN", token, raising=False)
+    monkeypatch.setattr(conf, "OWNER", "777", raising=False)
+    monkeypatch.setattr(conf, "telegram_webapp_enabled", True, raising=False)
+    monkeypatch.setattr(_bot, "telegram_webapp_enabled", False, raising=False)
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
+
+    async with TestClient(TestServer(create_app(SECRET))) as client:
+        r_off = await client.get("/healthz")
+        assert "frame-ancestors 'none'" in r_off.headers.get("Content-Security-Policy", "")
+
+        # Enable at runtime -> CSP allows Telegram framing & HTTPS /logout uses SameSite=None
+        monkeypatch.setattr(_bot, "telegram_webapp_enabled", True, raising=False)
+        r_on = await client.get("/healthz")
+        assert "https://web.telegram.org" in r_on.headers.get("Content-Security-Policy", "")
+
+        r_logout = await client.post(
+            "/logout",
+            headers={**AUTH, "X-Forwarded-Proto": "https"},
+        )
+        assert r_logout.status == 200
+        set_cookie = r_logout.headers.get("Set-Cookie", "")
+        assert "samesite=none" in set_cookie.lower()
+        assert "secure" in set_cookie.lower()
+
+
+# ---------------------------------------------------------------------------
+# R-03: Real yt-dlp loopback DASH download without subprocess + merge stderr/reap
+# ---------------------------------------------------------------------------
+
+
+def test_r03_real_ytdlp_loopback_dash_download_without_subprocess(tmp_path):
+    import http.server
+    import subprocess
+    import threading
+
+    yt_dlp = pytest.importorskip("yt_dlp")
+    from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
+
+    class _DashHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            payload = b"V" * 4096 if self.path == "/v.mp4" else b"A" * 2048
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            return
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _DashHandler)
+    port = srv.server_address[1]
+    srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    srv_thread.start()
+    orig_cwd = os.getcwd()
+    try:
+        os.chdir(tmp_path)
+        ytdlp_worker._install_parent_deferred_merger()
+        # Audit hook still blocks subprocess.Popen strictly
+        with pytest.raises(PermissionError):
+            ytdlp_worker.audit("subprocess.Popen", (["ffmpeg"],))
+
+        guarded_cls = ytdlp_worker._make_guarded_cls(
+            RedirectHandler, UrllibRH, yt_dlp.YoutubeDL, height_cap=1080, mode="download"
+        )
+        opts = ytdlp_worker._base_ydl_opts({})
+        opts.update({"outtmpl": "media.%(ext)s", "fixup": "never", "noprogress": True})
+        dash_info = {
+            "id": "dash_probe",
+            "title": "Loopback DASH",
+            "ext": "mp4",
+            "extractor": "generic",
+            "requested_formats": [
+                {
+                    "format_id": "137",
+                    "url": f"http://127.0.0.1:{port}/v.mp4",
+                    "ext": "mp4",
+                    "vcodec": "avc1",
+                    "acodec": "none",
+                    "height": 720,
+                    "protocol": "https",
+                },
+                {
+                    "format_id": "140",
+                    "url": f"http://127.0.0.1:{port}/a.m4a",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a",
+                    "protocol": "https",
+                },
+            ],
+        }
+        with (
+            patch.object(ytdlp_worker, "authorize", lambda _u: None),
+            patch.object(subprocess, "Popen", side_effect=AssertionError("subprocess forbidden")),
+            guarded_cls(opts) as ydl,
+        ):
+            ydl.process_info(dash_info)
+            assert len(ydl.deferred_merge_files) == 2
+            paths = [p for p, _ in ydl.deferred_merge_files]
+            assert all((tmp_path / p).is_file() and (tmp_path / p).stat().st_size > 0 for p in paths)
+    finally:
+        os.chdir(orig_cwd)
+        srv.shutdown()
+        srv.server_close()
+        srv_thread.join(timeout=5.0)
+
+
+@pytest.mark.asyncio
+async def test_r03_merge_streams_surfaces_stderr_tail_and_reaps_on_cancel(tmp_path, monkeypatch):
+    import sys
+
+    v_file = tmp_path / "v.mp4"
+    a_file = tmp_path / "a.m4a"
+    v_file.write_bytes(b"video-bytes")
+    a_file.write_bytes(b"audio-bytes")
+    files = [
+        {"path": "v.mp4", "vcodec": "h264", "acodec": "none"},
+        {"path": "a.m4a", "vcodec": "none", "acodec": "aac"},
+    ]
+
+    # 1. Failing muxer emitting >100 KiB stderr -> drained without deadlock and tail surfaced
+    noisy_script = (
+        "import sys; sys.stderr.write('X' * 110000 + '\\nSYNTHETIC_MUX_ERR_TAIL\\n'); "
+        "sys.stderr.flush(); sys.exit(1)"
+    )
+    monkeypatch.setattr(
+        ytdlp_utils, "_build_merge_argv", lambda _entries, _out: [sys.executable, "-c", noisy_script]
+    )
+    with pytest.raises(RuntimeError, match="SYNTHETIC_MUX_ERR_TAIL"):
+        await ytdlp_utils._merge_streams(files, tmp_path, reserve=0)
+
+    # 2. Cancellation mid-merge kills and reaps child process cleanly
+    spawned = []
+    orig_exec = asyncio.create_subprocess_exec
+
+    async def capture_exec(*args, **kwargs):
+        proc = await orig_exec(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_exec)
+    monkeypatch.setattr(
+        ytdlp_utils,
+        "_build_merge_argv",
+        lambda _entries, _out: [sys.executable, "-c", "import time; time.sleep(30)"],
+    )
+    task = asyncio.create_task(ytdlp_utils._merge_streams(files, tmp_path, reserve=0))
+    for _ in range(50):
+        if spawned:
+            break
+        await asyncio.sleep(0.05)
+    assert spawned, "Expected merge child process to start"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert spawned[0].returncode is not None
+
+
+# ---------------------------------------------------------------------------
+# R-04: Alerts Hub windowing, lock-free notify, failed delete & restart reload
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r04_alerts_window_lock_free_delete_and_restart(tmp_path, monkeypatch):
+    from bot import config_lock
+    from bot.workers.auto import transcode, transcode_retry
+
+    st = sqlite_state.State(str(tmp_path / "r04_alerts.sqlite3"), {})
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        alerts_hub.reset_memory(clear_loaded=True)
+        monkeypatch.setattr(_bot, "alerts_hub_enabled", True, raising=False)
+
+        # Persist rule, simulate restart, verify reload preserves rule
+        await alerts_hub.change(
+            "save",
+            {"name": "tg-r04", "channel": "telegram", "events": ["oom_storm", "encode_failure_burst"], "cooldown_sec": 300},
+        )
+        alerts_hub.reset_memory(clear_loaded=True)
+        snap = await alerts_hub.loaded_snapshot()
+        assert [row["name"] for row in snap["items"]] == ["tg-r04"]
+
+        # Record cooldown, fail delete commit -> cooldown & rule MUST remain intact
+        alerts_hub._record_sent(("tg-r04", "oom_storm"), 500.0, 300)
+        with (
+            patch.object(local_db_utils, "_commit", return_value=False),
+            pytest.raises(Exception, match="unavailable"),
+        ):
+            await alerts_hub.change("delete", {"name": "tg-r04"})
+        assert ("tg-r04", "oom_storm") in alerts_hub._last_sent
+        assert "tg-r04" in alerts_hub._rules
+
+        # Historical failures (>1h old) must NOT trigger burst/OOM alerts, and config_lock is unlocked during notify
+        now_ts = 10_000.0
+        old_rows = [{"timestamp": now_ts - 4000.0, "category": "OOM"} for _ in range(5)]
+        monkeypatch.setattr(_bot, "failed_jobs", old_rows, raising=False)
+        monkeypatch.setattr(transcode, "_record_failed_job", lambda *a, **kw: {"name": "clip.mkv"})
+        monkeypatch.setattr(transcode.time, "time", lambda: now_ts)
+        seen_metrics: list[tuple[bool, dict]] = []
+
+        async def capture_notify(metrics):
+            seen_metrics.append((config_lock.locked(), dict(metrics)))
+            return 0
+
+        monkeypatch.setattr(alerts_hub, "evaluate_and_notify", capture_notify)
+        await transcode_retry.record_failure((1, 2), "clip.mkv", "oom", err_type="ENCODE")
+        assert len(seen_metrics) == 1
+        lock_held, metrics = seen_metrics[0]
+        assert lock_held is False
+        assert metrics["recent_failures"] == 0
+        assert metrics["oom_events_recent"] == 0
+        assert alerts_hub.detect_conditions(metrics) == []
+    finally:
+        alerts_hub.reset_memory(clear_loaded=True)
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+
+
+# ---------------------------------------------------------------------------
+# R-05: OverlayFS _same_atomic_rename_device (same-dev, O_TMPFILE, EOPNOTSUPP, EXDEV)
+# ---------------------------------------------------------------------------
+
+
+def test_r05_overlayfs_same_atomic_rename_device_matrix(tmp_path, monkeypatch):
+    import errno
+    import stat as _stat
+
+    from bot.workers.downloaders.dl_helpers import PrefetchManager
+
+    ready_dir = tmp_path / "prefetch"
+    target_dir = tmp_path / "downloads"
+    ready_dir.mkdir()
+    target_dir.mkdir()
+    ready_file = ready_dir / "item.mkv"
+    ready_file.write_bytes(b"ok")
+
+    def _mkstat(dev: int):
+        return SimpleNamespace(st_dev=dev, st_mode=_stat.S_IFREG | 0o600, st_size=2)
+
+    # 1. Standard same-device
+    assert PrefetchManager._same_atomic_rename_device(
+        str(ready_file), str(target_dir), _mkstat(10), _mkstat(10)
+    ) is True
+
+    # 2. Simulated OverlayFS: file.st_dev=20 != dir.st_dev=10, both dirs on dev=10, O_TMPFILE fstat.st_dev=20
+    closed_fds: list[int] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "O_TMPFILE", 0o20000000, raising=False)
+        mp.setattr(os, "stat", lambda p, *a, **kw: _mkstat(10))
+        mp.setattr(os, "open", lambda path, flags, mode=0o600: 999)
+        mp.setattr(os, "fstat", lambda fd: _mkstat(20))
+        mp.setattr(os, "close", lambda fd: closed_fds.append(fd))
+        assert PrefetchManager._same_atomic_rename_device(
+            str(ready_file), str(target_dir), _mkstat(20), _mkstat(10)
+        ) is True
+        assert closed_fds == [999]
+
+        # 3. O_TMPFILE unsupported (EOPNOTSUPP) -> safe fail-closed False
+        mp.setattr(
+            os, "open", lambda path, flags, mode=0o600: (_ for _ in ()).throw(OSError(errno.EOPNOTSUPP, "unsupported"))
+        )
+        assert PrefetchManager._same_atomic_rename_device(
+            str(ready_file), str(target_dir), _mkstat(20), _mkstat(10)
+        ) is False
+
+        # 4. Genuine cross-device (ready_dir on dev=30 != target_dir on dev=10) -> False
+        mp.setattr(os, "stat", lambda p, *a, **kw: _mkstat(30))
+        assert PrefetchManager._same_atomic_rename_device(
+            str(ready_file), str(target_dir), _mkstat(20), _mkstat(10)
+        ) is False
+
+
+# ---------------------------------------------------------------------------
+# R-06: Workflow ReDoS on ANY field + settings.js apiKeysPanel revoke DOM
+# ---------------------------------------------------------------------------
+
+
+def test_r06_workflow_redos_rejected_on_any_field_and_settings_revoke_dom():
+    import shutil
+    import subprocess
+
+    for field in ("codec", "category", "name_regex", "container"):
+        with pytest.raises(ValueError):
+            workflow_engine.validate_condition({"field": field, "op": "matches", "value": "(a+)+$"})
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required")
+    js_probe = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const src = fs.readFileSync("bot/web/js/views/settings.js", "utf8");
+const start = src.indexOf("async function apiKeysPanel()");
+const end = src.indexOf("\nexport {", start);
+const makeEl = (tag, cls = "", text = "") => {
+ const node = {
+  tag, cls, textContent: text, children: [], disabled: false, parent: null,
+  append(...kids) { for (const k of kids) { k.parent = node; node.children.push(k); } },
+  remove() { if (node.parent) node.parent.children = node.parent.children.filter(c => c !== node); },
+ };
+ return node;
+};
+const calls = [];
+const ctx = vm.createContext({
+ el: makeEl,
+ btn: (text, click, cls) => Object.assign(makeEl("button", cls, text), { click }),
+ toast: () => {},
+ req: async (path, body) => {
+  calls.push({ path, body });
+  if (path === "/api/keys") {
+   return { enabled: true, items: [{ id: "k1", label: "ci-bot", role: "viewer", revoked: false }] };
+  }
+  return { ok: true };
+ },
+});
+vm.runInContext(src.slice(start, end) + "\nthis.apiKeysPanel = apiKeysPanel;", ctx);
+(async () => {
+ const card = await ctx.apiKeysPanel();
+ const list = card.children.find(c => c.cls === "keys-list");
+ const row = list.children[0];
+ const [labelSpan, revokeBtn] = row.children;
+ assert.equal(labelSpan.textContent, "ci-bot (viewer)");
+ await revokeBtn.click();
+ assert.equal(calls.some(c => c.path === "/api/keys/revoke" && c.body.id === "k1"), true);
+ assert.equal(labelSpan.textContent, "ci-bot (viewer) [revoked]");
+ assert.equal(row.children.includes(revokeBtn), false);
+})().catch(err => { console.error(err); process.exitCode = 1; });
+"""
+    subprocess.run([node, "-e", js_probe], cwd=str(REPO_ROOT), check=True, timeout=10)
+
+
+# ---------------------------------------------------------------------------
+# R-07 & R-08: Pinned FFmpeg SHA-256, upper-bounded deps, CI Node 22 & 7 shards
+# ---------------------------------------------------------------------------
+
+
+def test_r07_r08_supply_chain_pinned_ffmpeg_ci_node22_and_7_shard_coverage():
+    import importlib.util
+
+    df = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "/releases/download/latest/" not in df
+    assert "sha256sum -c" in df
+    assert "FFMPEG_SHA256_64=" in df and "FFMPEG_SHA256_ARM64=" in df
+    assert "USER appuser" in df
+
+    reqs = [
+        ln.split("#", 1)[0].strip()
+        for ln in (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if ln.split("#", 1)[0].strip()
+    ]
+    for req in reqs:
+        assert ("==" in req) or ("<" in req), f"Missing upper bound in requirements.txt: {req}"
+
+    ci_yml = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    node_setup_idx = ci_yml.index("actions/setup-node@")
+    node_check_idx = ci_yml.index("node --check")
+    assert node_setup_idx < node_check_idx
+    assert "node-version: '22'" in ci_yml
+
+    spec = importlib.util.spec_from_file_location("ci_shard", str(REPO_ROOT / "scripts/ci_shard.py"))
+    ci_shard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ci_shard)
+    all_test_files = sorted(f"tests/{p.name}" for p in (REPO_ROOT / "tests").glob("test_*.py"))
+    fake_nodeids = [f"{mod}::test_case" for mod in all_test_files]
+    shards = ci_shard.partition_modules(fake_nodeids, 7, ci_shard.load_timings(REPO_ROOT / "scripts/ci_shard_timings.json"))
+    assert len(shards) == 7
+    union = set().union(*shards)
+    assert union == set(all_test_files)
+    assert sum(len(s) for s in shards) == len(all_test_files)
+

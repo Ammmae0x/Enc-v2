@@ -279,8 +279,12 @@ def _install_parent_deferred_merger():
     subprocesses) while providing a deferred merger PP that preserves split stream files for the
     parent process's lossless `_merge_streams()` muxer.
     """
-    import yt_dlp.YoutubeDL as ydl_mod
+    import importlib
+
+    import yt_dlp.postprocessor.ffmpeg as ffmpeg_pp_mod
     from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP, FFmpegPostProcessor
+
+    ydl_mod = importlib.import_module("yt_dlp.YoutubeDL")
 
     def _no_sandbox_ffmpeg(self):
         return {}
@@ -316,6 +320,7 @@ def _install_parent_deferred_merger():
             return [], info
 
     ydl_mod.FFmpegMergerPP = _ParentDeferredMergerPP
+    ffmpeg_pp_mod.FFmpegMergerPP = _ParentDeferredMergerPP
     return _ParentDeferredMergerPP
 
 

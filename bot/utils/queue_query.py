@@ -270,9 +270,11 @@ def _item_matches_clause(
     if kind == "spoiler":
         return bool(meta.get("spoiler", False)) is bool(clause["value"])
     if kind == "priority":
+        raw_priority = meta.get("priority", 1)
+        # Match the queue scheduler's normal-priority fallback for legacy rows.
         try:
-            cur_pri = int(meta.get("priority", 1))
-        except (ValueError, TypeError):
+            cur_pri = 1 if isinstance(raw_priority, bool) else int(raw_priority)
+        except (ValueError, TypeError, OverflowError):
             cur_pri = 1
         return cur_pri == int(clause["value"])
     if kind == "range":

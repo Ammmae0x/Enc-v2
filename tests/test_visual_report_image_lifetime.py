@@ -100,3 +100,24 @@ async def test_cancelled_midpoint_finishes_reading_before_images_close(monkeypat
         assert await asyncio.to_thread(finished.wait, 3)
     assert len(consumed) == 2
     assert all(id(im) in closed for im in opened)
+
+
+@pytest.mark.parametrize("mode", ["off", "hd"])
+async def test_visual_report_photo_does_not_roundtrip_png(monkeypatch, tmp_path, mode):
+    src, enc = configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(quality_utils, "frame", AsyncMock(side_effect=lambda *_: Image.new("RGB", (320, 180), "green")))
+    saves = []
+    original_save = Image.Image.save
+
+    def save(image, path, *args, **kwargs):
+        saves.append(str(path))
+        return original_save(image, path, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", save)
+    await quality_utils.visual(
+        str(src), str(enc), 10, {}, SimpleNamespace(), 42,
+        SimpleNamespace(OWNER="42", WEB_DASHBOARD_ENABLED=False),
+        {"visual_diff_frames": 1, "hd_photo_mode": mode},
+    )
+    assert not any(path.endswith("comparison.png") for path in saves)
+    assert saves and quality_utils.send_strip.await_count == 1

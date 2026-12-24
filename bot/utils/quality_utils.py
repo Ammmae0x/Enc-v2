@@ -551,7 +551,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
                 (5, canvas.height - 29),
                 f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",
             )
-            from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
+            from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_canvas
 
             photo_mode = str(s.get("hd_photo_mode") or get_hd_photo_mode()).strip().lower()
             if photo_mode not in ("off", "hd", "document"):
@@ -561,10 +561,8 @@ async def visual(src, out, d, info, client, requester, conf, s):
                     out_p = Path(tmp) / "comparison.png"
                     canvas.save(out_p, "PNG", optimize=True)
                     return out_p
-                raw_result = Path(tmp) / "comparison.png"
-                canvas.save(raw_result, "PNG")
                 out_p = Path(tmp) / "comparison.jpg"
-                prepared = prepare_hd_photo(str(raw_result), str(out_p), mode=photo_mode)
+                prepared = prepare_hd_canvas(canvas, str(out_p), mode=photo_mode)
                 if not prepared:
                     canvas.save(out_p, quality=92 if photo_mode == "hd" else 82)
                 return out_p

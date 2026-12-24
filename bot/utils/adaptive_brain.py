@@ -33,6 +33,11 @@ def is_enabled(state: Any = None) -> bool:
     return get_mode(state) != "off"
 
 
+def _bucket_part(v: Any, fallback: str) -> str:
+    s = str(v or "").strip().lower().replace("|", "_")
+    return s[:24] if s else fallback
+
+
 def bucket_key(
     codec: str,
     container: str,
@@ -40,17 +45,13 @@ def bucket_key(
     content_class: str,
     preset: str,
 ) -> str:
-    def norm(v: Any, fallback: str) -> str:
-        s = str(v or "").strip().lower().replace("|", "_")
-        return s[:24] if s else fallback
-
     return "|".join(
         (
-            norm(codec, "unknown"),
-            norm(container, "mkv"),
-            norm(resolution_tier, "unknown"),
-            norm(content_class, "general"),
-            norm(preset, "default"),
+            _bucket_part(codec, "unknown"),
+            _bucket_part(container, "mkv"),
+            _bucket_part(resolution_tier, "unknown"),
+            _bucket_part(content_class, "general"),
+            _bucket_part(preset, "default"),
         )
     )
 
@@ -139,29 +140,43 @@ def _calibration_stats(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def load_historical_priors(records: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
-    """Build empirical compression priors by bucket using existing history snapshot (no rebuild)."""
+def load_historical_priors(
+    records: list[dict[str, Any]] | None = None, *, only_key: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Build empirical priors; a single-decision lookup aggregates only its own bucket."""
     if records is None:
         snap = history_utils.dashboard_history_snapshot()
         records = snap.get("records") or []
     buckets: dict[str, dict[str, Any]] = {}
+    target = only_key.split("|") if only_key is not None else None
+    if target is not None and len(target) != 5:
+        return {}
     for rec in records:
         if not isinstance(rec, dict):
             continue
         if rec.get("remuxed") or str(rec.get("status") or "completed").lower() in ("failed", "cancelled"):
+            continue
+        # Reject nonmatching cheap dimensions before parsing file names or
+        # numeric measurements. Use exactly the same canonical key parts as
+        # the full history report, including legacy aliases and truncation.
+        codec = _bucket_part(rec.get("codec"), "unknown")
+        preset = _bucket_part(rec.get("preset"), "default")
+        if target is not None and (codec != target[0] or preset != target[4]):
             continue
         in_b = _finite_measure(rec.get("input_bytes"))
         out_b = _finite_measure(rec.get("output_bytes"))
         if in_b is None or out_b is None or in_b <= 0 or out_b <= 0:
             continue
         ratio = max(0.05, min(2.0, out_b / in_b))
-        codec = str(rec.get("codec") or "unknown").lower()
+        tier = _bucket_part(convex_hull.resolution_tier(_finite_measure(rec.get("height")) or 0), "unknown")
+        cls_name = _bucket_part(convex_hull.normalize_content_class(rec.get("category")), "general")
+        if target is not None and (tier != target[2] or cls_name != target[3]):
+            continue
         name = str(rec.get("name") or "")
-        container = Path(name).suffix.lstrip(".").lower() or "mkv"
-        tier = convex_hull.resolution_tier(_finite_measure(rec.get("height")) or 0)
-        cls_name = convex_hull.normalize_content_class(rec.get("category"))
-        preset = str(rec.get("preset") or "default").lower()
-        key = bucket_key(codec, container, tier, cls_name, preset)
+        container = _bucket_part(Path(name).suffix.lstrip("."), "mkv")
+        if target is not None and container != target[1]:
+            continue
+        key = "|".join((codec, container, tier, cls_name, preset))
         agg = buckets.setdefault(key, {"count": 0, "ratio_sum": 0.0, "crf_sum": 0.0, "crf_count": 0})
         agg["count"] += 1
         agg["ratio_sum"] += ratio
@@ -280,7 +295,7 @@ def decide(
     src_kbps = (float(input_bytes or 0) * 8.0) / dur / 1000.0
 
     # Prior lookup (bounded snapshot, zero rebuild)
-    priors = load_historical_priors(records)
+    priors = load_historical_priors(records, only_key=key)
     prior = priors.get(key)
     cal = _get_calibration_entry(key)
 

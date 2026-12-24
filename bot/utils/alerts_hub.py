@@ -145,7 +145,7 @@ async def _load_locked(*, force: bool = False) -> bool:
     try:
         state, closed = await asyncio.to_thread(local_db_utils._get_state_status)
         if state is not None:
-            raw = await asyncio.to_thread(state.read, STORE_KEY, {})
+            raw = await asyncio.to_thread(local_db_utils.read_store, STORE_KEY, {})
         elif closed:
             return False
         else:

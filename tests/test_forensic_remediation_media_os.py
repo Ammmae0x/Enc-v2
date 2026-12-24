@@ -1805,3 +1805,229 @@ def test_r07_r08_supply_chain_pinned_ffmpeg_ci_node22_and_7_shard_coverage():
     assert union == set(all_test_files)
     assert sum(len(s) for s in shards) == len(all_test_files)
 
+
+# ---------------------------------------------------------------------------
+# Startup MongoDB hydration failure preservation (Codex P2 on before.py:269)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_startup_mongo_hydration_failure_preserves_remote_state_until_recovery(
+    tmp_path, monkeypatch
+):
+    import pickle
+
+    from bot.startup.before import load_mongo_media_os_stores
+    from bot.utils.persistence_compat import safe_pickle_loads
+
+    existing_token = "enc_aabbccddeeff_existingremotevalue999"
+    remote_api_keys = {
+        "aabbccddeeff": {
+            "id": "aabbccddeeff",
+            "label": "remote-key",
+            "role": "viewer",
+            "token_hash": rbac._digest(existing_token),
+            "created_at": 100.0,
+            "expires_at": None,
+            "last_used_at": None,
+            "revoked": False,
+        }
+    }
+    remote_workflows = [
+        {
+            "id": "remote-wf",
+            "name": "Remote WF",
+            "trigger": "on_probe",
+            "enabled": True,
+            "priority": 10,
+            "condition": {"field": "height", "op": ">=", "value": 1080},
+            "actions": [{"type": "select_preset", "params": {"preset": "hevc_bal"}}],
+        }
+    ]
+    remote_alerts = {
+        "remote-alert": {
+            "name": "remote-alert",
+            "channel": "telegram",
+            "target": "owner_dm",
+            "events": ["oom_storm"],
+            "enabled": True,
+            "cooldown_sec": 300,
+            "secret": "",
+        }
+    }
+
+    class FlakyFilterDB:
+        def __init__(self):
+            self.fail_stores: set[str] = {"api_keys", "workflows", "alerts_hub"}
+            self.docs: dict[str, dict] = {
+                bot_id: {
+                    "_id": bot_id,
+                    "api_keys": pickle.dumps(remote_api_keys),
+                    "workflows": pickle.dumps(remote_workflows),
+                    "alerts_hub": pickle.dumps(remote_alerts),
+                    # webhooks intentionally absent (genuinely empty remote store)
+                }
+            }
+            self.update_calls: list[dict] = []
+            self.lock_free_during_retry: list[bool] = []
+
+        def find_one(self, query, projection=None):
+            requested = [k for k in (projection or {}) if k != "_id"]
+            if len(requested) == 1:
+                store = requested[0]
+                # Prove _local_db_lock is NOT held during MongoDB network I/O
+                acquired_from_other = []
+
+                def _probe_lock():
+                    got = local_db_utils._local_db_lock.acquire(blocking=False)
+                    if got:
+                        local_db_utils._local_db_lock.release()
+                    acquired_from_other.append(got)
+
+                probe_t = threading.Thread(target=_probe_lock)
+                probe_t.start()
+                probe_t.join(timeout=5.0)
+                self.lock_free_during_retry.append(bool(acquired_from_other and acquired_from_other[0]))
+                if store in self.fail_stores:
+                    raise OSError(f"synthetic MongoDB timeout for {store}")
+            doc = self.docs.get(query.get("_id"))
+            if doc is None:
+                return None
+            if isinstance(projection, dict):
+                return {k: doc[k] for k in projection if k in doc}
+            return dict(doc)
+
+        def update_one(self, query, update, upsert=False):
+            doc_id = query["_id"]
+            changes = dict(update.get("$set") or {})
+            self.update_calls.append(changes)
+            base = dict(self.docs.get(doc_id) or {"_id": doc_id})
+            base.update(changes)
+            self.docs[doc_id] = base
+
+    fake_db = FlakyFilterDB()
+    st = sqlite_state.State(str(tmp_path / "hydration_p2.sqlite3"), {})
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        local_db_utils._unhydrated_mongo_stores.clear()
+        monkeypatch.setattr(db_utils, "database", "mongodb://synthetic/p2", raising=False)
+        monkeypatch.setattr(db_utils, "filterdb", fake_db, raising=False)
+
+        rbac.reset_memory(clear_loaded=True)
+        workflow_engine.reset_memory(clear_loaded=True)
+        alerts_hub.reset_memory(clear_loaded=True)
+
+        # 1. Startup hydration hits transient MongoDB errors for api_keys/workflows/alerts_hub,
+        # while genuinely empty remote stores (e.g. webhooks) succeed cleanly.
+        load_mongo_media_os_stores(fake_db)
+        assert local_db_utils.is_store_unhydrated("api_keys") is True
+        assert local_db_utils.is_store_unhydrated("workflows") is True
+        assert local_db_utils.is_store_unhydrated("alerts_hub") is True
+        assert local_db_utils.is_store_unhydrated("webhooks") is False
+
+        # Genuinely empty remote store reads default and commits normally.
+        assert local_db_utils.read_store("webhooks", {}) == {}
+        assert local_db_utils._commit(webhooks={"wh1": {"url": "https://example.com"}}) is True
+        await db_utils.flush_mongo_mirrors(timeout=5.0)
+        assert safe_pickle_loads(fake_db.docs[bot_id]["webhooks"]) == {
+            "wh1": {"url": "https://example.com"}
+        }
+        fake_db.update_calls.clear()
+
+        # 2. While MongoDB is still failing: read_store retries MongoDB (without holding
+        # _local_db_lock) and propagates errors; consumers NEVER mark _loaded = True.
+        with pytest.raises(OSError, match="api_keys"):
+            local_db_utils.read_store("api_keys", None)
+        assert all(fake_db.lock_free_during_retry)
+        assert rbac.verify_key(existing_token) is None
+        assert rbac._loaded is False
+        with pytest.raises(RuntimeError, match="unavailable"):
+            rbac.create_key("should-fail", role="viewer")
+        assert rbac._loaded is False
+
+        with pytest.raises(RuntimeError):
+            workflow_engine.list_workflows(include_legacy=False)
+        assert workflow_engine._loaded is False
+
+        with pytest.raises(RuntimeError):
+            await alerts_hub.loaded_snapshot()
+        assert alerts_hub._loaded is False
+
+        # Direct _commit on an unhydrated store MUST fail closed and NEVER touch MongoDB or SQLite.
+        assert local_db_utils._commit(api_keys={"clobber": {"id": "clobber"}}) is False
+        assert fake_db.update_calls == []
+        assert st.read("api_keys", None) is None
+
+        # 3. Once MongoDB recovers, read_store hydrates remote state into SQLite, clears the
+        # unhydrated mark, and subsequent writes preserve existing remote keys + add the new one.
+        fake_db.fail_stores.clear()
+        hydrated = local_db_utils.read_store("api_keys", None)
+        assert hydrated == remote_api_keys
+        assert local_db_utils.is_store_unhydrated("api_keys") is False
+        assert st.read("api_keys") == remote_api_keys
+
+        verified = rbac.verify_key(existing_token)
+        assert verified is not None and verified["id"] == "aabbccddeeff"
+        assert rbac._loaded is True
+
+        created = rbac.create_key("new-after-recovery", role="operator")
+        await db_utils.flush_mongo_mirrors(timeout=5.0)
+        assert set(st.read("api_keys")) == {"aabbccddeeff", created["id"]}
+        assert set(safe_pickle_loads(fake_db.docs[bot_id]["api_keys"])) == {
+            "aabbccddeeff",
+            created["id"],
+        }
+
+        # Sibling stores (workflows, alerts_hub) also hydrate cleanly upon recovery.
+        assert [wf["id"] for wf in workflow_engine.list_workflows(include_legacy=False)] == ["remote-wf"]
+        assert local_db_utils.is_store_unhydrated("workflows") is False
+        alert_snap = await alerts_hub.loaded_snapshot()
+        assert [row["name"] for row in alert_snap["items"]] == ["remote-alert"]
+        assert local_db_utils.is_store_unhydrated("alerts_hub") is False
+    finally:
+        rbac.reset_memory(clear_loaded=True)
+        workflow_engine.reset_memory(clear_loaded=True)
+        alerts_hub.reset_memory(clear_loaded=True)
+        local_db_utils._unhydrated_mongo_stores.clear()
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+
+
+def test_startup_mongo_corrupt_payload_marks_unhydrated_and_close_clears_tracking(
+    tmp_path, monkeypatch
+):
+    from bot.startup.before import load_db
+
+    class CorruptFilterDB:
+        def find_one(self, query, projection=None):
+            return {"api_keys": b"not-a-valid-pickle-stream"}
+
+    st = sqlite_state.State(str(tmp_path / "corrupt_p2.sqlite3"), {})
+    prev_state = local_db_utils._state
+    prev_closed = local_db_utils._sqlite_closed
+    try:
+        local_db_utils._state = st
+        local_db_utils._sqlite_closed = False
+        local_db_utils._unhydrated_mongo_stores.clear()
+        monkeypatch.setattr(db_utils, "database", "mongodb://synthetic/corrupt", raising=False)
+        monkeypatch.setattr(db_utils, "filterdb", CorruptFilterDB(), raising=False)
+
+        load_db(CorruptFilterDB(), "api_keys", None, "state_store")
+        assert local_db_utils.is_store_unhydrated("api_keys") is True
+        with pytest.raises(ValueError, match="deserialize"):
+            local_db_utils.read_store("api_keys", None)
+        assert local_db_utils._commit(api_keys={"k": {"id": "k"}}) is False
+
+        local_db_utils.close_local_db()
+        assert local_db_utils.is_store_unhydrated("api_keys") is False
+    finally:
+        local_db_utils._unhydrated_mongo_stores.clear()
+        local_db_utils._state = prev_state
+        local_db_utils._sqlite_closed = prev_closed
+        st.close()
+
+

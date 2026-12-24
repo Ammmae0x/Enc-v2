@@ -54,6 +54,7 @@ _local_db_file_locks: dict[str, threading.RLock] = {}
 
 _state = None
 _sqlite_closed = False
+_unhydrated_mongo_stores: set[str] = set()
 
 
 def snapshot_paths():
@@ -94,6 +95,7 @@ def init_local_db(path=None):
 def close_local_db():
     global _state, _sqlite_closed
     with _local_db_lock:
+        _unhydrated_mongo_stores.clear()
         if _state is not None:
             _state.close()
             _state = None
@@ -105,6 +107,30 @@ def _get_state_status():
         return _state, _sqlite_closed
 
 
+def mark_store_unhydrated(name: str) -> None:
+    """Record that a built-in store failed startup hydration from MongoDB."""
+    if name not in _BUILTIN_STORE_SET:
+        return
+    with _local_db_lock:
+        _unhydrated_mongo_stores.add(name)
+
+
+def mark_store_hydrated(name: str) -> None:
+    """Clear any pending unhydrated-from-MongoDB mark for a built-in store."""
+    if name not in _BUILTIN_STORE_SET:
+        return
+    with _local_db_lock:
+        _unhydrated_mongo_stores.discard(name)
+
+
+def is_store_unhydrated(name: str) -> bool:
+    """Return True when a built-in store has an unresolved MongoDB hydration failure."""
+    if name not in _BUILTIN_STORE_SET:
+        return False
+    with _local_db_lock:
+        return name in _unhydrated_mongo_stores
+
+
 def read_store(name: str, default=None):
     """Read a state store from local SQLite WAL, falling back to MongoDB filterdb when active.
 
@@ -113,11 +139,34 @@ def read_store(name: str, default=None):
          `DATABASE_URL` is configured, `bot/startup/before.py` hydrates all 8
          `BUILTIN_STORES` from MongoDB `filterdb` into SQLite.
       2. Runtime Read: reads come from local SQLite WAL (or MongoDB fallback
-         when local SQLite is not yet initialized). Transient backend errors
-         ALWAYS propagate so callers never mistake read errors for empty stores.
+         when local SQLite is not yet initialized). If a built-in store failed
+         startup hydration (`_unhydrated_mongo_stores`), `read_store()` retries
+         MongoDB outside `_local_db_lock`, persists hydrated state to SQLite,
+         and propagates any transient backend error so callers never mistake a
+         failed read for an empty store.
     """
     state, closed = _get_state_status()
     if state is not None:
+        if is_store_unhydrated(name):
+            from . import db_utils
+
+            if not db_utils.is_mongo_store_active():
+                raise RuntimeError(
+                    f"MongoDB store {name!r} is unavailable for hydration"
+                )
+            hydrated = db_utils.read_mongo_store(name, _UNSET)
+            with _local_db_lock:
+                cur, _ = _get_state_status()
+                if cur is None:
+                    raise RuntimeError(
+                        f"Local SQLite DB closed during hydration of {name!r}"
+                    )
+                if hydrated is not _UNSET:
+                    cur.write(**{name: hydrated})
+                    _unhydrated_mongo_stores.discard(name)
+                    return hydrated
+                _unhydrated_mongo_stores.discard(name)
+                return cur.read(name, default)
         return state.read(name, default)
     if closed or name not in _BUILTIN_STORE_SET:
         return default
@@ -135,6 +184,8 @@ def _commit(**stores):
       3. Atomic Local Write: `_local_db_lock` serializes SQLite WAL commits and
          atomically reserves per-store monotonic MongoDB mirror sequence numbers
          (in-memory only, zero network I/O while holding `_local_db_lock`).
+         Refuses to write any built-in store still marked unhydrated from
+         MongoDB so an empty local table can never overwrite remote data.
       4. Monotonic Ordered Mirror: MongoDB `filterdb` mirrors execute outside
          `_local_db_lock` under per-store I/O locks so stale snapshots can never
          overwrite newer writes. In Mongo mode, mirror failure propagates as
@@ -148,6 +199,15 @@ def _commit(**stores):
                 "Refusing to commit %s after local SQLite DB was closed.", list(stores)
             )
             return False
+        if builtin_updates:
+            with _local_db_lock:
+                blocked = [k for k in builtin_updates if k in _unhydrated_mongo_stores]
+            if blocked:
+                LOGS.error(
+                    "Refusing to commit unhydrated MongoDB store(s) %s before hydration succeeds.",
+                    blocked,
+                )
+                return False
         if builtin_updates and len(builtin_updates) == len(stores):
             try:
                 from . import db_utils
@@ -169,6 +229,14 @@ def _commit(**stores):
             cur = _state
             if cur is None:
                 return False
+            if builtin_updates:
+                blocked = [k for k in builtin_updates if k in _unhydrated_mongo_stores]
+                if blocked:
+                    LOGS.error(
+                        "Refusing to commit unhydrated MongoDB store(s) %s before hydration succeeds.",
+                        blocked,
+                    )
+                    return False
             cur.write(**stores)
             if builtin_updates:
                 from . import db_utils

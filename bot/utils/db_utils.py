@@ -562,7 +562,9 @@ def read_mongo_store(store_name: str, default: Any = None) -> Any:
     if not raw:
         return default
     val = safe_pickle_loads(raw, default=sentinel)
-    return default if val is sentinel else val
+    if val is sentinel:
+        raise ValueError(f"Failed to deserialize MongoDB store {store_name!r}")
+    return val
 
 
 def mirror_state_stores(

@@ -46,7 +46,12 @@ class Auth:
             State, Path(local_db_utils.local_qdb).with_name("bot_state.sqlite3"), {}
         )
         try:
-            stored = await asyncio.to_thread(self.db.read, "web_sessions", None)
+            if self.db is state:
+                stored = await asyncio.to_thread(
+                    local_db_utils.read_store, "web_sessions", None
+                )
+            else:
+                stored = await asyncio.to_thread(self.db.read, "web_sessions", None)
             if stored is None:
                 from bot.utils import db_utils
 
@@ -151,6 +156,8 @@ class Auth:
         state, _ = local_db_utils._get_state_status()
         if db is None or db is state:
             return local_db_utils._commit(web_sessions=rows) is not False
+        if local_db_utils.is_store_unhydrated("web_sessions"):
+            return False
         from bot.utils import db_utils
 
         reserved = None

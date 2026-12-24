@@ -171,15 +171,27 @@ def load_db(_db, _key, var, var_type=None):
         query = _db.find_one({"_id": bot_id}, {_key: 1})
     except Exception as e:
         LOGS.error(f"[load_db] MongoDB query error for key {_key}: {e}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
-    raw = query.get(_key) if query else None
+    raw = query.get(_key) if isinstance(query, dict) else None
     if not raw:
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_hydrated(_key)
         return
 
     out = safe_pickle_loads(raw, default=_UNSET)
     if out is _UNSET:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
     if is_deleted_override_sentinel(out) or (out is None and _key in OVERRIDE_STORES):
@@ -201,6 +213,10 @@ def load_db(_db, _key, var, var_type=None):
 
     if out is None:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
+        if var_type == "state_store":
+            from bot.utils import local_db_utils
+
+            local_db_utils.mark_store_unhydrated(_key)
         return
 
     if var_type == "list":
@@ -239,12 +255,19 @@ def load_db(_db, _key, var, var_type=None):
     elif var_type == "state_store":
         from bot.utils import local_db_utils
 
-        state, closed = local_db_utils._get_state_status()
-        if state is None and not closed:
-            state = local_db_utils.init_local_db()
-        if state is not None:
+        try:
+            state, closed = local_db_utils._get_state_status()
+            if state is None and not closed:
+                state = local_db_utils.init_local_db()
+            if state is None:
+                local_db_utils.mark_store_unhydrated(_key)
+                return
             state.write(**{_key: out})
+            local_db_utils.mark_store_hydrated(_key)
             LOGS.info(f"[load_db] Restored state store {_key} from MongoDB.")
+        except Exception as e:
+            local_db_utils.mark_store_unhydrated(_key)
+            LOGS.error(f"[load_db] Failed restoring state store {_key} to SQLite: {e}")
     else:
         try:
             if isinstance(out, str):

@@ -23,11 +23,9 @@ _loaded = False
 
 
 def get_mode(state: Any = None) -> str:
-    if state is None:
-        from bot.config import conf
+    from bot.utils.intel_settings import get_runtime_media_setting
 
-        state = conf
-    raw = str(getattr(state, "adaptive_per_title_mode", "off") or "off").strip().lower()
+    raw = str(get_runtime_media_setting("adaptive_per_title_mode", "off", state) or "off").strip().lower()
     return raw if raw in MODES else "off"
 
 
@@ -57,23 +55,29 @@ def bucket_key(
     )
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
-    _loaded = True
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            return
-        raw = state.read(CALIBRATION_STORE_KEY, None)
+        from bot.utils.media_report_store import read_media_store
+
+        configured, raw = read_media_store(CALIBRATION_STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:MAX_CALIBRATION_BUCKETS]:
                 if isinstance(k, str) and isinstance(v, dict):
                     _calibration[k] = dict(v)
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001 - best-effort priors
         import logging
         logging.getLogger(__name__).debug("Failed to load adaptive calibration: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -104,6 +108,37 @@ class EncodeDecision:
         return asdict(self)
 
 
+def _finite_measure(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _calibration_stats(raw: Any) -> dict[str, Any] | None:
+    """Normalize old calibration metrics without changing their stored data."""
+    if not isinstance(raw, dict):
+        return None
+    count = _finite_measure(raw.get("count"))
+    bias = _finite_measure(raw.get("ratio_bias"))
+    mae = _finite_measure(raw.get("mae_mb"))
+    mape = _finite_measure(raw.get("mape_pct"))
+    ts = _finite_measure(raw.get("updated_at"))
+    if count is None or count < 1 or not count.is_integer() or bias is None or bias <= 0:
+        return None
+    return {
+        "count": int(count),
+        "ratio_bias": max(0.5, min(1.8, bias)),
+        "mae_mb": mae if mae is not None and mae >= 0 else None,
+        "mape_pct": mape if mape is not None and mape >= 0 else None,
+        "updated_at": ts if ts is not None and ts >= 0 else 0.0,
+        "last_delta_mb": _finite_measure(raw.get("last_delta_mb")),
+    }
+
+
 def load_historical_priors(records: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
     """Build empirical compression priors by bucket using existing history snapshot (no rebuild)."""
     if records is None:
@@ -113,24 +148,26 @@ def load_historical_priors(records: list[dict[str, Any]] | None = None) -> dict[
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        in_b = float(rec.get("input_bytes") or 0)
-        out_b = float(rec.get("output_bytes") or 0)
-        if in_b <= 0 or out_b <= 0 or not math.isfinite(in_b) or not math.isfinite(out_b):
+        if rec.get("remuxed") or str(rec.get("status") or "completed").lower() in ("failed", "cancelled"):
+            continue
+        in_b = _finite_measure(rec.get("input_bytes"))
+        out_b = _finite_measure(rec.get("output_bytes"))
+        if in_b is None or out_b is None or in_b <= 0 or out_b <= 0:
             continue
         ratio = max(0.05, min(2.0, out_b / in_b))
         codec = str(rec.get("codec") or "unknown").lower()
         name = str(rec.get("name") or "")
         container = Path(name).suffix.lstrip(".").lower() or "mkv"
-        tier = convex_hull.resolution_tier(rec.get("height"))
+        tier = convex_hull.resolution_tier(_finite_measure(rec.get("height")) or 0)
         cls_name = convex_hull.normalize_content_class(rec.get("category"))
         preset = str(rec.get("preset") or "default").lower()
         key = bucket_key(codec, container, tier, cls_name, preset)
         agg = buckets.setdefault(key, {"count": 0, "ratio_sum": 0.0, "crf_sum": 0.0, "crf_count": 0})
         agg["count"] += 1
         agg["ratio_sum"] += ratio
-        crf = rec.get("crf")
-        if isinstance(crf, (int, float)) and not isinstance(crf, bool) and 0 <= crf <= 51:
-            agg["crf_sum"] += float(crf)
+        crf = _finite_measure(rec.get("crf"))
+        if crf is not None and 0 <= crf <= 51:
+            agg["crf_sum"] += crf
             agg["crf_count"] += 1
 
     priors: dict[str, dict[str, Any]] = {}
@@ -148,7 +185,7 @@ def _get_calibration_entry(key: str) -> dict[str, Any] | None:
     with _lock:
         _ensure_loaded_locked()
         entry = _calibration.get(key)
-        return dict(entry) if entry else None
+        return _calibration_stats(entry)
 
 
 async def probe_complexity(
@@ -167,8 +204,16 @@ async def probe_complexity(
     from bot.utils.telemetry import read_container_memory
 
     mem = read_container_memory() or {}
-    free_mb = mem.get("available_mb")
-    if isinstance(free_mb, (int, float)) and free_mb < min_free_ram_mb:
+    avail_b = mem.get("available_bytes")
+    if isinstance(avail_b, (int, float)):
+        free_mb: float | None = float(avail_b) / (1024 * 1024)
+    elif isinstance(mem.get("available_mb"), (int, float)):
+        free_mb = float(mem["available_mb"])
+    elif isinstance(mem.get("free_bytes"), (int, float)):
+        free_mb = float(mem["free_bytes"]) / (1024 * 1024)
+    else:
+        free_mb = None
+    if free_mb is not None and free_mb < min_free_ram_mb:
         return {"probed": False, "reason": "low_ram", "complexity": 1.0, "rd_slope": 0.0}
     if not cmd_template or duration <= slice_seconds * 2 or not src_bps or src_bps <= 0:
         return {"probed": False, "reason": "ineligible", "complexity": 1.0, "rd_slope": 0.0}
@@ -320,9 +365,12 @@ def record_actual_outcome(
     abs_err_pct = round(abs(delta_mb) / actual_mb * 100.0, 1)
 
     with _lock:
-        _ensure_loaded_locked()
-        existing = dict(_calibration.get(key) or {"count": 0, "ratio_bias": 1.0, "mae_mb": 0.0, "mape_pct": 0.0})
-        cnt = int(existing.get("count", 0))
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Calibration storage could not be loaded")
+        existing = _calibration_stats(_calibration.get(key))
+        if existing is None or existing["mae_mb"] is None or existing["mape_pct"] is None:
+            existing = {"count": 0, "ratio_bias": 1.0, "mae_mb": 0.0, "mape_pct": 0.0}
+        cnt = existing["count"]
         if cnt == 0:
             new_bias = observed_ratio
             new_mae = abs(delta_mb)
@@ -339,16 +387,16 @@ def record_actual_outcome(
             "last_delta_mb": delta_mb,
             "updated_at": round(time.time(), 1),
         }
-        _calibration[key] = updated
-        if len(_calibration) > MAX_CALIBRATION_BUCKETS:
-            oldest = min(_calibration, key=lambda k: _calibration[k].get("updated_at", 0))
-            _calibration.pop(oldest, None)
-        if persist:
-            try:
-                local_db_utils._commit(**{CALIBRATION_STORE_KEY: dict(_calibration)})
-            except Exception as exc:  # noqa: BLE001
-                import logging
-                logging.getLogger(__name__).debug("Failed to persist adaptive calibration: %s", exc)
+        staged = dict(_calibration)
+        staged[key] = updated
+        if len(staged) > MAX_CALIBRATION_BUCKETS:
+            oldest = min(staged, key=lambda k: (_calibration_stats(staged[k]) or {}).get("updated_at", 0))
+            staged.pop(oldest, None)
+        if persist and local_db_utils._commit(**{CALIBRATION_STORE_KEY: staged}) is False:
+            # Do not publish a new in-memory calibration that was never saved.
+            raise RuntimeError("Calibration storage unavailable")
+        _calibration.clear()
+        _calibration.update(staged)
 
     return {
         "bucket_key": key,
@@ -365,12 +413,15 @@ def calibration_snapshot() -> dict[str, Any]:
     """Return bounded summary of adaptive mode and calibration accuracy."""
     with _lock:
         _ensure_loaded_locked()
-        items = [{"bucket_key": k, **v} for k, v in _calibration.items()]
+        items = [{"bucket_key": key, **stats} for key, raw in _calibration.items()
+                 if (stats := _calibration_stats(raw)) is not None]
     items.sort(key=lambda r: r.get("updated_at", 0), reverse=True)
-    total_samples = sum(int(i.get("count", 0)) for i in items)
+    total_samples = sum(i["count"] for i in items)
+    measured = [i for i in items if i["mape_pct"] is not None]
+    measured_samples = sum(i["count"] for i in measured)
     avg_mape = (
-        round(sum(float(i.get("mape_pct", 0.0)) * int(i.get("count", 1)) for i in items) / total_samples, 1)
-        if total_samples > 0
+        round(sum(i["mape_pct"] * i["count"] for i in measured) / measured_samples, 1)
+        if measured_samples > 0
         else None
     )
     accuracy_pct = round(max(0.0, 100.0 - avg_mape), 1) if avg_mape is not None else None

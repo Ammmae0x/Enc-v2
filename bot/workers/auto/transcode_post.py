@@ -651,6 +651,7 @@ async def deliver(ctx: tc.TranscodeJob):
             ),
             avg_fps=_seq_avg_fps,
             lineage=tc.job_lineage(ctx.decisions, tg_result, ctx.chat_id),
+            timeline_job_id=str(ctx._id or ctx.queue_id),
         )
     except Exception as _hist_exc:
         tc.LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")

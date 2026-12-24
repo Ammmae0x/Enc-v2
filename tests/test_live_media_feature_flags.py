@@ -23,3 +23,25 @@ def test_live_media_flag_takes_precedence(monkeypatch, key, module):
     assert not module.is_enabled(SimpleNamespace(**{key: False}))
     settings.update_runtime_setting(key, False, persist=False, sync_runtime=False)
     assert not module.is_enabled()
+
+
+@pytest.mark.parametrize("key,on,off,modules", [
+    ("adaptive_per_title_mode", "auto", "off", ("adaptive_brain", "convex_hull")),
+    ("studio_hdr_tonemap_mode", "hable", "off", ("preprocess_studio",)),
+    ("studio_denoise_preset", "light", "off", ("preprocess_studio",)),
+    ("studio_loudness_profile", "voice", "passthrough", ("preprocess_studio",)),
+    ("studio_track_hygiene", True, False, ("preprocess_studio",)),
+    ("workflow_engine_enabled", True, False, ("workflow_engine",)),
+])
+def test_live_encoding_controls_off_overrides_stale_startup(monkeypatch, key, on, off, modules):
+    import importlib
+
+    monkeypatch.setattr(conf, key, on, raising=False)
+    monkeypatch.setattr(_bot, key, off, raising=False)
+    for name in modules:
+        module = importlib.import_module("bot.utils." + name)
+        assert not module.is_enabled()
+        settings.update_runtime_setting(key, on, persist=False, sync_runtime=False)
+        assert module.is_enabled()
+        settings.update_runtime_setting(key, off, persist=False, sync_runtime=False)
+        assert not module.is_enabled()

@@ -47,7 +47,7 @@ OVERRIDE_STORES = frozenset(
 _MAX_MIRROR_THUMB_BYTES = 512 * 1024
 _UNSET = object()
 
-_local_db_lock = threading.Lock()
+_local_db_lock = threading.RLock()  # restore checks local thumbnail state recursively
 _local_db_file_locks: dict[str, threading.Lock] = {}
 
 

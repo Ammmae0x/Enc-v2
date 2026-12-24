@@ -725,7 +725,7 @@ function renderHistory(d) {
   td.append(heading, ...content);
   return td;
  };
- const rowSignature = JSON.stringify(items);
+ const rowSignature = JSON.stringify([items, d.job_timeline_enabled === true, d.storyboard_enabled === true]);
  const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
   && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
  const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
@@ -734,7 +734,9 @@ function renderHistory(d) {
   nm.append(el("div", "history-name", r.name || "—"));
   if (r.history_id) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
+   if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
+   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id);
   }
   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));

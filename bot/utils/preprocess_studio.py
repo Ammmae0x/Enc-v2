@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import functools
 import re
 import subprocess
+import threading
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -19,11 +19,40 @@ DEINTERLACE_FILTERS = ("bwdif", "yadif")
 _SHOWINFO_PTS_RE = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
 _SILENCE_START_RE = re.compile(r"silence_start:\s*([0-9]+(?:\.[0-9]+)?)")
 _SILENCE_END_RE = re.compile(r"silence_end:\s*([0-9]+(?:\.[0-9]+)?)")
+_FILTER_CACHE_LOCK = threading.Lock()
+_CACHED_FFMPEG_FILTERS: frozenset[str] | None = None
 
 
-@functools.lru_cache(maxsize=1)
+def is_enabled(state: Any = None) -> bool:
+    """Return True when any Media OS Studio pre-processing option is enabled on `_bot` (or `conf`)."""
+    from bot.utils.intel_settings import get_runtime_media_setting
+
+    hdr = str(get_runtime_media_setting("studio_hdr_tonemap_mode", "off", state) or "off").strip().lower()
+    denoise = str(get_runtime_media_setting("studio_denoise_preset", "off", state) or "off").strip().lower()
+    loudness = str(get_runtime_media_setting("studio_loudness_profile", "passthrough", state) or "passthrough").strip().lower()
+    return bool(
+        hdr not in ("", "off")
+        or denoise not in ("", "off")
+        or loudness not in ("", "passthrough")
+        or get_runtime_media_setting("studio_auto_chapters", False, state)
+        or get_runtime_media_setting("studio_dialogue_boost_downmix", False, state)
+        or get_runtime_media_setting("studio_track_hygiene", False, state)
+    )
+
+
+def clear_ffmpeg_filter_cache() -> None:
+    """Clear cached FFmpeg filter probe results (for tests and recovery)."""
+    global _CACHED_FFMPEG_FILTERS
+    with _FILTER_CACHE_LOCK:
+        _CACHED_FFMPEG_FILTERS = None
+
+
 def detect_ffmpeg_filters() -> frozenset[str]:
-    """Probe available FFmpeg filters once (zero overhead after first opt-in call)."""
+    """Probe available FFmpeg filters, caching ONLY non-empty successful probe results."""
+    global _CACHED_FFMPEG_FILTERS
+    with _FILTER_CACHE_LOCK:
+        if _CACHED_FFMPEG_FILTERS is not None:
+            return _CACHED_FFMPEG_FILTERS
     try:
         proc = subprocess.run(
             ["ffmpeg", "-hide_banner", "-filters"],
@@ -34,12 +63,22 @@ def detect_ffmpeg_filters() -> frozenset[str]:
         )
     except (OSError, subprocess.SubprocessError):
         return frozenset()
+    if proc.returncode != 0:
+        return frozenset()
     names: set[str] = set()
     for line in proc.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 2 and re.fullmatch(r"[A-Za-z0-9_]+", parts[1]):
             names.add(parts[1])
-    return frozenset(names)
+    if not names:
+        return frozenset()
+    result = frozenset(names)
+    with _FILTER_CACHE_LOCK:
+        _CACHED_FFMPEG_FILTERS = result
+    return result
+
+
+detect_ffmpeg_filters.cache_clear = clear_ffmpeg_filter_cache  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)

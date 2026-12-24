@@ -1195,6 +1195,7 @@ class UploadPipelineManager:
                         encode_sec=ctx.encode_s, caption=ctx.caption, parse_mode=ctx.caption_parse_mode,
                     ),
                     lineage=_tc.job_lineage(ctx.lineage, tg_result, ctx.target_chat_id),
+                    timeline_job_id=str(ctx.enc_id or ctx.queue_id),
                     avg_fps=float(getattr(ctx, "avg_fps", 0.0) or 0.0),
                 )
             except Exception as hist_exc:

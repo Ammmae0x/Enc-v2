@@ -171,3 +171,18 @@ async def test_wrapped_web_image_can_hide_filename_without_mutating_stats(monkey
     assert captured[0]["top_saving"]["saved_bytes"] == 5
     assert captured[1]["top_saving"]["name"] == "Synthetic clip"
     assert stats["top_saving"]["name"] == "Synthetic clip"
+
+
+def test_storyboard_tiles_fit_portrait_and_wide_frames_without_stretching():
+    from io import BytesIO
+    from PIL import Image
+
+    portrait = Image.new("RGB", (40, 80), (245, 10, 10))
+    wide = Image.new("RGB", (160, 40), (10, 240, 10))
+    frame = Image.open(BytesIO(storyboard.compose_strip_jpeg([portrait, wide], tile_w=160, tile_h=90)))
+    assert frame.size == (320, 90)
+    # The center of each tile shows its input; padding preserves full geometry.
+    assert frame.getpixel((80, 45))[0] > 200
+    assert max(frame.getpixel((8, 45))) < 65
+    assert frame.getpixel((240, 45))[1] > 200
+    assert max(frame.getpixel((240, 8))) < 65

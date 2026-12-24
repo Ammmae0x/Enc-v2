@@ -1,16 +1,45 @@
 """Isolated yt-dlp process. The parent authorizes URLs and TCP destinations over stdio."""
 
+import contextlib
 import ipaddress
 import itertools
 import json
 import os
+import re
+import ssl
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 
 _channel = threading.Lock()
 _PROGRESS_INTERVAL = 0.4
+_MAX_NO_ALPN_HOSTS = 128
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SCRUB_PATTERNS = (
+    (
+        re.compile(
+            r"""(?i)(["'](?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)["']\s*:\s*["'])([^"']*)(["'])"""
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            r"(?i)\b((?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)\s*:\s*)([^\r\n]+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{4,}"), r"\1[REDACTED]"),
+    (re.compile(r"\b\d{6,14}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED_BOT_TOKEN]"),
+    (
+        re.compile(
+            r"(?i)(?<![a-z0-9_])((?:api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (re.compile(r"(?i)(https?://[^:\s/@]+:)([^@\s/]+)(@)"), r"\1[REDACTED]\3"),
+)
 _PROFILE_IE_MARKERS = (
     "user",
     "channel",
@@ -22,6 +51,18 @@ _PROFILE_IE_MARKERS = (
     "creator",
     "uploader",
 )
+
+
+def _sanitize_detail(text, *, max_len=300):
+    cleaned = _ANSI_ESCAPE_RE.sub("", str(text or ""))
+    if not cleaned:
+        return ""
+    for pat, repl in _SCRUB_PATTERNS:
+        cleaned = pat.sub(repl, cleaned)
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 1] + "…"
+    return cleaned
 
 
 def _send(payload, *, blocking=True):
@@ -139,14 +180,157 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
     return item
 
 
+def _build_no_alpn_ssl_context(handler, *, legacy_ssl_support=None):
+    """Build a strict TLS context omitting ALPN (avoids edge WAF HTTP 410 rejections on http/1.1 ALPN)."""
+    verify = bool(getattr(handler, "verify", True))
+    legacy = (
+        legacy_ssl_support
+        if legacy_ssl_support is not None
+        else getattr(handler, "legacy_ssl_support", False)
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = verify
+    ctx.verify_mode = ssl.CERT_REQUIRED if verify else ssl.CERT_NONE
+    if verify:
+        try:
+            from yt_dlp.networking._helper import ssl_load_certs
+
+            ssl_load_certs(ctx, use_certifi=not getattr(handler, "prefer_system_certs", False))
+        except (ImportError, AttributeError):
+            ctx.load_default_certs()
+    if legacy:
+        ctx.options |= 4  # SSL_OP_LEGACY_SERVER_CONNECT
+        ctx.set_ciphers("DEFAULT")
+    elif ssl.OPENSSL_VERSION_INFO >= (1, 1, 1) and not ssl.OPENSSL_VERSION.startswith("LibreSSL"):
+        ctx.set_ciphers(
+            "@SECLEVEL=2:ECDH+AESGCM:ECDH+CHACHA20:ECDH+AES:DHE+AES:!aNULL:!eNULL:!aDSS:!SHA1:!AESCCM"
+        )
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    client_cert = getattr(handler, "_client_cert", None) or {}
+    if client_cert.get("client_certificate"):
+        ctx.load_cert_chain(
+            client_cert["client_certificate"],
+            keyfile=client_cert.get("client_certificate_key"),
+            password=client_cert.get("client_certificate_password"),
+        )
+    return ctx
+
+
+def _make_no_alpn_urllib_rh(UrllibRH):
+    """Wrap UrllibRH to retry HTTPS HTTP 410 rejections once without ALPN http/1.1."""
+    if not (hasattr(UrllibRH, "_make_sslcontext") and hasattr(UrllibRH, "_send")):
+        return UrllibRH
+    try:
+        from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
+    except ImportError:
+        return UrllibRH
+
+    class _NoAlpnRetryUrllibRH(UrllibRH):
+        RH_KEY = getattr(UrllibRH, "RH_KEY", "Urllib")
+        RH_NAME = getattr(UrllibRH, "RH_NAME", "urllib")
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._tls = threading.local()
+            self._state_lock = threading.Lock()
+            self._no_alpn_hosts = {}
+
+        def _host_needs_no_alpn(self, host):
+            if not host:
+                return False
+            with self._state_lock:
+                return host in self._no_alpn_hosts
+
+        def _remember_no_alpn_host(self, host):
+            if not host:
+                return
+            with self._state_lock:
+                if host in self._no_alpn_hosts:
+                    return
+                if len(self._no_alpn_hosts) >= _MAX_NO_ALPN_HOSTS:
+                    oldest = next(iter(self._no_alpn_hosts))
+                    self._no_alpn_hosts.pop(oldest, None)
+                self._no_alpn_hosts[host] = True
+
+        def _make_sslcontext(self, legacy_ssl_support=None):
+            if getattr(self._tls, "build_no_alpn", False):
+                return _build_no_alpn_ssl_context(
+                    self, legacy_ssl_support=legacy_ssl_support
+                )
+            return super()._make_sslcontext(legacy_ssl_support=legacy_ssl_support)
+
+        def _create_instance(self, proxies, cookiejar, legacy_ssl_support=None, no_alpn=False):
+            prev = getattr(self._tls, "build_no_alpn", False)
+            self._tls.build_no_alpn = bool(no_alpn)
+            try:
+                return super()._create_instance(
+                    proxies=proxies,
+                    cookiejar=cookiejar,
+                    legacy_ssl_support=legacy_ssl_support,
+                )
+            finally:
+                self._tls.build_no_alpn = prev
+
+        def _get_instance(self, **kwargs):
+            kwargs["no_alpn"] = bool(getattr(self._tls, "no_alpn", False))
+            with self._state_lock:
+                return super()._get_instance(**kwargs)
+
+        def _send(self, request):
+            url = str(getattr(request, "url", "") or "")
+            is_https = url.lower().startswith("https://")
+            host = (urllib.parse.urlsplit(url).hostname or "").lower()
+            method = str(getattr(request, "method", "GET") or "GET").upper()
+            can_retry = (
+                is_https
+                and method in ("GET", "HEAD", "OPTIONS")
+                and getattr(request, "data", None) is None
+            )
+            if is_https and self._host_needs_no_alpn(host):
+                prev = getattr(self._tls, "no_alpn", False)
+                self._tls.no_alpn = True
+                try:
+                    return super()._send(request)
+                finally:
+                    self._tls.no_alpn = prev
+            try:
+                return super()._send(request)
+            except YdlHTTPError as err:
+                if not can_retry or getattr(err, "status", None) != 410:
+                    raise
+                resp = getattr(err, "response", None)
+                if resp is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        resp.close()
+                prev = getattr(self._tls, "no_alpn", False)
+                self._tls.no_alpn = True
+                try:
+                    res = super()._send(request)
+                except YdlHTTPError as retry_err:
+                    if getattr(retry_err, "status", None) != 410:
+                        self._remember_no_alpn_host(host)
+                    raise
+                else:
+                    self._remember_no_alpn_host(host)
+                    return res
+                finally:
+                    self._tls.no_alpn = prev
+
+    return _NoAlpnRetryUrllibRH
+
+
 def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode):
-    redirect = RedirectHandler.redirect_request
+    if not getattr(RedirectHandler.redirect_request, "_enc_guarded", False):
+        redirect = RedirectHandler.redirect_request
 
-    def checked_redirect(self, req, fp, code, msg, headers, newurl):
-        authorize(urllib.parse.urljoin(req.full_url, newurl))
-        return redirect(self, req, fp, code, msg, headers, newurl)
+        def checked_redirect(self, req, fp, code, msg, headers, newurl):
+            authorize(urllib.parse.urljoin(req.full_url, newurl))
+            return redirect(self, req, fp, code, msg, headers, newurl)
 
-    RedirectHandler.redirect_request = checked_redirect
+        checked_redirect._enc_guarded = True
+        RedirectHandler.redirect_request = checked_redirect
+
+    safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH)
 
     class GuardedDL(YoutubeDL):
         def __init__(self, *args, **kwargs):
@@ -160,7 +344,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
             return
 
         def build_request_director(self, handlers, preferences=None):
-            return super().build_request_director([UrllibRH], preferences)
+            return super().build_request_director([safe_urllib_rh], preferences)
 
         def urlopen(self, req):
             authorize(req if isinstance(req, str) else req.url)
@@ -542,6 +726,10 @@ def _run_download(GuardedDL, config):
     with GuardedDL(opts) as ydl:
         code = ydl.download([config["url"]])
         if code:
+            emit_event(
+                "error",
+                {"code": "failed", "message": f"yt-dlp exited with status {code}"},
+            )
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
         recorded_formats = ydl.recorded_formats
@@ -597,76 +785,101 @@ def _run_download(GuardedDL, config):
 
 
 def main():
-    from yt_dlp import YoutubeDL
-    from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
-    from yt_dlp.utils import DownloadError, UnsupportedError
-
-    config = json.loads(sys.stdin.readline())
-    mode = str(config.get("mode") or "download").lower()
-    raw_height = config.get("height", "best")
-    height_cap = (
-        None
-        if raw_height in (None, "", "best", 0, "0")
-        else int(raw_height)
-    )
-    _install_parent_deferred_merger()
-    sys.addaudithook(audit)
-    GuardedDL = _make_guarded_cls(
-        RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode
-    )
     try:
-        if mode == "extract":
-            _run_extract(GuardedDL, config)
-        else:
-            _run_download(GuardedDL, config)
-    except UnsupportedError:
-        emit_event(
-            "error",
-            {"code": "unsupported", "message": "URL is not supported by yt-dlp"},
+        from yt_dlp import YoutubeDL
+        from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
+        from yt_dlp.utils import DownloadError, UnsupportedError
+
+        config = json.loads(sys.stdin.readline())
+        mode = str(config.get("mode") or "download").lower()
+        raw_height = config.get("height", "best")
+        height_cap = (
+            None
+            if raw_height in (None, "", "best", 0, "0")
+            else int(raw_height)
         )
-        sys.exit(1)
-    except DownloadError as exc:
-        msg = str(exc)
-        low = msg.lower()
-        code = (
-            "unsupported"
-            if "unsupported url" in low
-            else "live"
-            if "live stream" in low
-            else "height"
-            if "intake limits" in low
-            else "disk"
-            if "disk headroom" in low
-            else "auth"
-            if "destination blocked" in low
-            else "failed"
+        _install_parent_deferred_merger()
+        sys.addaudithook(audit)
+        GuardedDL = _make_guarded_cls(
+            RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode
         )
-        safe_msg = {
-            "unsupported": "URL is not supported by yt-dlp",
-            "live": "Live streams are not supported",
-            "height": "Stream exceeds requested quality cap",
-            "disk": "Insufficient disk headroom",
-            "auth": "Destination blocked by SSRF guard",
-            "failed": "yt-dlp failed to fetch media",
-        }[code]
-        emit_event("error", {"code": code, "message": safe_msg})
-        sys.exit(1)
-    except PermissionError:
-        emit_event(
-            "error",
-            {"code": "auth", "message": "Destination blocked by SSRF guard"},
-        )
-        sys.exit(1)
-    except ValueError as exc:
-        text = str(exc)
-        code = "live" if "live" in text.lower() else "height" if "limit" in text.lower() else "failed"
-        emit_event("error", {"code": code, "message": text[:160]})
-        sys.exit(1)
-    except OSError:
-        emit_event(
-            "error",
-            {"code": "disk", "message": "Insufficient disk headroom"},
-        )
+        try:
+            if mode == "extract":
+                _run_extract(GuardedDL, config)
+            else:
+                _run_download(GuardedDL, config)
+        except UnsupportedError:
+            emit_event(
+                "error",
+                {"code": "unsupported", "message": "URL is not supported by yt-dlp"},
+            )
+            sys.exit(1)
+        except DownloadError as exc:
+            msg = str(exc)
+            low = msg.lower()
+            code = (
+                "unsupported"
+                if "unsupported url" in low
+                else "live"
+                if "live stream" in low
+                else "height"
+                if "intake limits" in low
+                else "disk"
+                if "disk headroom" in low
+                else "auth"
+                if "destination blocked" in low
+                else "failed"
+            )
+            safe_msg = {
+                "unsupported": "URL is not supported by yt-dlp",
+                "live": "Live streams are not supported",
+                "height": "Stream exceeds requested quality cap",
+                "disk": "Insufficient disk headroom",
+                "auth": "Destination blocked by SSRF guard",
+                "failed": "yt-dlp failed to fetch media",
+            }[code]
+            payload = {"code": code, "message": safe_msg}
+            detail = _sanitize_detail(msg, max_len=300)
+            if detail:
+                payload["detail"] = detail
+            emit_event("error", payload)
+            sys.exit(1)
+        except PermissionError:
+            emit_event(
+                "error",
+                {"code": "auth", "message": "Destination blocked by SSRF guard"},
+            )
+            sys.exit(1)
+        except ValueError as exc:
+            text = _sanitize_detail(str(exc), max_len=300)
+            code = "live" if "live" in text.lower() else "height" if "limit" in text.lower() else "failed"
+            payload = {
+                "code": code,
+                "message": (text[:160] or "Invalid media or request parameter"),
+            }
+            if text:
+                payload["detail"] = text
+            emit_event("error", payload)
+            sys.exit(1)
+        except OSError:
+            emit_event(
+                "error",
+                {"code": "disk", "message": "Insufficient disk headroom"},
+            )
+            sys.exit(1)
+    except Exception as exc:  # noqa: BLE001
+        detail = _sanitize_detail(f"{type(exc).__name__}: {exc}", max_len=300)
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            emit_event(
+                "error",
+                {
+                    "code": "failed",
+                    "message": "yt-dlp worker crashed",
+                    "detail": detail,
+                },
+            )
+        with contextlib.suppress(OSError):
+            traceback.print_exc(file=sys.stderr)
         sys.exit(1)
 
 

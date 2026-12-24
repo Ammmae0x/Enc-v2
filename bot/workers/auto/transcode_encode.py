@@ -1,6 +1,9 @@
 """Prepare, encode and verify a local delivery artifact."""
 from __future__ import annotations
 
+import math
+import re
+
 from . import transcode as tc
 
 
@@ -61,7 +64,302 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
         except Exception as _cm_exc:
             tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
 
+    cmd = await _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job)
     return cmd
+
+
+def _studio_output_index(cmd: list[str], output_path: str) -> int | None:
+    """Target the actual output token, not the final token (which may be -y)."""
+    matches = [i for i, token in enumerate(cmd) if str(token) == str(output_path)]
+    return matches[0] if output_path and len(matches) == 1 else None
+
+
+def _studio_output_start(cmd: list[str], output_idx: int) -> int:
+    return max((i + 2 for i, token in enumerate(cmd[:output_idx]) if token == "-i"), default=0)
+
+
+def _merge_ffmpeg_filter_arg(
+    cmd: list[str], flag: str, expr: str, output_path: str,
+) -> list[str]:
+    """Append an output filter without clobbering an existing simple filter."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if not expr or output_idx is None:
+        return cmd
+    alias = "-filter:v" if flag == "-vf" else "-filter:a"
+    out = list(cmd)
+    for idx in range(_studio_output_start(cmd, output_idx), output_idx - 1):
+        if str(out[idx]).strip().lower() in (flag, alias):
+            existing = str(out[idx + 1] or "").strip()
+            out[idx + 1] = f"{existing},{expr}" if existing else expr
+            return out
+    out[output_idx:output_idx] = [flag, expr]
+    return out
+
+
+def _studio_selected_track_metadata(cmd: list[str], output_path: str, profile: dict):
+    """Return source track metadata in known output order, not original order."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if output_idx is None:
+        return None, None, False, ["Studio output mapping is unknown"]
+    opts = cmd[_studio_output_start(cmd, output_idx):output_idx]
+    specs = []
+    for i, token in enumerate(opts):
+        if token == "-map" and i + 1 < len(opts):
+            specs.append(opts[i + 1])
+        elif token.startswith("-map="):
+            specs.append(token.split("=", 1)[1])
+    audio = profile.get("audio_streams")
+    subs = profile.get("subtitle_streams")
+    audio = audio if isinstance(audio, list) and all(isinstance(s, dict) for s in audio) else None
+    subs = subs if isinstance(subs, list) and all(isinstance(s, dict) for s in subs) else None
+    if not specs:
+        # FFmpeg's automatic selection may choose any of several tracks.
+        # Only a single known source track can be labeled unambiguously.
+        if any(token == "-i" for token in cmd[:_studio_output_start(cmd, output_idx) - 2]):
+            return None, None, False, ["Studio track metadata skipped for automatic multi-input mapping"]
+        warnings = []
+        if (audio is not None and len(audio) > 1) or (subs is not None and len(subs) > 1):
+            warnings.append("Studio track metadata skipped for ambiguous automatic track selection")
+        return (
+            [] if "-an" in opts else audio if audio is not None and len(audio) <= 1 else None,
+            [] if "-sn" in opts else subs if subs is not None and len(subs) <= 1 else None,
+            False, warnings,
+        )
+    if not all(re.fullmatch(r"-?0(?::(?:[avstd]|[avstd]:[0-9]+|[0-9]+))?\??", spec, flags=re.IGNORECASE)
+               for spec in specs):
+        return None, None, True, ["Studio track metadata skipped for unsupported explicit mapping"]
+
+    # Match using the same selection routine as /tracks. Absolute stream
+    # numbers, optional maps, exclusions and reordering have one meaning.
+    def indexed(streams):
+        return streams is not None and all(type(s.get("index")) is int for s in streams)
+
+    valid_audio, valid_subs = indexed(audio), indexed(subs)
+    match_profile = {"audio_streams": audio if valid_audio else [], "subtitle_streams": subs if valid_subs else []}
+    map_args = [token for spec in specs for token in ("-map", spec)]
+    kept_audio, kept_subs = tc._extract_map_kept_stream_indices(map_args, match_profile)
+
+    def select(streams, kept, valid, disabled):
+        if disabled:
+            return []
+        if not valid or kept is None:
+            return None
+        by_index = {s["index"]: s for s in streams}
+        return [by_index[i] for i in kept if i in by_index]
+
+    mapped_audio = select(audio, kept_audio, valid_audio, "-an" in opts)
+    mapped_subs = select(subs, kept_subs, valid_subs, "-sn" in opts)
+    return mapped_audio, mapped_subs, bool(mapped_subs) or mapped_subs is None, []
+
+
+def _apply_studio_plan_to_command(cmd: list[str], plan, output_path: str) -> tuple[list[str], list[str]]:
+    """Apply a Studio plan only within a known output's FFmpeg option group."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if output_idx is None:
+        return cmd, ["Studio skipped: output argument was not uniquely identified"]
+    result = list(cmd)
+    output_opts = result[_studio_output_start(result, output_idx):output_idx]
+    complex_graph = any(
+        token in ("-filter_complex", "-filter_complex_script", "-lavfi") for token in result
+    )
+    warnings = []
+    vf = plan.preprocess.get("video_filters") or []
+    af = plan.audio_filters
+    extra = []
+    # A simple filter cannot share an output stream with a complex graph.
+    # Preserve the user's graph rather than replacing or guessing its topology.
+    if complex_graph and (vf or af):
+        warnings.append("Studio simple filters skipped for existing complex filter graph")
+    else:
+        if vf and "-vn" not in output_opts:
+            video_codec = next((
+                output_opts[i + 1] for i in range(len(output_opts) - 2, -1, -1)
+                if output_opts[i] in ("-c:v", "-codec:v", "-vcodec", "-c", "-codec")
+            ), None)
+            if video_codec == "copy":
+                warnings.append("Studio video filters skipped for video stream copy")
+            elif any(t.startswith(("-filter:v:", "-c:v:", "-codec:v:")) for t in output_opts):
+                warnings.append("Studio video filters skipped for stream-specific video options")
+            else:
+                result = _merge_ffmpeg_filter_arg(result, "-vf", ",".join(vf), output_path)
+        if af and "-an" not in output_opts:
+            if any(t.startswith("-filter:a:") for t in output_opts):
+                warnings.append("Studio audio filters skipped for stream-specific audio filters")
+            else:
+                result = _merge_ffmpeg_filter_arg(result, "-af", ",".join(af), output_path)
+                # A filtered audio stream must be encoded, even if the preset
+                # previously selected copy. The last output-scoped codec wins.
+                extra.extend(plan.audio_codec_args)
+    disabled_audio = "-an" in output_opts
+    disabled_subs = "-sn" in output_opts or "-sn" in plan.subtitle_args
+    if "-sn" not in output_opts:
+        extra.extend(plan.subtitle_args)
+    for flag, value in zip(plan.metadata_args[::2], plan.metadata_args[1::2]):
+        if (disabled_audio and ":a:" in flag) or (disabled_subs and ":s:s:" in flag):
+            continue
+        extra.extend([flag, value])
+    for flag, value in zip(plan.disposition_args[::2], plan.disposition_args[1::2]):
+        if (disabled_audio and ":a:" in flag) or (disabled_subs and ":s:" in flag):
+            continue
+        extra.extend([flag, value])
+    output_idx = _studio_output_index(result, output_path)
+    if output_idx is not None:
+        result[output_idx:output_idx] = extra
+    return result, warnings
+
+
+async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
+    """Opt-in Media OS hooks (adaptive_brain, preprocess_studio, job_timeline). Zero-op when off."""
+    from bot.utils import (
+        adaptive_brain,
+        job_timeline,
+        media_studio_pipeline,
+        preprocess_studio,
+    )
+    from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
+
+    jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
+
+    if job_timeline.is_enabled() and jid:
+        try:
+            await tc.asyncio.to_thread(
+                job_timeline.record_event,
+                jid,
+                "probed",
+                meta={
+                    "name": str(getattr(ctx, "name", "") or ""),
+                    "preset": getattr(ctx, "_job_preset_name", None),
+                    "height": (ctx._src_meta or {}).get("height")
+                    if isinstance(ctx._src_meta, dict)
+                    else None,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[job_timeline] probed hook skipped: {exc}")
+
+    # 1. Opt-in per-title adaptive brain + convex hull
+    wf_adaptive = (ctx.decisions or {}).get("workflow_adaptive_mode")
+    if (adaptive_brain.is_enabled() or wf_adaptive in ("recommend", "auto")) and not ctx.smart_remuxed:
+        try:
+            if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
+            in_b = (
+                await tc.asyncio.to_thread(tc.size_of, ctx.dl)
+                if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+                else int((ctx._ckpt or {}).get("dl_size") or 0)
+            )
+            mode = wf_adaptive if wf_adaptive in ("recommend", "auto") else adaptive_brain.get_mode()
+            decision = await tc.asyncio.to_thread(
+                adaptive_brain.decide,
+                name=str(ctx.name or "media.mkv"),
+                input_bytes=in_b,
+                duration_seconds=float(ctx.input_duration or meta.get("duration") or 60.0),
+                height=int(meta.get("height") or 720),
+                width=int(meta.get("width") or 0),
+                codec=str(tc._extract_target_codec(cmd) or "libx265"),
+                preset=str(ctx._job_preset_name or ""),
+                content_class=str((ctx.decisions or {}).get("category") or "general"),
+                is_hdr=bool((ctx.decisions or {}).get("is_hdr")),
+                ssim_floor=float((ctx.policies or {}).get("adaptive_min_ssim_floor", 0.93)),
+                mode=mode,
+            )
+            if decision is not None:
+                ctx.decisions["adaptive_decision"] = decision.to_dict()
+                ctx.decisions["adaptive_mode"] = decision.mode
+                ctx.decisions["adaptive_applied"] = False
+                if decision.mode == "auto" and not getattr(ctx, "target_size_note", None) and not _is_ladder_job:
+                    requested_crf = int(round(decision.recommended_crf))
+                    cmd = replace_crf_in_command(cmd, requested_crf)
+                    actual_crf = _extract_numeric_crf(cmd)
+                    ctx.decisions["adaptive_applied"] = bool(actual_crf and actual_crf[1] == requested_crf)
+                if job_timeline.is_enabled() and jid:
+                    await tc.asyncio.to_thread(
+                        job_timeline.record_event,
+                        jid,
+                        "adaptive_decision",
+                        detail=decision.reason_summary,
+                        meta={"adaptive_mode": decision.mode, "crf": decision.recommended_crf},
+                    )
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[adaptive_brain] Hook skipped: {exc}")
+
+    # 2. Opt-in preprocess studio + media studio audio/subtitle hygiene
+    wf_pp = (ctx.decisions or {}).get("workflow_preprocess")
+    if (preprocess_studio.is_enabled() or isinstance(wf_pp, dict)) and not ctx.smart_remuxed and isinstance(cmd, list):
+        try:
+            if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
+            pol = ctx.policies or {}
+            wf_overrides = wf_pp if isinstance(wf_pp, dict) else {}
+            out_ext = tc.os.path.splitext(str(ctx.out or ".mkv"))[1].lstrip(".").lower() or "mkv"
+            audio_streams, subtitle_streams, has_sub_map, mapping_warnings = _studio_selected_track_metadata(
+                cmd, str(ctx.out or ""), meta,
+            )
+            loudness = str(wf_overrides.get("loudness_profile") or pol.get("studio_loudness_profile", "passthrough"))
+            downmix = bool(wf_overrides.get("dialogue_boost_downmix", pol.get("studio_dialogue_boost_downmix", False)))
+            if audio_streams == []:
+                loudness = "passthrough"
+                downmix = False
+            elif downmix and audio_streams is not None and len(audio_streams) > 1:
+                # One shared -af must be valid for every selected audio stream.
+                if any(int(stream.get("channels") or 0) < 6 for stream in audio_streams):
+                    downmix = False
+                    mapping_warnings.append("Studio dialogue downmix skipped for mixed audio layouts")
+            has_sub_burn = any(
+                re.search(r"(?:^|[,;\]])(?:subtitles|ass)=", str(tok)) for tok in cmd
+            ) or bool((ctx.decisions or {}).get("subtitle_burn_in"))
+            plan = await tc.asyncio.to_thread(
+                media_studio_pipeline.build_studio_plan,
+                profile=meta,
+                container=out_ext,
+                hdr_mode="off" if getattr(ctx, "hdr_note", None) else str(wf_overrides.get("hdr_mode") or pol.get("studio_hdr_tonemap_mode", "off")),
+                denoise_preset=str(wf_overrides.get("denoise_preset") or pol.get("studio_denoise_preset", "off")),
+                auto_deinterlace=bool(wf_overrides.get("auto_deinterlace", pol.get("auto_deinterlace", False))),
+                interlaced_detected=bool(ctx.decisions.get("interlaced", meta.get("interlaced", False))),
+                loudness_profile=loudness,
+                dialogue_boost_downmix=downmix,
+                audio_streams=audio_streams,
+                subtitle_streams=subtitle_streams,
+                hygiene_tags=bool(wf_overrides.get("hygiene_tags", pol.get("studio_track_hygiene", False))),
+                preserve_subtitles=has_sub_map,
+                burn_subtitles=has_sub_burn,
+            )
+            cmd, application_warnings = _apply_studio_plan_to_command(cmd, plan, str(ctx.out or ""))
+            plan_details = plan.to_dict()
+            plan_details["warnings"].extend([*mapping_warnings, *application_warnings])
+            ctx.decisions["studio_plan"] = plan_details
+        except Exception as exc:  # noqa: BLE001
+            tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
+
+    return cmd
+
+
+def _adaptive_calibration_decision(ctx):
+    """Only calibrate against an encode that actually used the recommendation."""
+    decisions = ctx.decisions
+    decision = decisions.get("adaptive_decision")
+    if not isinstance(decision, dict) or decision.get("mode") != "auto" or not decisions.get("adaptive_applied"):
+        return None
+    if any(getattr(ctx, key, None) for key in ("_ckpt", "kept_original_path", "smart_remuxed", "hw_fallback_used")):
+        return None
+    if decisions.get("quality_retry") or getattr(getattr(ctx, "encode", None), "_oom_fallback_used", False):
+        return None
+    if (getattr(ctx, "_qmeta_job", None) or {}).get("retry_crf") is not None:
+        return None
+    return decision
+
+
+def _encode_duration_ms(ctx) -> float | None:
+    """Do not invent an elapsed duration when either timestamp is unknown."""
+    try:
+        start, end = float(ctx._set), float(ctx.eet)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if not (math.isfinite(start) and math.isfinite(end) and 0 < start <= end):
+        return None
+    return (end - start) * 1000.0
 
 
 async def encode_media(ctx: tc.TranscodeJob):
@@ -77,8 +375,10 @@ async def encode_media(ctx: tc.TranscodeJob):
 
     ctx.policies = intel_settings.snapshot(tc._bot)
     policy_hash = ""
+    media_policy = intel_settings.media_output_policy(ctx.policies)
     if (
-        video_intel.enabled(ctx.policies)
+        media_policy
+        or video_intel.enabled(ctx.policies)
         or ctx.policies["auto_quality_check"]
         or ctx.policies.get("quality_guard_enabled")
         or str(ctx.policies.get("visual_restore", "off") or "off").strip().lower() != "off"
@@ -91,6 +391,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 k: value
                 for k, value in ctx.policies.items()
                 if k in video_intel.TRANSFORMS
+                or k in media_policy
                 or k in (
                     "visual_restore",
                     "smart_audio_mode",
@@ -115,6 +416,16 @@ async def encode_media(ctx: tc.TranscodeJob):
             },
             sort_keys=True,
         )
+    if ctx.policies.get("workflow_engine_enabled"):
+        from bot.utils.workflow_engine import list_workflows
+
+        try:
+            rules = await tc.asyncio.to_thread(list_workflows, include_legacy=False)
+            policy_hash += "\nworkflow_rules=" + tc.json.dumps(rules, sort_keys=True)
+        except (TypeError, ValueError, RuntimeError, OSError) as exc:
+            # Unknown policy identity cannot safely reuse an earlier artifact.
+            tc.LOGS.warning("[workflow_engine] Could not fingerprint workflow rules: %s", exc)
+            policy_hash += f"\nworkflow_rules_unavailable={tc.time.time()}"
     ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
     if ctx.resume_without_message:
         ctx._tpl_hash = ctx._ckpt.get("template_hash") or ctx._tpl_hash
@@ -234,6 +545,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.name,
             val_err or "Input validation failed",
             job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
             err_type="INPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
@@ -1154,6 +1466,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.name,
                         f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
                         job_val=ctx.job_val,
+                        timeline_job_id=ctx._id,
                         err_type="ENCODE_ERR",
                     )
                     tc._record_quiet_job_outcome(ok=False)
@@ -1254,6 +1567,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.name,
                         err_detail or f"FFmpeg exited with code {ctx.encode.process.returncode}",
                         job_val=ctx.job_val,
+                        timeline_job_id=ctx._id,
                         err_type=err_type or "ENCODE",
                         notices=(ctx.msg_t, ctx.op),
                     )
@@ -1301,6 +1615,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.name,
                     out_err or "Output validation failed",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx._id,
                     err_type="OUTPUT_INVALID",
                 )
                 tc._record_quiet_job_outcome(ok=False)
@@ -1495,6 +1810,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.name,
                     mux_err_detail or f"FFmpeg mux exited with code {ctx.encode.process.returncode}",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx._id,
                     err_type=mux_err_type or "MUX_ERROR",
                 )
                 tc._record_quiet_job_outcome(ok=False)
@@ -1557,6 +1873,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.name,
             final_err or "Output validation failed",
             job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
             err_type="OUTPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
@@ -1614,6 +1931,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 ctx.name,
                 _bloat_reason,
                 job_val=ctx.job_val,
+                timeline_job_id=ctx._id,
                 err_type="BLOAT_GUARD",
             )
             if failure and not (ctx.op or ctx.msg_p):
@@ -1737,5 +2055,39 @@ async def encode_media(ctx: tc.TranscodeJob):
                          or ctx._variant_fp != tc.exact_variant_recipe(ctx.queue_id, ctx.job_val, ctx.nani, ctx._job_preset_name, ctx.message))
     ):
         ctx._variant_fp = None
+
+    try:
+        from bot.utils import adaptive_brain, job_timeline
+
+        calibration_decision = _adaptive_calibration_decision(ctx)
+        if adaptive_brain.is_enabled() and calibration_decision is not None and _sg_out_b > 0:
+            await tc.asyncio.to_thread(
+                adaptive_brain.record_actual_outcome,
+                calibration_decision,
+                _sg_out_b,
+                input_bytes=_sg_in_b,
+                persist=True,
+            )
+        jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
+        if job_timeline.is_enabled() and jid:
+            enc_ms = _encode_duration_ms(ctx)
+            saved_pct = round(((_sg_in_b - _sg_out_b) / _sg_in_b) * 100.0, 1) if _sg_in_b > 0 and _sg_out_b > 0 else None
+            await tc.asyncio.to_thread(
+                job_timeline.record_event,
+                jid,
+                "encoded",
+                duration_ms=enc_ms,
+                ffmpeg_args=ctx.nani,
+                meta={
+                    "name": str(ctx.name or ""),
+                    "preset": ctx._job_preset_name,
+                    "input_bytes": _sg_in_b or None,
+                    "output_bytes": _sg_out_b or None,
+                    "saved_pct": saved_pct,
+                },
+                persist=True,
+            )
+    except Exception as _mos_enc_exc:  # noqa: BLE001
+        tc.LOGS.debug(f"[media_os] Post-encode hooks skipped: {_mos_enc_exc}")
 
     return True

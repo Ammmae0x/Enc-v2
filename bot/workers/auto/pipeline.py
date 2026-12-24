@@ -1063,6 +1063,7 @@ class UploadPipelineManager:
                     ctx.name,
                     err_detail or "Upload failed",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx.enc_id,
                     err_type="UPLOAD",
                 )
                 _tc._record_quiet_job_outcome(ok=False)
@@ -1758,6 +1759,7 @@ class UploadPipelineManager:
                     ctx.name,
                     f"{type(exc).__name__}: {exc}",
                     job_val=ctx.job_val,
+                    timeline_job_id=ctx.enc_id,
                     err_type=type(exc).__name__,
                 )
                 _tc._record_quiet_job_outcome(ok=False)

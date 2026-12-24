@@ -546,6 +546,73 @@ def _resolve_effective_parse_name(
         return raw_name
 
 
+def evaluate_media_os_workflows(
+    queue_id: Any,
+    *,
+    name: str,
+    src_meta: Any,
+    input_duration: float,
+    qmeta_dict: dict[str, Any],
+    decisions: dict[str, Any],
+) -> dict[str, Any]:
+    """Evaluate opt-in DAG workflows (`workflow_engine`) without overriding explicit CLI flags."""
+    from bot.utils import workflow_engine
+    from bot.utils.autorule_utils import apply_autorule_actions_to_meta
+    from bot.utils.video_filters import is_hdr_profile
+
+    if not workflow_engine.is_enabled():
+        return {}
+    rules = workflow_engine.list_workflows(include_legacy=False)
+    if not rules:
+        return {}
+    meta = src_meta if isinstance(src_meta, dict) else {}
+    explicit = set(qmeta_dict.get("explicit_fields") or ())
+    if "priority" in explicit:
+        explicit.add("pri")
+    item = {
+        "id": str(queue_id),
+        "name": str(name or ""),
+        "size_bytes": int(meta.get("size_bytes") or qmeta_dict.get("size_bytes") or 0),
+        "height": int(meta.get("height") or qmeta_dict.get("height") or 0),
+        "hdr": bool(is_hdr_profile(meta) or meta.get("is_hdr") or decisions.get("is_hdr")),
+        "codec": str(meta.get("vcodec") or meta.get("codec") or ""),
+        "duration_sec": float(input_duration or meta.get("duration") or 0.0),
+        "content_class": str(decisions.get("category") or qmeta_dict.get("category") or "general"),
+    }
+    sim = workflow_engine.dry_run(rules, [item], trigger="on_probe")
+    if not sim.get("matched_count"):
+        sim = workflow_engine.dry_run(rules, [item], trigger="on_enqueue")
+    if not sim.get("matched_count"):
+        return {}
+    match = sim["matches"][0]
+    applied: dict[str, Any] = {}
+    for act in match.get("planned_actions") or ():
+        kind = act.get("type")
+        params = act.get("params") or {}
+        if kind == "select_preset" and params.get("preset") and "preset" not in explicit:
+            preset_name = str(params["preset"]).strip().lower()
+            if preset_name:
+                qmeta_dict["preset"] = preset_name
+                applied["preset"] = preset_name
+        elif kind == "set_priority" and params.get("priority") is not None:
+            if apply_autorule_actions_to_meta(qmeta_dict, {"pri": params["priority"]}, explicit_fields=explicit):
+                applied["priority"] = params["priority"]
+        elif kind == "set_target_size" and params.get("target_size"):
+            if apply_autorule_actions_to_meta(qmeta_dict, {"target": params["target_size"]}, explicit_fields=explicit):
+                applied["target_size"] = str(params["target_size"])
+        elif kind == "adaptive_per_title":
+            mode = str(params.get("mode") or "recommend").strip().lower()
+            if mode in ("recommend", "auto"):
+                decisions["workflow_adaptive_mode"] = mode
+                applied["adaptive_per_title"] = mode
+        elif kind == "enable_preprocess":
+            decisions["workflow_preprocess"] = dict(params)
+            applied["enable_preprocess"] = dict(params)
+    if match.get("matched_workflows"):
+        decisions["workflow_matches"] = list(match["matched_workflows"])
+    return applied
+
+
 async def _evaluate_post_probe_autorules(
     queue_id: Any,
     *,
@@ -578,7 +645,7 @@ async def _evaluate_post_probe_autorules(
         )
 
         rules = await file_io(load_autorules)
-        from bot.utils import intel_settings
+        from bot.utils import intel_settings, workflow_engine
         from bot.utils.content_classifier import classify, detect
         from bot.utils.preset_utils import get_preset
 
@@ -586,13 +653,14 @@ async def _evaluate_post_probe_autorules(
         decisions = decisions if decisions is not None else {}
         overrides = policies.get("classifier_overrides", {})
         mode = policies["content_classifier_mode"]
+        wf_active = workflow_engine.is_enabled()
         classify_job = (
             mode != "off"
             or overrides
             or policies["auto_visual_diff"]
             or any(r["matchers"].get("category") for r in rules)
         )
-        if not classify_job and not any(rule_has_probe_matchers(r) for r in rules):
+        if not classify_job and not wf_active and not any(rule_has_probe_matchers(r) for r in rules):
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
         if src_meta is None and dl and await file_io(facade.file_exists, dl):
@@ -628,6 +696,33 @@ async def _evaluate_post_probe_autorules(
             if queue_id is not None and isinstance(qmeta_map, dict):
                 qmeta_map[queue_id] = qmeta_dict
             facade.LOGS.info("Category %s for %s", decisions["category"], name)
+
+        wf_applied = {}
+        if wf_active:
+            try:
+                # Use the available classification before evaluating on-probe rules.
+                # When classification is disabled, only use metadata for workflow matching.
+                wf_decisions = decisions
+                if not decisions.get("category") and not qmeta_dict.get("category"):
+                    kind, _ = classify(name, src_meta or {}, overrides=overrides)
+                    wf_decisions = {**decisions, "category": kind}
+                wf_applied = await file_io(
+                    evaluate_media_os_workflows,
+                    queue_id,
+                    name=name,
+                    src_meta=src_meta,
+                    input_duration=input_duration,
+                    qmeta_dict=qmeta_dict,
+                    decisions=wf_decisions,
+                )
+                if wf_decisions is not decisions:
+                    for key in ("workflow_matches", "workflow_adaptive_mode", "workflow_preprocess"):
+                        if key in wf_decisions:
+                            decisions[key] = wf_decisions[key]
+                if wf_applied and queue_id is not None and isinstance(qmeta_map, dict):
+                    qmeta_map[queue_id] = qmeta_dict
+            except Exception as wf_exc:  # noqa: BLE001
+                facade.LOGS.debug(f"[workflow_engine] Evaluation skipped: {wf_exc}")
         height_val = (
             int((src_meta or {}).get("height") or qmeta_dict.get("height") or 0) or None
         )
@@ -675,12 +770,12 @@ async def _evaluate_post_probe_autorules(
             actions.setdefault("preset", binding["preset"])
         if "auto_spoiler" in binding and qmeta_dict.get("spoiler") is None:
             actions.setdefault("spoiler", binding["auto_spoiler"])
-        if not actions:
+        if not actions and not wf_applied:
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
-        applied = apply_autorule_actions_to_meta(
+        applied = {**wf_applied, **apply_autorule_actions_to_meta(
             qmeta_dict, actions, explicit_fields=explicit_fields
-        )
+        )}
         if applied and queue_id is not None and isinstance(qmeta_map, dict):
             qmeta_map[queue_id] = qmeta_dict
 
@@ -1374,6 +1469,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     settings = snapshot_runtime_settings()
+    from bot.utils.intel_settings import media_output_policy
     from bot.utils.video_intel import enabled
 
     aux_meta = facade._bot.queue_meta.get(qid) or {}
@@ -1386,7 +1482,8 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     if (
-        enabled(settings)
+        media_output_policy(settings)
+        or enabled(settings)
         or settings["auto_quality_check"]
         or settings["auto_visual_diff"]
         or settings.get("quality_guard_enabled")

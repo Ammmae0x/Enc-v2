@@ -67,18 +67,88 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
     return cmd
 
 
-def _merge_ffmpeg_filter_arg(cmd: list[str], flag: str, expr: str) -> list[str]:
-    """Append a filter expression into `-vf` / `-af` inside an FFmpeg argv list without clobbering."""
-    if not expr or not isinstance(cmd, list) or len(cmd) < 2:
+def _studio_output_index(cmd: list[str], output_path: str) -> int | None:
+    """Target the actual output token, not the final token (which may be -y)."""
+    matches = [i for i, token in enumerate(cmd) if str(token) == str(output_path)]
+    return matches[0] if output_path and len(matches) == 1 else None
+
+
+def _studio_output_start(cmd: list[str], output_idx: int) -> int:
+    return max((i + 2 for i, token in enumerate(cmd[:output_idx]) if token == "-i"), default=0)
+
+
+def _merge_ffmpeg_filter_arg(
+    cmd: list[str], flag: str, expr: str, output_path: str,
+) -> list[str]:
+    """Append an output filter without clobbering an existing simple filter."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if not expr or output_idx is None:
         return cmd
+    alias = "-filter:v" if flag == "-vf" else "-filter:a"
     out = list(cmd)
-    for idx in range(len(out) - 1):
-        if str(out[idx]).strip().lower() == flag:
+    for idx in range(_studio_output_start(cmd, output_idx), output_idx - 1):
+        if str(out[idx]).strip().lower() in (flag, alias):
             existing = str(out[idx + 1] or "").strip()
             out[idx + 1] = f"{existing},{expr}" if existing else expr
             return out
-    out[-1:-1] = [flag, expr]
+    out[output_idx:output_idx] = [flag, expr]
     return out
+
+
+def _apply_studio_plan_to_command(cmd: list[str], plan, output_path: str) -> tuple[list[str], list[str]]:
+    """Apply a Studio plan only within a known output's FFmpeg option group."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if output_idx is None:
+        return cmd, ["Studio skipped: output argument was not uniquely identified"]
+    result = list(cmd)
+    output_opts = result[_studio_output_start(result, output_idx):output_idx]
+    complex_graph = any(
+        token in ("-filter_complex", "-filter_complex_script", "-lavfi") for token in result
+    )
+    warnings = []
+    vf = plan.preprocess.get("video_filters") or []
+    af = plan.audio_filters
+    extra = []
+    # A simple filter cannot share an output stream with a complex graph.
+    # Preserve the user's graph rather than replacing or guessing its topology.
+    if complex_graph and (vf or af):
+        warnings.append("Studio simple filters skipped for existing complex filter graph")
+    else:
+        if vf and "-vn" not in output_opts:
+            video_codec = next((
+                output_opts[i + 1] for i in range(len(output_opts) - 2, -1, -1)
+                if output_opts[i] in ("-c:v", "-codec:v", "-vcodec", "-c", "-codec")
+            ), None)
+            if video_codec == "copy":
+                warnings.append("Studio video filters skipped for video stream copy")
+            elif any(t.startswith(("-filter:v:", "-c:v:", "-codec:v:")) for t in output_opts):
+                warnings.append("Studio video filters skipped for stream-specific video options")
+            else:
+                result = _merge_ffmpeg_filter_arg(result, "-vf", ",".join(vf), output_path)
+        if af and "-an" not in output_opts:
+            if any(t.startswith("-filter:a:") for t in output_opts):
+                warnings.append("Studio audio filters skipped for stream-specific audio filters")
+            else:
+                result = _merge_ffmpeg_filter_arg(result, "-af", ",".join(af), output_path)
+                # A filtered audio stream must be encoded, even if the preset
+                # previously selected copy. The last output-scoped codec wins.
+                extra.extend(plan.audio_codec_args)
+    disabled_audio = "-an" in output_opts
+    disabled_subs = "-sn" in output_opts or "-sn" in plan.subtitle_args
+    if "-sn" not in output_opts:
+        extra.extend(plan.subtitle_args)
+    for flag, value in zip(plan.metadata_args[::2], plan.metadata_args[1::2]):
+        if (disabled_audio and ":a:" in flag) or (disabled_subs and ":s:s:" in flag):
+            continue
+        extra.extend([flag, value])
+    for flag, value in zip(plan.disposition_args[::2], plan.disposition_args[1::2]):
+        if (disabled_audio and ":a:" in flag) or (disabled_subs and ":s:" in flag):
+            continue
+        extra.extend([flag, value])
+    output_idx = _studio_output_index(result, output_path)
+    if output_idx is not None:
+        result[output_idx:output_idx] = extra
+    return result, warnings
 
 
 async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
@@ -169,7 +239,7 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             out_ext = tc.os.path.splitext(str(ctx.out or ".mkv"))[1].lstrip(".").lower() or "mkv"
             has_sub_map = any(
                 str(tok).startswith(("0:s", "0:S")) for tok in cmd
-            ) or bool(getattr(ctx, "job_sub_map", None))
+            )
             has_sub_burn = any(
                 "subtitles=" in str(tok) or "ass=" in str(tok) for tok in cmd
             ) or bool((ctx.decisions or {}).get("subtitle_burn_in"))
@@ -177,10 +247,10 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 media_studio_pipeline.build_studio_plan,
                 profile=meta,
                 container=out_ext,
-                hdr_mode=str(wf_overrides.get("hdr_mode") or pol.get("studio_hdr_tonemap_mode", "off")),
+                hdr_mode="off" if getattr(ctx, "hdr_note", None) else str(wf_overrides.get("hdr_mode") or pol.get("studio_hdr_tonemap_mode", "off")),
                 denoise_preset=str(wf_overrides.get("denoise_preset") or pol.get("studio_denoise_preset", "off")),
                 auto_deinterlace=bool(wf_overrides.get("auto_deinterlace", pol.get("auto_deinterlace", False))),
-                interlaced_detected=bool(meta.get("interlaced")),
+                interlaced_detected=bool(ctx.decisions.get("interlaced", meta.get("interlaced", False))),
                 loudness_profile=str(wf_overrides.get("loudness_profile") or pol.get("studio_loudness_profile", "passthrough")),
                 dialogue_boost_downmix=bool(wf_overrides.get("dialogue_boost_downmix", pol.get("studio_dialogue_boost_downmix", False))),
                 audio_streams=meta.get("audio_streams") if isinstance(meta.get("audio_streams"), list) else None,
@@ -189,15 +259,10 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 preserve_subtitles=has_sub_map,
                 burn_subtitles=has_sub_burn,
             )
-            vf_list = plan.preprocess.get("video_filters") or []
-            if vf_list and not getattr(ctx, "hdr_note", None):
-                cmd = _merge_ffmpeg_filter_arg(cmd, "-vf", ",".join(vf_list))
-            if plan.audio_filters:
-                cmd = _merge_ffmpeg_filter_arg(cmd, "-af", ",".join(plan.audio_filters))
-            extra_tail = [*plan.metadata_args, *plan.disposition_args]
-            if extra_tail:
-                cmd = [*cmd[:-1], *extra_tail, cmd[-1]]
-            ctx.decisions["studio_plan"] = plan.to_dict()
+            cmd, application_warnings = _apply_studio_plan_to_command(cmd, plan, str(ctx.out or ""))
+            plan_details = plan.to_dict()
+            plan_details["warnings"].extend(application_warnings)
+            ctx.decisions["studio_plan"] = plan_details
         except Exception as exc:  # noqa: BLE001
             tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
 

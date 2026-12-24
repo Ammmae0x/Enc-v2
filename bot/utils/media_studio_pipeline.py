@@ -117,6 +117,9 @@ def build_audio_hygiene_args(
                 f":TP={target['TP']:.1f}:print_format=summary"
             )
         af.append(ln_filter)
+        # FFmpeg loudnorm can emit non-finite samples on very short silent
+        # clips. Preserve all finite samples and silence only invalid ones.
+        af.append("aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':channel_layout=same")
 
     if audio_streams:
         default_assigned = False
@@ -184,11 +187,11 @@ def build_subtitle_hygiene_args(
                 warnings.append(
                     "Bitmap subtitles detected for MP4; -sn suppressed because subtitle burn-in/preservation is active"
                 )
-                if has_text and not burn_subtitles:
-                    sub_args.extend(["-c:s", "mov_text"])
-                else:
-                    meta_args.clear()
-                    disp_args.clear()
+                # mov_text cannot encode bitmap tracks, including a mix
+                # of bitmap and text. Do not silently override explicit maps.
+                warnings.append("Use MKV or select only text subtitle tracks for MP4")
+                meta_args.clear()
+                disp_args.clear()
             else:
                 # Never emit conflicting -metadata:s:s:* / -disposition:s:* alongside -sn
                 sub_args.extend(["-sn"])

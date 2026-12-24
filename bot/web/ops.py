@@ -340,7 +340,7 @@ def _overview_daily_signature(records, daily_meta, daily_history):
 
 
 def overview_daily_series(records, daily_meta=None, *, daily_history=None):
-    """Reuse daily chart work across stable overview heartbeats.
+    """Reuse the shared 14-day chart across dashboard reads.
 
     A single bounded snapshot keeps only metric fields and derived buckets.
     Recompute on history or rollup changes, local day/timezone changes,
@@ -593,11 +593,10 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "job_timeline_enabled": bool(getattr(_bot, "job_timeline_enabled", getattr(conf, "job_timeline_enabled", False))),
         "storyboard_enabled": bool(getattr(_bot, "storyboard_enabled", getattr(conf, "storyboard_enabled", False))),
         "lifetime": _build_lifetime_summary(history, records),
-        "daily": daily_series(
+        "daily": overview_daily_series(
             records,
             history.get("daily"),
             daily_history=history.get("daily_history"),
-            days=14,
         ),
         "facets": facets,
     }

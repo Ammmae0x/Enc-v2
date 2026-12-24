@@ -70,18 +70,23 @@ function liveCard(job, previous = null) {
    card.append(sizes);
   }
  }
- if (knownProgress || job.is_paused) {
+ if (knownProgress) {
   const bar = svgBar(job.progress_pct, !job.is_paused);
   card.append(bar);
   paintConfirmedProgress("overview:active", progressIdentity(job), knownProgress ? job.progress_pct : null, !job.is_paused,
    bar, job.is_paused ? [] : [pctLabel], null, Boolean(job.progress_estimated));
-  if (!knownProgress) bar.removeAttribute("aria-valuenow");
  } else {
   stopProgressMotion("overview:active");
-  const moving = el("progress", "stage-unknown-progress");
-  moving.max = 100;
-  moving.setAttribute("aria-label", `${job.stage} progress unknown`);
-  card.append(moving);
+  if (job.is_paused || waiting || stale) {
+   const idle = el("div", "stage-unknown-idle");
+   idle.setAttribute("aria-hidden", "true");
+   card.append(idle);
+  } else {
+   const moving = el("progress", "stage-unknown-progress");
+   moving.max = 100;
+   moving.setAttribute("aria-label", `${job.stage} progress unknown`);
+   card.append(moving);
+  }
  }
  card.append(metrics);
  if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));

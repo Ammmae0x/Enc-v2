@@ -168,3 +168,16 @@ for(const state of [{transfer_state:"waiting"},{transfer_state:"stale"},{is_paus
  assert.ok(!stopped.some(e=>e.tag==="progress"),"unknown inactive transfer must not animate as if moving");
  assert.ok(stopped.some(e=>e.className==="stage-unknown-idle"));
 }
+
+// The prominent Active Job card must agree with its corresponding Pipeline
+// card: no moving bar for a waiting, stale, or paused unknown measurement.
+for (const [state,label] of [
+ [{transfer_state:"waiting"},"Waiting"],
+ [{transfer_state:"stale"},"No recent update"],
+ [{is_paused:true},"Paused"],
+]) {
+ const stopped=walk(vars.activeCard({stage:"download",progress_pct:null,...state}));
+ assert.ok(stopped.some(e=>e.text===label));
+ assert.ok(!stopped.some(e=>e.tag==="progress"||e.tag==="svg"),"unknown inactive job must not show animation or an invented percentage");
+ assert.ok(stopped.some(e=>e.className==="stage-unknown-idle"&&e.attributes["aria-hidden"]==="true"));
+}

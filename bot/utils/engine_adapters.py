@@ -57,6 +57,9 @@ _ARCHIVE_MAX_ITEMS = 1000
 _ARCHIVE_MAX_PAGES = 40
 _ARCHIVE_PAGE_SIZE = 50
 _PIXELDRAIN_MAX_ITEMS = 1000
+_PMVHAVEN_MAX_ITEMS = 2000
+_PMVHAVEN_MAX_PAGES = 50
+_PMVHAVEN_PAGE_SIZE = 50
 
 _CF_WALL_RE = re.compile(
     r"(?:just a moment\.\.\.|cf-browser-verification|challenge-platform|attention required!\s*\|\s*cloudflare)",
@@ -1135,6 +1138,398 @@ class KvsHtml5AdapterIE(InfoExtractor):
         }
 
 
+def _safe_pos_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = int(value)
+    except (TypeError, ValueError):
+        return None
+    return num if num > 0 else None
+
+
+def _parse_pmvhaven_duration(raw_seconds: Any, raw_text: Any = None) -> float | None:
+    if not isinstance(raw_seconds, bool) and isinstance(raw_seconds, (int, float)) and raw_seconds > 0:
+        return float(raw_seconds)
+    text = str(raw_text or "").strip()
+    if not text:
+        return None
+    parts = text.split(":")
+    if all(p.isdigit() for p in parts) and 2 <= len(parts) <= 3:
+        total = 0
+        for p in parts:
+            total = total * 60 + int(p)
+        return float(total) if total > 0 else None
+    return None
+
+
+def _pmvhaven_video_url(video_id: str, title: str = "") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")[:80].strip("-")
+    if slug:
+        return f"https://pmvhaven.com/video/{slug}_{video_id}"
+    return f"https://pmvhaven.com/videos/{video_id}"
+
+
+def _pmvhaven_entry(item: dict[str, Any], *, fallback_uploader: str = "") -> dict[str, Any] | None:
+    vid = str(item.get("_id") or item.get("id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{24}", vid):
+        return None
+    title = str(item.get("title") or vid).strip()[:200]
+    uploader = str(item.get("uploaderUsername") or item.get("uploader") or fallback_uploader or "").strip()[:120]
+    dur = _parse_pmvhaven_duration(item.get("durationSeconds"), item.get("duration"))
+    ts, ud = _parse_iso_timestamp(item.get("uploadDate") or item.get("releaseDate") or item.get("createdAt"))
+    thumb = str(item.get("thumbnailUrl") or "").strip()
+    entry: dict[str, Any] = {
+        "_type": "url",
+        "ie_key": "PmvHaven",
+        "extractor": "pmvhaven",
+        "id": vid,
+        "title": title,
+        "url": _pmvhaven_video_url(vid, title),
+    }
+    if uploader:
+        entry["uploader"] = uploader
+    if dur is not None:
+        entry["duration"] = dur
+    if ts is not None:
+        entry["timestamp"] = ts
+        entry["upload_date"] = ud
+    if thumb.startswith(("http://", "https://")):
+        entry["thumbnail"] = thumb
+    return entry
+
+
+class PmvHavenIE(InfoExtractor):
+    IE_NAME = "pmvhaven"
+    _VALID_URL = (
+        r"https?://(?:www\.)?pmvhaven\.com/"
+        r"(?:video/(?:[^/?#]*_)?|videos/)(?P<id>[0-9a-fA-F]{24})(?:[/?#]|$)"
+    )
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        vid = self._match_id(url)
+        ua = self._effective_ua()
+        dl_headers = {"User-Agent": ua, "Referer": "https://pmvhaven.com/"}
+        api_headers = {**dl_headers, "Accept": "application/json,text/html;q=0.9,*/*;q=0.8"}
+        api_url = f"https://pmvhaven.com/api/videos/{vid}"
+        try:
+            payload = self._download_json(
+                api_url,
+                vid,
+                note="Fetching PMVHaven video metadata",
+                headers=api_headers,
+            )
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status == 404:
+                raise ExtractorError(f"PMVHaven video not found (HTTP 404): {vid}", expected=True) from exc
+            raise
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            raise ExtractorError(f"PMVHaven video not found or unavailable: {vid}", expected=True)
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else None
+        if not data:
+            raise ExtractorError(f"PMVHaven video metadata missing: {vid}", expected=True)
+
+        title = str(data.get("title") or vid).strip()[:200]
+        uploader = str(data.get("uploaderUsername") or data.get("uploader") or "").strip()[:120] or None
+        thumb = str(data.get("thumbnailUrl") or "").strip()
+        duration = _parse_pmvhaven_duration(data.get("durationSeconds"), data.get("duration"))
+        ts, ud = _parse_iso_timestamp(data.get("uploadDate") or data.get("releaseDate") or data.get("createdAt"))
+
+        formats: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+
+        # HLS variants (exact dimensions/bandwidth/size reported by API).
+        hls_added = False
+        for var in data.get("hlsVariants") or ():
+            if not isinstance(var, dict):
+                continue
+            p_url = str(var.get("playlistUrl") or "").strip()
+            if not p_url.lower().startswith(("http://", "https://")) or p_url in seen_urls:
+                continue
+            seen_urls.add(p_url)
+            res_label = str(var.get("resolution") or "").strip()
+            w = _safe_pos_int(var.get("width"))
+            h = _safe_pos_int(var.get("height"))
+            bw = _safe_pos_int(var.get("bandwidth"))
+            total_sz = _safe_pos_int(var.get("totalSize"))
+            fmt: dict[str, Any] = {
+                "url": p_url,
+                "format_id": f"hls-{res_label}" if res_label else (f"hls-{h}p" if h else f"hls-{len(formats)}"),
+                "ext": "mp4",
+                "protocol": "m3u8_native",
+                "preference": 0,
+                "http_headers": dl_headers,
+            }
+            if w:
+                fmt["width"] = w
+            if h:
+                fmt["height"] = h
+            if bw:
+                fmt["tbr"] = round(bw / 1000.0, 1)
+            if total_sz:
+                fmt["filesize"] = total_sz
+            formats.append(fmt)
+            hls_added = True
+
+        master_url = str(data.get("hlsMasterPlaylistUrl") or "").strip()
+        if not hls_added and master_url.lower().startswith(("http://", "https://")):
+            expanded = (
+                self._extract_m3u8_formats(
+                    master_url,
+                    vid,
+                    "mp4",
+                    entry_protocol="m3u8_native",
+                    m3u8_id="hls",
+                    fatal=False,
+                    headers=dl_headers,
+                )
+                or []
+            )
+            if not expanded:
+                expanded = _expand_manifest_formats(
+                    self,
+                    [{"url": master_url, "format_id": "hls", "ext": "mp4", "protocol": "m3u8_native"}],
+                    vid,
+                    headers=dl_headers,
+                )
+            for ef in expanded:
+                if not isinstance(ef, dict):
+                    continue
+                eu = str(ef.get("url") or "")
+                if eu and eu not in seen_urls:
+                    seen_urls.add(eu)
+                    ef.setdefault("http_headers", dl_headers)
+                    ef.setdefault("preference", 0)
+                    formats.append(ef)
+
+        # Direct progressive source MP4 (supports 206 ranged-4 and avoids HLS re-encode loss).
+        video_url = str(data.get("videoUrl") or "").strip()
+        if video_url.lower().startswith(("http://", "https://")) and video_url not in seen_urls:
+            seen_urls.add(video_url)
+            src_w = _safe_pos_int(data.get("width"))
+            src_h = _safe_pos_int(data.get("height"))
+            src_sz = _safe_pos_int(data.get("fileSize"))
+            src_fmt: dict[str, Any] = {
+                "url": video_url,
+                "format_id": "source",
+                "ext": _ext_from_name(video_url, str(data.get("contentType") or "video/mp4")),
+                "preference": 1,
+                "http_headers": dl_headers,
+            }
+            if src_w:
+                src_fmt["width"] = src_w
+            if src_h:
+                src_fmt["height"] = src_h
+            if src_sz:
+                src_fmt["filesize"] = src_sz
+                if duration and duration > 0:
+                    src_fmt["tbr"] = round((src_sz * 8.0) / duration / 1000.0, 1)
+            formats.append(src_fmt)
+
+        if not formats:
+            raise ExtractorError("No video formats found on PMVHaven", expected=True)
+
+        info: dict[str, Any] = {
+            "id": vid,
+            "title": title,
+            "formats": formats,
+            "webpage_url": _pmvhaven_video_url(vid, title),
+            "http_headers": dl_headers,
+        }
+        if uploader:
+            info["uploader"] = uploader
+        if thumb.startswith(("http://", "https://")):
+            info["thumbnail"] = thumb
+        if duration is not None:
+            info["duration"] = duration
+        if ts is not None:
+            info["timestamp"] = ts
+            info["upload_date"] = ud
+        return info
+
+
+class PmvHavenCollectionIE(InfoExtractor):
+    IE_NAME = "pmvhaven:collection"
+    _VALID_URL = (
+        r"https?://(?:www\.)?pmvhaven\.com/"
+        r"(?P<kind>playlists?|profiles?|users?)/(?P<id>[^/?#]+)/?(?:\?[^#]*)?(?:#.*)?$"
+    )
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        raw_kind = mobj.group("kind").lower()
+        col_id = urllib.parse.unquote(mobj.group("id")).strip()
+        is_playlist = raw_kind.startswith("playlist")
+        is_user_id_route = raw_kind.startswith("user")
+        ua = self._effective_ua()
+        headers = {
+            "User-Agent": ua,
+            "Referer": "https://pmvhaven.com/",
+            "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+        }
+        playlist_end = self.get_param("playlistend")
+        fetch_cap = (
+            min(_PMVHAVEN_MAX_ITEMS, max(1, int(playlist_end)))
+            if isinstance(playlist_end, int) and not isinstance(playlist_end, bool) and playlist_end > 0
+            else _PMVHAVEN_MAX_ITEMS
+        )
+
+        entries: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        col_title = col_id
+        owner = "" if is_playlist else col_id
+
+        if is_playlist:
+            enc_id = urllib.parse.quote(col_id, safe="")
+            for page in range(1, _PMVHAVEN_MAX_PAGES + 1):
+                if len(entries) >= fetch_cap:
+                    break
+                api_url = f"https://pmvhaven.com/api/playlists/{enc_id}?page={page}&limit={_PMVHAVEN_PAGE_SIZE}"
+                try:
+                    payload = self._download_json(
+                        api_url,
+                        col_id,
+                        note=f"Fetching PMVHaven playlist page {page}",
+                        headers=headers,
+                    )
+                except ExtractorError as exc:
+                    status = _http_status(exc)
+                    if page > 1 and status in (400, 404):
+                        break
+                    if status == 404:
+                        raise ExtractorError(f"PMVHaven playlist not found (HTTP 404): {col_id}", expected=True) from exc
+                    raise
+                if not isinstance(payload, dict) or payload.get("success") is False:
+                    if page == 1:
+                        raise ExtractorError(f"PMVHaven playlist not found or unavailable: {col_id}", expected=True)
+                    break
+                data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                if page == 1:
+                    col_title = str(data.get("name") or data.get("title") or col_id).strip()[:200]
+                    owner = str(data.get("ownerUsername") or data.get("owner") or "").strip()[:120]
+                items = data.get("videoDetails") or []
+                if not isinstance(items, list) or not items:
+                    break
+                new_count = 0
+                for raw in items:
+                    if not isinstance(raw, dict):
+                        continue
+                    entry = _pmvhaven_entry(raw, fallback_uploader=owner)
+                    if entry is None or entry["id"] in seen_ids:
+                        continue
+                    seen_ids.add(entry["id"])
+                    entries.append(entry)
+                    new_count += 1
+                    if len(entries) >= fetch_cap:
+                        break
+                if new_count == 0 or len(entries) >= fetch_cap:
+                    break
+                pag = payload.get("pagination") if isinstance(payload.get("pagination"), dict) else (
+                    data.get("pagination") if isinstance(data.get("pagination"), dict) else {}
+                )
+                total_pages = _safe_pos_int(pag.get("totalPages"))
+                if pag.get("hasMore") is False or pag.get("hasNext") is False:
+                    break
+                if total_pages is not None and page >= total_pages:
+                    break
+            if not entries:
+                raise ExtractorError("No public videos found in PMVHaven playlist", expected=True)
+            res = self.playlist_result(entries[:fetch_cap], playlist_id=col_id, playlist_title=col_title, uploader=owner or None)
+            res["extractor"] = "pmvhaven:playlist"
+            res["extractor_key"] = "PmvHavenPlaylist"
+            return res
+
+        # Profile / user collection: resolve 24-hex ObjectId to username first when needed.
+        username = col_id
+        if is_user_id_route or re.fullmatch(r"[0-9a-fA-F]{24}", col_id):
+            enc_uid = urllib.parse.quote(col_id, safe="")
+            try:
+                user_payload = self._download_json(
+                    f"https://pmvhaven.com/api/users/{enc_uid}",
+                    col_id,
+                    note="Resolving PMVHaven user profile",
+                    headers=headers,
+                )
+                u_data = user_payload.get("data") if isinstance(user_payload, dict) and isinstance(user_payload.get("data"), dict) else {}
+                resolved = str(u_data.get("username") or "").strip()
+                if resolved:
+                    username = resolved
+            except ExtractorError as exc:
+                status = _http_status(exc)
+                if is_user_id_route and status == 404:
+                    raise ExtractorError(f"PMVHaven user not found (HTTP 404): {col_id}", expected=True) from exc
+                if is_user_id_route:
+                    raise
+        col_title = username
+        owner = username
+        enc_user = urllib.parse.quote(username, safe="")
+        for page in range(1, _PMVHAVEN_MAX_PAGES + 1):
+            if len(entries) >= fetch_cap:
+                break
+            api_url = (
+                f"https://pmvhaven.com/api/videos?uploader={enc_user}"
+                f"&page={page}&limit={_PMVHAVEN_PAGE_SIZE}"
+            )
+            try:
+                payload = self._download_json(
+                    api_url,
+                    username,
+                    note=f"Fetching PMVHaven profile page {page}",
+                    headers=headers,
+                )
+            except ExtractorError as exc:
+                status = _http_status(exc)
+                if page > 1 and status in (400, 404):
+                    break
+                if status == 404:
+                    raise ExtractorError(f"PMVHaven profile not found (HTTP 404): {username}", expected=True) from exc
+                raise
+            if not isinstance(payload, dict) or payload.get("success") is False:
+                if page == 1:
+                    raise ExtractorError(f"PMVHaven profile not found or unavailable: {username}", expected=True)
+                break
+            items = payload.get("videos") if isinstance(payload.get("videos"), list) else (
+                payload.get("data") if isinstance(payload.get("data"), list) else []
+            )
+            if not items:
+                break
+            new_count = 0
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                entry = _pmvhaven_entry(raw, fallback_uploader=username)
+                if entry is None or entry["id"] in seen_ids:
+                    continue
+                seen_ids.add(entry["id"])
+                entries.append(entry)
+                new_count += 1
+                if len(entries) >= fetch_cap:
+                    break
+            if new_count == 0 or len(entries) >= fetch_cap:
+                break
+            pag = payload.get("pagination") if isinstance(payload.get("pagination"), dict) else {}
+            total_pages = _safe_pos_int(pag.get("totalPages"))
+            if pag.get("hasNext") is False or pag.get("hasMore") is False:
+                break
+            if total_pages is not None and page >= total_pages:
+                break
+        if not entries:
+            raise ExtractorError("No public videos found in PMVHaven profile", expected=True)
+        res = self.playlist_result(entries[:fetch_cap], playlist_id=username, playlist_title=col_title, uploader=owner or None)
+        res["extractor"] = "pmvhaven:profile"
+        res["extractor_key"] = "PmvHavenProfile"
+        return res
+
+
 def register_engine_adapters(ydl: Any) -> list[InfoExtractor]:
     """Register native Tier 5 adapters ahead of GenericIE without shadowing built-in extractors."""
     high_priority = [
@@ -1142,6 +1537,8 @@ def register_engine_adapters(ydl: Any) -> list[InfoExtractor]:
         PixeldrainIE(ydl),
         CoomerKemonoPostIE(ydl),
         CoomerKemonoProfileIE(ydl),
+        PmvHavenCollectionIE(ydl),
+        PmvHavenIE(ydl),
         MediaFireIE(ydl),
         ChibisafeAlbumIE(ydl),
         SendvidIE(ydl),

@@ -147,7 +147,10 @@ TIER2_TUBE_DOMAINS = (
     "gelbooru.com",
     "danbooru.donmai.us",
     "e621.net",
+    "pmvhaven.com",
 )
+
+PMVHAVEN_DOMAINS = ("pmvhaven.com",)
 
 # Tier 3: TXXX network & KVS (kt_player) ecosystems.
 TIER3_KVS_DOMAINS = (
@@ -361,6 +364,14 @@ _CHIBISAFE_ALBUM_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
 _PORNHUB_ALT_VIDEO_RE = re.compile(r"^/(?:embed|shorties)/([A-Za-z0-9]{4,40})/?$", re.IGNORECASE)
 _YOUTU_BE_RE = re.compile(r"^/([A-Za-z0-9_-]{6,20})/?$")
 _PORNHUB_VK_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
+_PMVHAVEN_VIDEO_RE = re.compile(
+    r"^/(?:video/(?:[^/?#]*_)?|videos/)(?P<id>[0-9a-fA-F]{24})/?$",
+    re.IGNORECASE,
+)
+_PMVHAVEN_COLLECTION_RE = re.compile(
+    r"^/(?:playlists?|profiles?|users?)/[^/?#]+/?$",
+    re.IGNORECASE,
+)
 
 # ---------------------------------------------------------------------------
 # Host policy definitions
@@ -503,6 +514,11 @@ def canonicalize_dedup_url(raw_url: str) -> tuple[str, str, str]:
         if m_yt:
             return "youtube.com", "/watch", f"v={m_yt.group(1)}"
 
+    if host_matches(host, PMVHAVEN_DOMAINS):
+        m_pmv = _PMVHAVEN_VIDEO_RE.match(path)
+        if m_pmv:
+            return "pmvhaven.com", f"/videos/{m_pmv.group('id').lower()}", ""
+
     query = urlencode(sorted(q_pairs), doseq=True)
     return host, path, query
 
@@ -540,6 +556,12 @@ _EXTRACTOR_ALIAS_MAP = {
     "kemono_profile": "kemono",
     "pixeldrain:list": "pixeldrain",
     "pixeldrain_list": "pixeldrain",
+    "pmvhaven:profile": "pmvhaven",
+    "pmvhaven_profile": "pmvhaven",
+    "pmvhaven:playlist": "pmvhaven",
+    "pmvhaven_playlist": "pmvhaven",
+    "pmvhaven:collection": "pmvhaven",
+    "pmvhavencollection": "pmvhaven",
 }
 
 
@@ -562,6 +584,12 @@ def looks_like_collection_url(raw_url: str) -> bool:
         return False
     path = parsed.path or ""
     host = strip_common_subdomains(parsed.hostname or "")
+
+    if host_matches(host, PMVHAVEN_DOMAINS):
+        if _PMVHAVEN_VIDEO_RE.match(path):
+            return False
+        if _PMVHAVEN_COLLECTION_RE.match(path):
+            return True
 
     # Expand Coomer/Kemono multi-attachment posts unless a specific ?att=<idx> is selected.
     if host_matches(host, COOMER_DOMAINS) or host_matches(host, KEMONO_DOMAINS):
@@ -710,6 +738,15 @@ def get_host_policy(raw_url: str) -> HostPolicy:
         )
     if host_matches(host, CATBOX_DIRECT_DOMAINS):
         return HostPolicy(tier="direct_catbox", range_connections=4, concurrent_fragments=4)
+    if host_matches(host, PMVHAVEN_DOMAINS):
+        return HostPolicy(
+            tier="tier2_pmvhaven",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer="https://pmvhaven.com/",
+            origin="https://pmvhaven.com",
+            stall_timeout_s=50.0,
+        )
     if host_matches(host, TIER3_KVS_DOMAINS):
         return HostPolicy(
             tier="tier3_kvs",

@@ -405,7 +405,8 @@ function renderQueue(d) {
     try {
      renderQueue(latestQueueData || d);
      const res = await req("/api/queue/enqueue", payload);
-     S.qAddOpen = false;
+     // Submission clears the completed draft, not the user's Add Job panel.
+     // Only the explicit Hide Add Job or Cancel controls close it.
      S.qDraft.probe?.controller?.abort();
      S.qDraft = { url: "", preset: "", rename: "" };
      if (res.collection) {
@@ -425,7 +426,7 @@ function renderQueue(d) {
    S.qDraft.probe?.controller?.abort();
    S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
   }, "btn ghost");
-  const previewList = btn("Preview exported list", () => previewExportedMediaList(url => {
+  const previewList = btn("Bulk URL preview", () => previewExportedMediaList(url => {
    if (S.qAddBusy || S.view !== "queue" || !S.qAddOpen) return false;
    S.qDraft.probe?.controller?.abort();
    S.qDraft = {url,preset:S.qDraft.preset || "",rename:""};
@@ -437,7 +438,7 @@ function renderQueue(d) {
    control.disabled = Boolean(S.qAddBusy);
   }
   paintProbe(probe, probeBtn);
-  fc.append(f1, gr, fa, probe);
+  fc.append(f1, gr, fa, el("p", "kpi-meta", "Add Job stays open after queuing. Bulk URL preview lets you paste or open a list of authorized direct video-file links and review them before preparing a job."), probe);
   QUEUE_ADD_FORMS.set(host, { draft: S.qDraft, key: addFormKey, node: fc });
   nodes.push(fc);
  } else {

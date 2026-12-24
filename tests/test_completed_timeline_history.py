@@ -32,7 +32,8 @@ async def test_history_commit_links_only_confirmed_delivery(monkeypatch, save_su
             assert timeline["status"] == "delivered"
             assert timeline["meta"]["history_id"] == hid
             assert job_timeline.get_timeline(hid)["job_id"] == "synthetic-job"
-            assert storyboard.get_cached_strip(hid).startswith(b"\xff\xd8")
+            # Storyboard fallbacks are created lazily by the existing dashboard route.
+            assert storyboard.get_cached_strip(hid) is None
             assert storyboard.get_cached_strip("synthetic-job") is None
         else:
             assert timeline["status"] == "encoded"
@@ -77,3 +78,55 @@ def test_invalid_timeline_measurements_do_not_create_unserializable_records(monk
         assert event == {"stage": "encoded", "ts": 123.0}
     finally:
         job_timeline.reset_memory()
+
+
+def test_completed_history_does_not_warm_placeholder_or_replace_cached_strip(monkeypatch):
+    monkeypatch.setattr(_bot, "job_timeline_enabled", False, raising=False)
+    monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
+    storyboard.reset_memory()
+    cached = storyboard.generate_placeholder_strip("cached")
+    assert storyboard.cache_strip("abcdef", cached)
+
+    def unexpected(_):
+        raise AssertionError("completion must not render a placeholder")
+
+    monkeypatch.setattr(storyboard, "generate_placeholder_strip", unexpected)
+    try:
+        history_utils._record_completed_media_timeline("job1", {"history_id": "abcdef"})
+        history_utils._record_completed_media_timeline("job2", {"history_id": "fedcba"})
+        assert storyboard.get_cached_strip("abcdef") == cached
+        assert storyboard.get_cached_strip("fedcba") is None
+    finally:
+        storyboard.reset_memory()
+
+
+@pytest.mark.asyncio
+async def test_storyboard_is_generated_once_when_viewed(monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from bot.web.server import create_app
+
+    monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
+    monkeypatch.setattr(history_utils, "dashboard_history_snapshot",
+                        lambda: {"records": [{"history_id": "abcdef"}]})
+    storyboard.reset_memory()
+    original = storyboard.generate_placeholder_strip
+    calls = []
+
+    def render(hid):
+        calls.append(hid)
+        return original(hid)
+
+    monkeypatch.setattr(storyboard, "generate_placeholder_strip", render)
+    try:
+        async with TestClient(TestServer(create_app("synthetic-test-token"))) as client:
+            headers = {"Authorization": "Bearer synthetic-test-token"}
+            first = await client.get("/api/history/storyboard/abcdef", headers=headers)
+            assert first.status == 200
+            jpeg = await first.read()
+            assert jpeg.startswith(b"\xff\xd8")
+            second = await client.get("/api/history/storyboard/abcdef", headers=headers)
+            assert second.status == 200
+            assert await second.read() == jpeg
+            assert calls == ["abcdef"]
+    finally:
+        storyboard.reset_memory()

@@ -125,16 +125,29 @@ async def metrics(
     src_pre = ""
     if src_crop and str(src_crop).strip().lower().startswith("crop="):
         src_pre += f"{str(src_crop).strip()},"
+    src_tone = ""
     if src_tonemap:
         tm_low = str(src_tonemap).lower()
         algo = "mobius" if "mobius" in tm_low else ("reinhard" if "reinhard" in tm_low else "hable")
         from bot.utils.video_filters import _resolve_hdr_zscale_input_params
 
         params = _resolve_hdr_zscale_input_params(source_profile)
-        src_pre += f"zscale=t=linear:npl=100{params},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
+        src_tone = f"zscale=t=linear:npl=100{params},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
     length = min(5, d)
-    normalize = "setpts=PTS-STARTPTS,fps=12,scale=480:270:flags=bilinear,setsar=1,format=yuv420p,split"
-    graph = f"[0:V:0]{src_pre}{normalize}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
+    sample_clock = "setpts=PTS-STARTPTS,fps=12,"
+    normalize_pixels = "scale=480:270:flags=bilinear,setsar=1,format=yuv420p,split"
+    normalize = sample_clock + normalize_pixels
+    # Tonemapping is a per-frame pixel transform; at >=24fps the 12fps
+    # comparison discards at least half the frames on typical CFR sources.
+    # Sample first so we never do expensive linear RGB work for those frames.
+    # Keep crop before sampling (it may depend on input-frame coordinates),
+    # and retain the old order for low/unknown frame rates to avoid extra work.
+    fps = source_profile.get("fps") or 0
+    if src_tone and isinstance(fps, (int, float)) and fps >= 24 and math.isfinite(fps):
+        source_chain = src_pre + sample_clock + src_tone + normalize_pixels
+    else:
+        source_chain = src_pre + src_tone + normalize
+    graph = f"[0:V:0]{source_chain}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
     measured = {}
     async with asyncio.timeout(60):
         for f in windows:

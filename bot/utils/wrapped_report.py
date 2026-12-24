@@ -6,7 +6,7 @@ import io
 import time
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from bot.utils import adaptive_brain, history_utils
 
@@ -148,53 +148,84 @@ def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
     img = Image.new("RGB", (W, H), (9, 14, 26))
     draw = ImageDraw.Draw(img)
 
-    # Subtle accent header & border cards
-    draw.rounded_rectangle([24, 24, W - 24, H - 24], radius=24, fill=(14, 22, 39), outline=(45, 72, 110), width=2)
-    draw.rounded_rectangle([48, 46, 210, 82], radius=18, fill=(22, 56, 92))
-    draw.text((66, 58), f"ENC-V2 {str(stats.get('period', 'weekly')).upper()}", fill=(125, 211, 252))
-    draw.text((48, 98), "Media OS Wrapped", fill=(241, 245, 249))
+    # Fit by measured pixel width, rather than character count. The card is
+    # often scaled to a phone's width, so the bundled scalable font matters.
+    fonts = {}
 
-    # Metric tiles
+    def fitted(x, y, value, width, size, fill, minimum=14):
+        raw = str(value)
+        text = " ".join(raw[:256].split())
+        if len(raw) > 256:
+            text += "…"
+
+        def font_at(points):
+            if points not in fonts:
+                fonts[points] = ImageFont.load_default(size=points)
+            return fonts[points]
+
+        font = font_at(size)
+        while draw.textlength(text, font=font) > width and size > minimum:
+            size -= 1
+            font = font_at(size)
+        if draw.textlength(text, font=font) > width:
+            text = text.rstrip("…")
+            while text and draw.textlength(text + "…", font=font) > width:
+                text = text[:-1]
+            text = text + "…"
+        draw.text((x, y), text, font=font, fill=fill)
+
+    ink = (241, 245, 249)
+    muted = (148, 163, 184)
+    accent = (56, 189, 248)
+
+    draw.rounded_rectangle([24, 24, W - 24, H - 24], radius=24, fill=(14, 22, 39), outline=(45, 72, 110), width=2)
+    draw.rounded_rectangle([48, 46, 246, 82], radius=18, fill=(22, 56, 92))
+    fitted(66, 53, f"ENC-V2 {str(stats.get('period', 'weekly')).upper()}", 162, 18, (125, 211, 252))
+    fitted(48, 91, "Media OS Wrapped", 864, 32, ink)
+
+    storage_title, storage_value = _storage_label(stats)
+    amount, separator, percentage = storage_value.partition(" (")
+    storage_detail = "(" + percentage if separator else ""
+    storage_color = (251, 146, 60) if storage_title == "STORAGE GROWTH" else (74, 222, 128)
+    speed = stats.get("avg_speed_x")
+    accuracy = stats.get("adaptive_accuracy_pct")
     tiles = [
-        _storage_label(stats),
-        ("COMPLETED JOBS", str(stats.get("jobs_count", 0))),
-        ("AVG SPEED", f"{stats['avg_speed_x']:.2f}x" if stats.get("avg_speed_x") else "—"),
-        (
-            "ADAPTIVE ACC",
-            f"{stats['adaptive_accuracy_pct']:.1f}%" if stats.get("adaptive_accuracy_pct") is not None else "Off",
-        ),
+        (storage_title, amount, storage_detail, storage_color),
+        ("COMPLETED JOBS", str(stats.get("jobs_count", 0)), "", accent),
+        ("AVG SPEED", f"{speed:.2f}x" if speed is not None else "—", "", accent),
+        ("ADAPTIVE ACC", f"{accuracy:.1f}%" if accuracy is not None else "Off", "", accent),
     ]
     tx = 48
     tw = 204
-    for title, value in tiles:
+    for title, value, detail, color in tiles:
         draw.rounded_rectangle([tx, 150, tx + tw, 258], radius=16, fill=(20, 32, 56), outline=(56, 86, 128), width=1)
-        draw.text((tx + 18, 170), title, fill=(148, 163, 184))
-        draw.text((tx + 18, 206), value[:22], fill=(56, 189, 248))
+        fitted(tx + 18, 164, title, tw - 36, 17, muted)
+        fitted(tx + 18, 190 if detail else 199, value, tw - 36, 28, color)
+        if detail:
+            fitted(tx + 18, 226, detail, tw - 36, 17, color)
         tx += tw + 16
 
-    # Top saving & best preset cards
     top = stats.get("top_saving") or {}
     best = stats.get("best_preset") or {}
-    draw.rounded_rectangle([48, 286, 468, 404], radius=16, fill=(20, 32, 56))
-    draw.text((68, 306), "TOP SAVING VIDEO", fill=(148, 163, 184))
-    draw.text((68, 336), str(top.get("name") or "No measured savings")[:48], fill=(241, 245, 249))
+    draw.rounded_rectangle([48, 278, 468, 410], radius=16, fill=(20, 32, 56))
+    fitted(68, 291, "TOP SAVING VIDEO", 380, 18, muted)
+    fitted(68, 322, top.get("name") or "No measured savings", 380, 22, ink, minimum=18)
     if top:
         top_gib = top.get("saved_gib")
         if top_gib is None:
             top_gib = top.get("saved_gb", 0)
-        draw.text((68, 366), f"Saved {top_gib:.2f} GiB ({top.get('saved_pct', 0):.1f}%)", fill=(74, 222, 128))
+        fitted(68, 365, f"Saved {top_gib:.2f} GiB ({top.get('saved_pct', 0):.1f}%)", 380, 18, (74, 222, 128))
 
-    draw.rounded_rectangle([492, 286, 912, 404], radius=16, fill=(20, 32, 56))
-    draw.text((512, 306), "BEST PRESET", fill=(148, 163, 184))
-    draw.text((512, 336), str(best.get("name") or "—")[:42], fill=(241, 245, 249))
+    draw.rounded_rectangle([492, 278, 912, 410], radius=16, fill=(20, 32, 56))
+    fitted(512, 291, "BEST PRESET", 380, 18, muted)
+    fitted(512, 322, best.get("name") or "—", 380, 22, ink, minimum=18)
     if best:
-        draw.text((512, 366), f"{best.get('avg_saved_pct', 0):.1f}% avg across {best.get('jobs', 0)} job(s)", fill=(250, 204, 21))
+        fitted(512, 365, f"{best.get('avg_saved_pct', 0):.1f}% avg across {best.get('jobs', 0)} job(s)", 380, 18, (250, 204, 21))
 
-    # Codec breakdown bar
     codecs = stats.get("codec_breakdown") or {}
-    draw.text((48, 428), "CODEC BREAKDOWN", fill=(148, 163, 184))
+    fitted(48, 432, "CODEC BREAKDOWN", 864, 18, muted)
     codec_line = "  ·  ".join(f"{k}: {v}" for k, v in list(codecs.items())[:6]) or "No codec data"
-    draw.text((48, 456), codec_line[:95], fill=(226, 232, 240))
+    fitted(48, 462, codec_line, 864, 20, ink)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

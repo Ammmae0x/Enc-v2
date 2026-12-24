@@ -148,7 +148,7 @@ def native_segments(args, source, output, duration, finished=lambda _, **kwargs:
                 stream.writeframes(pcm)
             result = path / "words"
             subprocess.run(
-                [str(cli), "-m", str(model), "-f", str(wav), "-l", "en", "-t", "1",
+                [str(cli), "-m", str(model), "-f", str(wav), "-l", "en", "-t", str(args.native_threads),
                  "-bs", str(beam), "-ng", "--vad", "-vm", str(vad), "-nf", "-mc", "0",
                  "-ml", "1", "-sow", "-oj", "-of", str(result)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -308,6 +308,7 @@ def worker(args, output):
     # Use a private metrics file; native libraries may write arbitrary console warnings.
     import resource
     (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count, "silent_windows_skipped": silent_windows,
+                      "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
@@ -372,7 +373,9 @@ def preflight(args, source, dest):
     return {"status": "preflight_passed", "model_loaded": False,
             "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
             "duration": duration, "planned_windows": math.ceil(duration / core),
-            "core_seconds": core, "beam_size": beam, "memory_limit_mib": args.memory_mib,
+            "core_seconds": core, "beam_size": beam,
+            "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
+            "memory_limit_mib": args.memory_mib,
             "available_container_mib": None if available is None else round(available, 1),
             "wall_timeout_seconds": args.timeout if args.timeout is not None else time_budget(duration, args.backend)}
 
@@ -388,7 +391,9 @@ def supervise(args, output):
     if args.progress:
         command.append("--progress")
     if args.backend == "whispercpp":
-        command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()), "--vad-model", str(Path(args.vad_model).resolve())])
+        command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()),
+                        "--vad-model", str(Path(args.vad_model).resolve()),
+                        "--native-threads", str(args.native_threads)])
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
     check_headroom(args.memory_mib)
@@ -468,10 +473,14 @@ def main(argv=None):
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)
+    parser.add_argument("--native-threads", type=int, choices=(1, 2), default=1,
+                        help="Native inference threads; 2 is opt-in for isolated local runs")
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.preflight and args.worker_output is not None:
         parser.error("Preflight cannot be combined with worker execution")
+    if args.backend != "whispercpp" and args.native_threads != 1:
+        parser.error("--native-threads applies only to whispercpp")
     if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):
         parser.error("Native backend requires --whisper-cli and --vad-model")
     if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION

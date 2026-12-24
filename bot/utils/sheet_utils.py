@@ -138,8 +138,31 @@ def _load_sheet_font(size: int):
                 return ImageFont.truetype(candidate, size)
             except Exception:
                 pass
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:  # Pillow 10.0 has only the fixed-size bundled font.
+        return ImageFont.load_default()
 
+
+def _fit_sheet_line(draw, text: str, font, max_width: int, *, suffix: str = "") -> str:
+    """Fit a single line by rendered width, reserving an optional fixed suffix."""
+    clean = " ".join(text.split())
+
+    def fits(value):
+        box = draw.textbbox((0, 0), value, font=font)
+        return box[2] - min(0, box[0]) <= max_width
+
+    if fits(clean + suffix):
+        return clean + suffix
+    lo, hi = 0, len(clean)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(clean[:mid].rstrip() + "…" + suffix):
+            lo = mid
+        else:
+            hi = mid - 1
+    fitted = clean[:lo].rstrip() + "…" + suffix
+    return fitted if fits(fitted) else suffix.strip(" |")
 
 
 class _UnreadableSheetFrame(ValueError):
@@ -235,10 +258,8 @@ def render_contact_sheet(
         meta_font = _load_sheet_font(15)
         badge_font = _load_sheet_font(max(13, min(20, int(tile_h * 0.085))))
 
-        disp_name = str(filename or "video").strip()
-        max_title_chars = max(36, int(canvas_w / 14))
-        if len(disp_name) > max_title_chars:
-            disp_name = disp_name[: max_title_chars - 1] + "…"
+        banner_width = canvas_w - 2 * (pad + 4)
+        disp_name = _fit_sheet_line(draw, str(filename or "video"), title_font, banner_width)
         draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250))
 
         meta_parts = []
@@ -249,16 +270,20 @@ def render_contact_sheet(
         if vcodec or acodec:
             codec_str = " / ".join(p.upper() for p in (vcodec, acodec) if p)
             if codec_str:
-                meta_parts.append(codec_str)
+                # Keep unusual legacy codec labels from consuming the space
+                # needed by the remaining measured metadata.
+                meta_parts.append(_fit_sheet_line(draw, codec_str, meta_font, banner_width // 3))
         if bitrate_bps and bitrate_bps > 0:
             meta_parts.append(f"{int(round(bitrate_bps / 1000.0))} kbps")
         if file_size and file_size > 0:
             meta_parts.append(hbs(int(file_size)))
         if duration and duration > 0:
             meta_parts.append(format_hms(duration))
-        meta_parts.append(f"Grid {rows}x{cols}")
-
-        meta_line = "  |  ".join(meta_parts)
+        grid_label = f"Grid {rows}x{cols}"
+        meta_line = _fit_sheet_line(
+            draw, "  |  ".join(meta_parts), meta_font, banner_width,
+            suffix="  |  " + grid_label if meta_parts else grid_label,
+        )
         draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200))
 
         # Render each tile in RGB (avoiding full-res RGBA conversions and full-canvas overlays)
@@ -312,6 +337,7 @@ def render_contact_sheet(
                 tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
             except Exception:
                 tw, th = int(len(badge) * 9), 14
+                bbox = (0, 0, tw, th)
             bx_pad, by_pad, bm = 7, 4, 8
             px2 = min(canvas_w, x0 + tile_w - bm)
             py2 = min(canvas_h, y0 + tile_h - bm)
@@ -326,7 +352,7 @@ def render_contact_sheet(
                 try:
                     pdraw = ImageDraw.Draw(pill_layer)
                     pdraw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=5, fill=(0, 0, 0, 195))
-                    pdraw.text((bx_pad, by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
+                    pdraw.text((bx_pad - bbox[0], by_pad - bbox[1]), badge, font=badge_font, fill=(255, 255, 255, 248))
                     blended_pill = Image.alpha_composite(crop_rgba, pill_layer)
                     blended_rgb = blended_pill.convert("RGB")
                     canvas.paste(blended_rgb, (px1, py1))

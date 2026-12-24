@@ -278,7 +278,7 @@ function renderQueue(d) {
   const ladder = el("input"), target = el("input"), extractor = el("select"), limitIn = el("input"), probe = el("div", "probe-result");
   ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor"; limitIn.dataset.role = "q-limit";
   ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
-  limitIn.type = "number"; limitIn.min = "1"; limitIn.max = "500"; limitIn.placeholder = "50 (playlists/profiles)";
+  limitIn.type = "number"; limitIn.min = "1"; limitIn.max = "2000"; limitIn.placeholder = "50 (up to 2000)";
   limitIn.value = S.qDraft.limit || "";
   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
   extractor.add(new Option("Direct URL", ""));
@@ -306,7 +306,7 @@ function renderQueue(d) {
    if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
    if (c) {
     const kindLbl = c.kind === "profile" ? "Profile / Channel" : c.kind === "playlist" ? "Playlist" : "Single video";
-    const truncNote = c.truncated ? " (limit reached)" : "";
+    const truncNote = c.truncated ? " (limit reached — raise limit up to 2000)" : "";
     panel.append(
      el("strong", "", [kindLbl, c.title || c.extractor || "Collection"].filter(Boolean).join(" · ")),
      el("div", "", `Discovered ${c.total_discovered}${truncNote} · ${c.new_count} new · ${c.duplicate_count} duplicate(s) skipped`),

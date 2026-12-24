@@ -4,7 +4,6 @@ import contextlib
 import http.client
 import importlib.util
 import ipaddress
-import itertools
 import json
 import os
 import queue
@@ -156,6 +155,35 @@ def _normalize_url_scheme(raw_url):
     return text
 
 
+_PORNHUB_VK_URL_RE = re.compile(
+    r"^(?:https?://(?:[a-zA-Z0-9.-]+\.)?(pornhub(?:premium)?\.(?:com|net|org)))?/?view_video\.php\?([^#]*)",
+    re.IGNORECASE,
+)
+_PORNHUB_VK_ID_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
+
+
+def _canonicalize_pornhub_entry_url(raw_url):
+    text = str(raw_url or "").strip()
+    m = _PORNHUB_VK_URL_RE.match(text)
+    if not m:
+        return None
+    raw_host = (m.group(1) or "pornhub.com").lower().removeprefix("www.")
+    if "pornhubpremium." in raw_host:
+        m_h = re.search(r"(pornhubpremium\.(?:com|net|org))$", raw_host)
+        host = m_h.group(1) if m_h else "pornhubpremium.com"
+    elif "pornhub." in raw_host:
+        m_h = re.search(r"(pornhub\.(?:com|net|org))$", raw_host)
+        host = m_h.group(1) if m_h else "pornhub.com"
+    else:
+        host = "pornhub.com"
+    for key, val in urllib.parse.parse_qsl(m.group(2), keep_blank_values=False):
+        if key.lower() == "viewkey":
+            vk = val.strip()
+            if _PORNHUB_VK_ID_RE.match(vk):
+                return f"https://www.{host}/view_video.php?viewkey={vk}", vk
+    return None
+
+
 def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
     if not isinstance(entry, dict):
         return None
@@ -172,8 +200,8 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
             or ""
         ).strip()
     raw_url = _normalize_url_scheme(raw_url)
-    if not raw_url:
-        return None
+    vid = entry.get("id")
+    vid_str = str(vid).strip() if vid is not None else ""
     extractor = str(
         entry.get("extractor")
         or entry.get("extractor_key")
@@ -181,8 +209,20 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
         or fallback_extractor
         or ""
     ).strip()
-    vid = entry.get("id")
-    vid_str = str(vid).strip() if vid is not None else ""
+
+    ph_canon = _canonicalize_pornhub_entry_url(raw_url)
+    if ph_canon is not None:
+        raw_url, vk = ph_canon
+        if not vid_str:
+            vid_str = vk
+        if not extractor or "pornhub" in extractor.lower():
+            extractor = "PornHub"
+    elif not raw_url and "pornhub" in extractor.lower() and _PORNHUB_VK_ID_RE.match(vid_str):
+        raw_url = f"https://www.pornhub.com/view_video.php?viewkey={vid_str}"
+        extractor = "PornHub"
+
+    if not raw_url:
+        return None
     dur = entry.get("duration")
     if isinstance(dur, bool) or not isinstance(dur, (int, float)) or dur <= 0:
         dur = None
@@ -252,6 +292,19 @@ def _load_filehost_extractors():
     if not mod_path.is_file():
         return None
     spec = importlib.util.spec_from_file_location("filehost_extractors", str(mod_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_pornhub_extractor():
+    """Load sibling pornhub_extractor.py safely under `python3 -I` isolated mode."""
+    mod_path = Path(__file__).with_name("pornhub_extractor.py")
+    if not mod_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("pornhub_extractor", str(mod_path))
     if spec is None or spec.loader is None:
         return None
     mod = importlib.util.module_from_spec(spec)
@@ -1011,6 +1064,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
 
     safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH)
     filehost_mod = _load_filehost_extractors()
+    pornhub_mod = _load_pornhub_extractor()
 
     class GuardedDL(YoutubeDL):
         def __init__(self, *args, **kwargs):
@@ -1025,6 +1079,8 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
             self._last_ranged_throttled = False
             if filehost_mod is not None and hasattr(filehost_mod, "register_filehost_extractors"):
                 filehost_mod.register_filehost_extractors(self)
+            if pornhub_mod is not None and hasattr(pornhub_mod, "register_pornhub_extractor"):
+                pornhub_mod.register_pornhub_extractor(self)
 
         def save_cookies(self):
             # Never mutate or rewrite the user's cookies file from the sandbox.
@@ -1256,7 +1312,12 @@ class _ErrorCaptureLogger:
 
 
 def _run_extract(GuardedDL, config):
-    max_items = max(1, min(500, int(config.get("max_items") or 50)))
+    max_cap = 2000
+    raw_max = config.get("max_items")
+    if isinstance(raw_max, str) and raw_max.strip().lower() == "all":
+        max_items = max_cap
+    else:
+        max_items = max(1, min(max_cap, int(raw_max or 50)))
     start = config.get("start")
     end = config.get("end")
     order = str(config.get("order") or "as-listed").lower()
@@ -1266,9 +1327,9 @@ def _run_extract(GuardedDL, config):
         end = max(1, int(end))
 
     if order == "as-listed":
-        fetch_cap = min(500, end if end is not None else ((start - 1 + max_items) if start else max_items))
+        fetch_cap = min(max_cap, end if end is not None else ((start - 1 + max_items) if start else max_items))
     else:
-        fetch_cap = 500
+        fetch_cap = max_cap
 
     err_logger = _ErrorCaptureLogger()
     opts = _base_ydl_opts(config)
@@ -1299,23 +1360,38 @@ def _run_extract(GuardedDL, config):
     fallback_uploader = str(info.get("uploader") or info.get("channel") or "")
     collection_title = str(info.get("title") or "").strip()[:200]
 
+    def _entry_dedup_key(item):
+        ext_k = str(item.get("extractor") or "").strip().lower()
+        vid_k = str(item.get("id") or "").strip()
+        if ext_k and vid_k:
+            return f"id:{ext_k}:{vid_k}"
+        return f"url:{item.get('url') or ''}"
+
     raw_entries = info.get("entries")
     entries = []
+    seen_keys = set()
     truncated = False
     if raw_entries is not None:
-        # Bound lazy generators so massive profile listings never blow RAM/time.
-        sliced = list(itertools.islice(raw_entries, 0, fetch_cap + 1))
-        if len(sliced) > fetch_cap:
-            truncated = True
-            sliced = sliced[:fetch_cap]
-        for raw in sliced:
+        # Stream with a bounded scan cap so cross-page duplicates never hide unique items
+        # or blow worker memory on huge profiles.
+        max_scan = min(5000, fetch_cap * 3 + 100)
+        for scanned, raw in enumerate(raw_entries, 1):
             item = _normalize_entry(
                 raw,
                 fallback_extractor=fallback_extractor,
                 fallback_uploader=fallback_uploader,
             )
             if item is not None:
-                entries.append(item)
+                dk = _entry_dedup_key(item)
+                if dk not in seen_keys:
+                    if len(entries) >= fetch_cap:
+                        truncated = True
+                        break
+                    seen_keys.add(dk)
+                    entries.append(item)
+            if scanned >= max_scan:
+                truncated = True
+                break
     else:
         single = _normalize_entry(
             info,

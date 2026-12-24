@@ -258,6 +258,10 @@ def _parse_optional_collection_args(data: dict[str, Any]) -> tuple[int | None, i
             return None
         if isinstance(raw, bool):
             raise APIError(f"Invalid {key}", 400)
+        if key == "limit" and isinstance(raw, str) and raw.strip().lower() == "all":
+            from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
+
+            return MAX_PLAYLIST_ITEMS_LIMIT
         try:
             return int(raw)
         except (TypeError, ValueError):
@@ -376,6 +380,7 @@ async def enqueue_direct_url(
                         "enqueued": 0,
                         "duplicates_skipped": len(skipped),
                         "total_discovered": extracted["total_discovered"],
+                        "truncated": extracted["truncated"],
                         "revision": _bot.queue_version,
                         "ids": [],
                         "name": None,
@@ -386,6 +391,7 @@ async def enqueue_direct_url(
                 }
                 before = QueueSnapshot()
                 stamp = int(time.time() * 1000)
+                staged_normal: list[tuple[Any, list[Any]]] = []
                 for idx, item in enumerate(fresh):
                     item_name = (
                         force_name
@@ -393,7 +399,9 @@ async def enqueue_direct_url(
                         else unique_queue_filename(item.get("title") or "video", existing_names)
                     )
                     existing_names.add(item_name)
-                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(3)}")
+                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
+                    while qid in _bot.queue or qid in _bot.queue_meta:
+                        qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(5)}")
                     entry = [
                         item_name,
                         (owner_id, None),
@@ -433,9 +441,15 @@ async def enqueue_direct_url(
                     if target_bytes is not None:
                         meta["target_size_bytes"] = target_bytes
                         meta["target_size_label"] = target_label
-                    _insert_normal_job(qid, entry, meta)
+                    _bot.queue_meta[qid] = meta
+                    staged_normal.append((qid, entry))
                     added_ids.append(identity_fn(qid))
                     added_names.append(item_name)
+                from bot.workers.handlers import queue as queue_facade
+                from bot.workers.handlers.queue_enqueue import _batch_insert_queue_items
+
+                _batch_insert_queue_items(_bot.queue, {1: staged_normal}, _bot.queue_meta, queue_facade)
+                bump_queue_version()
                 if not await before.persist(save_fn):
                     raise web.HTTPServiceUnavailable()
                 rev = _bot.queue_version

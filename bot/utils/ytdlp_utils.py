@@ -35,7 +35,7 @@ from bot.web.ops import APIError
 MIN_HEIGHT = 144
 MAX_HEIGHT = 4320
 DEFAULT_MAX_PLAYLIST_ITEMS = 50
-MAX_PLAYLIST_ITEMS_LIMIT = 500
+MAX_PLAYLIST_ITEMS_LIMIT = 2000
 VALID_ORDERS = frozenset({"as-listed", "newest", "oldest"})
 
 _TRACKING_PARAMS = frozenset(
@@ -252,6 +252,8 @@ def unique_queue_filename(
     from bot.utils.os_utils import sanitize_filename
 
     raw = re.sub(r"[\r\n\t]+", " ", str(title or "")).strip()
+    raw = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", raw)
+    raw = " ".join(raw.split()).strip()
     raw = re.sub(r"\.(mkv|mp4|webm|avi|mov|m4v|ts|flv)$", "", raw, flags=re.IGNORECASE).strip()
     stem = sanitize_filename(raw, default="") if raw else ""
     if not stem:
@@ -793,12 +795,12 @@ async def _shielded_cleanup_worker(
 async def extract_collection(
     url: str,
     *,
-    max_items: int | None = None,
+    max_items: int | str | None = None,
     start: int | None = None,
     end: int | None = None,
     order: str = "as-listed",
     cancelled: Callable[[], bool] = lambda: False,
-    timeout: float = 120.0,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     """Extract lightweight flat metadata for a single video, playlist, or profile URL.
 
@@ -818,9 +820,14 @@ async def extract_collection(
             getattr(_bot, "ytdlp_max_playlist_items", DEFAULT_MAX_PLAYLIST_ITEMS)
             or DEFAULT_MAX_PLAYLIST_ITEMS
         )
+    elif isinstance(max_items, str) and max_items.strip().lower() == "all":
+        max_items = MAX_PLAYLIST_ITEMS_LIMIT
     if isinstance(max_items, bool) or not 1 <= int(max_items) <= MAX_PLAYLIST_ITEMS_LIMIT:
         raise ValueError(f"Item limit must be between 1 and {MAX_PLAYLIST_ITEMS_LIMIT}")
     max_items = int(max_items)
+
+    if timeout is None:
+        timeout = 360.0 if max_items > 1000 else 240.0 if max_items > 200 else 120.0
 
     if start is not None:
         if isinstance(start, bool) or int(start) < 1:

@@ -141,6 +141,7 @@ async function downloadBackup() {
 }
 const OPS_LOG_SIGNATURES = new WeakMap();
 const OPS_LOG_INSIGHTS = new WeakMap();
+const OPS_ERROR_RING = new WeakMap();
 const opsSeverity = level => {
  const name = String(level || "INFO").toUpperCase();
  return name === "WARN" || name === "WARNING" ? "WARN"
@@ -161,6 +162,44 @@ const opsLogSummary = rows => {
  }
  return { counts, lastIssue, sources: [...sources].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,3) };
 };
+function errorRingPanel(d, root) {
+ const panel = root.querySelector(".ops-error-ring") || el("details", "card ops-error-ring");
+ let state = OPS_ERROR_RING.get(panel);
+ if (!state) {
+  const summary = el("summary", "ops-error-summary");
+  const help = el("p", "kpi-meta", "Separate warning/error snapshot from the last full Operations refresh. Older issues may no longer appear in the live log tail.");
+  const refreshBtn = btn("Refresh snapshot", () => refresh(), "btn sm");
+  const list = el("div", "ops-error-list");
+  panel.append(summary, help, refreshBtn, list);
+  state = {summary, list, signature: null};
+  OPS_ERROR_RING.set(panel, state);
+ }
+ // The existing Operations snapshot includes up to 50 entries, newest first.
+ // Do not derive a history from the smaller live tail or request more data.
+ const available = Array.isArray(d.errors);
+ const records = available ? d.errors.filter(r => r && typeof r === "object").slice(0, 50) : [];
+ const projected = records.map(rec => [
+  String(rec.level || "WARNING").toUpperCase(),
+  dashboardPrivacyText(rec.logger || "bot", false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+  fmtTime(rec.ts),
+  dashboardPrivacyText(rec.message || "", DASHBOARD_PRIVACY.dashboard_hide_filenames, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+ ]);
+ const total = Number.isSafeInteger(d.error_count) && d.error_count >= records.length ? d.error_count : null;
+ const count = !available ? "unavailable" : total == null ? `${records.length} entries` : `${records.length} of ${total} entries`;
+ const label = `Recent Error Ring · ${count}`;
+ if (state.summary.textContent !== label) state.summary.textContent = label;
+ const signature = JSON.stringify([available, projected]);
+ if (state.signature !== signature) {
+  state.signature = signature;
+  state.list.replaceChildren(...(projected.length ? projected.map(([level, logger, time, message]) => {
+   const row = el("div", "ops-error-row"), meta = el("div", "log-meta");
+   meta.append(el("span", "pill " + (opsSeverity(level) === "ERROR" ? "crit" : "warn"), level), el("span", "mono", logger), el("span", "num", time));
+   row.append(meta, el("div", "log-msg", message));
+   return row;
+  }) : [el("p", "kpi-meta", available ? "No warnings or errors in this snapshot." : "Error ring details unavailable in this snapshot.")]));
+ }
+ return panel;
+}
 function renderOps(d) {
  const root = $("view-root");
  if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
@@ -331,7 +370,7 @@ function renderOps(d) {
   }
  };
  S.opsLogDraw = draw;
- const nodes = [kpi, restoreCard(), hd, insights, bar, host,
+ const nodes = [kpi, restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

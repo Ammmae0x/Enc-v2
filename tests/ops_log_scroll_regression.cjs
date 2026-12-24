@@ -134,3 +134,31 @@ assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 2 o
 S.liveLogs.push({seq:13,level:"ERROR",logger:"worker.fixture",message:"Task failed again",ts:13});
 S.opsLogDraw();
 assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 3 of 4 entries");
+
+// The server already supplies a separate warning/error ring (newest first),
+// so an older issue that fell out of the INFO-heavy live tail remains visible.
+const ringErrors=[
+ {level:"ERROR",logger:"encoder",message:"Synthetic historical failure",ts:7},
+ {level:"WARNING",logger:"worker",message:"Synthetic earlier warning",ts:6},
+];
+env.draw({logs:[record(50,"INFO")],errors:ringErrors,error_count:4});
+const ring=()=>root.querySelector(".ops-error-ring");
+assert.ok(ring(),"existing error-ring payload needs a readable dashboard panel");
+assert.match(ring().querySelector(".ops-error-summary").textContent,/2 of 4/);
+assert.equal(ring().querySelector(".ops-error-list").children.length,2);
+assert.ok(walk(ring()).some(n=>n.textContent==="Synthetic historical failure"));
+const panel=ring(),oldRows=ring().querySelector(".ops-error-list").children.slice();
+panel.open=true;
+env.draw({logs:[record(51,"INFO")],errors:ringErrors.map(r=>({...r})),error_count:4});
+assert.equal(ring(),panel,"snapshot refresh keeps the native disclosure open");
+assert.equal(ring().open,true);
+assert.deepEqual(ring().querySelector(".ops-error-list").children,oldRows,"unchanged ring does not recreate rows");
+env.draw({logs:[],errors:[],error_count:0});
+assert.match(ring().querySelector(".ops-error-summary").textContent,/0 of 0/);
+assert.ok(walk(ring()).some(n=>n.textContent==="No warnings or errors in this snapshot."));
+env.draw({logs:[],errors:Array.from({length:60},(_,i)=>({level:"WARNING",logger:"worker",message:"Synthetic issue "+i,ts:i})),error_count:60});
+assert.match(ring().querySelector(".ops-error-summary").textContent,/50 of 60/);
+assert.equal(ring().querySelector(".ops-error-list").children.length,50);
+env.draw({logs:[],error_count:4});
+assert.match(ring().querySelector(".ops-error-summary").textContent,/unavailable/);
+assert.ok(walk(ring()).some(n=>n.textContent==="Error ring details unavailable in this snapshot."));

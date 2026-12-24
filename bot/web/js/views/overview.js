@@ -69,6 +69,12 @@ function liveCard(job, previous = null) {
    sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
    card.append(sizes);
   }
+  // The foreground job shares the Pipeline card's measured fragment data.
+  // Display it separately from byte progress; missing/invalid counts stay hidden.
+  const part = job.fragment_index, parts = job.fragment_count;
+  if (Number.isSafeInteger(part) && Number.isSafeInteger(parts) && part >= 0 && parts > 0 && part <= parts) {
+   card.append(el("div", "kpi-meta num", `Part ${part} of ${parts}`));
+  }
  }
  if (knownProgress) {
   const bar = svgBar(job.progress_pct, !job.is_paused);

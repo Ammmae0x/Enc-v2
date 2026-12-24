@@ -121,6 +121,19 @@ assert.ok(waitingKnown.some(e=>e.text==="Total 1.25 GB"));
 assert.ok(!waitingKnown.some(e=>/0 B of/.test(e.text||"")));
 const activeKnown = walk(vars.activeCard({stage:"download",progress_pct:20,current_bytes:250000000,total_bytes:1250000000,elapsed_seconds:2}));
 assert.ok(activeKnown.some(e=>e.text==="250.0 MB of 1.25 GB"));
+const activePart = walk(vars.activeCard({stage:"download",progress_pct:30,current_bytes:30,total_bytes:100,fragment_index:2,fragment_count:5,elapsed_seconds:2}));
+assert.ok(activePart.some(e=>e.text==="Part 2 of 5"),"foreground Active Job must report the same measured part as its Pipeline card");
+assert.ok(activePart.some(e=>e.text==="30%"),"the overall measured byte percentage is not replaced by part progress");
+const activePartUnknown = walk(vars.activeCard({stage:"download",progress_pct:null,fragment_index:0,fragment_count:5}));
+assert.ok(activePartUnknown.some(e=>e.text==="Part 0 of 5"));
+assert.ok(activePartUnknown.some(e=>e.tag==="progress"),"a part count must not invent overall percentage");
+for(const [fragment_index,fragment_count] of [[6,5],[true,5],[1.5,5],[2,null],[0,0],[1,Number.MAX_VALUE]]){
+ const invalid=walk(vars.activeCard({stage:"download",progress_pct:null,fragment_index,fragment_count}));
+ assert.ok(!invalid.some(e=>/^Part /.test(e.text||"")));
+}
+const unrelatedPart = walk(vars.activeCard({stage:"encode",progress_pct:20,fragment_index:2,fragment_count:5}));
+assert.ok(!unrelatedPart.some(e=>/^Part /.test(e.text||"")));
+
 
 
 const unavailableScan = walk(vars.draw("encode", "02", "Encode", {progress:25,nsfw_scan:{status:"unavailable",reason:"runtime"}}));

@@ -606,13 +606,9 @@ def render_compare_png(
             try:
                 src_im = Image.open(sp)
                 enc_im = Image.open(ep)
-                # FFmpeg's extracted PNG frames are usually RGB already.
-                # Keep the owned image handles instead of copying full-size pixels.
-                src_rgb = src_im if src_im.mode == "RGB" else src_im.convert("RGB")
-                enc_rgb = enc_im if enc_im.mode == "RGB" else enc_im.convert("RGB")
-
-                sw, sh = src_rgb.size
-                ew, eh = enc_rgb.size
+                # Determine alignment from image dimensions before decoding pixels.
+                sw, sh = src_im.size
+                ew, eh = enc_im.size
                 # Keep the source alignment as a rectangle, not a large
                 # intermediate image. The final crop needs only its translated coordinates.
                 ax0 = ay0 = 0
@@ -628,11 +624,6 @@ def render_compare_png(
                             cw_ar = max(2, min(sw, (int(round(sh * e_ar)) // 2) * 2))
                             ax0 = max(0, (sw - cw_ar) // 2)
                             sw = cw_ar
-                if enc_rgb.size != (sw, sh):
-                    enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
-                else:
-                    enc_aligned = enc_rgb
-
                 cw = min(base_cw, sw)
                 ch = min(base_ch, sh)
                 if region_mode == "upper_left":
@@ -643,9 +634,23 @@ def render_compare_png(
                     y0 = max(0, (sh - ch) // 2)
                 box = (x0, y0, x0 + cw, y0 + ch)
 
+                # The source crop is small. Release the full decoded source
+                # before decoding and aligning the encoded frame at full size.
+                src_rgb = src_im if src_im.mode == "RGB" else src_im.convert("RGB")
                 src_crop = src_rgb.crop((ax0 + x0, ay0 + y0, ax0 + x0 + cw, ay0 + y0 + ch))
-                enc_crop = enc_aligned.crop(box)
+                if src_rgb is not src_im:
+                    src_rgb.close()
+                src_rgb = None
+                src_im.close()
+                src_im = None
                 src_zoom = src_crop.resize((tile_w, tile_h), resample=nearest_resample)
+
+                enc_rgb = enc_im if enc_im.mode == "RGB" else enc_im.convert("RGB")
+                if enc_rgb.size != (sw, sh):
+                    enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
+                else:
+                    enc_aligned = enc_rgb
+                enc_crop = enc_aligned.crop(box)
                 enc_zoom = enc_crop.resize((tile_w, tile_h), resample=nearest_resample)
 
                 y_pos = header_h + pad + row_idx * (tile_h + pad)

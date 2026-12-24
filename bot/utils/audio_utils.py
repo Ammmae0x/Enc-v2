@@ -8,7 +8,9 @@ import math
 import os
 import re
 import shlex
+import stat
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +33,8 @@ DEFAULT_TARGET_LRA = 11.0
 DEFAULT_NORM_CODEC = "aac"
 DEFAULT_NORM_BITRATE = "192k"
 _NORM_CHANNEL_LAYOUTS = {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}
+_LOUDNESS_CACHE_MAX = 32
+_LOUDNESS_CACHE: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
 
 _CODEC_ALIASES: dict[str, tuple[str, str]] = {
     "aac": ("aac", "192k"),
@@ -243,6 +247,16 @@ def build_loudnorm_filter(
     return expr
 
 
+def _local_loudness_identity(path):
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return (os.path.abspath(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 async def analyze_loudness(
     src_path: str,
     *,
@@ -256,7 +270,11 @@ async def analyze_loudness(
     timeout: float = 240.0,
 ) -> dict[str, Any] | None:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
-    if not src_path or (not is_http_url(src_path) and not await file_io(os.path.isfile, src_path)):
+    if not src_path:
+        return None
+    remote = is_http_url(src_path)
+    identity = None if remote else await file_io(_local_loudness_identity, src_path)
+    if not remote and identity is None:
         return None
 
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
@@ -281,6 +299,17 @@ async def analyze_loudness(
     argv.extend(["-af", flt, "-f", "null", "-"])
     argv = apply_ffmpeg_nice_args(argv)
 
+    # A repeated local encode or normalization pass may measure the exact
+    # same unchanged audio again. Reuse only successful measurements of a
+    # single (explicit or automatic) stream and the identical filter/targets.
+    # Do not share ambiguous maps, remote inputs, failed or silent analyses.
+    map_spec = argv[argv.index("-map") + 1] if "-map" in argv else None
+    cacheable = identity is not None and (map_spec is None or re.fullmatch(r"0:(?:a:)?\d+", map_spec))
+    key = (identity, tuple(argv), float(target_i), float(target_tp), float(target_lra))
+    if cacheable and key in _LOUDNESS_CACHE:
+        _LOUDNESS_CACHE.move_to_end(key)
+        return dict(_LOUDNESS_CACHE[key])
+
     try:
         rc, _, stderr_txt = await run_subprocess_exec(argv, timeout=timeout, max_stderr=131_072)
     except Exception as exc:
@@ -291,12 +320,18 @@ async def analyze_loudness(
         LOGS.debug(f"[loudnorm] Pass-1 exited with rc={rc} for {src_path}")
         return None
 
-    return parse_loudness_json(
+    result = parse_loudness_json(
         stderr_txt,
         target_i=target_i,
         target_tp=target_tp,
         target_lra=target_lra,
     )
+    if cacheable and result is not None and await file_io(_local_loudness_identity, src_path) == identity:
+        _LOUDNESS_CACHE[key] = dict(result)
+        _LOUDNESS_CACHE.move_to_end(key)
+        while len(_LOUDNESS_CACHE) > _LOUDNESS_CACHE_MAX:
+            _LOUDNESS_CACHE.popitem(last=False)
+    return result
 
 
 def single_direct_audio_map(

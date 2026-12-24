@@ -24,15 +24,18 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const el=(...args)=>new Node(...args);
-let pollSchedules=0;
+let pollSchedules=0, dailyChartBuilds=0;
 const S={pollMs:5000,ramRing:[]};
 const env={S,$:id=>id==="view-actions"?actions:root,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
  updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:()=>el("svg"),svgSpark:()=>el("svg"),
- svgDailyChart:()=>el("svg"),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
+ svg:(tag,attrs={})=>Object.assign(el(tag,attrs.class||""),{attributes:attrs}),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
  paintConfirmedProgress:()=>{},stopProgressMotion:()=>{},progressIdentity:()=>null,
  compareFrames:()=>{},refresh:()=>{},schedulePoll:()=>pollSchedules++,
  localStorage:{setItem:()=>{}},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
+const chartSource=app.slice(app.indexOf(" const svgDailyChart ="),app.indexOf(" // Toasts & Confirmation Modal"));
+const actualChart=vm.runInContext("(()=>{"+chartSource+";return svgDailyChart;})()",env);
+env.svgDailyChart=daily=>{dailyChartBuilds++;return actualChart(daily);};
 vm.runInContext(app.slice(app.indexOf(" function nsfwScanLabel("),app.indexOf(" function field(")) + app.slice(app.indexOf(" function renderOverview("),app.indexOf(" function renderTodayOutput("))+"\nthis.draw=renderOverview;",env);
 const overview={memory:{pct:22},disk:{pct:5},queue_length:1,uptime_seconds:10};
 env.draw(overview);
@@ -63,6 +66,33 @@ assert.equal(pollSchedules,1);
 actions.replaceChildren(); // navigate away and return
 env.draw(overview);
 assert.notEqual(walk(actions).find(n=>n.tag==="select"),before);
+
+// Real-time memory and encoding progress change frequently, but daily
+// savings only change when the retained history changes. Reuse the mounted
+// chart and build it again only for a genuinely different chart snapshot.
+const daily = Array.from({length:14}, (_,i)=>({date:"2026-12-"+String(i+1).padStart(2,"0"),saved_gb:i/10,jobs:i}));
+env.draw({...overview,daily});
+const chart=walk(root).find(n=>n.cls==="chart-wrap");
+const builds=dailyChartBuilds;
+assert.equal(walk(chart).length,56,"synthetic 14-day chart should contain its actual SVG nodes");
+for(let i=0;i<30;i++){
+ env.draw({...overview,daily:daily.map(row=>({...row})),memory:{pct:i},uptime_seconds:i});
+}
+assert.equal(dailyChartBuilds,builds,"unchanged day rows must not recreate the SVG during frequent telemetry");
+assert.equal(walk(root).find(n=>n.cls==="chart-wrap"),chart);
+assert.equal(chart.parent.detaches||0,0,"the mounted chart and browser hover must survive a telemetry update");
+const updated=daily.map((row,i)=>i===13?{...row,jobs:row.jobs+1,saved_gb:-0.2}:row);
+env.draw({...overview,daily:updated});
+assert.equal(dailyChartBuilds,builds+1,"a real daily change must rebuild the chart");
+const updatedChart=walk(root).find(n=>n.cls==="chart-wrap");
+assert.notEqual(updatedChart,chart);
+assert.ok(walk(updatedChart).some(n=>n.textContent.includes("-0.20 GB net savings (output grew) (14 jobs)")));
+env.draw({...overview,daily:[]});
+assert.equal(dailyChartBuilds,builds+2,"empty snapshots must clear old chart data");
+walk(root).find(n=>n.cls==="chart-wrap").parent.remove();
+env.draw({...overview,daily:[]});
+assert.equal(dailyChartBuilds,builds+3,"returning from another view recreates the chart");
+assert.ok(walk(root).some(n=>n.text==="No daily compression data yet."));
 
 // Distinct mounted media volumes must remain visible on narrow and wide
 // layouts; the workspace disk's free bytes should be explicitly labeled.

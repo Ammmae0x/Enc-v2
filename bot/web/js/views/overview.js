@@ -182,8 +182,23 @@ function renderOverview(d) {
  for (const [k, n, label] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
   stages.append(renderPipelineStage(k, n, label, d.stages?.[k]));
  }
- const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
- const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
+ // Daily savings change far less often than live encode/memory telemetry.
+ // Compare only the fields used by the chart and leave an identical SVG
+ // mounted so each SSE refresh doesn't rebuild its bars, labels and tooltips.
+ const chartKey = JSON.stringify(Array.isArray(d.daily)
+  ? d.daily.map(row => [row?.date, row?.saved_gb, row?.jobs]) : []);
+ let chHead = Array.from(root.children).find(node => node.id === "overview-savings-heading");
+ if (!chHead) {
+  chHead = el("div", "section-head");
+  chHead.id = "overview-savings-heading";
+  chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
+ }
+ let chCard = Array.from(root.children).find(node => node.getAttribute("data-overview-daily-chart-key") === chartKey);
+ if (!chCard) {
+  chCard = el("section", "card");
+  chCard.setAttribute("data-overview-daily-chart-key", chartKey);
+  chCard.append(svgDailyChart(d.daily));
+ }
  const preflight = renderPreflightStatus(d.preflight);
  const job = d.active_job;
  const actionKey = job?.id == null ? null : JSON.stringify([job.id, job.stage, Boolean(job.is_paused), job.can_cancel !== false]);

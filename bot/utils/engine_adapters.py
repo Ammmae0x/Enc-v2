@@ -1,0 +1,1102 @@
+"""Data-driven SSRF-guarded yt-dlp adapters for Tier 3 KVS/HTML5 and Tier 5 public hosts.
+
+Self-contained (stdlib + yt_dlp only) so ytdlp_worker.py can load it under `python3 -I`.
+All HTTP traffic goes through the parent YoutubeDL instance's GuardedDL.urlopen().
+Never implements DRM circumvention, login/paywall bypasses, or JS/Cloudflare challenge hacks.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import urllib.parse
+from datetime import UTC, datetime
+from html.parser import HTMLParser
+from typing import Any
+
+from yt_dlp.extractor.common import InfoExtractor
+from yt_dlp.utils import ExtractorError
+
+_DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+_VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".ts", ".flv", ".ogv"})
+_COOMER_VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mkv", ".mov", ".webm"})
+_NON_VIDEO_EXTS = frozenset(
+    {
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg",
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".txt",
+        ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg",
+    }
+)
+
+_COOMER_DOMAINS = ("coomer.st", "coomer.su", "coomer.party")
+_KEMONO_DOMAINS = ("kemono.cr", "kemono.su", "kemono.party")
+_PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net")
+_MEDIAFIRE_DOMAINS = ("mediafire.com",)
+_SENDVID_DOMAINS = ("sendvid.com",)
+_TURBO_DOMAINS = ("turbo.cr",)
+_CHIBISAFE_DOMAINS = ("safe.moe", "k.koyu.space", "chibisafe.app")
+
+# Tier 2/3 KVS & HTML5 ecosystems lacking a built-in yt-dlp extractor in yt-dlp 2026.12.
+_KVS_FALLBACK_DOMAINS = (
+    "shemalez.com",
+    "thegay.com",
+    "pornzog.com",
+    "manysex.com",
+    "uiporn.com",
+    "porntrex.com",
+    "hqporner.com",
+    "fapello.com",
+)
+
+_ARCHIVE_MAX_ITEMS = 1000
+_ARCHIVE_MAX_PAGES = 40
+_ARCHIVE_PAGE_SIZE = 50
+_PIXELDRAIN_MAX_ITEMS = 1000
+
+_CF_WALL_RE = re.compile(
+    r"(?:just a moment\.\.\.|cf-browser-verification|challenge-platform|attention required!\s*\|\s*cloudflare)",
+    re.IGNORECASE,
+)
+_SECRET_SCRUB_RE = re.compile(
+    r"(?i)(?<![a-z0-9_])((?:accounttoken|api[_-]?key|token|ex|sig(?:nature)?|cookie|authorization)\s*[=:]\s*)([^&\s;\"',]+)"
+)
+
+
+def _scrub(text: Any) -> str:
+    return " ".join(_SECRET_SCRUB_RE.sub(r"\1[REDACTED]", str(text or "")).split())[:240]
+
+
+def _check_js_wall(page_html: str, host: str) -> None:
+    if page_html and len(page_html) < 60000 and _CF_WALL_RE.search(page_html[:16384]):
+        raise ExtractorError(
+            f"{host} is protected by a Cloudflare/JS challenge (public non-JS links only)",
+            expected=True,
+        )
+
+
+def _ext_from_name(name: str, mimetype: str = "", default: str = "mp4") -> str:
+    clean = urllib.parse.urlsplit(str(name or "")).path.lower().strip()
+    if "." in clean:
+        dot_ext = "." + clean.rsplit(".", 1)[-1]
+        if dot_ext in _VIDEO_EXTS or dot_ext in _NON_VIDEO_EXTS:
+            return dot_ext[1:]
+    mime = str(mimetype or "").lower().split(";", 1)[0].strip()
+    if mime.startswith("video/"):
+        sub = mime.split("/", 1)[1]
+        mapping = {
+            "quicktime": "mov",
+            "x-matroska": "mkv",
+            "x-msvideo": "avi",
+            "x-flv": "flv",
+            "x-m4v": "m4v",
+            "mp2t": "ts",
+        }
+        return mapping.get(sub, sub if sub.isalnum() else default)
+    return default
+
+
+def _is_video_name(name: str, mimetype: str = "", *, allowed_exts: frozenset[str] = _VIDEO_EXTS) -> bool:
+    mime = str(mimetype or "").lower().split(";", 1)[0].strip()
+    if mime.startswith("video/"):
+        return True
+    if mime and mime != "application/octet-stream" and mime.startswith(("image/", "audio/", "text/")):
+        return False
+    clean = urllib.parse.urlsplit(str(name or "")).path.lower().strip()
+    if "." in clean:
+        dot_ext = "." + clean.rsplit(".", 1)[-1]
+        if dot_ext in allowed_exts:
+            return True
+        if dot_ext in _NON_VIDEO_EXTS:
+            return False
+    return False
+
+
+def _parse_iso_timestamp(raw: Any) -> tuple[float | None, str | None]:
+    text = str(raw or "").strip()
+    if not text:
+        return None, None
+    try:
+        iso = text.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.timestamp(), dt.strftime("%Y%m%d")
+    except ValueError:
+        return None, None
+
+
+def _http_status(exc: BaseException) -> int | None:
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    for _ in range(6):
+        if cur is None or id(cur) in seen:
+            return None
+        seen.add(id(cur))
+        status = getattr(cur, "status", None)
+        if isinstance(status, int):
+            return status
+        nxt = getattr(cur, "cause", None) or cur.__cause__ or cur.__context__
+        cur = nxt if isinstance(nxt, BaseException) else None
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Pure-stdlib KVS (kt_player) + HTML5 + JSON-LD VideoObject adapter helpers
+# ---------------------------------------------------------------------------
+
+
+def decode_kvs_url(raw_url: str, license_code: str = "") -> str:
+    """Decode obfuscated KVS `function/0/...` stream URLs using `yt-dlp`'s verified KVS helper."""
+    url = html.unescape(str(raw_url or "")).strip()
+    if not url.startswith("function/0/"):
+        return url
+    lc = str(license_code or "").strip()
+    if not lc:
+        return url[len("function/0/") :]
+    try:
+        from yt_dlp.extractor.generic import GenericIE
+
+        return GenericIE._kvs_get_real_url(url, lc)
+    except (ImportError, AttributeError, IndexError, ValueError, TypeError):
+        return url[len("function/0/") :]
+
+
+class _Html5MediaParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.sources: list[dict[str, str]] = []
+        self.json_ld_blocks: list[str] = []
+        self.og_title = ""
+        self.og_thumb = ""
+        self.og_videos: list[str] = []
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self._in_json_ld = False
+        self._cur_ld: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        ad = {k.lower(): (v or "").strip() for k, v in attrs}
+        if tag_l == "title":
+            self._in_title = True
+        elif tag_l == "script":
+            stype = ad.get("type", "").lower()
+            if "ld+json" in stype:
+                self._in_json_ld = True
+                self._cur_ld = []
+        elif tag_l == "meta":
+            prop = (ad.get("property") or ad.get("name") or "").lower()
+            content = ad.get("content") or ""
+            if not content:
+                return
+            if prop == "og:title" and not self.og_title:
+                self.og_title = content
+            elif prop == "og:image" and not self.og_thumb:
+                self.og_thumb = content
+            elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
+                self.og_videos.append(content)
+        elif tag_l in ("video", "source"):
+            src = ad.get("src") or ad.get("data-src") or ""
+            if src:
+                self.sources.append(
+                    {
+                        "url": src,
+                        "type": ad.get("type", ""),
+                        "label": ad.get("label") or ad.get("title") or ad.get("res") or "",
+                    }
+                )
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l == "title":
+            self._in_title = False
+        elif tag_l == "script" and self._in_json_ld:
+            self._in_json_ld = False
+            self.json_ld_blocks.append("".join(self._cur_ld))
+            self._cur_ld = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+        elif self._in_json_ld:
+            self._cur_ld.append(data)
+
+
+def _extract_height_from_label(label: str) -> int:
+    m = re.search(r"(\d{3,4})p?", str(label or ""))
+    if not m:
+        return 0
+    val = int(m.group(1))
+    return val if 144 <= val <= 4320 else 0
+
+
+def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any]:
+    """Extract playable public media URLs from KVS flashvars, JSON-LD VideoObject, or HTML5 tags."""
+    parser = _Html5MediaParser()
+    parser.feed(page_html)
+    parser.close()
+
+    formats: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
+    thumb = parser.og_thumb if parser.og_thumb.startswith(("http://", "https://")) else ""
+    duration: float | None = None
+
+    def _add(raw_url: str, *, label: str = "", mime: str = "", height: int = 0) -> None:
+        u = html.unescape(str(raw_url or "")).strip().replace(r"\/", "/")
+        if not u or u.startswith(("data:", "blob:", "javascript:")):
+            return
+        full_u = urllib.parse.urljoin(page_url, u)
+        if not full_u.lower().startswith(("http://", "https://")):
+            return
+        if full_u in seen_urls:
+            return
+        seen_urls.add(full_u)
+        path_low = urllib.parse.urlsplit(full_u).path.lower()
+        is_hls = path_low.endswith(".m3u8") or "mpegurl" in mime.lower()
+        is_mpd = path_low.endswith(".mpd") or "dash+xml" in mime.lower()
+        is_vid = is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low
+        if not is_vid:
+            return
+        h = height or _extract_height_from_label(label) or _extract_height_from_label(path_low)
+        fmt: dict[str, Any] = {
+            "url": full_u,
+            "format_id": f"hls-{h}" if (is_hls and h) else "hls" if is_hls else f"mpd-{h}" if (is_mpd and h) else f"http-{h}" if h else f"http-{len(formats)}",
+            "ext": "mp4" if (is_hls or is_mpd) else _ext_from_name(full_u, mime),
+            "protocol": "m3u8_native" if is_hls else "http_dash_segments" if is_mpd else None,
+        }
+        if fmt["protocol"] is None:
+            fmt.pop("protocol")
+        if h:
+            fmt["height"] = h
+        formats.append(fmt)
+
+    # 1. KVS kt_player flashvars
+    m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
+    license_code = m_lc.group(1) if m_lc else ""
+    for m in re.finditer(
+        r"""(video_(?:url|alt_url\d*))['"]?\s*[:=]\s*['"]([^'"]+)['"]""",
+        page_html,
+    ):
+        key, raw_val = m.group(1), m.group(2)
+        if not raw_val or raw_val.startswith(("function/1", "#")):
+            continue
+        decoded = decode_kvs_url(raw_val, license_code) if raw_val.startswith("function/0/") else raw_val
+        text_m = re.search(rf"""{re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
+        lbl = text_m.group(1) if text_m else ""
+        _add(decoded, label=lbl)
+
+    # 2. JSON-LD VideoObject
+    for block in parser.json_ld_blocks:
+        try:
+            obj = json.loads(block)
+        except ValueError:
+            continue
+        objs = obj if isinstance(obj, list) else [obj]
+        for entry in objs:
+            if not isinstance(entry, dict):
+                continue
+            graph = entry.get("@graph")
+            candidates = list(graph) if isinstance(graph, list) else [entry]
+            for node in candidates:
+                if not isinstance(node, dict):
+                    continue
+                if "video" in str(node.get("@type") or "").lower():
+                    if node.get("contentUrl"):
+                        _add(str(node["contentUrl"]))
+                    if not title and node.get("name"):
+                        title = str(node["name"]).strip()
+                    if not thumb and isinstance(node.get("thumbnailUrl"), str):
+                        thumb = node["thumbnailUrl"]
+                    if duration is None and isinstance(node.get("duration"), str):
+                        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
+                        if dm:
+                            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+
+    # 3. HTML5 <video> / <source>
+    for src in parser.sources:
+        _add(src["url"], label=src["label"], mime=src["type"])
+
+    # 4. og:video meta tags
+    for ogv in parser.og_videos:
+        _add(ogv)
+
+    # 5. Embedded direct .m3u8 / .mp4 fallback regex (skip JS template fragments)
+    for m in re.finditer(r"""['"](https?://[^'"\s<>\\]+\.(?:m3u8|mp4)(?:\?[^'"\s<>\\]*)?)['"]""", page_html, re.IGNORECASE):
+        cand = m.group(1)
+        if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
+            _add(cand)
+
+    formats.sort(key=lambda f: (int(f.get("height") or 0), 0 if f.get("protocol") == "m3u8_native" else 1))
+    return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}
+
+
+# ---------------------------------------------------------------------------
+# Tier 5: Pixeldrain (single /u/ + list/album /l/)
+# ---------------------------------------------------------------------------
+
+
+class PixeldrainIE(InfoExtractor):
+    IE_NAME = "pixeldrain"
+    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net))/u/(?P<id>[A-Za-z0-9_-]+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = mobj.group("host").lower()
+        file_id = mobj.group("id")
+        ua = self._effective_ua()
+
+        try:
+            meta = self._download_json(
+                f"https://{host}/api/file/{urllib.parse.quote(file_id, safe='')}/info",
+                file_id,
+                note="Fetching Pixeldrain file metadata",
+                headers={"User-Agent": ua, "Referer": f"https://{host}/"},
+            )
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status in (404, 410):
+                raise ExtractorError("Pixeldrain file not found or expired", expected=True) from exc
+            if status == 429:
+                raise ExtractorError("Pixeldrain rate limit or quota exceeded (429)", expected=True) from exc
+            raise ExtractorError(f"Pixeldrain metadata request failed: {_scrub(exc)}", expected=True) from exc
+
+        if not isinstance(meta, dict) or meta.get("success") is False:
+            raise ExtractorError("Pixeldrain file not found or unavailable", expected=True)
+
+        name = str(meta.get("name") or file_id).strip()
+        mime = str(meta.get("mime_type") or "").strip()
+        if not _is_video_name(name, mime):
+            raise ExtractorError("Pixeldrain link does not contain a video file", expected=True)
+
+        dl_url = f"https://{host}/api/file/{urllib.parse.quote(file_id, safe='')}?download"
+        info: dict[str, Any] = {
+            "id": file_id,
+            "title": name[:200],
+            "ext": _ext_from_name(name, mime),
+            "url": dl_url,
+            "webpage_url": f"https://{host}/u/{file_id}",
+            "http_headers": {"User-Agent": ua, "Referer": f"https://{host}/"},
+        }
+        size = meta.get("size")
+        if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0:
+            info["filesize"] = int(size)
+        ts, ud = _parse_iso_timestamp(meta.get("date_upload"))
+        if ts is not None:
+            info["timestamp"] = ts
+            info["upload_date"] = ud
+        return info
+
+
+class PixeldrainListIE(InfoExtractor):
+    IE_NAME = "pixeldrain:list"
+    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net))/l/(?P<id>[A-Za-z0-9_-]+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = mobj.group("host").lower()
+        list_id = mobj.group("id")
+        ua = self._effective_ua()
+
+        try:
+            data = self._download_json(
+                f"https://{host}/api/list/{urllib.parse.quote(list_id, safe='')}",
+                list_id,
+                note="Fetching Pixeldrain list metadata",
+                headers={"User-Agent": ua, "Referer": f"https://{host}/"},
+            )
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status in (404, 410):
+                raise ExtractorError("Pixeldrain list not found or expired", expected=True) from exc
+            raise ExtractorError(f"Pixeldrain list request failed: {_scrub(exc)}", expected=True) from exc
+
+        if not isinstance(data, dict) or data.get("success") is False:
+            raise ExtractorError("Pixeldrain list not found or unavailable", expected=True)
+
+        files = data.get("files") if isinstance(data.get("files"), list) else []
+        playlist_end = self.get_param("playlistend")
+        fetch_cap = (
+            min(_PIXELDRAIN_MAX_ITEMS, max(1, int(playlist_end)))
+            if isinstance(playlist_end, int) and playlist_end > 0
+            else _PIXELDRAIN_MAX_ITEMS
+        )
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for fobj in files:
+            if not isinstance(fobj, dict):
+                continue
+            fid = str(fobj.get("id") or "").strip()
+            name = str(fobj.get("name") or fid).strip()
+            mime = str(fobj.get("mime_type") or "").strip()
+            if not fid or fid in seen or not _is_video_name(name, mime):
+                continue
+            seen.add(fid)
+            entry: dict[str, Any] = {
+                "_type": "url",
+                "id": fid,
+                "url": f"https://{host}/u/{fid}",
+                "title": name[:200],
+                "ie_key": "Pixeldrain",
+                "extractor": "Pixeldrain",
+            }
+            ts, ud = _parse_iso_timestamp(fobj.get("date_upload"))
+            if ts is not None:
+                entry["timestamp"] = ts
+                entry["upload_date"] = ud
+            entries.append(entry)
+            if len(entries) >= fetch_cap:
+                break
+
+        if not entries:
+            raise ExtractorError("No video files found in Pixeldrain list", expected=True)
+        return self.playlist_result(
+            entries,
+            playlist_id=list_id,
+            playlist_title=str(data.get("title") or list_id).strip()[:200],
+        )
+
+
+# ---------------------------------------------------------------------------
+# Tier 5: Coomer & Kemono public v1 JSON API (post + paginated creator profile)
+# ---------------------------------------------------------------------------
+
+
+def _canonical_archive_host(host: str) -> tuple[str, str]:
+    h = host.lower().removeprefix("www.")
+    if any(h == d or h.endswith("." + d) for d in _COOMER_DOMAINS):
+        return "coomer.st", "Coomer"
+    return "kemono.cr", "Kemono"
+
+
+def _archive_video_attachments(post: dict[str, Any], api_host: str) -> list[dict[str, str]]:
+    """Return strictly video attachments (.mp4/.m4v/.mkv/.mov/.webm) from a Coomer/Kemono post."""
+    out: list[dict[str, str]] = []
+    seen_paths: set[str] = set()
+    raw_items: list[dict[str, Any]] = []
+    main_file = post.get("file")
+    if isinstance(main_file, dict) and main_file.get("path"):
+        raw_items.append(main_file)
+    atts = post.get("attachments")
+    if isinstance(atts, list):
+        for att in atts:
+            if isinstance(att, dict) and att.get("path"):
+                raw_items.append(att)
+
+    for obj in raw_items:
+        rel = str(obj.get("path") or "").strip()
+        name = str(obj.get("name") or rel.rsplit("/", 1)[-1] or "video.mp4").strip()
+        if not rel or rel in seen_paths:
+            continue
+        if not _is_video_name(name, allowed_exts=_COOMER_VIDEO_EXTS) and not _is_video_name(
+            rel, allowed_exts=_COOMER_VIDEO_EXTS
+        ):
+            continue
+        seen_paths.add(rel)
+        server = str(obj.get("server") or f"https://{api_host}").strip().rstrip("/")
+        if not server.startswith(("http://", "https://")):
+            server = f"https://{api_host}"
+        if rel.startswith(("http://", "https://")):
+            media_url = rel
+        elif rel.startswith("/data/"):
+            media_url = f"{server}{rel}"
+        elif rel.startswith("/"):
+            media_url = f"{server}/data{rel}"
+        else:
+            media_url = f"{server}/data/{rel}"
+        out.append({"url": media_url, "name": name[:200], "path": rel})
+    return out
+
+
+class CoomerKemonoPostIE(InfoExtractor):
+    IE_NAME = "coomer_kemono:post"
+    _VALID_URL = (
+        r"https?://(?:www\.)?(?P<host>(?:coomer\.(?:st|su|party)|kemono\.(?:cr|su|party)))"
+        r"/(?P<service>[A-Za-z0-9_-]+)/user/(?P<user>[^/?#]+)/post/(?P<id>[A-Za-z0-9_-]+)"
+    )
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        api_host, ext_name = _canonical_archive_host(mobj.group("host"))
+        service = mobj.group("service")
+        user_id = mobj.group("user")
+        post_id = mobj.group("id")
+        ua = self._effective_ua()
+
+        qparams = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=False))
+        idx_raw = qparams.get("att", "").strip()
+        target_idx = int(idx_raw) if idx_raw.isdigit() else None
+
+        api_url = (
+            f"https://{api_host}/api/v1/{urllib.parse.quote(service, safe='')}"
+            f"/user/{urllib.parse.quote(user_id, safe='')}"
+            f"/post/{urllib.parse.quote(post_id, safe='')}"
+        )
+        headers = {
+            "User-Agent": ua,
+            "Accept": "text/css",
+            "Referer": f"https://{api_host}/",
+        }
+        try:
+            payload = self._download_json(api_url, post_id, note=f"Fetching {ext_name} post", headers=headers)
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status in (404, 410):
+                raise ExtractorError(f"{ext_name} post not found", expected=True) from exc
+            if status == 429:
+                raise ExtractorError(f"{ext_name} rate limited (429)", expected=True) from exc
+            raise ExtractorError(f"{ext_name} API error: {_scrub(exc)}", expected=True) from exc
+
+        post = payload.get("post") if isinstance(payload, dict) and isinstance(payload.get("post"), dict) else payload
+        if not isinstance(post, dict):
+            raise ExtractorError(f"{ext_name} returned empty post metadata", expected=True)
+
+        videos = _archive_video_attachments(post, api_host)
+        if not videos:
+            raise ExtractorError(f"No video files found in {ext_name} post", expected=True)
+
+        post_title = str(post.get("title") or post_id).strip()[:160]
+        ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
+        canonical_post_url = f"https://{api_host}/{service}/user/{user_id}/post/{post_id}"
+
+        def _build_item(att: dict[str, str], idx: int) -> dict[str, Any]:
+            item_id = f"{post_id}_{idx}" if len(videos) > 1 else post_id
+            title = att["name"] if len(videos) > 1 else (post_title or att["name"])
+            item_url = f"{canonical_post_url}?att={idx}" if len(videos) > 1 else canonical_post_url
+            info: dict[str, Any] = {
+                "id": item_id,
+                "title": title[:200],
+                "ext": _ext_from_name(att["name"]),
+                "url": att["url"],
+                "webpage_url": item_url,
+                "uploader": user_id[:120],
+                "extractor": ext_name,
+                "http_headers": {"User-Agent": ua, "Referer": f"https://{api_host}/"},
+            }
+            if ts is not None:
+                info["timestamp"] = ts
+                info["upload_date"] = ud
+            return info
+
+        if target_idx is not None:
+            if not 0 <= target_idx < len(videos):
+                raise ExtractorError(f"Requested {ext_name} attachment not found", expected=True)
+            return _build_item(videos[target_idx], target_idx)
+
+        if len(videos) == 1:
+            return _build_item(videos[0], 0)
+
+        entries = [_build_item(att, idx) for idx, att in enumerate(videos)]
+        return self.playlist_result(entries, playlist_id=post_id, playlist_title=post_title, uploader=user_id)
+
+
+class CoomerKemonoProfileIE(InfoExtractor):
+    IE_NAME = "coomer_kemono:profile"
+    _VALID_URL = (
+        r"https?://(?:www\.)?(?P<host>(?:coomer\.(?:st|su|party)|kemono\.(?:cr|su|party)))"
+        r"/(?P<service>[A-Za-z0-9_-]+)/user/(?P<id>[^/?#]+)/?(?:\?[^#]*)?(?:#.*)?$"
+    )
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        api_host, ext_name = _canonical_archive_host(mobj.group("host"))
+        service = mobj.group("service")
+        user_id = mobj.group("id")
+        ua = self._effective_ua()
+
+        playlist_end = self.get_param("playlistend")
+        fetch_cap = (
+            min(_ARCHIVE_MAX_ITEMS, max(1, int(playlist_end)))
+            if isinstance(playlist_end, int) and playlist_end > 0
+            else _ARCHIVE_MAX_ITEMS
+        )
+        headers = {
+            "User-Agent": ua,
+            "Accept": "text/css",
+            "Referer": f"https://{api_host}/",
+        }
+        entries: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_pages: set[tuple[str, ...]] = set()
+        offset = 0
+
+        for page_idx in range(_ARCHIVE_MAX_PAGES):
+            if len(entries) >= fetch_cap:
+                break
+            base_api = (
+                f"https://{api_host}/api/v1/{urllib.parse.quote(service, safe='')}"
+                f"/user/{urllib.parse.quote(user_id, safe='')}/posts"
+            )
+            page_url = f"{base_api}?o={offset}" if offset else base_api
+            try:
+                posts = self._download_json(
+                    page_url,
+                    user_id,
+                    note=f"Fetching {ext_name} profile page {page_idx + 1}",
+                    headers=headers,
+                )
+            except ExtractorError as exc:
+                status = _http_status(exc)
+                if page_idx > 0 and status in (400, 404):
+                    break
+                if status in (404, 410):
+                    raise ExtractorError(f"{ext_name} creator not found", expected=True) from exc
+                if status == 429:
+                    raise ExtractorError(f"{ext_name} rate limited (429)", expected=True) from exc
+                raise ExtractorError(f"{ext_name} profile API error: {_scrub(exc)}", expected=True) from exc
+
+            if not isinstance(posts, list) or not posts:
+                break
+            raw_sig = tuple(str(p.get("id") or "") for p in posts if isinstance(p, dict))
+            if not raw_sig or raw_sig in seen_pages:
+                break
+            seen_pages.add(raw_sig)
+
+            for post in posts:
+                if not isinstance(post, dict):
+                    continue
+                pid = str(post.get("id") or "").strip()
+                if not pid:
+                    continue
+                videos = _archive_video_attachments(post, api_host)
+                if not videos:
+                    continue
+                post_title = str(post.get("title") or pid).strip()[:160]
+                ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
+                canon_post = f"https://{api_host}/{service}/user/{user_id}/post/{pid}"
+                for idx, att in enumerate(videos):
+                    eid = f"{pid}_{idx}" if len(videos) > 1 else pid
+                    if eid in seen_ids:
+                        continue
+                    seen_ids.add(eid)
+                    item_url = f"{canon_post}?att={idx}" if len(videos) > 1 else canon_post
+                    entry: dict[str, Any] = {
+                        "_type": "url",
+                        "id": eid,
+                        "url": item_url,
+                        "title": (att["name"] if len(videos) > 1 else post_title or att["name"])[:200],
+                        "ie_key": CoomerKemonoPostIE.ie_key(),
+                        "extractor": ext_name,
+                        "uploader": user_id[:120],
+                    }
+                    if ts is not None:
+                        entry["timestamp"] = ts
+                        entry["upload_date"] = ud
+                    entries.append(entry)
+                    if len(entries) >= fetch_cap:
+                        break
+                if len(entries) >= fetch_cap:
+                    break
+
+            offset += len(posts)
+            if len(posts) < _ARCHIVE_PAGE_SIZE:
+                break
+
+        if not entries:
+            raise ExtractorError(f"No video posts found on {ext_name} profile", expected=True)
+        return self.playlist_result(
+            entries,
+            playlist_id=f"{service}/{user_id}",
+            playlist_title=f"{user_id} ({service})",
+            uploader=user_id,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Tier 5: MediaFire direct public file page resolver
+# ---------------------------------------------------------------------------
+
+
+class MediaFireIE(InfoExtractor):
+    IE_NAME = "mediafire"
+    _VALID_URL = (
+        r"https?://(?:www\.)?mediafire\.com/"
+        r"(?:file(?:_premium)?/(?P<id>[A-Za-z0-9]+)(?:/[^/?#]+)?|\?(?P<qid>[A-Za-z0-9]+))"
+    )
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        file_id = mobj.group("id") or mobj.group("qid")
+        ua = self._effective_ua()
+        try:
+            page_html = self._download_webpage(
+                url,
+                file_id,
+                note="Downloading MediaFire page",
+                headers={"User-Agent": ua, "Referer": "https://www.mediafire.com/"},
+            )
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status == 403:
+                raise ExtractorError(
+                    "MediaFire is protected by a Cloudflare/JS challenge (public non-JS links only)",
+                    expected=True,
+                ) from exc
+            if status in (404, 410):
+                raise ExtractorError("MediaFire file not found or removed", expected=True) from exc
+            raise
+
+        _check_js_wall(page_html, "MediaFire")
+        m_dl = re.search(
+            r"""href=['"](https?://download\d*\.mediafire\.com/[^'"]+)['"]""",
+            page_html,
+            re.IGNORECASE,
+        ) or re.search(
+            r"""aria-label=['"]Download file['"][^>]*href=['"](https?://[^'"]+)['"]""",
+            page_html,
+            re.IGNORECASE,
+        ) or re.search(
+            r"""id=['"]downloadButton['"][^>]*href=['"](https?://[^'"]+)['"]""",
+            page_html,
+            re.IGNORECASE,
+        )
+        if not m_dl:
+            raise ExtractorError("Could not locate public download link on MediaFire page", expected=True)
+
+        dl_url = html.unescape(m_dl.group(1)).strip()
+        raw_title = self._html_search_regex(
+            (r"""<div[^>]+class=['"][^'"]*dl-btn-label[^'"]*['"][^>]*title=['"]([^'"]+)['"]""", r"<title[^>]*>(.*?)</title>"),
+            page_html,
+            "title",
+            default=urllib.parse.unquote(urllib.parse.urlsplit(dl_url).path.rsplit("/", 1)[-1] or file_id),
+        )
+        title = html.unescape(str(raw_title or file_id)).strip()
+        if not _is_video_name(title) and not _is_video_name(dl_url):
+            raise ExtractorError("MediaFire link does not contain a video file", expected=True)
+
+        return {
+            "id": file_id,
+            "title": title[:200],
+            "ext": _ext_from_name(dl_url if "." in dl_url.rsplit("/", 1)[-1] else title),
+            "url": dl_url,
+            "webpage_url": f"https://www.mediafire.com/file/{file_id}/file",
+            "http_headers": {"User-Agent": ua, "Referer": "https://www.mediafire.com/"},
+        }
+
+
+# ---------------------------------------------------------------------------
+# Tier 5: Generic Chibisafe / Lolisafe album engine
+# ---------------------------------------------------------------------------
+
+
+class _ChibisafeAlbumParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, str]] = []
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self._in_script = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        ad = {k.lower(): (v or "").strip() for k, v in attrs}
+        if tag_l in ("script", "style"):
+            self._in_script += 1
+            return
+        if self._in_script:
+            return
+        if tag_l == "title":
+            self._in_title = True
+        elif tag_l == "a" and ad.get("href"):
+            self.links.append((ad["href"], ad.get("title") or ad.get("download") or ""))
+        elif tag_l in ("video", "source") and ad.get("src"):
+            self.links.append((ad["src"], ad.get("title") or ""))
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in ("script", "style") and self._in_script > 0:
+            self._in_script -= 1
+        elif tag_l == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title and not self._in_script:
+            self.title_parts.append(data)
+
+
+class ChibisafeAlbumIE(InfoExtractor):
+    IE_NAME = "chibisafe:album"
+    _CHIBISAFE_RE = "|".join(re.escape(d) for d in _CHIBISAFE_DOMAINS)
+    _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_CHIBISAFE_RE})/a/(?P<id>[A-Za-z0-9_-]+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _parse_api_album(self, payload: dict[str, Any], host: str, album_id: str) -> dict[str, Any] | None:
+        album = payload.get("album") if isinstance(payload.get("album"), dict) else payload
+        files = album.get("files") if isinstance(album, dict) and isinstance(album.get("files"), list) else None
+        if not files:
+            return None
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for fobj in files:
+            if not isinstance(fobj, dict):
+                continue
+            raw_u = str(fobj.get("url") or "").strip()
+            name = str(fobj.get("original") or fobj.get("name") or raw_u.rsplit("/", 1)[-1] or "").strip()
+            mime = str(fobj.get("type") or fobj.get("mimetype") or "").strip()
+            if not raw_u or not _is_video_name(name or raw_u, mime):
+                continue
+            full_u = urllib.parse.urljoin(f"https://{host}/", raw_u)
+            if full_u in seen:
+                continue
+            seen.add(full_u)
+            fid = str(fobj.get("uuid") or fobj.get("id") or f"{album_id}_{len(entries)}")
+            entries.append(
+                {
+                    "id": fid,
+                    "title": (name or fid)[:200],
+                    "ext": _ext_from_name(name or full_u, mime),
+                    "url": full_u,
+                    "webpage_url": full_u,
+                    "http_headers": {"Referer": f"https://{host}/"},
+                }
+            )
+        if not entries:
+            return None
+        return self.playlist_result(entries, playlist_id=album_id, playlist_title=str(album.get("name") or album_id)[:200])
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = mobj.group("host").lower()
+        album_id = mobj.group("id")
+        ua = self._effective_ua()
+        headers = {"User-Agent": ua, "Referer": f"https://{host}/"}
+
+        # 1. Try Chibisafe v5 public JSON API first.
+        api_data = self._download_json(
+            f"https://{host}/api/album/{urllib.parse.quote(album_id, safe='')}",
+            album_id,
+            note="Fetching Chibisafe album API",
+            headers=headers,
+            fatal=False,
+        )
+        if isinstance(api_data, dict):
+            parsed = self._parse_api_album(api_data, host, album_id)
+            if parsed is not None:
+                return parsed
+
+        # 2. Fall back to Lolisafe/Chibisafe HTML album parsing.
+        page_html = self._download_webpage(
+            f"https://{host}/a/{album_id}",
+            album_id,
+            note="Downloading Chibisafe album page",
+            headers=headers,
+        )
+        _check_js_wall(page_html, host)
+        parser = _ChibisafeAlbumParser()
+        parser.feed(page_html)
+        parser.close()
+
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for href, title in parser.links:
+            full_u = urllib.parse.urljoin(f"https://{host}/", href)
+            if not full_u.lower().startswith(("http://", "https://")) or full_u in seen:
+                continue
+            if not _is_video_name(full_u):
+                continue
+            seen.add(full_u)
+            leaf = urllib.parse.unquote(urllib.parse.urlsplit(full_u).path.rsplit("/", 1)[-1] or album_id)
+            entries.append(
+                {
+                    "id": f"{album_id}_{len(entries)}",
+                    "title": (title or leaf)[:200],
+                    "ext": _ext_from_name(full_u),
+                    "url": full_u,
+                    "webpage_url": full_u,
+                    "http_headers": {"Referer": f"https://{host}/"},
+                }
+            )
+        if not entries:
+            raise ExtractorError("No video files found in Chibisafe/Lolisafe album", expected=True)
+        album_title = " ".join("".join(parser.title_parts).split()).strip() or album_id
+        return self.playlist_result(entries, playlist_id=album_id, playlist_title=album_title[:200])
+
+
+# ---------------------------------------------------------------------------
+# Tier 5: Audited clean public video-host embeds (Sendvid, Turbo.cr)
+# ---------------------------------------------------------------------------
+
+
+class SendvidIE(InfoExtractor):
+    IE_NAME = "sendvid"
+    _VALID_URL = r"https?://(?:www\.)?sendvid\.com/(?:embed/)?(?P<id>[A-Za-z0-9_-]+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        vid = self._match_id(url)
+        ua = self._effective_ua()
+        page_url = f"https://sendvid.com/{vid}"
+        page_html = self._download_webpage(
+            page_url,
+            vid,
+            note="Downloading Sendvid page",
+            headers={"User-Agent": ua, "Referer": "https://sendvid.com/"},
+        )
+        _check_js_wall(page_html, "Sendvid")
+        extracted = extract_html5_or_kvs_sources(page_html, page_url)
+        if not extracted["formats"]:
+            m_src = re.search(r"""var\s+video_source\s*=\s*['"]([^'"]+)['"]""", page_html)
+            if m_src:
+                extracted["formats"].append(
+                    {"url": urllib.parse.urljoin(page_url, m_src.group(1)), "format_id": "http", "ext": "mp4"}
+                )
+        if not extracted["formats"]:
+            raise ExtractorError("Could not find public video stream on Sendvid", expected=True)
+        return {
+            "id": vid,
+            "title": extracted["title"] or vid,
+            "formats": extracted["formats"],
+            "thumbnail": extracted["thumbnail"] or None,
+            "duration": extracted["duration"],
+            "webpage_url": page_url,
+            "http_headers": {"User-Agent": ua, "Referer": "https://sendvid.com/"},
+        }
+
+
+class TurboCrIE(InfoExtractor):
+    IE_NAME = "turbo:cr"
+    _VALID_URL = r"https?://(?:www\.)?turbo\.cr/(?:v|embed)/(?P<id>[A-Za-z0-9_-]+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        vid = self._match_id(url)
+        ua = self._effective_ua()
+        page_url = f"https://turbo.cr/v/{vid}"
+        page_html = self._download_webpage(
+            page_url,
+            vid,
+            note="Downloading turbo.cr page",
+            headers={"User-Agent": ua, "Referer": "https://turbo.cr/"},
+        )
+        _check_js_wall(page_html, "turbo.cr")
+        extracted = extract_html5_or_kvs_sources(page_html, page_url)
+        if not extracted["formats"]:
+            raise ExtractorError("Could not find public video stream on turbo.cr", expected=True)
+        return {
+            "id": vid,
+            "title": extracted["title"] or vid,
+            "formats": extracted["formats"],
+            "thumbnail": extracted["thumbnail"] or None,
+            "duration": extracted["duration"],
+            "webpage_url": page_url,
+            "http_headers": {"User-Agent": ua, "Referer": "https://turbo.cr/"},
+        }
+
+
+# ---------------------------------------------------------------------------
+# Tier 2/3: KVS (kt_player) + HTML5 + JSON-LD fallback adapter
+# ---------------------------------------------------------------------------
+
+
+class KvsHtml5AdapterIE(InfoExtractor):
+    IE_NAME = "kvs:html5"
+    _HOSTS_RE = "|".join(re.escape(d) for d in _KVS_FALLBACK_DOMAINS)
+    _VALID_URL = rf"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>{_HOSTS_RE})/(?P<path>.+)"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = mobj.group("host").lower()
+        ua = self._effective_ua()
+        origin = f"https://{host}"
+        headers = {"User-Agent": ua, "Referer": f"{origin}/"}
+        page_html = self._download_webpage(url, url.rsplit("/", 1)[-1] or host, note=f"Downloading {host} page", headers=headers)
+        _check_js_wall(page_html, host)
+        extracted = extract_html5_or_kvs_sources(page_html, url)
+        if not extracted["formats"]:
+            raise ExtractorError(f"No playable public video source found on {host}", expected=True)
+        path_slug = urllib.parse.urlsplit(url).path.strip("/").replace("/", "_")[:80] or host
+        return {
+            "id": path_slug,
+            "title": extracted["title"] or path_slug,
+            "formats": extracted["formats"],
+            "thumbnail": extracted["thumbnail"] or None,
+            "duration": extracted["duration"],
+            "webpage_url": url,
+            "http_headers": headers,
+        }
+
+
+def register_engine_adapters(ydl: Any) -> list[InfoExtractor]:
+    """Register native Tier 5 adapters ahead of GenericIE without shadowing built-in extractors."""
+    high_priority = [
+        PixeldrainListIE(ydl),
+        PixeldrainIE(ydl),
+        CoomerKemonoPostIE(ydl),
+        CoomerKemonoProfileIE(ydl),
+        MediaFireIE(ydl),
+        ChibisafeAlbumIE(ydl),
+        SendvidIE(ydl),
+        TurboCrIE(ydl),
+    ]
+    fallback_before_generic = [KvsHtml5AdapterIE(ydl)]
+    ies = getattr(ydl, "_ies", None)
+    if isinstance(ies, dict):
+        hp_map = {inst.ie_key(): inst for inst in high_priority}
+        fb_map = {inst.ie_key(): inst for inst in fallback_before_generic}
+        new_ies: dict[str, Any] = dict(hp_map)
+        for key, val in ies.items():
+            if key in hp_map or key in fb_map:
+                continue
+            if key == "Generic":
+                new_ies.update(fb_map)
+            new_ies[key] = val
+        for key, val in fb_map.items():
+            new_ies.setdefault(key, val)
+        ydl._ies = new_ies
+    elif isinstance(ies, list):
+        all_keys = {inst.ie_key() for inst in (*high_priority, *fallback_before_generic)}
+        rebuilt = list(high_priority)
+        inserted_fb = False
+        for ie in ies:
+            if ie.ie_key() in all_keys:
+                continue
+            if ie.ie_key() == "Generic" and not inserted_fb:
+                rebuilt.extend(fallback_before_generic)
+                inserted_fb = True
+            rebuilt.append(ie)
+        if not inserted_fb:
+            rebuilt.extend(fallback_before_generic)
+        ydl._ies = rebuilt
+    if hasattr(ydl, "_ies_instances") and isinstance(ydl._ies_instances, dict):
+        for inst in (*high_priority, *fallback_before_generic):
+            ydl._ies_instances[inst.ie_key()] = inst
+            inst.set_downloader(ydl)
+    return [*high_priority, *fallback_before_generic]

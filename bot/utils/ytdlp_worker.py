@@ -113,10 +113,37 @@ def _exp_sleep(n):
     return min(20.0, float(1 << min(attempt, 5)))
 
 
+def _effective_short_edge(obj):
+    """Return portrait-aware short-edge dimension (`min(w, h)` when both > 0, else `height`)."""
+    if not isinstance(obj, dict):
+        return 0
+    raw_w = obj.get("width") or 0
+    raw_h = obj.get("height") or 0
+    try:
+        w = int(raw_w) if not isinstance(raw_w, bool) else 0
+    except (TypeError, ValueError):
+        w = 0
+    try:
+        h = int(raw_h) if not isinstance(raw_h, bool) else 0
+    except (TypeError, ValueError):
+        h = 0
+    if w > 0 and h > 0:
+        return min(w, h)
+    return h
+
+
 def _build_format_selector(height):
-    if height is None or height == "best":
+    if height is None or str(height).strip().lower() in ("", "best", "max", "uncapped", "0"):
         return "bestvideo*+bestaudio/best"
-    h = int(height)
+    text = str(height).strip().lower()
+    if text.endswith("p") and text[:-1].isdigit():
+        text = text[:-1]
+    try:
+        h = int(text)
+    except (TypeError, ValueError):
+        return "bestvideo*+bestaudio/best"
+    if h <= 0:
+        return "bestvideo*+bestaudio/best"
     return f"bestvideo*[height<={h}]+bestaudio/best[height<={h}]/best[height<=?{h}]"
 
 
@@ -309,6 +336,48 @@ def _load_pornhub_extractor():
         return None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_media_registry():
+    """Load sibling pure-stdlib media_registry.py safely under `python3 -I` isolated mode."""
+    existing = sys.modules.get("media_registry")
+    if existing is not None:
+        return existing
+    mod_path = Path(__file__).with_name("media_registry.py")
+    if not mod_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("media_registry", str(mod_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["media_registry"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("media_registry", None)
+        raise
+    return mod
+
+
+def _load_engine_adapters():
+    """Load sibling engine_adapters.py safely under `python3 -I` isolated mode."""
+    existing = sys.modules.get("engine_adapters")
+    if existing is not None:
+        return existing
+    mod_path = Path(__file__).with_name("engine_adapters.py")
+    if not mod_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("engine_adapters", str(mod_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["engine_adapters"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("engine_adapters", None)
+        raise
     return mod
 
 
@@ -804,6 +873,9 @@ def _download_ranged_http(
         return None
 
     try:
+        ctype = str(probe.headers.get("Content-Type") or "").lower()
+        if ctype.startswith(("text/html", "application/xhtml+xml")):
+            raise ValueError("Server returned an HTML/challenge page instead of a playable video")
         if getattr(probe, "status", None) != 206:
             return None
         parsed_range = _parse_content_range_total(probe.headers.get("Content-Range"))
@@ -1036,6 +1108,7 @@ def _download_ranged_http(
         return None
 
     os.replace(tmp_path, name)
+    ydl._download_mode = f"ranged-{num_workers}"
     elapsed = max(0.001, time.monotonic() - t0)
     _emit_hooks(
         {
@@ -1056,7 +1129,13 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
         redirect = RedirectHandler.redirect_request
 
         def checked_redirect(self, req, fp, code, msg, headers, newurl):
-            authorize(urllib.parse.urljoin(req.full_url, newurl))
+            try:
+                authorize(urllib.parse.urljoin(req.full_url, newurl))
+            except BaseException:
+                if fp is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        fp.close()
+                raise
             return redirect(self, req, fp, code, msg, headers, newurl)
 
         checked_redirect._enc_guarded = True
@@ -1065,6 +1144,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
     safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH)
     filehost_mod = _load_filehost_extractors()
     pornhub_mod = _load_pornhub_extractor()
+    adapters_mod = _load_engine_adapters()
 
     class GuardedDL(YoutubeDL):
         def __init__(self, *args, **kwargs):
@@ -1077,10 +1157,13 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
             self._range_reserve = 0
             self._range_buffer_size = _DEFAULT_BUFFER_SIZE
             self._last_ranged_throttled = False
+            self._download_mode = ""
             if filehost_mod is not None and hasattr(filehost_mod, "register_filehost_extractors"):
                 filehost_mod.register_filehost_extractors(self)
             if pornhub_mod is not None and hasattr(pornhub_mod, "register_pornhub_extractor"):
                 pornhub_mod.register_pornhub_extractor(self)
+            if adapters_mod is not None and hasattr(adapters_mod, "register_engine_adapters"):
+                adapters_mod.register_engine_adapters(self)
 
         def save_cookies(self):
             # Never mutate or rewrite the user's cookies file from the sandbox.
@@ -1106,24 +1189,36 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                 proto = str(info.get("protocol") or "").lower()
                 ext = str(info.get("ext") or "").lower()
                 if proto in ("", "http", "https") and ext not in ("m3u8", "m3u8_native", "mpd"):
-                    res = _download_ranged_http(
-                        self,
-                        name,
-                        self._copy_infodict(info) if hasattr(self, "_copy_infodict") else dict(info),
-                        range_connections=self._range_connections,
-                        threshold_bytes=self._range_threshold_bytes,
-                        buffer_size=self._range_buffer_size,
-                        reserve=self._range_reserve,
-                    )
-                    if res is not None:
-                        return res
+                    info_copy = self._copy_infodict(info) if hasattr(self, "_copy_infodict") else dict(info)
+                    step_conns = [self._range_connections]
+                    if self._range_connections > 2:
+                        step_conns.append(2)
+                    for conns in step_conns:
+                        self._last_ranged_throttled = False
+                        res = _download_ranged_http(
+                            self,
+                            name,
+                            info_copy,
+                            range_connections=conns,
+                            threshold_bytes=self._range_threshold_bytes,
+                            buffer_size=self._range_buffer_size,
+                            reserve=self._range_reserve,
+                        )
+                        if res is not None:
+                            return res
+                        if not self._last_ranged_throttled:
+                            break
                     if self._last_ranged_throttled and "http_chunk_size" in self.params:
                         # Avoid hammering a 429/503 host with extra Range requests in HttpFD fallback.
+                        self._download_mode = "http-single-throttled"
                         saved_chunk = self.params.pop("http_chunk_size")
                         try:
                             return super().dl(name, info, subtitle, test)
                         finally:
                             self.params["http_chunk_size"] = saved_chunk
+            if not self._download_mode:
+                proto = str(info.get("protocol") or "").lower()
+                self._download_mode = "hls-native" if proto.startswith("m3u8") else "http-stream"
             return super().dl(name, info, subtitle, test)
 
         def process_info(self, info):
@@ -1136,8 +1231,8 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                 for fmt in req_formats:
                     if not isinstance(fmt, dict):
                         continue
-                    f_height = fmt.get("height") or 0
-                    if height_cap is not None and f_height > height_cap:
+                    f_edge = _effective_short_edge(fmt)
+                    if height_cap is not None and f_edge > height_cap:
                         raise ValueError("Stream exceeds intake limits")
                     f_url = fmt.get("url")
                     if f_url:
@@ -1155,7 +1250,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                     if isinstance(f, dict)
                 ]
             else:
-                if height_cap is not None and (info.get("height") or 0) > height_cap:
+                if height_cap is not None and _effective_short_edge(info) > height_cap:
                     raise ValueError("Stream exceeds intake limits")
                 if info.get("url"):
                     authorize(info["url"])
@@ -1360,12 +1455,24 @@ def _run_extract(GuardedDL, config):
     fallback_uploader = str(info.get("uploader") or info.get("channel") or "")
     collection_title = str(info.get("title") or "").strip()[:200]
 
-    def _entry_dedup_key(item):
-        ext_k = str(item.get("extractor") or "").strip().lower()
+    registry_mod = _load_media_registry()
+
+    def _entry_dedup_keys(item):
+        keys = set()
+        ext_raw = str(item.get("extractor") or "").strip().lower()
+        ext_k = registry_mod.canonical_extractor_name(ext_raw) if registry_mod is not None else ext_raw
         vid_k = str(item.get("id") or "").strip()
         if ext_k and vid_k:
-            return f"id:{ext_k}:{vid_k}"
-        return f"url:{item.get('url') or ''}"
+            keys.add(f"id:{ext_k}:{vid_k}")
+        raw_u = str(item.get("url") or "").strip()
+        if raw_u:
+            if registry_mod is not None:
+                uk = registry_mod.dedup_url_key(raw_u)
+                if uk:
+                    keys.add(uk)
+            else:
+                keys.add(f"url:{raw_u}")
+        return keys
 
     raw_entries = info.get("entries")
     entries = []
@@ -1382,12 +1489,12 @@ def _run_extract(GuardedDL, config):
                 fallback_uploader=fallback_uploader,
             )
             if item is not None:
-                dk = _entry_dedup_key(item)
-                if dk not in seen_keys:
+                dks = _entry_dedup_keys(item)
+                if not (dks & seen_keys):
                     if len(entries) >= fetch_cap:
                         truncated = True
                         break
-                    seen_keys.add(dk)
+                    seen_keys.update(dks)
                     entries.append(item)
             if scanned >= max_scan:
                 truncated = True
@@ -1576,7 +1683,7 @@ def _run_download(GuardedDL, config):
     opts.update(
         {
             "format": _build_format_selector(height_cap),
-            "format_sort": ["res", "fps", "hdr:12", "ext:mp4:m4a:mkv"],
+            "format_sort": ["res", "fps", "vcodec:h264:h265:hevc:vp9:av01", "hdr:12", "ext:mp4:m4a:mkv"],
             "noplaylist": True,
             "playlistend": 1,
             "concurrent_fragment_downloads": concurrent,
@@ -1590,12 +1697,35 @@ def _run_download(GuardedDL, config):
     )
 
     target_url = _normalize_url_scheme(config["url"])
+    registry_mod = _load_media_registry()
+    if registry_mod is not None:
+        policy = registry_mod.get_host_policy(target_url)
+        hdrs = dict(opts.get("http_headers") or {})
+        if policy.referer and "Referer" not in hdrs:
+            hdrs["Referer"] = policy.referer
+        if hdrs:
+            opts["http_headers"] = hdrs
     with GuardedDL(opts) as ydl:
         ydl._range_connections = range_conns
         ydl._range_threshold_bytes = range_thresh
         ydl._range_reserve = reserve
         ydl._range_buffer_size = opts["buffersize"]
-        code = ydl.download([target_url])
+        try:
+            code = ydl.download([target_url])
+        except Exception as dl_exc:
+            if height_cap is not None and "requested format is not available" in str(dl_exc).lower():
+                # Retry once with width cap so portrait videos (e.g. 720x1280 under 720) succeed.
+                portrait_opts = dict(opts)
+                portrait_opts["format"] = f"bestvideo*[width<={height_cap}]+bestaudio/best[width<={height_cap}]"
+                with GuardedDL(portrait_opts) as ydl_p:
+                    ydl_p._range_connections = range_conns
+                    ydl_p._range_threshold_bytes = range_thresh
+                    ydl_p._range_reserve = reserve
+                    ydl_p._range_buffer_size = portrait_opts["buffersize"]
+                    code = ydl_p.download([target_url])
+                    ydl = ydl_p
+            else:
+                raise
         if code:
             emit_event(
                 "error",
@@ -1604,6 +1734,7 @@ def _run_download(GuardedDL, config):
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
         recorded_formats = ydl.recorded_formats
+        dl_mode = str(getattr(ydl, "_download_mode", "") or "yt-dlp")
         for d_path, d_fmt in getattr(ydl, "deferred_merge_files", ()):
             _record_file(d_path, d_fmt)
 
@@ -1629,6 +1760,23 @@ def _run_download(GuardedDL, config):
                     seen.add(full)
                     files.append({"path": name, "vcodec": "", "acodec": "", "protocol": ""})
 
+    if registry_mod is not None:
+        for item in files:
+            try:
+                with open(item["path"], "rb") as fh:
+                    head = fh.read(512)
+            except OSError:
+                continue
+            if registry_mod.looks_like_html_or_error_page(head):
+                emit_event(
+                    "error",
+                    {
+                        "code": "failed",
+                        "message": "Server returned an HTML/challenge page instead of a playable video",
+                    },
+                )
+                sys.exit(1)
+
     # Order video streams before audio streams for deterministic parent-side muxing.
     fmt_by_id = {f.get("format_id"): f for f in recorded_formats if f.get("format_id")}
     for item in files:
@@ -1652,7 +1800,7 @@ def _run_download(GuardedDL, config):
         return 3
 
     files.sort(key=_stream_order)
-    emit_event("result", {"files": files, **recorded_meta})
+    emit_event("result", {"files": files, "download_mode": dl_mode, **recorded_meta})
 
 
 def _append_extra_sys_path(paths):

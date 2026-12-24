@@ -1,0 +1,852 @@
+"""Pure-stdlib media host registry, mirror normalization, host policies, and error classification.
+
+Zero external or `yt_dlp` imports so parent modules, web intake, Telegram handlers, and the
+isolated `python3 -I` worker (`ytdlp_worker.py`) can all share a single source of truth.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+# ---------------------------------------------------------------------------
+# Tier 1-5 public non-DRM host registries
+# ---------------------------------------------------------------------------
+
+BUNKR_DOMAINS = (
+    "bunkr.cr",
+    "bunkr.si",
+    "bunkr.sk",
+    "bunkr.black",
+    "bunkr.cat",
+    "bunkr.media",
+    "bunkr.red",
+    "bunkr.site",
+    "bunkr.ws",
+    "bunkrr.su",
+    "bunkr.ph",
+    "bunkr.pk",
+    "bunkr.ps",
+    "bunkr.fi",
+    "bunkr.ac",
+    "bunkr.ci",
+    "bunkr.ax",
+    "bunkr.ru",
+)
+
+GOFILE_DOMAINS = ("gofile.io",)
+FILESTER_DOMAINS = ("filester.si", "filester.me")
+PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net")
+COOMER_DOMAINS = ("coomer.st", "coomer.su", "coomer.party")
+KEMONO_DOMAINS = ("kemono.cr", "kemono.su", "kemono.party")
+MEDIAFIRE_DOMAINS = ("mediafire.com",)
+CATBOX_DIRECT_DOMAINS = ("files.catbox.moe", "litter.catbox.moe")
+CATBOX_DOMAINS = ("catbox.moe", "files.catbox.moe", "litter.catbox.moe")
+
+# Audited public embed hosts (pure HTTP/HTML/JSON without hard JS walls or DRM).
+SENDVID_DOMAINS = ("sendvid.com",)
+TURBO_DOMAINS = ("turbo.cr",)
+YOURUPLOAD_DOMAINS = ("yourupload.com",)
+CYBERFILE_DOMAINS = ("cyberfile.me",)
+
+# Known public Chibisafe/Lolisafe instances (generic adapter also matches via API/HTML).
+CHIBISAFE_DOMAINS = (
+    "safe.moe",
+    "k.koyu.space",
+    "chibisafe.app",
+)
+
+# Tier 1: Primary tube networks & regional/mobile mirrors (built-in yt-dlp + hardened profiles).
+TIER1_TUBE_DOMAINS = (
+    # Aylo / MindGeek
+    "pornhub.com",
+    "pornhub.net",
+    "pornhub.org",
+    "pornhubpremium.com",
+    "redtube.com",
+    "youporn.com",
+    "tube8.com",
+    "thumbzilla.com",
+    # WGCZ
+    "xvideos.com",
+    "xvideos2.com",
+    "xvideos3.com",
+    "xvideos4.com",
+    "xvideos5.com",
+    "xvideos.es",
+    "xnxx.com",
+    "xnxx2.com",
+    "xnxx3.com",
+    "xnxx.tv",
+    # xHamster
+    "xhamster.com",
+    "xhamster2.com",
+    "xhamster3.com",
+    "xhamster4.com",
+    "xhamster19.com",
+    "xhamster.desi",
+    # SpankBang & Eporner
+    "spankbang.com",
+    "spankbang.party",
+    "eporner.com",
+)
+
+# Tier 2: Extended public tube, amateur, high-bitrate & booru/anime ecosystems (47 ecosystems).
+TIER2_TUBE_DOMAINS = (
+    "hqporner.com",
+    "motherless.com",
+    "rule34video.com",
+    "beeg.com",
+    "drtuber.com",
+    "nuvid.com",
+    "sunporno.com",
+    "porntrex.com",
+    "pornone.com",
+    "pornflip.com",
+    "porntop.com",
+    "sexu.com",
+    "tnaflix.com",
+    "empflix.com",
+    "heavy-r.com",
+    "sxyprn.com",
+    "thisvid.com",
+    "camwhores.tv",
+    "gotporn.com",
+    "fuq.com",
+    "porn.com",
+    "pornhd.com",
+    "porn00.org",
+    "porn300.com",
+    "porndig.com",
+    "pornhat.com",
+    "porngo.com",
+    "vporn.com",
+    "xozilla.com",
+    "xfreehd.com",
+    "anysex.com",
+    "tubegalore.com",
+    "pornkai.com",
+    "4tube.com",
+    "fux.com",
+    "pornerbros.com",
+    "slutload.com",
+    "hellporno.com",
+    "xxxbunker.com",
+    "fapello.com",
+    "erome.com",
+    "iwara.tv",
+    "hanime.tv",
+    "rule34.xxx",
+    "gelbooru.com",
+    "danbooru.donmai.us",
+    "e621.net",
+)
+
+# Tier 3: TXXX network & KVS (kt_player) ecosystems.
+TIER3_KVS_DOMAINS = (
+    "txxx.com",
+    "hclips.com",
+    "upornia.com",
+    "hotmovs.com",
+    "voyeurhit.com",
+    "tubepornclassic.com",
+    "vjav.com",
+    "shemalez.com",
+    "thegay.com",
+    "inporn.com",
+    "pornzog.com",
+    "manysex.com",
+    "uiporn.com",
+)
+
+# Tier 4: Short-form clip, GIF-to-video & social video hosts.
+TIER4_SOCIAL_DOMAINS = (
+    "redgifs.com",
+    "reddit.com",
+    "v.redd.it",
+    "redd.it",
+    "x.com",
+    "twitter.com",
+    "imgur.com",
+    "streamable.com",
+    "vimeo.com",
+    "dailymotion.com",
+    "rumble.com",
+    "youtube.com",
+    "youtu.be",
+    "tiktok.com",
+    "twitch.tv",
+    "kick.com",
+    "bilibili.com",
+    "ok.ru",
+    "vk.com",
+    "vkvideo.ru",
+    "coub.com",
+    "giphy.com",
+    "tenor.com",
+)
+
+# Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
+TIER5_FILEHOST_DOMAINS = (
+    *GOFILE_DOMAINS,
+    *FILESTER_DOMAINS,
+    *BUNKR_DOMAINS,
+    *PIXELDRAIN_DOMAINS,
+    *COOMER_DOMAINS,
+    *KEMONO_DOMAINS,
+    *MEDIAFIRE_DOMAINS,
+    *SENDVID_DOMAINS,
+    *TURBO_DOMAINS,
+    *YOURUPLOAD_DOMAINS,
+    *CYBERFILE_DOMAINS,
+    *CHIBISAFE_DOMAINS,
+)
+
+ALL_EXTRACTOR_DOMAINS = frozenset(
+    {
+        *TIER1_TUBE_DOMAINS,
+        *TIER2_TUBE_DOMAINS,
+        *TIER3_KVS_DOMAINS,
+        *TIER4_SOCIAL_DOMAINS,
+        *TIER5_FILEHOST_DOMAINS,
+    }
+)
+
+# Mirror-host canonicalization table for cross-mirror deduplication.
+_MIRROR_MAP: dict[str, str] = {
+    "pornhub.org": "pornhub.com",
+    "pornhub.net": "pornhub.com",
+    "xvideos2.com": "xvideos.com",
+    "xvideos3.com": "xvideos.com",
+    "xvideos4.com": "xvideos.com",
+    "xvideos5.com": "xvideos.com",
+    "xvideos.es": "xvideos.com",
+    "xnxx2.com": "xnxx.com",
+    "xnxx3.com": "xnxx.com",
+    "xnxx.tv": "xnxx.com",
+    "xhamster2.com": "xhamster.com",
+    "xhamster3.com": "xhamster.com",
+    "xhamster4.com": "xhamster.com",
+    "xhamster19.com": "xhamster.com",
+    "xhamster.desi": "xhamster.com",
+    "spankbang.party": "spankbang.com",
+    "filester.me": "filester.si",
+    "pixeldrain.net": "pixeldrain.com",
+    "coomer.su": "coomer.st",
+    "coomer.party": "coomer.st",
+    "kemono.su": "kemono.cr",
+    "kemono.party": "kemono.cr",
+    "twitter.com": "x.com",
+    "vkvideo.ru": "vk.com",
+    **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
+}
+
+_MIRROR_BASE_HOSTS = (
+    "pornhub.com",
+    "pornhubpremium.com",
+    "redtube.com",
+    "youporn.com",
+    "tube8.com",
+    "xvideos.com",
+    "xnxx.com",
+    "xhamster.com",
+    "spankbang.com",
+    "eporner.com",
+)
+
+_REGIONAL_SUBDOMAIN_RE = re.compile(
+    r"^(?:www|m|mobile|ar|de|fr|es|it|pt|jp|rt|cn|pl|nl|cz|ru|tr|en|uk|br|mx)\.",
+    re.IGNORECASE,
+)
+
+TRACKING_PARAMS = frozenset(
+    {
+        "fbclid",
+        "gclid",
+        "dclid",
+        "msclkid",
+        "si",
+        "feature",
+        "pp",
+        "ref",
+        "ref_src",
+        "from",
+        "share",
+        "mkt_tok",
+    }
+)
+
+DIRECT_VIDEO_EXTS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".m4v",
+        ".avi",
+        ".ts",
+        ".m2ts",
+        ".flv",
+        ".wmv",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+        ".ogv",
+    }
+)
+NON_VIDEO_EXTS = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".svg",
+        ".ico",
+        ".zip",
+        ".rar",
+        ".7z",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".pdf",
+        ".txt",
+        ".json",
+        ".xml",
+        ".html",
+        ".htm",
+        ".css",
+        ".js",
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".flac",
+        ".wav",
+        ".ogg",
+    }
+)
+MANIFEST_EXTS = frozenset({".m3u8", ".mpd"})
+
+# ---------------------------------------------------------------------------
+# Collection detection regexes
+# ---------------------------------------------------------------------------
+
+_COLLECTION_PATH_RE = re.compile(
+    r"(?:/playlist(?:/|$)|/playlists(?:/|$)|/channel/|/channels/|/c/|/user/|/users/"
+    r"|/model/|/models/|/pornstar/|/pornstars/|/profile/|/profiles/|/creator/|/creators/"
+    r"|/collection/|/collections/|/album/|/albums/|/gallery/|/galleries/"
+    r"|/@[^/]+(?:/videos|/shorts|/streams|/playlists)?/?$|/videos/?$|/videos/upload/?$)",
+    re.IGNORECASE,
+)
+_COLLECTION_QUERY_KEYS = frozenset({"list", "playlist", "playlist_id", "collection"})
+_BUNKR_ALBUM_PATH_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
+_PIXELDRAIN_LIST_PATH_RE = re.compile(r"^/l/[A-Za-z0-9_-]+/?$")
+_COOMER_KEMONO_USER_RE = re.compile(r"^/[A-Za-z0-9_-]+/user/[^/?#]+(?:/[^?#]*)?$")
+_COOMER_KEMONO_POST_RE = re.compile(r"/post/[A-Za-z0-9_-]+", re.IGNORECASE)
+_EROME_ALBUM_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
+_IMGUR_ALBUM_RE = re.compile(r"^/(?:a|gallery)/[A-Za-z0-9_-]+/?$")
+_MOTHERLESS_COLLECTION_RE = re.compile(r"^/(?:g|gi|gv|m)/[^/?#]+/?$", re.IGNORECASE)
+_THISVID_COLLECTION_RE = re.compile(r"^/members/\d+(?:/[^?#]*)?$", re.IGNORECASE)
+_XNXX_SEARCH_RE = re.compile(r"^/search-video/", re.IGNORECASE)
+_CHIBISAFE_ALBUM_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
+_PORNHUB_ALT_VIDEO_RE = re.compile(r"^/(?:embed|shorties)/([A-Za-z0-9]{4,40})/?$", re.IGNORECASE)
+_YOUTU_BE_RE = re.compile(r"^/([A-Za-z0-9_-]{6,20})/?$")
+_PORNHUB_VK_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
+
+# ---------------------------------------------------------------------------
+# Host policy definitions
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class HostPolicy:
+    """Data-driven transfer and header policy for a destination host."""
+
+    tier: str
+    range_connections: int = 4
+    concurrent_fragments: int = 6
+    referer: str | None = None
+    origin: str | None = None
+    throttle_backoff_s: float = 1.5
+    stall_timeout_s: float = 50.0
+
+
+_BUNKR_CDN_SUFFIXES = (".cdn.cr", ".scdn.st", ".bunkr.ru", ".bunkr.ac", ".bunkrr.su")
+
+
+def _strip_host(raw_host: str) -> str:
+    return (raw_host or "").strip().lower().rstrip(".")
+
+
+def host_matches(host: str, domains: tuple[str, ...] | frozenset[str]) -> bool:
+    """Return True iff `host` exactly matches or is a subdomain of an entry in `domains`."""
+    h = _strip_host(host)
+    if not h:
+        return False
+    for d in domains:
+        if h == d or h.endswith("." + d):
+            return True
+    return False
+
+
+def strip_common_subdomains(host: str) -> str:
+    h = _strip_host(host)
+    for _ in range(2):
+        m = _REGIONAL_SUBDOMAIN_RE.match(h)
+        if not m:
+            break
+        rest = h[m.end() :]
+        if "." in rest:
+            h = rest
+        else:
+            break
+    return h
+
+
+def canonicalize_mirror_host(raw_host: str) -> str:
+    """Map regional, mobile, and mirror hostnames to a single canonical dedup host."""
+    h = _strip_host(raw_host)
+    if not h:
+        return ""
+    for prefix in ("www.", "m.", "mobile."):
+        if h.startswith(prefix) and len(h) > len(prefix) + 3:
+            h = h[len(prefix) :]
+            break
+    if h in _MIRROR_MAP:
+        return _MIRROR_MAP[h]
+    stripped = strip_common_subdomains(h)
+    if stripped in _MIRROR_MAP:
+        return _MIRROR_MAP[stripped]
+    for base in _MIRROR_BASE_HOSTS:
+        if h == base or h.endswith("." + base):
+            return _MIRROR_MAP.get(base, base)
+    for bunkr in BUNKR_DOMAINS:
+        if h == bunkr or h.endswith("." + bunkr):
+            return "bunkr.cr"
+    if stripped in ALL_EXTRACTOR_DOMAINS:
+        return stripped
+    return h
+
+
+def normalize_url_scheme(raw_url: str) -> str:
+    """Lowercase only the HTTP(S) scheme prefix while preserving path/query casing."""
+    text = str(raw_url or "").strip()
+    if "://" not in text:
+        return text
+    scheme, rest = text.split("://", 1)
+    low_scheme = scheme.lower()
+    if low_scheme in ("http", "https"):
+        return f"{low_scheme}://{rest}"
+    return text
+
+
+def normalize_media_url(raw_url: str) -> str:
+    """Normalize HTTP(S) URL deterministically for comparison and queue metadata."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not scheme or not host:
+        return text
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    host_fmt = f"[{host}]" if ":" in host else host
+    netloc = f"{host_fmt}:{port}" if (port and port != default_port) else host_fmt
+    path = parsed.path or "/"
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    filtered_q = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+        if k.lower() not in TRACKING_PARAMS and not k.lower().startswith("utm_")
+    ]
+    query = urlencode(sorted(filtered_q), doseq=True)
+    return urlunsplit((scheme, netloc, path, query, ""))
+
+
+def canonicalize_dedup_url(raw_url: str) -> tuple[str, str, str]:
+    """Return `(canonical_host, canonical_path, sorted_query)` with mirrors and embeds unified."""
+    norm = normalize_media_url(raw_url)
+    if not norm:
+        return "", "", ""
+    parsed = urlsplit(norm)
+    host = canonicalize_mirror_host(parsed.hostname or "")
+    path = parsed.path or "/"
+    q_pairs = parse_qsl(parsed.query, keep_blank_values=False)
+
+    if host in ("pornhub.com", "pornhubpremium.com"):
+        m_alt = _PORNHUB_ALT_VIDEO_RE.match(path)
+        if m_alt:
+            vk = m_alt.group(1)
+            return host, "/view_video.php", f"viewkey={vk}"
+        if path.lower() == "/view_video.php":
+            for k, v in q_pairs:
+                if k.lower() == "viewkey" and _PORNHUB_VK_RE.match(v.strip()):
+                    return host, "/view_video.php", f"viewkey={v.strip()}"
+
+    if host == "youtu.be":
+        m_yt = _YOUTU_BE_RE.match(path)
+        if m_yt:
+            return "youtube.com", "/watch", f"v={m_yt.group(1)}"
+
+    query = urlencode(sorted(q_pairs), doseq=True)
+    return host, path, query
+
+
+def dedup_url_key(raw_url: str) -> str:
+    """Stable dedup key unifying http/https, www/m/regional subdomains, mirrors, and embeds."""
+    host, path, query = canonicalize_dedup_url(raw_url)
+    if not host:
+        return ""
+    canonical = f"{host}{path}?{query}" if query else f"{host}{path}"
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
+    return f"yturl:{digest}"
+
+
+_EXTRACTOR_ALIAS_MAP = {
+    "pornhub:profile": "pornhub",
+    "pornhub_profile": "pornhub",
+    "pornhubpagedvideolist": "pornhub",
+    "pornhubplaylist": "pornhub",
+    "pornhubuser": "pornhub",
+    "pornhubuservideosupload": "pornhub",
+    "xvideosquickies": "xvideos",
+    "xhamsterembed": "xhamster",
+    "xhamsteruser": "xhamster",
+    "bunkralbum": "bunkr",
+    "bunkr:album": "bunkr",
+    "bunkr_album": "bunkr",
+    "coomer:post": "coomer",
+    "coomer_post": "coomer",
+    "coomer:profile": "coomer",
+    "coomer_profile": "coomer",
+    "kemono:post": "kemono",
+    "kemono_post": "kemono",
+    "kemono:profile": "kemono",
+    "kemono_profile": "kemono",
+    "pixeldrain:list": "pixeldrain",
+    "pixeldrain_list": "pixeldrain",
+}
+
+
+def canonical_extractor_name(extractor: str) -> str:
+    ext = re.sub(r"[^a-z0-9:._-]+", "_", str(extractor or "").strip().lower()).strip("_")
+    base = ext.split(":", 1)[0]
+    return _EXTRACTOR_ALIAS_MAP.get(ext, _EXTRACTOR_ALIAS_MAP.get(base, ext))
+
+
+def looks_like_collection_url(raw_url: str) -> bool:
+    """Stdlib heuristic detection for playlist/channel/profile/model/album listing URLs."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return False
+    parsed = urlsplit(text)
+    qkeys = {k.lower() for k, _ in parse_qsl(parsed.query, keep_blank_values=False)}
+    if qkeys & _COLLECTION_QUERY_KEYS:
+        return True
+    if is_manifest_url(text) or is_direct_video_url(text):
+        return False
+    path = parsed.path or ""
+    host = strip_common_subdomains(parsed.hostname or "")
+
+    # Coomer/Kemono post URLs are single items even though they contain /user/<id>/post/<pid>.
+    if host_matches(host, COOMER_DOMAINS) or host_matches(host, KEMONO_DOMAINS):
+        if _COOMER_KEMONO_POST_RE.search(path):
+            return False
+        if _COOMER_KEMONO_USER_RE.match(path):
+            return True
+
+    if _COLLECTION_PATH_RE.search(path):
+        return True
+
+    if host_matches(host, BUNKR_DOMAINS) and _BUNKR_ALBUM_PATH_RE.match(path):
+        return True
+    if host_matches(host, PIXELDRAIN_DOMAINS) and _PIXELDRAIN_LIST_PATH_RE.match(path):
+        return True
+    if host_matches(host, ("erome.com",)) and _EROME_ALBUM_RE.match(path):
+        return True
+    if host_matches(host, ("imgur.com",)) and _IMGUR_ALBUM_RE.match(path):
+        return True
+    if host_matches(host, ("motherless.com",)) and _MOTHERLESS_COLLECTION_RE.match(path):
+        return True
+    if host_matches(host, ("thisvid.com",)) and _THISVID_COLLECTION_RE.match(path):
+        return True
+    if host_matches(host, ("xnxx.com", "xnxx2.com", "xnxx3.com", "xnxx.tv")) and _XNXX_SEARCH_RE.match(path):
+        return True
+    if host_matches(host, CHIBISAFE_DOMAINS) and _CHIBISAFE_ALBUM_RE.match(path):
+        return True
+
+    return False
+
+
+def is_direct_video_url(raw_url: str) -> bool:
+    """Return True if the URL path ends in a recognized direct video file extension."""
+    path = (urlsplit(str(raw_url or "").strip()).path or "").lower()
+    if "." not in path:
+        return False
+    ext = "." + path.rsplit(".", 1)[-1]
+    return ext in DIRECT_VIDEO_EXTS
+
+
+def is_manifest_url(raw_url: str) -> bool:
+    """Return True if the URL path ends in an HLS (.m3u8) or DASH (.mpd) manifest extension."""
+    path = (urlsplit(str(raw_url or "").strip()).path or "").lower()
+    if "." not in path:
+        return False
+    ext = "." + path.rsplit(".", 1)[-1]
+    return ext in MANIFEST_EXTS
+
+
+def is_known_extractor_url(raw_url: str) -> bool:
+    """Return True when the URL belongs to any Tier 1-5 registry host (excluding direct Catbox blobs)."""
+    parsed = urlsplit(str(raw_url or "").strip())
+    host = _strip_host(parsed.hostname or "")
+    if not host:
+        return False
+    if host_matches(host, CATBOX_DIRECT_DOMAINS) and is_direct_video_url(raw_url):
+        return False
+    return host_matches(host, ALL_EXTRACTOR_DOMAINS) or looks_like_collection_url(raw_url)
+
+
+def classify_host_tier(raw_url: str) -> str:
+    host = _strip_host(urlsplit(str(raw_url or "").strip()).hostname or "")
+    if not host:
+        return "unknown"
+    if host_matches(host, CATBOX_DIRECT_DOMAINS):
+        return "direct_filehost"
+    if host_matches(host, TIER5_FILEHOST_DOMAINS):
+        return "tier5_filehost"
+    if host_matches(host, TIER1_TUBE_DOMAINS):
+        return "tier1_tube"
+    if host_matches(host, TIER3_KVS_DOMAINS):
+        return "tier3_kvs"
+    if host_matches(host, TIER4_SOCIAL_DOMAINS):
+        return "tier4_social"
+    if host_matches(host, TIER2_TUBE_DOMAINS):
+        return "tier2_tube"
+    return "unknown"
+
+
+def get_host_policy(raw_url: str) -> HostPolicy:
+    """Return adaptive concurrency, stall watchdog, and header policy for `raw_url`."""
+    parsed = urlsplit(str(raw_url or "").strip())
+    host = _strip_host(parsed.hostname or "")
+    scheme = (parsed.scheme or "https").lower()
+    base_origin = f"{scheme}://{parsed.netloc}" if parsed.netloc else None
+
+    # Bunkr & CDN mirrors throttle hard at >2 parallel ranged streams.
+    if (
+        host_matches(host, BUNKR_DOMAINS)
+        or any(host.endswith(sfx) for sfx in _BUNKR_CDN_SUFFIXES)
+        or host.startswith("dl.bunkr")
+        or "cdn.cr" in host
+    ):
+        return HostPolicy(
+            tier="tier5_bunkr",
+            range_connections=2,
+            concurrent_fragments=3,
+            referer="https://bunkr.cr/",
+            origin="https://bunkr.cr",
+            throttle_backoff_s=2.0,
+            stall_timeout_s=50.0,
+        )
+    if host_matches(host, GOFILE_DOMAINS):
+        return HostPolicy(
+            tier="tier5_gofile",
+            range_connections=4,
+            concurrent_fragments=4,
+            referer="https://gofile.io/",
+            origin="https://gofile.io",
+        )
+    if host_matches(host, FILESTER_DOMAINS):
+        return HostPolicy(
+            tier="tier5_filester",
+            range_connections=4,
+            concurrent_fragments=4,
+            referer=f"https://{host}/" if host in FILESTER_DOMAINS else "https://filester.si/",
+            origin=f"https://{host}" if host in FILESTER_DOMAINS else "https://filester.si",
+        )
+    if host_matches(host, PIXELDRAIN_DOMAINS):
+        return HostPolicy(
+            tier="tier5_pixeldrain",
+            range_connections=4,
+            concurrent_fragments=4,
+            referer="https://pixeldrain.com/",
+            origin="https://pixeldrain.com",
+        )
+    if host_matches(host, COOMER_DOMAINS):
+        return HostPolicy(
+            tier="tier5_coomer",
+            range_connections=4,
+            concurrent_fragments=4,
+            referer="https://coomer.st/",
+            origin="https://coomer.st",
+        )
+    if host_matches(host, KEMONO_DOMAINS):
+        return HostPolicy(
+            tier="tier5_kemono",
+            range_connections=4,
+            concurrent_fragments=4,
+            referer="https://kemono.cr/",
+            origin="https://kemono.cr",
+        )
+    if host_matches(host, CATBOX_DIRECT_DOMAINS):
+        return HostPolicy(tier="direct_catbox", range_connections=4, concurrent_fragments=4)
+    if host_matches(host, TIER3_KVS_DOMAINS):
+        return HostPolicy(
+            tier="tier3_kvs",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else None,
+            origin=base_origin,
+        )
+    tier = classify_host_tier(raw_url)
+    if tier in ("tier1_tube", "tier2_tube", "tier4_social"):
+        return HostPolicy(
+            tier=tier,
+            range_connections=4,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin and tier == "tier2_tube" else None,
+        )
+    return HostPolicy(tier=tier, range_connections=4, concurrent_fragments=6)
+
+
+# ---------------------------------------------------------------------------
+# Magic-byte media / HTML challenge sniffers
+# ---------------------------------------------------------------------------
+
+_HTML_SIGNATURES = (
+    b"<!doctype html",
+    b"<html",
+    b"<head",
+    b"<?xml",
+    b"<script",
+    b"just a moment",
+    b"cf-browser-verification",
+    b"attention required",
+    b"enable javascript",
+)
+
+
+def looks_like_html_or_error_page(head: bytes) -> bool:
+    """Return True if leading response bytes look like HTML, XML, or a JSON error envelope."""
+    if not head:
+        return False
+    stripped = head.lstrip()[:512].lower()
+    if any(stripped.startswith(sig) for sig in _HTML_SIGNATURES):
+        return True
+    if b"<!doctype html" in stripped or b"<html" in stripped[:128]:
+        return True
+    if stripped.startswith(b"{") and any(
+        tok in stripped for tok in (b'"error"', b'"status":"error', b'"status": "error', b'"message"')
+    ):
+        return True
+    return False
+
+
+def looks_like_media_magic(head: bytes) -> bool:
+    """Return True if leading bytes match common public video container signatures."""
+    if len(head) < 12:
+        return False
+    if head[4:8] == b"ftyp":
+        return True  # MP4 / M4V / MOV / 3GP
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return True  # Matroska / WebM (EBML)
+    if head[:3] == b"FLV" and head[3] == 0x01:
+        return True  # FLV
+    if head[:4] == b"RIFF" and head[8:12] == b"AVI ":
+        return True  # AVI
+    if head[:4] == b"OggS":
+        return True  # Ogg/Ogv
+    if head[:4] == b"\x00\x00\x01\xba":
+        return True  # MPEG-PS
+    if head[:8] == b"\x30\x26\xb2\x75\x8e\x66\xcf\x11":
+        return True  # ASF / WMV
+    # MPEG-TS sync byte 0x47 at 0 and 188 (or 192 for M2TS)
+    if head[0] == 0x47 and len(head) >= 377 and head[188] == 0x47 and head[376] == 0x47:
+        return True
+    if len(head) >= 197 and head[4] == 0x47 and head[196] == 0x47:
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Actionable error classification
+# ---------------------------------------------------------------------------
+
+
+def classify_media_error(message: str = "", detail: str = "", code: str = "") -> dict[str, str]:
+    """Map raw extractor/HTTP errors to clean actionable categories for Dashboard & Telegram."""
+    low = f"{code} {message} {detail}".lower()
+
+    if code == "auth" or "ssrf" in low or "destination blocked" in low or "private, loopback" in low:
+        return {
+            "category": "ssrf_blocked",
+            "summary": "Blocked by SSRF safety guard (private or invalid destination).",
+        }
+    if code == "disk" or "disk space" in low or "disk headroom" in low or "no space left" in low:
+        return {
+            "category": "disk_space",
+            "summary": "Insufficient disk space available for this download.",
+        }
+    if code == "live" or "live stream" in low:
+        return {
+            "category": "live_stream",
+            "summary": "Live streams are not supported.",
+        }
+    if code == "height" or "intake limits" in low or "height cap" in low:
+        return {
+            "category": "height_cap",
+            "summary": "Video resolution exceeds the requested quality cap.",
+        }
+    if any(k in low for k in ("geo", "not available in your country", "region", "country block", "blocked in your")):
+        return {
+            "category": "geo_blocked",
+            "summary": "Geo-blocked — this video is unavailable from the server's region.",
+        }
+    if any(k in low for k in ("just a moment", "cf-mitigated", "cloudflare", "js challenge", "turnstile", "captcha", "ddos-guard")):
+        return {
+            "category": "js_wall",
+            "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+        }
+    if any(k in low for k in ("sign in", "login", "log in", "cookies", "cookie required", "private video", "password-protected", "account required", "members only", "age-restricted", "confirm your age")):
+        return {
+            "category": "cookie_required",
+            "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
+        }
+    if any(k in low for k in ("429", "too many requests", "rate limit", "quota", "bandwidth limit", "503", "service unavailable")):
+        return {
+            "category": "rate_limited",
+            "summary": "Rate-limited or quota exceeded by host — retry shortly.",
+        }
+    if any(k in low for k in ("404", "not found", "expired", "410", "removed", "deleted", "gone", "does not exist")):
+        return {
+            "category": "expired_or_404",
+            "summary": "Link expired, deleted, or not found (404/410).",
+        }
+    if any(k in low for k in ("not a video", "does not contain a video", "html", "challenge page", "no video files found", "no playable", "non-video")):
+        return {
+            "category": "non_video",
+            "summary": "URL did not return a playable public video file.",
+        }
+    if any(k in low for k in ("stalled", "timed out", "timeout")):
+        return {
+            "category": "timeout",
+            "summary": "Download timed out or connection stalled.",
+        }
+    if code == "unsupported" or "unsupported url" in low:
+        return {
+            "category": "unsupported",
+            "summary": "Unsupported URL or no playable extractor matched.",
+        }
+    clean_fallback = " ".join(str(message or detail or "Media fetch failed").split())[:220]
+    return {"category": "failed", "summary": clean_fallback}

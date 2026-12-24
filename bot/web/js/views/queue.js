@@ -249,7 +249,7 @@ function renderQueue(d) {
  }
  const activeEl = document.activeElement;
  const activeRole = activeEl?.dataset?.role;
- const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor", "q-limit"].includes(activeRole);
+ const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-limit"].includes(activeRole);
  const selection = wasFocused && typeof activeEl.selectionStart === "number"
   ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
   : null;
@@ -262,8 +262,8 @@ function renderQueue(d) {
   nodes.push(addForm.node);
  } else if (S.qAddOpen) {
   const fc = el("section", "card spacer-bot");
-  fc.append(el("div", "card-label", "Enqueue Media, Playlist, or Profile URL"));
-  const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
+  fc.append(el("div", "card-label", "Enqueue Any Media, Playlist, Profile, or Filehost URL"));
+  const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "Paste any video, playlist, profile, filehost, or direct URL…"; uIn.value = S.qDraft.url;
   const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
   const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
   const presetState = queuePresetOptions(presets, S.qDraft.preset, "Default active preset");
@@ -271,29 +271,31 @@ function renderQueue(d) {
   pSel.value = presetState.value;
   rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
   pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
-  const f1 = el("div", "field"); f1.append(el("label", "", "Media / Playlist / Profile URL (http/https)"), uIn);
+  const f1 = el("div", "field"); f1.append(el("label", "", "URL (auto-detected at best quality)"), uIn);
   const gr = el("div", "form-grid");
   const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
   const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
-  const ladder = el("input"), target = el("input"), extractor = el("select"), limitIn = el("input"), probe = el("div", "probe-result");
-  ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor"; limitIn.dataset.role = "q-limit";
+  const ladder = el("input"), target = el("input"), limitIn = el("input"), probe = el("div", "probe-result");
+  ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; limitIn.dataset.role = "q-limit";
   ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
-  limitIn.type = "number"; limitIn.min = "1"; limitIn.max = "2000"; limitIn.placeholder = "50 (up to 2000)";
+  limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = "50 (or all, up to 2000)";
   limitIn.value = S.qDraft.limit || "";
   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
-  extractor.add(new Option("Direct URL", ""));
-  extractor.add(new Option("yt-dlp · Best (uncapped)", "best"));
-  for (const height of [2160, 1440, 1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
-  extractor.value = S.qDraft.quality || "";
-  extractor.onchange = () => { S.qDraft.quality = extractor.value; };
   for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
    input.value = S.qDraft[key] || "";
    input.oninput = () => { S.qDraft[key] = input.value; };
   }
-  gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor), field("Item limit (yt-dlp)", limitIn));
+  gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Item limit (albums/profiles)", limitIn));
   const fa = el("div", "toolbar");
   // Queue can refresh when returning to the tab, even with Add Job open.
   // Keep the metadata request/result on its draft rather than on a detached form.
+  const parseLimit = () => {
+   const lim = limitIn.value.trim();
+   if (!lim) return undefined;
+   if (lim.toLowerCase() === "all") return "all";
+   const num = Number(lim);
+   return Number.isInteger(num) && num >= 1 ? num : undefined;
+  };
   const paintProbe = (panel, button) => {
    if (!panel || !button) return;
    const state = S.qDraft.probe;
@@ -306,7 +308,7 @@ function renderQueue(d) {
    if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
    if (c) {
     const kindLbl = c.kind === "profile" ? "Profile / Channel" : c.kind === "playlist" ? "Playlist" : "Single video";
-    const truncNote = c.truncated ? " (limit reached — raise limit up to 2000)" : "";
+    const truncNote = c.truncated ? " (limit reached — enter 'all' or raise limit up to 2000)" : "";
     panel.append(
      el("strong", "", [kindLbl, c.title || c.extractor || "Collection"].filter(Boolean).join(" · ")),
      el("div", "", `Discovered ${c.total_discovered}${truncNote} · ${c.new_count} new · ${c.duplicate_count} duplicate(s) skipped`),
@@ -348,21 +350,14 @@ function renderQueue(d) {
     controller.signal.addEventListener("abort", onAbort, { once: true });
    });
    const probePayload = { url };
-   if (extractor.value) {
-    probePayload.yt = true;
-    const lim = limitIn.value.trim();
-    if (lim) probePayload.limit = Number(lim);
-   }
+   const lim = parseLimit();
+   if (lim !== undefined) probePayload.limit = lim;
    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
    try {
     const res = await Promise.race([req("/api/queue/probe_url", probePayload, controller.signal), stopped]);
     if (draft !== S.qDraft || draft.probe !== state) return;
     if (res.collection) {
      state.collection = res.collection;
-     if (!extractor.value) {
-      extractor.value = "best";
-      S.qDraft.quality = "best";
-     }
     } else if (res.inspection) {
      state.inspection = res.inspection;
     } else {
@@ -394,10 +389,11 @@ function renderQueue(d) {
     const payload = { url };
     if (ladder.value.trim()) payload.ladder = ladder.value.trim();
     if (target.value.trim()) payload.target_size = target.value.trim();
-    if (extractor.value) {
-     payload.yt = true;
-     payload.quality = extractor.value === "best" ? "best" : Number(extractor.value);
-     if (limitIn.value.trim()) payload.limit = Number(limitIn.value.trim());
+    const rawLim = limitIn.value.trim();
+    if (rawLim) {
+     const lim = parseLimit();
+     if (lim === undefined) { toast("Item limit must be a positive integer or 'all'.", "err"); return; }
+     payload.limit = lim;
     }
     if (pSel.value) {
      const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
@@ -415,7 +411,7 @@ function renderQueue(d) {
      if (res.collection) {
       toast(`Queued ${res.enqueued ?? 0} video(s) (${res.duplicates_skipped ?? 0} duplicate(s) skipped)`, "ok");
      } else {
-      toast(`Queued ${res.name || "direct URL"}`, "ok");
+      toast(`Queued ${res.name || "media URL"}`, "ok");
      }
      await refresh();
     } finally {
@@ -437,7 +433,7 @@ function renderQueue(d) {
    return true;
   }), "btn sm");
   fa.append(probeBtn, submitBtn, previewList, cancelBtn);
-  for (const control of [uIn, rIn, pSel, ladder, target, extractor, limitIn, submitBtn, previewList, cancelBtn]) {
+  for (const control of [uIn, rIn, pSel, ladder, target, limitIn, submitBtn, previewList, cancelBtn]) {
    control.disabled = Boolean(S.qAddBusy);
   }
   paintProbe(probe, probeBtn);

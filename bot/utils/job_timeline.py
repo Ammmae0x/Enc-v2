@@ -367,12 +367,21 @@ def build_replay_spec(
     }
 
 
-def snapshot(limit: int = 40) -> dict[str, Any]:
-    """Dashboard projection for /api/timelines."""
+def snapshot(limit: int = 40, *, job_id: str | None = None) -> dict[str, Any]:
+    """Dashboard projection for /api/timelines, optionally one retained job."""
+    enabled = is_enabled()
+    items = []
+    if enabled:
+        if job_id is None:
+            items = list_timelines(limit=limit)
+        elif job_id and len(job_id) <= 64:
+            row = get_timeline(job_id)
+            if row is not None:
+                items = [row]
     return {
-        "enabled": is_enabled(),
+        "enabled": enabled,
         "stages": list(STAGES),
         "max_jobs": MAX_JOBS,
         "max_events_per_job": MAX_EVENTS_PER_JOB,
-        "items": list_timelines(limit=limit) if is_enabled() else [],
+        "items": items,
     }

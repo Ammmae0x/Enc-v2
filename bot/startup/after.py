@@ -328,6 +328,11 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                 except Exception as exc:
                     failed = True
                     LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
+            # Persist opt-in local timelines within the existing shutdown budget.
+            from bot.utils import job_timeline
+
+            if job_timeline.is_enabled():
+                flush_tasks.append(("job_timelines", asyncio.to_thread(job_timeline.flush)))
             flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
             if callable(flush_mirrors):
                 flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))

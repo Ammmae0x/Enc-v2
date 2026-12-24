@@ -425,8 +425,9 @@ async def test_split_video_retry_resumes_at_part2_and_cleans_split_dir(tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(monkeypatch):
-    """P1: on_termination logs explicit ERROR and sets flush failure flag when save2db('queue') returns False."""
+@pytest.mark.parametrize("failed_store", ["queue_and_batches", "job_timelines"])
+async def test_shutdown_flush_state_logs_error_when_store_save_returns_false(monkeypatch, failed_store):
+    """Shutdown reports a failed queue or enabled timeline store flush."""
     orig_term = after_mod._terminating
     orig_qw = after_mod._queue_worker_task
     orig_flag = after_mod._shutdown_flush_failed
@@ -437,8 +438,9 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
     after_mod._queue_worker_task = None
 
     async def _fake_save_both(*_a, **_kw):
-        return False
+        return failed_store != "queue_and_batches"
 
+    timeline_flush = MagicMock(return_value=False)
     err_mock = MagicMock()
     try:
         with ExitStack() as stack:
@@ -450,6 +452,8 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
                 patch.object(after_mod.tele, "disconnect", AsyncMock()),
                 patch.object(after_mod.LOGS, "error", err_mock),
                 patch("bot.utils.db_utils.save2db_queue_and_batches", _fake_save_both),
+                patch("bot.utils.job_timeline.is_enabled", return_value=failed_store == "job_timelines"),
+                patch("bot.utils.job_timeline.flush", timeline_flush),
                 patch("bot.utils.db_utils.save2db2", AsyncMock(return_value=True)),
                 patch("bot.utils.db_utils.flush_mongo_mirrors", AsyncMock(return_value=None)),
                 patch("bot.workers.handlers.settings.save_settings_store", MagicMock()),
@@ -457,12 +461,13 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
                 stack.enter_context(p)
             await after_mod.on_termination(exit_process=False, send_goodbye=False)
 
+        assert timeline_flush.call_count == int(failed_store == "job_timelines")
         assert after_mod._shutdown_flush_failed is True
         assert getattr(_bot, "shutdown_flush_failed", False) is True
         assert any(
             "failed to flush" in str(call.args[0])
             and len(call.args) >= 3
-            and call.args[1] == "queue_and_batches"
+            and call.args[1] == failed_store
             and call.args[2] is False
             for call in err_mock.call_args_list
         )

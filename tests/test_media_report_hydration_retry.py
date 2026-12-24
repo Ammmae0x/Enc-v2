@@ -113,3 +113,34 @@ def test_calibration_write_failure_keeps_previous_bias(transient_media_store):
     write.return_value = True
     outcome = adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
     assert outcome["samples"] == 1
+
+
+def test_adaptive_prior_ignores_bad_legacy_rows_and_remuxes():
+    valid = {"name": "synthetic.mkv", "input_bytes": "1000", "output_bytes": "400",
+             "height": "1080", "codec": "libx265", "preset": "fast", "crf": "28"}
+    priors = adaptive_brain.load_historical_priors([
+        {**valid, "input_bytes": "bad"},
+        {**valid, "output_bytes": float("inf")},
+        {**valid, "input_bytes": True},
+        {**valid, "remuxed": True, "output_bytes": "1000"},
+        {**valid, "status": "failed"},
+        valid,
+    ])
+    assert len(priors) == 1
+    assert next(iter(priors.values())) == {"count": 1, "avg_ratio": 0.4, "avg_crf": 28.0}
+
+
+def test_legacy_calibration_snapshot_keeps_unknown_accuracy_unknown(monkeypatch):
+    monkeypatch.setattr(adaptive_brain, "_loaded", True)
+    monkeypatch.setattr(adaptive_brain, "_calibration", {
+        "measured": {"count": "2", "ratio_bias": "1.1", "mape_pct": "10", "updated_at": "4"},
+        "old-unmeasured": {"count": 1, "ratio_bias": 1.0, "mape_pct": "bad", "updated_at": None},
+        "bad": {"count": "invalid", "ratio_bias": 1.0},
+    })
+    report = adaptive_brain.calibration_snapshot()
+    assert report["total_samples"] == 3
+    assert report["buckets"] == 2
+    assert report["avg_error_pct"] == 10.0
+    assert report["accuracy_pct"] == 90.0
+    assert report["items"][1]["mape_pct"] is None
+    assert set(adaptive_brain._calibration) == {"measured", "old-unmeasured", "bad"}

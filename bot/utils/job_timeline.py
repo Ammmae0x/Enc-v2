@@ -63,7 +63,7 @@ def _clean_float(val: Any, ndigits: int = 2) -> float | None:
         return None
     try:
         num = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     import math
     if not math.isfinite(num):
@@ -76,7 +76,7 @@ def _clean_int(val: Any) -> int | None:
         return None
     try:
         num = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return num if num >= 0 else None
 
@@ -139,6 +139,8 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
 
 def _history_links(meta: dict[str, Any]) -> list[str]:
     """Keep older completed media linked even if a job has multiple passes."""
+    if not isinstance(meta, dict):
+        return []
     existing = meta.get("history_ids")
     ids = [hid for hid in existing if isinstance(hid, str) and hid] if isinstance(existing, list) else []
     latest = meta.get("history_id")
@@ -148,7 +150,7 @@ def _history_links(meta: dict[str, Any]) -> list[str]:
 
 
 def _copy_timeline_meta(meta: dict[str, Any]) -> dict[str, Any]:
-    copy = dict(meta)
+    copy = dict(meta) if isinstance(meta, dict) else {}
     if "history_ids" in copy:
         copy["history_ids"] = _history_links(copy)
     return copy
@@ -181,9 +183,12 @@ def record_event(
     if stage_norm not in STAGES:
         raise ValueError(f"Unsupported timeline stage: {stage_norm!r}")
 
+    event_ts = _clean_float(ts if ts is not None else time.time(), 3)
+    if event_ts is None:
+        return None
     ev: dict[str, Any] = {
         "stage": stage_norm,
-        "ts": round(float(ts if ts is not None else time.time()), 3),
+        "ts": event_ts,
     }
     dur_i = _clean_int(duration_ms)
     if dur_i is not None:
@@ -219,7 +224,9 @@ def record_event(
         entry["updated_at"] = ev["ts"]
         entry["status"] = stage_norm
         if isinstance(meta, dict) and meta:
-            entry_meta = entry.setdefault("meta", {})
+            if not isinstance(entry.get("meta"), dict):
+                entry["meta"] = {}
+            entry_meta = entry["meta"]
             history_id = meta.get("history_id")
             if isinstance(history_id, str) and history_id:
                 history_id = history_id[:160]

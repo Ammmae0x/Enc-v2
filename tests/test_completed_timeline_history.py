@@ -63,3 +63,17 @@ def test_multi_pass_timeline_retains_each_completed_history_identity(monkeypatch
         ]
     finally:
         job_timeline.reset_memory()
+
+
+def test_invalid_timeline_measurements_do_not_create_unserializable_records(monkeypatch):
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
+    job_timeline.reset_memory()
+    try:
+        assert job_timeline.record_event("bad", "encoded", ts=float("nan")) is None
+        event = job_timeline.record_event(
+            "valid", "encoded", duration_ms=float("inf"), avg_fps=float("nan"),
+            peak_ram_mb=float("inf"), ts=123.0,
+        )["events"][-1]
+        assert event == {"stage": "encoded", "ts": 123.0}
+    finally:
+        job_timeline.reset_memory()

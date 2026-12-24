@@ -206,7 +206,7 @@ function renderOps(d) {
   // Keep native input, caret, focus and mobile keyboard during full polling.
   bar = el("div", "toolbar ops-log-filters");
   const sr = el("input", "grow");
-  sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
+  sr.type = "search"; sr.placeholder = "Filter logs (quote an exact phrase)…"; sr.value = S.opsSearch;
   sr.setAttribute("aria-label", "Filter logs by logger or message");
   const lvlSel = el("select", "ops-level-select"); lvlSel.setAttribute("aria-label", "Log level filter");
   for (const lv of ["ALL", "ISSUES", "INFO", "WARN", "ERROR"]) {
@@ -221,7 +221,7 @@ function renderOps(d) {
   sr.addEventListener("input", () => { S.opsSearch = sr.value; S.opsLogDraw?.(false); });
   lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; S.opsLogDraw?.(false); });
   autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
-  bar.append(sr, lvlSel, autoLbl);
+  bar.append(sr, lvlSel, autoLbl, el("span", "kpi-meta ops-log-match-count"));
  }
 
  const insights = root.querySelector(".ops-log-insights") || el("section", "card ops-log-insights");
@@ -255,7 +255,8 @@ function renderOps(d) {
  }
  const host = root.querySelector(".ops-log-host") || el("div", "ops-log-host");
  const draw = (keepPosition = true) => {
-  const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
+  const terms = Array.from(S.opsSearch.toLowerCase().matchAll(/"([^"]+)"|(\S+)/g), match => match[1] ?? match[2]);
+  const lv = S.opsLevel;
   const src = S.liveLogs;
   logTitle.textContent = `Live Bot Log Tail (${src.length})`;
   const digest = opsLogSummary(src);
@@ -279,8 +280,12 @@ function renderOps(d) {
    const rl = String(r.level || "INFO").toUpperCase(), severity = opsSeverity(rl);
    if (lv === "ISSUES" && severity !== "WARN" && severity !== "ERROR") return false;
    if (lv !== "ALL" && lv !== "ISSUES" && severity !== lv) return false;
-   return !q || `${rl} ${r.logger} ${r.message}`.toLowerCase().includes(q);
+   const searchable = `${rl} ${r.logger} ${r.message}`.toLowerCase();
+   return terms.every(term => searchable.includes(term));
   });
+  const matchCount = bar.querySelector(".ops-log-match-count");
+  const countText = `Showing ${rows.length} of ${src.length} entries`;
+  if (matchCount && matchCount.textContent !== countText) matchCount.textContent = countText;
   if (!rows.length) { host.replaceChildren(el("div", "empty-state", src.length ? "No log entries match your filter." : "No log events captured yet.")); return; }
   // Anchor the paused viewport to the log sequence, not its list index:
   // the bounded ring can discard older rows as new entries arrive.

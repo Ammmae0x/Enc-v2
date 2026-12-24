@@ -77,7 +77,7 @@ assert.equal(walk(root).find(n=>n.tag==="input" && n.type==="search"),filter,"fu
 assert.equal(walk(root).find(n=>n.tag==="select"),level,"full polling must keep the native level selector");
 assert.equal(filter.value,"line ");
 assert.deepEqual([filter.selectionStart,filter.selectionEnd],[2,4]);
-filter.value="line 2";filter.events.input();
+filter.value='"line 2"';filter.events.input();
 assert.ok(list().children.every(n=>walk(n).find(c=>c.cls==="log-msg").textContent.includes("line 2")),"retained control must target the newest log snapshot");
 filter.value="";filter.events.input();
 S.liveLogs=[record(1,"ERROR"),record(2,"CRITICAL"),record(3,"WARNING")];
@@ -107,3 +107,30 @@ chip("WARN").events.click();assert.equal(list().children.length,2);
 chip("ERROR").events.click();assert.equal(list().children.length,2);
 env.draw({logs:S.liveLogs.map(r=>({...r}))});
 assert.equal(walk(root).find(n=>n.dataset.level==="ERROR"),chip("ERROR"),"quick filter retains its native node while polling");
+
+// Search by several terms (logger, error text and level) without requiring
+// them to be adjacent in the formatted message. Counts distinguish the
+// retained log tail from the number of currently visible rows.
+S.liveLogs=[
+ {seq:10,level:"ERROR",logger:"worker.fixture",message:"Task failed: timeout",ts:10},
+ {seq:11,level:"WARNING",logger:"worker.fixture",message:"Task timeout",ts:11},
+ {seq:12,level:"ERROR",logger:"other",message:"Task cancelled",ts:12},
+];
+S.opsLevel="ALL"; S.opsAutoScroll=false;
+filter.value="timeout error worker";filter.events.input();
+assert.ok(list(),"multi-term search must find a non-adjacent logger/level/message match");
+assert.deepEqual(list().children.map(n=>n.dataset.logSeq),["10"]);
+assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 1 of 3 entries");
+filter.value='"task failed" error';filter.events.input();
+assert.deepEqual(list().children.map(n=>n.dataset.logSeq),["10"]);
+filter.value='"timeout error"';filter.events.input();
+assert.equal(list(),null,"quoted terms retain exact phrase matching");
+filter.value="missing term";filter.events.input();
+assert.equal(list(),null);
+assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 0 of 3 entries");
+filter.value="";filter.events.input();
+chip("ERROR").events.click();
+assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 2 of 3 entries");
+S.liveLogs.push({seq:13,level:"ERROR",logger:"worker.fixture",message:"Task failed again",ts:13});
+S.opsLogDraw();
+assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 3 of 4 entries");

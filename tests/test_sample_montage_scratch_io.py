@@ -54,3 +54,61 @@ async def test_failed_sample_concat_keeps_scratch_for_caller_cleanup(monkeypatch
         await sample_utils.generate_sample_montage(str(src), str(work), opts, prefetched_meta=meta)
     assert len(list(work.glob("seg_*.mp4"))) == 3
     assert src.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("segments,packaging", [
+    (1, "copy"), (1, "aac"), (1, "mkv"),
+    (3, "copy"), (3, "aac"), (3, "mkv"),
+])
+async def test_fast_montage_releases_scratch_after_success(monkeypatch, tmp_path, segments, packaging):
+    work = tmp_path / "work"
+    work.mkdir()
+    src = tmp_path / "source.mp4"
+    src.write_bytes(b"original")
+    unrelated = work / "keep.txt"
+    unrelated.write_text("keep")
+
+    async def encode(argv, **kwargs):
+        dest = Path(argv[-1])
+        if dest.name.startswith("seg_"):
+            dest.write_bytes(b"simulated clip")
+            return 0, "", ""
+        assert len(list(work.glob("seg_*.mkv"))) == segments
+        if dest.suffix == ".mp4" and (packaging == "mkv" or packaging == "aac" and "aac" not in argv):
+            return 1, "", "simulated unsupported mux"
+        dest.write_bytes(b"finished montage")
+        return 0, "", ""
+
+    monkeypatch.setattr(sample_utils, "run_subprocess_exec", encode)
+    opts = sample_utils.SampleOptions(total_duration=12, segments=segments, stamp=False, fast=True)
+    meta = {"duration": 120, "width": 1920, "height": 1080, "has_audio": True}
+    result, planned, _ = await sample_utils.generate_sample_montage(str(src), str(work), opts, prefetched_meta=meta)
+    assert len(planned) == segments
+    assert Path(result).suffix == (".mkv" if packaging == "mkv" else ".mp4")
+    assert Path(result).read_bytes() == (b"simulated clip" if packaging == "mkv" and segments == 1 else b"finished montage")
+    assert src.read_bytes() == b"original"
+    assert unrelated.read_text() == "keep"
+    assert not list(work.glob("seg_*.mkv"))
+    assert not (work / "concat.txt").exists()
+
+
+async def test_fast_montage_failure_preserves_scratch(monkeypatch, tmp_path):
+    work = tmp_path / "work"
+    src = tmp_path / "source.mp4"
+    src.write_bytes(b"original")
+
+    async def encode(argv, **kwargs):
+        dest = Path(argv[-1])
+        if dest.name.startswith("seg_"):
+            dest.write_bytes(b"simulated clip")
+            return 0, "", ""
+        return 1, "", "simulated concat failure"
+
+    monkeypatch.setattr(sample_utils, "run_subprocess_exec", encode)
+    opts = sample_utils.SampleOptions(total_duration=12, segments=3, stamp=False, fast=True)
+    meta = {"duration": 120, "width": 1920, "height": 1080, "has_audio": True}
+    with pytest.raises(RuntimeError, match="Sample concat failed"):
+        await sample_utils.generate_sample_montage(str(src), str(work), opts, prefetched_meta=meta)
+    assert len(list(work.glob("seg_*.mkv"))) == 3
+    assert (work / "concat.txt").is_file()
+    assert src.read_bytes() == b"original"

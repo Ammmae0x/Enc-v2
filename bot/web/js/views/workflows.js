@@ -44,15 +44,20 @@ function renderPresets(d) {
   const gr = el("div", "form-grid");
   const nIn = el("input"); nIn.type = "text"; nIn.placeholder = "hevc720_custom"; nIn.value = ed.name || "";
   const dIn = el("input"); dIn.type = "text"; dIn.placeholder = "Short description"; dIn.value = ed.description || "";
-  const f1 = el("div", "field"); f1.append(el("label", "", "Preset Name ([a-z0-9_-])"), nIn);
-  const f2 = el("div", "field"); f2.append(el("label", "", "Description"), dIn);
+  nIn.id = "preset-editor-name"; dIn.id = "preset-editor-description";
+  const nLabel = el("label", "", "Preset Name ([a-z0-9_-])"); nLabel.htmlFor = nIn.id;
+  const dLabel = el("label", "", "Description"); dLabel.htmlFor = dIn.id;
+  const f1 = el("div", "field"); f1.append(nLabel, nIn);
+  const f2 = el("div", "field"); f2.append(dLabel, dIn);
   gr.append(f1, f2);
   const cIn = el("textarea"); cIn.placeholder = 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 "{}" -y'; cIn.value = ed.command || "";
   for (const [input, key] of [[nIn, "name"], [dIn, "description"], [cIn, "command"]]) {
    input.dataset.role = "pre-" + key;
    input.addEventListener("input", () => { ed[key] = input.value; ed.dirty = true; });
   }
-  const f3 = el("div", "field"); f3.append(el("label", "", "FFmpeg Command Template (dry-run validated)"), cIn);
+  cIn.id = "preset-editor-command";
+  const cLabel = el("label", "", "FFmpeg Command Template (dry-run validated)"); cLabel.htmlFor = cIn.id;
+  const f3 = el("div", "field"); f3.append(cLabel, cIn);
   const fa = el("div", "toolbar");
   fa.append(
    btn("Validate & Save", async () => {

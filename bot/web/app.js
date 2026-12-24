@@ -1,12 +1,13 @@
 import { initStorePrefs, extractTelegramInitData, syncTelegramTheme } from "./js/store.js";
 import { initUI } from "./js/ui.js";
 import { exchangeTelegramInitData } from "./js/api.js";
-import { initNav, initRouter, syncNav, connectSSE, refresh } from "./js/router.js";
+import { initNav, initQuickNav, initRouter, syncNav, connectSSE, refresh } from "./js/router.js";
 
 initStorePrefs();
 syncTelegramTheme();
 initUI();
 initNav();
+initQuickNav();
 initRouter();
 
 if ("serviceWorker" in navigator) {

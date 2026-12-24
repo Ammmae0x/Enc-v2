@@ -42,6 +42,19 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
    return route.fulfill({contentType:"application/json",body:JSON.stringify(responses[p]||{})});
   });
   await page.goto("http://enc-dashboard-fixture.test/");
+  const quick=page.getByRole("button",{name:"Jump to",exact:true});
+  await quick.click();
+  const dialog=page.getByRole("dialog",{name:"Jump to a section"});
+  await dialog.getByRole("searchbox").fill("logs error");
+  assert.equal(await dialog.locator(".quick-nav-result").count(),1);
+  await dialog.getByRole("searchbox").press("Enter");
+  await page.waitForFunction(()=>document.querySelector("#view-title")?.textContent==="Operations");
+  assert.equal(await dialog.isVisible(),false);
+  await quick.click();
+  await dialog.getByRole("searchbox").fill("overview");
+  await dialog.getByRole("searchbox").press("Escape");
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(await quick.evaluate(el=>document.activeElement===el),true);
   const go=async(id,label,primary)=>{
    const desktop=width>=900;
    if(!desktop&&!primary)await page.getByRole("button",{name:"More",exact:true}).click();

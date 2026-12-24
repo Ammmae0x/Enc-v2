@@ -510,8 +510,9 @@ def dry_run(
 
 def list_workflows(*, include_legacy: bool = True) -> list[dict[str, Any]]:
     with _lock:
-        _ensure_loaded_locked()
-        rows = [dict(r) for r in _workflows]
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Workflow storage could not be loaded")
+        rows = deepcopy(_workflows)
     if include_legacy:
         rows.extend(import_legacy_autorules())
     return rows

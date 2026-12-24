@@ -41,3 +41,25 @@ async def test_history_commit_links_only_confirmed_delivery(monkeypatch, save_su
     finally:
         job_timeline.reset_memory()
         storyboard.reset_memory()
+
+
+def test_multi_pass_timeline_retains_each_completed_history_identity(monkeypatch):
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
+    job_timeline.reset_memory()
+    try:
+        job_timeline.record_event("same-job", "delivered", meta={"history_id": "first-result"})
+        job_timeline.record_event("same-job", "encoded")
+        job_timeline.record_event("same-job", "delivered", meta={"history_id": "second-result"})
+        first = job_timeline.get_timeline("first-result")
+        second = job_timeline.get_timeline("second-result")
+        assert first["job_id"] == second["job_id"] == "same-job"
+        assert first["meta"]["history_ids"] == ["first-result", "second-result"]
+        assert [e["history_id"] for e in first["events"] if e["stage"] == "delivered"] == [
+            "first-result", "second-result",
+        ]
+        first["meta"]["history_ids"].clear()
+        assert job_timeline.get_timeline("first-result")["meta"]["history_ids"] == [
+            "first-result", "second-result",
+        ]
+    finally:
+        job_timeline.reset_memory()

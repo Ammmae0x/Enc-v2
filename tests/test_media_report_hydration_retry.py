@@ -91,3 +91,25 @@ def test_calibration_retry_preserves_other_buckets(transient_media_store):
     recover()
     adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
     assert set(write.call_args.kwargs["adaptive_calibration"]) == {"old-bucket", "new-bucket"}
+
+
+def test_workflow_snapshot_does_not_silently_fingerprint_empty_rules(transient_media_store):
+    recover, write = transient_media_store
+    with pytest.raises(RuntimeError):
+        workflow_engine.list_workflows(include_legacy=False)
+    write.assert_not_called()
+    recover()
+    assert [r["id"] for r in workflow_engine.list_workflows(include_legacy=False)] == ["old-workflow"]
+
+
+def test_calibration_write_failure_keeps_previous_bias(transient_media_store):
+    recover, write = transient_media_store
+    recover()
+    decision = {"bucket_key": "new-bucket", "predicted_output_mb": 1.0}
+    write.return_value = False
+    with pytest.raises(RuntimeError):
+        adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
+    assert set(adaptive_brain._calibration) == {"old-bucket"}
+    write.return_value = True
+    outcome = adaptive_brain.record_actual_outcome(decision, 1048576, persist=True)
+    assert outcome["samples"] == 1

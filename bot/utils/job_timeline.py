@@ -137,6 +137,23 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
             _loaded = False
 
 
+def _history_links(meta: dict[str, Any]) -> list[str]:
+    """Keep older completed media linked even if a job has multiple passes."""
+    existing = meta.get("history_ids")
+    ids = [hid for hid in existing if isinstance(hid, str) and hid] if isinstance(existing, list) else []
+    latest = meta.get("history_id")
+    if isinstance(latest, str) and latest not in ids:
+        ids.append(latest)
+    return list(dict.fromkeys(ids))[-MAX_EVENTS_PER_JOB:]
+
+
+def _copy_timeline_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    copy = dict(meta)
+    if "history_ids" in copy:
+        copy["history_ids"] = _history_links(copy)
+    return copy
+
+
 def record_event(
     job_id: str,
     stage: str,
@@ -203,6 +220,15 @@ def record_event(
         entry["status"] = stage_norm
         if isinstance(meta, dict) and meta:
             entry_meta = entry.setdefault("meta", {})
+            history_id = meta.get("history_id")
+            if isinstance(history_id, str) and history_id:
+                history_id = history_id[:160]
+                history_links = _history_links(entry_meta)
+                history_links = [hid for hid in history_links if hid != history_id] + [history_id]
+                entry_meta["history_ids"] = history_links[-MAX_EVENTS_PER_JOB:]
+                entry_meta["history_id"] = history_id
+                if stage_norm == "delivered":
+                    ev["history_id"] = history_id
             for key in (
                 "name",
                 "preset",
@@ -212,7 +238,6 @@ def record_event(
                 "input_bytes",
                 "output_bytes",
                 "saved_pct",
-                "history_id",
                 "source_chat",
                 "source_msg",
                 "adaptive_mode",
@@ -227,7 +252,7 @@ def record_event(
         if len(events) > MAX_EVENTS_PER_JOB:
             del events[:-MAX_EVENTS_PER_JOB]
         _trim_store_locked()
-        snapshot = dict(entry, events=list(events), meta=dict(entry.get("meta") or {}))
+        snapshot = dict(entry, events=[dict(event) for event in events], meta=_copy_timeline_meta(entry.get("meta") or {}))
         if persist:
             _persist_locked()
     return snapshot
@@ -262,14 +287,14 @@ def get_timeline(job_id: str) -> dict[str, Any] | None:
         row = _jobs.get(target)
         if row is None:
             for item in reversed(_jobs.values()):
-                if (item.get("meta") or {}).get("history_id") == target:
+                if target in _history_links(item.get("meta") or {}):
                     row = item
                     break
         if row is None:
             return None
         return {
             **row,
-            "meta": dict(row.get("meta") or {}),
+            "meta": _copy_timeline_meta(row.get("meta") or {}),
             "events": [dict(e) for e in (row.get("events") or ())],
         }
 
@@ -284,7 +309,7 @@ def list_timelines(limit: int = 40) -> list[dict[str, Any]]:
         return [
             {
                 **row,
-                "meta": dict(row.get("meta") or {}),
+                "meta": _copy_timeline_meta(row.get("meta") or {}),
                 "events": [dict(e) for e in (row.get("events") or ())],
             }
             for row in items

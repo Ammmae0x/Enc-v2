@@ -352,16 +352,16 @@ def record_actual_outcome(
             "last_delta_mb": delta_mb,
             "updated_at": round(time.time(), 1),
         }
-        _calibration[key] = updated
-        if len(_calibration) > MAX_CALIBRATION_BUCKETS:
-            oldest = min(_calibration, key=lambda k: _calibration[k].get("updated_at", 0))
-            _calibration.pop(oldest, None)
-        if persist:
-            try:
-                local_db_utils._commit(**{CALIBRATION_STORE_KEY: dict(_calibration)})
-            except Exception as exc:  # noqa: BLE001
-                import logging
-                logging.getLogger(__name__).debug("Failed to persist adaptive calibration: %s", exc)
+        staged = dict(_calibration)
+        staged[key] = updated
+        if len(staged) > MAX_CALIBRATION_BUCKETS:
+            oldest = min(staged, key=lambda k: staged[k].get("updated_at", 0))
+            staged.pop(oldest, None)
+        if persist and local_db_utils._commit(**{CALIBRATION_STORE_KEY: staged}) is False:
+            # Do not publish a new in-memory calibration that was never saved.
+            raise RuntimeError("Calibration storage unavailable")
+        _calibration.clear()
+        _calibration.update(staged)
 
     return {
         "bucket_key": key,

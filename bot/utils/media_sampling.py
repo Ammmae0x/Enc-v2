@@ -141,10 +141,37 @@ async def edges(src, d, max_pct=15):
     if d < 60:
         return 0, 0
     values = []
+    local_input = await file_io(os.path.isfile, src)
     for tail in (False, True):
+        seek = d - 20 if tail else 0
+        if local_input:
+            # A trim requires *both* black pictures and silence. For a local
+            # file with no silence events at all in this exact window, decoding
+            # 20 seconds of video cannot contribute a valid trim. Keep the
+            # original combined probe for any possible silence or probe error.
+            try:
+                silence_log = await run(
+                    "-ss", seek, "-i", src,
+                    "-map", "0:a:0", "-vn", "-sn", "-dn", "-t", 20,
+                    "-af", "silencedetect=n=-50dB:d=0.75", "-f", "null", "-",
+                    timeout=5,
+                )
+            except (RuntimeError, OSError, TimeoutError):
+                pass
+            else:
+                # Require a positive decoded-audio summary as evidence that
+                # the precheck actually ran. Missing/truncated diagnostics
+                # fall back instead of treating unknown audio as active.
+                saw_audio = re.search(
+                    r"\bvideo:\s*0(?:KiB|kB|B)\s+audio:\s*[1-9]\d*(?:\.\d+)?(?:KiB|kB|B)\b",
+                    silence_log, re.IGNORECASE,
+                )
+                if saw_audio and "silence_start:" not in silence_log and "silence_end:" not in silence_log:
+                    values.append(0)
+                    continue
         log = await run(
             "-ss",
-            d - 20 if tail else 0,
+            seek,
             "-i",
             src,
             # This policy is limited to the primary picture and sole audio track.

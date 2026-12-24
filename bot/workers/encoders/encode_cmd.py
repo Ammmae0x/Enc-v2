@@ -690,11 +690,13 @@ def apply_cgroup_tune(
     rewritten = list(tokens)
     notes: list[str] = []
     inject: list[str] = []
-    # A bounded output encoder does not bound decoders. On the smallest
-    # containers, default the main input's video decoders to the same limit.
-    # Put this before explicit stream-specific input options so they retain
-    # precedence; existing generic/all-video options are already capped.
-    inject_decoder = ultra_low_ram and first_in_idx is not None and not any(
+    # FFmpeg decoder auto-threading can follow host CPU visibility rather
+    # than the container quota. Even a 2–4 GiB / 2-vCPU container can spend
+    # hundreds of MiB on 4K decoder frame buffers before scaling to 720p.
+    # Preserve explicit stream-specific overrides and the existing behavior
+    # for larger CPU budgets; do not change encoder or filter parameters.
+    bound_decoder = ultra_low_ram or (low_ram and vcpus <= 2)
+    inject_decoder = bound_decoder and first_in_idx is not None and not any(
         t_idx < first_in_idx and rewritten[t_idx - 1].lower() in ("-threads", "-threads:v")
         for t_idx in thread_val_indices
     )

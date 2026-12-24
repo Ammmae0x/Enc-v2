@@ -821,6 +821,8 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
             return f"Forbidden FFmpeg flag in template: `{tok}`."
         if _is_filter_flag(base_flag):
             fval = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
+            if "{}" in fval:
+                return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{fval}`)."
             if _FORBIDDEN_FILTER_KEY_RE.search(fval):
                 return f"Forbidden file-accessing filter option in `{tok}`."
             if _DISALLOWED_PROTO_RE.search(fval):
@@ -830,6 +832,8 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
         if _is_metadata_flag(base_flag):
             if "=" in tok:
                 mval = tok.split("=", 1)[1]
+                if "{}" in mval:
+                    return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{tok}`)."
                 if not _METADATA_KV_RE.fullmatch(mval):
                     return f"Invalid `-metadata` argument in template: `{tok}`."
                 if _DISALLOWED_PROTO_RE.search(mval):
@@ -839,6 +843,8 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
             if i + 1 >= n:
                 return f"Missing metadata key=value after `{tok}`."
             mval = str(ff_tokens[i + 1])
+            if "{}" in mval:
+                return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{mval}`)."
             if not _METADATA_KV_RE.fullmatch(mval):
                 return f"Invalid `-metadata` value in template: `{mval}`."
             if _DISALLOWED_PROTO_RE.search(mval):

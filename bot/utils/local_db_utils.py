@@ -258,9 +258,9 @@ def _commit(**stores):
                     "Cannot commit %s to MongoDB store.", list(stores)
                 )
         return False
-    from .sqlite_state import WriteReceipt
+    from .sqlite_state import WriteReceipt, _receipt as _active_receipt_var
 
-    receipt = WriteReceipt()
+    receipt = WriteReceipt() if _active_receipt_var.get() is None else None
     reserved_seqs = None
     try:
         with _local_db_lock:
@@ -275,7 +275,10 @@ def _commit(**stores):
                         blocked,
                     )
                     return False
-            receipt.run(lambda: cur.write(**stores))
+            if receipt is not None:
+                receipt.run(lambda: cur.write(**stores))
+            else:
+                cur.write(**stores)
             if builtin_updates:
                 from . import db_utils
 
@@ -288,6 +291,8 @@ def _commit(**stores):
         return False
     if reserved_seqs:
         def _rollback_if_latest(db_mod) -> None:
+            if receipt is None:
+                return
             try:
                 with _local_db_lock:
                     if _state is not None and db_mod.is_latest_mongo_store_seq(reserved_seqs):

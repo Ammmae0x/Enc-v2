@@ -28,3 +28,22 @@ const allGrowth=env.draw([{date:"2026-01-01",saved_gb:-5,jobs:1}]).children[0];
 assert.ok(allGrowth.children.some(c=>c.attrs.class==="chart-bar negative"));
 const invalid=JSON.stringify(env.draw([{saved_gb:NaN},{saved_gb:Infinity},{saved_gb:null}]));
 assert.ok(!invalid.includes("NaN")&&!invalid.includes("Infinity"));
+
+// Daily buckets are rounded to 0.001 GB by the backend (1 MB). Small but
+// nonzero changes must not be labelled zero, even on mobile without hover.
+const tiny=env.draw([
+ {date:"2026-01-01",saved_gb:0.001,jobs:1},
+ {date:"2026-01-02",saved_gb:-0.049,jobs:2},
+ {date:"2026-01-03",saved_gb:0.024,jobs:1},
+]).children[0];
+const labels=tiny.children.filter(c=>c.attrs.class==="chart-val num").map(c=>c.textContent);
+assert.deepEqual(labels,["0.001","-0.049","0.024"]);
+const tinyBars=tiny.children.filter(c=>c.tag==="rect");
+assert.match(tinyBars[0].children[0].textContent,/0\.001 GB saved/);
+assert.match(tinyBars[1].children[0].textContent,/-0\.049 GB net savings/);
+assert.match(tiny.attrs["aria-label"],/2026-01-02: -0\.049 GB net savings \(output grew\) \(2 jobs\)/);
+// Labels for the largest growth day need breathing room above its date.
+const growthValue=allGrowth.children.find(c=>c.attrs.class==="chart-val num");
+const growthDate=allGrowth.children.find(c=>c.attrs.class==="chart-lbl num");
+assert.ok(Number(growthDate.attrs.y)-Number(growthValue.attrs.y)>=16,
+ "reserve space between the value and date labels on the largest negative bar");

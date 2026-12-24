@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from . import transcode as tc
 
@@ -93,6 +94,62 @@ def _merge_ffmpeg_filter_arg(
             return out
     out[output_idx:output_idx] = [flag, expr]
     return out
+
+
+def _studio_selected_track_metadata(cmd: list[str], output_path: str, profile: dict):
+    """Return source track metadata in known output order, not original order."""
+    output_idx = _studio_output_index(cmd, output_path)
+    if output_idx is None:
+        return None, None, False, ["Studio output mapping is unknown"]
+    opts = cmd[_studio_output_start(cmd, output_idx):output_idx]
+    specs = []
+    for i, token in enumerate(opts):
+        if token == "-map" and i + 1 < len(opts):
+            specs.append(opts[i + 1])
+        elif token.startswith("-map="):
+            specs.append(token.split("=", 1)[1])
+    audio = profile.get("audio_streams")
+    subs = profile.get("subtitle_streams")
+    audio = audio if isinstance(audio, list) and all(isinstance(s, dict) for s in audio) else None
+    subs = subs if isinstance(subs, list) and all(isinstance(s, dict) for s in subs) else None
+    if not specs:
+        # FFmpeg's automatic selection may choose any of several tracks.
+        # Only a single known source track can be labeled unambiguously.
+        if any(token == "-i" for token in cmd[:_studio_output_start(cmd, output_idx) - 2]):
+            return None, None, False, ["Studio track metadata skipped for automatic multi-input mapping"]
+        warnings = []
+        if (audio is not None and len(audio) > 1) or (subs is not None and len(subs) > 1):
+            warnings.append("Studio track metadata skipped for ambiguous automatic track selection")
+        return (
+            [] if "-an" in opts else audio if audio is not None and len(audio) <= 1 else None,
+            [] if "-sn" in opts else subs if subs is not None and len(subs) <= 1 else None,
+            False, warnings,
+        )
+    if not all(re.fullmatch(r"-?0(?::(?:[avstd]|[avstd]:[0-9]+|[0-9]+))?\??", spec, flags=re.IGNORECASE)
+               for spec in specs):
+        return None, None, True, ["Studio track metadata skipped for unsupported explicit mapping"]
+
+    # Match using the same selection routine as /tracks. Absolute stream
+    # numbers, optional maps, exclusions and reordering have one meaning.
+    def indexed(streams):
+        return streams is not None and all(type(s.get("index")) is int for s in streams)
+
+    valid_audio, valid_subs = indexed(audio), indexed(subs)
+    match_profile = {"audio_streams": audio if valid_audio else [], "subtitle_streams": subs if valid_subs else []}
+    map_args = [token for spec in specs for token in ("-map", spec)]
+    kept_audio, kept_subs = tc._extract_map_kept_stream_indices(map_args, match_profile)
+
+    def select(streams, kept, valid, disabled):
+        if disabled:
+            return []
+        if not valid or kept is None:
+            return None
+        by_index = {s["index"]: s for s in streams}
+        return [by_index[i] for i in kept if i in by_index]
+
+    mapped_audio = select(audio, kept_audio, valid_audio, "-an" in opts)
+    mapped_subs = select(subs, kept_subs, valid_subs, "-sn" in opts)
+    return mapped_audio, mapped_subs, bool(mapped_subs) or mapped_subs is None, []
 
 
 def _apply_studio_plan_to_command(cmd: list[str], plan, output_path: str) -> tuple[list[str], list[str]]:
@@ -237,11 +294,21 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             pol = ctx.policies or {}
             wf_overrides = wf_pp if isinstance(wf_pp, dict) else {}
             out_ext = tc.os.path.splitext(str(ctx.out or ".mkv"))[1].lstrip(".").lower() or "mkv"
-            has_sub_map = any(
-                str(tok).startswith(("0:s", "0:S")) for tok in cmd
+            audio_streams, subtitle_streams, has_sub_map, mapping_warnings = _studio_selected_track_metadata(
+                cmd, str(ctx.out or ""), meta,
             )
+            loudness = str(wf_overrides.get("loudness_profile") or pol.get("studio_loudness_profile", "passthrough"))
+            downmix = bool(wf_overrides.get("dialogue_boost_downmix", pol.get("studio_dialogue_boost_downmix", False)))
+            if audio_streams == []:
+                loudness = "passthrough"
+                downmix = False
+            elif downmix and audio_streams is not None and len(audio_streams) > 1:
+                # One shared -af must be valid for every selected audio stream.
+                if any(int(stream.get("channels") or 0) < 6 for stream in audio_streams):
+                    downmix = False
+                    mapping_warnings.append("Studio dialogue downmix skipped for mixed audio layouts")
             has_sub_burn = any(
-                "subtitles=" in str(tok) or "ass=" in str(tok) for tok in cmd
+                re.search(r"(?:^|[,;\]])(?:subtitles|ass)=", str(tok)) for tok in cmd
             ) or bool((ctx.decisions or {}).get("subtitle_burn_in"))
             plan = await tc.asyncio.to_thread(
                 media_studio_pipeline.build_studio_plan,
@@ -251,17 +318,17 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 denoise_preset=str(wf_overrides.get("denoise_preset") or pol.get("studio_denoise_preset", "off")),
                 auto_deinterlace=bool(wf_overrides.get("auto_deinterlace", pol.get("auto_deinterlace", False))),
                 interlaced_detected=bool(ctx.decisions.get("interlaced", meta.get("interlaced", False))),
-                loudness_profile=str(wf_overrides.get("loudness_profile") or pol.get("studio_loudness_profile", "passthrough")),
-                dialogue_boost_downmix=bool(wf_overrides.get("dialogue_boost_downmix", pol.get("studio_dialogue_boost_downmix", False))),
-                audio_streams=meta.get("audio_streams") if isinstance(meta.get("audio_streams"), list) else None,
-                subtitle_streams=meta.get("subtitle_streams") if isinstance(meta.get("subtitle_streams"), list) else None,
+                loudness_profile=loudness,
+                dialogue_boost_downmix=downmix,
+                audio_streams=audio_streams,
+                subtitle_streams=subtitle_streams,
                 hygiene_tags=bool(wf_overrides.get("hygiene_tags", pol.get("studio_track_hygiene", False))),
                 preserve_subtitles=has_sub_map,
                 burn_subtitles=has_sub_burn,
             )
             cmd, application_warnings = _apply_studio_plan_to_command(cmd, plan, str(ctx.out or ""))
             plan_details = plan.to_dict()
-            plan_details["warnings"].extend(application_warnings)
+            plan_details["warnings"].extend([*mapping_warnings, *application_warnings])
             ctx.decisions["studio_plan"] = plan_details
         except Exception as exc:  # noqa: BLE001
             tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
@@ -308,8 +375,10 @@ async def encode_media(ctx: tc.TranscodeJob):
 
     ctx.policies = intel_settings.snapshot(tc._bot)
     policy_hash = ""
+    media_policy = intel_settings.media_output_policy(ctx.policies)
     if (
-        video_intel.enabled(ctx.policies)
+        media_policy
+        or video_intel.enabled(ctx.policies)
         or ctx.policies["auto_quality_check"]
         or ctx.policies.get("quality_guard_enabled")
         or str(ctx.policies.get("visual_restore", "off") or "off").strip().lower() != "off"
@@ -322,6 +391,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 k: value
                 for k, value in ctx.policies.items()
                 if k in video_intel.TRANSFORMS
+                or k in media_policy
                 or k in (
                     "visual_restore",
                     "smart_audio_mode",
@@ -346,6 +416,16 @@ async def encode_media(ctx: tc.TranscodeJob):
             },
             sort_keys=True,
         )
+    if ctx.policies.get("workflow_engine_enabled"):
+        from bot.utils.workflow_engine import list_workflows
+
+        try:
+            rules = await tc.asyncio.to_thread(list_workflows, include_legacy=False)
+            policy_hash += "\nworkflow_rules=" + tc.json.dumps(rules, sort_keys=True)
+        except (TypeError, ValueError, RuntimeError, OSError) as exc:
+            # Unknown policy identity cannot safely reuse an earlier artifact.
+            tc.LOGS.warning("[workflow_engine] Could not fingerprint workflow rules: %s", exc)
+            policy_hash += f"\nworkflow_rules_unavailable={tc.time.time()}"
     ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
     if ctx.resume_without_message:
         ctx._tpl_hash = ctx._ckpt.get("template_hash") or ctx._tpl_hash

@@ -1469,6 +1469,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     settings = snapshot_runtime_settings()
+    from bot.utils.intel_settings import media_output_policy
     from bot.utils.video_intel import enabled
 
     aux_meta = facade._bot.queue_meta.get(qid) or {}
@@ -1481,7 +1482,8 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     if (
-        enabled(settings)
+        media_output_policy(settings)
+        or enabled(settings)
         or settings["auto_quality_check"]
         or settings["auto_visual_diff"]
         or settings.get("quality_guard_enabled")

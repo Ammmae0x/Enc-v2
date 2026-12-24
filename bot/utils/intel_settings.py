@@ -154,6 +154,32 @@ def get_runtime_media_setting(key: str, default, state=None):
     return getattr(conf, key, default) if value is _MISSING else value
 
 
+def media_output_policy(policies):
+    """Settings that may alter a Studio or adaptive/workflow output.
+
+    Report-only options intentionally do not invalidate equivalent media.
+    """
+    active = (
+        policies.get("adaptive_per_title_mode", "off") != "off"
+        or bool(policies.get("workflow_engine_enabled"))
+        or policies.get("studio_hdr_tonemap_mode", "off") != "off"
+        or policies.get("studio_denoise_preset", "off") != "off"
+        or policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+        or any(policies.get(k) for k in (
+            "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene",
+        ))
+    )
+    if not active:
+        return {}
+    keys = (
+        "adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices",
+        "workflow_engine_enabled", "studio_hdr_tonemap_mode", "studio_denoise_preset",
+        "studio_loudness_profile", "studio_auto_chapters", "studio_dialogue_boost_downmix",
+        "studio_track_hygiene", "auto_deinterlace",
+    )
+    return {key: policies.get(key, DEFAULTS.get(key)) for key in keys}
+
+
 def snapshot(state):
     return {k: getattr(state, k, v) for k, v in DEFAULTS.items()}
 

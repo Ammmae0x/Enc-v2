@@ -31,6 +31,29 @@ def _chapter_time(raw: Any) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _parse_video_chapters(raw_chapters: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_chapters, list):
+        return []
+
+    chapters: list[dict[str, Any]] = []
+    for ch in raw_chapters:
+        if not isinstance(ch, dict):
+            continue
+        start = _chapter_time(ch.get("start_time"))
+        end = _chapter_time(ch.get("end_time"))
+        if start is None or end is None:
+            continue
+        if start < 0:
+            start = 0.0
+        if end < start:
+            end = start
+        tags = ch.get("tags") if isinstance(ch.get("tags"), dict) else {}
+        title = str(tags.get("title") or ch.get("title") or "").strip()
+        chapters.append({"start": round(start, 3), "end": round(end, 3), "title": title})
+    chapters.sort(key=lambda item: item["start"])
+    return chapters
+
+
 async def extract_video_chapters(
     filepath: str,
     *,
@@ -39,6 +62,19 @@ async def extract_video_chapters(
     """Extract sorted chapter dicts `{'start', 'end', 'title'}` via bounded ffprobe."""
     if not filepath or not await file_io(os.path.isfile, str(filepath)):
         return []
+    # The unified media probe already requests -show_chapters for local
+    # files. Reuse its raw chapter list (including a known empty list) only
+    # for the exact current file identity. Keep the chapter-specific parser
+    # and bounded standalone fallback for unprobed/incomplete profiles.
+    try:
+        from bot.utils.media_profile import cached_media_profile
+
+        profile = await cached_media_profile(str(filepath))
+        raw = profile.get("raw") if isinstance(profile, dict) else None
+        if isinstance(raw, dict) and isinstance(raw.get("chapters"), list):
+            return _parse_video_chapters(raw["chapters"])
+    except Exception:
+        pass
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -69,27 +105,7 @@ async def extract_video_chapters(
             raise
         return []
 
-    raw_chapters = payload.get("chapters") if isinstance(payload, dict) else None
-    if not isinstance(raw_chapters, list):
-        return []
-
-    chapters: list[dict[str, Any]] = []
-    for ch in raw_chapters:
-        if not isinstance(ch, dict):
-            continue
-        start = _chapter_time(ch.get("start_time"))
-        end = _chapter_time(ch.get("end_time"))
-        if start is None or end is None:
-            continue
-        if start < 0:
-            start = 0.0
-        if end < start:
-            end = start
-        tags = ch.get("tags") if isinstance(ch.get("tags"), dict) else {}
-        title = str(tags.get("title") or ch.get("title") or "").strip()
-        chapters.append({"start": round(start, 3), "end": round(end, 3), "title": title})
-    chapters.sort(key=lambda item: item["start"])
-    return chapters
+    return _parse_video_chapters(payload.get("chapters") if isinstance(payload, dict) else None)
 
 
 def get_excluded_chapter_ranges(

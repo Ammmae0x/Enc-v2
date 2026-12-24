@@ -353,8 +353,10 @@ class _BunkrAlbumParser(HTMLParser):
             self._cur[self._capture_field].append(data)
 
 
-def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[str, Any]], int]:
-    """Return (album_title, video_entries, max_page_seen) from a Bunkr album page."""
+def _parse_bunkr_album_page(
+    page_html: str, host: str
+) -> tuple[str, list[dict[str, Any]], int, tuple[str, ...]]:
+    """Return (album_title, video_entries, max_page_seen, raw_item_slugs) from a Bunkr album page."""
     parser = _BunkrAlbumParser()
     parser.feed(page_html)
     parser.close()
@@ -363,6 +365,8 @@ def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[st
     raw_title = " ".join("".join(parser.title_parts).split()).strip()
     title = h1 or re.sub(r"\s*\|\s*Bunkr.*$", "", raw_title, flags=re.IGNORECASE).strip() or "Bunkr Album"
 
+    raw_ids: list[str] = []
+    raw_seen: set[str] = set()
     videos: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in parser.items:
@@ -371,6 +375,9 @@ def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[st
         if not m:
             continue
         slug = m.group(1)
+        if slug not in raw_seen:
+            raw_seen.add(slug)
+            raw_ids.append(slug)
         if slug in seen:
             continue
         name = item["name"] or slug
@@ -398,7 +405,13 @@ def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[st
             max_page = max(max_page, int(p_str))
         except ValueError:
             continue
-    return title, videos, min(max_page, _BUNKR_MAX_PAGES)
+    return title, videos, min(max_page, _BUNKR_MAX_PAGES), tuple(raw_ids)
+
+
+def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[str, Any]], int]:
+    """Return (album_title, video_entries, max_page_seen) from a Bunkr album page."""
+    title, videos, max_page, _raw_ids = _parse_bunkr_album_page(page_html, host)
+    return title, videos, max_page
 
 
 class GofileIE(InfoExtractor):
@@ -414,9 +427,10 @@ class GofileIE(InfoExtractor):
         if cj is None:
             return ""
         for cookie in cj:
+            raw_domain = (getattr(cookie, "domain", None) or "").strip().lower().lstrip(".")
             if (
                 cookie.name == "accountToken"
-                and cookie.domain.endswith("gofile.io")
+                and (raw_domain == "gofile.io" or raw_domain.endswith(".gofile.io"))
                 and cookie.value
             ):
                 return str(cookie.value)
@@ -830,6 +844,7 @@ class BunkrAlbumIE(InfoExtractor):
 
         entries: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
+        seen_pages: set[tuple[str, ...]] = set()
         album_title = slug
         max_page = 1
         page = 1
@@ -842,21 +857,20 @@ class BunkrAlbumIE(InfoExtractor):
                 note=f"Downloading Bunkr album page {page}",
                 headers={"User-Agent": ua, "Referer": f"https://{host}/"},
             )
-            title, page_videos, page_max = parse_bunkr_album_html(page_html, host)
+            title, page_videos, page_max, raw_ids = _parse_bunkr_album_page(page_html, host)
             if page == 1:
                 album_title = title
             max_page = max(max_page, page_max)
-            added = 0
+            if not raw_ids or raw_ids in seen_pages:
+                break
+            seen_pages.add(raw_ids)
             for item in page_videos:
                 if item["id"] in seen_ids:
                     continue
                 seen_ids.add(item["id"])
                 entries.append(item)
-                added += 1
                 if len(entries) >= fetch_cap:
                     break
-            if added == 0:
-                break
             page += 1
 
         if not entries:

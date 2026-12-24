@@ -60,6 +60,29 @@ _COLLECTION_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _COLLECTION_QUERY_KEYS = frozenset({"list", "playlist", "playlist_id", "collection"})
+_BUNKR_DOMAINS = frozenset(
+    {
+        "bunkr.cr",
+        "bunkr.si",
+        "bunkr.sk",
+        "bunkr.black",
+        "bunkr.cat",
+        "bunkr.media",
+        "bunkr.red",
+        "bunkr.site",
+        "bunkr.ws",
+        "bunkrr.su",
+        "bunkr.ph",
+        "bunkr.pk",
+        "bunkr.ps",
+        "bunkr.fi",
+        "bunkr.ac",
+        "bunkr.ci",
+        "bunkr.ax",
+        "bunkr.ru",
+    }
+)
+_BUNKR_ALBUM_PATH_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
 
 _fallback_extractor: Callable[..., Any] | None = None
 
@@ -211,9 +234,8 @@ def looks_like_collection_url(raw_url: str) -> bool:
     path = parsed.path or ""
     if _COLLECTION_PATH_RE.search(path):
         return True
-    from bot.utils.filehost_extractors import is_bunkr_album_url
-
-    if is_bunkr_album_url(text):
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host in _BUNKR_DOMAINS and _BUNKR_ALBUM_PATH_RE.match(path):
         return True
     qkeys = {k.lower() for k, _ in parse_qsl(parsed.query, keep_blank_values=False)}
     # A watch URL with ?v=...&list=... is still a playlist candidate for collection mode.

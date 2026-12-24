@@ -217,6 +217,7 @@ def test_filester_download_fallback_and_non_video_rejection():
 
 
 def test_bunkr_mirror_domains_and_collection_detection():
+    assert yt._BUNKR_DOMAINS == frozenset(fe.BUNKR_DOMAINS)
     for domain in fe.BUNKR_DOMAINS:
         album_url = f"https://{domain}/a/OVYFJK06"
         file_url = f"https://{domain}/f/aEyw1E1jOSNrg"
@@ -535,3 +536,67 @@ def test_tuning_helpers_and_secret_scrubbing(monkeypatch):
         assert "T_88" not in scrubbed
         assert "99999" not in scrubbed
         assert "viewkey=abc" in scrubbed
+
+
+def test_bunkr_album_continues_past_image_only_page_and_stops_on_repeat():
+    page1_images_only = """
+    <html><head><title>Mixed Album | Bunkr</title></head><body>
+    <h1>Mixed Album</h1>
+    <div class="theItem"><span class="type-Image"></span><p class="theName">cover.jpg</p><a href="/f/IMG1"></a></div>
+    <a href="/a/MIX1?page=2">2</a>
+    <a href="/a/MIX1?page=3">3</a>
+    </body></html>
+    """
+    page2_videos = """
+    <html><body>
+    <div class="theItem"><span class="type-Video"></span><p class="theName">clip.mp4</p><a href="/f/VID2"></a></div>
+    <a href="/a/MIX1?page=3">3</a>
+    </body></html>
+    """
+    ie = fe.BunkrAlbumIE()
+    ie.set_downloader(_dummy_ydl({"playlistend": 10}))
+    pages_hit = []
+
+    def _fake_page(url, *a, **kw):
+        pages_hit.append(url)
+        if "page=2" in url:
+            return page2_videos
+        if "page=3" in url:
+            return page2_videos  # repeated raw item page stops loop cleanly
+        return page1_images_only
+
+    ie._download_webpage = _fake_page
+    pl = ie._real_extract("https://bunkr.cr/a/MIX1")
+    assert [e["id"] for e in pl["entries"]] == ["VID2"]
+    assert len(pages_hit) == 3
+
+    # Empty page (zero raw items) also stops pagination cleanly.
+    ie_empty_p2 = fe.BunkrAlbumIE()
+    ie_empty_p2.set_downloader(_dummy_ydl({"playlistend": 10}))
+    ie_empty_p2._download_webpage = lambda url, *a, **kw: "<html><body></body></html>" if "page=2" in url else page1_images_only
+    with pytest.raises(fe.ExtractorError, match="No video files found"):
+        ie_empty_p2._real_extract("https://bunkr.cr/a/MIX_EMPTY")
+
+
+def test_gofile_cookie_domain_boundary():
+    def _cookie(domain, value, name="accountToken"):
+        return SimpleNamespace(name=name, domain=domain, value=value)
+
+    ie = fe.GofileIE()
+    ie.set_downloader(SimpleNamespace(cookiejar=[_cookie("evilgofile.io", "BAD"), _cookie("gofile.io.evil.com", "BAD2")]))
+    assert ie._existing_cookie_token() == ""
+
+    for valid_domain in ("gofile.io", ".gofile.io", "store1.gofile.io"):
+        ie.set_downloader(SimpleNamespace(cookiejar=[_cookie("evilgofile.io", "BAD"), _cookie(valid_domain, "GOOD")]))
+        assert ie._existing_cookie_token() == "GOOD", valid_domain
+
+
+def test_looks_like_collection_url_without_yt_dlp(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)
+    monkeypatch.setitem(sys.modules, "bot.utils.filehost_extractors", None)
+    assert yt.looks_like_collection_url("https://bunkr.cr/a/OVYFJK06") is True
+    assert yt.looks_like_collection_url("https://bunkr.si/f/aEyw1E1jOSNrg") is False
+    assert yt.looks_like_collection_url("https://example.com/a/OVYFJK06") is False
+

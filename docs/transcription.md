@@ -318,3 +318,23 @@ opt-in boost (6.78% vs 5.08% WER); peak sampled tree 358.0 vs 348.8 MiB,
 single local runs. Both produced four cues. Preflight verified the setting
 without sidecars and the native handoff was checked using a controlled
 dummy executable asserting the 32x PCM gain, not a native model WER test.
+
+Follow-up native verification used the same 24.155s, 59-reference-word
+quiet LibriSpeech fixture and the pinned small.en Q5_1 model, accurate
+profile, two threads on a two-CPU affinity subset and a 512 MiB cap.
+Without quiet boost the actual native engine made 5/59 errors (8.47% WER),
+producing 56 words; with boost it made 2/59 errors (3.39%), producing
+59 words. Inference wall times were 35.39s and 34.60s, with sampled
+process-tree peaks 482.5 and 482.9 MiB. This is another narrow controlled
+recording, not a general accuracy or production guarantee.
+
+### Timeline regression
+
+The local FFmpeg regression also exercises numerical stereo PCM markers
+muxed five seconds after the beginning of a 30-second silent visual track.
+The exact-zero opposite-polarity mix, channel recovery, and recovery with
+quiet boost are compared against known sample slices across both accurate
+profile windows (0–27s and 21–30s). The recovered PCM values and sample
+counts are checked byte-for-byte, including leading silence and overlap.
+The test uses no model, downloaded media or external service, and protects
+the existing timing behavior rather than changing subtitle timing.

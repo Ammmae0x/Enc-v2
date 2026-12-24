@@ -415,6 +415,29 @@ def eval_condition(node: dict[str, Any], item: dict[str, Any]) -> bool:
         return False
 
 
+def _legacy_action_preview(raw_actions: dict[str, Any]) -> list[dict[str, Any]]:
+    actions: list[dict[str, Any]] = []
+    if raw_actions.get("preset"):
+        actions.append({"type": "select_preset", "params": {"preset": str(raw_actions["preset"])}})
+    if raw_actions.get("pri") is not None:
+        actions.append({"type": "set_priority", "params": {"priority": raw_actions["pri"]}})
+    if raw_actions.get("target"):
+        actions.append({"type": "set_target_size", "params": {"target_size": str(raw_actions["target"])}})
+    pp_params: dict[str, Any] = {}
+    if raw_actions.get("tonemap"):
+        pp_params["hdr_mode"] = str(raw_actions["tonemap"])
+    if "autocrop" in raw_actions:
+        pp_params["autocrop"] = bool(raw_actions["autocrop"])
+    if "norm" in raw_actions:
+        pp_params["norm"] = raw_actions["norm"]
+    if pp_params:
+        actions.append({"type": "enable_preprocess", "params": pp_params})
+    if "wm" in raw_actions:
+        actions.append({"type": "watermark", "params": {"enabled": bool(raw_actions["wm"])}})
+
+    return actions
+
+
 def import_legacy_autorules(rules: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Convert legacy autorule_utils records (nested matchers/actions or flat dicts) into DAG workflows."""
     if rules is None:
@@ -459,23 +482,7 @@ def import_legacy_autorules(rules: list[dict[str, Any]] | None = None) -> list[d
             clauses.append({"field": "size_mb", "op": ">=", "value": 0})
 
         if raw_actions is not None:
-            if raw_actions.get("preset"):
-                actions.append({"type": "select_preset", "params": {"preset": str(raw_actions["preset"])}})
-            if raw_actions.get("pri") is not None:
-                actions.append({"type": "set_priority", "params": {"priority": raw_actions["pri"]}})
-            if raw_actions.get("target"):
-                actions.append({"type": "set_target_size", "params": {"target_size": str(raw_actions["target"])}})
-            pp_params: dict[str, Any] = {}
-            if raw_actions.get("tonemap"):
-                pp_params["hdr_mode"] = str(raw_actions["tonemap"])
-            if "autocrop" in raw_actions:
-                pp_params["autocrop"] = bool(raw_actions["autocrop"])
-            if "norm" in raw_actions:
-                pp_params["norm"] = raw_actions["norm"]
-            if pp_params:
-                actions.append({"type": "enable_preprocess", "params": pp_params})
-            if "wm" in raw_actions:
-                actions.append({"type": "watermark", "params": {"enabled": bool(raw_actions["wm"])}})
+            actions.extend(_legacy_action_preview(raw_actions))
 
         # Flat legacy action keys
         if rule.get("preset"):
@@ -517,10 +524,15 @@ def dry_run(
         key=lambda r: int(r.get("priority", 100)),
     )
     matches: list[dict[str, Any]] = []
+    native_rules = [rule for rule in ordered if not isinstance(rule.get("legacy_actions"), dict)]
+    legacy_rules = [rule for rule in ordered if isinstance(rule.get("legacy_actions"), dict)]
     for item in items:
         matched_ids: list[str] = []
         planned_actions: list[dict[str, Any]] = []
-        for rule in ordered:
+        legacy_actions: dict[str, Any] = {}
+        raw_explicit = item.get("explicit_fields")
+        explicit = {str(field).strip().lower() for field in raw_explicit} if isinstance(raw_explicit, (list, tuple, set)) else set()
+        for rule in native_rules:
             try:
                 hit = eval_condition(rule["condition"], item)
             except (ValueError, TypeError, KeyError, OverflowError):
@@ -530,15 +542,32 @@ def dry_run(
                 planned_actions.extend(rule.get("actions") or [])
                 if rule.get("stop_on_match"):
                     break
+        # Legacy autorules still evaluate independently after the Media OS DAG.
+        # Earlier matches win per original action field, not per entire rule.
+        for rule in legacy_rules:
+            try:
+                hit = eval_condition(rule["condition"], item)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                hit = False
+            if hit:
+                matched_ids.append(rule["id"])
+                for field, value in rule["legacy_actions"].items():
+                    if field not in explicit:
+                        legacy_actions.setdefault(field, value)
+        if legacy_actions:
+            planned_actions.extend(_legacy_action_preview(legacy_actions))
         if matched_ids:
-            matches.append(
-                {
-                    "id": item.get("id") or item.get("history_id") or "",
-                    "name": str(item.get("name") or "media")[:160],
-                    "matched_workflows": matched_ids,
-                    "planned_actions": planned_actions,
-                }
-            )
+            result = {
+                "id": item.get("id") or item.get("history_id") or "",
+                "name": str(item.get("name") or "media")[:160],
+                "matched_workflows": matched_ids,
+                "planned_actions": planned_actions,
+            }
+            if legacy_actions:
+                # Keep equivalent original actions visible even when they have
+                # no Media OS action type; this is a read-only simulator.
+                result["legacy_planned_actions"] = legacy_actions
+            matches.append(result)
     return {
         "total_items": len(items),
         "matched_count": len(matches),

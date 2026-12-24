@@ -59,3 +59,23 @@ def test_legacy_chat_only_filter_never_becomes_catch_all():
         {"id": "right", "chat_id": 42},
     ])
     assert [r["id"] for r in report["matches"]] == ["right"]
+
+
+@pytest.mark.parametrize("explicit", [[], ["pri"], ["preset", "target"]])
+def test_legacy_simulation_matches_per_field_precedence_and_explicit_overrides(explicit):
+    rules = [
+        autorule_utils.parse_autorule_spec("height>=1080 -> preset=first pri=high"),
+        autorule_utils.parse_autorule_spec("height>=720 -> preset=second target=500M"),
+        autorule_utils.parse_autorule_spec("* -> spoiler=on"),
+    ]
+    item = {"id": "synthetic", "name": "synthetic.mkv", "height": 1080, "explicit_fields": explicit}
+    expected = autorule_utils.evaluate_autorules(
+        {**item, "filename": item["name"]}, rules, stage="all", explicit_fields=explicit,
+    )
+    simulation = workflow_engine.dry_run(workflow_engine.import_legacy_autorules(rules), [item])
+    assert simulation["matched_count"] == 1
+    hit = simulation["matches"][0]
+    assert hit["matched_workflows"] == ["legacy-1", "legacy-2", "legacy-3"]
+    assert hit["legacy_planned_actions"] == expected["actions"]
+    presets = [action["params"]["preset"] for action in hit["planned_actions"] if action["type"] == "select_preset"]
+    assert presets == ([] if "preset" in explicit else ["first"])

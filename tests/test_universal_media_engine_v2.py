@@ -47,9 +47,11 @@ def test_registry_without_yt_dlp_and_bunkr_sync(monkeypatch):
     assert yt.looks_like_collection_url("https://pixeldrain.com/l/ABC123") is True
     assert yt.looks_like_collection_url("https://pixeldrain.com/u/ABC123") is False
     assert yt.looks_like_collection_url("https://coomer.st/onlyfans/user/alice") is True
-    assert yt.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/999") is False
+    assert yt.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/999") is True
+    assert yt.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/999?att=0") is False
     assert yt.looks_like_collection_url("https://kemono.cr/patreon/user/12345") is True
-    assert yt.looks_like_collection_url("https://kemono.cr/patreon/user/12345/post/678") is False
+    assert yt.looks_like_collection_url("https://kemono.cr/patreon/user/12345/post/678") is True
+    assert yt.looks_like_collection_url("https://kemono.cr/patreon/user/12345/post/678?att=1") is False
     assert yt.looks_like_collection_url("https://www.erome.com/a/XYZ123") is True
     assert yt.looks_like_collection_url("https://www.redgifs.com/users/alice") is True
     assert yt.looks_like_collection_url("https://www.xvideos.com/profiles/alice") is True
@@ -358,7 +360,7 @@ def test_coomer_kemono_post_and_paginated_profile():
     res = prof._real_extract("https://kemono.su/patreon/user/4242")
     assert len(urls_hit) == 2
     assert urls_hit[0].startswith("https://kemono.cr/api/v1/patreon/user/4242/posts")
-    assert [e["id"] for e in res["entries"]] == ["vidA", "vidB"]
+    assert [e["id"] for e in res["entries"]] == ["patreon:4242:vidA", "patreon:4242:vidB"]
 
 
 def test_mediafire_chibisafe_sendvid_turbo_and_kvs_adapters():
@@ -647,3 +649,270 @@ def test_extract_collection_flags_accepts_all_and_bounds():
     assert err is None and lim_all == yt.MAX_PLAYLIST_ITEMS_LIMIT
     _, lim_num, *_, err2 = queue_enqueue._extract_yt_collection_flags("-limit 500 https://pixeldrain.com/l/ABC")
     assert err2 is None and lim_num == 500
+
+
+# ---------------------------------------------------------------------------
+# 5. PR #556 Codex P2 Review Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_mpd_manifest_expanded_via_extract_mpd_formats():
+    mpd_calls = []
+    parsed_reps = [
+        {"format_id": "dash-v720", "url": "https://cdn.example.com/seg_720.m4s", "height": 720, "vcodec": "avc1", "acodec": "none"},
+        {"format_id": "dash-a128", "url": "https://cdn.example.com/seg_audio.m4s", "vcodec": "none", "acodec": "mp4a.40.2"},
+    ]
+
+    def _fake_mpd(mpd_url, video_id, mpd_id=None, fatal=True, headers=None, **kw):
+        mpd_calls.append((mpd_url, video_id, mpd_id, fatal, dict(headers or {})))
+        return [dict(r) for r in parsed_reps]
+
+    ie = ea.KvsHtml5AdapterIE()
+    ie.set_downloader(_dummy_ydl())
+    ie._download_webpage = lambda *a, **kw: (
+        '<title>DASH Clip</title>'
+        '<video><source src="https://cdn.example.com/stream/manifest.mpd" type="application/dash+xml"></video>'
+    )
+    ie._extract_mpd_formats = _fake_mpd
+
+    info = ie._real_extract("https://porntrex.com/video/42/dash-clip")
+    assert len(mpd_calls) == 1
+    assert mpd_calls[0][0] == "https://cdn.example.com/stream/manifest.mpd"
+    assert mpd_calls[0][3] is False
+    assert mpd_calls[0][4]["Referer"] == "https://porntrex.com/"
+    assert [f["format_id"] for f in info["formats"]] == ["dash-v720", "dash-a128"]
+    assert all(f["http_headers"]["Referer"] == "https://porntrex.com/" for f in info["formats"])
+    assert all(not f["url"].endswith(".mpd") for f in info["formats"])
+
+    # Empty MPD expansion drops bare manifest URL cleanly rather than returning it raw.
+    ie._extract_mpd_formats = lambda *a, **kw: []
+    with pytest.raises(ea.ExtractorError, match="No playable public video"):
+        ie._real_extract("https://porntrex.com/video/42/dash-clip")
+
+
+def test_coomer_kemono_post_collection_routing():
+    assert mr.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/12345") is True
+    assert mr.looks_like_collection_url("https://kemono.cr/patreon/user/99/post/12345") is True
+    assert mr.looks_like_collection_url("https://coomer.su/fansly/user/bob/post/12345?att=") is True
+    assert mr.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/12345?att=0") is False
+    assert mr.looks_like_collection_url("https://kemono.cr/patreon/user/99/post/12345?att=2") is False
+    assert mr.looks_like_collection_url("https://coomer.st/onlyfans/user/alice/post/12345?ATT=1") is False
+
+
+async def test_direct_http_ranged_mid_transfer_disk_reserve_abort(tmp_path, monkeypatch):
+    import os
+    import shutil
+    from contextlib import asynccontextmanager
+
+    from bot.utils import http_pool
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "downloads").mkdir()
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 1)
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda u, **kw: u))
+
+    total_size = 8 << 20
+    free_values = iter([2 << 30, 512 << 20, 512 << 20, 512 << 20])
+    last_free = [512 << 20]
+
+    def _fake_disk_usage(_path):
+        try:
+            last_free[0] = next(free_values)
+        except StopIteration:
+            pass
+        return SimpleNamespace(free=last_free[0])
+
+    monkeypatch.setattr(shutil, "disk_usage", _fake_disk_usage)
+
+    class FakeResp:
+        def __init__(self, status, headers, body_chunks):
+            self.status = status
+            self.headers = headers
+            self.content_length = total_size
+            self._chunks = body_chunks
+            self.content = self
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+        async def iter_chunked(self, size):
+            for ch in self._chunks:
+                yield ch
+
+    @asynccontextmanager
+    async def _fake_get(url, headers=None, **kw):
+        if headers and "Range" in headers:
+            s_str, e_str = headers["Range"][6:].split("-", 1)
+            span = int(e_str) - int(s_str) + 1
+            chunk_sz = 262_144
+            n_chunks = span // chunk_sz
+            chunks = [b"\x00\x00\x00\x18ftypisom" + b"A" * (chunk_sz - 12)] + [b"B" * chunk_sz] * (n_chunks - 1)
+            yield FakeResp(206, {"Content-Type": "video/mp4"}, chunks)
+        else:
+            yield FakeResp(200, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"}, [])
+
+    monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_fake_get)))
+    dl = Downloader(sender=1, uri="https://93.184.216.34/big.mp4", folder="downloads/")
+    with pytest.raises(RuntimeError, match="Insufficient disk space during HTTP download"):
+        await dl._download_http_direct("big.mp4", None)
+    assert not list((tmp_path / "downloads").iterdir())
+    assert os.path.exists(tmp_path / "downloads")
+
+
+async def test_direct_http_ranged_cancels_and_awaits_siblings_before_fd_close(tmp_path, monkeypatch):
+    import os
+    import shutil
+    from contextlib import asynccontextmanager
+
+    from bot.utils import http_pool
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "downloads").mkdir()
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 0)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=10 << 30))
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda u, **kw: u))
+
+    total_size = 8 << 20
+    events: list[str] = []
+    closed = {"done": False}
+    writes_after_close = {"count": 0}
+    worker1_started = asyncio.Event()
+
+    real_close = os.close
+    real_pwrite = os.pwrite
+
+    def _tracked_close(fd):
+        events.append("fd_close")
+        closed["done"] = True
+        return real_close(fd)
+
+    def _tracked_pwrite(fd, data, offset):
+        if closed["done"]:
+            writes_after_close["count"] += 1
+        events.append(f"pwrite:{offset}")
+        return real_pwrite(fd, data, offset)
+
+    monkeypatch.setattr(os, "close", _tracked_close)
+    monkeypatch.setattr(os, "pwrite", _tracked_pwrite)
+
+    class StaggeredResp:
+        def __init__(self, status, headers, is_html=False, is_slow=False):
+            self.status = status
+            self.headers = headers
+            self.content_length = total_size
+            self._is_html = is_html
+            self._is_slow = is_slow
+            self.content = self
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+        async def iter_chunked(self, size):
+            if self._is_html:
+                await worker1_started.wait()
+                events.append("w0_html")
+                yield b"<!DOCTYPE html><html><body>blocked</body></html>"
+                return
+            if self._is_slow:
+                worker1_started.set()
+                try:
+                    await asyncio.sleep(5.0)
+                    events.append("w1_late_chunk")
+                    yield b"Z" * size
+                except asyncio.CancelledError:
+                    events.append("w1_cancelled")
+                    raise
+
+    @asynccontextmanager
+    async def _fake_get(url, headers=None, **kw):
+        if headers and "Range" in headers:
+            if headers["Range"].startswith("bytes=0-"):
+                yield StaggeredResp(206, {"Content-Type": "video/mp4"}, is_html=True)
+            else:
+                yield StaggeredResp(206, {"Content-Type": "video/mp4"}, is_slow=True)
+        else:
+            yield StaggeredResp(200, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"})
+
+    monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_fake_get)))
+    dl = Downloader(sender=1, uri="https://93.184.216.34/stagger.mp4", folder="downloads/")
+    with pytest.raises(RuntimeError, match="HTML/challenge page"):
+        await dl._download_http_direct("stagger.mp4", None)
+
+    assert "w0_html" in events
+    assert "w1_cancelled" in events
+    assert "fd_close" in events
+    assert events.index("w1_cancelled") < events.index("fd_close")
+    assert "w1_late_chunk" not in events
+    assert writes_after_close["count"] == 0
+    assert not list((tmp_path / "downloads").iterdir())
+
+
+def test_coomer_kemono_namespaced_ids_prevent_cross_service_creator_collisions():
+    def _post_payload(title, rel_path):
+        return {
+            "post": {
+                "id": "shared99",
+                "title": title,
+                "file": {"name": "clip.mp4", "path": rel_path},
+                "attachments": [],
+            }
+        }
+
+    def _multi_post_payload(title):
+        return {
+            "post": {
+                "id": "shared99",
+                "title": title,
+                "file": {},
+                "attachments": [
+                    {"name": "one.mp4", "path": "/11/22/one.mp4"},
+                    {"name": "two.mp4", "path": "/33/44/two.mp4"},
+                ],
+            }
+        }
+
+    pie = ea.CoomerKemonoPostIE()
+    pie.set_downloader(_dummy_ydl())
+    pie._download_json = lambda url, *a, **kw: _post_payload(
+        "Clip",
+        f"/{url.split('/api/v1/')[1].split('/post/')[0].replace('/', '_')}/clip.mp4",
+    )
+
+    a = pie._real_extract("https://coomer.st/onlyfans/user/alice/post/shared99")
+    b = pie._real_extract("https://coomer.st/fansly/user/alice/post/shared99")
+    c = pie._real_extract("https://coomer.st/onlyfans/user/bob/post/shared99")
+    assert [a["id"], b["id"], c["id"]] == [
+        "onlyfans:alice:shared99",
+        "fansly:alice:shared99",
+        "onlyfans:bob:shared99",
+    ]
+    cids = [yt.canonical_item_id(x) for x in (a, b, c)]
+    assert len(set(cids)) == 3
+    fresh, skipped = yt.partition_duplicates([a, b, c], {}, {}, {}, ())
+    assert len(fresh) == 3 and len(skipped) == 0
+
+    pie._download_json = lambda *a, **kw: _multi_post_payload("Multi")
+    pl = pie._real_extract("https://coomer.st/onlyfans/user/alice/post/shared99")
+    assert pl["id"] == "onlyfans:alice:shared99"
+    assert [e["id"] for e in pl["entries"]] == [
+        "onlyfans:alice:shared99_0",
+        "onlyfans:alice:shared99_1",
+    ]
+
+    prof = ea.CoomerKemonoProfileIE()
+    prof.set_downloader(_dummy_ydl({"playlistend": 10}))
+    prof._download_json = lambda *a, **kw: [
+        {"id": "shared99", "title": "Shared", "file": {"name": "clip.mp4", "path": "/aa/bb/clip.mp4"}}
+    ]
+    pa = prof._real_extract("https://coomer.st/onlyfans/user/alice")["entries"][0]
+    pb = prof._real_extract("https://coomer.st/fansly/user/alice")["entries"][0]
+    pc = prof._real_extract("https://coomer.st/onlyfans/user/bob")["entries"][0]
+    assert [pa["id"], pb["id"], pc["id"]] == [a["id"], b["id"], c["id"]]
+    fresh_p, skipped_p = yt.partition_duplicates([pa, pb, pc], {}, {}, {}, ())
+    assert len(fresh_p) == 3 and len(skipped_p) == 0

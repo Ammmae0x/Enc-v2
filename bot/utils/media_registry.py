@@ -558,10 +558,14 @@ def looks_like_collection_url(raw_url: str) -> bool:
     path = parsed.path or ""
     host = strip_common_subdomains(parsed.hostname or "")
 
-    # Coomer/Kemono post URLs are single items even though they contain /user/<id>/post/<pid>.
+    # Expand Coomer/Kemono multi-attachment posts unless a specific ?att=<idx> is selected.
     if host_matches(host, COOMER_DOMAINS) or host_matches(host, KEMONO_DOMAINS):
         if _COOMER_KEMONO_POST_RE.search(path):
-            return False
+            has_att_selector = any(
+                k.lower() == "att" and v.strip().isdigit()
+                for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+            )
+            return not has_att_selector
         if _COOMER_KEMONO_USER_RE.match(path):
             return True
 

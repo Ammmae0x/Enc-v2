@@ -528,7 +528,12 @@ class Downloader:
         def available_bytes():
             return shutil.disk_usage(base_folder).free - reserve
 
-        async def _try_ranged_direct(final_url: str, total: int, max_conns: int) -> bool:
+        async def _try_ranged_direct(
+            final_url: str,
+            total: int,
+            max_conns: int,
+            initial_remaining: int | None = None,
+        ) -> bool:
             if total < (8 << 20) or max_conns <= 1:
                 return False
             num_workers = min(max_conns, max(2, (total + (4 << 20) - 1) // (4 << 20)))
@@ -545,18 +550,28 @@ class Downloader:
             first_bytes = [b""]
             throttled = [False]
             abort = asyncio.Event()
+            rem_bytes = [
+                await file_io(available_bytes) if initial_remaining is None else initial_remaining
+            ]
+            since_disk_check = [0]
+            disk_check_interval = 4 << 20
             q: asyncio.Queue[tuple[int, int]] = asyncio.Queue()
             for sl in slices:
                 q.put_nowait(sl)
 
-            def _pwrite_all(offset_pos: int, chunk: bytes) -> None:
+            def _pwrite_all(offset_pos: int, chunk: bytes) -> int:
+                if abort.is_set():
+                    return 0
                 mv = memoryview(chunk)
                 w_off = 0
                 while w_off < len(mv):
+                    if abort.is_set():
+                        return w_off
                     n = os.pwrite(fd, mv[w_off:], offset_pos + w_off)
                     if n <= 0:
                         raise OSError("Short write to download file")
                     w_off += n
+                return w_off
 
             async def _worker() -> bool:
                 while not abort.is_set():
@@ -586,6 +601,8 @@ class Downloader:
                                         if self.is_cancelled:
                                             abort.set()
                                             raise asyncio.CancelledError()
+                                        if abort.is_set():
+                                            return False
                                         if pos == 0 and not first_bytes[0]:
                                             first_bytes[0] = chunk[:512]
                                             if media_registry.looks_like_html_or_error_page(first_bytes[0]):
@@ -594,9 +611,25 @@ class Downloader:
                                                     "Server returned an HTML/challenge page instead of a playable video"
                                                 )
                                         take = chunk[: end_b - pos + 1]
-                                        await file_io(_pwrite_all, pos, take)
-                                        pos += len(take)
-                                        bytes_done[0] += len(take)
+                                        if not take:
+                                            continue
+                                        if since_disk_check[0] >= disk_check_interval or len(take) > rem_bytes[0]:
+                                            rem_bytes[0] = await file_io(available_bytes)
+                                            since_disk_check[0] = 0
+                                            if abort.is_set():
+                                                return False
+                                        if len(take) > rem_bytes[0]:
+                                            abort.set()
+                                            raise RuntimeError("Insufficient disk space during HTTP download")
+                                        rem_bytes[0] -= len(take)
+                                        since_disk_check[0] += len(take)
+                                        if abort.is_set():
+                                            return False
+                                        written = await file_io(_pwrite_all, pos, take)
+                                        if abort.is_set() and written < len(take):
+                                            return False
+                                        pos += written
+                                        bytes_done[0] += written
                                         if pos > end_b:
                                             break
                                     break
@@ -605,6 +638,7 @@ class Downloader:
                         except asyncio.CancelledError:
                             raise
                         except RuntimeError:
+                            abort.set()
                             raise
                         except (aiohttp.ClientError, TimeoutError, OSError):
                             if attempt >= 2:
@@ -613,14 +647,34 @@ class Downloader:
                             await asyncio.sleep(float(1 << attempt))
                 return not abort.is_set()
 
+            tasks = [
+                asyncio.create_task(_worker(), name=f"http-range-{idx}")
+                for idx in range(num_workers)
+            ]
             try:
-                results = await asyncio.gather(*(_worker() for _ in range(num_workers)))
+                results = await asyncio.gather(*tasks)
                 if all(results) and bytes_done[0] == total:
                     return True
                 if throttled[0]:
                     return False
                 return False
+            except BaseException:
+                abort.set()
+                raise
             finally:
+                abort.set()
+                pending = [t for t in tasks if not t.done()]
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    # Wait for every sibling task (including in-flight file_io pwrites)
+                    # to finish before closing the shared fd, even under repeated cancel.
+                    drain = asyncio.gather(*pending, return_exceptions=True)
+                    while not drain.done():
+                        try:
+                            await asyncio.shield(drain)
+                        except asyncio.CancelledError:
+                            continue
                 await file_io(os.close, fd)
 
         try:
@@ -657,7 +711,7 @@ class Downloader:
                     if "bytes" in accept_ranges and total >= (8 << 20) and policy.range_connections > 1:
                         resp.close()
                         for conns in ([policy.range_connections, 2] if policy.range_connections > 2 else [policy.range_connections]):
-                            if await _try_ranged_direct(current_url, total, conns):
+                            if await _try_ranged_direct(current_url, total, conns, initial_remaining=remaining):
                                 used_ranged = True
                                 dl_mode = f"direct-ranged-{conns}"
                                 done = total

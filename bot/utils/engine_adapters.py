@@ -336,6 +336,38 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}
 
 
+def _expand_manifest_formats(
+    ie: InfoExtractor,
+    formats: list[dict[str, Any]],
+    video_id: str,
+    *,
+    headers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Expand any `.mpd` DASH manifest entries via `ie._extract_mpd_formats()`."""
+    expanded: list[dict[str, Any]] = []
+    req_headers = dict(headers or {})
+    for fmt in formats:
+        src_url = str(fmt.get("url") or "")
+        path_low = urllib.parse.urlsplit(src_url).path.lower()
+        is_mpd = fmt.get("protocol") == "http_dash_segments" or path_low.endswith(".mpd")
+        if is_mpd and src_url:
+            mpd_fmts = ie._extract_mpd_formats(
+                src_url,
+                video_id,
+                mpd_id=str(fmt.get("format_id") or "dash"),
+                fatal=False,
+                headers=req_headers,
+            ) or []
+            for mfmt in mpd_fmts:
+                if isinstance(mfmt, dict):
+                    if req_headers and not mfmt.get("http_headers"):
+                        mfmt = {**mfmt, "http_headers": dict(req_headers)}
+                    expanded.append(mfmt)
+            continue
+        expanded.append(fmt)
+    return expanded
+
+
 # ---------------------------------------------------------------------------
 # Tier 5: Pixeldrain (single /u/ + list/album /l/)
 # ---------------------------------------------------------------------------
@@ -521,6 +553,21 @@ def _archive_video_attachments(post: dict[str, Any], api_host: str) -> list[dict
     return out
 
 
+def _archive_item_id(
+    service: str,
+    user_id: str,
+    post_id: str,
+    *,
+    att_idx: int | None = None,
+    multi: bool = False,
+) -> str:
+    """Build collision-free Coomer/Kemono item ID namespaced by service and creator."""
+    base = f"{service.strip().lower()}:{user_id.strip()}:{post_id.strip()}"
+    if multi and att_idx is not None:
+        return f"{base}_{att_idx}"
+    return base
+
+
 class CoomerKemonoPostIE(InfoExtractor):
     IE_NAME = "coomer_kemono:post"
     _VALID_URL = (
@@ -575,9 +622,10 @@ class CoomerKemonoPostIE(InfoExtractor):
         post_title = str(post.get("title") or post_id).strip()[:160]
         ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
         canonical_post_url = f"https://{api_host}/{service}/user/{user_id}/post/{post_id}"
+        namespaced_post_id = _archive_item_id(service, user_id, post_id)
 
         def _build_item(att: dict[str, str], idx: int) -> dict[str, Any]:
-            item_id = f"{post_id}_{idx}" if len(videos) > 1 else post_id
+            item_id = _archive_item_id(service, user_id, post_id, att_idx=idx, multi=len(videos) > 1)
             title = att["name"] if len(videos) > 1 else (post_title or att["name"])
             item_url = f"{canonical_post_url}?att={idx}" if len(videos) > 1 else canonical_post_url
             info: dict[str, Any] = {
@@ -604,7 +652,7 @@ class CoomerKemonoPostIE(InfoExtractor):
             return _build_item(videos[0], 0)
 
         entries = [_build_item(att, idx) for idx, att in enumerate(videos)]
-        return self.playlist_result(entries, playlist_id=post_id, playlist_title=post_title, uploader=user_id)
+        return self.playlist_result(entries, playlist_id=namespaced_post_id, playlist_title=post_title, uploader=user_id)
 
 
 class CoomerKemonoProfileIE(InfoExtractor):
@@ -686,7 +734,7 @@ class CoomerKemonoProfileIE(InfoExtractor):
                 ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
                 canon_post = f"https://{api_host}/{service}/user/{user_id}/post/{pid}"
                 for idx, att in enumerate(videos):
-                    eid = f"{pid}_{idx}" if len(videos) > 1 else pid
+                    eid = _archive_item_id(service, user_id, pid, att_idx=idx, multi=len(videos) > 1)
                     if eid in seen_ids:
                         continue
                     seen_ids.add(eid)
@@ -957,30 +1005,32 @@ class SendvidIE(InfoExtractor):
         vid = self._match_id(url)
         ua = self._effective_ua()
         page_url = f"https://sendvid.com/{vid}"
+        headers = {"User-Agent": ua, "Referer": "https://sendvid.com/"}
         page_html = self._download_webpage(
             page_url,
             vid,
             note="Downloading Sendvid page",
-            headers={"User-Agent": ua, "Referer": "https://sendvid.com/"},
+            headers=headers,
         )
         _check_js_wall(page_html, "Sendvid")
         extracted = extract_html5_or_kvs_sources(page_html, page_url)
-        if not extracted["formats"]:
+        formats = _expand_manifest_formats(self, extracted["formats"], vid, headers=headers)
+        if not formats:
             m_src = re.search(r"""var\s+video_source\s*=\s*['"]([^'"]+)['"]""", page_html)
             if m_src:
-                extracted["formats"].append(
+                formats.append(
                     {"url": urllib.parse.urljoin(page_url, m_src.group(1)), "format_id": "http", "ext": "mp4"}
                 )
-        if not extracted["formats"]:
+        if not formats:
             raise ExtractorError("Could not find public video stream on Sendvid", expected=True)
         return {
             "id": vid,
             "title": extracted["title"] or vid,
-            "formats": extracted["formats"],
+            "formats": formats,
             "thumbnail": extracted["thumbnail"] or None,
             "duration": extracted["duration"],
             "webpage_url": page_url,
-            "http_headers": {"User-Agent": ua, "Referer": "https://sendvid.com/"},
+            "http_headers": headers,
         }
 
 
@@ -996,24 +1046,26 @@ class TurboCrIE(InfoExtractor):
         vid = self._match_id(url)
         ua = self._effective_ua()
         page_url = f"https://turbo.cr/v/{vid}"
+        headers = {"User-Agent": ua, "Referer": "https://turbo.cr/"}
         page_html = self._download_webpage(
             page_url,
             vid,
             note="Downloading turbo.cr page",
-            headers={"User-Agent": ua, "Referer": "https://turbo.cr/"},
+            headers=headers,
         )
         _check_js_wall(page_html, "turbo.cr")
         extracted = extract_html5_or_kvs_sources(page_html, page_url)
-        if not extracted["formats"]:
+        formats = _expand_manifest_formats(self, extracted["formats"], vid, headers=headers)
+        if not formats:
             raise ExtractorError("Could not find public video stream on turbo.cr", expected=True)
         return {
             "id": vid,
             "title": extracted["title"] or vid,
-            "formats": extracted["formats"],
+            "formats": formats,
             "thumbnail": extracted["thumbnail"] or None,
             "duration": extracted["duration"],
             "webpage_url": page_url,
-            "http_headers": {"User-Agent": ua, "Referer": "https://turbo.cr/"},
+            "http_headers": headers,
         }
 
 
@@ -1040,13 +1092,14 @@ class KvsHtml5AdapterIE(InfoExtractor):
         page_html = self._download_webpage(url, url.rsplit("/", 1)[-1] or host, note=f"Downloading {host} page", headers=headers)
         _check_js_wall(page_html, host)
         extracted = extract_html5_or_kvs_sources(page_html, url)
-        if not extracted["formats"]:
-            raise ExtractorError(f"No playable public video source found on {host}", expected=True)
         path_slug = urllib.parse.urlsplit(url).path.strip("/").replace("/", "_")[:80] or host
+        formats = _expand_manifest_formats(self, extracted["formats"], path_slug, headers=headers)
+        if not formats:
+            raise ExtractorError(f"No playable public video source found on {host}", expected=True)
         return {
             "id": path_slug,
             "title": extracted["title"] or path_slug,
-            "formats": extracted["formats"],
+            "formats": formats,
             "thumbnail": extracted["thumbnail"] or None,
             "duration": extracted["duration"],
             "webpage_url": url,

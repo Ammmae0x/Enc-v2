@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import os
 import re
 from typing import Any
@@ -628,8 +629,28 @@ def _normalize_acodec_label(acodec: str | None) -> str:
     return mapping.get(low, low.upper())
 
 
+def _caption_positive_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        n = int(value)
+        return n if n > 0 and math.isfinite(n) else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _caption_positive_seconds(value: Any) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        n = float(value)
+        return n if math.isfinite(n) and n > 0 else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
 def _format_media_duration(seconds: float) -> str:
-    secs = int(round(max(0.0, float(seconds or 0.0))))
+    secs = round(_caption_positive_seconds(seconds))
     if secs <= 0:
         return ""
     hrs, rem = divmod(secs, 3600)
@@ -751,9 +772,8 @@ def build_caption_context(
     chapters: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Build a complete context dictionary from media probe profiles and job stats."""
-    prof = out_profile if isinstance(out_profile, dict) and out_profile else (
-        src_profile if isinstance(src_profile, dict) else {}
-    )
+    source = src_profile if isinstance(src_profile, dict) else {}
+    prof = out_profile if isinstance(out_profile, dict) and out_profile else source
 
     raw_vcodec = prof.get("vcodec") or target_vcodec or ""
     vcodec_lbl = _normalize_vcodec_label(raw_vcodec)
@@ -791,11 +811,11 @@ def build_caption_context(
     if not parsed_title:
         parsed_title = os.path.splitext(cleaned or ref_name)[0].strip()
 
-    width = int(prof.get("width") or 0)
-    height = int(prof.get("height") or 0)
+    width = _caption_positive_int(prof.get("width"))
+    height = _caption_positive_int(prof.get("height"))
     res_lbl = _normalize_res_label(width, height)
 
-    bits = int(prof.get("bit_depth") or 0)
+    bits = _caption_positive_int(prof.get("bit_depth"))
     bitdepth_lbl = f"{bits}-bit" if bits > 0 else ""
 
     trc = str(prof.get("color_transfer") or "").strip().lower()
@@ -818,11 +838,11 @@ def build_caption_context(
     slang_lbl = _format_track_langs(sub_tracks)
     track_badges_lbl = format_track_badges(prof)
 
-    dur_val = float(prof.get("duration") or (src_profile or {}).get("duration") or 0.0)
+    dur_val = _caption_positive_seconds(prof.get("duration")) or _caption_positive_seconds(source.get("duration"))
     dur_lbl = _format_media_duration(dur_val)
 
-    in_b = max(0, int(input_bytes or (src_profile or {}).get("size_bytes") or 0))
-    out_b = max(0, int(output_bytes or prof.get("size_bytes") or 0))
+    in_b = _caption_positive_int(input_bytes) or _caption_positive_int(source.get("size_bytes"))
+    out_b = _caption_positive_int(output_bytes) or _caption_positive_int(prof.get("size_bytes"))
     in_sz_lbl = hbs(in_b) if in_b > 0 else ""
     out_sz_lbl = hbs(out_b) if out_b > 0 else ""
 
@@ -832,7 +852,7 @@ def build_caption_context(
         if pct >= 0.05:
             saved_lbl = f"{pct:.1f}%"
 
-    enc_s = max(0.0, float(encode_seconds or 0.0))
+    enc_s = _caption_positive_seconds(encode_seconds)
     enc_time_lbl = time_formatter(enc_s) if enc_s > 0 else ""
 
     from bot.utils.frame_selection import format_chapters_token
@@ -840,7 +860,7 @@ def build_caption_context(
     raw_chapters = (
         chapters
         if chapters is not None
-        else (prof.get("chapters") or (src_profile or {}).get("chapters"))
+        else (prof.get("chapters") or source.get("chapters"))
     )
     chapters_lbl = format_chapters_token(raw_chapters, max_items=8)
 
@@ -869,6 +889,6 @@ def build_caption_context(
         "chapters": chapters_lbl,
         **{key: str((decisions or {}).get(key)) if (decisions or {}).get(key) is not None else ""
            for key in ("category", "ssim", "psnr", "crf")},
-        "fps": str(prof.get("fps") or (decisions or {}).get("fps") or (src_profile or {}).get("fps") or ""),
+        "fps": str(prof.get("fps") or (decisions or {}).get("fps") or source.get("fps") or ""),
         "remux": "Remux" if remuxed else "",
     }

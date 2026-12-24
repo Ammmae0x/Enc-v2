@@ -379,6 +379,92 @@ async function refresh(conditionalQueue = false) {
  }
  if (!scheduled) schedulePoll();
 }
+// Search only the dashboard's existing view catalog. No extra network
+// requests, command execution or mutation shortcuts are created here.
+function initQuickNav() {
+ const trigger = $("quick-nav-toggle"), dialog = $("quick-nav-dialog"), input = $("quick-nav-search");
+ const results = $("quick-nav-results"), count = $("quick-nav-count");
+ if (!trigger || !dialog || !input || !results || !count) return;
+ let buttons = [], previousFocus = null;
+ const select = id => {
+  dialog.close();
+  if (id !== S.view) go(id);
+ };
+ const render = () => {
+  const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = VIEWS.filter(v => {
+   const searchable = [v.id, v.label, v.mb, v.sub].filter(Boolean).join(" ").toLowerCase();
+   return terms.every(term => searchable.includes(term));
+  });
+  buttons = matches.map(v => {
+   const button = el("button", "quick-nav-result");
+   button.type = "button";
+   button.append(icon(v.id));
+   const text = el("span", "quick-nav-result-text");
+   text.append(el("strong", "", v.label), el("span", "kpi-meta", v.sub));
+   button.append(text);
+   if (v.id === S.view) {
+    button.setAttribute("aria-current", "page");
+    button.append(el("span", "pill info", "Current"));
+   }
+   button.addEventListener("click", () => select(v.id));
+   return button;
+  });
+  results.replaceChildren(...buttons);
+  count.textContent = matches.length ? `${matches.length} section${matches.length === 1 ? "" : "s"}` : "No matching sections. Try another search.";
+ };
+ const open = () => {
+  if (dialog.open) { input.focus(); return; }
+  // Do not steal focus from the existing confirmation, inspection, More
+  // sheet or native dialogs.
+  if (document.querySelector("dialog[open]") || ["confirm-modal","inspect-modal","more-sheet"].some(id => !$(id)?.hidden)) return;
+  previousFocus = document.activeElement === document.body ? trigger : document.activeElement;
+  input.value = "";
+  render();
+  dialog.showModal();
+  trigger.setAttribute("aria-expanded", "true");
+  input.focus();
+ };
+ trigger.addEventListener("click", open);
+ $("quick-nav-close")?.addEventListener("click", () => dialog.close());
+ dialog.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !e.isComposing) {
+   e.preventDefault(); dialog.close();
+  }
+ });
+ dialog.addEventListener("close", () => {
+  trigger.setAttribute("aria-expanded", "false");
+  const focusTarget = previousFocus?.isConnected && typeof previousFocus.focus === "function" ? previousFocus : trigger;
+  focusTarget.focus({preventScroll:true});
+  previousFocus = null;
+ });
+ input.addEventListener("input", render);
+ input.addEventListener("keydown", e => {
+  if (e.isComposing || !buttons.length) return;
+  if (e.key === "Enter") { e.preventDefault(); buttons[0].click(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+   e.preventDefault(); buttons[e.key === "ArrowDown" ? 0 : buttons.length - 1].focus();
+  }
+ });
+ results.addEventListener("keydown", e => {
+  const index = buttons.indexOf(document.activeElement);
+  if (index < 0 || e.isComposing) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+   e.preventDefault();
+   const next = index + (e.key === "ArrowDown" ? 1 : -1);
+   if (next < 0) input.focus();
+   else buttons[Math.min(next, buttons.length - 1)].focus();
+  }
+ });
+ document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
+  const target = e.target;
+  if (!dialog.open && (target?.isContentEditable || target?.matches?.("input,textarea,select"))) return;
+  if (!dialog.open && (document.querySelector("dialog[open]") || ["confirm-modal","inspect-modal","more-sheet"].some(id => !$(id)?.hidden))) return;
+  e.preventDefault(); open();
+ });
+}
+
 function initNav() {
  const navGroups = {overview: "Monitor", presets: "Automation", history: "Insights", quarantine: "System"};
  for (const v of VIEWS) {
@@ -455,4 +541,4 @@ document.addEventListener("visibilitychange", () => {
 });
 }
 
-export { badges, updateChrome, syncNav, go, RENDERERS, historyQueryParams, endpoint, closeSSE, updateStreamUptime, connectSSE, hasFreshStreamOverview, pollOpsLogs, schedulePoll, secondaryPanelPlaceholder, HISTORY_ANALYTICS_CARDS, loadSecondaryPanel, restoreNavigationScroll, renderNavigationError, refresh, initNav, initRouter };
+export { badges, updateChrome, syncNav, go, RENDERERS, historyQueryParams, endpoint, closeSSE, updateStreamUptime, connectSSE, hasFreshStreamOverview, pollOpsLogs, schedulePoll, secondaryPanelPlaceholder, HISTORY_ANALYTICS_CARDS, loadSecondaryPanel, restoreNavigationScroll, renderNavigationError, refresh, initQuickNav, initNav, initRouter };

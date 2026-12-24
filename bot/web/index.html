@@ -60,7 +60,10 @@
         <div class="view-head">
           <div>
             <span class="workspace-eyebrow">Enc Control Room</span>
-            <h1 id="view-title">Overview</h1>
+            <div class="view-title-row">
+              <h1 id="view-title">Overview</h1>
+              <button type="button" class="btn ghost sm quick-nav-trigger" id="quick-nav-toggle" aria-haspopup="dialog" aria-controls="quick-nav-dialog" aria-expanded="false" aria-keyshortcuts="Control+K Meta+K"><span>Jump to</span><kbd aria-hidden="true">Ctrl K</kbd></button>
+            </div>
             <p class="view-sub" id="view-sub">Live job controls and container telemetry</p>
           </div>
           <div class="view-actions" id="view-actions"></div>
@@ -83,6 +86,19 @@
       <div class="sheet-meters" id="sheet-meters"></div>
     </div>
   </div>
+
+  <dialog class="studio quick-nav-dialog" id="quick-nav-dialog" aria-labelledby="quick-nav-title">
+    <div class="quick-nav-head">
+      <h2 id="quick-nav-title">Jump to a section</h2>
+      <button type="button" class="btn ghost sm" id="quick-nav-close">Close</button>
+    </div>
+    <label class="quick-nav-search"><span>Find a dashboard section</span>
+      <input type="search" id="quick-nav-search" placeholder="Queue, logs, settings…" autocomplete="off">
+    </label>
+    <p class="kpi-meta" id="quick-nav-count" role="status" aria-live="polite"></p>
+    <div class="quick-nav-results" id="quick-nav-results" role="group" aria-label="Matching sections"></div>
+    <p class="kpi-meta quick-nav-hint">Enter opens the first match · ↑ ↓ navigate · Esc closes</p>
+  </dialog>
 
   <div class="modal-backdrop" id="confirm-modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">

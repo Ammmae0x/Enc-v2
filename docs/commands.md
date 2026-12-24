@@ -36,7 +36,7 @@ The bot registers its Telegram command menu on startup. Use a command’s help o
 
 | Command | Aliases & Prefixes | Description |
 |---------|--------------------|-------------|
-| `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-sync`, `-stamp`/`-nostamp`, `-auto on\|off\|status\|min <sec>`) |
+| `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-preset superfast`, `-fps 24`, `-fast`, `-mute`, `-sync`, `-stamp`/`-nostamp`, `-auto on\|off\|status\|min <sec>`) |
 | `/probe` | — | Inspect the source streams, HDR, chapters and a suggested preset |
 | `/sheet` | — | Generate `R×C` tiled contact sheet (`4x4` default, `-doc` PNG, `-auto on\|off\|status`) |
 | `/crftest` | — | Benchmark CRF values (`24,27,30`) on multi-point slices with projected size & `[Apply CRF X]` buttons |

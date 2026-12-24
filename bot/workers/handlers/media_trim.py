@@ -33,6 +33,8 @@ async def sample_cmd(event, args, client):
       -trim <a[,b]>   Skip intro/outro % (default 5 -> skips first/last 5%)
       -q <crf>        Re-encode quality CRF (default 26)
       -res <height>   Max vertical height (default 720; 0/orig keeps source)
+      -preset <name>  H.264 speed preset (manual default veryfast)
+      -fps <1-60>     Maximum output frame rate (manual default 60)
       -fast           Stream-copy keyframe seek mode (faster, no re-encode)
       -mute           Strip audio
       -stamp / -nostamp  Burn HH:MM:SS source badge (default ON)

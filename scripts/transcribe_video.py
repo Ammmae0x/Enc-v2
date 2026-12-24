@@ -6,6 +6,7 @@ worker decodes bounded PCM windows and returns SRT/TXT only on success.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import os
@@ -21,15 +22,20 @@ RATE = 16000
 WINDOW = 45
 OVERLAP = 3
 MAX_CHARS = 2_000_000
+MAX_DURATION = 4 * 3600
+MAX_TIMEOUT = 4 * 3600
+PROFILES = {"balanced": (45, 3), "accurate": (24, 5)}
 
 
-def windows(duration):
+def windows(duration, core=WINDOW):
     """Read a little context on both sides of each non-overlapping core."""
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Invalid media duration")
-    count = math.ceil(duration / WINDOW)
+    if core not in (p[0] for p in PROFILES.values()):
+        raise ValueError("Unknown transcription window size")
+    count = math.ceil(duration / core)
     for i in range(count):
-        left, right = i * WINDOW, min(duration, (i + 1) * WINDOW)
+        left, right = i * core, min(duration, (i + 1) * core)
         start, end = max(0, left - OVERLAP), min(duration, right + OVERLAP)
         yield start, end, left, right
 
@@ -97,11 +103,11 @@ def timestamp(seconds):
     return f"{hours:02}:{minutes:02}:{secs:02},{ms:03}"
 
 
-def render_cues(cues):
-    """Render identical content as ordered SRT and plain text."""
-    srt, txt = [], []
+def write_cues(cues, srt, txt):
+    """Stream ordered SRT and TXT to private files without storing the transcript."""
     previous_ms = 0
     chars = 0
+    count = 0
     for a, b, text in cues:
         first = max(previous_ms, round(a * 1000))
         last = round(b * 1000)
@@ -110,10 +116,27 @@ def render_cues(cues):
         chars += len(text)
         if chars > MAX_CHARS:
             raise ValueError("Transcript exceeds its output limit")
-        srt.append(f"{len(srt) + 1}\n{timestamp(first / 1000)} --> {timestamp(last / 1000)}\n{text}\n")
-        txt.append(text)
+        if count:
+            srt.write("\n")
+        count += 1
+        srt.write(f"{count}\n{timestamp(first / 1000)} --> {timestamp(last / 1000)}\n{text}\n")
+        txt.write(text + "\n")
         previous_ms = last
-    return "\n".join(srt), "\n".join(txt) + ("\n" if txt else ""), len(txt)
+    return count
+
+
+def render_cues(cues):
+    """Small in-memory adapter used by regression tests."""
+    srt, txt = io.StringIO(), io.StringIO()
+    count = write_cues(cues, srt, txt)
+    return srt.getvalue(), txt.getvalue(), count
+
+
+def time_budget(duration):
+    """Scale a default local-only deadline with the input; never unbounded."""
+    if not math.isfinite(duration) or not 0 < duration <= MAX_DURATION:
+        raise ValueError("Invalid media duration")
+    return min(MAX_TIMEOUT, max(900, math.ceil(duration + 120)))
 
 
 def worker(args, output):
@@ -133,22 +156,26 @@ def worker(args, output):
     if list(model.supported_languages) != ["en"]:
         raise ValueError("Use an English-only model (base.en recommended)")
 
+    core, beam = PROFILES[args.profile]
+
     def collect():
-        for start, end, left, right in windows(duration):
+        for start, end, left, right in windows(duration, core):
             samples = decode_pcm(source, args.audio_track, start, end)
             if not samples.size:
                 continue
             segments, _ = model.transcribe(
-                samples, language="en", task="transcribe", beam_size=3,
+                samples, language="en", task="transcribe", beam_size=beam,
                 vad_filter=True, word_timestamps=True, temperature=0,
                 condition_on_previous_text=False, no_speech_threshold=0.6,
                 log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
             )
             yield from owned_cues(segments, start, end, left, right)
 
-    srt, txt, count = render_cues(collect())
-    (output / "captions.srt").write_text(srt, encoding="utf-8")
-    (output / "transcript.txt").write_text(txt, encoding="utf-8")
+    # Files remain hidden in the temporary workspace until the supervisor
+    # verifies success. A timeout/overflow never publishes partial sidecars.
+    with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
+         (output / "transcript.txt").open("w", encoding="utf-8") as txt:
+        count = write_cues(collect(), srt, txt)
     # Use a private metrics file; native libraries may write arbitrary console warnings.
     import resource
     (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count,
@@ -185,7 +212,7 @@ def supervise(args, output):
                ORT_DISABLE_TELEMETRY="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     command = [sys.executable, str(Path(__file__).resolve()), str(Path(args.source).resolve()),
                "--model", str(Path(args.model).resolve()), "--audio-track", str(args.audio_track),
-               "--max-duration", str(args.max_duration), "--worker-output", str(output)]
+               "--max-duration", str(args.max_duration), "--profile", args.profile, "--worker-output", str(output)]
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
     available = cgroup_available_mib()
@@ -193,6 +220,8 @@ def supervise(args, output):
         raise RuntimeError("Insufficient container memory headroom")
     if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
         raise RuntimeError("Unable to establish container memory headroom")
+    duration = probe_duration(Path(args.source).resolve(), args.audio_track, args.max_duration)
+    timeout = args.timeout if args.timeout is not None else time_budget(duration)
     start = time.monotonic()
     peak = 0
     p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
@@ -200,7 +229,7 @@ def supervise(args, output):
     try:
         root = psutil.Process(p.pid)
         while p.poll() is None:
-            if time.monotonic() - start >= args.timeout:
+            if time.monotonic() - start >= timeout:
                 raise RuntimeError("Transcription timed out; no outputs published")
             try:
                 children = root.children(recursive=True)
@@ -238,13 +267,15 @@ def main(argv=None):
     parser.add_argument("--model", required=True, help="Pre-provisioned local English-only CTranslate2 model")
     parser.add_argument("--output-dir", type=Path, default=Path("."))
     parser.add_argument("--audio-track", type=int, default=0)
-    parser.add_argument("--max-duration", type=int, default=1800, help="Reject inputs exceeding this many seconds")
-    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--profile", choices=PROFILES, default="balanced",
+                        help="Accurate uses shorter context cores and a wider decoding beam")
+    parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
+    parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds)")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= 7200
-            and 1 <= args.timeout <= 7200 and 128 <= args.memory_mib <= 2048):
+    if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION
+            and (args.timeout is None or 1 <= args.timeout <= MAX_TIMEOUT) and 128 <= args.memory_mib <= 2048):
         parser.error("Invalid resource or audio track bounds")
     if sys.platform != "linux":
         parser.error("Experimental memory-supervised transcription currently requires Linux")

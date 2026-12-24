@@ -174,6 +174,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         detail_html="Pause/unpause bot encoding &amp; timer",
     ),
     CommandSpec(
+        "pauseafter",
+        "Pause queue automatically after the current job finishes",
+        "queue",
+        detail_html="Arm/disarm auto-pause after active job finishes (<code>on|off|status</code>)",
+    ),
+    CommandSpec(
         "cancel",
         "Cancel active encode or download safely",
         "queue",

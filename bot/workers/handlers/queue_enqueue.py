@@ -360,6 +360,7 @@ async def _enqueue_yt_collection_items(
                 hardsub=options.get("hardsub_flag"),
                 smart_audio=options.get("sa_flag"),
                 adaptive_crf=options.get("acrf_flag"),
+                auto_sub_mode=options.get("autosub_flag"),
                 autorule_actions=_ar_actions,
                 source_chat_id=chat_id,
                 explicit_fields=explicit_ar,
@@ -855,6 +856,45 @@ def _extract_studio_job_flags(
     return remaining, norm_val, hardsub_val, None
 
 
+def _extract_autosub_flag(raw_args: str | None) -> tuple[str, str | None, str | None]:
+    """Extract `--autosub` / `--autosub-hard` (or `--autosub=soft|hard|off`) flags cleanly."""
+    import shlex as _shlex
+
+    raw = str(raw_args or "").strip()
+    if not raw:
+        return "", None, None
+    try:
+        tokens = _shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    mode: str | None = None
+    kept: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if low in ("--autosub-hard", "-autosub-hard"):
+            mode = "hard"
+        elif low in ("--autosub", "-autosub"):
+            mode = "soft"
+        elif low.startswith(("--autosub=", "-autosub=")):
+            val = tok.split("=", 1)[1].strip().lower()
+            if val in ("soft", "hard", "off"):
+                mode = val
+            else:
+                return raw, None, "`Invalid --autosub value (use soft, hard, or off)`"
+        else:
+            kept.append(tok)
+
+    def _quote_tok(t: str) -> str:
+        if not t:
+            return '""'
+        if any(ch.isspace() for ch in t):
+            return f'"{t}"'
+        return t
+
+    return " ".join(_quote_tok(t) for t in kept), mode, None
+
+
 def _extract_explicit_autorule_fields(
     flag: Any,
     *,
@@ -1003,6 +1043,7 @@ def _attach_queue_meta(
     forward_from_chat_id: int | None = None,
     explicit_fields: set[str] | list[str] | tuple[str, ...] | None = None,
     force_dup: bool | None = None,
+    auto_sub_mode: str | None = None,
 ) -> None:
     from . import queue as facade
 
@@ -1040,6 +1081,8 @@ def _attach_queue_meta(
             meta["norm"] = norm if isinstance(norm, (bool, str)) else True
         if hardsub:
             meta["hardsub"] = str(hardsub).strip()
+        if auto_sub_mode in ("off", "soft", "hard"):
+            meta["auto_sub_mode"] = auto_sub_mode
         if smart_audio is not None:
             meta["smart_audio"] = str(smart_audio).strip().lower()
         if adaptive_crf is not None:
@@ -1202,6 +1245,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
     autocrop_flag = None
     norm_flag = None
     hardsub_flag = None
+    autosub_flag = None
     sa_flag = None
     acrf_flag = None
     spoiler_flag = None
@@ -1226,6 +1270,9 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
         )
         if studio_err:
             return await _fail_reply(studio_err)
+        args, autosub_flag, autosub_err = _extract_autosub_flag(args)
+        if autosub_err:
+            return await _fail_reply(autosub_err)
         args, sa_flag, acrf_flag, intel_err = facade._extract_preencode_intel_flags(
             args
         )
@@ -1403,6 +1450,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                                 hardsub=hardsub_flag,
                                 smart_audio=sa_flag,
                                 adaptive_crf=acrf_flag,
+                                auto_sub_mode=autosub_flag,
                                 autorule_actions=_ar_actions,
                                 source_chat_id=chat_id,
                                 explicit_fields=explicit_ar_fields,
@@ -1529,6 +1577,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     "autocrop_flag": autocrop_flag,
                     "norm_flag": norm_flag,
                     "hardsub_flag": hardsub_flag,
+                    "autosub_flag": autosub_flag,
                     "sa_flag": sa_flag,
                     "acrf_flag": acrf_flag,
                     "explicit_ar_fields": list(explicit_ar_fields),
@@ -1710,6 +1759,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     hardsub=hardsub_flag,
                     smart_audio=sa_flag,
                     adaptive_crf=acrf_flag,
+                    auto_sub_mode=autosub_flag,
                     autorule_actions=_ar_actions,
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
@@ -1800,6 +1850,7 @@ async def enleech2(event, args: str, client, direct=False):
     autocrop_flag = None
     norm_flag = None
     hardsub_flag = None
+    autosub_flag = None
     sa_flag = None
     acrf_flag = None
     spoiler_flag = None
@@ -1822,6 +1873,9 @@ async def enleech2(event, args: str, client, direct=False):
         )
         if studio_err:
             return await _fail_reply(studio_err)
+        args, autosub_flag, autosub_err = _extract_autosub_flag(args)
+        if autosub_err:
+            return await _fail_reply(autosub_err)
         args, sa_flag, acrf_flag, intel_err = facade._extract_preencode_intel_flags(
             args
         )
@@ -2041,6 +2095,7 @@ async def enleech2(event, args: str, client, direct=False):
                             autocrop=_eff_ac,
                             norm=norm_flag,
                             hardsub=hardsub_flag,
+                            auto_sub_mode=autosub_flag,
                             smart_audio=sa_flag,
                             adaptive_crf=acrf_flag,
                             autorule_actions=_ar_actions,
@@ -2174,6 +2229,7 @@ async def enleech2(event, args: str, client, direct=False):
                 autocrop=_eff_ac,
                 norm=norm_flag,
                 hardsub=hardsub_flag,
+                auto_sub_mode=autosub_flag,
                 smart_audio=sa_flag,
                 adaptive_crf=acrf_flag,
                 autorule_actions=_ar_actions,
@@ -2368,6 +2424,7 @@ async def pencode(
         autocrop_flag = None
         norm_flag = None
         hardsub_flag = None
+        autosub_flag = None
         sa_flag = None
         acrf_flag = None
         uri = None
@@ -2383,6 +2440,15 @@ async def pencode(
                         )
                     else:
                         await facade.reply_message(message, studio_err, quote=True)
+                    return False
+                args, autosub_flag, autosub_err = _extract_autosub_flag(args)
+                if autosub_err:
+                    if xxx:
+                        await facade.edit_message(
+                            xxx, autosub_err, force=True, min_interval=0.0
+                        )
+                    else:
+                        await facade.reply_message(message, autosub_err, quote=True)
                     return False
                 args, sa_flag, acrf_flag, intel_err = (
                     facade._extract_preencode_intel_flags(args)
@@ -2416,6 +2482,7 @@ async def pencode(
                 try:
                     flag._norm_flag = norm_flag
                     flag._hardsub_flag = hardsub_flag
+                    flag._autosub_flag = autosub_flag
                     flag._sa_flag = sa_flag
                     flag._acrf_flag = acrf_flag
                 except Exception:
@@ -2423,6 +2490,7 @@ async def pencode(
             else:
                 norm_flag = getattr(flag, "_norm_flag", None)
                 hardsub_flag = getattr(flag, "_hardsub_flag", None)
+                autosub_flag = getattr(flag, "_autosub_flag", None)
                 sa_flag = getattr(flag, "_sa_flag", None)
                 acrf_flag = getattr(flag, "_acrf_flag", None)
             if flag.rm or flag.tc or flag.tf:
@@ -2708,6 +2776,7 @@ async def pencode(
                     autocrop=autocrop_flag,
                     norm=norm_flag,
                     hardsub=hardsub_flag,
+                    auto_sub_mode=autosub_flag,
                     smart_audio=sa_flag,
                     adaptive_crf=acrf_flag,
                     autorule_actions=_ar_actions,

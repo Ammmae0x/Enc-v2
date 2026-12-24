@@ -62,6 +62,7 @@ class PrefetchManager:
         self.ready: OrderedDict[object, dict] = OrderedDict()
         self.in_flight: dict[object, asyncio.Task] = {}
         self.stage_paths: dict[object, str] = {}
+        self.progress_by_qid: dict[object, tuple[int, int]] = {}
         # Only short receipt mutations and the atomic publication use this
         # lock. Never hold it while copying a large cross-volume input.
         self._ready_lock = threading.RLock()
@@ -533,7 +534,157 @@ class PrefetchManager:
             t.cancel()
             acted = True
         self.stage_paths.pop(target_qid, None)
+        self.progress_by_qid.pop(target_qid, None)
         return acted
+
+    def record_progress(self, qid, current: int, total: int) -> None:
+        if qid is None:
+            return
+        try:
+            cur_i = int(current or 0)
+            tot_i = int(total or 0)
+        except (TypeError, ValueError):
+            return
+        if tot_i > 0 and cur_i >= 0:
+            self.progress_by_qid[qid] = (min(cur_i, tot_i), tot_i)
+
+    def in_flight_progress(self, qid) -> float:
+        entry = self.progress_by_qid.get(qid)
+        if not entry:
+            return 0.0
+        cur_i, tot_i = entry
+        if tot_i <= 0:
+            return 0.0
+        return max(0.0, min(1.0, float(cur_i) / float(tot_i)))
+
+    def _suppress_prefetch_reason(self, *, pause_after_current: bool = False) -> str | None:
+        if pause_after_current or getattr(_bot, "pause_after_current", False):
+            return "pause_after_current"
+        if getattr(_bot, "shutting_down", False):
+            return "shutting_down"
+        if getattr(_bot, "draining", False):
+            return "draining"
+        if getattr(_bot, "paused", False):
+            return "paused"
+        try:
+            from bot.utils.telemetry import read_container_memory
+
+            mem = read_container_memory()
+            pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
+            if pct >= 70.0:
+                return "high_ram"
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            pass
+        if not self.has_disk_budget(0):
+            return "low_disk"
+        return None
+
+    def reconcile_prefetch_with_queue(
+        self,
+        queue,
+        *,
+        active_qid=None,
+        pause_after_current: bool = False,
+    ) -> dict:
+        """Reconcile cached/in-flight prefetch state with queue edits, reorders, and pause/resource limits."""
+        from bot.utils.queue_utils import get_protected_qids
+
+        q_map = queue if isinstance(queue, dict) else {}
+        eff_active = active_qid if active_qid is not None else getattr(einfo, "queue_id", None)
+        evicted: list = []
+        cancelled: list = []
+        scheduled = None
+
+        # 1. Immediately evict/cancel any prefetch whose qid is no longer in queue.
+        for qid, info in list(self.ready_snapshot()):
+            if qid not in q_map:
+                with self._ready_lock:
+                    if qid not in self._promoting and self.ready.get(qid) is info:
+                        self.ready.pop(qid, None)
+                        rp = info.get("ready_path") if isinstance(info, dict) else None
+                        if rp:
+                            s_remove(rp)
+                        evicted.append(qid)
+        for qid in list(self.in_flight.keys()):
+            if qid not in q_map:
+                if cancel_prefetch(target_qid=qid, preserve_ready=True):
+                    cancelled.append(qid)
+                self.in_flight.pop(qid, None)
+                self.stage_paths.pop(qid, None)
+                self.progress_by_qid.pop(qid, None)
+        if _cache_target_qid is not None and _cache_target_qid not in q_map:
+            if cancel_prefetch(target_qid=_cache_target_qid, preserve_ready=True):
+                if _cache_target_qid not in cancelled:
+                    cancelled.append(_cache_target_qid)
+
+        # Keep already-completed .ready items bounded to CACHE_DL_MAX_ITEMS.
+        self._evict_excess()
+
+        # 2. Suppress new prefetch and cancel non-active in-flight prefetch when paused/pressured.
+        reason = self._suppress_prefetch_reason(pause_after_current=pause_after_current)
+        if reason is not None:
+            for qid in list(self.in_flight.keys()):
+                if qid != eff_active:
+                    if cancel_prefetch(target_qid=qid, preserve_ready=True):
+                        cancelled.append(qid)
+                    self.progress_by_qid.pop(qid, None)
+            if _cache_target_qid is not None and _cache_target_qid != eff_active:
+                if cancel_prefetch(target_qid=_cache_target_qid, preserve_ready=True):
+                    if _cache_target_qid not in cancelled:
+                        cancelled.append(_cache_target_qid)
+            return {
+                "evicted": evicted,
+                "cancelled": cancelled,
+                "scheduled": None,
+                "suppressed": reason,
+            }
+
+        # 3. Identify the new immediate next pending qid after reorders/edits.
+        protected = get_protected_qids(q_map, include_slot_zero=False)
+        if eff_active is not None:
+            protected.add(eff_active)
+        new_next_qid = next((qid for qid in q_map if qid not in protected), None)
+
+        cap = self.max_items()
+        in_flight_qids = list(self.in_flight.keys())
+        if _cache_target_qid is not None and _cache_target_qid not in in_flight_qids:
+            in_flight_qids.append(_cache_target_qid)
+        for qid in in_flight_qids:
+            if qid == eff_active or qid == new_next_qid:
+                continue
+            keep_nearly_done = (
+                self.in_flight_progress(qid) > 0.85
+                and (len(self.ready) + 1) <= cap
+            )
+            if not keep_nearly_done:
+                if cancel_prefetch(target_qid=qid, preserve_ready=True):
+                    cancelled.append(qid)
+
+        if (
+            new_next_qid is not None
+            and not self.has_ready(new_next_qid)
+            and not self.is_in_flight(new_next_qid)
+            and not (_cache_task is not None and not _cache_task.done() and _cache_target_qid == new_next_qid)
+            and len(self.ready) < cap
+            and bool(getattr(conf, "CACHE_DL", False))
+        ):
+            scheduled = new_next_qid
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                track_background_task(
+                    cache_dl(active_queue_id=eff_active),
+                    name="prefetch:reconcile",
+                )
+
+        return {
+            "evicted": evicted,
+            "cancelled": cancelled,
+            "scheduled": scheduled,
+            "suppressed": None,
+        }
 
     def cleanup_orphaned_staging_files(self, base_dir: str = "downloads") -> tuple[int, int]:
         """Remove stale `.prefetch/` files not tracked in `ready` or active `stage_paths`."""
@@ -589,6 +740,20 @@ class PrefetchManager:
 
 
 prefetch_manager = PrefetchManager()
+
+
+def reconcile_prefetch_with_queue(
+    queue,
+    *,
+    active_qid=None,
+    pause_after_current: bool = False,
+) -> dict:
+    """Module-level helper delegating to prefetch_manager.reconcile_prefetch_with_queue()."""
+    return prefetch_manager.reconcile_prefetch_with_queue(
+        queue,
+        active_qid=active_qid,
+        pause_after_current=pause_after_current,
+    )
 
 
 def clean_aria_dl(download):
@@ -797,6 +962,7 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
 async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None, slot=None, display_name=None):
     if slot is not None and slot.closed:
         return
+    prefetch_manager.record_progress(target_qid, current, total)
     transfer("prefetch", stage_path or _cache_dl_path, current, total,
              **({"slot": slot} if slot is not None else {}),
              **({"display_name": display_name} if display_name is not None else {}))
@@ -816,7 +982,11 @@ async def download2(
     expected_bytes: int = 0,
 ):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _cache_dashboard_binding
-    if getattr(_bot, "draining", False) or "maintenance" in _bot.paused:
+    if (
+        getattr(_bot, "draining", False)
+        or getattr(_bot, "pause_after_current", False)
+        or "maintenance" in _bot.paused
+    ):
         return
     run_token = uuid.uuid4().hex
     dashboard_slot = TransferSlot()
@@ -977,6 +1147,7 @@ async def download2(
                     ):
                         prefetch_manager.in_flight.pop(target_qid, None)
                         prefetch_manager.stage_paths.pop(target_qid, None)
+                        prefetch_manager.progress_by_qid.pop(target_qid, None)
                         _prefetch_heartbeats.pop(target_qid, None)
                 if my_stage:
                     _prefetch_heartbeats.pop(my_stage, None)
@@ -1295,7 +1466,12 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         # the actual next eligible job, not just its old queue ID; unrelated
         # appends are fine but removal/reprioritization must stop stale caching.
         async with queue_lock:
-            if getattr(_bot, "draining", False) or getattr(_bot, "shutting_down", False) or "maintenance" in _bot.paused:
+            if (
+                getattr(_bot, "draining", False)
+                or getattr(_bot, "pause_after_current", False)
+                or getattr(_bot, "shutting_down", False)
+                or "maintenance" in _bot.paused
+            ):
                 return
             current_active = getattr(einfo, "queue_id", None) or active_id
             current_pair, _ = _next_prefetch_target(current_active)
@@ -1329,6 +1505,7 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start,
         return
     if slot is None:
         target_qid, stage_path = _cache_target_qid, _cache_stage_path
+    prefetch_manager.record_progress(target_qid, current, total)
     transfer("prefetch", stage_path or _cache_dl_path, current, total, start=start,
              **({"slot": slot} if slot is not None else {}),
              **({"display_name": display_name} if display_name is not None else {}))

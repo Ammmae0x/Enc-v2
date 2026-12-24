@@ -251,7 +251,11 @@ function renderSettings(d, focusCategory = null) {
     ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
     : k === "nsfw_visual_mode"
      ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
-     : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k);
+     : k === "studio_auto_sub_mode"
+      ? el("small", "", "Opt-in offline English speech-to-text subtitles. Soft muxes SRT/mov_text without re-encoding video; Hard burns subtitles. Skips cleanly when memory, audio, or model is unavailable.")
+      : k === "smart_auto_thumb_enabled"
+       ? el("small", "", "Samples 5 frames across 15%–85% of duration and picks the sharpest, well-exposed frame as thumbnail. Skipped when a custom or per-job thumbnail is set.")
+       : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k);
    help.setAttribute("id", fieldId + "-help");
    info.append(label, help);
    const attachControl = control => {

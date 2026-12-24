@@ -333,6 +333,39 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
         except Exception as exc:  # noqa: BLE001
             tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
 
+    # 3. Opt-in offline STT Auto-Sub (zero overhead when off)
+    try:
+        from bot.utils import autosub_utils
+
+        _qmeta_as = getattr(ctx, "_qmeta_job", None)
+        _as_mode = autosub_utils.resolve_effective_auto_sub_mode(ctx.policies, _qmeta_as)
+        if _as_mode in ("soft", "hard") and isinstance(cmd, list) and ctx.dl and ctx.out:
+            if ctx._src_meta is None and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            if not autosub_utils.has_audio_stream(ctx._src_meta):
+                tc.LOGS.info("[autosub] Skipped: no audio stream in source.")
+            elif _as_mode == "hard" and tc._stream_copy(cmd):
+                tc.LOGS.info("[autosub] Hard-sub skipped because video uses stream-copy.")
+            else:
+                _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
+                    ctx.dl, profile=ctx._src_meta
+                )
+                if _srt_p:
+                    ctx._autosub_tmp_dir = _tmp_d
+                    if _as_mode == "soft":
+                        cmd = autosub_utils.build_softsub_mux_args(
+                            cmd, _srt_p, str(ctx.out), src_profile=ctx._src_meta
+                        )
+                        ctx.autosub_note = "Auto-Sub (EN soft)"
+                    else:
+                        _as_flt = autosub_utils.build_hardsub_burn_filter(_srt_p)
+                        cmd = _merge_ffmpeg_filter_arg(cmd, "-vf", _as_flt, str(ctx.out))
+                        ctx.autosub_note = "Auto-Sub (EN hard)"
+                    ctx.decisions["auto_sub_mode"] = _as_mode
+                    tc.LOGS.info(f"[autosub] Applied {ctx.autosub_note} to {ctx.dl}")
+    except Exception as exc:  # noqa: BLE001
+        tc.LOGS.warning(f"[autosub] Hook skipped gracefully: {exc}")
+
     return cmd
 
 

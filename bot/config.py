@@ -429,6 +429,7 @@ class Runtime_Config:
         self.__dict__.update(DEFAULTS)
         self.draining = False
         self.drain_owner = None
+        self.pause_after_current = False
         self.quick_streak = 0
         self.quarantine = {}
         self.aria2 = None

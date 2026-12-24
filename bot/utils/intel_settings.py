@@ -53,6 +53,7 @@ ENUMS = {
     "studio_hdr_tonemap_mode": ("off", "auto", "hable", "mobius", "preserve"),
     "studio_denoise_preset": ("off", "light", "medium"),
     "studio_loudness_profile": ("passthrough", "cinema", "streaming", "voice"),
+    "studio_auto_sub_mode": ("off", "soft", "hard"),
 }
 PROFILE_PRESERVED = (
     "screenshot_source",
@@ -111,6 +112,7 @@ DEFAULTS = MappingProxyType(
         "post_encode_sanity_gate": True,
         "auto_backup_enabled": False,
         "smart_frame_avoid_black": True,
+        "smart_auto_thumb_enabled": True,
         "audio_lang_filter": "",
         "subtitle_lang_filter": "",
         **{k: v[0] for k, v in ENUMS.items()},
@@ -155,6 +157,7 @@ def media_output_policy(policies):
         or policies.get("studio_hdr_tonemap_mode", "off") != "off"
         or policies.get("studio_denoise_preset", "off") != "off"
         or policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+        or policies.get("studio_auto_sub_mode", "off") != "off"
         or any(policies.get(k) for k in (
             "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene",
         ))
@@ -164,8 +167,8 @@ def media_output_policy(policies):
     keys = (
         "adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices",
         "workflow_engine_enabled", "studio_hdr_tonemap_mode", "studio_denoise_preset",
-        "studio_loudness_profile", "studio_auto_chapters", "studio_dialogue_boost_downmix",
-        "studio_track_hygiene", "auto_deinterlace",
+        "studio_loudness_profile", "studio_auto_sub_mode", "studio_auto_chapters",
+        "studio_dialogue_boost_downmix", "studio_track_hygiene", "auto_deinterlace",
     )
     return {key: policies.get(key, DEFAULTS.get(key)) for key in keys}
 

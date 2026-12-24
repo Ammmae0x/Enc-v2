@@ -197,7 +197,7 @@ async def test_saved_view_bulk_is_snapshot_bound(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("data", ["ar_apply_deadbeef", "ar_cancel_deadbeef", "qv_open_saved", "qv_top_deadbeef", "qv_del_deadbeef"])
 def test_callback_routing_and_size(data):
-    assert len(COMMAND_SPECS) == 87
+    assert len(COMMAND_SPECS) == 88
     assert len(data.encode()) <= 64
     assert e_callbacks._resolve_callback_handler(data) is not None
 

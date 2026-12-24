@@ -463,6 +463,8 @@ async def pause(event, args, client):
         elif args.casefold() in ("disable", "off"):
             from bot.workers.auto.schedule import WINDOW_PAUSE_STATUS
 
+            if getattr(facade._bot, "pause_after_current", False):
+                facade._bot.pause_after_current = False
             if 0 in facade._bot.paused:
                 facade.entime.stop_timer()
                 reply = "**Pausing Cancelled**"
@@ -499,6 +501,36 @@ async def pause(event, args, client):
             await event.reply("Error Occurred")
         except Exception:
             pass
+
+
+async def pauseafter(event, args, client=None):
+    """Toggle or set one-click Pause After Current Job (`/pauseafter [on|off|status]`)."""
+    from . import manage as facade
+    from bot.startup.after import set_pause_after_current
+
+    if not facade.user_is_owner(event.sender_id):
+        return await facade.try_delete(event)
+    raw = str(args or "").strip().casefold()
+    current = bool(getattr(facade._bot, "pause_after_current", False))
+    if raw == "status":
+        state = "armed (queue will pause after the active job finishes)" if current else "disarmed"
+        return await event.reply(f"**Pause After Current:** `{state}`")
+    if raw in ("on", "enable", "true", "1"):
+        target = True
+    elif raw in ("off", "disable", "false", "0", "cancel"):
+        target = False
+    elif not raw:
+        target = not current
+    else:
+        return await event.reply("Usage: `/pauseafter [on|off|status]`")
+    await set_pause_after_current(target)
+    if target:
+        return await event.reply(
+            "**⏸ Pause After Current Armed.**\n"
+            "The active job will finish normally, lookahead prefetch is suppressed, "
+            "and the queue will pause before the next job starts."
+        )
+    return await event.reply("**▶️ Pause After Current Disarmed.**")
 
 async def fc_forward(msg, args, client):
     """Forwards replied message to conf.FCHANNEL"""

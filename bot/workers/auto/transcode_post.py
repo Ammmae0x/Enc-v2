@@ -1330,6 +1330,14 @@ async def cleanup(ctx: tc.TranscodeJob):
             if ctx.queue_id is not None:
                 tc.cancel_prefetch(target_qid=ctx.queue_id)
                 tc.clear_self_cache(target_qid=ctx.queue_id)
+    if getattr(ctx, "_autosub_tmp_dir", None):
+        try:
+            from bot.utils.autosub_utils import cleanup_autosub_dir
+
+            await tc.asyncio.to_thread(cleanup_autosub_dir, ctx._autosub_tmp_dir)
+        except Exception:
+            pass
+        ctx._autosub_tmp_dir = None
     if not ctx.keep_journal_ckpt and ctx.queue_id is not None:
         try:
             from bot.utils.journal_utils import clear_checkpoint as _clr_ckpt

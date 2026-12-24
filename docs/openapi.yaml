@@ -431,6 +431,15 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/ops/host_health:
+    get:
+      tags: [ops]
+      summary: GET /api/ops/host_health
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
   /api/overview:
     get:
       tags: [overview]
@@ -572,6 +581,21 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/queue/bulk_remove:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/bulk_remove
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
   /api/queue/clear_idle:
     post:
       tags: [queue]
@@ -591,6 +615,21 @@ paths:
     post:
       tags: [queue]
       summary: POST /api/queue/configure
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/dedup:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/dedup
       requestBody:
         required: false
         content:
@@ -632,6 +671,21 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/queue/enqueue_bulk:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/enqueue_bulk
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
   /api/queue/inspect:
     get:
       tags: [queue]
@@ -660,6 +714,21 @@ paths:
     post:
       tags: [queue]
       summary: POST /api/queue/pause
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '401':
+          description: Unauthorized
+  /api/queue/pause_after_current:
+    post:
+      tags: [queue]
+      summary: POST /api/queue/pause_after_current
       requestBody:
         required: false
         content:

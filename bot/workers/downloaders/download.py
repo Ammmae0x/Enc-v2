@@ -810,12 +810,23 @@ class Downloader:
                 self.path = target_path
                 elapsed = max(0.001, time.monotonic() - t0)
                 size_mb = done / (1024 * 1024)
+                speed_mbs = size_mb / elapsed
+                dl_host = (urlsplit(current_url).hostname or "").lower()
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(
+                    dl_host,
+                    ok=True,
+                    speed_mbs=speed_mbs,
+                    size_mb=size_mb,
+                    mode=dl_mode,
+                )
                 LOGS.info(
                     "[http] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f",
-                    (urlsplit(current_url).hostname or "").lower(),
+                    dl_host,
                     dl_mode,
                     size_mb,
-                    size_mb / elapsed,
+                    speed_mbs,
                     elapsed,
                 )
                 return SimpleNamespace(
@@ -826,7 +837,20 @@ class Downloader:
                     gid=None,
                 )
             raise RuntimeError("Too many redirects")
-        except BaseException:
+        except BaseException as exc:
+            if not isinstance(exc, asyncio.CancelledError) and isinstance(exc, Exception):
+                try:
+                    from bot.utils.host_telemetry import record_download_event
+
+                    err_info = media_registry.classify_media_error(str(exc))
+                    record_download_event(
+                        (urlsplit(current_url).hostname or "").lower(),
+                        ok=False,
+                        mode="direct-http",
+                        error_category=err_info.get("category", "failed"),
+                    )
+                except Exception:
+                    pass
             if await file_io(os.path.exists, tmp_path):
                 try:
                     await file_io(os.remove, tmp_path)

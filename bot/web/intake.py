@@ -677,6 +677,219 @@ async def enqueue_direct_url(
     }
 
 
+MAX_BULK_URLS = 100
+
+
+async def enqueue_bulk_urls(
+    data: dict[str, Any],
+    *,
+    identity_fn,
+    save_fn,
+) -> dict[str, Any]:
+    """Validate, pre-dedup (queue + history + intra-batch), and enqueue up to 100 URLs atomically."""
+    from bot.utils import media_registry
+    from bot.utils.ytdlp_utils import (
+        collect_existing_dedup_keys,
+        dedup_url_key,
+        entry_dedup_keys,
+        normalize_media_url,
+    )
+
+    raw_urls = data.get("urls")
+    if isinstance(raw_urls, str):
+        raw_lines = raw_urls.splitlines()
+    elif isinstance(raw_urls, list):
+        if not all(isinstance(item, str) for item in raw_urls):
+            raise APIError("urls must be a list of strings or newline-separated text", 400)
+        raw_lines = []
+        for item in raw_urls:
+            raw_lines.extend(item.splitlines())
+    else:
+        raise APIError("urls must be a list of strings or newline-separated text", 400)
+
+    cleaned_lines: list[str] = []
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        cleaned_lines.append(stripped)
+
+    if len(cleaned_lines) > MAX_BULK_URLS:
+        raise APIError(f"Maximum {MAX_BULK_URLS} URLs per bulk request", 400)
+
+    if not cleaned_lines:
+        return {
+            "ok": True,
+            "total_submitted": 0,
+            "enqueued": 0,
+            "duplicates_skipped": 0,
+            "invalid_count": 0,
+            "errors": [],
+            "revision": _bot.queue_version,
+        }
+
+    # Validate optional limit parameter without requiring collection extraction.
+    max_items, _, _, _ = _parse_optional_collection_args(
+        {"limit": data.get("limit")} if data.get("limit") is not None else {}
+    )
+    raw_preset = data.get("preset")
+    if raw_preset is not None and not isinstance(raw_preset, str):
+        raise APIError("Preset must be a string", 400)
+    resolved_preset = ""
+    wanted_preset = (raw_preset or "").strip()
+    if wanted_preset:
+        available = await asyncio.to_thread(preset_utils.load_presets)
+        low = wanted_preset.lower()
+        if low not in available:
+            raise APIError(f"Unknown preset {wanted_preset!r}", 400)
+        resolved_preset = low
+
+    allow_duplicate = bool(data.get("force") or data.get("allow_duplicate"))
+    explicit_fields = ["preset"] if resolved_preset else []
+    owner_id = _primary_owner_id()
+    errors: list[dict[str, str]] = []
+    candidates: list[tuple[str, dict[str, Any], str]] = []
+
+    for raw_url in cleaned_lines:
+        try:
+            validated = await resolve_and_validate_public_http_url(
+                raw_url, fail_closed_on_dns_error=True
+            )
+            clean_url = media_registry.normalize_url_scheme(validated)
+            detected = await detect_url_intake_mode(clean_url, probe_network=False)
+            url_uid = dedup_url_key(clean_url)
+            candidates.append((clean_url, detected, url_uid))
+        except APIError as exc:
+            errors.append({"url": raw_url[:200], "reason": exc.message[:200]})
+        except Exception as exc:  # noqa: BLE001
+            errors.append({"url": raw_url[:200], "reason": str(exc)[:200] or "Invalid URL"})
+
+    seen_ids: dict[str, Any] = {}
+    hist_records: tuple[dict[str, Any], ...] = ()
+    if not allow_duplicate and candidates:
+        seen_ids, hist_records = _history_dedup_inputs()
+
+    enqueued = 0
+    duplicates_skipped = 0
+    added_ids: list[str] = []
+
+    if candidates:
+        v_val = bot_utils.get_v()
+        f_val = await asyncio.to_thread(bot_utils.get_f)
+        async with queue_lock:
+            existing_keys = (
+                set()
+                if allow_duplicate
+                else collect_existing_dedup_keys(
+                    queue=_bot.queue,
+                    queue_meta=_bot.queue_meta,
+                    history_seen=seen_ids,
+                    history_records=hist_records,
+                    scope="both",
+                )
+            )
+            batch_seen: set[str] = set()
+            existing_names = {
+                str(item[0])
+                for item in _bot.queue.values()
+                if isinstance(item, (list, tuple)) and item
+            }
+            staged_normal: list[tuple[Any, list[Any]]] = []
+            staged_meta: dict[Any, dict[str, Any]] = {}
+            stamp = int(time.time() * 1000)
+
+            for idx, (clean_url, detected, url_uid) in enumerate(candidates):
+                cand_keys = entry_dedup_keys(
+                    {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
+                )
+                if not allow_duplicate and url_uid and (
+                    (cand_keys & existing_keys) or (cand_keys & batch_seen)
+                ):
+                    duplicates_skipped += 1
+                    continue
+                if url_uid:
+                    batch_seen.update(cand_keys)
+
+                yt_enabled = bool(detected.get("yt"))
+                detected_mode = str(detected.get("mode") or ("ytdlp" if yt_enabled else "direct"))
+                name = (
+                    f"video_{secrets.token_hex(5)}.mkv"
+                    if yt_enabled
+                    else _derive_url_filename(clean_url)
+                )
+                if name in existing_names:
+                    stem, ext = posixpath.splitext(name)
+                    name = f"{stem}_{secrets.token_hex(2)}{ext}"
+                existing_names.add(name)
+
+                qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
+                while qid in _bot.queue or qid in _bot.queue_meta or qid in staged_meta:
+                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(5)}")
+
+                entry = [
+                    name,
+                    (owner_id, None),
+                    (
+                        v_val,
+                        f_val,
+                        ("yt-dlp" if yt_enabled else "aria2", "None"),
+                        None,
+                        (True, clean_url),
+                    ),
+                ]
+                meta: dict[str, Any] = {
+                    "source": "web",
+                    "priority": 1,
+                    "source_chat_id": owner_id,
+                    "explicit_fields": list(explicit_fields),
+                }
+                if url_uid:
+                    meta["file_unique_id"] = url_uid
+                if allow_duplicate:
+                    meta["force_dup"] = True
+                if yt_enabled:
+                    meta["yt_height"] = detected.get("quality") or "best"
+                    meta["yt_url"] = normalize_media_url(clean_url)
+                    if detected_mode == "collection" and max_items is not None:
+                        meta["yt_limit"] = int(max_items)
+                if resolved_preset:
+                    meta["preset"] = resolved_preset
+
+                staged_normal.append((qid, entry))
+                staged_meta[qid] = meta
+                added_ids.append(identity_fn(qid))
+
+            if staged_normal:
+                before = QueueSnapshot()
+                _bot.queue_meta.update(staged_meta)
+                from bot.workers.handlers import queue as queue_facade
+                from bot.workers.handlers.queue_enqueue import _batch_insert_queue_items
+
+                _batch_insert_queue_items(
+                    _bot.queue, {1: staged_normal}, _bot.queue_meta, queue_facade
+                )
+                bump_queue_version()
+                if not await before.persist(save_fn):
+                    raise web.HTTPServiceUnavailable()
+                enqueued = len(staged_normal)
+                try:
+                    queue_facade.sync_active_queue_uids()
+                except Exception:
+                    pass
+            rev = _bot.queue_version
+
+    return {
+        "ok": True,
+        "total_submitted": len(cleaned_lines),
+        "enqueued": enqueued,
+        "duplicates_skipped": duplicates_skipped,
+        "invalid_count": len(errors),
+        "errors": errors,
+        "ids": added_ids,
+        "revision": rev,
+    }
+
+
 def _parse_filter_expr(raw: Any) -> list[list[str]]:
     if raw is None:
         return []

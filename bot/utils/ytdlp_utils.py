@@ -1213,6 +1213,11 @@ async def download(
                     if attempt == 0:
                         LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
                         continue
+                    from bot.utils.host_telemetry import record_download_event
+
+                    record_download_event(
+                        host, ok=False, mode="yt-dlp", error_category="timeout"
+                    )
                     raise RuntimeError(f"Download stalled ({stall_reason})")
                 rc = await reader
                 if rc:
@@ -1229,6 +1234,11 @@ async def download(
                         raw_msg,
                         str(error_box.get("detail") or ""),
                         str(error_box.get("code") or ""),
+                    )
+                    from bot.utils.host_telemetry import record_download_event
+
+                    record_download_event(
+                        host, ok=False, mode="yt-dlp", error_category=classified["category"]
                     )
                     raise RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
             await _guard(folder, reserve)
@@ -1253,15 +1263,29 @@ async def download(
                         source = candidates[0]
             stat_size = (await asyncio.to_thread(source.stat)).st_size
             if not stat_size:
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(host, ok=False, mode="yt-dlp", error_category="empty_body")
                 raise RuntimeError("Empty video from yt-dlp")
             if await asyncio.to_thread(_file_starts_with_html, source):
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
                 raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
             if await asyncio.to_thread(_file_starts_with_image, source):
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
                 raise RuntimeError("Server returned an image or non-video payload instead of a playable video")
             try:
                 profile = await inspect_local_media(source)
             except ValueError as exc:
                 classified = media_registry.classify_media_error(str(exc), "non-video")
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(
+                    host, ok=False, mode="yt-dlp", error_category=classified["category"]
+                )
                 raise RuntimeError(classified["summary"]) from exc
             actual_height = profile.get("height", 0) or 0
             effective_edge = effective_video_short_edge(profile)
@@ -1269,6 +1293,9 @@ async def download(
                 if actual_height <= 0:
                     raise RuntimeError("Cannot verify video stream dimensions")
             elif not 0 < effective_edge <= int(quality):
+                from bot.utils.host_telemetry import record_download_event
+
+                record_download_event(host, ok=False, mode="yt-dlp", error_category="height_cap")
                 raise RuntimeError("Cannot verify video within the requested height cap")
             if cancelled():
                 raise asyncio.CancelledError
@@ -1277,6 +1304,15 @@ async def download(
             size_mb = stat_size / (1024 * 1024)
             speed_mbs = size_mb / elapsed
             dl_mode = str(result_box.get("download_mode") or "yt-dlp")
+            from bot.utils.host_telemetry import record_download_event
+
+            record_download_event(
+                host,
+                ok=True,
+                speed_mbs=speed_mbs,
+                size_mb=size_mb,
+                mode=dl_mode,
+            )
             LOGS.info(
                 "[ytdlp] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f height=%d",
                 host,

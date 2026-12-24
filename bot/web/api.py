@@ -39,7 +39,6 @@ from bot.utils.telemetry import read_container_memory
 from bot.workers.auto import job_control
 from bot.workers.auto.pipeline import upload_pipeline
 from bot.workers.downloaders.dl_helpers import (
-    cancel_prefetch,
     dashboard_prefetch_context,
     dashboard_ready_file,
     dashboard_ready_sizes,
@@ -378,6 +377,7 @@ def overview():
         "disk": disk,
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
+        "pause_after_current": bool(getattr(_bot, "pause_after_current", False)),
         "queue_length": len(_bot.queue),
         "prefetch_ready": {"count": len(ready_sizes), "bytes": sum(ready_sizes)},
         "daily_saved_bytes": today_info["saved_bytes"],
@@ -613,6 +613,8 @@ async def snapshot(path, query):
                 stages[running.job.queue_id] = running.stage
             payload = {
                 "revision": _bot.queue_version,
+                "paused": bool(_bot.paused),
+                "pause_after_current": bool(getattr(_bot, "pause_after_current", False)),
                 "presets": presets,
                 "items": [
                     _queue_item_view(idx, k, v, protected, stages, cached.get(k))
@@ -644,6 +646,10 @@ async def snapshot(path, query):
         return await intake.rss_snapshot()
     if path == "/api/ops":
         return await asyncio.to_thread(ops.ops_snapshot)
+    if path == "/api/ops/host_health":
+        from bot.utils.host_telemetry import get_host_health_snapshot
+
+        return await asyncio.to_thread(get_host_health_snapshot)
     if path == "/api/timelines":
         from bot.utils.job_timeline import snapshot as timelines_snapshot
         return await asyncio.to_thread(timelines_snapshot, job_id=query.get("job_id"))
@@ -746,14 +752,31 @@ async def queue_action(action, data):
 
         if type(data.get("revision")) is not int:
             raise web.HTTPConflict()
+        sort_by = data.get("by") if "by" in data else data.get("mode")
+        if sort_by is None:
+            sort_by = "natural"
+        raw_order = data.get("order", "asc")
+        if not isinstance(raw_order, str) or raw_order.strip().lower() not in ("asc", "desc"):
+            raise APIError("order must be 'asc' or 'desc'", 400)
+        descending = raw_order.strip().lower() == "desc"
         try:
-            return await sort_pending(data.get("mode"), data["revision"])
+            return await sort_pending(sort_by, data["revision"], descending=descending)
         except QueueRevisionConflict as exc:
             raise web.HTTPConflict() from exc
+    if action == "dedup":
+        return await ops.dedup_queue_now()
+    if action == "bulk_remove":
+        return await ops.bulk_remove_queue(data)
+    if action == "pause_after_current":
+        return await ops.pause_after_current_action(data)
     if action == "probe_url":
         return await intake.probe_url(data)
     if action == "enqueue":
         return await intake.enqueue_direct_url(
+            data, identity_fn=identity, save_fn=save2db
+        )
+    if action == "enqueue_bulk":
+        return await intake.enqueue_bulk_urls(
             data, identity_fn=identity, save_fn=save2db
         )
 
@@ -820,6 +843,9 @@ async def queue_action(action, data):
             entime.pause_indefinitely()
             if 0 not in _bot.paused:
                 _bot.paused.insert(0, 0)
+            from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+            reconcile_prefetch_with_queue(_bot.queue)
             return None
         if action == "drain":
             if "maintenance" not in _bot.paused:
@@ -831,6 +857,7 @@ async def queue_action(action, data):
             entime.stop_timer()
             _bot.draining = False
             _bot.drain_owner = None
+            _bot.pause_after_current = False
             _bot.paused[:] = [p for p in _bot.paused if p not in (0, "maintenance")]
             return None
         jobs = _bot.queue
@@ -928,7 +955,9 @@ async def queue_action(action, data):
                 _restore_queue_locked(prev_queue, prev_meta)
                 raise web.HTTPServiceUnavailable()
             if action in ("promote", "move"):
-                cancel_prefetch(force=False, preserve_ready=True)
+                from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+                reconcile_prefetch_with_queue(_bot.queue)
     return None
 
 

@@ -297,3 +297,156 @@ async def select_frame(extract, timestamp, duration, output):
         await file_io(Path(output).unlink, missing_ok=True)
         return False, timestamp
     return True, selected
+
+
+def _score_thumbnail_frame(path: str) -> float | None:
+    """Score a candidate frame: reward sharpness + contrast, penalize black (<25) and white (>235)."""
+    from PIL import ImageFilter
+
+    try:
+        with Image.open(path) as img, img.convert("L") as gray:
+            gray_stat = ImageStat.Stat(gray)
+            mean_lum = float(gray_stat.mean[0])
+            contrast = float(gray_stat.stddev[0])
+            with gray.filter(ImageFilter.FIND_EDGES) as edges:
+                edge_std = float(ImageStat.Stat(edges).stddev[0])
+    except (OSError, ValueError):
+        return None
+    if not (math.isfinite(mean_lum) and math.isfinite(contrast) and math.isfinite(edge_std)):
+        return None
+    raw_score = edge_std * 1.5 + contrast
+    if mean_lum < 25.0 or mean_lum > 235.0:
+        return raw_score * 0.02 - 100.0
+    return raw_score
+
+
+def _save_telegram_jpeg(src_path: str, out_thumb: str) -> str | None:
+    """Save winning frame as Telegram-compatible JPEG (<=320px max side, <200 KiB), closing all handles."""
+    import io
+
+    max_bytes = 200 * 1024
+    try:
+        with Image.open(src_path) as img, img.convert("RGB") as rgb:
+            rgb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+            payload: bytes | None = None
+            for quality in (85, 75, 65, 50, 35):
+                with io.BytesIO() as buf:
+                    rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+                    data = buf.getvalue()
+                if len(data) < max_bytes:
+                    payload = data
+                    break
+            if payload is None:
+                return None
+        out_path = Path(out_thumb)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = out_path.with_name(f".{out_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp_path.write_bytes(payload)
+            os.replace(tmp_path, out_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return str(out_path)
+    except (OSError, ValueError):
+        return None
+
+
+def _pick_and_save_best_frame(candidates: list[str], out_thumb: str) -> str | None:
+    best_path: str | None = None
+    best_score: float | None = None
+    for cand in candidates:
+        score = _score_thumbnail_frame(cand)
+        if score is None:
+            continue
+        if best_score is None or score > best_score:
+            best_score = score
+            best_path = cand
+    if best_path is None:
+        return None
+    return _save_telegram_jpeg(best_path, out_thumb)
+
+
+def _smart_thumbnail_timestamps(duration: float) -> list[float]:
+    dur = _chapter_time(duration) or 0.0
+    if dur < 5.0:
+        return [round(max(0.0, dur * 0.5), 3)]
+    return [round(dur * (0.15 + 0.70 * idx / 4.0), 3) for idx in range(5)]
+
+
+async def select_smart_thumbnail(
+    video_path: str,
+    out_thumb: str,
+    *,
+    duration: float = 0.0,
+) -> str | None:
+    """Extract 5 frames across 15%-85% of duration (1 if <5s), score via Pillow, save <=320px JPEG <200 KiB.
+
+    Returns `out_thumb` on success, or `None` on any error/timeout so upload falls back cleanly.
+    """
+    import shutil
+    import tempfile
+
+    if not video_path or not out_thumb:
+        return None
+    if not await file_io(os.path.isfile, str(video_path)):
+        return None
+
+    try:
+        dur = float(duration or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        dur = 0.0
+    if not math.isfinite(dur) or dur <= 0.0:
+        try:
+            from bot.utils.os_utils import get_video_metadata
+
+            probed_dur, _, _ = await get_video_metadata(str(video_path))
+            dur = float(probed_dur or 0.0)
+        except Exception:
+            dur = 0.0
+    if not math.isfinite(dur) or dur < 0.0:
+        dur = 0.0
+
+    from bot.utils.sample_utils import run_subprocess_exec
+
+    timestamps = _smart_thumbnail_timestamps(dur)
+    tmp_dir: str | None = None
+    try:
+        tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="smart-thumb-")
+        extracted: list[str] = []
+        for idx, ts in enumerate(timestamps):
+            cand = os.path.join(tmp_dir, f"frame_{idx}.jpg")
+            argv = [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-y",
+                "-ss",
+                f"{ts:.3f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(640,iw)':-2",
+                "-q:v",
+                "3",
+                cand,
+            ]
+            try:
+                rc, _, _ = await run_subprocess_exec(argv, timeout=15.0)
+            except (TimeoutError, OSError, ValueError):
+                continue
+            if rc == 0 and await file_io(os.path.isfile, cand):
+                extracted.append(cand)
+        if not extracted:
+            return None
+        return await asyncio.to_thread(_pick_and_save_best_frame, extracted, str(out_thumb))
+    except Exception:
+        return None
+    finally:
+        if tmp_dir is not None:
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
+

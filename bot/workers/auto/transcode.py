@@ -469,6 +469,8 @@ class TranscodeJob:
     vfr_guard_note: Any = None
     visual_restore_note: Any = None
     watermark_note: Any = None
+    _autosub_tmp_dir: Any = None
+    autosub_note: Any = None
 
 
 async def thing():

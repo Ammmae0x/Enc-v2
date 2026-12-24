@@ -243,9 +243,9 @@ async def sort_queue(event, args, client=None):
     if not saved:
         return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if slot1_changed and old_next_key is not None:
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
 
-        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        reconcile_prefetch_with_queue(facade.get_queue())
 
     order_lbl = "desc" if descending else "asc"
     summary = (
@@ -336,9 +336,9 @@ async def move_queue(event, args, client=None):
     if not saved:
         return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if slot1_changed and old_next_key is not None:
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
 
-        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        reconcile_prefetch_with_queue(facade.get_queue())
 
     return await facade.reply_message(
         event,
@@ -359,7 +359,6 @@ async def _execute_bulk_queue_action(
 ) -> tuple[bool, str, int]:
     """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
     from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
-    from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     from . import queue as facade
 
@@ -593,7 +592,9 @@ async def _execute_bulk_queue_action(
         await before.discard_removed_subtitles(removed)
 
     if not deleted_keys and slot1_changed and old_next_key is not None:
-        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+        reconcile_prefetch_with_queue(facade.get_queue())
 
     verb_map = {
         "top": f"⬆️ Promoted <code>{affected}</code> job(s) to top of queue",
@@ -688,7 +689,6 @@ async def qundo_cmd(event, args, client=None):
         peek_queue_undo_snapshot,
         pop_queue_undo_snapshot,
     )
-    from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     from . import queue as facade
 
@@ -833,7 +833,9 @@ async def qundo_cmd(event, args, client=None):
     if not saved:
         return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if old_next_key is not None:
-        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+        reconcile_prefetch_with_queue(facade.get_queue())
 
     label = str(snap.get("label") or "bulk operation")
     note = f"\nRe-upload subtitles for {detached} restored job(s)." if detached else ""
@@ -851,12 +853,15 @@ class QueueRevisionConflict(ValueError):
     """The queue changed since the caller loaded its rows."""
 
 
-async def sort_pending(mode, revision=None):
+async def sort_pending(mode, revision=None, *, descending: bool = False):
     """Keep protected positions and torrent indices stable. Reorder only pending selections."""
     from bot.utils.queue_utils import get_protected_qids, natural_episode_sort_key
     from . import queue as facade
 
-    if mode not in ("natural", "size", "name"):
+    norm_mode = str(mode or "").strip().lower()
+    if norm_mode == "duration":
+        norm_mode = "dur"
+    if norm_mode not in ("natural", "size", "dur", "name", "series"):
         raise ValueError("Invalid sort mode")
     async with facade.queue_lock, batch_lock:
         if revision is not None and revision != facade._bot.queue_version:
@@ -868,14 +873,28 @@ async def sort_pending(mode, revision=None):
         batches = facade._bot.batch_queue
 
         def sorted_items():
-            def key(qid):
-                metric = (natural_episode_sort_key(queue[qid][0]) if mode == "natural"
-                          else _sort_key_metric(qid, queue[qid], meta, mode, False))
-                return -facade._get_item_priority(meta, qid), metric
-            order = sorted(pending, key=key)
+            tiers: dict[int, list[Any]] = {}
+            for qid in pending:
+                p = facade._get_item_priority(meta, qid)
+                tiers.setdefault(p, []).append(qid)
+            order: list[Any] = []
+            for p_tier in sorted(tiers.keys(), reverse=True):
+                bucket = tiers[p_tier]
+                if norm_mode == "natural":
+                    bucket.sort(key=lambda qid: natural_episode_sort_key(queue[qid][0]), reverse=descending)
+                elif norm_mode in ("name", "series"):
+                    bucket.sort(
+                        key=lambda qid: _sort_key_metric(qid, queue[qid], meta, norm_mode, False),
+                        reverse=descending,
+                    )
+                else:
+                    bucket.sort(
+                        key=lambda qid: _sort_key_metric(qid, queue[qid], meta, norm_mode, descending)
+                    )
+                order.extend(bucket)
             selected = {}
             for qid in pending:
-                if mode == "natural" and qid in batches:
+                if norm_mode == "natural" and qid in batches:
                     info, flags = batches[qid]
                     files = getattr(info, "file_list", None)
                     # Legacy batches can retain selections without file names.
@@ -884,7 +903,7 @@ async def sort_pending(mode, revision=None):
                         type(idx) is not int or not 0 <= idx < len(files) for idx in flags
                     ):
                         continue
-                    indices = sorted(flags, key=lambda idx: natural_episode_sort_key(files[idx]))
+                    indices = sorted(flags, key=lambda idx: natural_episode_sort_key(files[idx]), reverse=descending)
                     selected[qid] = [info, {idx: flags[idx] for idx in indices}]
             return order, selected
 
@@ -901,11 +920,13 @@ async def sort_pending(mode, revision=None):
 
         # Sorting owns only order. Avoid snapshotting live Telegram handles or later edits.
         save_queue_undo_snapshot(
-            dict.fromkeys(pending), {}, f"sort {mode}", action="sort",
+            dict.fromkeys(pending), {}, f"sort {norm_mode}", action="sort",
             batches={key: list(before.batches[key][1]) for key in selected},
         )
         facade.bump_queue_version()
+        rev = facade._bot.queue_version
     if pending != order:
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=False, preserve_ready=True)
-    return {"ok": True, "sorted": len(order), "batches": len(selected)}
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+        reconcile_prefetch_with_queue(facade.get_queue())
+    return {"ok": True, "sorted": len(order), "batches": len(selected), "revision": rev}

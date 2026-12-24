@@ -214,12 +214,20 @@ def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:
     from bot.web.media import history_id as _compute_history_id
 
     counts: dict[str, int] = {}
+    manual_snapshot: dict[str, tuple[str, ...]] | None = None
     for rec in records:
         if not isinstance(rec, dict):
             continue
         hid = str(rec.get("history_id") or "").strip()
         if not hid:
             hid = str(_compute_history_id(rec) or "")
-        for tag in tags_for_record(hid, rec):
+        if manual_snapshot is None:
+            # Hydrate once and count against one coherent set of manual tags.
+            # Do not hold the storage lock during record parsing and counting.
+            with _lock:
+                _ensure_loaded_locked()
+                manual_snapshot = {key: tuple(tags) for key, tags in _manual_tags.items()}
+        auto = compute_auto_tags(rec)
+        for tag in dict.fromkeys([*auto, *manual_snapshot.get(hid, ())]):
             counts[tag] = counts.get(tag, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

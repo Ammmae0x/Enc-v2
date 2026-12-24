@@ -251,3 +251,19 @@ analyticsSlot.append(loadedContent);
 env.renderHistory({page:1,total:1,items:[legacy],secondaryPending:true});
 assert.equal($("view-root").querySelector(".secondary-panel"),analyticsSlot);
 assert.equal(analyticsSlot.children[0],loadedContent);
+
+// Live feature switches affect controls even when the history rows did not change.
+const flagPage={page:1,total:1,items:[media]};
+env.renderHistory(flagPage);
+const flagOffTable=withClass($("view-root"),"history-table")[0];
+env.renderHistory({...flagPage,job_timeline_enabled:true,storyboard_enabled:true});
+const flagOnTable=withClass($("view-root"),"history-table")[0];
+assert.notEqual(flagOnTable,flagOffTable);
+assert.ok(all(flagOnTable).some(n=>n.text==="Timeline"));
+assert.equal(typeof withClass(flagOnTable,"history-job")[0].events.pointerenter,"function");
+env.renderHistory({...flagPage,job_timeline_enabled:true,storyboard_enabled:true});
+assert.equal(withClass($("view-root"),"history-table")[0],flagOnTable);
+env.renderHistory(flagPage);
+const flagRestoredTable=withClass($("view-root"),"history-table")[0];
+assert.ok(!all(flagRestoredTable).some(n=>n.text==="Timeline"));
+assert.equal(withClass(flagRestoredTable,"history-job")[0].events.pointerenter,undefined);

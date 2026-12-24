@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
 import threading
 import time
 from collections import OrderedDict
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from bot.utils import local_db_utils
 
@@ -36,23 +37,29 @@ def is_enabled(state: Any = None) -> bool:
     return bool(getattr(state, "storyboard_enabled", False))
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
-    _loaded = True
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            return
-        raw = state.read(TAGS_STORE_KEY, None)
+        from bot.utils.media_report_store import read_media_store
+
+        configured, raw = read_media_store(TAGS_STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
             for k, v in list(raw.items())[:500]:
                 if isinstance(k, str) and isinstance(v, list):
                     _manual_tags[k] = [str(t) for t in v[:MAX_TAGS_PER_ITEM]]
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001
         import logging
         logging.getLogger(__name__).debug("Failed to load storyboard manual tags: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -64,27 +71,37 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
             _loaded = False
 
 
+def _finite_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def compute_auto_tags(record: dict[str, Any]) -> list[str]:
     """Derive deterministic smart tags from a history record."""
     if not isinstance(record, dict):
         return []
     tags: list[str] = []
-    saved = record.get("saved_pct")
+    saved = _finite_number(record.get("saved_pct"))
     if saved is None:
-        in_b = float(record.get("input_bytes") or 0)
-        out_b = float(record.get("output_bytes") or 0)
-        if in_b > 0 and out_b > 0:
+        in_b = _finite_number(record.get("input_bytes"))
+        out_b = _finite_number(record.get("output_bytes"))
+        if in_b is not None and out_b is not None and in_b > 0 and out_b > 0:
             saved = ((in_b - out_b) / in_b) * 100.0
     if isinstance(saved, (int, float)) and saved >= 50.0:
         tags.append("#huge-saving")
     if record.get("hdr") or record.get("is_hdr") or str(record.get("category") or "").lower() == "hdr_10bit":
         tags.append("#hdr")
-    height = record.get("height")
+    height = _finite_number(record.get("height"))
     if isinstance(height, (int, float)) and height >= 1800:
         tags.append("#4k")
-    media_s = float(record.get("media_seconds") or 0)
-    enc_s = float(record.get("encode_seconds") or 0)
-    if media_s > 0 and enc_s > 0 and (enc_s / media_s) >= 2.0:
+    media_s = _finite_number(record.get("media_seconds"))
+    enc_s = _finite_number(record.get("encode_seconds"))
+    if media_s is not None and enc_s is not None and media_s > 0 and enc_s > 0 and (enc_s / media_s) >= 2.0:
         tags.append("#slow")
     if record.get("remuxed"):
         tags.append("#remuxed")
@@ -104,9 +121,12 @@ def set_manual_tags(history_id: str, tags: list[str]) -> list[str]:
     hid = str(history_id or "").strip()
     if not hid or len(hid) > 64:
         raise ValueError("Invalid history_id")
-    cleaned = list(dict.fromkeys(normalize_tag(t) for t in (tags or [])))[:MAX_TAGS_PER_ITEM]
+    if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
+        raise ValueError("tags must be a list of strings")
+    cleaned = list(dict.fromkeys(normalize_tag(t) for t in tags))[:MAX_TAGS_PER_ITEM]
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            raise RuntimeError("Tag storage could not be loaded")
         updated = dict(_manual_tags)
         if cleaned:
             updated[hid] = cleaned
@@ -137,8 +157,10 @@ def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: 
         raise ValueError("At least one frame is required")
     sheet = Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))
     for idx, frame in enumerate(selected):
-        tile = frame.convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
-        sheet.paste(tile, (idx * tile_w, 0))
+        # Fit the complete frame in its tile without stretching portrait
+        # recordings or unusually wide sources, keeping a consistent strip.
+        tile = ImageOps.contain(frame.convert("RGB"), (tile_w, tile_h), Image.Resampling.LANCZOS)
+        sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
     buf = io.BytesIO()
     sheet.save(buf, format="JPEG", quality=72, optimize=True)
     return buf.getvalue()
@@ -160,15 +182,23 @@ def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, 
     return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
 
 
-def cache_strip(history_id: str, jpeg_bytes: bytes) -> None:
+def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
     hid = str(history_id or "").strip()
-    if not hid or not jpeg_bytes:
-        return
+    if (
+        not hid
+        or not isinstance(jpeg_bytes, (bytes, bytearray))
+        or len(jpeg_bytes) < 4
+        or len(jpeg_bytes) > MAX_CACHE_BYTES
+        or not bytes(jpeg_bytes[:2]) == b"\xff\xd8"
+    ):
+        return False
+    payload = bytes(jpeg_bytes)
     with _lock:
-        _strips[hid] = (jpeg_bytes, time.time())
+        _strips[hid] = (payload, time.time())
         _strips.move_to_end(hid)
         while len(_strips) > MAX_CACHE_ITEMS or sum(len(v[0]) for v in _strips.values()) > MAX_CACHE_BYTES:
             _strips.popitem(last=False)
+    return True
 
 
 def get_cached_strip(history_id: str) -> bytes | None:
@@ -181,9 +211,15 @@ def get_cached_strip(history_id: str) -> bytes | None:
 
 
 def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:
+    from bot.web.media import history_id as _compute_history_id
+
     counts: dict[str, int] = {}
     for rec in records:
-        hid = str(rec.get("history_id") or "")
+        if not isinstance(rec, dict):
+            continue
+        hid = str(rec.get("history_id") or "").strip()
+        if not hid:
+            hid = str(_compute_history_id(rec) or "")
         for tag in tags_for_record(hid, rec):
             counts[tag] = counts.get(tag, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

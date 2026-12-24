@@ -63,7 +63,7 @@ def _clean_float(val: Any, ndigits: int = 2) -> float | None:
         return None
     try:
         num = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     import math
     if not math.isfinite(num):
@@ -76,7 +76,7 @@ def _clean_int(val: Any) -> int | None:
         return None
     try:
         num = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return num if num >= 0 else None
 
@@ -84,32 +84,48 @@ def _clean_int(val: Any) -> int | None:
 def _trim_store_locked() -> None:
     while len(_jobs) > MAX_JOBS:
         _jobs.popitem(last=False)
-    while _jobs:
-        encoded = json.dumps(list(_jobs.values()), separators=(",", ":")).encode("utf-8")
-        if len(encoded) <= MAX_STORE_BYTES:
+    # The JSON array is two bracket bytes, plus the encoded records and
+    # exactly one comma between neighbours. Measure each record only once.
+    if not _jobs:
+        return
+    sizes = [
+        len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
+        for record in _jobs.values()
+    ]
+    total = 2 + sum(sizes) + len(sizes) - 1
+    for size in sizes:
+        if total <= MAX_STORE_BYTES:
             break
         _jobs.popitem(last=False)
+        total -= size + (1 if _jobs else 0)
 
 
-def _ensure_loaded_locked() -> None:
+def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
-        return
-    _loaded = True
+        return True
     try:
-        state, _ = local_db_utils._get_state_status()
-        if state is None:
-            return
-        rows = state.read(STORE_KEY, None)
-        if not isinstance(rows, list):
-            return
+        from bot.utils.media_report_store import read_media_store
+
+        configured, rows = read_media_store(STORE_KEY, None)
+        if not configured:
+            # In-memory-only mode; retry hydration if a backend appears later.
+            return True
+        if rows is not None and not isinstance(rows, list):
+            raise ValueError("Invalid stored media collection")
+        if rows is None:
+            _loaded = True
+            return True
         for row in rows[-MAX_JOBS:]:
             if isinstance(row, dict) and isinstance(row.get("job_id"), str) and row["job_id"]:
                 _jobs[row["job_id"]] = row
         _trim_store_locked()
+        _loaded = True
+        return True
     except Exception as exc:  # noqa: BLE001 - timeline is strictly best-effort
         import logging
         logging.getLogger(__name__).debug("Failed to load job timelines: %s", exc)
+        return False
 
 
 def reset_memory(*, clear_loaded: bool = True) -> None:
@@ -119,6 +135,25 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
         _jobs.clear()
         if clear_loaded:
             _loaded = False
+
+
+def _history_links(meta: dict[str, Any]) -> list[str]:
+    """Keep older completed media linked even if a job has multiple passes."""
+    if not isinstance(meta, dict):
+        return []
+    existing = meta.get("history_ids")
+    ids = [hid for hid in existing if isinstance(hid, str) and hid] if isinstance(existing, list) else []
+    latest = meta.get("history_id")
+    if isinstance(latest, str) and latest not in ids:
+        ids.append(latest)
+    return list(dict.fromkeys(ids))[-MAX_EVENTS_PER_JOB:]
+
+
+def _copy_timeline_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    copy = dict(meta) if isinstance(meta, dict) else {}
+    if "history_ids" in copy:
+        copy["history_ids"] = _history_links(copy)
+    return copy
 
 
 def record_event(
@@ -148,9 +183,12 @@ def record_event(
     if stage_norm not in STAGES:
         raise ValueError(f"Unsupported timeline stage: {stage_norm!r}")
 
+    event_ts = _clean_float(ts if ts is not None else time.time(), 3)
+    if event_ts is None:
+        return None
     ev: dict[str, Any] = {
         "stage": stage_norm,
-        "ts": round(float(ts if ts is not None else time.time()), 3),
+        "ts": event_ts,
     }
     dur_i = _clean_int(duration_ms)
     if dur_i is not None:
@@ -168,7 +206,8 @@ def record_event(
         ev["detail"] = str(detail).strip()[:MAX_DETAIL_LEN]
 
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            return None
         entry = _jobs.get(jid)
         if entry is None:
             entry = {
@@ -185,7 +224,18 @@ def record_event(
         entry["updated_at"] = ev["ts"]
         entry["status"] = stage_norm
         if isinstance(meta, dict) and meta:
-            entry_meta = entry.setdefault("meta", {})
+            if not isinstance(entry.get("meta"), dict):
+                entry["meta"] = {}
+            entry_meta = entry["meta"]
+            history_id = meta.get("history_id")
+            if isinstance(history_id, str) and history_id:
+                history_id = history_id[:160]
+                history_links = _history_links(entry_meta)
+                history_links = [hid for hid in history_links if hid != history_id] + [history_id]
+                entry_meta["history_ids"] = history_links[-MAX_EVENTS_PER_JOB:]
+                entry_meta["history_id"] = history_id
+                if stage_norm == "delivered":
+                    ev["history_id"] = history_id
             for key in (
                 "name",
                 "preset",
@@ -195,7 +245,6 @@ def record_event(
                 "input_bytes",
                 "output_bytes",
                 "saved_pct",
-                "history_id",
                 "source_chat",
                 "source_msg",
                 "adaptive_mode",
@@ -210,7 +259,7 @@ def record_event(
         if len(events) > MAX_EVENTS_PER_JOB:
             del events[:-MAX_EVENTS_PER_JOB]
         _trim_store_locked()
-        snapshot = dict(entry, events=list(events), meta=dict(entry.get("meta") or {}))
+        snapshot = dict(entry, events=[dict(event) for event in events], meta=_copy_timeline_meta(entry.get("meta") or {}))
         if persist:
             _persist_locked()
     return snapshot
@@ -229,7 +278,8 @@ def flush() -> bool:
     if not is_enabled():
         return False
     with _lock:
-        _ensure_loaded_locked()
+        if not _ensure_loaded_locked():
+            return False
         _trim_store_locked()
         return _persist_locked()
 
@@ -244,14 +294,14 @@ def get_timeline(job_id: str) -> dict[str, Any] | None:
         row = _jobs.get(target)
         if row is None:
             for item in reversed(_jobs.values()):
-                if (item.get("meta") or {}).get("history_id") == target:
+                if target in _history_links(item.get("meta") or {}):
                     row = item
                     break
         if row is None:
             return None
         return {
             **row,
-            "meta": dict(row.get("meta") or {}),
+            "meta": _copy_timeline_meta(row.get("meta") or {}),
             "events": [dict(e) for e in (row.get("events") or ())],
         }
 
@@ -266,7 +316,7 @@ def list_timelines(limit: int = 40) -> list[dict[str, Any]]:
         return [
             {
                 **row,
-                "meta": dict(row.get("meta") or {}),
+                "meta": _copy_timeline_meta(row.get("meta") or {}),
                 "events": [dict(e) for e in (row.get("events") or ())],
             }
             for row in items

@@ -488,6 +488,29 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
         return hist
 
 
+def _record_completed_media_timeline(job_id: str, row: dict[str, Any]) -> None:
+    """Link a confirmed delivery to the exact persisted History row."""
+    from bot.utils import job_timeline, storyboard
+
+    if not job_timeline.is_enabled() and not storyboard.is_enabled():
+        return
+    from bot.web.media import history_id
+
+    hid = str(row.get("history_id") or "").strip() or history_id(row)
+    if job_timeline.is_enabled():
+        job_timeline.record_event(
+            job_id,
+            "delivered",
+            meta={
+                key: row.get(key)
+                for key in ("name", "preset", "input_bytes", "output_bytes", "saved_pct", "codec", "height")
+            } | {"history_id": hid},
+            persist=True,
+        )
+    if hid and storyboard.is_enabled():
+        storyboard.cache_strip(hid, storyboard.generate_placeholder_strip(hid))
+
+
 async def record_encode_history(
     *,
     name: str,
@@ -506,6 +529,7 @@ async def record_encode_history(
     avg_fps: float = 0.0,
     delivery_receipt: dict | None = None,
     lineage: dict | None = None,
+    timeline_job_id: str | None = None,
 ) -> None:
     """Append a completed encode record to the cumulative ledger and persist."""
     in_b = max(0, int(input_bytes or 0))
@@ -662,10 +686,20 @@ async def record_encode_history(
                 with _history_thread_lock:
                     _bot.encode_history = prev_hist
                 LOGS.error("[history_utils] Database refused encode history save; rolled back in-memory state.")
+                return
         except Exception as exc:
             with _history_thread_lock:
                 _bot.encode_history = prev_hist
             LOGS.warning("[history_utils] Failed to persist encode history (rolled back): %s", exc)
+            return
+
+    # Reports are optional and must not block the history lock or mark a job
+    # delivered while encoding/uploading is still in progress.
+    if timeline_job_id and snapshot["records"]:
+        try:
+            await asyncio.to_thread(_record_completed_media_timeline, timeline_job_id, snapshot["records"][-1])
+        except Exception as exc:  # noqa: BLE001
+            LOGS.debug("[history_utils] Optional completed media timeline skipped: %s", exc)
 
 
 def _get_history_mapping_fast(field: str) -> dict[str, Any]:

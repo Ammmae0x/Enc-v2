@@ -590,6 +590,8 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         ],
         "summary": summary,
         "wrapped_report_enabled": bool(getattr(_bot, "wrapped_report_enabled", False)),
+        "job_timeline_enabled": bool(getattr(_bot, "job_timeline_enabled", False)),
+        "storyboard_enabled": bool(getattr(_bot, "storyboard_enabled", False)),
         "lifetime": _build_lifetime_summary(history, records),
         "daily": daily_series(
             records,

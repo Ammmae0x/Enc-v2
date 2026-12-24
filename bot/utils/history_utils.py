@@ -490,25 +490,24 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
 
 def _record_completed_media_timeline(job_id: str, row: dict[str, Any]) -> None:
     """Link a confirmed delivery to the exact persisted History row."""
-    from bot.utils import job_timeline, storyboard
+    from bot.utils import job_timeline
 
-    if not job_timeline.is_enabled() and not storyboard.is_enabled():
+    if not job_timeline.is_enabled():
         return
     from bot.web.media import history_id
 
     hid = str(row.get("history_id") or "").strip() or history_id(row)
-    if job_timeline.is_enabled():
-        job_timeline.record_event(
-            job_id,
-            "delivered",
-            meta={
-                key: row.get(key)
-                for key in ("name", "preset", "input_bytes", "output_bytes", "saved_pct", "codec", "height")
-            } | {"history_id": hid},
-            persist=True,
-        )
-    if hid and storyboard.is_enabled():
-        storyboard.cache_strip(hid, storyboard.generate_placeholder_strip(hid))
+    # Storyboard fallback strips are generated on their first dashboard read.
+    # Pre-rendering placeholders here wastes CPU and evicts useful cache entries.
+    job_timeline.record_event(
+        job_id,
+        "delivered",
+        meta={
+            key: row.get(key)
+            for key in ("name", "preset", "input_bytes", "output_bytes", "saved_pct", "codec", "height")
+        } | {"history_id": hid},
+        persist=True,
+    )
 
 
 async def record_encode_history(

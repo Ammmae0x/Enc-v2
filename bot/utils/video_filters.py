@@ -381,13 +381,43 @@ def parse_cropdetect_stderr(stderr_text: str) -> tuple[int, int, int, int] | Non
     return best
 
 
+_CROP_MAX_JITTER_PX = 4
+_CROP_MIN_AREA_REDUCTION = 0.04
+
+
+def _crop_samples_agree(samples, max_jitter_px):
+    return all(max(values) - min(values) <= max_jitter_px for values in zip(*samples))
+
+
+def _align_crop(w, h, x, y, src_width, src_height):
+    x = max(0, (x // 2) * 2)
+    y = max(0, (y // 2) * 2)
+    w = (min(src_width - x, w) // 2) * 2
+    h = (min(src_height - y, h) // 2) * 2
+    return w, h, x, y
+
+
+def _crop_cannot_reach_minimum(first, src_width, src_height):
+    # Every agreeing sample, and thus the median, lies within this jitter
+    # interval of the first. Use the smallest dimensions and largest offsets
+    # to bound the largest possible reduction after the usual alignment.
+    w, h, x, y = first
+    jitter = _CROP_MAX_JITTER_PX
+    w, h, _, _ = _align_crop(w - jitter, h - jitter, x + jitter, y + jitter,
+                             src_width, src_height)
+    if w < 64 or h < 64:
+        return False
+    reduction = 1.0 - float(w * h) / float(src_width * src_height)
+    return reduction < _CROP_MIN_AREA_REDUCTION
+
+
 def compute_consensus_crop(
     samples: list[tuple[int, int, int, int]],
     *,
     src_width: int,
     src_height: int,
-    max_jitter_px: int = 4,
-    min_area_reduction: float = 0.04,
+    max_jitter_px: int = _CROP_MAX_JITTER_PX,
+    min_area_reduction: float = _CROP_MIN_AREA_REDUCTION,
     max_area_reduction: float = 0.45,
 ) -> str | None:
     """Validate 3-point cropdetect consensus (skips variable-AR IMAX, negligible <4%, or bogus >45% crops)."""
@@ -399,12 +429,7 @@ def compute_consensus_crop(
     xs = [s[2] for s in samples]
     ys = [s[3] for s in samples]
 
-    if (
-        (max(ws) - min(ws)) > max_jitter_px
-        or (max(hs) - min(hs)) > max_jitter_px
-        or (max(xs) - min(xs)) > max_jitter_px
-        or (max(ys) - min(ys)) > max_jitter_px
-    ):
+    if not _crop_samples_agree(samples, max_jitter_px):
         return None
 
     def _median(vals: list[int]) -> int:
@@ -417,12 +442,7 @@ def compute_consensus_crop(
     y = _median(ys)
 
     # Align even coordinates (mod-2) and clamp safely inside source dimensions
-    x = max(0, (x // 2) * 2)
-    y = max(0, (y // 2) * 2)
-    w = min(src_width - x, w)
-    h = min(src_height - y, h)
-    w = (w // 2) * 2
-    h = (h // 2) * 2
+    w, h, x, y = _align_crop(w, h, x, y, src_width, src_height)
     if w < 64 or h < 64:
         return None
 
@@ -513,6 +533,13 @@ async def detect_consensus_crop(
         if res is None:
             return None
         samples.append(res)
+        # Do not launch another FFmpeg process when the final three-point
+        # decision is already mathematically forced to reject this crop.
+        if len(samples) < len(timestamps):
+            if not _crop_samples_agree(samples, _CROP_MAX_JITTER_PX):
+                return None
+            if len(samples) == 1 and _crop_cannot_reach_minimum(res, int(width), int(height)):
+                return None
 
     return compute_consensus_crop(samples, src_width=int(width), src_height=int(height))
 

@@ -112,7 +112,7 @@ def cpp_cues(data, start, end, left, right):
         yield words[0][0], words[-1][1], " ".join(w[2] for w in words)
 
 
-def native_segments(args, source, output, duration, finished=lambda _: None):
+def native_segments(args, source, output, duration, finished=lambda _, **kwargs: None):
     # The native engine is optional and expressly pre-provisioned by the caller.
     # No downloads, services or additional default dependencies.
     cli = Path(args.whisper_cli).resolve(strict=True)
@@ -123,10 +123,18 @@ def native_segments(args, source, output, duration, finished=lambda _: None):
     _, beam = PROFILES[args.profile]
     # Native decoding has a larger memory footprint. Always limit it to a
     # 24s core plus overlap even in the balanced mode.
+    verified_model = False
     for start, end, left, right in windows(duration, 24):
         pcm = decode_pcm_bytes(source, args.audio_track, start, end)
         if not pcm:
             finished(right)
+            continue
+        # Retain the first actual native invocation even on silence: it checks
+        # that the requested executable/model is usable and English-only.
+        # Only exact zero PCM (including context) is then safe to skip.
+        silent = pcm.count(0) == len(pcm)
+        if verified_model and silent:
+            finished(right, silent=True)
             continue
         with tempfile.TemporaryDirectory(prefix="native-", dir=output) as work:
             path = Path(work)
@@ -148,7 +156,10 @@ def native_segments(args, source, output, duration, finished=lambda _: None):
                 raw = stream.read(1_000_001)
             if len(raw) > 1_000_000:
                 raise ValueError("Native result exceeded its window limit")
-            yield from cpp_cues(json.loads(raw), start, end, left, right)
+            for cue in cpp_cues(json.loads(raw), start, end, left, right):
+                if not silent:
+                    yield cue
+            verified_model = True
         finished(right)
 
 
@@ -219,7 +230,7 @@ def time_budget(duration, backend="faster-whisper"):
     return min(MAX_TIMEOUT, max(900, math.ceil(duration * factor + 120)))
 
 
-def faster_whisper_segments(args, source, duration, finished=lambda _: None):
+def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
@@ -236,6 +247,11 @@ def faster_whisper_segments(args, source, duration, finished=lambda _: None):
         samples = decode_pcm(source, args.audio_track, start, end)
         if not samples.size:
             finished(right)
+            continue
+        # There is no amplitude/energy threshold: even the smallest nonzero
+        # PCM sample is kept, including quiet speech and overlap context.
+        if not samples.any():
+            finished(right, silent=True)
             continue
         segments, _ = model.transcribe(
             samples, language="en", task="transcribe", beam_size=beam,
@@ -270,7 +286,12 @@ def worker(args, output):
     if not source.is_file():
         raise ValueError("Choose a regular local media file")
     duration = probe_duration(source, args.audio_track, args.max_duration)
-    def finished(seconds):
+    silent_windows = 0
+
+    def finished(seconds, *, silent=False):
+        nonlocal silent_windows
+        if silent:
+            silent_windows += 1
         if args.progress:
             local_progress(output, seconds)
     if args.backend == "whispercpp":
@@ -284,7 +305,7 @@ def worker(args, output):
         count = write_cues(cues, srt, txt)
     # Use a private metrics file; native libraries may write arbitrary console warnings.
     import resource
-    (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count,
+    (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count, "silent_windows_skipped": silent_windows,
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 

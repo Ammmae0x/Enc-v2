@@ -55,6 +55,13 @@ Then, with an existing output directory:
   sidecars only after successful completion. This is **not** a hard kernel
   memory guarantee. Run it separately from encoding; never enable concurrent
   transcription without measuring total container RAM.
+- Fully digital-silent windows (all zero decoded PCM, including overlap
+  context) bypass inference. No energy threshold is applied: quiet or noisy
+  nonzero audio is still passed to the model. Native keeps its first nonempty
+  decode invocation for runtime/model validation even on silence; any
+  generated words on that exact-zero input are discarded. The final JSON
+  reports `silent_windows_skipped`, counting only actual avoided inference
+  calls. This does not change VAD behavior on ordinary audio.
 - Empty speech produces empty sidecars, not fabricated captions. Results may
   contain errors, especially with background noise, accents, overlapping
   speakers, quiet speech, or non-English speech.
@@ -172,3 +179,24 @@ with the previous 692.7 MiB CTranslate2 small.en measurement, but is slower
 than realtime on this one-thread fixture. Keep the faster base.en path
 as default, and use native as an explicit quality-first option only when
 the memory and time budget allow.
+
+### Digital-silence regression
+
+A local 180-second WAV fixture placed the same public-domain JFK utterance
+at 5s and 109s, the latter attenuated to one eighth amplitude; all other
+samples were exact digital zeros. The faster-whisper base.en accurate
+comparison produced byte-identical SRT and TXT (two cues, both utterances
+recognized) before and after the exact-silence check. Five of eight core
+windows bypassed inference. This confirms that quiet nonzero audio was not
+discarded on the fixture. Baseline and candidate elapsed 7.90s and 9.77s
+respectively in single local runs; no wall-time or general accuracy
+improvement is claimed from that comparison. VAD already handles silence
+cheaply in this backend.
+
+The pinned whisper.cpp small.en Q5_1 backend was also tested sequentially on
+that same fixture, using the same 512 MiB limit. Both versions generated
+six identical cues and byte-identical SRT/TXT, preserving the quiet
+utterance. The candidate bypassed five of eight inference calls;
+elapsed 63.98s before versus 60.92s after, with sampled process-tree peaks
+481.0 MiB and 480.9 MiB respectively. This is one local comparison with
+long exact-zero gaps, not a general speedup or additional accuracy claim.

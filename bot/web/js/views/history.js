@@ -612,6 +612,7 @@ async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
 }
 const HISTORY_TABLE_SIGNATURES = new WeakMap();
 const HISTORY_PAGER_STATE = new WeakMap();
+const HISTORY_EXPORT_STATE = new WeakMap();
 function renderHistory(d) {
  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
  const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -633,19 +634,29 @@ function renderHistory(d) {
   viewport = {left:oldTable.scrollLeft, anchor:anchor?.dataset.historyRow
    ? {id:anchor.dataset.historyRow, top:anchor.getBoundingClientRect().top} : null};
  }
- const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm history-export");
- expBtn.disabled = !totalCount;
  const viewActions = $("view-actions");
+ let expBtn = viewActions.querySelector(".history-export");
+ let exportState = expBtn && HISTORY_EXPORT_STATE.get(expBtn);
+ if (!exportState) {
+  exportState = {count:totalCount, query:frozenQs};
+  const snapshot = exportState;
+  expBtn = btn("Export CSV", () => exportHistoryCsv(snapshot.count, snapshot.query),
+   "btn sm history-export", () => !snapshot.count);
+  HISTORY_EXPORT_STATE.set(expBtn, exportState);
+ }
+ // A click captures this rendered query/count. Polls update only the next
+ // click's snapshot and must not enable another export while one is pending.
+ Object.assign(exportState, {count:totalCount, query:frozenQs});
+ expBtn.disabled = !totalCount || expBtn.dataset.queueBusy === "true";
  let refreshHistory = viewActions.querySelector(".history-refresh");
  if (!refreshHistory) refreshHistory = btn("Refresh History", () => refresh(), "btn sm history-refresh");
  const wrapped = d.wrapped_report_enabled === true
   ? viewActions.querySelector(".history-wrapped") || btn("Wrapped", () => openWrappedModal(), "btn sm history-wrapped")
   : null;
  if (refreshHistory.parentNode === viewActions) {
-  // Preserve the manual refresh control and its focus while replacing the
-  // export button's frozen count/query with the new committed snapshot.
-  for (const child of Array.from(viewActions.children)) if (child !== refreshHistory && child !== wrapped) child.remove();
-  viewActions.insertBefore(expBtn, refreshHistory);
+  // Keep both native controls mounted, including an in-flight export.
+  for (const child of Array.from(viewActions.children)) if (child !== expBtn && child !== refreshHistory && child !== wrapped) child.remove();
+  if (viewActions.children[0] !== expBtn) viewActions.insertBefore(expBtn, refreshHistory);
   if (wrapped && wrapped.parentNode !== viewActions) viewActions.append(wrapped);
  } else {
   viewActions.replaceChildren(expBtn, refreshHistory, ...(wrapped ? [wrapped] : []));

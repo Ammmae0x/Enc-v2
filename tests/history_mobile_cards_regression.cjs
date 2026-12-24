@@ -388,3 +388,47 @@ const changedKpi=$("view-root").querySelector(".history-kpi-grid");
 env.renderHistory({...metricPage,summary:{...metricPage.summary,total_saved_bytes:-5},daily:metricPage.daily.map((d,i)=>i?d:{...d,saved_gb:-.5,jobs:2})});
 assert.equal($("view-root").querySelector(".history-kpi-grid"),changedKpi);
 assert.notEqual($("view-root").querySelector(".history-daily-chart"),chartBefore);
+
+// A pending export must remain disabled on History polls, with the next click
+// using the new snapshot rather than changing the in-flight export.
+(async () => {
+ const ui = fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), "js", "ui.js"), "utf8");
+ const realBtn = vm.runInContext(ui.slice(ui.indexOf("const btn = "),ui.indexOf("const makeTable = ")) + "\nbtn;",env);
+ const mockBtn = env.btn;
+ env.btn = (label,fn,cls,disabledWhen) => cls === "btn sm history-export"
+  ? realBtn(label,fn,cls,disabledWhen) : mockBtn(label,fn,cls,disabledWhen);
+ let finish, calls = [];
+ env.exportHistoryCsv = (count,query) => {
+  calls.push({count,query});
+  return new Promise(resolve => { finish = resolve; });
+ };
+ $("view-actions").replaceChildren();
+ state.hist.q="first"; state.hist.category="";
+ env.renderHistory({page:1,total:51,items:[media]});
+ const exportButton = $("view-actions").querySelector(".history-export");
+ exportButton.focus();
+ for (let i=0;i<30;i++) env.renderHistory({page:1,total:51,items:[media]});
+ assert.equal($("view-actions").querySelector(".history-export"),exportButton,"stable polls preserve the focused export button");
+ assert.equal(document.activeElement,exportButton);
+ const pending = exportButton.events.click();
+ assert.equal(exportButton.disabled,true);
+ assert.equal(calls[0].count,51);
+ assert.equal(calls[0].query,"q=first&category=");
+ state.hist.q="second";
+ env.renderHistory({page:1,total:62,items:[media]});
+ assert.equal($("view-actions").querySelector(".history-export"),exportButton,"poll must not replace in-flight export control");
+ assert.equal(exportButton.disabled,true,"poll must not re-enable an in-flight export");
+ assert.equal(calls.length,1,"poll must not start a new export");
+ finish();
+ await pending;
+ assert.equal(exportButton.disabled,false);
+ const next = exportButton.events.click();
+ assert.deepEqual(calls[1],{count:62,query:"q=second&category="},"next click uses latest rendered snapshot");
+ env.renderHistory({page:1,total:0,items:[]});
+ finish();
+ await next;
+ assert.equal(exportButton.disabled,true,"empty new snapshot remains disabled after export completion");
+ env.renderHistory({page:1,total:1,items:[media]});
+ assert.equal(exportButton.disabled,false,"new results enable the same button");
+ assert.equal($("view-actions").querySelector(".history-export"),exportButton);
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -20,6 +20,7 @@ from bot.utils.os_utils import (
     _parse_positive_float,
     get_hd_photo_mode,
     prepare_hd_photo,
+    prepare_hd_canvas,
     sanitize_filename,
 )
 from bot.utils.sample_utils import (
@@ -372,8 +373,15 @@ def render_contact_sheet(
             else:
                 photo_mode = get_hd_photo_mode()
                 if photo_mode == "off":
-                    canvas.save(tmp_out, "JPEG", quality=85, optimize=True)
-                    if max(canvas.width, canvas.height) > 1280:
+                    # Resize the lossless generated canvas before the first
+                    # JPEG encode; the old full-size JPEG round-trip wasted
+                    # CPU/disk and introduced an extra lossy generation.
+                    if max(canvas.size) <= 1280:
+                        canvas.save(tmp_out, "JPEG", quality=85, optimize=True)
+                    elif not prepare_hd_canvas(canvas, tmp_out, mode="off"):
+                        # Preserve the previous output fallback if direct
+                        # normalization cannot prepare the photo.
+                        canvas.save(tmp_out, "JPEG", quality=85, optimize=True)
                         prepare_hd_photo(tmp_out, tmp_out, mode="off")
                 else:
                     canvas.save(tmp_out, "JPEG", quality=95, subsampling=0, optimize=True)

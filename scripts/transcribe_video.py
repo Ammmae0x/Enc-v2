@@ -1,7 +1,8 @@
 """Experimental offline English transcription for explicitly selected local media.
 
 No model download, bot import, network input, or queue activity. A separate
-worker decodes bounded PCM windows and returns SRT/TXT only on success.
+worker decodes bounded PCM windows and returns SRT/TXT on success. An
+optional local MKV copy adds the generated English soft-subtitle track.
 """
 from __future__ import annotations
 
@@ -437,6 +438,42 @@ def preflight(args, source, dest):
             "wall_timeout_seconds": args.timeout if args.timeout is not None else time_budget(duration, args.backend)}
 
 
+def subtitle_mux_plan(source):
+    """Count existing subtitles without removing any source streams."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+         "-show_entries", "stream=codec_type", "-of", "json", str(source)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=True,
+    )
+    streams = json.loads(result.stdout).get("streams", [])
+    if not any(stream.get("codec_type") == "video" for stream in streams):
+        raise ValueError("Embedding requires a video source; use SRT/TXT for audio")
+    return sum(stream.get("codec_type") == "subtitle" for stream in streams)
+
+
+def embed_subtitles(source, captions, output, subtitle_index, duration):
+    """Remux locally, without decoding or re-encoding existing streams."""
+    command = [
+        "ffmpeg", "-nostdin", "-v", "error", "-n",
+        "-protocol_whitelist", "file,pipe", "-i", str(source),
+        "-protocol_whitelist", "file,pipe", "-f", "srt", "-i", str(captions),
+        "-map", "0", "-map", "1:s:0", "-map_metadata", "0", "-map_chapters", "0",
+        "-c", "copy", f"-metadata:s:s:{subtitle_index}", "language=eng",
+        f"-metadata:s:s:{subtitle_index}", "title=English (automatic transcription)",
+        f"-disposition:s:{subtitle_index}", "0", "-f", "matroska", str(output),
+    ]
+    # The parent owns the temporary workspace and kills the process on cancel.
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        if process.wait(timeout=min(MAX_TIMEOUT, max(120, duration + 120))):
+            raise RuntimeError("MKV remux failed; no source stream was intentionally dropped")
+    finally:
+        terminate(process)
+    if not output.is_file() or not output.stat().st_size:
+        raise RuntimeError("MKV remux did not produce a video")
+
+
 def supervise(args, output):
     import psutil
 
@@ -535,6 +572,7 @@ def main(argv=None):
     parser.add_argument("--quiet-boost", action="store_true", help="Opt-in capped gain for very quiet PCM windows")
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
+    parser.add_argument("--embed-mkv", action="store_true", help="Also publish a local MKV copy with an English soft-subtitle track; no re-encode")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--native-threads", type=int, choices=(1, 2), default=1,
                         help="Native inference threads; 2 is opt-in for isolated local runs")
@@ -563,20 +601,35 @@ def main(argv=None):
         if not dest.is_dir():
             raise ValueError("Choose an existing output directory")
         targets = [dest / (source.stem + ".srt"), dest / (source.stem + ".txt")]
-        if any(t.exists() or t.is_symlink() for t in targets):
+        mux_target = dest / (source.stem + ".with-en.mkv") if args.embed_mkv else None
+        subtitle_index = subtitle_mux_plan(source) if mux_target else None
+        if any(t.exists() or t.is_symlink() for t in targets + ([mux_target] if mux_target else [])):
             raise ValueError("Transcript already exists; refusing to overwrite")
         if args.preflight:
-            print(json.dumps(preflight(args, source, dest)))
+            report = preflight(args, source, dest)
+            if mux_target:
+                report["embed_mkv"] = True
+                report["existing_subtitle_tracks"] = subtitle_index
+            print(json.dumps(report))
             return 0
         with tempfile.TemporaryDirectory(prefix=".enc-stt-", dir=dest) as tmp:
             path = Path(tmp)
             report = supervise(args, path)
-            # Exclusive links prevent silently overwriting an existing sidecar.
-            # Defer cancellation just during this tiny two-file commit/rollback.
+            names = ["captions.srt", "transcript.txt"]
+            if mux_target:
+                report["embed_mkv"] = "no_speech"
+                if report["cues"] > 0:
+                    embed_subtitles(source, path / "captions.srt", path / "embedded.mkv",
+                                    subtitle_index, report["duration"])
+                    names.append("embedded.mkv")
+                    targets.append(mux_target)
+                    report["embed_mkv"] = "created"
+            # Exclusive links prevent overwriting existing files.
+            # Defer cancellation just during the tiny multi-file commit/rollback.
             mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
             created = []
             try:
-                for src, target in zip(("captions.srt", "transcript.txt"), targets):
+                for src, target in zip(names, targets):
                     os.link(path / src, target)
                     created.append(target)
             except OSError:
@@ -586,11 +639,11 @@ def main(argv=None):
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         if args.progress:
-            print("Transcription complete (100%); both sidecars published", file=sys.stderr, flush=True)
+            print("Transcription complete (100%); requested outputs published", file=sys.stderr, flush=True)
         print(json.dumps(report))
         return 0
     except KeyboardInterrupt:
-        print("Transcription cancelled; no incomplete sidecars published", file=sys.stderr)
+        print("Transcription cancelled; no incomplete outputs published", file=sys.stderr)
         return 130
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ImportError) as exc:
         # Expected diagnostics only; do not include arbitrary media names.

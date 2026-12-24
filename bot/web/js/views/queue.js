@@ -131,7 +131,8 @@ function uploadZone(d, previous) {
  zone.ondragover = e => { e.preventDefault(); zone.classList.add("dragging"); };
  zone.ondragleave = () => zone.classList.remove("dragging");
  zone.ondrop = e => { e.preventDefault(); zone.classList.remove("dragging"); upload(e.dataTransfer.files[0]); };
- zone.append(el("strong", "", "Drop subtitles or a torrent · 5 MiB max"), jobs, mode, picker);
+ const sttHelp = el("p", "muted", "English speech-to-text: generate the SRT locally, select the matching pending job, then upload with Soft subtitles. Automatic server transcription is not available.");
+ zone.append(el("strong", "", "Drop subtitles or a torrent · 5 MiB max"), jobs, mode, picker, sttHelp);
  return zone;
 }
 function queueViewport(scroller) {

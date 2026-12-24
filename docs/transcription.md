@@ -2,8 +2,9 @@
 
 This opt-in **local CLI pilot** is not connected to the bot queue or web dashboard.
 It creates timestamped SRT and plain TXT sidecars for authorized local audio or
-video files. It never changes the video, overwrites an existing sidecar, sends
-media anywhere, or downloads a model at runtime.
+video files, with an optional local MKV copy containing a selectable subtitle
+track. It never changes the source, overwrites an existing output, sends media
+anywhere, or downloads a model at runtime.
 
 ## Setup (isolated Linux Python environment)
 
@@ -65,6 +66,33 @@ Then, with an existing output directory:
 - Empty speech produces empty sidecars, not fabricated captions. Results may
   contain errors, especially with background noise, accents, overlapping
   speakers, quiet speech, or non-English speech.
+
+## Embed captions or attach them to a pending Dashboard job
+
+Append `--embed-mkv` to the local command for a video file:
+
+```sh
+.venv-stt/bin/python scripts/transcribe_video.py /path/to/authorized-video.mp4 \
+    --model /path/to/base-en --output-dir /path/to/output \
+    --profile accurate --embed-mkv
+```
+
+In addition to the SRT and TXT, the CLI writes
+`authorized-video.with-en.mkv` when it detects speech. It copies all original
+streams rather than re-encoding video or audio, preserves the existing subtitles
+and adds a non-default selectable English (`eng`) track. If the existing
+streams are not supported by Matroska, the operation fails rather than dropping
+them. An empty transcript creates only the empty sidecars; failed or cancelled
+remuxes publish no incomplete files. The original is untouched. MKV is used
+because MP4 does not support all subtitle and audio codecs.
+
+For an authorized source already in the bot queue, open **Dashboard → Queue**,
+pick the matching pending job in the subtitle upload area, select
+**Soft subtitles**, and upload its locally generated SRT (up to 5 MiB).
+This attaches the prepared subtitles using the existing workflow; it does not
+start speech inference in the bot. Select the same source that was transcribed
+to preserve timing. Do not attach a transcript from a different edit.
+The standalone MKV output is useful when you do not need to encode again.
 
 ## Initial test evidence
 

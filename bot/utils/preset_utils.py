@@ -269,28 +269,20 @@ def get_preset(name: Any, path: str | None = None) -> dict[str, Any] | None:
     return None
 
 
-def save_preset(
-    name: Any,
-    command: str,
-    *,
-    description: str = "",
-    path: str | None = None,
-) -> dict[str, Any]:
-    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+def validate_preset_command(command: str) -> str:
+    """Sanitize and strictly validate a preset FFmpeg command template."""
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        sanitize_ffmpeg_template,
+    )
 
-    store_path = PRESETS_FILE if path is None else path
-    key = normalize_preset_name(name)
     cmd = sanitize_ffmpeg_template(command)
     if not cmd:
         raise ValueError("Preset command cannot be empty.")
     if _has_unsafe_shell_syntax(cmd):
         raise ValueError("Preset command contains forbidden shell syntax or operators.")
-    from bot.workers.encoders.encode import (
-        _cmd_tokens,
-        _find_ffmpeg_output_pos,
-        _find_ffmpeg_token_index,
-    )
-
     tokens = _cmd_tokens(cmd)
     ff_idx = _find_ffmpeg_token_index(tokens)
     if ff_idx != 0:
@@ -300,6 +292,19 @@ def save_preset(
     unsafe_reason = _check_unsafe_ffmpeg_template_tokens(tokens, _find_ffmpeg_output_pos(tokens))
     if unsafe_reason:
         raise ValueError(unsafe_reason)
+    return cmd
+
+
+def save_preset(
+    name: Any,
+    command: str,
+    *,
+    description: str = "",
+    path: str | None = None,
+) -> dict[str, Any]:
+    store_path = PRESETS_FILE if path is None else path
+    key = normalize_preset_name(name)
+    cmd = validate_preset_command(command)
 
     with _presets_lock:
         custom, deleted_builtins = _read_raw_store(store_path)
@@ -707,6 +712,7 @@ _FORBIDDEN_TEMPLATE_FLAGS = frozenset(
     {
         "-filter_complex_script",
         "-filter_script",
+        "-vstats",
         "-vstats_file",
         "-passlogfile",
         "-report",
@@ -718,7 +724,6 @@ _FORBIDDEN_TEMPLATE_FLAGS = frozenset(
         "-spre",
         "-fpre",
         "-attach",
-        "-dump_attachment",
         "-stats_file",
     }
 )
@@ -735,12 +740,23 @@ _FORBIDDEN_MUXERS = frozenset(
     {"tee", "segment", "ssegment", "fifo", "hls", "dash", "image2", "image2pipe", "webm_dash_manifest"}
 )
 _FORBIDDEN_FILTER_KEY_RE = re.compile(
-    r"(?i)(?:^|[,;\s'\":])(?:a?movie|textfile|subtitles|ass|stats_file|csv|sendcmd|asendcmd|psfile|filename)\s*="
+    r"(?i)(?:^|[,;\s'\":=])(?:a?movie|textfile|fontfile|subtitles|ass|stats_file|csv|sendcmd|asendcmd|psfile|filename|file|f|log_path|model_path)\s*="
 )
 _DISALLOWED_PROTO_RE = re.compile(
     r"(?i)(?:[a-z][a-z0-9+.-]*://|(?:^|[\s=,'\":;])(?:concat|subfile|file|tcp|udp|http|https|rtmp|rtsp|ftp|sftp|smb|tls|data|pipe|cache|crypto|fd|mmst|mmsh|rtp|srt|gopher):)"
 )
 _SAFE_PROGRESS_TARGETS = frozenset({"pipe:1", "pipe:2", "-"})
+_METADATA_KV_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}=.*$", re.DOTALL)
+
+
+def _is_filter_flag(base_flag: str) -> bool:
+    return base_flag in ("-vf", "-af", "-filter", "-filter_complex", "-lavfi") or base_flag.startswith(
+        ("-vf:", "-af:", "-filter:", "-filter_complex:", "-lavfi:")
+    )
+
+
+def _is_metadata_flag(base_flag: str) -> bool:
+    return base_flag == "-metadata" or base_flag.startswith("-metadata:")
 
 
 def _has_unsafe_shell_syntax(cmd_str: str) -> bool:
@@ -798,15 +814,43 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
     while i < n:
         tok = str(ff_tokens[i])
         low = tok.lower()
+        if low.startswith("-/"):
+            return f"Forbidden FFmpeg file-loading option in template: `{tok}`."
         base_flag = low.split("=", 1)[0]
         if base_flag in _FORBIDDEN_TEMPLATE_FLAGS or base_flag.startswith(_FORBIDDEN_TEMPLATE_PREFIXES):
             return f"Forbidden FFmpeg flag in template: `{tok}`."
-        if base_flag in ("-vf", "-filter:v", "-af", "-filter:a", "-filter_complex", "-lavfi"):
+        if _is_filter_flag(base_flag):
             fval = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
+            if "{}" in fval:
+                return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{fval}`)."
             if _FORBIDDEN_FILTER_KEY_RE.search(fval):
                 return f"Forbidden file-accessing filter option in `{tok}`."
             if _DISALLOWED_PROTO_RE.search(fval):
                 return f"Forbidden protocol in filter argument `{tok}`."
+            i += 1 if "=" in tok else 2
+            continue
+        if _is_metadata_flag(base_flag):
+            if "=" in tok:
+                mval = tok.split("=", 1)[1]
+                if "{}" in mval:
+                    return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{tok}`)."
+                if not _METADATA_KV_RE.fullmatch(mval):
+                    return f"Invalid `-metadata` argument in template: `{tok}`."
+                if _DISALLOWED_PROTO_RE.search(mval):
+                    return f"Network or file protocol not allowed in template metadata: `{tok}`."
+                i += 1
+                continue
+            if i + 1 >= n:
+                return f"Missing metadata key=value after `{tok}`."
+            mval = str(ff_tokens[i + 1])
+            if "{}" in mval:
+                return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{mval}`)."
+            if not _METADATA_KV_RE.fullmatch(mval):
+                return f"Invalid `-metadata` value in template: `{mval}`."
+            if _DISALLOWED_PROTO_RE.search(mval):
+                return f"Network or file protocol not allowed in template metadata: `{mval}`."
+            i += 2
+            continue
         if base_flag == "-progress":
             val = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
             if val.lower() not in _SAFE_PROGRESS_TARGETS:
@@ -830,7 +874,7 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
             continue
         if "{}" in tok and i != output_pos:
             return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{tok}`)."
-        if i < output_pos and not low.startswith("-metadata") and _DISALLOWED_PROTO_RE.search(tok.strip()):
+        if i < output_pos and _DISALLOWED_PROTO_RE.search(tok.strip()):
             return f"Network or file protocol not allowed in template argument: `{tok}`."
         i += 1
 

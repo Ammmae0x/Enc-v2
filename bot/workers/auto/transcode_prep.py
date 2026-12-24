@@ -1008,6 +1008,8 @@ def _build_ffmpeg_exec(
     dst: str,
     ep_info: str | None = None,
     metadata: str | None = None,
+    *,
+    allow_shell_fallback: bool = True,
 ):
     """Build a direct execve argv list for FFmpeg templates when free of shell operators,
     falling back to a safely quoted shell command only for genuine multi-command pipelines.
@@ -1047,7 +1049,11 @@ def _build_ffmpeg_exec(
             if resolved:
                 return facade._ensure_nonblocking_ffmpeg_args(resolved)
         except ValueError:
-            pass
+            if not allow_shell_fallback:
+                raise
+
+    if not allow_shell_fallback:
+        raise ValueError("Custom presets cannot use shell pipeline execution.")
 
     built = facade._substitute_shell_template(
         sanitize_ffmpeg_template(str(template or "")),

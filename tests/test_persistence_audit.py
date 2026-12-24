@@ -280,7 +280,10 @@ async def test_clean_rollback(monkeypatch, jobs, failure, handler):
     verify()
     jobs()
     manage.qclean.assert_not_awaited()
-    pipeline.upload_pipeline.cancel_all.assert_not_awaited()
+    if handler is manage._execute_clean_queue:
+        pipeline.upload_pipeline.cancel_all.assert_not_awaited()
+    else:
+        pipeline.upload_pipeline.cancel_all.assert_awaited_once()
     if failure != "cancel":
         assert "persist" in result
 

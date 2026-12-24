@@ -45,6 +45,39 @@ async def start_server():
         await s.close()
 
 
+@pytest.fixture(autouse=True)
+def _allow_loopback_turbo_server(monkeypatch):
+    """Keep turbo.py strict HTTPS + SSRF validation intact while testing against local TestServer."""
+    from bot.web import intake
+    from bot.workers.uploaders import turbo as turbo_mod
+
+    orig_resolve = intake.resolve_and_validate_public_http_url
+    orig_get_session = turbo_mod.get_http_session
+
+    async def _test_resolve(url, **kw):
+        if str(url).startswith(("http://127.0.0.1:", "https://127.0.0.1:")):
+            return url
+        return await orig_resolve(url, **kw)
+
+    class _LoopbackSessionProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, url, **kw):
+            return self._inner.get(url, **kw)
+
+        def post(self, url, **kw):
+            if str(url).startswith("https://127.0.0.1:"):
+                url = "http://" + str(url)[len("https://"):]
+            return self._inner.post(url, **kw)
+
+    async def _test_get_session():
+        return _LoopbackSessionProxy(await orig_get_session())
+
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", _test_resolve)
+    monkeypatch.setattr(turbo_mod, "get_http_session", _test_get_session)
+
+
 @pytest.mark.asyncio
 async def test_turbo_upload_server_discovery(start_server):
     app = web.Application()
@@ -79,7 +112,7 @@ async def test_turbo_direct_upload_shape_a_production(start_server, temp_video_f
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -139,7 +172,7 @@ async def test_turbo_direct_upload_shape_b_nested(start_server, temp_video_file)
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -189,7 +222,7 @@ async def test_turbo_direct_upload_shape_c_legacy(start_server, temp_video_file)
         return web.json_response({
             "msg": "OK",
             "status": 200,
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -239,7 +272,7 @@ async def test_turbo_direct_upload_malformed_200_no_retry(start_server, temp_vid
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -290,7 +323,7 @@ async def test_turbo_direct_upload_4xx_rejected(start_server, temp_video_file):
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -317,7 +350,7 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):

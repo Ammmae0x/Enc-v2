@@ -22,6 +22,7 @@ TAG_RE = re.compile(r"^#?[a-z0-9][a-z0-9_-]{0,23}$")
 TAGS_STORE_KEY = "history_manual_tags"
 
 _lock = threading.RLock()
+_commit_lock = threading.Lock()
 _strips: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
 _manual_tags: dict[str, list[str]] = {}
 _loaded = False
@@ -124,21 +125,23 @@ def set_manual_tags(history_id: str, tags: list[str]) -> list[str]:
     if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
         raise ValueError("tags must be a list of strings")
     cleaned = list(dict.fromkeys(normalize_tag(t) for t in tags))[:MAX_TAGS_PER_ITEM]
-    with _lock:
-        if not _ensure_loaded_locked():
-            raise RuntimeError("Tag storage could not be loaded")
-        updated = dict(_manual_tags)
-        if cleaned:
-            updated[hid] = cleaned
-        else:
-            updated.pop(hid, None)
-        if len(updated) > 500:
-            oldest = next(iter(updated))
-            updated.pop(oldest, None)
+    with _commit_lock:
+        with _lock:
+            if not _ensure_loaded_locked():
+                raise RuntimeError("Tag storage could not be loaded")
+            updated = dict(_manual_tags)
+            if cleaned:
+                updated[hid] = cleaned
+            else:
+                updated.pop(hid, None)
+            if len(updated) > 500:
+                oldest = next(iter(updated))
+                updated.pop(oldest, None)
         if local_db_utils._commit(**{TAGS_STORE_KEY: updated}) is False:
             raise RuntimeError("Tag storage unavailable")
-        _manual_tags.clear()
-        _manual_tags.update(updated)
+        with _lock:
+            _manual_tags.clear()
+            _manual_tags.update(updated)
     return cleaned
 
 

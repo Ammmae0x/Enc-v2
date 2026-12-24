@@ -224,24 +224,45 @@ async def fetch_anilist_hd_poster(
     norm_path = os.path.join(base_dir, f"anilist_cover_{_uuid.uuid4().hex[:10]}.jpg")
 
     try:
+        from urllib.parse import urljoin
+
+        from bot.web.intake import resolve_and_validate_public_http_url
+
         session = await get_http_session()
         req_timeout = aiohttp.ClientTimeout(total=eff_timeout)
-        async with session.get(cover_url, timeout=req_timeout) as resp:
-            if resp.status != 200:
-                return None
-            cl = resp.headers.get("Content-Length")
-            if cl and cl.isdigit() and int(cl) > eff_cap:
-                return None
-            written = 0
-            async with aiofiles.open(raw_path, "wb") as fh:
-                async for chunk in resp.content.iter_chunked(65536):
-                    if not chunk:
-                        continue
-                    written += len(chunk)
-                    if written > eff_cap:
+        cur_url = cover_url
+        written = 0
+        fetched = False
+        for _ in range(5):
+            cur_url = await resolve_and_validate_public_http_url(
+                cur_url, fail_closed_on_dns_error=True
+            )
+            async with session.get(
+                cur_url, timeout=req_timeout, allow_redirects=False
+            ) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location")
+                    if not loc:
                         return None
-                    await fh.write(chunk)
-        if written <= 0:
+                    cur_url = urljoin(cur_url, loc)
+                    continue
+                if resp.status != 200:
+                    return None
+                cl = resp.headers.get("Content-Length")
+                if cl and cl.isdigit() and int(cl) > eff_cap:
+                    return None
+                written = 0
+                async with aiofiles.open(raw_path, "wb") as fh:
+                    async for chunk in resp.content.iter_chunked(65536):
+                        if not chunk:
+                            continue
+                        written += len(chunk)
+                        if written > eff_cap:
+                            return None
+                        await fh.write(chunk)
+                fetched = True
+                break
+        if not fetched or written <= 0:
             return None
         normalized = await prepare_hd_video_cover(
             raw_path, thum=raw_path, output=norm_path

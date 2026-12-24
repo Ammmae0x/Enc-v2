@@ -67,6 +67,39 @@ async def start_server():
         await s.close()
 
 
+@pytest.fixture(autouse=True)
+def _allow_loopback_turbo_server(monkeypatch):
+    """Keep turbo.py strict HTTPS + SSRF validation intact while testing against local TestServer."""
+    from bot.web import intake
+    from bot.workers.uploaders import turbo as turbo_mod
+
+    orig_resolve = intake.resolve_and_validate_public_http_url
+    orig_get_session = turbo_mod.get_http_session
+
+    async def _test_resolve(url, **kw):
+        if str(url).startswith(("http://127.0.0.1:", "https://127.0.0.1:")):
+            return url
+        return await orig_resolve(url, **kw)
+
+    class _LoopbackSessionProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, url, **kw):
+            return self._inner.get(url, **kw)
+
+        def post(self, url, **kw):
+            if str(url).startswith("https://127.0.0.1:"):
+                url = "http://" + str(url)[len("https://"):]
+            return self._inner.post(url, **kw)
+
+    async def _test_get_session():
+        return _LoopbackSessionProxy(await orig_get_session())
+
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", _test_resolve)
+    monkeypatch.setattr(turbo_mod, "get_http_session", _test_get_session)
+
+
 @pytest.mark.asyncio
 async def test_turbo_file_closed_on_success(start_server, temp_sample_file):
     app = web.Application()
@@ -75,7 +108,7 @@ async def test_turbo_file_closed_on_success(start_server, temp_sample_file):
         return web.json_response({
             "msg": "OK",
             "status": 200,
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -115,7 +148,7 @@ async def test_turbo_file_closed_on_4xx(start_server, temp_sample_file):
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -146,7 +179,7 @@ async def test_turbo_file_closed_on_timeout(start_server, temp_sample_file):
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -179,7 +212,7 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
 
     async def handle_server(request):
         return web.json_response({
-            "result": f"http://{request.host}/upload_receiver",
+            "result": f"https://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):

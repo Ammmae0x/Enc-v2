@@ -254,8 +254,16 @@ async def _execute_clean_all() -> str:
     from bot.workers.auto import transcode
     from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
+    from bot.workers.encoders.encode import kill_all_active_encoders
     from bot.workers.handlers.queue import sync_active_queue_uids
 
+    await kill_all_active_encoders(grace_timeout=1.2)
+    stopped = await upload_pipeline.cancel_all(timeout=1.0)
+    if stopped is False:
+        return (
+            "<b>⚠️ Partial Cleanup</b>\n"
+            "Active upload worker did not stop in time; queue and workspace were preserved to avoid corrupting in-flight files."
+        )
     async with queue_lock, batch_lock:
         before = QueueSnapshot(deleting=True)
         q_count = len(facade.get_queue())
@@ -269,7 +277,6 @@ async def _execute_clean_all() -> str:
         sync_active_queue_uids()
         clear_queue_undo_snapshot()
         bump_queue_version()
-    await upload_pipeline.cancel_all(timeout=1.0)
     cancel_prefetch(force=True)
     await facade.qclean()
     await facade.clean_all_aria2()

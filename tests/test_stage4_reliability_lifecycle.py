@@ -117,7 +117,7 @@ async def test_p1_a3_turbo_429_retries_and_cancel_check(aiohttp_server, tmp_path
     attempts = {"count": 0}
 
     async def handle_server(request):
-        return web.json_response({"result": f"http://{request.host}/upload_here"})
+        return web.json_response({"result": f"https://{request.host}/upload_here"})
 
     async def handle_upload(request):
         attempts["count"] += 1
@@ -135,7 +135,35 @@ async def test_p1_a3_turbo_429_retries_and_cancel_check(aiohttp_server, tmp_path
     server = await aiohttp_server(app)
     base_url = str(server.make_url("/")).rstrip("/")
 
+    from bot.web import intake as _intake
+    from bot.workers.uploaders import turbo as _turbo_mod
+
+    orig_resolve = _intake.resolve_and_validate_public_http_url
+    orig_get_session = _turbo_mod.get_http_session
+
+    async def _test_resolve(url, **kw):
+        if str(url).startswith(("http://127.0.0.1:", "https://127.0.0.1:")):
+            return url
+        return await orig_resolve(url, **kw)
+
+    class _LoopbackSessionProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, url, **kw):
+            return self._inner.get(url, **kw)
+
+        def post(self, url, **kw):
+            if str(url).startswith("https://127.0.0.1:"):
+                url = "http://" + str(url)[len("https://"):]
+            return self._inner.post(url, **kw)
+
+    async def _test_get_session():
+        return _LoopbackSessionProxy(await orig_get_session())
+
     with patch.object(conf, "TURBO_API_KEY", "test_key"), \
+         patch.object(_intake, "resolve_and_validate_public_http_url", _test_resolve), \
+         patch.object(_turbo_mod, "get_http_session", _test_get_session), \
          patch("bot.workers.uploaders.turbo.asyncio.sleep", AsyncMock()):
         res = await upload_to_turbo_direct(str(sample), api_base=base_url)
     assert res.success is True

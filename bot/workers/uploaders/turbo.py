@@ -158,22 +158,42 @@ async def get_turbo_upload_server(
         sock_read=20,
     )
     try:
-        session = await get_http_session()
-        async with session.get(endpoint, params=params, timeout=timeout) as resp:
-            if resp.status != 200:
-                LOGS.warning(f"[turbo] Failed to get upload server (HTTP {resp.status})")
-                return None
+        from urllib.parse import urljoin
 
-            data = await resp.json(content_type=None)
-            if isinstance(data, dict):
-                result = data.get("result") or data.get("server") or data.get("upload_server")
-                if result:
-                    return str(result).strip()
-                if "url" in data:
-                    return str(data["url"]).strip()
-            return None
+        from bot.web.intake import resolve_and_validate_public_http_url
+
+        session = await get_http_session()
+        cur_url = endpoint
+        req_params = params
+        for _ in range(5):
+            cur_url = await resolve_and_validate_public_http_url(
+                cur_url, fail_closed_on_dns_error=True
+            )
+            async with session.get(
+                cur_url, params=req_params, timeout=timeout, allow_redirects=False
+            ) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location")
+                    if not loc:
+                        return None
+                    cur_url = urljoin(cur_url, loc)
+                    req_params = None
+                    continue
+                if resp.status != 200:
+                    LOGS.warning(f"[turbo] Failed to get upload server (HTTP {resp.status})")
+                    return None
+
+                data = await resp.json(content_type=None)
+                if isinstance(data, dict):
+                    result = data.get("result") or data.get("server") or data.get("upload_server")
+                    if result:
+                        return str(result).strip()
+                    if "url" in data:
+                        return str(data["url"]).strip()
+                return None
+        return None
     except Exception as exc:
-        LOGS.warning(f"[turbo] Error during upload server discovery: {exc}")
+        LOGS.warning(f"[turbo] Error during upload server discovery: {type(exc).__name__}")
         return None
 
 
@@ -280,7 +300,32 @@ async def upload_to_turbo_direct(
                 retryable=True,
             )
 
-        # Step 2: Stream local file asynchronously via aiofiles without blocking the event loop
+        # Step 2: Enforce HTTPS and public host validation before sending TURBO_API_KEY
+        if not str(upload_server_url).lower().startswith("https://"):
+            return TurboUploadResult(
+                success=False,
+                state="FAILED",
+                error="Upload server URL must use HTTPS",
+                retryable=False,
+            )
+        try:
+            from bot.web.intake import resolve_and_validate_public_http_url
+
+            upload_server_url = await resolve_and_validate_public_http_url(
+                upload_server_url, fail_closed_on_dns_error=True
+            )
+        except Exception as exc:
+            LOGS.warning(
+                f"[turbo] Rejected upload server URL: {type(exc).__name__}"
+            )
+            return TurboUploadResult(
+                success=False,
+                state="FAILED",
+                error=f"Invalid or disallowed upload server URL ({type(exc).__name__})",
+                retryable=False,
+            )
+
+        # Stream local file asynchronously via aiofiles without blocking the event loop
         try:
             timeout = aiohttp.ClientTimeout(
                 total=_READ_TIMEOUT_S,
@@ -310,7 +355,17 @@ async def upload_to_turbo_direct(
                     content_type="application/octet-stream",
                 )
 
-                async with session.post(upload_server_url, data=form, timeout=timeout) as resp:
+                async with session.post(
+                    upload_server_url, data=form, timeout=timeout, allow_redirects=False
+                ) as resp:
+                        if resp.status in (301, 302, 303, 307, 308):
+                            return TurboUploadResult(
+                                success=False,
+                                state="FAILED",
+                                http_status=resp.status,
+                                error=f"Upload server returned unexpected redirect (HTTP {resp.status})",
+                                retryable=False,
+                            )
                         is_retryable_status = resp.status in (408, 429) or resp.status >= 500
                         retry_delay = min(2 ** attempt * 2, 10)
                         if resp.status == 429:

@@ -167,31 +167,24 @@ if conf.TEMP_USER:
 def load_db(_db, _key, var, var_type=None):
     if _db is None:
         return
+    from bot.utils import local_db_utils
+
     try:
         query = _db.find_one({"_id": bot_id}, {_key: 1})
     except Exception as e:
         LOGS.error(f"[load_db] MongoDB query error for key {_key}: {e}")
-        if var_type == "state_store":
-            from bot.utils import local_db_utils
-
-            local_db_utils.mark_store_unhydrated(_key)
+        local_db_utils.mark_store_unhydrated(_key)
         return
 
     raw = query.get(_key) if isinstance(query, dict) else None
     if not raw:
-        if var_type == "state_store":
-            from bot.utils import local_db_utils
-
-            local_db_utils.mark_store_hydrated(_key)
+        local_db_utils.mark_store_hydrated(_key)
         return
 
     out = safe_pickle_loads(raw, default=_UNSET)
     if out is _UNSET:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
-        if var_type == "state_store":
-            from bot.utils import local_db_utils
-
-            local_db_utils.mark_store_unhydrated(_key)
+        local_db_utils.mark_store_unhydrated(_key)
         return
 
     if is_deleted_override_sentinel(out) or (out is None and _key in OVERRIDE_STORES):
@@ -208,15 +201,13 @@ def load_db(_db, _key, var, var_type=None):
                     os.remove(var)
                 except OSError as exc:
                     LOGS.warning(f"[load_db] Failed removing deleted override file {var}: {exc}")
+        local_db_utils.mark_store_hydrated(_key)
         LOGS.info(f"[load_db] Applied deletion sentinel for {_key}.")
         return
 
     if out is None:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
-        if var_type == "state_store":
-            from bot.utils import local_db_utils
-
-            local_db_utils.mark_store_unhydrated(_key)
+        local_db_utils.mark_store_unhydrated(_key)
         return
 
     if var_type == "list":
@@ -233,6 +224,7 @@ def load_db(_db, _key, var, var_type=None):
                     continue
                 if item_str not in var:
                     var.append(item_str)
+        local_db_utils.mark_store_hydrated(_key)
     elif var_type == "dict":
         if _key == "queue":
             out = normalize_queue_dict(out)
@@ -242,19 +234,24 @@ def load_db(_db, _key, var, var_type=None):
             out = normalize_batch_queue_dict(out)
         if isinstance(out, dict):
             var.update(out)
+            local_db_utils.mark_store_hydrated(_key)
             LOGS.info(f"[load_db] Restored {_key} with {len(out)} items.")
+        else:
+            local_db_utils.mark_store_unhydrated(_key)
     elif var_type == "cust_r":
         if isinstance(out, str):
             _bot.custom_rename = out.strip()
         else:
             _bot.custom_rename = str(out).strip()
+        local_db_utils.mark_store_hydrated(_key)
     elif var_type == "thumb":
         target = str(var or thumb)
         if restore_thumb_from_payload(out, target):
+            local_db_utils.mark_store_hydrated(_key)
             LOGS.info(f"[load_db] Restored custom thumbnail to {target}.")
+        else:
+            local_db_utils.mark_store_unhydrated(_key)
     elif var_type == "state_store":
-        from bot.utils import local_db_utils
-
         try:
             state, closed = local_db_utils._get_state_status()
             if state is None and not closed:
@@ -274,7 +271,9 @@ def load_db(_db, _key, var, var_type=None):
                 atomic_write_text(var, out + "\n")
             elif out is not None:
                 atomic_write_text(var, str(out) + "\n")
+            local_db_utils.mark_store_hydrated(_key)
         except Exception as e:
+            local_db_utils.mark_store_unhydrated(_key)
             LOGS.error(f"[load_db] Failed to write file {var} for key {_key}: {e}")
 
 
@@ -353,13 +352,18 @@ except Exception as _fj_exc:
     LOGS.debug(f"[failed_jobs] Boot restore skipped: {_fj_exc}")
 
 try:
+    from bot.utils import local_db_utils as _j_lcl
     from bot.utils.journal_utils import prune_orphaned_checkpoints
-
     from bot.utils.queue_utils import get_protected_qids
 
-    _pruned_j = prune_orphaned_checkpoints(_bot.queue.keys() | get_protected_qids())
-    if _pruned_j:
-        LOGS.info(f"[journal] Pruned {_pruned_j} orphaned crash-recovery checkpoint(s) on boot.")
+    if conf.DATABASE_URL and _j_lcl.is_store_unhydrated("queue"):
+        LOGS.warning(
+            "[journal] Skipping orphaned checkpoint prune on boot: MongoDB 'queue' failed hydration."
+        )
+    else:
+        _pruned_j = prune_orphaned_checkpoints(_bot.queue.keys() | get_protected_qids())
+        if _pruned_j:
+            LOGS.info(f"[journal] Pruned {_pruned_j} orphaned crash-recovery checkpoint(s) on boot.")
 except Exception as _j_exc:
     LOGS.debug(f"[journal] Startup prune skipped: {_j_exc}")
 

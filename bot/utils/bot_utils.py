@@ -710,22 +710,45 @@ _token_task = None
 
 
 async def _request_token():
+    from urllib.parse import urljoin
+
+    from bot.web.intake import resolve_and_validate_public_http_url
+    from bot.web.ops import APIError
+
     from .http_pool import get_http_session
 
     session = await get_http_session()
+    base_url = tgp_client.telegraph_api_url.rstrip("/") + "/createAccount"
     for attempt in range(3):
         try:
-            async with session.get(
-                tgp_client.telegraph_api_url.rstrip("/") + "/createAccount",
-                params={"short_name": "Mediainfo"},
-                timeout=ClientTimeout(total=6),
-            ) as response:
-                response.raise_for_status()
-                account = (await response.json())["result"]
-                tgp_client.access_token = account["access_token"]
-                tgp_client.account = account
-                tgp_client.use_api = True
-                return True
+            cur_url = base_url
+            req_params = {"short_name": "Mediainfo"}
+            for _ in range(5):
+                cur_url = await resolve_and_validate_public_http_url(
+                    cur_url, fail_closed_on_dns_error=True
+                )
+                async with session.get(
+                    cur_url,
+                    params=req_params,
+                    timeout=ClientTimeout(total=6),
+                    allow_redirects=False,
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        loc = response.headers.get("Location")
+                        if not loc:
+                            return False
+                        cur_url = urljoin(cur_url, loc)
+                        req_params = None
+                        continue
+                    response.raise_for_status()
+                    account = (await response.json())["result"]
+                    tgp_client.access_token = account["access_token"]
+                    tgp_client.account = account
+                    tgp_client.use_api = True
+                    return True
+            return False
+        except APIError:
+            return False
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError):
             if attempt < 2:
                 await asyncio.sleep(attempt + 1)

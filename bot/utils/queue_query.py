@@ -73,8 +73,65 @@ def parse_size_bytes(raw_num: str, unit: str = "") -> int:
 _MAX_SAFE_REGEX_LEN = 256
 
 
+def _is_nullable_ast(parsed: Any, rc: Any) -> bool:
+    for op, av in parsed:
+        if op in (rc.MAX_REPEAT, rc.MIN_REPEAT):
+            min_c, _max_c, sub = av
+            if min_c > 0 and not _is_nullable_ast(sub, rc):
+                return False
+        elif op == rc.SUBPATTERN:
+            if not _is_nullable_ast(av[3], rc):
+                return False
+        elif op == rc.BRANCH:
+            if not any(_is_nullable_ast(br, rc) for br in av[1]):
+                return False
+        elif op in (rc.ASSERT, rc.ASSERT_NOT):
+            continue
+        else:
+            return False
+    return True
+
+
+def _leading_atoms(parsed: Any, rc: Any) -> tuple[set[str], bool]:
+    """Return (leading atom keys, has_ambiguous_wildcard) after unwrapping optional repeats/groups."""
+    atoms: set[str] = set()
+    ambiguous = False
+    for op, av in parsed:
+        if op in (rc.MAX_REPEAT, rc.MIN_REPEAT):
+            min_c, _max_c, sub = av
+            sub_atoms, sub_amb = _leading_atoms(sub, rc)
+            atoms.update(sub_atoms)
+            if sub_amb:
+                ambiguous = True
+            if min_c > 0 and not _is_nullable_ast(sub, rc):
+                return atoms, ambiguous
+        elif op == rc.SUBPATTERN:
+            sub_atoms, sub_amb = _leading_atoms(av[3], rc)
+            atoms.update(sub_atoms)
+            if sub_amb:
+                ambiguous = True
+            if not _is_nullable_ast(av[3], rc):
+                return atoms, ambiguous
+        elif op == rc.BRANCH:
+            for br in av[1]:
+                br_atoms, br_amb = _leading_atoms(br, rc)
+                atoms.update(br_atoms)
+                if br_amb:
+                    ambiguous = True
+            if not any(_is_nullable_ast(br, rc) for br in av[1]):
+                return atoms, ambiguous
+        elif op in (rc.ASSERT, rc.ASSERT_NOT):
+            continue
+        elif op in (rc.ANY, rc.IN, rc.CATEGORY, rc.NOT_LITERAL):
+            return atoms, True
+        else:
+            atoms.add(repr((op, av)))
+            return atoms, ambiguous
+    return atoms, ambiguous
+
+
 def _ast_has_redos(parsed: Any, *, in_repeat: bool = False) -> bool:
-    """Detect nested quantifiers, backrefs in repeats, and overlapping alternation inside repeats."""
+    """Detect nested quantifiers, backrefs in repeats, and overlapping/nullable alternation inside repeats."""
     import re._constants as rc
 
     for op, av in parsed:
@@ -93,16 +150,16 @@ def _ast_has_redos(parsed: Any, *, in_repeat: bool = False) -> bool:
         elif op == rc.BRANCH:
             branches = av[1]
             if in_repeat and len(branches) >= 2:
-                if any(not br for br in branches):
-                    return True
+                seen_atoms: set[str] = set()
                 for br in branches:
+                    if not br or _is_nullable_ast(br, rc):
+                        return True
                     if _ast_has_redos(br, in_repeat=True):
                         return True
-                first_ops = [tuple((sub_op, sub_av) for sub_op, sub_av in br[:1]) for br in branches]
-                if len(first_ops) != len({repr(x) for x in first_ops}):
-                    return True
-                if any(sub_op in (rc.ANY, rc.IN, rc.CATEGORY) for br in branches for sub_op, _ in br[:1]):
-                    return True
+                    br_atoms, br_amb = _leading_atoms(br, rc)
+                    if br_amb or (seen_atoms & br_atoms):
+                        return True
+                    seen_atoms.update(br_atoms)
             else:
                 for br in branches:
                     if _ast_has_redos(br, in_repeat=in_repeat):

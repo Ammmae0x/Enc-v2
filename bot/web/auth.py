@@ -159,15 +159,29 @@ class Auth:
         if local_db_utils.is_store_unhydrated("web_sessions"):
             return False
         from bot.utils import db_utils
+        from bot.utils.sqlite_state import WriteReceipt
 
+        receipt = WriteReceipt()
         reserved = None
         with db.lock:
-            ok = db.write(web_sessions=rows) is not False
+            ok = receipt.run(lambda: db.write(web_sessions=rows)) is not False
             if ok and db_utils.is_mongo_store_active():
                 reserved = db_utils.reserve_mongo_store_seq({"web_sessions": rows})
         if not ok:
             return False
         if reserved:
+            def _rollback_if_latest() -> None:
+                try:
+                    with db.lock:
+                        if db_utils.is_latest_mongo_store_seq(reserved):
+                            receipt.rollback()
+                except Exception as rb_exc:  # noqa: BLE001
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "[web.auth] Failed rolling back SQLite web_sessions: %s", rb_exc
+                    )
+
             try:
                 if not db_utils.mirror_state_stores(
                     {"web_sessions": rows},
@@ -176,6 +190,7 @@ class Auth:
                 ):
                     import logging
 
+                    _rollback_if_latest()
                     logging.getLogger(__name__).warning(
                         "[web.auth] Failed mirroring web_sessions to MongoDB."
                     )
@@ -183,6 +198,7 @@ class Auth:
             except Exception as exc:  # noqa: BLE001
                 import logging
 
+                _rollback_if_latest()
                 logging.getLogger(__name__).warning(
                     "[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc
                 )

@@ -102,8 +102,25 @@ async def _save_local(writer, *args):
         raise
 
 
+def _has_unhydrated_mongo_keys(*keys: str) -> list[str]:
+    if not database:
+        return []
+    from . import local_db_utils
+
+    return [k for k in keys if k and local_db_utils.is_store_unhydrated(k)]
+
+
 async def save2db(db="queue", retries=3) -> bool:
     store = "batches" if db == "batches" else "queue"
+    checked = ("batches",) if store == "batches" else ("queue", "queue_meta")
+    blocked = _has_unhydrated_mongo_keys(*checked)
+    if blocked:
+        LOGS.error(
+            "[db_utils] Refusing save2db(%r): unhydrated MongoDB key(s) %s.",
+            db,
+            blocked,
+        )
+        return False
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
@@ -139,6 +156,14 @@ async def save2db(db="queue", retries=3) -> bool:
             if not await _save_local(save2db_lcl, db, latest_snap, latest_meta):
                 return False
         else:
+            blocked = _has_unhydrated_mongo_keys(*checked)
+            if blocked:
+                LOGS.error(
+                    "[db_utils] Refusing save2db(%r): unhydrated MongoDB key(s) %s.",
+                    db,
+                    blocked,
+                )
+                return False
             update = {db: latest_snap}
             if latest_meta is not None:
                 update["queue_meta"] = latest_meta
@@ -182,6 +207,13 @@ async def _write_queue_mongo(fields, retries):
 
 async def save2db_queue_and_batches(retries=3) -> bool:
     """Persist queue (+ queue_meta) and batches atomically inside one SQLite/MongoDB write."""
+    blocked = _has_unhydrated_mongo_keys("queue", "queue_meta", "batches")
+    if blocked:
+        LOGS.error(
+            "[db_utils] Refusing save2db_queue_and_batches(): unhydrated MongoDB key(s) %s.",
+            blocked,
+        )
+        return False
     _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
     # Snapshot strictly in queue_lock -> batch_lock -> _db_write_lock("queue") -> _db_write_lock("batches") order.
@@ -225,6 +257,14 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             _ack_snapshot("batches", actual_b)
             return True
         if database:
+            target_keys = (*(("queue", "queue_meta") if write_q else ()), *(("batches",) if write_b else ()))
+            blocked = _has_unhydrated_mongo_keys(*target_keys)
+            if blocked:
+                LOGS.error(
+                    "[db_utils] Refusing save2db_queue_and_batches(): unhydrated MongoDB key(s) %s.",
+                    blocked,
+                )
+                return False
             fields = {"queue": queue, "queue_meta": meta} if write_q else {}
             if write_b:
                 fields["batches"] = batches
@@ -300,6 +340,14 @@ async def save2db2(
 ) -> bool:
     store = "t_users" if data is False else str(db or "default")
     is_t_users = data is False
+    blocked = _has_unhydrated_mongo_keys(store)
+    if blocked:
+        LOGS.error(
+            "[db_utils] Refusing save2db2(%r): unhydrated MongoDB key(s) %s.",
+            store,
+            blocked,
+        )
+        return False
     # Snapshot mutable stores and allocate sequence numbers monotonically BEFORE acquiring
     # _get_db_write_lock(store) (and before releasing rss_dict_lock) to avoid AB-BA deadlocks
     # and prevent concurrent deepcopy worker threads from inverting write order.
@@ -389,6 +437,16 @@ async def save2db2(
             _clear_pending(latest_seq)
             return True
         latest_is_t_users, snap = payload_pair
+        target_key = "t_users" if latest_is_t_users else db
+        blocked = _has_unhydrated_mongo_keys(target_key) if target_key else []
+        if blocked:
+            LOGS.error(
+                "[db_utils] Refusing save2db2(%r): unhydrated MongoDB key(s) %s.",
+                target_key,
+                blocked,
+            )
+            _clear_pending(latest_seq)
+            return False
         try:
             if latest_is_t_users:
                 if not database:
@@ -482,6 +540,12 @@ def reserve_mongo_store_seq(stores: dict[str, Any]) -> dict[str, int]:
     return seqs
 
 
+def is_latest_mongo_store_seq(reserved_seqs: dict[str, int]) -> bool:
+    """Return True when every store in `reserved_seqs` is still at its reserved sequence."""
+    with _mongo_store_seq_lock:
+        return all(_mongo_store_seq.get(name) == seq for name, seq in reserved_seqs.items())
+
+
 def _flush_single_mongo_store(
     store_name: str,
     min_seq: int,
@@ -525,18 +589,20 @@ def _flush_single_mongo_store(
 def _schedule_state_store_mirror_task(store_name: str, seq: int) -> None:
     """Schedule a non-blocking monotonic MongoDB mirror on the running event loop."""
 
-    async def _run():
+    async def _run() -> bool:
         try:
-            await asyncio.to_thread(
+            ok = await asyncio.to_thread(
                 _flush_single_mongo_store,
                 store_name,
                 seq,
                 raise_on_error=False,
             )
+            return ok is not False
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             LOGS.warning(f"[db_utils] Mongo mirror failed for '{store_name}': {exc}")
+            return False
 
     from bot.utils.bot_utils import track_background_task
 
@@ -611,6 +677,14 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
     """Fire-and-forget mirror of local config files (presets/window/settings/thumb) to MongoDB when configured."""
     if not database:
         return
+    blocked = _has_unhydrated_mongo_keys(db)
+    if blocked:
+        LOGS.error(
+            "[db_utils] Refusing schedule_mongo_mirror(%r): unhydrated MongoDB key(s) %s.",
+            db,
+            blocked,
+        )
+        return
     buffer = _mirror_buffer.get()
     if buffer is not None:
         buffer.append((copy.deepcopy(data), db))
@@ -627,13 +701,14 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
         _schedule_state_store_mirror_task(db, seqs[db])
         return
 
-    async def _run():
+    async def _run() -> bool:
         try:
-            await save2db2(data, db)
+            return (await save2db2(data, db)) is not False
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             LOGS.warning(f"[db_utils] Mongo mirror failed for '{db}': {exc}")
+            return False
 
     from bot.utils.bot_utils import track_background_task
 
@@ -642,15 +717,19 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
     task.add_done_callback(_PENDING_MIRRORS.discard)
 
 
-async def flush_mongo_mirrors(timeout: float = 1.5) -> None:
-    """Await all pending `schedule_mongo_mirror()` tasks on the running loop up to `timeout` seconds."""
+async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
+    """Await all pending `schedule_mongo_mirror()` tasks on the running loop up to `timeout` seconds.
+
+    Returns True only when all pending mirror tasks completed cleanly without failure or timeout.
+    """
     if not _PENDING_MIRRORS:
-        return
+        return True
     try:
         cur_loop = asyncio.get_running_loop()
     except RuntimeError:
-        return
+        return True
 
+    all_ok = True
     deadline = time.monotonic() + max(0.0, float(timeout))
     while True:
         pending = [
@@ -665,18 +744,26 @@ async def flush_mongo_mirrors(timeout: float = 1.5) -> None:
             LOGS.warning(
                 f"[db_utils] Timed out waiting for {len(pending)} Mongo mirror task(s) on flush."
             )
+            all_ok = False
             break
         done, not_done = await asyncio.wait(pending, timeout=remaining)
         for task in done:
-            if not task.cancelled():
-                exc = task.exception()
-                if exc is not None:
-                    LOGS.warning(f"[db_utils] Mongo mirror task failed during flush: {exc}")
+            if task.cancelled():
+                all_ok = False
+                continue
+            exc = task.exception()
+            if exc is not None:
+                LOGS.warning(f"[db_utils] Mongo mirror task failed during flush: {exc}")
+                all_ok = False
+            elif task.result() is False:
+                all_ok = False
         if not_done:
             LOGS.warning(
                 f"[db_utils] Timed out waiting for {len(not_done)} Mongo mirror task(s) on flush."
             )
+            all_ok = False
             break
+    return all_ok
 
 
 def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:

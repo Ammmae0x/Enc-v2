@@ -613,7 +613,7 @@ class UploadPipelineManager:
         except Exception as exc:
             LOGS.warning(f"[pipeline] Failed preserving checkpoint for {ctx.queue_id}: {exc}")
 
-    async def shutdown(self, *, timeout: float = 1.0, preserve_checkpoints: bool = True) -> None:
+    async def shutdown(self, *, timeout: float = 1.0, preserve_checkpoints: bool = True) -> bool:
         """Gracefully stop Stage 3 on SIGTERM, preserving unfinished ENCODED checkpoints & queue entries."""
         self._shutting_down = True
         self._preserve_checkpoints_on_cancel = bool(preserve_checkpoints)
@@ -631,13 +631,16 @@ class UploadPipelineManager:
         task = self._worker_task
         if task is not None and not task.done():
             task.cancel()
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(task, return_exceptions=True),
-                    timeout=max(0.05, float(timeout)),
-                )
-            except TimeoutError:
+            done, pending = await asyncio.wait(
+                {task},
+                timeout=max(0.05, float(timeout)),
+            )
+            if pending:
                 LOGS.warning("[pipeline] Upload worker did not exit within shutdown timeout.")
+            else:
+                for finished in done:
+                    if not finished.cancelled():
+                        finished.exception()
 
         if preserve_checkpoints:
             for ctx in unfinished:
@@ -666,19 +669,23 @@ class UploadPipelineManager:
                     my_queue.task_done()
                 except Exception:
                     break
-        self._queued_ctxs.clear()
-        self._active_ctx = None
-        self._active_upload_binding = None
-        self._in_flight_qids.clear()
-        self._worker_task = None
-        if self._idle_event is not None:
-            self._idle_event.set()
+        if worker_stopped:
+            self._queued_ctxs.clear()
+            self._active_ctx = None
+            self._active_upload_binding = None
+            self._in_flight_qids.clear()
+            self._worker_task = None
+            if self._idle_event is not None:
+                self._idle_event.set()
+        return worker_stopped
 
-    async def cancel_all(self, *, timeout: float = 1.0) -> None:
+    async def cancel_all(self, *, timeout: float = 1.0) -> bool:
         """Abort active & queued Stage 3 uploads (used by full `/clean -y` workspace wipe)."""
-        await self.shutdown(timeout=timeout, preserve_checkpoints=False)
-        self._shutting_down = False
+        stopped = await self.shutdown(timeout=timeout, preserve_checkpoints=False)
         self._preserve_checkpoints_on_cancel = True
+        if stopped:
+            self._shutting_down = False
+        return stopped
 
     def reset(self) -> None:
         """Synchronously reset pipeline state (primarily for test isolation)."""

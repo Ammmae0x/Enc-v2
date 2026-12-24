@@ -6,6 +6,7 @@ No credentials, cookies, headers, or media URLs are ever placed on the command l
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -640,8 +641,25 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         limit=_WORKER_LINE_LIMIT,
         **popen_kw,
     )
-    proc.stdin.write((json.dumps(worker_payload) + "\n").encode())
-    await proc.stdin.drain()
+    try:
+        proc.stdin.write((json.dumps(worker_payload) + "\n").encode())
+        await proc.stdin.drain()
+    except BaseException:
+        _terminate_proc_group(proc)
+        stdin = getattr(proc, "stdin", None)
+        if stdin is not None:
+            with contextlib.suppress(OSError, ValueError):
+                stdin.close()
+        if getattr(proc, "returncode", None) is None:
+            waiter = asyncio.create_task(proc.wait())
+            while not waiter.done():
+                try:
+                    await asyncio.shield(waiter)
+                except asyncio.CancelledError:
+                    continue
+                except (OSError, ValueError):
+                    break
+        raise
     return proc
 
 

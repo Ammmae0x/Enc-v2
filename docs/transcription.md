@@ -42,10 +42,14 @@ Then, with an existing output directory:
 - Default maximum source duration is one hour; set `--max-duration` to
   at most 14400 seconds (four hours). Larger inputs are rejected, not
   truncated. The default wall deadline scales with duration plus 120 seconds
-  (at least 900, at most 14400); override with `--timeout` if needed.
+  (at least 900, at most 43200 wall-clock seconds); override with `--timeout` if needed.
   Subtitle cues are streamed to temporary files as they are recognized,
   not accumulated in RAM, and published only on full success. Four hours
-  is the configurable upper limit, not a four-hour real-world benchmark.
+  is the configurable source upper limit, not a four-hour real-world benchmark.
+  Add `--progress` to display confirmed completed source time on stderr after
+  each window (stdout remains the final machine-readable JSON summary).
+  100% is only printed after both sidecars are published; without this option
+  the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,
   and checks visible container memory headroom (128 MiB reserve). It publishes
   sidecars only after successful completion. This is **not** a hard kernel
@@ -75,8 +79,13 @@ accuracy score or a Railway production RAM measurement.
 
 Before automatic bot integration, verify the exact deployed Python/runtime
 and model, real container headroom, longer varied authorized speech fixtures,
-cancellation and source lifetime. The current bot, live dashboard and
-production configuration are unchanged.
+cancellation and source lifetime. The current bot requirements do not include a
+speech engine, and post-processing can overlap the next encode in the staged
+pipeline. The original download is also cleaned up after the job. For a 1 GiB
+deployment this is a significant constraint: the local CLI must still be run
+separately, with an explicitly authorized local source and its own output
+directory. An automatic queue or Dashboard control is intentionally not
+advertised as available yet. No production configuration is changed.
 
 
 ## Profile comparison (local, not Railway)
@@ -153,7 +162,10 @@ intentional 128 MiB limit cancelled without publishing sidecars. SIGTERM
 cancellation was verified using a controlled local dummy child process:
 the supervisor exited and removed incomplete outputs with no live descendant.
 The native default deadline scales at 2.5 times source duration plus 120
-seconds (up to the same maximum). Measurements were local, with a brief
+seconds (up to the 12-hour wall-clock maximum, independently of the
+four-hour source cap). The separate wall deadline avoids prematurely stopping
+a long, slower-than-realtime quality-first job merely because its input duration
+is at the source cap. Measurements were local, with a brief
 concurrent muted/cancellation test, not Railway performance or a general WER
 claim. The native option reduces small-model memory substantially compared
 with the previous 692.7 MiB CTranslate2 small.en measurement, but is slower

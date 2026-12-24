@@ -24,7 +24,7 @@ WINDOW = 45
 OVERLAP = 3
 MAX_CHARS = 2_000_000
 MAX_DURATION = 4 * 3600
-MAX_TIMEOUT = 4 * 3600
+MAX_TIMEOUT = 12 * 3600
 PROFILES = {"balanced": (45, 3), "accurate": (24, 5)}
 
 
@@ -112,7 +112,7 @@ def cpp_cues(data, start, end, left, right):
         yield words[0][0], words[-1][1], " ".join(w[2] for w in words)
 
 
-def native_segments(args, source, output, duration):
+def native_segments(args, source, output, duration, finished=lambda _: None):
     # The native engine is optional and expressly pre-provisioned by the caller.
     # No downloads, services or additional default dependencies.
     cli = Path(args.whisper_cli).resolve(strict=True)
@@ -126,6 +126,7 @@ def native_segments(args, source, output, duration):
     for start, end, left, right in windows(duration, 24):
         pcm = decode_pcm_bytes(source, args.audio_track, start, end)
         if not pcm:
+            finished(right)
             continue
         with tempfile.TemporaryDirectory(prefix="native-", dir=output) as work:
             path = Path(work)
@@ -148,6 +149,7 @@ def native_segments(args, source, output, duration):
             if len(raw) > 1_000_000:
                 raise ValueError("Native result exceeded its window limit")
             yield from cpp_cues(json.loads(raw), start, end, left, right)
+        finished(right)
 
 
 def owned_cues(segments, start, end, left, right):
@@ -217,7 +219,7 @@ def time_budget(duration, backend="faster-whisper"):
     return min(MAX_TIMEOUT, max(900, math.ceil(duration * factor + 120)))
 
 
-def faster_whisper_segments(args, source, duration):
+def faster_whisper_segments(args, source, duration, finished=lambda _: None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
@@ -233,6 +235,7 @@ def faster_whisper_segments(args, source, duration):
     for start, end, left, right in windows(duration, core):
         samples = decode_pcm(source, args.audio_track, start, end)
         if not samples.size:
+            finished(right)
             continue
         segments, _ = model.transcribe(
             samples, language="en", task="transcribe", beam_size=beam,
@@ -241,6 +244,25 @@ def faster_whisper_segments(args, source, duration):
             log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
         )
         yield from owned_cues(segments, start, end, left, right)
+        finished(right)
+
+
+def local_progress(output, seconds):
+    """Publish only completed source time, never transcript text or estimates."""
+    path = output / "progress.tmp"
+    path.write_text(str(seconds), encoding="ascii")
+    path.replace(output / "progress")
+
+
+def read_local_progress(output, duration, previous):
+    try:
+        with (output / "progress").open("r", encoding="ascii") as stream:
+            value = float(stream.read(64))
+    except (OSError, ValueError):
+        return previous
+    if not math.isfinite(value) or not previous < value <= duration:
+        return previous
+    return value
 
 
 def worker(args, output):
@@ -248,7 +270,13 @@ def worker(args, output):
     if not source.is_file():
         raise ValueError("Choose a regular local media file")
     duration = probe_duration(source, args.audio_track, args.max_duration)
-    cues = native_segments(args, source, output, duration) if args.backend == "whispercpp" else faster_whisper_segments(args, source, duration)
+    def finished(seconds):
+        if args.progress:
+            local_progress(output, seconds)
+    if args.backend == "whispercpp":
+        cues = native_segments(args, source, output, duration, finished)
+    else:
+        cues = faster_whisper_segments(args, source, duration, finished)
     # Files remain hidden in the temporary workspace until the supervisor
     # verifies success. A timeout/overflow never publishes partial sidecars.
     with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
@@ -292,6 +320,8 @@ def supervise(args, output):
     command = [sys.executable, str(Path(__file__).resolve()), str(Path(args.source).resolve()),
                "--model", str(Path(args.model).resolve()), "--audio-track", str(args.audio_track),
                "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
+    if args.progress:
+        command.append("--progress")
     if args.backend == "whispercpp":
         command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()), "--vad-model", str(Path(args.vad_model).resolve())])
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
@@ -305,6 +335,8 @@ def supervise(args, output):
     timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
     peak = 0
+    completed = 0.0
+    next_progress_check = start
     p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
@@ -328,6 +360,17 @@ def supervise(args, output):
                 raise RuntimeError("Transcription stopped to preserve container memory headroom")
             if rss > args.memory_mib * 1024 ** 2:
                 raise RuntimeError("Transcription stopped at configured memory threshold")
+            now = time.monotonic()
+            if args.progress and now >= next_progress_check:
+                next_progress_check = now + .25
+                value = read_local_progress(output, duration, completed)
+                if value > completed:
+                    completed = value
+                    # Do not report 100% until both final outputs are published.
+                    if completed < duration:
+                        percent = min(99.9, math.floor(1000 * completed / duration) / 10)
+                        print(f"Transcribed {completed:.1f}/{duration:.1f}s ({percent:.1f}%)",
+                              file=sys.stderr, flush=True)
             time.sleep(.05)
         if p.returncode:
             raise RuntimeError("Offline transcription worker failed; confirm local model, audio track and dependencies")
@@ -360,7 +403,8 @@ def main(argv=None):
     parser.add_argument("--profile", choices=PROFILES, default="balanced",
                         help="Accurate uses shorter context cores and a wider decoding beam")
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
-    parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds)")
+    parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
+    parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -402,6 +446,8 @@ def main(argv=None):
                 raise
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        if args.progress:
+            print("Transcription complete (100%); both sidecars published", file=sys.stderr, flush=True)
         print(json.dumps(report))
         return 0
     except KeyboardInterrupt:

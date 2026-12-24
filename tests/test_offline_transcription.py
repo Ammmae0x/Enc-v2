@@ -2,6 +2,7 @@
 from io import StringIO
 import json
 import sys
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from contextlib import redirect_stderr, redirect_stdout
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, cgroup_available_mib, cpp_cues, decode_pcm_bytes, faster_whisper_segments, local_progress, main, native_segments, preflight, probe_audio,
+    MAX_DURATION, MAX_TIMEOUT, PROFILES, boost_quiet_pcm, cgroup_available_mib, cpp_cues, decode_pcm_bytes, faster_whisper_segments, local_progress, main, native_segments, preflight, probe_audio,
     owned_cues, read_local_progress, render_cues,
     time_budget, windows, write_cues,
 )
@@ -164,7 +165,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
             nonzero = Mock(size=100)
             nonzero.any.return_value = True
             finished = Mock()
-            args = SimpleNamespace(model=str(root), profile="accurate", audio_track=0, audio_channel="right")
+            args = SimpleNamespace(model=str(root), profile="accurate", audio_track=0, audio_channel="right", quiet_boost=False)
             with patch.dict(sys.modules, {"faster_whisper": fake_runtime}), \
                  patch("scripts.transcribe_video.decode_pcm", side_effect=[muted, nonzero, muted]) as decode:
                 self.assertEqual(list(faster_whisper_segments(args, root / "fixture.wav", 60, finished)), [])
@@ -181,7 +182,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 (root / name).touch()
             (root / "cli").chmod(0o700)
             args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
-                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0, native_threads=2, audio_channel="left")
+                                   vad_model=str(root / "vad.bin"), profile="accurate", audio_track=0, native_threads=2, audio_channel="left", quiet_boost=False)
             def fake_run(command, **_kwargs):
                 path = Path(command[command.index("-of") + 1] + ".json")
                 path.write_text(json.dumps({
@@ -224,7 +225,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
             source = root / "fixture.wav"
             source.touch()
             args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
-                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None)
+                                   audio_track=0, audio_channel="mix", quiet_boost=False, max_duration=3600, memory_mib=512, timeout=None)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
                  patch("scripts.transcribe_video.probe_audio", return_value=(120, 2)), \
@@ -235,6 +236,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 self.assertEqual(report["planned_windows"], 5)
                 self.assertEqual(report["inference_threads"], 1)
                 self.assertEqual(report["audio_channel"], "mix")
+                self.assertFalse(report["quiet_boost"])
                 self.assertEqual(report["input_channels"], 2)
                 self.assertEqual(report["available_container_mib"], 768)
                 self.assertEqual(report["wall_timeout_seconds"], 900)
@@ -249,7 +251,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
             (root / "cli").chmod(0o700)
             args = SimpleNamespace(whisper_cli=str(root / "cli"), model=str(root / "model.bin"),
                                    vad_model=str(root / "vad.bin"), backend="whispercpp", profile="accurate",
-                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None,
+                                   audio_track=0, audio_channel="mix", quiet_boost=False, max_duration=3600, memory_mib=512, timeout=None,
                                    native_threads=2)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=object()), \
@@ -272,7 +274,7 @@ class OfflineTranscriptionTests(unittest.TestCase):
             source = root / "fixture.wav"
             source.touch()
             args = SimpleNamespace(model=str(root), backend="faster-whisper", profile="accurate",
-                                   audio_track=0, audio_channel="mix", max_duration=3600, memory_mib=512, timeout=None)
+                                   audio_track=0, audio_channel="mix", quiet_boost=False, max_duration=3600, memory_mib=512, timeout=None)
             with patch("scripts.transcribe_video.shutil.which", return_value="/usr/bin/tool"), \
                  patch("scripts.transcribe_video.importlib.util.find_spec", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "module is missing"):
@@ -348,6 +350,42 @@ class OfflineTranscriptionTests(unittest.TestCase):
                 if calls == 2:
                     command = run.call_args.args[0]
                     self.assertTrue(command[command.index("-af") + 1].startswith("pan=mono|c0=c0,"))
+
+    def test_quiet_gain_is_bounded_and_does_not_touch_normal_or_silent_pcm(self):
+        stats = {}
+        empty = b""
+        silent = struct.pack("<3h", 0, 0, 0)
+        normal = struct.pack("<3h", 0, -32768, 32767)
+        for data in (empty, silent, normal, struct.pack("<h", 2048)):
+            self.assertEqual(boost_quiet_pcm(data, stats), data)
+        self.assertEqual(stats, {})
+        quiet = struct.pack("<3h", 100, -100, 0)
+        result = boost_quiet_pcm(quiet, stats)
+        self.assertEqual(struct.unpack("<3h", result), (3200, -3200, 0))
+        self.assertEqual(len(result), len(quiet))
+        self.assertEqual(stats["boosted_windows"], 1)
+        self.assertEqual(stats["max_boost_db"], 30.1)
+        result = boost_quiet_pcm(struct.pack("<3h", 1000, -1000, 500), stats)
+        self.assertEqual(struct.unpack("<3h", result), (8192, -8192, 4096))
+        self.assertEqual(stats["boosted_windows"], 2)
+        self.assertEqual(stats["max_boost_db"], 30.1)
+        with self.assertRaisesRegex(ValueError, "16-bit"):
+            boost_quiet_pcm(b"\x01")
+
+    def test_quiet_boost_is_opt_in_and_composes_once_with_recovery(self):
+        zero = struct.pack("<h", 0)
+        quiet = struct.pack("<h", -100)
+        with patch("scripts.transcribe_video.subprocess.run", return_value=SimpleNamespace(stdout=quiet)):
+            self.assertEqual(decode_pcm_bytes("fixture.wav", 0, 0, 1), quiet)
+            self.assertEqual(struct.unpack("<h", decode_pcm_bytes("fixture.wav", 0, 0, 1, quiet_boost=True)), (-3200,))
+        stats = {}
+        with patch("scripts.transcribe_video.subprocess.run", side_effect=[
+            SimpleNamespace(stdout=zero), SimpleNamespace(stdout=quiet)
+        ]):
+            data = decode_pcm_bytes("fixture.wav", 0, 0, 1, "recover", stats=stats, quiet_boost=True)
+        self.assertEqual(struct.unpack("<h", data), (-3200,))
+        self.assertEqual(stats["boosted_windows"], 1)
+        self.assertEqual(stats["recovered_windows"], 1)
 
     def test_finite_container_headroom(self):
         with TemporaryDirectory() as tmp:

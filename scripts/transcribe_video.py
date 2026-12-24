@@ -6,6 +6,7 @@ worker decodes bounded PCM windows and returns SRT/TXT only on success.
 from __future__ import annotations
 
 import argparse
+from array import array
 import io
 import importlib.util
 import json
@@ -28,6 +29,9 @@ MAX_CHARS = 2_000_000
 MAX_DURATION = 4 * 3600
 MAX_TIMEOUT = 12 * 3600
 PROFILES = {"balanced": (45, 3), "accurate": (24, 5)}
+QUIET_PEAK_GATE = 2048  # about -24 dBFS
+QUIET_PEAK_TARGET = 8192  # about -12 dBFS
+QUIET_MAX_GAIN = 32.0  # about +30 dB
 AUDIO_CHANNELS = {"mix": "", "left": "pan=mono|c0=c0,", "right": "pan=mono|c0=c1,", "recover": ""}
 
 
@@ -66,7 +70,31 @@ def probe_audio(source, audio_track, max_duration, audio_channel="mix"):
     return duration, channels
 
 
-def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None):
+def boost_quiet_pcm(pcm, stats=None):
+    """Opt-in bounded gain for very quiet decoded PCM; never alter timing."""
+    if not pcm:
+        return pcm
+    if len(pcm) % 2:
+        raise ValueError("Invalid 16-bit PCM window")
+    samples = array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    peak = max(abs(sample) for sample in samples)
+    if not 0 < peak < QUIET_PEAK_GATE:
+        return pcm
+    gain = min(QUIET_MAX_GAIN, QUIET_PEAK_TARGET / peak)
+    for i, sample in enumerate(samples):
+        samples[i] = round(sample * gain)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    if stats is not None:
+        stats["boosted_windows"] = stats.get("boosted_windows", 0) + 1
+        stats["max_boost_db"] = max(stats.get("max_boost_db", 0), round(20 * math.log10(gain), 1))
+    return samples.tobytes()
+
+
+def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None, quiet_boost=False):
     # Decode only independently bounded local PCM, not the whole movie into RAM.
     # Explicit stereo selection precedes resampling/downmix; normal mixing
     # stays byte-for-byte the original FFmpeg filter path.
@@ -81,8 +109,8 @@ def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None)
             if left and left.count(0) != len(left):
                 if stats is not None:
                     stats["recovered_windows"] = stats.get("recovered_windows", 0) + 1
-                return left
-        return mixed
+                return boost_quiet_pcm(left, stats) if quiet_boost else left
+        return boost_quiet_pcm(mixed, stats) if quiet_boost else mixed
     audio_filter = AUDIO_CHANNELS[audio_channel] + "aresample=async=1:first_pts=0"
     result = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
@@ -94,12 +122,12 @@ def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None)
     )
     if len(result.stdout) > 2 * RATE * (end - start + 1):
         raise ValueError("Decoded audio exceeded its window")
-    return result.stdout
+    return boost_quiet_pcm(result.stdout, stats) if quiet_boost else result.stdout
 
 
-def decode_pcm(source, track, start, end, audio_channel="mix", stats=None):
+def decode_pcm(source, track, start, end, audio_channel="mix", stats=None, quiet_boost=False):
     import numpy as np
-    return np.frombuffer(decode_pcm_bytes(source, track, start, end, audio_channel, stats=stats), dtype="<i2").astype(np.float32) / 32768
+    return np.frombuffer(decode_pcm_bytes(source, track, start, end, audio_channel, stats=stats, quiet_boost=quiet_boost), dtype="<i2").astype(np.float32) / 32768
 
 
 def cpp_cues(data, start, end, left, right):
@@ -150,7 +178,7 @@ def native_segments(args, source, output, duration, finished=lambda _, **kwargs:
     # 24s core plus overlap even in the balanced mode.
     verified_model = False
     for start, end, left, right in windows(duration, 24):
-        pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel, stats=stats)
+        pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel, stats=stats, quiet_boost=args.quiet_boost)
         if not pcm:
             finished(right)
             continue
@@ -269,7 +297,7 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
         raise ValueError("Use an English-only model (base.en recommended)")
     core, beam = PROFILES[args.profile]
     for start, end, left, right in windows(duration, core):
-        samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats)
+        samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats, quiet_boost=args.quiet_boost)
         if not samples.size:
             finished(right)
             continue
@@ -312,7 +340,7 @@ def worker(args, output):
         raise ValueError("Choose a regular local media file")
     duration, channels = probe_audio(source, args.audio_track, args.max_duration, args.audio_channel)
     silent_windows = 0
-    channel_stats = {"recovered_windows": 0}
+    channel_stats = {"recovered_windows": 0, "boosted_windows": 0, "max_boost_db": 0}
 
     def finished(seconds, *, silent=False):
         nonlocal silent_windows
@@ -335,6 +363,8 @@ def worker(args, output):
                       "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
                       "audio_channel": args.audio_channel, "input_channels": channels,
                       "recovered_windows": channel_stats["recovered_windows"],
+                      "quiet_boost": args.quiet_boost, "boosted_windows": channel_stats["boosted_windows"],
+                      "max_boost_db": channel_stats["max_boost_db"],
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
@@ -398,7 +428,7 @@ def preflight(args, source, dest):
         core = 24
     return {"status": "preflight_passed", "model_loaded": False,
             "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
-            "audio_channel": args.audio_channel, "input_channels": channels,
+            "audio_channel": args.audio_channel, "input_channels": channels, "quiet_boost": args.quiet_boost,
             "duration": duration, "planned_windows": math.ceil(duration / core),
             "core_seconds": core, "beam_size": beam,
             "inference_threads": args.native_threads if args.backend == "whispercpp" else 1,
@@ -418,6 +448,8 @@ def supervise(args, output):
                "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
     if args.progress:
         command.append("--progress")
+    if args.quiet_boost:
+        command.append("--quiet-boost")
     if args.backend == "whispercpp":
         command.extend(["--whisper-cli", str(Path(args.whisper_cli).resolve()),
                         "--vad-model", str(Path(args.vad_model).resolve()),
@@ -500,6 +532,7 @@ def main(argv=None):
                         help="Accurate uses shorter context cores and a wider decoding beam")
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
     parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
+    parser.add_argument("--quiet-boost", action="store_true", help="Opt-in capped gain for very quiet PCM windows")
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)

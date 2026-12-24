@@ -11,6 +11,11 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+DEFAULT_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
 # ---------------------------------------------------------------------------
 # Tier 1-5 public non-DRM host registries
 # ---------------------------------------------------------------------------
@@ -783,6 +788,24 @@ def looks_like_media_magic(head: bytes) -> bool:
     return False
 
 
+def looks_like_image_magic(head: bytes) -> bool:
+    """Return True if leading bytes match common image formats (JPEG, PNG, GIF, WebP, BMP, SVG)."""
+    if not head:
+        return False
+    if head[:3] == b"\xff\xd8\xff":
+        return True  # JPEG
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return True  # PNG
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return True  # GIF
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return True  # WebP
+    if head[:2] == b"BM":
+        return True  # BMP
+    stripped = head.lstrip()[:512].lower()
+    return stripped.startswith(b"<svg") or (stripped.startswith(b"<?xml") and b"<svg" in stripped)
+
+
 # ---------------------------------------------------------------------------
 # Actionable error classification
 # ---------------------------------------------------------------------------
@@ -836,6 +859,16 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "") ->
         return {
             "category": "expired_or_404",
             "summary": "Link expired, deleted, or not found (404/410).",
+        }
+    if re.search(r"\b403\b", low) or "forbidden" in low:
+        return {
+            "category": "forbidden",
+            "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
+        }
+    if "no video formats found" in low or "no formats found" in low:
+        return {
+            "category": "extractor_no_formats",
+            "summary": "No playable video formats were found on this page (removed media or site layout change).",
         }
     if any(k in low for k in ("not a video", "does not contain a video", "html", "challenge page", "no video files found", "no playable", "non-video")):
         return {

@@ -242,12 +242,13 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     parser.close()
 
     formats: list[dict[str, Any]] = []
+    rank_by_url: dict[str, int] = {}
     seen_urls: set[str] = set()
     title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
     thumb = parser.og_thumb if parser.og_thumb.startswith(("http://", "https://")) else ""
     duration: float | None = None
 
-    def _add(raw_url: str, *, label: str = "", mime: str = "", height: int = 0) -> None:
+    def _add(raw_url: str, *, label: str = "", mime: str = "", height: int = 0, source_rank: int = 2) -> None:
         u = html.unescape(str(raw_url or "")).strip().replace(r"\/", "/")
         if not u or u.startswith(("data:", "blob:", "javascript:")):
             return
@@ -255,6 +256,8 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         if not full_u.lower().startswith(("http://", "https://")):
             return
         if full_u in seen_urls:
+            if source_rank > rank_by_url.get(full_u, -1):
+                rank_by_url[full_u] = source_rank
             return
         seen_urls.add(full_u)
         path_low = urllib.parse.urlsplit(full_u).path.lower()
@@ -275,6 +278,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         if h:
             fmt["height"] = h
         formats.append(fmt)
+        rank_by_url[full_u] = source_rank
 
     # 1. KVS kt_player flashvars
     m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
@@ -289,7 +293,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         decoded = decode_kvs_url(raw_val, license_code) if raw_val.startswith("function/0/") else raw_val
         text_m = re.search(rf"""{re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
         lbl = text_m.group(1) if text_m else ""
-        _add(decoded, label=lbl)
+        _add(decoded, label=lbl, source_rank=2)
 
     # 2. JSON-LD VideoObject
     for block in parser.json_ld_blocks:
@@ -308,7 +312,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
                     continue
                 if "video" in str(node.get("@type") or "").lower():
                     if node.get("contentUrl"):
-                        _add(str(node["contentUrl"]))
+                        _add(str(node["contentUrl"]), source_rank=2)
                     if not title and node.get("name"):
                         title = str(node["name"]).strip()
                     if not thumb and isinstance(node.get("thumbnailUrl"), str):
@@ -320,19 +324,25 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
 
     # 3. HTML5 <video> / <source>
     for src in parser.sources:
-        _add(src["url"], label=src["label"], mime=src["type"])
+        _add(src["url"], label=src["label"], mime=src["type"], source_rank=2)
 
-    # 4. og:video meta tags
+    # 4. og:video meta tags (ranked below direct <source> / JSON-LD / KVS flashvars)
     for ogv in parser.og_videos:
-        _add(ogv)
+        _add(ogv, source_rank=0)
 
     # 5. Embedded direct .m3u8 / .mp4 fallback regex (skip JS template fragments)
     for m in re.finditer(r"""['"](https?://[^'"\s<>\\]+\.(?:m3u8|mp4)(?:\?[^'"\s<>\\]*)?)['"]""", page_html, re.IGNORECASE):
         cand = m.group(1)
         if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
-            _add(cand)
+            _add(cand, source_rank=1)
 
-    formats.sort(key=lambda f: (int(f.get("height") or 0), 0 if f.get("protocol") == "m3u8_native" else 1))
+    formats.sort(
+        key=lambda f: (
+            int(f.get("height") or 0),
+            rank_by_url.get(str(f.get("url") or ""), 1),
+            0 if f.get("protocol") == "m3u8_native" else 1,
+        )
+    )
     return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}
 
 
@@ -1014,13 +1024,31 @@ class SendvidIE(InfoExtractor):
         )
         _check_js_wall(page_html, "Sendvid")
         extracted = extract_html5_or_kvs_sources(page_html, page_url)
-        formats = _expand_manifest_formats(self, extracted["formats"], vid, headers=headers)
-        if not formats:
-            m_src = re.search(r"""var\s+video_source\s*=\s*['"]([^'"]+)['"]""", page_html)
-            if m_src:
-                formats.append(
-                    {"url": urllib.parse.urljoin(page_url, m_src.group(1)), "format_id": "http", "ext": "mp4"}
-                )
+        wrapper_re = re.compile(
+            rf"^https?://(?:www\.)?sendvid\.com/{re.escape(vid)}\.mp4(?:\?.*)?$",
+            re.IGNORECASE,
+        )
+        formats = [
+            fmt
+            for fmt in _expand_manifest_formats(self, extracted["formats"], vid, headers=headers)
+            if not wrapper_re.match(str(fmt.get("url") or ""))
+        ]
+        m_src = re.search(r"""var\s+video_source\s*=\s*['"]([^'"]+)['"]""", page_html)
+        if m_src:
+            vs_url = urllib.parse.urljoin(page_url, html.unescape(m_src.group(1).strip()))
+            if vs_url.lower().startswith(("http://", "https://")) and not wrapper_re.match(vs_url):
+                matching = [f for f in formats if f.get("url") == vs_url]
+                if matching:
+                    # Keep the existing format metadata (e.g. height) at highest last-wins position if height ties.
+                    fmt_obj = matching[0]
+                    formats = [f for f in formats if f is not fmt_obj]
+                    formats.append(fmt_obj)
+                    formats.sort(key=lambda f: int(f.get("height") or 0))
+                else:
+                    formats.append(
+                        {"url": vs_url, "format_id": "video-source", "ext": "mp4"}
+                    )
+                    formats.sort(key=lambda f: int(f.get("height") or 0))
         if not formats:
             raise ExtractorError("Could not find public video stream on Sendvid", expected=True)
         return {

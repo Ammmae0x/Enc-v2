@@ -383,6 +383,40 @@ def _alternate_video_profile(args, profile):
     return selected, spec
 
 
+
+def _early_fps_for_downscale(vf, profile, stream):
+    """Only reorder a simple spatial downscale with a small, known source frame."""
+    w, h = profile.get("width"), profile.get("height")
+    if (
+        type(w) is not int or type(h) is not int or min(w, h) <= 0
+        or w * h > 1920 * 1080
+        or profile.get("rotation") != 0
+        or stream.get("pix_fmt") != "yuv420p"
+        or stream.get("field_order") != "progressive"
+        or stream.get("sample_aspect_ratio") != "1:1"
+    ):
+        return False
+    # Placing fps first means it buffers source-size instead of scaled
+    # frames. Bound that cost to 8-bit <=1080p input; do not reorder any
+    # time-dependent, multi-filter, or uncertain scale expression.
+    match = re.fullmatch(
+        r"scale=(-2|[1-9][0-9]{0,4}):(-2|[1-9][0-9]{0,4}|'min\([1-9][0-9]{0,4},ih\)')"
+        r"(?::flags=(?:lanczos|bicubic|bilinear|fast_bilinear))?",
+        vf,
+    )
+    if not match:
+        return False
+    width, height = match.groups()
+    if height.startswith("'min("):
+        height = height[5:].split(",", 1)[0]
+    tw, th = int(width), int(height)
+    if tw == -2 and th > 0:
+        return th < h
+    if th == -2 and tw > 0:
+        return tw < w
+    return 0 < tw <= w and 0 < th <= h and (tw < w or th < h)
+
+
 def transform(cmd, out, p, s, info):
     pos = cmd.index(out)
     a = cmd[:pos]
@@ -446,7 +480,16 @@ def transform(cmd, out, p, s, info):
             and "fps=" not in vf
         ):
             fps = s["smart_fps_max"]
-            filters.append(f"fps={fps}")
+            cap = f"fps={fps}"
+            if (
+                codec in ("libx264", "libx265")
+                and "-hwaccel" not in a
+                and filters == [vf]
+                and _early_fps_for_downscale(vf, visual_profile, v)
+            ):
+                filters.insert(0, cap)
+            else:
+                filters.append(cap)
         if filters:
             for key in ("-vf", "-filter:v"):
                 if key in a:

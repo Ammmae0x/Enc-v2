@@ -643,8 +643,10 @@ class PornHubProfileIE(InfoExtractor):
         base_profile_url = f"https://{canon_host}/{kind}/{slug}"
         query_suffix = f"?{urllib.parse.urlencode(keep_query)}" if keep_query else ""
 
-        primary_path = subpath or "/videos"
+        is_creator_profile = kind in ("model", "pornstar")
+        primary_path = subpath or ("/videos/upload" if is_creator_profile else "/videos")
         primary_url = f"{base_profile_url}{primary_path}{query_suffix}"
+        bare_creator_fallback = is_creator_profile and subpath == ""
 
         playlist_end = self.get_param("playlistend")
         fetch_cap = (
@@ -655,42 +657,41 @@ class PornHubProfileIE(InfoExtractor):
 
         entries: list[dict[str, Any]] = []
         seen_vks: set[str] = set()
-        profile_title = self._collect_tab_entries(
-            primary_url,
-            host=canon_host,
-            item_id=item_id,
-            fallback_title=slug,
-            explicit_page=explicit_page,
-            fetch_cap=fetch_cap,
-            entries=entries,
-            seen_vks=seen_vks,
-            allow_fallback_to_base=(primary_path == "/videos"),
-            base_profile_url=f"{base_profile_url}{query_suffix}",
-        )
-
-        # Merge alternate creator tab (/videos <-> /videos/upload) on model/pornstar profiles
-        # so uploaded and featured subsets are never missed, stopping after page 1 if identical.
-        if (
-            explicit_page is None
-            and kind in ("model", "pornstar")
-            and primary_path in ("/videos", "/videos/upload")
-            and len(entries) < fetch_cap
-        ):
-            alt_path = "/videos/upload" if primary_path == "/videos" else "/videos"
-            alt_url = f"{base_profile_url}{alt_path}{query_suffix}"
-            self._collect_tab_entries(
-                alt_url,
+        profile_title = slug
+        try:
+            profile_title = self._collect_tab_entries(
+                primary_url,
                 host=canon_host,
                 item_id=item_id,
-                fallback_title=profile_title,
-                explicit_page=None,
+                fallback_title=slug,
+                explicit_page=explicit_page,
                 fetch_cap=fetch_cap,
                 entries=entries,
                 seen_vks=seen_vks,
-                allow_fallback_to_base=False,
+                allow_fallback_to_base=(primary_path == "/videos"),
                 base_profile_url=f"{base_profile_url}{query_suffix}",
-                stop_if_no_new_on_first_page=True,
-                optional_tab=True,
+            )
+        except ExtractorError as exc:
+            if bare_creator_fallback and _http_error_status(exc) == 404:
+                pass
+            else:
+                raise
+
+        # For bare model/pornstar profile URLs only (no explicit tab), fall back to /videos
+        # strictly when /videos/upload returns 0 entries or 404 (e.g., legacy profiles).
+        if bare_creator_fallback and not entries:
+            fallback_url = f"{base_profile_url}/videos{query_suffix}"
+            profile_title = self._collect_tab_entries(
+                fallback_url,
+                host=canon_host,
+                item_id=item_id,
+                fallback_title=profile_title,
+                explicit_page=explicit_page,
+                fetch_cap=fetch_cap,
+                entries=entries,
+                seen_vks=seen_vks,
+                allow_fallback_to_base=True,
+                base_profile_url=f"{base_profile_url}{query_suffix}",
             )
 
         if not entries:

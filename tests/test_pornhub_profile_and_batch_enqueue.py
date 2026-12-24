@@ -157,8 +157,7 @@ def test_pornhub_multipage_130_videos_dedup_and_disabled_next(monkeypatch):
     def _fake_download(url, item_id, note="", **kw):
         requested.append(url)
         if "/videos/upload" in url:
-            # Identical first page on alternate tab should stop immediately after 1 request.
-            return _render_ph_page(title="Test Creator", cards=pages[1], page_num=1, max_page=4)
+            raise AssertionError(f"Explicit /videos must not request /videos/upload: {url}")
         pnum = int(url.split("page=")[-1])
         if pnum == 2 and not rate_limited_once["done"]:
             rate_limited_once["done"] = True
@@ -186,57 +185,193 @@ def test_pornhub_multipage_130_videos_dedup_and_disabled_next(monkeypatch):
     assert all(e["url"] == f"https://www.pornhub.com/view_video.php?viewkey={e['id']}" for e in pl["entries"])
     assert pl["entries"][0]["duration"] == 600.0
     assert (".pornhub.com", "accessAgeDisclaimerPH", "1") in cookies
-    # Secondary /videos/upload checked only page 1 since it had 0 unseen viewkeys.
-    upload_hits = [u for u in requested if "/videos/upload" in u]
-    assert len(upload_hits) == 1
+    # Explicit /videos never queries or merges /videos/upload.
+    assert [u for u in requested if "/videos/upload" in u] == []
     assert rate_limited_once["done"] is True
 
 
-def test_pornhub_tab_merge_and_graceful_403_and_ajax(monkeypatch):
+def test_pornhub_uploads_only_no_merge_and_graceful_403_and_ajax(monkeypatch):
     monkeypatch.setattr(ph.time, "sleep", lambda _s: None)
-    ie = ph.PornHubProfileIE()
-    ie.set_downloader(_dummy_ydl({"playlistend": 500}))
-    ie._set_cookie = lambda *a, **kw: None
 
-    videos_p1 = _render_ph_page(
-        title="Dual Tab",
-        cards=[("vk00001", "Shared 1", "01:00"), ("vk00002", "Videos Tab Only", "02:00")],
+    upload_p1 = _render_ph_page(
+        title="Creator Uploads",
+        cards=[("up00001", "Upload 1", "01:00"), ("up00002", "Upload 2", "02:00")],
+        page_num=1,
+        max_page=1,
+        section_id="moreData",
+        disable_next=True,
+        more_data_url="/pornstar/creator-a/videos/upload/more",
+    )
+    ajax_p2 = _render_ph_page(
+        title="Creator Uploads",
+        cards=[("up00003", "Upload AJAX", "03:00")],
+        page_num=2,
+        max_page=2,
+        section_id="moreData",
+        disable_next=True,
+    )
+    featured_p1 = _render_ph_page(
+        title="Creator Featured",
+        cards=[("ft00001", "Third Party Studio", "05:00")],
         page_num=1,
         max_page=1,
         disable_next=True,
-        more_data_url="/model/dual/videos/more",
-    )
-    ajax_p2 = _render_ph_page(
-        title="Dual Tab",
-        cards=[("vk00003", "AJAX Extra", "03:00")],
-        page_num=2,
-        max_page=2,
-        disable_next=True,
-    )
-    upload_p1 = _render_ph_page(
-        title="Dual Tab",
-        cards=[("vk00001", "Shared 1", "01:00"), ("vk00004", "Upload Tab Only", "04:00")],
-        page_num=1,
-        max_page=2,
-        disable_next=False,
     )
 
     class _Fake403(Exception):
         status = 403
 
-    def _fake_download(url, item_id, note="", **kw):
-        if "/videos/more" in url:
+    # 1. Bare /pornstar/<slug> fetches /videos/upload (+ AJAX) only, never /videos.
+    requested: list[str] = []
+    ie = ph.PornHubProfileIE()
+    ie.set_downloader(_dummy_ydl({"playlistend": 500}))
+    ie._set_cookie = lambda *a, **kw: None
+
+    def _dl_bare(url, item_id, note="", **kw):
+        requested.append(url)
+        if "/videos/upload/more" in url:
             return ajax_p2
         if "/videos/upload" in url:
-            if "page=2" in url:
-                # Non-404 WAF 403 on page 2 must stop cleanly without losing prior items.
-                raise ph.ExtractorError("HTTP 403", cause=_Fake403("Forbidden"))
             return upload_p1
-        return videos_p1
+        raise AssertionError(f"Must not request featured /videos tab: {url}")
 
-    ie._download_webpage = _fake_download
-    pl = ie._real_extract("https://www.pornhub.com/model/dual")
-    assert [e["id"] for e in pl["entries"]] == ["vk00001", "vk00002", "vk00003", "vk00004"]
+    ie._download_webpage = _dl_bare
+    pl_bare = ie._real_extract("https://www.pornhub.com/pornstar/creator-a")
+    assert [e["id"] for e in pl_bare["entries"]] == ["up00001", "up00002", "up00003"]
+    assert all("/videos/upload" in u for u in requested)
+
+    # 2. Explicit /pornstar/<slug>/videos/upload fetches /videos/upload only and stops cleanly on page-2 403.
+    requested.clear()
+    upload_2p = _render_ph_page(
+        title="Creator Uploads",
+        cards=[("up00001", "Upload 1", "01:00"), ("up00004", "Upload 4", "04:00")],
+        page_num=1,
+        max_page=2,
+        section_id="moreData",
+        disable_next=False,
+    )
+
+    def _dl_explicit(url, item_id, note="", **kw):
+        requested.append(url)
+        if "/videos/upload" not in url:
+            return featured_p1
+        if "page=2" in url:
+            # Non-404 WAF 403 on page 2 must stop cleanly without losing prior items or touching /videos.
+            raise ph.ExtractorError("HTTP 403", cause=_Fake403("Forbidden"))
+        return upload_2p
+
+    ie._download_webpage = _dl_explicit
+    pl_explicit = ie._real_extract("https://www.pornhub.com/pornstar/creator-a/videos/upload")
+    assert [e["id"] for e in pl_explicit["entries"]] == ["up00001", "up00004"]
+    assert all("/videos/upload" in u for u in requested)
+
+
+def test_pornhub_bare_profile_fallback_only_when_uploads_empty_or_404(monkeypatch):
+    monkeypatch.setattr(ph.time, "sleep", lambda _s: None)
+
+    empty_html = _render_ph_page(
+        title="Legacy Star",
+        cards=[],
+        page_num=1,
+        max_page=1,
+        section_id="moreData",
+        disable_next=True,
+    )
+    videos_html = _render_ph_page(
+        title="Legacy Star",
+        cards=[("ft00001", "Featured 1", "05:00"), ("ft00002", "Featured 2", "06:00")],
+        page_num=1,
+        max_page=1,
+        disable_next=True,
+    )
+    uploads_html = _render_ph_page(
+        title="Has Uploads",
+        cards=[("up00001", "Own Upload", "04:00")],
+        page_num=1,
+        max_page=1,
+        section_id="moreData",
+        disable_next=True,
+    )
+
+    class _Fake404(Exception):
+        status = 404
+
+    ie = ph.PornHubProfileIE()
+    ie.set_downloader(_dummy_ydl({"playlistend": 500}))
+    ie._set_cookie = lambda *a, **kw: None
+
+    # 1. Bare /pornstar/<slug> falls back to /videos when /videos/upload has 0 entries.
+    hits: list[str] = []
+
+    def _dl_empty_uploads(url, item_id, note="", **kw):
+        hits.append(url)
+        if "/videos/upload" in url:
+            return empty_html
+        return videos_html
+
+    ie._download_webpage = _dl_empty_uploads
+    pl_empty = ie._real_extract("https://www.pornhub.com/pornstar/legacy-star")
+    assert [e["id"] for e in pl_empty["entries"]] == ["ft00001", "ft00002"]
+    assert any("/videos/upload" in u for u in hits)
+    assert any(u.split("?")[0].endswith("/videos") for u in hits)
+
+    # 2. Bare /pornstar/<slug> falls back to /videos (and then base profile if /videos 404s) when /videos/upload 404s.
+    hits.clear()
+
+    def _dl_404_uploads(url, item_id, note="", **kw):
+        hits.append(url)
+        if "/videos/upload" in url or url.split("?")[0].endswith("/videos"):
+            raise ph.ExtractorError("HTTP 404", cause=_Fake404("Not Found"))
+        return videos_html
+
+    ie._download_webpage = _dl_404_uploads
+    pl_404 = ie._real_extract("https://www.pornhub.com/pornstar/legacy-star")
+    assert [e["id"] for e in pl_404["entries"]] == ["ft00001", "ft00002"]
+    assert len(hits) == 3
+
+    # 3. Explicit /pornstar/<slug>/videos/upload must NOT fall back to /videos when empty.
+    hits.clear()
+    ie._download_webpage = _dl_empty_uploads
+    with pytest.raises(ph.ExtractorError):
+        ie._real_extract("https://www.pornhub.com/pornstar/legacy-star/videos/upload")
+    assert all("/videos/upload" in u for u in hits)
+
+    # 4. Bare /model/<slug> fetches /videos/upload first, never /videos when uploads exist.
+    hits.clear()
+
+    def _dl_model_has_uploads(url, item_id, note="", **kw):
+        hits.append(url)
+        if "/videos/upload" in url:
+            return uploads_html
+        raise AssertionError(f"Must not request /videos when uploads exist: {url}")
+
+    ie._download_webpage = _dl_model_has_uploads
+    pl_model = ie._real_extract("https://www.pornhub.com/model/has-uploads")
+    assert [e["id"] for e in pl_model["entries"]] == ["up00001"]
+    assert all("/videos/upload" in u for u in hits)
+
+    # 5. Bare /model/<slug> falls back to /videos when /videos/upload is empty.
+    hits.clear()
+    ie._download_webpage = _dl_empty_uploads
+    pl_model_empty = ie._real_extract("https://www.pornhub.com/model/empty-model")
+    assert [e["id"] for e in pl_model_empty["entries"]] == ["ft00001", "ft00002"]
+    assert any("/videos/upload" in u for u in hits)
+    assert any(u.split("?")[0].endswith("/videos") for u in hits)
+
+    # 6. channels and users keep defaulting to /videos unchanged.
+    for kind in ("channels", "users"):
+        hits.clear()
+
+        def _dl_non_creator(url, item_id, note="", **kw):
+            hits.append(url)
+            if "/videos/upload" in url:
+                raise AssertionError(f"{kind} must default to /videos: {url}")
+            return videos_html
+
+        ie._download_webpage = _dl_non_creator
+        pl_nc = ie._real_extract(f"https://www.pornhub.com/{kind}/some-slug")
+        assert [e["id"] for e in pl_nc["entries"]] == ["ft00001", "ft00002"]
+        assert all(u.split("?")[0].endswith("/videos") for u in hits)
 
 
 def test_worker_run_extract_canonicalizes_pornhub_dedups_and_slices(monkeypatch):

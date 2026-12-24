@@ -211,6 +211,10 @@ def looks_like_collection_url(raw_url: str) -> bool:
     path = parsed.path or ""
     if _COLLECTION_PATH_RE.search(path):
         return True
+    from bot.utils.filehost_extractors import is_bunkr_album_url
+
+    if is_bunkr_album_url(text):
+        return True
     qkeys = {k.lower() for k, _ in parse_qsl(parsed.query, keep_blank_values=False)}
     # A watch URL with ?v=...&list=... is still a playlist candidate for collection mode.
     return bool(qkeys & _COLLECTION_QUERY_KEYS)
@@ -366,6 +370,47 @@ def effective_concurrent_fragments(requested: Any = None) -> int:
     return target
 
 
+def effective_buffer_size() -> int:
+    """Return bounded worker streaming buffer size in bytes (default 256 KiB, range 64 KiB..1 MiB)."""
+    raw = os.environ.get("YTDLP_BUFFER_SIZE")
+    try:
+        val = int(raw) if raw not in (None, "") else 262144
+    except (TypeError, ValueError):
+        val = 262144
+    return max(65536, min(1048576, val))
+
+
+def effective_http_chunk_size() -> int:
+    """Return bounded yt-dlp HTTP chunk size in bytes (default 10 MiB, range 1 MiB..64 MiB)."""
+    raw = os.environ.get("YTDLP_HTTP_CHUNK_SIZE")
+    try:
+        val = int(raw) if raw not in (None, "") else 10 * 1024 * 1024
+    except (TypeError, ValueError):
+        val = 10 * 1024 * 1024
+    return max(1 << 20, min(64 << 20, val))
+
+
+def effective_range_connections(requested: Any = None) -> int:
+    """Bound parallel HTTP byte-range connections to [1, 6] scaled to container RAM headroom."""
+    raw = os.environ.get("YTDLP_RANGE_CONNECTIONS") if requested is None else requested
+    try:
+        target = int(raw) if raw not in (None, "") else 4
+    except (TypeError, ValueError):
+        target = 4
+    target = max(1, min(6, target))
+    return min(target, effective_concurrent_fragments(target))
+
+
+def effective_range_threshold_bytes() -> int:
+    """Minimum file size before enabling parallel HTTP byte-range downloads (default 8 MiB)."""
+    raw = os.environ.get("YTDLP_RANGE_THRESHOLD_BYTES")
+    try:
+        val = int(raw) if raw not in (None, "") else 8 * 1024 * 1024
+    except (TypeError, ValueError):
+        val = 8 * 1024 * 1024
+    return max(1 << 20, min(256 << 20, val))
+
+
 def _resolve_cookies_and_headers() -> tuple[str | None, dict[str, str]]:
     cookies_file: str | None = None
     raw_cookies = (
@@ -471,7 +516,7 @@ _WORKER_SCRUB_PATTERNS = (
     ),
     (
         re.compile(
-            r"(?i)(?<![a-z0-9_])((?:api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
+            r"(?i)(?<![a-z0-9_])((?:account[_-]?token|api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|ex|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
         ),
         r"\1[REDACTED]",
     ),
@@ -934,6 +979,7 @@ async def download(
     cancelled: Callable[[], bool] = lambda: False,
     on_progress: Callable[[dict[str, Any]], Any] | None = None,
     concurrent_fragments: int | None = None,
+    range_connections: int | None = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
     url, quality = await validate(url, height)
@@ -944,6 +990,7 @@ async def download(
     folder = await asyncio.to_thread(tempfile.mkdtemp, dir=target.parent, prefix=".yt-")
     cookies_file, headers = _resolve_cookies_and_headers()
     fragments = effective_concurrent_fragments(concurrent_fragments)
+    range_conns = effective_range_connections(range_connections)
     result_box: dict[str, Any] = {}
     error_box: dict[str, Any] = {}
     proc = reader = stderr_task = None
@@ -954,6 +1001,10 @@ async def download(
             "height": quality,
             "reserve": reserve,
             "concurrent_fragments": fragments,
+            "buffer_size": effective_buffer_size(),
+            "http_chunk_size": effective_http_chunk_size(),
+            "range_connections": range_conns,
+            "range_threshold_bytes": effective_range_threshold_bytes(),
         }
         if cookies_file:
             payload["cookies_file"] = cookies_file

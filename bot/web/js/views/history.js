@@ -836,6 +836,17 @@ async function openWrappedModal(period = "weekly") {
  const body = el("div", "wrapped-body");
  const selectors = new Map();
  let selected = period === "monthly" ? "monthly" : "weekly", active = null, closed = false;
+ let deadline = null;
+ const clearDeadline = () => {
+  if (deadline !== null) clearTimeout(deadline);
+  deadline = null;
+ };
+ const cancelActive = () => {
+  clearDeadline();
+  const previous = active;
+  active = null;
+  previous?.removeAttribute("src");
+ };
  const retry = btn("Retry", () => load(selected), "btn sm");
  retry.hidden = true;
  function load(next) {
@@ -846,23 +857,31 @@ async function openWrappedModal(period = "weekly") {
   }
   retry.hidden = true;
   status.textContent = "Preparing report…";
-  if (active) active.removeAttribute("src");
+  cancelActive();
   const img = el("img", "wrapped-card-img");
   active = img;
   img.alt = `Enc-v2 ${selected} Wrapped visual summary card`;
   img.hidden = true;
   img.addEventListener("load", () => {
    if (closed || active !== img) return;
+   clearDeadline();
    img.hidden = false;
    status.textContent = "";
   }, { once: true });
   img.addEventListener("error", () => {
    if (closed || active !== img) return;
+   cancelActive();
    status.textContent = "Could not load Wrapped report.";
    retry.hidden = false;
   }, { once: true });
   const params = new URLSearchParams({period: selected});
   if (DASHBOARD_PRIVACY.dashboard_hide_filenames) params.set("hide_filename", "1");
+  deadline = setTimeout(() => {
+   if (closed || active !== img || deadline === null) return;
+   cancelActive();
+   status.textContent = "Wrapped report timed out. Try again.";
+   retry.hidden = false;
+  }, 20000);
   img.src = "/api/wrapped.png?" + params.toString();
   body.replaceChildren(img);
  }
@@ -875,7 +894,7 @@ async function openWrappedModal(period = "weekly") {
  dialog.append(actions, status, body);
  dialog.addEventListener("close", () => {
   closed = true;
-  active?.removeAttribute("src");
+  cancelActive();
  }, { once: true });
  load(selected);
  return dialog;

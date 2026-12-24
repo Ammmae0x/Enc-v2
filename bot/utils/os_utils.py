@@ -1214,7 +1214,7 @@ def get_hd_photo_mode() -> str:
 
 
 def _normalize_telegram_jpeg(
-    src_path: str,
+    src_path: str | None,
     dst_path: str,
     *,
     max_edge: int = 2560,
@@ -1223,9 +1223,13 @@ def _normalize_telegram_jpeg(
     max_bytes: int = 8 * 1024 * 1024,
     qualities: tuple[int, ...] = (94, 90, 85),
     subsampling: int | None = None,
+    source_image=None,
 ) -> str | None:
-    """Normalize an image to a Telegram-compliant JPEG with strict Pillow handle cleanup."""
-    if not src_path or not file_exists(src_path) or Image is None:
+    """Normalize an image to a Telegram-compliant JPEG with strict Pillow handle cleanup.
+
+    A supplied in-memory image is borrowed, never closed by this function.
+    """
+    if Image is None or (source_image is None and (not src_path or not file_exists(src_path))):
         return None
     import uuid
 
@@ -1236,9 +1240,9 @@ def _normalize_telegram_jpeg(
     rgb_img = None
     resized = None
     try:
-        raw_img = Image.open(src_path)
+        raw_img = source_image if source_image is not None else Image.open(src_path)
         # EXIF transpose copies the entire image even if no transform is needed.
-        # This operation owns the source handle and does not modify its pixels.
+        # The source's pixels remain unchanged, whether owned or borrowed.
         needs_transpose = ImageOps is not None and raw_img.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
         work_img = ImageOps.exif_transpose(raw_img) if needs_transpose else raw_img
         rgb_img = work_img if work_img.mode == "RGB" else work_img.convert("RGB")
@@ -1281,7 +1285,7 @@ def _normalize_telegram_jpeg(
     finally:
         closed_handles = set()
         for handle in (resized, rgb_img, work_img, raw_img):
-            if handle is not None and id(handle) not in closed_handles:
+            if handle is not None and handle is not source_image and id(handle) not in closed_handles:
                 closed_handles.add(id(handle))
                 try:
                     handle.close()
@@ -1314,6 +1318,19 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
     else:
         target_path = dst_path
 
+    return _prepare_hd_jpeg(src_path, target_path, eff_mode)
+
+
+def prepare_hd_canvas(canvas, dst_path: str, mode: str = "hd") -> str | None:
+    """Prepare a generated RGB canvas directly, leaving its lifetime to the caller."""
+    if Image is None or not isinstance(canvas, Image.Image) or canvas.mode != "RGB":
+        return None
+    if mode not in ("off", "hd"):
+        return None
+    return _prepare_hd_jpeg(None, dst_path, mode, source_image=canvas)
+
+
+def _prepare_hd_jpeg(src_path, target_path, eff_mode, *, source_image=None):
     if eff_mode == "off":
         return _normalize_telegram_jpeg(
             src_path,
@@ -1323,6 +1340,7 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
             max_aspect=20.0,
             max_bytes=9_500_000,
             qualities=(85, 78),
+            source_image=source_image,
         )
     return _normalize_telegram_jpeg(
         src_path,
@@ -1333,6 +1351,7 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
         max_bytes=9_500_000,
         qualities=(95, 90, 85),
         subsampling=0,
+        source_image=source_image,
     )
 
 

@@ -11,7 +11,8 @@ from PIL import Image
 from bot.utils import quality_utils
 
 
-async def test_visual_report_finishes_save_before_cancellation_cleans_temp(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", ["document", "off", "hd"])
+async def test_visual_report_finishes_save_before_cancellation_cleans_temp(monkeypatch, tmp_path, mode):
     src, enc = tmp_path / "source.mp4", tmp_path / "encoded.mp4"
     src.write_bytes(b"source")
     enc.write_bytes(b"encoded")
@@ -24,7 +25,8 @@ async def test_visual_report_finishes_save_before_cancellation_cleans_temp(monke
     original = Image.Image.save
 
     def blocked_save(image, path, *args, **kwargs):
-        if Path(path).name == "comparison.png":
+        name = Path(path).name
+        if name == "comparison.png" or (name.startswith("comparison.jpg.") and name.endswith(".tmp")):
             saved_paths.append(Path(path))
             started.set()
             if not release.wait(5):
@@ -39,7 +41,7 @@ async def test_visual_report_finishes_save_before_cancellation_cleans_temp(monke
     task = asyncio.create_task(quality_utils.visual(
         str(src), str(enc), 10, {}, SimpleNamespace(), 42,
         SimpleNamespace(OWNER="42", WEB_DASHBOARD_ENABLED=False),
-        {"visual_diff_frames": 1, "hd_photo_mode": "document"},
+        {"visual_diff_frames": 1, "hd_photo_mode": mode},
     ))
     try:
         assert await asyncio.to_thread(started.wait, 3)

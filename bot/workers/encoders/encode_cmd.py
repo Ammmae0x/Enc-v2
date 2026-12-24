@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import shlex
 from typing import Any
@@ -622,11 +623,13 @@ def apply_cgroup_tune(
         return cmd, None
 
     first_in_idx = None
+    input_indices: list[int] = []
     last_in_end = ff_idx + 1
     for idx in range(ff_idx + 1, len(tokens)):
         if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
             if first_in_idx is None:
                 first_in_idx = idx
+            input_indices.append(idx)
             last_in_end = idx + 2
 
     target_vcodec = ""
@@ -696,11 +699,31 @@ def apply_cgroup_tune(
     # Preserve explicit stream-specific overrides and the existing behavior
     # for larger CPU budgets; do not change encoder or filter parameters.
     bound_decoder = ultra_low_ram or (low_ram and vcpus <= 2)
-    inject_decoder = bound_decoder and first_in_idx is not None and not any(
-        t_idx < first_in_idx and rewritten[t_idx - 1].lower() in ("-threads", "-threads:v")
-        for t_idx in thread_val_indices
-    )
-    if inject_decoder:
+    decoder_insert_positions = []
+    if bound_decoder:
+        input_start = ff_idx + 1
+        for in_idx in input_indices:
+            # FFmpeg resets input options after each -i. The existing
+            # primary cap alone leaves additional local video decoders
+            # on host-sized auto thread pools. Only add secondary caps
+            # for identified local video files, not other input types.
+            path = str(tokens[in_idx + 1])
+            secondary_video = (
+                in_idx != first_in_idx and "://" not in path
+                and os.path.splitext(path)[1].lower() in (
+                    ".mkv", ".mp4", ".mov", ".m4v", ".webm", ".avi", ".ts", ".m2ts",
+                )
+                and os.path.isfile(path)
+                and not any(str(t).lower().startswith("-hwaccel") for t in tokens[input_start:in_idx])
+            )
+            if (in_idx == first_in_idx or secondary_video) and not any(
+                input_start < t_idx < in_idx
+                and rewritten[t_idx - 1].lower() in ("-threads", "-threads:v")
+                for t_idx in thread_val_indices
+            ):
+                decoder_insert_positions.append(input_start)
+            input_start = in_idx + 2
+    if decoder_insert_positions:
         notes.append(f"decoder_threads={vcpus}")
 
     # FFmpeg's -threads is an input/output option. A decoder limit before
@@ -827,8 +850,8 @@ def apply_cgroup_tune(
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
     if thread_insert_pos is not None:
         rewritten[thread_insert_pos:thread_insert_pos] = ["-threads", str(vcpus)]
-    if inject_decoder:
-        rewritten[ff_idx + 1:ff_idx + 1] = ["-threads:v", str(vcpus)]
+    for input_start in reversed(decoder_insert_positions):
+        rewritten[input_start:input_start] = ["-threads:v", str(vcpus)]
 
     note_str = ", ".join(notes)
     if is_list:

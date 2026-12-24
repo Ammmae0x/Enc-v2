@@ -14,7 +14,7 @@ const vars = {
  fmtDur: (value) => String(value),paintConfirmedProgress(){},stopProgressMotion(){},progressIdentity(){return null;},
 };
 vm.createContext(vars);
-vm.runInContext(app.slice(app.indexOf(" const fmtBytes"), app.indexOf(" const fmtDur")) +
+vm.runInContext(app.slice(app.indexOf(" const metricNumber"), app.indexOf(" const fmtDur")) +
  app.slice(app.indexOf(" function nsfwScanLabel("),app.indexOf(" function liveCard(")) +
  app.slice(app.indexOf(" function renderTodayOutput("), app.indexOf(" function queueViewport(")) +
  "\nthis.draw = renderPipelineStage; this.today = renderTodayOutput;",vars);

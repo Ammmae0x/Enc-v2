@@ -64,27 +64,38 @@ const icon = (name) => {
  return s;
 };
 // Formatters
+// Only actual numbers and nonblank legacy numeric strings represent measurements.
+const metricNumber = value => {
+ if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+ const n = Number(value);
+ return Number.isFinite(n) ? n : null;
+};
 const fmtBytes = (b) => {
- if (b == null || !Number.isFinite(Number(b))) return "—";
- const neg = b < 0;
- let v = Math.abs(Number(b)), i = 0;
+ const n = metricNumber(b);
+ if (n == null) return "—";
+ const neg = n < 0;
+ let v = Math.abs(n), i = 0;
  const u = ["B", "KB", "MB", "GB", "TB"];
  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
  return (neg ? "-" : "") + v.toFixed(i === 0 ? 0 : v >= 100 ? 1 : 2) + " " + u[i];
 };
 const fmtDur = (sec) => {
- if (sec == null || !Number.isFinite(Number(sec)) || Number(sec) < 0) return "—";
- const t = Math.round(Number(sec)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+ const n = metricNumber(sec);
+ if (n == null || n < 0) return "—";
+ const t = Math.round(n), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
  const p = (n) => String(n).padStart(2, "0");
  return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
 };
 const fmtTime = (v) => {
- if (v == null || v === "") return "—";
+ if (typeof v !== "number" && (typeof v !== "string" || !v.trim())) return "—";
  const num = typeof v === "number" ? v : (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN);
  const d = Number.isFinite(num) ? new Date(num * 1000) : new Date(v);
  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
-const fmtNum = (v, suf = "", dig = 2) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(dig) + suf);
+const fmtNum = (v, suf = "", dig = 2) => {
+ const n = metricNumber(v);
+ return n == null ? "—" : n.toFixed(dig) + suf;
+};
 const titleCase = (s) => String(s || "").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const tone = (pct) => (pct >= 88 ? "tone-crit" : pct >= 75 ? "tone-warn" : "tone-ok");
 const safePct = (pct) => { const n = Number(pct); return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0; };

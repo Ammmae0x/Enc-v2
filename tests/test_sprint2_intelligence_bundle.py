@@ -267,5 +267,9 @@ def test_static_recipe_is_stable_and_rejects_post_probe_uncertainty(monkeypatch)
     fingerprint = transcode.exact_variant_recipe(key, JOB, command, None, message)
     assert fingerprint and len(fingerprint) == 16
     assert fingerprint != transcode.exact_variant_recipe(key, JOB, command.replace("libx265", "libx264"), None, message)
+    monkeypatch.setattr(_bot, "studio_loudness_profile", "voice", raising=False)
+    assert transcode.exact_variant_recipe(key, JOB, command, None, message) is None
+    monkeypatch.setattr(_bot, "studio_loudness_profile", "passthrough", raising=False)
+    assert transcode.exact_variant_recipe(key, JOB, command, None, message) == fingerprint
     ar.add_autorule("height>=1080 -> preset=hevc")
     assert transcode.exact_variant_recipe(key, JOB, command, None, message) is None

@@ -1911,6 +1911,47 @@ class TrimNoVideoFramesError(RuntimeError):
     """The requested cut did not produce any frames from the primary video."""
 
 
+def _progress_has_stream_copy_output(progress: str) -> bool:
+    """Detect FFmpeg 6.1.1+ `-c copy -progress pipe:1` completion when `frame=` is omitted."""
+    if not progress:
+        return False
+    for match in re.finditer(r"(?m)^out_time_(?:us|ms)= *([0-9]+) *$", progress):
+        if int(match.group(1)) > 0:
+            return True
+    for match in re.finditer(r"(?m)^out_time= *([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?) *$", progress):
+        hrs, mins, secs = int(match.group(1)), int(match.group(2)), float(match.group(3))
+        if hrs > 0 or mins > 0 or secs > 0.0:
+            return True
+    has_end = bool(re.search(r"(?m)^progress= *end *$", progress))
+    has_bytes = bool(re.search(r"(?m)^total_size= *[1-9][0-9]* *$", progress))
+    return has_end and has_bytes
+
+
+async def _output_has_video_packet(out_path: str) -> bool:
+    """Verify via fast 1-packet ffprobe read that a stream-copied clip actually contains video."""
+    async with get_media_tool_semaphore():
+        rc, stdout, _ = await run_subprocess_exec(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "V:0",
+                "-read_intervals",
+                "%+#1",
+                "-show_entries",
+                "packet=pts_time,dts_time,size",
+                "-of",
+                "csv=p=0",
+                str(out_path),
+            ],
+            timeout=15.0,
+        )
+    if rc == 0:
+        return any(line.strip() for line in stdout.splitlines())
+    return False
+
+
 async def run_trim_clip(
     src: str,
     work_dir: str,
@@ -1959,9 +2000,19 @@ async def run_trim_clip(
     if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
         raise RuntimeError(f"Trim failed: {err_txt.strip() or f'exit {rc}'}")
     # FFmpeg can exit successfully after writing only audio or container headers.
-    # The progress count checks the mapped video without probing the output again.
-    if not re.search(r"(?m)^frame= *[1-9][0-9]* *$", progress):
+    # When FFmpeg emits `frame=` (re-encode and newer stream-copy builds), check it directly;
+    # on FFmpeg 6.1.1 `-c copy` omits `frame=` and reports out_time_us/total_size/progress=end.
+    has_frame_field = bool(re.search(r"(?m)^frame=", progress))
+    if has_frame_field:
+        if not re.search(r"(?m)^frame= *[1-9][0-9]* *$", progress):
+            raise TrimNoVideoFramesError("Selected range produced no video frames.")
+    elif reencode:
         raise TrimNoVideoFramesError("Selected range produced no video frames.")
+    else:
+        if not _progress_has_stream_copy_output(progress):
+            raise TrimNoVideoFramesError("Selected range produced no video frames.")
+        if not await _output_has_video_packet(out_path):
+            raise TrimNoVideoFramesError("Selected range produced no video frames.")
     return out_path
 
 

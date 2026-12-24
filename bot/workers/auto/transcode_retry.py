@@ -222,7 +222,7 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
         return 0
 
 
-async def record_failure(*args, **kwargs):
+async def record_failure(*args, timeline_job_id=None, **kwargs):
     """Serialize file-backed failure records with restore, returning callbacks and Mongo mirrors to the event loop."""
     import asyncio
     from bot import config_lock
@@ -241,7 +241,7 @@ async def record_failure(*args, **kwargs):
             _callbacks=callbacks,
         ))
         try:
-            return await asyncio.shield(task)
+            result = await asyncio.shield(task)
         except asyncio.CancelledError:
             await asyncio.gather(task, return_exceptions=True)
             raise
@@ -250,6 +250,29 @@ async def record_failure(*args, **kwargs):
                 db_utils.schedule_mongo_mirror(data, db)
             for callback in callbacks:
                 callback()
+
+    # Ordinary timeline bookkeeping only; do not introduce new outbound alert
+    # behavior as part of this isolated encoding split.
+    if kwargs.get("err_type") not in ("CANCELLED", "SHUTDOWN"):
+        try:
+            from bot.utils import job_timeline
+
+            qid = args[0] if args else kwargs.get("queue_id")
+            name = args[1] if len(args) > 1 else kwargs.get("name")
+            reason = args[2] if len(args) > 2 else kwargs.get("reason")
+            jid = timeline_job_id or qid
+            if job_timeline.is_enabled() and jid is not None:
+                await asyncio.to_thread(
+                    job_timeline.record_event,
+                    str(jid),
+                    "failed",
+                    detail=str(reason or "")[:160],
+                    meta={"name": str(name or "")},
+                    persist=True,
+                )
+        except Exception:  # noqa: BLE001 - optional media report
+            pass
+    return result
 
 
 def _record_failed_job(

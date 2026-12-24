@@ -31,6 +31,10 @@ STORE_KEY = "job_timelines"
 
 _lock = threading.RLock()
 _jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+# Cache sizes only for rows created here with no externally mutable values.
+# Entries restored from a backend (or with legacy non-scalar metadata) remain
+# uncached and are measured every time. The cache contains no additional rows.
+_owned_sizes: dict[str, tuple[dict[str, Any], int]] = {}
 _loaded = False
 
 
@@ -81,22 +85,34 @@ def _clean_int(val: Any) -> int | None:
     return num if num >= 0 else None
 
 
-def _trim_store_locked() -> None:
+def _trim_store_locked(*, cacheable_id: str | None = None, use_cached: bool = False) -> None:
     while len(_jobs) > MAX_JOBS:
-        _jobs.popitem(last=False)
-    # The JSON array is two bracket bytes, plus the encoded records and
-    # exactly one comma between neighbours. Measure each record only once.
-    if not _jobs:
+        removed, _ = _jobs.popitem(last=False)
+        _owned_sizes.pop(removed, None)
+    # The JSON array is two bracket bytes, plus records and a comma between
+    # neighbours. Reuse unchanged *owned* row lengths only on non-persisting
+    # event updates. Explicit trim, hydration and persistence remeasure all.
+    previous = dict(_owned_sizes)
+    _owned_sizes.clear()
+    sizes = []
+    for jid, record in _jobs.items():
+        cached = previous.get(jid)
+        owned = cached is not None and cached[0] is record
+        size = (
+            cached[1] if use_cached and owned
+            else len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
+        )
+        sizes.append(size)
+        if owned or jid == cacheable_id:
+            _owned_sizes[jid] = (record, size)
+    if not sizes:
         return
-    sizes = [
-        len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
-        for record in _jobs.values()
-    ]
     total = 2 + sum(sizes) + len(sizes) - 1
     for size in sizes:
         if total <= MAX_STORE_BYTES:
             break
-        _jobs.popitem(last=False)
+        removed, _ = _jobs.popitem(last=False)
+        _owned_sizes.pop(removed, None)
         total -= size + (1 if _jobs else 0)
 
 
@@ -119,6 +135,7 @@ def _ensure_loaded_locked() -> bool:
         for row in rows[-MAX_JOBS:]:
             if isinstance(row, dict) and isinstance(row.get("job_id"), str) and row["job_id"]:
                 _jobs[row["job_id"]] = row
+                _owned_sizes.pop(row["job_id"], None)
         _trim_store_locked()
         _loaded = True
         return True
@@ -133,6 +150,7 @@ def reset_memory(*, clear_loaded: bool = True) -> None:
     global _loaded
     with _lock:
         _jobs.clear()
+        _owned_sizes.clear()
         if clear_loaded:
             _loaded = False
 
@@ -209,6 +227,9 @@ def record_event(
         if not _ensure_loaded_locked():
             return None
         entry = _jobs.get(jid)
+        # Invalidate before mutation, even if the following serialization fails.
+        cached = _owned_sizes.pop(jid, None)
+        cacheable = entry is None or (cached is not None and cached[0] is entry)
         if entry is None:
             entry = {
                 "job_id": jid,
@@ -258,7 +279,18 @@ def record_event(
         events.append(ev)
         if len(events) > MAX_EVENTS_PER_JOB:
             del events[:-MAX_EVENTS_PER_JOB]
-        _trim_store_locked()
+        # Metadata may contain mutable legacy values that callers can still
+        # change through their original references or a shallow snapshot.
+        # Never reuse a byte count for those rows. History links are our own
+        # list and copies are returned to readers.
+        if cacheable:
+            scalars = (str, int, float, bool, type(None))
+            cacheable = all(
+                (type(value) is list and all(type(hid) is str for hid in value))
+                if key == "history_ids" else type(value) in scalars
+                for key, value in (entry.get("meta") or {}).items()
+            ) and all(type(value) in scalars for value in ev.values())
+        _trim_store_locked(cacheable_id=jid if cacheable else None, use_cached=not persist)
         snapshot = dict(entry, events=[dict(event) for event in events], meta=_copy_timeline_meta(entry.get("meta") or {}))
         if persist:
             _persist_locked()

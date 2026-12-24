@@ -282,6 +282,93 @@ def _history_dedup_inputs() -> tuple[dict[str, Any], tuple[dict[str, Any], ...]]
     return seen, history_records_for_dedup()
 
 
+async def detect_url_intake_mode(
+    raw_url: str,
+    *,
+    probe_network: bool = True,
+) -> dict[str, Any]:
+    """Deterministically classify a URL as magnet, direct HTTP media, collection, or yt-dlp.
+
+    Uses zero-network registry fast-paths first, and falls back to an SSRF-validated HEAD /
+    512-byte range GET probe only for unknown URLs without a recognized file extension.
+    """
+    from bot.utils import media_registry
+
+    url = str(raw_url or "").strip()
+    if url.lower().startswith("magnet:"):
+        return {"mode": "magnet", "yt": False, "quality": None, "reason": "magnet"}
+
+    if media_registry.looks_like_collection_url(url):
+        return {"mode": "collection", "yt": True, "quality": "best", "reason": "collection_pattern"}
+    if media_registry.is_known_extractor_url(url):
+        return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "known_host"}
+    if media_registry.is_manifest_url(url):
+        return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "manifest_ext"}
+    if media_registry.is_direct_video_url(url):
+        return {"mode": "direct", "yt": False, "quality": None, "reason": "direct_ext"}
+
+    if not probe_network or not url.lower().startswith(("http://", "https://")):
+        return {"mode": "direct", "yt": False, "quality": None, "reason": "default_direct"}
+
+    try:
+        import aiohttp
+
+        from bot.utils.public_http import request as public_request
+
+        url = await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+        ctype = ""
+        head_bytes = b""
+        need_range_get = True
+        try:
+            async with public_request("HEAD", url, timeout=5) as resp:
+                if resp.status < 400:
+                    ctype = str(resp.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
+                    if ctype and ctype != "application/octet-stream":
+                        need_range_get = False
+        except (TimeoutError, aiohttp.ClientError, ValueError, OSError):
+            need_range_get = True
+
+        if need_range_get:
+            try:
+                async with public_request(
+                    "GET",
+                    url,
+                    headers={"Range": "bytes=0-511", "Accept-Encoding": "identity"},
+                    timeout=5,
+                ) as resp:
+                    if resp.status in (200, 206):
+                        if not ctype:
+                            ctype = str(resp.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
+                        async for chunk in resp.content.iter_chunked(512):
+                            head_bytes += chunk[: 512 - len(head_bytes)]
+                            if len(head_bytes) >= 512:
+                                break
+            except (TimeoutError, aiohttp.ClientError, ValueError, OSError):
+                pass
+
+        if ctype in (
+            "text/html",
+            "application/xhtml+xml",
+            "application/vnd.apple.mpegurl",
+            "application/x-mpegurl",
+            "application/dash+xml",
+        ):
+            return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_or_manifest"}
+        if ctype.startswith("video/"):
+            return {"mode": "direct", "yt": False, "quality": None, "reason": "video_content_type"}
+        if head_bytes:
+            if media_registry.looks_like_html_or_error_page(head_bytes):
+                return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_magic"}
+            if media_registry.looks_like_media_magic(head_bytes):
+                return {"mode": "direct", "yt": False, "quality": None, "reason": "video_magic"}
+    except APIError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        LOGS.debug("[intake] auto-detect probe fallback for %s: %s", url.split("?", 1)[0], exc)
+
+    return {"mode": "direct", "yt": False, "quality": None, "reason": "probe_fallback"}
+
+
 async def enqueue_direct_url(
     data: dict[str, Any],
     *,
@@ -289,15 +376,27 @@ async def enqueue_direct_url(
     save_fn,
 ) -> dict[str, Any]:
     """Validate and enqueue a direct HTTP(S) media URL or lazy yt-dlp collection into `_bot.queue`."""
+    from bot.utils import media_registry
+
     clean_url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
 
-    if type(data.get("yt", False)) is not bool:
+    explicit_yt = "yt" in data
+    if explicit_yt and type(data.get("yt")) is not bool:
         raise APIError("Invalid extractor option")
     yt_quality: str | int | None = None
-    yt_enabled = bool(data.get("yt"))
+    if explicit_yt:
+        yt_enabled = bool(data.get("yt"))
+        detected_mode = "ytdlp" if yt_enabled else "direct"
+    else:
+        detected = await detect_url_intake_mode(clean_url)
+        yt_enabled = bool(detected["yt"])
+        detected_mode = str(detected["mode"])
     if yt_enabled:
         from bot.utils.ytdlp_utils import validate
+
         raw_quality = data.get("quality")
+        if raw_quality is None and not explicit_yt:
+            raw_quality = "best"
         try:
             clean_url, yt_quality = await validate(clean_url, raw_quality)
         except ValueError as exc:
@@ -356,7 +455,8 @@ async def enqueue_direct_url(
                     order=order,
                 )
             except (ValueError, RuntimeError) as exc:
-                raise APIError(str(exc), 400) from exc
+                classified = media_registry.classify_media_error(str(exc))
+                raise APIError(classified["summary"], 400) from exc
             force_name = _sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
             seen_ids, hist_records = _history_dedup_inputs()
             v_val = bot_utils.get_v()
@@ -375,11 +475,14 @@ async def enqueue_direct_url(
                     return {
                         "ok": True,
                         "collection": True,
+                        "detected_mode": extracted["kind"],
+                        "extractor": extracted.get("extractor") or "",
                         "kind": extracted["kind"],
                         "title": extracted["title"],
                         "enqueued": 0,
                         "duplicates_skipped": len(skipped),
                         "total_discovered": extracted["total_discovered"],
+                        "selected": extracted.get("selected", len(extracted["items"])),
                         "truncated": extracted["truncated"],
                         "revision": _bot.queue_version,
                         "ids": [],
@@ -456,11 +559,14 @@ async def enqueue_direct_url(
             return {
                 "ok": True,
                 "collection": extracted["kind"] != "single" or len(added_ids) > 1,
+                "detected_mode": extracted["kind"],
+                "extractor": extracted.get("extractor") or "",
                 "kind": extracted["kind"],
                 "title": extracted["title"],
                 "enqueued": len(added_ids),
                 "duplicates_skipped": len(skipped),
                 "total_discovered": extracted["total_discovered"],
+                "selected": extracted.get("selected", len(extracted["items"])),
                 "truncated": extracted["truncated"],
                 "ids": added_ids,
                 "id": added_ids[0],
@@ -524,6 +630,7 @@ async def enqueue_direct_url(
 
     return {
         "ok": True,
+        "detected_mode": detected_mode,
         "id": identity_fn(qid),
         "revision": rev,
         "name": name,
@@ -776,15 +883,21 @@ async def probe_url(data):
     from bot.utils.public_http import request
 
     url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
-    if type(data.get("yt", False)) is not bool:
+    explicit_yt = "yt" in data
+    if explicit_yt and type(data.get("yt")) is not bool:
         raise APIError("Invalid extractor option", 400)
+    from bot.utils import media_registry
     from bot.utils.ytdlp_utils import (
         extract_collection,
         looks_like_collection_url,
         partition_duplicates,
     )
 
-    if data.get("yt") or looks_like_collection_url(url):
+    use_yt = bool(data.get("yt")) if explicit_yt else False
+    if not explicit_yt:
+        detected = await detect_url_intake_mode(url)
+        use_yt = bool(detected["yt"])
+    if use_yt or looks_like_collection_url(url):
         max_items, start, end, order = _parse_optional_collection_args(data)
         try:
             extracted = await extract_collection(
@@ -795,7 +908,8 @@ async def probe_url(data):
                 order=order,
             )
         except (ValueError, RuntimeError) as exc:
-            raise APIError(str(exc), 400) from exc
+            classified = media_registry.classify_media_error(str(exc))
+            raise APIError(classified["summary"], 400) from exc
         seen_ids, hist_records = _history_dedup_inputs()
         async with queue_lock:
             fresh, skipped = partition_duplicates(
@@ -807,12 +921,14 @@ async def probe_url(data):
             )
         return {
             "ok": True,
+            "detected_mode": extracted["kind"],
             "collection": {
                 "kind": extracted["kind"],
                 "title": extracted["title"],
                 "uploader": extracted["uploader"],
                 "extractor": extracted["extractor"],
                 "total_discovered": extracted["total_discovered"],
+                "selected": extracted.get("selected", len(extracted["items"])),
                 "new_count": len(fresh),
                 "duplicate_count": len(skipped),
                 "truncated": extracted["truncated"],
@@ -861,7 +977,7 @@ async def probe_url(data):
                     start = max(limit, int(total) - limit)
         profile = await inspect_local_media(path)
         report = await build_media_inspection(path, filename=_derive_url_filename(url), profile=profile)
-        return {"ok": True, "inspection": report}
+        return {"ok": True, "detected_mode": "direct", "inspection": report}
     except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
         raise APIError("Media probe failed") from exc
     finally:

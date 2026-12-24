@@ -498,12 +498,13 @@ class Downloader:
         return None
 
     async def _download_http_direct(self, dl, e):
-        """SSRF-safe streaming HTTP(S) fallback when aria2 is offline (e.g. Railway containers)."""
+        """SSRF-safe high-speed streaming/ranged HTTP(S) downloader (with keep-alive pool)."""
         from types import SimpleNamespace
-        from urllib.parse import urljoin
+        from urllib.parse import urljoin, urlsplit
 
         import aiohttp
 
+        from bot.utils import media_registry
         from bot.utils.http_pool import get_http_session
         from bot.web.intake import resolve_and_validate_public_http_url
 
@@ -517,8 +518,165 @@ class Downloader:
         tmp_path = f"{target_path}.part"
         self.path = target_path
         session = await get_http_session()
-        timeout = aiohttp.ClientTimeout(total=3600, connect=15, sock_read=120)
+        policy = media_registry.get_host_policy(str(self.uri))
+        stall_s = max(45.0, min(60.0, float(policy.stall_timeout_s)))
+        timeout = aiohttp.ClientTimeout(total=3600, connect=15, sock_read=stall_s)
         current_url = str(self.uri)
+        reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
+        t0 = time.monotonic()
+
+        def available_bytes():
+            return shutil.disk_usage(base_folder).free - reserve
+
+        async def _try_ranged_direct(
+            final_url: str,
+            total: int,
+            max_conns: int,
+            initial_remaining: int | None = None,
+        ) -> bool:
+            if total < (8 << 20) or max_conns <= 1:
+                return False
+            num_workers = min(max_conns, max(2, (total + (4 << 20) - 1) // (4 << 20)))
+            slice_size = max(4 << 20, (total + num_workers - 1) // num_workers)
+            slices: list[tuple[int, int]] = []
+            off = 0
+            while off < total:
+                end = min(total - 1, off + slice_size - 1)
+                slices.append((off, end))
+                off = end + 1
+
+            fd = await file_io(os.open, tmp_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+            bytes_done = [0]
+            first_bytes = [b""]
+            throttled = [False]
+            abort = asyncio.Event()
+            rem_bytes = [
+                await file_io(available_bytes) if initial_remaining is None else initial_remaining
+            ]
+            since_disk_check = [0]
+            disk_check_interval = 4 << 20
+            q: asyncio.Queue[tuple[int, int]] = asyncio.Queue()
+            for sl in slices:
+                q.put_nowait(sl)
+
+            def _pwrite_all(offset_pos: int, chunk: bytes) -> int:
+                if abort.is_set():
+                    return 0
+                mv = memoryview(chunk)
+                w_off = 0
+                while w_off < len(mv):
+                    if abort.is_set():
+                        return w_off
+                    n = os.pwrite(fd, mv[w_off:], offset_pos + w_off)
+                    if n <= 0:
+                        raise OSError("Short write to download file")
+                    w_off += n
+                return w_off
+
+            async def _worker() -> bool:
+                while not abort.is_set():
+                    try:
+                        start_b, end_b = q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return True
+                    pos = start_b
+                    for attempt in range(3):
+                        if self.is_cancelled:
+                            abort.set()
+                            raise asyncio.CancelledError()
+                        hdrs = {"Range": f"bytes={pos}-{end_b}"}
+                        try:
+                            async with session.get(
+                                final_url, headers=hdrs, timeout=timeout, allow_redirects=False
+                            ) as r_resp:
+                                if r_resp.status in (429, 503):
+                                    throttled[0] = True
+                                    abort.set()
+                                    return False
+                                if r_resp.status != 206:
+                                    abort.set()
+                                    return False
+                                while pos <= end_b and not abort.is_set():
+                                    async for chunk in r_resp.content.iter_chunked(262_144):
+                                        if self.is_cancelled:
+                                            abort.set()
+                                            raise asyncio.CancelledError()
+                                        if abort.is_set():
+                                            return False
+                                        if pos == 0 and not first_bytes[0]:
+                                            first_bytes[0] = chunk[:512]
+                                            if media_registry.looks_like_html_or_error_page(first_bytes[0]):
+                                                abort.set()
+                                                raise RuntimeError(
+                                                    "Server returned an HTML/challenge page instead of a playable video"
+                                                )
+                                        take = chunk[: end_b - pos + 1]
+                                        if not take:
+                                            continue
+                                        if since_disk_check[0] >= disk_check_interval or len(take) > rem_bytes[0]:
+                                            rem_bytes[0] = await file_io(available_bytes)
+                                            since_disk_check[0] = 0
+                                            if abort.is_set():
+                                                return False
+                                        if len(take) > rem_bytes[0]:
+                                            abort.set()
+                                            raise RuntimeError("Insufficient disk space during HTTP download")
+                                        rem_bytes[0] -= len(take)
+                                        since_disk_check[0] += len(take)
+                                        if abort.is_set():
+                                            return False
+                                        written = await file_io(_pwrite_all, pos, take)
+                                        if abort.is_set() and written < len(take):
+                                            return False
+                                        pos += written
+                                        bytes_done[0] += written
+                                        if pos > end_b:
+                                            break
+                                    break
+                                if pos > end_b:
+                                    break
+                        except asyncio.CancelledError:
+                            raise
+                        except RuntimeError:
+                            abort.set()
+                            raise
+                        except (aiohttp.ClientError, TimeoutError, OSError):
+                            if attempt >= 2:
+                                abort.set()
+                                return False
+                            await asyncio.sleep(float(1 << attempt))
+                return not abort.is_set()
+
+            tasks = [
+                asyncio.create_task(_worker(), name=f"http-range-{idx}")
+                for idx in range(num_workers)
+            ]
+            try:
+                results = await asyncio.gather(*tasks)
+                if all(results) and bytes_done[0] == total:
+                    return True
+                if throttled[0]:
+                    return False
+                return False
+            except BaseException:
+                abort.set()
+                raise
+            finally:
+                abort.set()
+                pending = [t for t in tasks if not t.done()]
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    # Wait for every sibling task (including in-flight file_io pwrites)
+                    # to finish before closing the shared fd, even under repeated cancel.
+                    drain = asyncio.gather(*pending, return_exceptions=True)
+                    while not drain.done():
+                        try:
+                            await asyncio.shield(drain)
+                        except asyncio.CancelledError:
+                            continue
+                await file_io(os.close, fd)
+
         try:
             for hop in range(6):
                 current_url = await resolve_and_validate_public_http_url(
@@ -536,33 +694,88 @@ class Downloader:
                     resp.raise_for_status()
                     if resp.status != 200:
                         raise RuntimeError(f"HTTP download returned status {resp.status}")
+                    headers = getattr(resp, "headers", None) or {}
+                    ctype = str(headers.get("Content-Type") or "").lower()
+                    if ctype.startswith(("text/html", "application/xhtml+xml")):
+                        raise RuntimeError(
+                            "Server returned an HTML/challenge page instead of a playable video"
+                        )
                     total = int(resp.content_length or 0)
-                    reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
-
-                    def available_bytes():
-                        return shutil.disk_usage(base_folder).free - reserve
-
                     remaining = await file_io(available_bytes)
                     if total > remaining:
                         raise RuntimeError("Insufficient disk space for HTTP download")
-                    done = since_check = 0
-                    async with aiofiles.open(tmp_path, "wb") as out_fh:
-                        async for chunk in resp.content.iter_chunked(262_144):
-                            if self.is_cancelled:
-                                raise asyncio.CancelledError()
-                            if since_check >= 8 << 20:
-                                remaining = await file_io(available_bytes)
-                                since_check = 0
-                            if len(chunk) > remaining:
-                                raise RuntimeError("Insufficient disk space during HTTP download")
-                            remaining -= len(chunk)
-                            since_check += len(chunk)
-                            done += len(chunk)
-                            await out_fh.write(chunk)
+
+                    accept_ranges = str(headers.get("Accept-Ranges") or "").lower()
+                    dl_mode = "direct-stream"
+                    used_ranged = False
+                    if "bytes" in accept_ranges and total >= (8 << 20) and policy.range_connections > 1:
+                        resp.close()
+                        for conns in ([policy.range_connections, 2] if policy.range_connections > 2 else [policy.range_connections]):
+                            if await _try_ranged_direct(current_url, total, conns, initial_remaining=remaining):
+                                used_ranged = True
+                                dl_mode = f"direct-ranged-{conns}"
+                                done = total
+                                break
+                        if not used_ranged:
+                            dl_mode = "direct-fallback"
+                            # Fall back cleanly to single-stream download on this URL.
+                            if await file_io(os.path.exists, tmp_path):
+                                await file_io(os.remove, tmp_path)
+                            async with session.get(
+                                current_url, timeout=timeout, allow_redirects=False
+                            ) as retry_resp:
+                                retry_resp.raise_for_status()
+                                done = since_check = 0
+                                async with aiofiles.open(tmp_path, "wb") as out_fh:
+                                    async for chunk in retry_resp.content.iter_chunked(262_144):
+                                        if self.is_cancelled:
+                                            raise asyncio.CancelledError()
+                                        if done == 0 and media_registry.looks_like_html_or_error_page(chunk[:512]):
+                                            raise RuntimeError(
+                                                "Server returned an HTML/challenge page instead of a playable video"
+                                            )
+                                        if since_check >= 8 << 20:
+                                            remaining = await file_io(available_bytes)
+                                            since_check = 0
+                                        if len(chunk) > remaining:
+                                            raise RuntimeError("Insufficient disk space during HTTP download")
+                                        remaining -= len(chunk)
+                                        since_check += len(chunk)
+                                        done += len(chunk)
+                                        await out_fh.write(chunk)
+                    else:
+                        done = since_check = 0
+                        async with aiofiles.open(tmp_path, "wb") as out_fh:
+                            async for chunk in resp.content.iter_chunked(262_144):
+                                if self.is_cancelled:
+                                    raise asyncio.CancelledError()
+                                if done == 0 and media_registry.looks_like_html_or_error_page(chunk[:512]):
+                                    raise RuntimeError(
+                                        "Server returned an HTML/challenge page instead of a playable video"
+                                    )
+                                if since_check >= 8 << 20:
+                                    remaining = await file_io(available_bytes)
+                                    since_check = 0
+                                if len(chunk) > remaining:
+                                    raise RuntimeError("Insufficient disk space during HTTP download")
+                                remaining -= len(chunk)
+                                since_check += len(chunk)
+                                done += len(chunk)
+                                await out_fh.write(chunk)
                     if done <= 0:
                         raise RuntimeError("HTTP download returned empty body")
                     await file_io(os.replace, tmp_path, target_path)
                     self.path = target_path
+                    elapsed = max(0.001, time.monotonic() - t0)
+                    size_mb = done / (1024 * 1024)
+                    LOGS.info(
+                        "[http] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f",
+                        (urlsplit(current_url).hostname or "").lower(),
+                        dl_mode,
+                        size_mb,
+                        size_mb / elapsed,
+                        elapsed,
+                    )
                     return SimpleNamespace(
                         is_complete=True,
                         name=os.path.basename(target_path),

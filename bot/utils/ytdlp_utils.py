@@ -17,13 +17,15 @@ import signal
 import site
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from bot import LOGS
 from bot.config import _bot, conf
+from bot.utils import media_registry
 from bot.utils.log_utils import scrub_log_secrets
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
@@ -35,55 +37,12 @@ from bot.web.ops import APIError
 MIN_HEIGHT = 144
 MAX_HEIGHT = 4320
 DEFAULT_MAX_PLAYLIST_ITEMS = 50
+# Preserved at 2000 for PR #554 / large-profile completeness (supports -limit all).
 MAX_PLAYLIST_ITEMS_LIMIT = 2000
 VALID_ORDERS = frozenset({"as-listed", "newest", "oldest"})
 
-_TRACKING_PARAMS = frozenset(
-    {
-        "fbclid",
-        "gclid",
-        "dclid",
-        "msclkid",
-        "si",
-        "feature",
-        "pp",
-        "ref",
-        "ref_src",
-        "from",
-        "share",
-        "mkt_tok",
-    }
-)
-_COLLECTION_PATH_RE = re.compile(
-    r"(?:/playlist(?:/|$)|/playlists(?:/|$)|/channel/|/channels/|/c/|/user/|/users/"
-    r"|/model/|/pornstar/|/pornstars/|/profile/|/creator/|/collection/|/album/"
-    r"|/@[^/]+(?:/videos|/shorts|/streams|/playlists)?/?$|/videos/?$)",
-    re.IGNORECASE,
-)
-_COLLECTION_QUERY_KEYS = frozenset({"list", "playlist", "playlist_id", "collection"})
-_BUNKR_DOMAINS = frozenset(
-    {
-        "bunkr.cr",
-        "bunkr.si",
-        "bunkr.sk",
-        "bunkr.black",
-        "bunkr.cat",
-        "bunkr.media",
-        "bunkr.red",
-        "bunkr.site",
-        "bunkr.ws",
-        "bunkrr.su",
-        "bunkr.ph",
-        "bunkr.pk",
-        "bunkr.ps",
-        "bunkr.fi",
-        "bunkr.ac",
-        "bunkr.ci",
-        "bunkr.ax",
-        "bunkr.ru",
-    }
-)
-_BUNKR_ALBUM_PATH_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
+_TRACKING_PARAMS = media_registry.TRACKING_PARAMS
+_BUNKR_DOMAINS = frozenset(media_registry.BUNKR_DOMAINS)
 
 _fallback_extractor: Callable[..., Any] | None = None
 
@@ -130,14 +89,7 @@ def parse_quality(height: Any = None) -> str | int:
 
 def _normalize_url_scheme(raw_url: str) -> str:
     """Lowercase only the HTTP(S) scheme prefix, preserving path/query casing and padding."""
-    text = str(raw_url or "").strip()
-    if "://" not in text:
-        return text
-    scheme, rest = text.split("://", 1)
-    low_scheme = scheme.lower()
-    if low_scheme in ("http", "https"):
-        return f"{low_scheme}://{rest}"
-    return text
+    return media_registry.normalize_url_scheme(raw_url)
 
 
 async def validate(url: str, height: Any = None) -> tuple[str, str | int]:
@@ -155,55 +107,19 @@ async def validate(url: str, height: Any = None) -> tuple[str, str | int]:
 
 def normalize_media_url(raw_url: str) -> str:
     """Normalize HTTP(S) URL deterministically for comparison and queue metadata."""
-    text = str(raw_url or "").strip()
-    if not text:
-        return ""
-    parsed = urlsplit(text)
-    scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not scheme or not host:
-        return text
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
-    host_fmt = f"[{host}]" if ":" in host else host
-    netloc = f"{host_fmt}:{port}" if (port and port != default_port) else host_fmt
-    path = parsed.path or "/"
-    if len(path) > 1:
-        path = path.rstrip("/") or "/"
-    filtered_q = [
-        (k, v)
-        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
-        if k.lower() not in _TRACKING_PARAMS and not k.lower().startswith("utm_")
-    ]
-    query = urlencode(sorted(filtered_q), doseq=True)
-    return urlunsplit((scheme, netloc, path, query, ""))
+    return media_registry.normalize_media_url(raw_url)
 
 
 def dedup_url_key(raw_url: str) -> str:
-    """Stable dedup key ignoring http/https and www./m. differences."""
-    norm = normalize_media_url(raw_url)
-    if not norm:
-        return ""
-    parsed = urlsplit(norm)
-    host = (parsed.hostname or "").lower()
-    for prefix in ("www.", "m.", "mobile."):
-        if host.startswith(prefix) and len(host) > len(prefix) + 3:
-            host = host[len(prefix) :]
-            break
-    canonical = f"{host}{parsed.path}?{parsed.query}" if parsed.query else f"{host}{parsed.path}"
-    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
-    return f"yturl:{digest}"
+    """Stable dedup key unifying http/https, www/m/regional subdomains, mirrors, and embeds."""
+    return media_registry.dedup_url_key(raw_url)
 
 
 def canonical_item_id(entry: dict[str, Any]) -> str:
     """Build canonical extractor+ID key when available, else normalized URL hash key."""
-    extractor = str(
-        entry.get("extractor") or entry.get("extractor_key") or entry.get("ie_key") or ""
-    ).strip().lower()
-    extractor = re.sub(r"[^a-z0-9:._-]+", "_", extractor).strip("_")
+    extractor = media_registry.canonical_extractor_name(
+        str(entry.get("extractor") or entry.get("extractor_key") or entry.get("ie_key") or "")
+    )
     vid = str(entry.get("id") or "").strip()
     if extractor and vid:
         safe_id = re.sub(r"\s+", "_", vid)[:120]
@@ -227,20 +143,8 @@ def entry_dedup_keys(entry: dict[str, Any]) -> set[str]:
 
 
 def looks_like_collection_url(raw_url: str) -> bool:
-    """Heuristic detection for playlist/channel/profile/model video-listing URLs."""
-    text = str(raw_url or "").strip()
-    if not text:
-        return False
-    parsed = urlsplit(text)
-    path = parsed.path or ""
-    if _COLLECTION_PATH_RE.search(path):
-        return True
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if host in _BUNKR_DOMAINS and _BUNKR_ALBUM_PATH_RE.match(path):
-        return True
-    qkeys = {k.lower() for k, _ in parse_qsl(parsed.query, keep_blank_values=False)}
-    # A watch URL with ?v=...&list=... is still a playlist candidate for collection mode.
-    return bool(qkeys & _COLLECTION_QUERY_KEYS)
+    """Heuristic detection for playlist/channel/profile/model/album video-listing URLs."""
+    return media_registry.looks_like_collection_url(raw_url)
 
 
 def unique_queue_filename(
@@ -362,8 +266,8 @@ def partition_duplicates(
     return fresh, skipped
 
 
-def effective_concurrent_fragments(requested: Any = None) -> int:
-    """Bound concurrent fragment downloads to [1, 12] scaled to container RAM headroom."""
+def effective_concurrent_fragments(requested: Any = None, *, url: str = "") -> int:
+    """Bound concurrent fragment downloads to [1, 12] scaled to container RAM headroom and host policy."""
     raw = (
         getattr(_bot, "ytdlp_concurrent_fragments", 6)
         if requested is None
@@ -374,6 +278,9 @@ def effective_concurrent_fragments(requested: Any = None) -> int:
     except (TypeError, ValueError):
         target = 6
     target = max(1, min(12, target))
+    if url:
+        policy = media_registry.get_host_policy(url)
+        target = min(target, policy.concurrent_fragments)
     try:
         from bot.utils.telemetry import read_container_memory
 
@@ -415,14 +322,17 @@ def effective_http_chunk_size() -> int:
     return max(1 << 20, min(64 << 20, val))
 
 
-def effective_range_connections(requested: Any = None) -> int:
-    """Bound parallel HTTP byte-range connections to [1, 6] scaled to container RAM headroom."""
+def effective_range_connections(requested: Any = None, *, url: str = "") -> int:
+    """Bound parallel HTTP byte-range connections to [1, 6] scaled to RAM headroom and host policy."""
     raw = os.environ.get("YTDLP_RANGE_CONNECTIONS") if requested is None else requested
     try:
         target = int(raw) if raw not in (None, "") else 4
     except (TypeError, ValueError):
         target = 4
     target = max(1, min(6, target))
+    if url:
+        policy = media_registry.get_host_policy(url)
+        target = min(target, policy.range_connections)
     return min(target, effective_concurrent_fragments(target))
 
 
@@ -894,7 +804,13 @@ async def extract_collection(
                 )
             stderr_tail = await _read_stderr_tail(stderr_task)
             _log_worker_failure("extract", rc, error_box, stderr_tail)
-            msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
+            raw_msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
+            classified = media_registry.classify_media_error(
+                raw_msg,
+                str(error_box.get("detail") or ""),
+                str(error_box.get("code") or ""),
+            )
+            msg = classified["summary"] if classified["category"] != "failed" else raw_msg
             raise RuntimeError(msg)
         items = _sanitize_extracted_items(list(result_box.get("items") or ()))
         if not items:
@@ -909,6 +825,7 @@ async def extract_collection(
             "extractor": str(result_box.get("extractor") or "").strip()[:80],
             "url": normalize_media_url(clean_url),
             "total_discovered": int(result_box.get("total_discovered") or len(items)),
+            "selected": len(items),
             "truncated": bool(result_box.get("truncated", False)),
             "items": items,
         }
@@ -939,15 +856,21 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
     audio_out_idx = 0
     bsf_args: list[str] = []
     if has_explicit_video or has_explicit_audio:
-        for idx, (_, meta) in enumerate(stream_entries):
+        for idx, (path, meta) in enumerate(stream_entries):
             vcodec = str(meta.get("vcodec") or "").lower()
             acodec = str(meta.get("acodec") or "").lower()
             proto = str(meta.get("protocol") or "").lower()
+            ext = str(meta.get("ext") or "").lower()
             if vcodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:v:0"])
             if acodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:a:0"])
-                if proto.startswith("m3u8") and acodec.startswith(("aac", "mp4a")):
+                is_adts = (
+                    proto.startswith("m3u8")
+                    or ext in ("ts", "aac")
+                    or str(path).lower().endswith((".ts", ".aac"))
+                )
+                if is_adts and acodec.startswith(("aac", "mp4a")):
                     bsf_args.extend([f"-bsf:a:{audio_out_idx}", "aac_adtstoasc"])
                 audio_out_idx += 1
     else:
@@ -1044,6 +967,55 @@ async def _merge_streams(
         await asyncio.gather(stderr_task, return_exceptions=True)
 
 
+def effective_video_short_edge(profile: dict[str, Any]) -> int:
+    """Return portrait-aware short-edge dimension (`min(w, h)` when both known, else `height`)."""
+    raw_w = profile.get("width") or 0
+    raw_h = profile.get("height") or 0
+    try:
+        w = int(raw_w) if not isinstance(raw_w, bool) else 0
+    except (TypeError, ValueError):
+        w = 0
+    try:
+        h = int(raw_h) if not isinstance(raw_h, bool) else 0
+    except (TypeError, ValueError):
+        h = 0
+    if w > 0 and h > 0:
+        return min(w, h)
+    return h
+
+
+def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
+    code = str(error_box.get("code") or "").lower()
+    if code in ("auth", "disk", "live", "height", "unsupported"):
+        return False
+    detail = f"{error_box.get('message') or ''} {error_box.get('detail') or ''}".lower()
+    if any(
+        blk in detail
+        for blk in (
+            "geo",
+            "cookie",
+            "password",
+            "login",
+            "sign in",
+            "private",
+            "cloudflare",
+            "just a moment",
+            "captcha",
+        )
+    ):
+        return False
+    return any(tok in detail for tok in ("http error 403", "http error 410", "403 forbidden", "410 gone", "token expired", "signature expired"))
+
+
+def _file_starts_with_html(path: Path) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(512)
+    except OSError:
+        return False
+    return media_registry.looks_like_html_or_error_page(head)
+
+
 async def download(
     url: str,
     target: str | Path,
@@ -1053,6 +1025,7 @@ async def download(
     on_progress: Callable[[dict[str, Any]], Any] | None = None,
     concurrent_fragments: int | None = None,
     range_connections: int | None = None,
+    stall_timeout: float | None = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
     url, quality = await validate(url, height)
@@ -1060,87 +1033,149 @@ async def download(
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
     await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
     await _guard(target.parent, reserve)
-    folder = await asyncio.to_thread(tempfile.mkdtemp, dir=target.parent, prefix=".yt-")
     cookies_file, headers = _resolve_cookies_and_headers()
-    fragments = effective_concurrent_fragments(concurrent_fragments)
-    range_conns = effective_range_connections(range_connections)
-    result_box: dict[str, Any] = {}
-    error_box: dict[str, Any] = {}
-    proc = reader = stderr_task = None
-    try:
-        payload: dict[str, Any] = {
-            "mode": "download",
-            "url": url,
-            "height": quality,
-            "reserve": reserve,
-            "concurrent_fragments": fragments,
-            "buffer_size": effective_buffer_size(),
-            "http_chunk_size": effective_http_chunk_size(),
-            "range_connections": range_conns,
-            "range_threshold_bytes": effective_range_threshold_bytes(),
-        }
-        if cookies_file:
-            payload["cookies_file"] = cookies_file
-        if headers:
-            payload["headers"] = headers
-        proc = await _spawn_worker(folder, payload)
-        stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
-        reader = asyncio.create_task(
-            _authorize(
-                proc,
-                on_progress=on_progress,
-                on_result=lambda m: result_box.update(m),
-                on_error=lambda m: error_box.update(m),
-            )
-        )
-        async with asyncio.timeout(3600):
-            while not reader.done():
-                if cancelled():
-                    raise asyncio.CancelledError
-                await _guard(folder, reserve)
-                await asyncio.wait({reader}, timeout=0.25)
-            rc = await reader
-            if rc:
-                stderr_tail = await _read_stderr_tail(stderr_task)
-                _log_worker_failure("download", rc, error_box, stderr_tail)
-                err_msg = error_box.get("message")
-                raise RuntimeError(
-                    str(err_msg)
-                    if err_msg
-                    else "yt-dlp failed. Check the URL, height cap and available space."
+    policy = media_registry.get_host_policy(url)
+    fragments = effective_concurrent_fragments(concurrent_fragments, url=url)
+    range_conns = effective_range_connections(range_connections, url=url)
+    if stall_timeout is None:
+        raw_stall = os.environ.get("YTDLP_STALL_TIMEOUT_S")
+        try:
+            eff_stall = float(raw_stall) if raw_stall not in (None, "") else policy.stall_timeout_s
+        except (TypeError, ValueError):
+            eff_stall = policy.stall_timeout_s
+    else:
+        eff_stall = float(stall_timeout)
+    host = (urlsplit(url).hostname or "").lower()
+
+    for attempt in range(2):
+        folder = await asyncio.to_thread(tempfile.mkdtemp, dir=target.parent, prefix=".yt-")
+        result_box: dict[str, Any] = {}
+        error_box: dict[str, Any] = {}
+        proc = reader = stderr_task = None
+        t0 = time.monotonic()
+        last_byte_ts = [t0]
+        max_bytes = [0]
+        saw_progress = [False]
+
+        def _wrapped_progress(msg: dict[str, Any]) -> Any:
+            saw_progress[0] = True
+            cur_b = msg.get("downloaded_bytes")
+            if isinstance(cur_b, (int, float)) and not isinstance(cur_b, bool) and cur_b > max_bytes[0]:
+                max_bytes[0] = int(cur_b)
+                last_byte_ts[0] = time.monotonic()
+            if on_progress is not None:
+                return on_progress(msg)
+            return None
+
+        try:
+            payload: dict[str, Any] = {
+                "mode": "download",
+                "url": url,
+                "height": quality,
+                "reserve": reserve,
+                "concurrent_fragments": fragments,
+                "buffer_size": effective_buffer_size(),
+                "http_chunk_size": effective_http_chunk_size(),
+                "range_connections": range_conns,
+                "range_threshold_bytes": effective_range_threshold_bytes(),
+                "stall_timeout_s": eff_stall,
+            }
+            if cookies_file:
+                payload["cookies_file"] = cookies_file
+            if headers:
+                payload["headers"] = headers
+            proc = await _spawn_worker(folder, payload)
+            stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
+            reader = asyncio.create_task(
+                _authorize(
+                    proc,
+                    on_progress=_wrapped_progress,
+                    on_result=lambda m: result_box.update(m),
+                    on_error=lambda m: error_box.update(m),
                 )
-        await _guard(folder, reserve)
-        folder_path = Path(folder)
-        files = list(result_box.get("files") or ())
-        if len(files) >= 2:
-            source = await _merge_streams(
-                files, folder_path, reserve=reserve, cancelled=cancelled
             )
-        elif len(files) == 1:
-            source = _safe_child_path(folder_path, str(files[0].get("path") or ""))
-        else:
-            source = folder_path / "media"
-            if not await asyncio.to_thread(source.is_file):
-                # Fallback for media.<ext> when worker exited without result event.
-                candidates = [
-                    p
-                    for p in await asyncio.to_thread(lambda: sorted(folder_path.glob("media*")))
-                    if p.is_file() and not p.name.endswith((".part", ".ytdl"))
-                ]
-                if len(candidates) == 1:
-                    source = candidates[0]
-        if not (await asyncio.to_thread(source.stat)).st_size:
-            raise RuntimeError("Empty video from yt-dlp")
-        profile = await inspect_local_media(source)
-        actual_height = profile.get("height", 0) or 0
-        if quality == "best":
-            if actual_height <= 0:
-                raise RuntimeError("Cannot verify video stream dimensions")
-        elif not 0 < actual_height <= int(quality):
-            raise RuntimeError("Cannot verify video within the requested height cap")
-        if cancelled():
-            raise asyncio.CancelledError
-        await asyncio.to_thread(os.replace, source, target)
-        return str(target)
-    finally:
-        await _shielded_cleanup_worker(proc, reader, folder, stderr_task)
+            stalled = False
+            async with asyncio.timeout(3600):
+                while not reader.done():
+                    if cancelled():
+                        raise asyncio.CancelledError
+                    await _guard(folder, reserve)
+                    if eff_stall > 0 and saw_progress[0] and (time.monotonic() - last_byte_ts[0]) >= eff_stall:
+                        stalled = True
+                        break
+                    await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
+                if stalled:
+                    if attempt == 0:
+                        LOGS.warning("[ytdlp] download stalled host=%s after %.1fs; retrying once", host, eff_stall)
+                        continue
+                    raise RuntimeError(f"Download stalled (no new data for {eff_stall:.0f}s)")
+                rc = await reader
+                if rc:
+                    stderr_tail = await _read_stderr_tail(stderr_task)
+                    _log_worker_failure("download", rc, error_box, stderr_tail)
+                    if attempt == 0 and _is_retryable_token_error(error_box):
+                        LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
+                        continue
+                    raw_msg = str(
+                        error_box.get("message")
+                        or "yt-dlp failed. Check the URL, height cap and available space."
+                    )
+                    classified = media_registry.classify_media_error(
+                        raw_msg,
+                        str(error_box.get("detail") or ""),
+                        str(error_box.get("code") or ""),
+                    )
+                    raise RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
+            await _guard(folder, reserve)
+            folder_path = Path(folder)
+            files = list(result_box.get("files") or ())
+            if len(files) >= 2:
+                source = await _merge_streams(
+                    files, folder_path, reserve=reserve, cancelled=cancelled
+                )
+            elif len(files) == 1:
+                source = _safe_child_path(folder_path, str(files[0].get("path") or ""))
+            else:
+                source = folder_path / "media"
+                if not await asyncio.to_thread(source.is_file):
+                    # Fallback for media.<ext> when worker exited without result event.
+                    candidates = [
+                        p
+                        for p in await asyncio.to_thread(lambda: sorted(folder_path.glob("media*")))
+                        if p.is_file() and not p.name.endswith((".part", ".ytdl"))
+                    ]
+                    if len(candidates) == 1:
+                        source = candidates[0]
+            stat_size = (await asyncio.to_thread(source.stat)).st_size
+            if not stat_size:
+                raise RuntimeError("Empty video from yt-dlp")
+            if await asyncio.to_thread(_file_starts_with_html, source):
+                raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
+            profile = await inspect_local_media(source)
+            actual_height = profile.get("height", 0) or 0
+            effective_edge = effective_video_short_edge(profile)
+            if quality == "best":
+                if actual_height <= 0:
+                    raise RuntimeError("Cannot verify video stream dimensions")
+            elif not 0 < effective_edge <= int(quality):
+                raise RuntimeError("Cannot verify video within the requested height cap")
+            if cancelled():
+                raise asyncio.CancelledError
+            await asyncio.to_thread(os.replace, source, target)
+            elapsed = max(0.001, time.monotonic() - t0)
+            size_mb = stat_size / (1024 * 1024)
+            speed_mbs = size_mb / elapsed
+            dl_mode = str(result_box.get("download_mode") or "yt-dlp")
+            LOGS.info(
+                "[ytdlp] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f height=%d",
+                host,
+                dl_mode,
+                size_mb,
+                speed_mbs,
+                elapsed,
+                int(actual_height),
+            )
+            return str(target)
+        finally:
+            await _shielded_cleanup_worker(proc, reader, folder, stderr_task)
+    raise RuntimeError("yt-dlp download failed after retry")

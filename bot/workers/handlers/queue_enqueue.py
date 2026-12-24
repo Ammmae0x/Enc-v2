@@ -1169,16 +1169,29 @@ async def enleech(event, args: str, client, direct=False):
         res = await event.reply(msg)
         return False if direct else res
 
-    yt_requested = "-yt" in str(args or "").split()
+    _arg_tokens = str(args or "").split()
+    yt_requested = "-yt" in _arg_tokens
+    has_collection_flags = any(
+        tok.lower().split("=", 1)[0] in ("--limit", "-limit", "--start", "-start", "--end", "-end", "--order", "-order")
+        for tok in _arg_tokens
+    )
     yt_height = None
     yt_limit = yt_start = yt_end = None
     yt_order = "as-listed"
     yt_skip_preview = False
     if not facade._bot.sas and not yt_requested:
-        return await _fail_reply(
-            "⚠️ **Direct link and torrent processing is currently disabled on this backend.**\n"
-            "Please upload or forward media files directly."
+        from bot.utils import media_registry
+
+        looks_yt = any(
+            tok.lower().startswith(("http://", "https://"))
+            and (media_registry.is_known_extractor_url(tok) or media_registry.is_manifest_url(tok))
+            for tok in _arg_tokens
         )
+        if not looks_yt:
+            return await _fail_reply(
+                "⚠️ **Direct link and torrent processing is currently disabled on this backend.**\n"
+                "Please upload or forward media files directly."
+            )
     anilist = True
     cust_fil = cust_v = ""
     force_name = None
@@ -1205,6 +1218,7 @@ async def enleech(event, args: str, client, direct=False):
         "`uhm you need to reply to or send command alongside a uri/direct link`"
     )
     no_dl_spt_msg = "`File to download is…\neither not a video\nor is a batch torrent which is currently not supported.`"
+    explicit_q = None
     if args:
         o_args = args
         args, norm_flag, hardsub_flag, studio_err = facade._extract_studio_job_flags(
@@ -1217,7 +1231,7 @@ async def enleech(event, args: str, client, direct=False):
         )
         if intel_err:
             return await _fail_reply(intel_err)
-        if yt_requested:
+        if yt_requested or has_collection_flags:
             args, yt_limit, yt_start, yt_end, yt_order, yt_skip_preview, yt_flag_err = (
                 _extract_yt_collection_flags(args)
             )
@@ -1243,8 +1257,9 @@ async def enleech(event, args: str, client, direct=False):
             to_parse=args,
             get_unknown=True,
         )
+        explicit_q = getattr(flag, "q", None)
         if yt_requested:
-            yt_height = getattr(flag, "q", None) or getattr(
+            yt_height = explicit_q or getattr(
                 facade._bot, "ytdlp_default_quality", "best"
             )
         if flag.rm or flag.tc or flag.tf:
@@ -1429,6 +1444,19 @@ async def enleech(event, args: str, client, direct=False):
             return await _fail_reply(no_uri_msg)
         if not (facade.is_url(uri) or facade.is_magnet(uri)):
             return await _fail_reply(invalid_msg)
+        if not yt_requested and not facade.is_magnet(uri) and facade.is_url(uri):
+            from bot.web.intake import detect_url_intake_mode
+            from bot.web.ops import APIError as _IntakeAPIError
+
+            try:
+                _detected = await detect_url_intake_mode(uri)
+            except _IntakeAPIError as _ssrf_err:
+                return await _fail_reply(str(_ssrf_err))
+            if _detected.get("yt") or has_collection_flags:
+                yt_requested = True
+                yt_height = explicit_q or getattr(
+                    facade._bot, "ytdlp_default_quality", "best"
+                )
         if yt_requested:
             from types import SimpleNamespace
             from bot.utils.ytdlp_utils import (

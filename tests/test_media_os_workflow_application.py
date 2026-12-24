@@ -116,3 +116,33 @@ def test_dry_run_bad_language_metadata_does_not_stop_other_items(invalid_languag
     assert result["total_items"] == 2
     assert result["matched_count"] == 1
     assert result["matches"][0]["id"] == "valid"
+
+
+def test_workflow_dry_run_distinguishes_false_hdr_and_skips_invalid_measurements():
+    rule = {
+        "id": "hdr-and-height", "trigger": "on_probe",
+        "condition": {"all": [
+            {"field": "hdr", "op": "==", "value": True},
+            {"field": "height", "op": ">=", "value": 1080},
+        ]},
+        "actions": [{"type": "select_preset", "params": {"preset": "hdr"}}],
+    }
+    items = [
+        {"id": "explicit-sdr", "hdr": False, "is_hdr": True, "height": 1080},
+        {"id": "text-sdr", "hdr": "false", "height": 1080},
+        {"id": "invalid-number", "hdr": True, "height": {"bad": 1080}},
+        {"id": "fractional-height", "hdr": True, "height": 1080.5},
+        {"id": "nonfinite", "hdr": True, "height": float("inf")},
+        {"id": "valid", "hdr": True, "height": 1080},
+    ]
+    result = workflow_engine.dry_run([rule], items, trigger="on_probe")
+    assert [r["id"] for r in result["matches"]] == ["valid"]
+
+
+def test_workflow_false_text_value_matches_only_sdr():
+    rule = {"id": "sdr", "condition": {"field": "hdr", "op": "==", "value": "false"},
+            "actions": [{"type": "select_preset", "params": {"preset": "sdr"}}]}
+    result = workflow_engine.dry_run([rule], [
+        {"id": "hdr", "hdr": True}, {"id": "sdr", "hdr": False},
+    ])
+    assert [r["id"] for r in result["matches"]] == ["sdr"]

@@ -11,7 +11,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from bot.utils import local_db_utils
 
@@ -157,8 +157,10 @@ def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: 
         raise ValueError("At least one frame is required")
     sheet = Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))
     for idx, frame in enumerate(selected):
-        tile = frame.convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
-        sheet.paste(tile, (idx * tile_w, 0))
+        # Fit the complete frame in its tile without stretching portrait
+        # recordings or unusually wide sources, keeping a consistent strip.
+        tile = ImageOps.contain(frame.convert("RGB"), (tile_w, tile_h), Image.Resampling.LANCZOS)
+        sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
     buf = io.BytesIO()
     sheet.save(buf, format="JPEG", quality=72, optimize=True)
     return buf.getvalue()

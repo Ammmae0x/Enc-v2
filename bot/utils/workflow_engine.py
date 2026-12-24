@@ -246,20 +246,54 @@ def validate_dry_run_items(items: Any) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _finite_metadata_number(value: Any, *, integer: bool = False) -> float | int:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not a media measurement")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid media measurement") from exc
+    if not math.isfinite(number) or (integer and not number.is_integer()):
+        raise ValueError("Invalid media measurement")
+    return int(number) if integer else number
+
+
+def _metadata_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("true", "on", "1"):
+            return True
+        if normalized in ("false", "off", "0"):
+            return False
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    raise ValueError("Invalid boolean media metadata")
+
+
+def _first_known(item: dict[str, Any], *fields: str):
+    return next((item[key] for key in fields if item.get(key) is not None), None)
+
+
 def _extract_item_field(item: dict[str, Any], field: str) -> Any:
     if field == "size_mb":
         if item.get("size_mb") is not None:
-            return float(item["size_mb"])
-        sb = item.get("size_bytes") or item.get("input_bytes") or 0
-        return float(sb) / 1_048_576.0
+            return _finite_metadata_number(item["size_mb"])
+        sb = _first_known(item, "size_bytes", "input_bytes")
+        return _finite_metadata_number(sb) / 1_048_576.0
     if field == "height":
-        return int(item.get("height") or 0)
+        return _finite_metadata_number(item.get("height"), integer=True)
     if field == "hdr":
-        return bool(item.get("hdr") or item.get("is_hdr"))
+        return _metadata_bool(_first_known(item, "hdr", "is_hdr"))
     if field == "codec":
         return str(item.get("codec") or item.get("vcodec") or "").strip().lower()
     if field == "duration_sec":
-        return float(item.get("duration_sec") or item.get("media_seconds") or 0.0)
+        return _finite_metadata_number(_first_known(item, "duration_sec", "media_seconds"))
     if field == "languages":
         langs = item.get("languages")
         if langs is None:
@@ -274,12 +308,12 @@ def _extract_item_field(item: dict[str, Any], field: str) -> Any:
     if field == "content_class":
         return str(item.get("content_class") or item.get("category") or "general").strip().lower()
     if field == "nsfw":
-        return bool(item.get("nsfw") or str(item.get("category") or "").lower() == "nsfw")
+        return _metadata_bool(item["nsfw"]) if item.get("nsfw") is not None else str(item.get("category") or "").lower() == "nsfw"
     if field == "predicted_savings_pct":
         val = item.get("predicted_savings_pct")
         if val is None:
             val = item.get("saved_pct")
-        return float(val) if val is not None else 0.0
+        return _finite_metadata_number(val)
     if field == "window":
         return str(item.get("window") or "day").strip().lower()
     if field == "name_regex":
@@ -362,14 +396,18 @@ def eval_condition(node: dict[str, Any], item: dict[str, Any]) -> bool:
         return exp_low in str(actual or "").lower()
     if op == "in":
         vals = expected if isinstance(expected, (list, tuple, set)) else [expected]
-        norm_vals = [str(v).strip().lower() if isinstance(actual, str) else v for v in vals]
+        norm_vals = [
+            _metadata_bool(v) if isinstance(actual, bool) else
+            str(v).strip().lower() if isinstance(actual, str) else v
+            for v in vals
+        ]
         return actual in norm_vals
     fn = OPS.get(op)
     if fn is None:
         return False
     try:
         if isinstance(actual, bool):
-            return bool(fn(actual, bool(expected)))
+            return bool(fn(actual, _metadata_bool(expected)))
         if isinstance(actual, (int, float)):
             return bool(fn(float(actual), float(expected)))
         return bool(fn(str(actual).lower(), str(expected).lower()))
@@ -485,7 +523,7 @@ def dry_run(
         for rule in ordered:
             try:
                 hit = eval_condition(rule["condition"], item)
-            except (ValueError, KeyError):
+            except (ValueError, TypeError, KeyError, OverflowError):
                 hit = False
             if hit:
                 matched_ids.append(rule["id"])

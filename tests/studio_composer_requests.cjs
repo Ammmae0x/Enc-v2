@@ -1,0 +1,80 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const source = fs.readFileSync(path.join(__dirname, "../bot/web/js/views/studio.js"), "utf8");
+class Element {
+ constructor(tag, cls = "", text = "") {
+  Object.assign(this, {tag, cls, textContent:text, value:"", children:[], events:{}, disabled:false});
+ }
+ addEventListener(name, handler) { this.events[name] = handler; }
+ append(...items) {
+  this.children.push(...items);
+  if (this.tag === "select" && !this.value) this.value = items[0]?.value || "";
+ }
+}
+const all = node => [node,...node.children.flatMap(all)];
+const el = (...args) => new Element(...args);
+const calls = [], timers = new Map();
+let seq = 0;
+const env = vm.createContext({
+ el, studio: () => el("dialog"), btn: (label, handler) => Object.assign(el("button","",label), {handler}),
+ AbortController, setTimeout: fn => { timers.set(++seq, fn); return seq; }, clearTimeout: id => timers.delete(id),
+ req: (url, body, signal) => new Promise(resolve => calls.push({url,body,signal,resolve})),
+});
+vm.runInContext(source.slice(source.indexOf("function openPresetComposer("), source.indexOf("\nexport {")), env);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function runTimers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); }
+async function test() {
+ const dialog = env.openPresetComposer();
+ const elements = all(dialog);
+ const slider = elements.find(x => x.type === "range");
+ const preview = elements.find(x => x.cls === "cmd-preview");
+ const copy = elements.find(x => x.textContent === "Copy Command");
+ const dropdown = label => elements.find(x => x.tag === "label" && x.children[0]?.textContent === label).children[1];
+ assert.equal(calls.length, 1);
+ for (let i = 0; i < 30; i++) { slider.value = String(14+i%22); slider.events.input(); }
+ assert.equal(calls.length, 1);
+ assert.equal(timers.size, 0);
+ assert.match(preview.textContent, new RegExp("-crf " + slider.value));
+ assert.equal(copy.disabled, true);
+ calls[0].resolve({ffmpeg_args:[], plan:{warnings:[]}});
+ await flush();
+ assert.equal(copy.disabled, false);
+
+ const scale = dropdown("Scale");
+ scale.value = "-2:1080"; scale.events.change();
+ scale.value = "-2:720"; scale.events.change();
+ scale.value = "-2:480"; scale.events.change();
+ assert.equal(timers.size, 1);
+ assert.equal(calls.length, 1);
+ runTimers();
+ assert.equal(calls.length, 2);
+ assert.equal(calls[1].body.scale_filter, "-2:480");
+ const lufs = dropdown("Audio LUFS");
+ lufs.value = "voice"; lufs.events.change();
+ assert.equal(calls[1].signal.aborted, true);
+ runTimers();
+ assert.equal(calls.length, 3);
+ calls[2].resolve({ffmpeg_args:["-af","aeval='if(1,0,1)'"],plan:{warnings:[]}});
+ await flush();
+ const latest = preview.textContent;
+ assert.ok(latest.includes("aeval="));
+ assert.ok(latest.includes("'\\''"), "literal quotes in filter argv are shell-escaped");
+ assert.equal(copy.disabled, false);
+ calls[1].resolve({ffmpeg_args:["-vf","old-filter"]});
+ await flush();
+ assert.equal(preview.textContent, latest, "old planner result cannot roll back the command");
+
+ scale.value = "-2:1080"; scale.events.change();
+ runTimers();
+ assert.equal(calls.length,4);
+ dialog.events.close();
+ assert.equal(calls[3].signal.aborted,true);
+ calls[3].resolve({ffmpeg_args:["-vf","closed-dialog"]});
+ await flush();
+ assert.ok(!preview.textContent.includes("closed-dialog"));
+ console.log("Composer: 30 slider updates → zero extra calls; debounce, stale result and close verified");
+}
+test().catch(error => { console.error(error); process.exitCode=1; });

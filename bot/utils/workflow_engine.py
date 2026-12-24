@@ -257,10 +257,16 @@ def _extract_item_field(item: dict[str, Any], field: str) -> Any:
     if field == "duration_sec":
         return float(item.get("duration_sec") or item.get("media_seconds") or 0.0)
     if field == "languages":
-        langs = item.get("languages") or []
+        langs = item.get("languages")
+        if langs is None:
+            return []
         if isinstance(langs, str):
             return [x.strip().lower() for x in langs.split(",") if x.strip()]
-        return [str(x).strip().lower() for x in langs]
+        if not isinstance(langs, (list, tuple)) or any(not isinstance(x, str) for x in langs):
+            # Invalid metadata must not match a language condition or stop
+            # unrelated candidates in a batch. dry_run handles ValueError.
+            raise ValueError("languages must be text or a sequence of language codes")
+        return [x.strip().lower() for x in langs if x.strip()]
     if field == "content_class":
         return str(item.get("content_class") or item.get("category") or "general").strip().lower()
     if field == "nsfw":

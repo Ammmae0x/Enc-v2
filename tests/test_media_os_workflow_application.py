@@ -100,3 +100,19 @@ def test_calibration_requires_applied_non_fallback_encode(mode, applied, extra, 
     d = {"mode": mode}
     ctx = SimpleNamespace(decisions={"adaptive_decision": d, "adaptive_applied": applied}, **extra)
     assert (_adaptive_calibration_decision(ctx) is d) == expected
+
+
+@pytest.mark.parametrize("invalid_languages", [123, 0, True, {"eng": True}, ["eng", 7]])
+def test_dry_run_bad_language_metadata_does_not_stop_other_items(invalid_languages):
+    rules = [{
+        "id": "english", "trigger": "on_probe",
+        "condition": {"field": "languages", "op": "contains", "value": "eng"},
+        "actions": [{"type": "select_preset", "params": {"preset": "english"}}],
+    }]
+    result = workflow_engine.dry_run(rules, [
+        {"id": "invalid", "languages": invalid_languages},
+        {"id": "valid", "languages": ["eng", "jpn"]},
+    ], trigger="on_probe")
+    assert result["total_items"] == 2
+    assert result["matched_count"] == 1
+    assert result["matches"][0]["id"] == "valid"

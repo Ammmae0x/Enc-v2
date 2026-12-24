@@ -270,7 +270,7 @@ async def select_frame(extract, timestamp, duration, output):
         return False, timestamp
     if not getattr(_bot, "smart_frame_avoid_black", True):
         return True, timestamp
-    score = await asyncio.to_thread(luminance, output)
+    score = await file_io(luminance, output)
     selected = timestamp
     if score is not None and score >= 12:
         return True, selected
@@ -283,7 +283,7 @@ async def select_frame(extract, timestamp, duration, output):
         candidate = Path(output).with_name(f".candidate_{uuid.uuid4().hex}.jpg")
         try:
             if await extract(at, str(candidate)):
-                mean = await asyncio.to_thread(luminance, candidate)
+                mean = await file_io(luminance, candidate)
                 if mean is not None and (score is None or mean > score):
                     await file_io(os.replace, candidate, output)
                     selected, score = at, mean

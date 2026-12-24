@@ -7,7 +7,6 @@ from pathlib import Path
 
 from bot import LOGS
 from bot.config import _bot
-from bot.utils.bot_utils import sync_to_async
 from bot.utils.frame_selection import (
     extract_video_chapters,
     get_excluded_chapter_ranges,
@@ -572,8 +571,9 @@ async def generate_screenshots(
 
     # The supplied work directory can already contain a prior gallery.
     # Give this run its own names rather than overwriting/deleting those files.
-    name_suffix = f"_{uuid.uuid4().hex[:12]}" if has_prior_contents or (work_dir and existed_before) else ""
+    name_suffix = f"_{uuid.uuid4().hex[:12]}" if has_prior_contents or work_dir else ""
     results: list[tuple[float, str]] = []
+    planned_paths: list[str] = []
     tried_timestamps: set[float] = set(target_timestamps)
     margin = 0.05 if dur < 1.0 else 0.15
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
@@ -588,6 +588,8 @@ async def generate_screenshots(
             slot_idx: int, ts_val: float
         ) -> tuple[float, str | None]:
             out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}{name_suffix}.jpg")
+            # Own the destination before a cancellation can interrupt its atomic publication.
+            planned_paths.append(out_jpg)
             async with extract_sem:
                 ok, ts_val = await select_frame(
                     extract_allowed,
@@ -599,18 +601,33 @@ async def generate_screenshots(
                 _register_owned_file(canon_owned_dir, out_jpg)
                 if overlay_timestamps:
                     ts_str = format_timestamp(ts_val + start_time, dur + start_time)
-                    await sync_to_async(
+                    await file_io(
                         overlay_timestamp_badge, out_jpg, ts_str, title=title
                     )
                 return (ts_val, out_jpg)
             return (ts_val, None)
 
-        primary_outcomes = await asyncio.gather(
-            *(
-                _extract_primary(idx, ts)
-                for idx, ts in enumerate(target_timestamps, start=1)
-            )
-        )
+        primary_tasks = [
+            asyncio.create_task(_extract_primary(idx, ts))
+            for idx, ts in enumerate(target_timestamps, start=1)
+        ]
+        primary_group = asyncio.gather(*primary_tasks)
+        try:
+            # Shield the group so a caller cancellation cannot interrupt
+            # worker cleanup a second time. On any failure, stop and join
+            # all siblings before removing their local destinations.
+            primary_outcomes = await asyncio.shield(primary_group)
+        except BaseException:
+            for task in primary_tasks:
+                if not task.done():
+                    task.cancel()
+            completion = asyncio.gather(primary_group, *primary_tasks, return_exceptions=True)
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    continue
+            raise
 
         failed_timestamps: list[float] = []
         used_timestamps: set[float] = set()
@@ -647,6 +664,7 @@ async def generate_screenshots(
                 tried_timestamps.add(alt_ts)
                 file_counter += 1
                 alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}{name_suffix}.jpg")
+                planned_paths.append(alt_jpg)
 
                 async with extract_sem:
                     alt_success, alt_ts = await select_frame(
@@ -666,7 +684,7 @@ async def generate_screenshots(
                     )
                     if overlay_timestamps:
                         alt_ts_str = format_timestamp(alt_ts + start_time, dur + start_time)
-                        await sync_to_async(
+                        await file_io(
                             overlay_timestamp_badge, alt_jpg, alt_ts_str, title=title
                         )
                     results.append((alt_ts, alt_jpg))
@@ -692,7 +710,10 @@ async def generate_screenshots(
         return [(round(ts + start_time, 3), path) for ts, path in results] if start_time else results
     finally:
         if not completed:
-            cleanup_screenshots(results, owned_dir=folder if canon_owned_dir else None)
+            # Some workers may have published a file before their result
+            # was added to the successful list. Only this run's unique local
+            # destinations are eligible for failure cleanup.
+            cleanup_screenshots(planned_paths, owned_dir=folder if canon_owned_dir else None)
 
 
 def cleanup_screenshots(

@@ -154,6 +154,9 @@ function renderSettings(d, focusCategory = null) {
  });
  const extra = Object.keys(vals).filter((k) => !seen.has(k));
  if (extra.length) groups[0].keys.push(...extra);
+ const settingLabel = k => DASHBOARD_PRIVACY_SETTINGS[k]?.[0] ||
+  (k === "nsfw_visual_mode" ? "NSFW visual detection" : PREVIEW_SOURCE_SETTINGS[k] || titleCase(k));
+ const categoryLabels = new Map(groups.flatMap(g => g.keys.map(k => [k, g.label])));
  const tabs = el("div", "subtabs"), categoryButtons = new Map();
  tabs.setAttribute("role", "group");
  tabs.setAttribute("aria-label", "Settings categories");
@@ -230,7 +233,9 @@ function renderSettings(d, focusCategory = null) {
  const drawFields = () => {
   const q = S.setSearch.trim().toLowerCase();
   const grp = groups.find((g) => g.id === S.setCat) || groups[0];
-  const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)} ${DASHBOARD_PRIVACY_SETTINGS[k]?.[0] || ""}`.toLowerCase().includes(q)) : grp.keys;
+  // Search exactly what the user sees, as well as technical setting names
+  // and category labels, so visible labels are not impossible to find.
+  const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)} ${settingLabel(k)} ${categoryLabels.get(k) || ""}`.toLowerCase().includes(q)) : grp.keys;
   if (!keys.length) { fHost.replaceChildren(el("div", "empty-state", "No settings match your filter.")); return; }
   const list = el("div", "setting-list");
   for (const k of keys) {
@@ -240,7 +245,7 @@ function renderSettings(d, focusCategory = null) {
    const sourceLabel = PREVIEW_SOURCE_SETTINGS[k];
    const localSetting = DASHBOARD_PRIVACY_SETTINGS[k];
    const fieldId = "setting-" + encodeURIComponent(k);
-   const label = el("label", "", localSetting?.[0] || (k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k)));
+   const label = el("label", "", settingLabel(k));
    label.setAttribute("for", fieldId);
    const help = localSetting ? el("small", "", localSetting[1]) : sourceLabel
     ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")

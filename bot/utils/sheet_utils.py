@@ -369,7 +369,10 @@ def render_contact_sheet(
         tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             if as_png:
-                canvas.save(tmp_out, "PNG", optimize=True)
+                # PNG remains pixel-exact at ordinary zlib compression.
+                # Avoid Pillow's slow exhaustive level-9 optimization on
+                # large document-mode sheets; level 6 balances CPU and size.
+                canvas.save(tmp_out, "PNG", compress_level=6)
             else:
                 photo_mode = get_hd_photo_mode()
                 if photo_mode == "off":

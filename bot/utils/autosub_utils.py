@@ -348,6 +348,10 @@ def build_softsub_mux_args(
             "title=Auto-Sub (EN)",
         ]
     )
+    if ext in _MP4_EXTS:
+        # MOV/MP4 muxers use the media handler name as the visible track label;
+        # a title tag alone is not retained by FFmpeg in this container.
+        extra_args.extend([f"-metadata:s:s:{out_sub_idx}", "handler_name=Auto-Sub (EN)"])
     result[new_out_idx:new_out_idx] = extra_args
     return result
 

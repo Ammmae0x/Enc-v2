@@ -169,6 +169,7 @@ async def run_subprocess_exec(
     timeout: float = 300.0,
     max_stdout: int = 2_097_152,
     max_stderr: int = 65_536,
+    graceful_stop_s: float = 0.0,
 ) -> tuple[int, str, str]:
     """Execute argv cleanly without a shell, returning (returncode, stdout, stderr)."""
     proc = await asyncio.create_subprocess_exec(
@@ -209,11 +210,21 @@ async def run_subprocess_exec(
     try:
         await asyncio.wait_for(waiter, timeout=timeout)
     except (TimeoutError, asyncio.CancelledError):
-        _kill_proc_tree(proc)
-        # Keep draining both pipes after killing the child. Canceling readers
-        # with buffered output can leave asyncio's proc.wait() stuck indefinitely.
-        # Observe both futures even when the initial wait never started.
-        completion = asyncio.gather(waiter, readers_and_exit, return_exceptions=True)
+        async def _stop_and_reap():
+            # Opt-in only: allow a cooperating supervisor to clean up its own
+            # separately sessioned worker group before falling back to SIGKILL.
+            if graceful_stop_s > 0 and proc.returncode is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+                await asyncio.wait({readers_and_exit}, timeout=graceful_stop_s)
+            _kill_proc_tree(proc)
+            # Keep draining both pipes. Canceling readers with buffered output
+            # can leave asyncio's proc.wait() stuck indefinitely.
+            await asyncio.gather(waiter, readers_and_exit, return_exceptions=True)
+
+        completion = asyncio.create_task(_stop_and_reap())
         try:
             await asyncio.shield(completion)
         except asyncio.CancelledError:

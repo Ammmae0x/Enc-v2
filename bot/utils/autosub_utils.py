@@ -311,6 +311,7 @@ async def generate_auto_sub_srt(
         rc2, stdout2, stderr2 = await run_subprocess_exec(
             run_argv,
             timeout=max(10.0, eff_timeout),
+            graceful_stop_s=3.0,
         )
         if rc2 != 0:
             LOGS.warning(

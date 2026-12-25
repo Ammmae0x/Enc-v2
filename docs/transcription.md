@@ -23,6 +23,28 @@ Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 G
 A successful build alone is not a production inference or RAM guarantee.
 Test with authorized neutral speech before enabling it for ongoing jobs.
 
+### Memory-related skips
+
+For explicitly selected Low RAM + Soft jobs, transcription is attempted after
+source validation and before optional video analysis. A staged subtitle is
+reused during the normal encode; other modes retain their existing stage.
+This reduces overlap with video probes, but does not guarantee enough memory.
+
+- `Insufficient container memory headroom`: the preflight did not find room
+  for the worker cap and reserve. The default caps require 640 MiB (Base)
+  or 544 MiB (Low RAM) of available headroom, not just that much total RAM.
+- `Transcription stopped to preserve container memory headroom`: the
+  preflight was satisfied, but the runtime supervisor stopped inference
+  when available memory dropped. This is not evidence of a successful
+  transcription or a container OOM.
+- If transcription is skipped or interrupted, the normal encode can proceed
+  without generated subtitles. A successful encode/upload alone does not
+  establish that Auto-Sub succeeded; verify the output subtitle stream.
+
+On a shared 1 GB container, even an early Tiny.en attempt may exhaust the
+available budget. Leave the reserve and watchdog intact and provision more
+memory if repeatable inference is required.
+
 ## Setup (isolated Linux Python environment)
 
 The tested configuration used Python 3.12 and faster-whisper 1.2.1, a local

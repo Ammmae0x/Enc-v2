@@ -941,10 +941,25 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
                 allow_nan=False,
             )
             with tempfile.SpooledTemporaryFile(max_size=512 * 1024) as spooled:
+                expanded_bytes = 1  # Final newline.
                 with gzip.GzipFile(fileobj=spooled, mode="wb", compresslevel=5) as gz:
                     for chunk in encoder.iterencode(data):
-                        gz.write(chunk.encode("utf-8"))
+                        encoded = chunk.encode("utf-8")
+                        expanded_bytes += len(encoded)
+                        gz.write(encoded)
                     gz.write(b"\n")
+                compressed_bytes = spooled.tell()
+                if expanded_bytes > _MAX_BACKUP:
+                    raise APIError(
+                        f"Backup expands to {expanded_bytes} bytes, above the dashboard restore limit of "
+                        f"{_MAX_BACKUP}. Use /qexport for Telegram recovery.", 413
+                    )
+                if compressed_bytes > _MAX_BACKUP - _RESTORE_MULTIPART_RESERVE:
+                    raise APIError(
+                        f"Compressed backup is {compressed_bytes} bytes and exceeds the dashboard multipart "
+                        f"budget of {_MAX_BACKUP - _RESTORE_MULTIPART_RESERVE}. Use /qexport for Telegram recovery.",
+                        413,
+                    )
                 spooled.seek(0)
                 return spooled.read()
 
@@ -975,6 +990,7 @@ async def build_gzip_backup() -> tuple[bytes, str]:
 
 
 _MAX_BACKUP = 8 << 20
+_RESTORE_MULTIPART_RESERVE = 4096
 _RESTORE_CHUNK_BYTES = 65536
 
 

@@ -746,3 +746,60 @@ async def test_replace_requires_reviewed_queue(monkeypatch, jobs, section, norma
     assert _bot.queue == before
     await backup_utils.restore_backup_payload(payload, mode="merge", persist_db=False)
     assert _bot.queue == before
+
+
+async def test_restore_dedup_web_ids_and_telegram_legacy(jobs):
+    uid = "same-file"
+    source = ["One.mkv", [123, None], ["", "", ["tg", "None"], None, [False, None]]]
+    rows = [{"queue_id": [1, qid], "queue_id_is_tuple": True, "entry": source,
+             "meta": {"file_unique_id": uid, **force}} for qid, force in [
+                 (123, {}), ("web_normal_123", {}), ("123_0abc", {}), ("123_1abc", {"force_dup": False}),
+             ]]
+    result = await backup_utils.restore_backup_payload({"version": 1, "queue": rows}, persist_db=False)
+    assert result["queue_added"] == 2
+    assert (1, "123_0abc") in _bot.queue
+    assert (1, "web_normal_123") not in _bot.queue and (1, "123_1abc") not in _bot.queue
+
+
+def test_preclear_skips_newer_invalid_schema(tmp_path):
+    import json
+    import os
+
+    older = tmp_path / "pre_clear_older.json"
+    newer = tmp_path / "pre_clear_newer.json"
+    older.write_text(json.dumps({"version": 1, "queue": []}))
+    newer.write_text(json.dumps({"version": 1, "settings": {}}))
+    os.utime(older, (1, 1))
+    os.utime(newer, (2, 2))
+    assert backup_utils.get_latest_pre_clear_backup(str(tmp_path))[0] == str(older)
+
+
+@pytest.mark.parametrize("size", [500, 1000, 2000])
+def test_bulk_restore_priority_matches_reference(size, monkeypatch):
+    import random
+    import time
+    from bot.workers.handlers import queue, queue_enqueue
+
+    rng = random.Random(87)
+    original = {i: [i] for i in range(37)}
+    incoming = {i: [i] for i in range(37, size + 37)}
+    meta = {i: {"priority": rng.choice([0, 1, 2, 3])} for i in original | incoming}
+    monkeypatch.setattr(queue.einfo, "queue_id", 3)
+    monkeypatch.setattr(queue, "_get_in_flight_upload_qids", lambda: {11, 59})
+    expected = original.copy()
+    for qid, entry in incoming.items():
+        queue._insert_queue_item_with_priority(expected, qid, entry, meta[qid]["priority"], meta)
+    count = 0
+    get_priority = queue._get_item_priority
+
+    def measured(meta_map, qid):
+        nonlocal count
+        count += 1
+        return get_priority(meta_map, qid)
+
+    monkeypatch.setattr(queue, "_get_item_priority", measured)
+    started = time.perf_counter()
+    queue_enqueue.insert_restore_rows(original, incoming.items(), meta)
+    print(f"{size} rows in {(time.perf_counter() - started) * 1000:.2f} ms with {count} priority reads")
+    assert list(original.items()) == list(expected.items())
+    assert count < 2 * size

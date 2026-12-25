@@ -195,7 +195,8 @@ paths:
   /api/backup/download:
     get:
       tags: [backup]
-      summary: GET /api/backup/download
+      summary: Download a dashboard-restorable backup
+      description: Exports over the expanded or multipart restore budget return HTTP 413. Use Telegram /qexport for larger backups.
       responses:
         '200':
           description: OK

@@ -535,3 +535,20 @@ async def test_multipart_has_a_route_specific_limit(client, size, status):
     assert response.status == status
     if status == 200:
         assert (await response.json())["dry_run"] is True
+
+
+async def test_backup_capacity_counts_utf8_and_multipart(monkeypatch):
+    import json
+
+    payload = {"version": 1, "settings": {"title": "猫" * 5000}}
+    expanded = len((json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode())
+    monkeypatch.setattr(ops.db_utils, "export_portable_backup", AsyncMock(return_value=payload))
+    monkeypatch.setattr(ops, "_MAX_BACKUP", expanded - 1)
+    with pytest.raises(ops.APIError, match=str(expanded)) as error:
+        await ops.build_gzip_backup_with_warnings()
+    assert error.value.status == 413
+
+    monkeypatch.setattr(ops, "_MAX_BACKUP", expanded)
+    monkeypatch.setattr(ops, "_RESTORE_MULTIPART_RESERVE", expanded, raising=False)
+    with pytest.raises(ops.APIError, match="multipart"):
+        await ops.build_gzip_backup_with_warnings()

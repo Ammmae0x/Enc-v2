@@ -577,6 +577,55 @@ def _batch_insert_queue_items(
     queue.update(rebuilt)
 
 
+def insert_restore_rows(queue, rows, meta_map):
+    """Batch sequential insertion while preserving manually ordered existing rows."""
+    from bisect import bisect_right
+
+    from . import queue as facade
+
+    protected = set(facade._get_in_flight_upload_qids())
+    protected.add(getattr(facade.einfo, "queue_id", None))
+
+    def insert_run(run):
+        if not run:
+            return
+        existing = list(queue.items())
+        prefix_end = 1 + max((i for i, (qid, _) in enumerate(existing) if qid in protected), default=0)
+        # Store where each new prefix minimum appears. This locates the first
+        # existing row below a new row's priority without sorting the old rows.
+        minima, offsets = [], []
+        for i in range(prefix_end, len(existing)):
+            rank = -facade._get_item_priority(meta_map, existing[i][0])
+            if not minima or rank > minima[-1]:
+                minima.append(rank)
+                offsets.append(i)
+        at = {}
+        for qid, entry in run:
+            priority = facade._get_item_priority(meta_map, qid)
+            slot = bisect_right(minima, -priority) if priority > 0 else len(offsets)
+            offset = offsets[slot] if slot < len(offsets) else len(existing)
+            at.setdefault(offset, []).append((max(0, priority), qid, entry))
+        queue.clear()
+        for i in range(len(existing) + 1):
+            for _, qid, entry in sorted(at.get(i, ()), key=lambda row: -row[0]):
+                queue[qid] = entry
+            if i < len(existing):
+                qid, entry = existing[i]
+                queue[qid] = entry
+
+    run = []
+    for qid, entry in rows:
+        if qid in protected or (not queue and not run):
+            insert_run(run)
+            run.clear()
+            facade._insert_queue_item_with_priority(
+                queue, qid, entry, facade._get_item_priority(meta_map, qid), meta_map
+            )
+        else:
+            run.append((qid, entry))
+    insert_run(run)
+
+
 def _insert_queue_item_with_priority(
     queue: dict,
     qid: Any,

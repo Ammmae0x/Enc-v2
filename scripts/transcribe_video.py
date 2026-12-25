@@ -6,13 +6,11 @@ worker decodes bounded PCM windows and returns SRT/TXT only on success.
 from __future__ import annotations
 
 import argparse
-from array import array
-import io
 import importlib.util
+import io
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -21,6 +19,8 @@ import sys
 import tempfile
 import time
 import wave
+from array import array
+from pathlib import Path
 
 RATE = 16000
 WINDOW = 45
@@ -395,7 +395,8 @@ def cgroup_available_mib(root=Path("/sys/fs/cgroup")):
 def check_headroom(memory_mib):
     available = cgroup_available_mib()
     if available is not None and available < memory_mib + 128:
-        raise RuntimeError("Insufficient container memory headroom")
+        raise RuntimeError(f"Insufficient container memory headroom (available {available:.1f} MiB; "
+                           f"required {memory_mib + 128:.1f} MiB)")
     if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
         raise RuntimeError("Unable to establish container memory headroom")
     return available

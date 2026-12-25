@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import shutil
@@ -282,10 +283,22 @@ async def generate_auto_sub_srt(
     keep_dir = False
     try:
         preflight_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=True)
-        rc, stdout, stderr = await run_subprocess_exec(
-            preflight_argv,
-            timeout=max(5.0, float(preflight_timeout)),
-        )
+        preflight_budget = max(5.0, float(preflight_timeout))
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + preflight_budget
+        rc, stdout, stderr = await run_subprocess_exec(preflight_argv, timeout=preflight_budget)
+        # A just-finished probe can leave disposable Python objects/reclaim
+        # work pending. Give that transient pressure one bounded chance to
+        # clear. Re-run the identical preflight; never lower the worker cap
+        # or reserve and never start inference after a failed second check.
+        if (rc == 1 and "Transcription failed: Insufficient container memory headroom" in (stderr or "")
+                and deadline - loop.time() >= 6.0):
+            await asyncio.to_thread(gc.collect)
+            await asyncio.sleep(0.5)
+            remaining = deadline - loop.time()
+            if remaining >= 5.0:
+                LOGS.info("[autosub] Retrying unchanged preflight once after transient memory pressure.")
+                rc, stdout, stderr = await run_subprocess_exec(preflight_argv, timeout=remaining)
         if rc != 0:
             LOGS.warning(
                 "[autosub] Preflight skipped transcription (rc=%s): %s",

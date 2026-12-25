@@ -797,4 +797,23 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(deletions[0][1].host,"third.invalid");
  assert.equal(deletions[0][1].revision,102,"apply is bound to the confirmed preview revision");
  assert.equal(del.disabled,true,"completed operation clears preview");
+
+ // The pause action may complete the pause itself before mutate() finishes
+ // its refresh; the response to the action predates the displayed snapshot.
+ const pauseSnapshot={...data,items:movable,revision:103,pause_after_current:false};
+ vars.draw(pauseSnapshot);
+ const pauseAfter=headerButton("Pause After Current");
+ assert.ok(pauseAfter);
+ let pauseCalls=[];
+ vars.mutate=async(path,payload)=>{
+  pauseCalls.push({path,payload});
+  // The authoritative refresh has already observed automatic completion.
+  vars.draw({...pauseSnapshot,revision:104,pause_after_current:false});
+  return {pause_after_current:true};
+ };
+ await pauseAfter.click();
+ assert.equal(pauseAfter["aria-pressed"],"false");
+ await pauseAfter.click();
+ assert.deepEqual(pauseCalls.map(v=>v.payload.enabled),[true,true],
+  "a stale action response must not reverse the next visible pause toggle");
 })().catch(error => { console.error(error); process.exitCode = 1; });

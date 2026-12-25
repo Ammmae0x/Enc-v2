@@ -415,7 +415,7 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
         "position": position,
         **{
             k: meta.get(k)
-            for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode")
+            for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode")
         },
         "rename": value[2][3]
         if len(value) > 2 and isinstance(value[2], (list, tuple)) and len(value[2]) > 3
@@ -1265,6 +1265,16 @@ async def configure(data):
             elif isinstance(data["spoiler"], bool):
                 meta["spoiler"] = data["spoiler"]
                 explicit.add("spoiler")
+            else:
+                raise web.HTTPBadRequest()
+        if "auto_sub_mode" in data:
+            mode = data["auto_sub_mode"]
+            if mode is None:
+                meta.pop("auto_sub_mode", None)
+                explicit.discard("autosub")
+            elif isinstance(mode, str) and mode in ("off", "soft", "hard"):
+                meta["auto_sub_mode"] = mode
+                explicit.add("autosub")
             else:
                 raise web.HTTPBadRequest()
         maps = bool({"audio_map", "sub_map"} & data.keys())

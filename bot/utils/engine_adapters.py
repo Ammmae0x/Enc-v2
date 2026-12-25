@@ -269,7 +269,20 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         is_vid = is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low
         if not is_vid:
             return
-        h = height or _extract_height_from_label(label) or _extract_height_from_label(path_low)
+        if "/get_file/" in path_low:
+            leaf = path_low.rstrip("/").rsplit("/", 1)[-1]
+            m_res = re.search(
+                r"(?:^|[._-])(\d{3,4})p(?=\.[a-z0-9]+$)|[._-](\d{3,4})(?=\.[a-z0-9]+$)",
+                leaf,
+            )
+            if m_res:
+                cand_h = int(m_res.group(1) or m_res.group(2))
+                path_height = cand_h if 144 <= cand_h <= 4320 else 0
+            else:
+                path_height = 0
+        else:
+            path_height = _extract_height_from_label(path_low)
+        h = height or _extract_height_from_label(label) or path_height
         fmt: dict[str, Any] = {
             "url": full_u,
             "format_id": f"hls-{h}" if (is_hls and h) else "hls" if is_hls else f"mpd-{h}" if (is_mpd and h) else f"http-{h}" if h else f"http-{len(formats)}",

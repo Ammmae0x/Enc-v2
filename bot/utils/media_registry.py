@@ -167,6 +167,7 @@ TIER3_KVS_DOMAINS = (
     "pornzog.com",
     "manysex.com",
     "uiporn.com",
+    "pervertium.com",
 )
 
 # Tier 4: Short-form clip, GIF-to-video & social video hosts.

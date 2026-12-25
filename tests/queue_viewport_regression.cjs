@@ -479,13 +479,32 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(bulkField().disabled,true);
  assert.equal(requests.at(-1).path,"/api/queue/enqueue_bulk");
  assert.equal(requests.at(-1).payload.force,true);
- complete({total_submitted:3,enqueued:1,duplicates_skipped:0,invalid_count:1,errors:[{index:2,url:invalid,reason:"Invalid URL"}],
+ assert.equal(requests.at(-1).payload.expand_collections,false);
+ complete({total_submitted:3,enqueued:1,duplicates_skipped:0,collections_expanded:0,invalid_count:1,errors:[{index:2,url:invalid,reason:"Invalid URL"}],
   review_count:1,review:[{index:1,mode:"collection",reason:"Collection requires individual review"}]});
  await bulkSubmit;
  assert.equal(vars.S.qAddOpen,true);
  assert.equal(bulkField().value,collection+"\n"+invalid,"only unresolved lines are retained, without truncation");
  assert.match(notice,/1 need review/);
  assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Collection requires individual review")));
+ // Opt-in Expand collections sends expand_collections:true, disables while busy, and summarizes expanded collections.
+ const expandCheckboxes = () => walk($("view-root")).filter(n=>n.tag==="input" && n.type==="checkbox");
+ assert.equal(expandCheckboxes().length,2);
+ const expandChk = expandCheckboxes()[1];
+ assert.equal(expandChk.checked,false);
+ expandChk.checked = true;
+ expandChk.events.change();
+ assert.equal(vars.S.qDraft.bulkExpandCollections,true);
+ bulkField().value = "https://www.erome.com/a/one\nhttps://www.erome.com/a/two";
+ bulkField().events.input();
+ const bulkExpandSubmit = findButton("Enqueue Bulk").click();
+ assert.equal(expandCheckboxes()[1].disabled,true);
+ assert.equal(requests.at(-1).payload.expand_collections,true);
+ complete({total_submitted:2,enqueued:5,duplicates_skipped:1,collections_expanded:2,invalid_count:0,errors:[],review_count:0,review:[]});
+ await bulkExpandSubmit;
+ assert.equal(expandCheckboxes()[1].disabled,false);
+ assert.equal(bulkField().value,"");
+ assert.match(notice,/Queued 5 \(2 collections\)/);
  findButton("Cancel").click();
  // Reusing a form must not keep its initial queue snapshot in Cancel.
  vars.S.qAddOpen=true;

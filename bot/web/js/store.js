@@ -31,7 +31,7 @@ const PREVIEW_SOURCE_OPTIONS = {
 const S = {
  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
  es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
- queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null }, qSortBy: "series", qSortOrder: "asc", qFilterDelOpen: false, qFilterDel: { host: "", contains: "", min_size_mb: "", max_size_mb: "", preview: null }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+ queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkExpandCollections: false, bulkSummary: null }, qSortBy: "series", qSortOrder: "asc", qFilterDelOpen: false, qFilterDel: { host: "", contains: "", min_size_mb: "", max_size_mb: "", preview: null }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
  hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
  setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
 };

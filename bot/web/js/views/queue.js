@@ -282,7 +282,7 @@ function renderQueue(d) {
   // composition. Only rebuild when the draft, preset catalog, or busy state changes.
   nodes.push(addForm.node);
  } else if (S.qAddOpen) {
-  if (!S.qDraft) S.qDraft = { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null };
+  if (!S.qDraft) S.qDraft = { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkExpandCollections: false, bulkSummary: null };
   const fc = el("section", "card spacer-bot");
   fc.append(el("div", "card-label", "Enqueue Any Media, Playlist, Profile, or Filehost URL"));
   const modeBar = el("div", "toolbar");
@@ -321,7 +321,7 @@ function renderQueue(d) {
    const num = Number(lim);
    return Number.isInteger(num) && num >= 1 ? num : undefined;
   };
-  const resetDraft = () => ({ url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null });
+  const resetDraft = () => ({ url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkExpandCollections: false, bulkSummary: null });
   const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
   const cancelBtn = btn("Cancel", () => {
    if (S.qAddBusy) return;
@@ -344,15 +344,21 @@ function renderQueue(d) {
    forceChk.checked = Boolean(S.qDraft.bulkForce);
    forceChk.addEventListener("change", () => { S.qDraft.bulkForce = Boolean(forceChk.checked); });
    forceWrap.append(forceChk, document.createTextNode(" Force duplicates (bypass queue & history dedup)"));
+   const expandWrap = el("label", "check");
+   const expandChk = el("input");
+   expandChk.type = "checkbox";
+   expandChk.checked = Boolean(S.qDraft.bulkExpandCollections);
+   expandChk.addEventListener("change", () => { S.qDraft.bulkExpandCollections = Boolean(expandChk.checked); });
+   expandWrap.append(expandChk, document.createTextNode(" Expand collections (albums & playlists)"));
    const grBulk = el("div", "form-grid");
    grBulk.append(f2);
-   fc.append(el("p", "kpi-meta", "Recognized single media URLs are queued individually. Collections and unverified URLs stay in the draft for separate review."));
+   fc.append(el("p", "kpi-meta", "Recognized single media URLs are queued individually. Collections stay in the draft for review unless Expand collections is checked; unverified URLs always stay for review."));
    const faBulk = el("div", "toolbar");
    const bulkSubmitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue Bulk", async () => {
     if (S.qAddBusy) return;
     const raw = bulkArea.value;
     if (!raw.trim()) { toast("Paste one or more HTTP/HTTPS URLs first.", "err"); return; }
-    const payload = { urls: raw, force: Boolean(forceChk.checked) };
+    const payload = { urls: raw, force: Boolean(forceChk.checked), expand_collections: Boolean(expandChk.checked) };
     if (pSel.value) {
      const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
      if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
@@ -365,10 +371,12 @@ function renderQueue(d) {
      const enq = Number(res.enqueued ?? 0);
      const dup = Number(res.duplicates_skipped ?? 0);
      const inv = Number(res.invalid_count ?? 0);
+     const colExp = Number(res.collections_expanded ?? 0);
      const review = Array.isArray(res.review) ? res.review : [];
      const errors = Array.isArray(res.errors) ? res.errors : [];
      const pending = Number(res.review_count ?? review.length);
-     const summaryText = `Queued ${enq} · ${dup} duplicates skipped · ${inv} invalid · ${pending} need review`;
+     const colSuffix = colExp > 0 ? ` (${colExp} collection${colExp === 1 ? "" : "s"})` : "";
+     const summaryText = `Queued ${enq}${colSuffix} · ${dup} duplicates skipped · ${inv} invalid · ${pending} need review`;
      S.qDraft.bulkSummary = { text: summaryText, errors, review, invalid_count: inv };
      if (inv === 0 && pending === 0) S.qDraft.bulkText = "";
      else {
@@ -390,10 +398,10 @@ function renderQueue(d) {
     }
    }, "btn primary");
    faBulk.append(bulkSubmitBtn, cancelBtn);
-   for (const control of [bulkArea, pSel, forceChk, bulkSubmitBtn, cancelBtn]) {
+   for (const control of [bulkArea, pSel, forceChk, expandChk, bulkSubmitBtn, cancelBtn]) {
     control.disabled = Boolean(S.qAddBusy);
    }
-   fc.append(fBulk, grBulk, forceWrap, faBulk);
+   fc.append(fBulk, grBulk, forceWrap, expandWrap, faBulk);
    const summary = S.qDraft.bulkSummary;
    if (summary) {
     const sumBox = el("div", "probe-result");

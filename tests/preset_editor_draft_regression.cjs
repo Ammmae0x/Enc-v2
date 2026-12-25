@@ -16,7 +16,9 @@ class Node {
  querySelector(s){const role=s.match(/data-role="([^"]+)"/)?.[1];return walk(this).find(n=>n.dataset.role===role)||null;}
  querySelectorAll(s){const tags=s.split(/,\s*/);return walk(this).filter(n=>tags.includes(n.tag));}
 }
-const root=new Node("div"),actions=new Node("div"),el=(...args)=>new Node(...args);
+const root=new Node("div"),actions=new Node("div");
+let cardBuilds=0;
+const el=(...args)=>{if(String(args[1]).includes("preset-card"))cardBuilds++;return new Node(...args);};
 const S={view:"presets",preForm:false,preEdit:null};
 const initial={active:{},catalog:[{name:"fast",description:"old",command:"old cmd",active:false,custom:true}]};
 let resolve,reject,requests=[],toasts=[],allowDiscard=true,confirmations=0,composerBase=null;
@@ -81,4 +83,29 @@ const type=(n,value)=>{n.value=value;n.events.input?.();};
  await saved;assert.equal(requests.length,2);assert.equal(fields().length,0);
  assert.equal(requests[1].body.name,"fast");assert.equal(requests[1].body.command,"updated cmd");
  actions.children[0].click();assert.equal(fields()[2].value,"");
+ find("Cancel").click();
+ // An unchanged catalog should not lose its mounted controls during polling.
+ const catalog={active:{},catalog:Array.from({length:50},(_,i)=>({name:`fixture${i}`,description:"fixture",command:"ffmpeg -i {} {}",active:false,custom:true,metrics:{jobs:i,speed:1.2,savings:30,ssim:.9,saved_gb:1}}))};
+ env.draw(catalog);
+ const oldCard=walk(root).find(n=>String(n.cls).includes("preset-card")), oldActivate=walk(oldCard).find(n=>n.text==="Activate");
+ oldActivate.focus(); oldActivate.disabled=true;
+ const beforePoll=cardBuilds;
+ for(let i=0;i<20;i++)env.draw(JSON.parse(JSON.stringify(catalog)));
+ console.log("50 unchanged presets, twenty polls: created cards="+(cardBuilds-beforePoll));
+ assert.equal(cardBuilds-beforePoll,0);
+ assert.equal(walk(root).find(n=>String(n.cls).includes("preset-card")),oldCard);
+ assert.equal(doc.activeElement,oldActivate);
+ assert.equal(oldActivate.disabled,true,"polling preserves a pending button's state");
+ catalog.catalog[0].metrics.jobs=999;
+ catalog.catalog[0].command="new cmd";
+ catalog.catalog[0].active=true;
+ env.draw(catalog);
+ assert.ok(find("999"));
+ assert.equal(walk(root).find(n=>n.tag==="button" && n.text==="Active").disabled,true);
+ await find("Edit").click(); assert.equal(fields()[2].value,"new cmd","edited command must come from current snapshot");
+ find("Cancel").click();
+ env.draw({active:{},catalog:[]});assert.ok(find("No presets configured."));
+ env.draw(catalog);const restoredCard=walk(root).find(n=>String(n.cls).includes("preset-card"));
+ root.replaceChildren(new Node("div"));env.draw(catalog);
+ assert.notEqual(walk(root).find(n=>String(n.cls).includes("preset-card")),restoredCard,"returning to the view creates fresh controls");
 })().catch(e=>{console.error(e);process.exitCode=1;});

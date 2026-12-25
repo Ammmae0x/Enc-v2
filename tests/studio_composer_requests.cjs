@@ -21,7 +21,7 @@ let seq = 0;
 const env = vm.createContext({
  el, studio: () => el("dialog"), btn: (label, handler) => Object.assign(el("button","",label), {handler}),
  AbortController, setTimeout: fn => { timers.set(++seq, fn); return seq; }, clearTimeout: id => timers.delete(id),
- req: (url, body, signal) => new Promise(resolve => calls.push({url,body,signal,resolve})),
+ req: (url, body, signal) => new Promise((resolve,reject) => calls.push({url,body,signal,resolve,reject})),
 });
 vm.runInContext(source.slice(source.indexOf("function openPresetComposer("), source.indexOf("\nexport {")), env);
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -75,6 +75,44 @@ async function test() {
  calls[3].resolve({ffmpeg_args:["-vf","closed-dialog"]});
  await flush();
  assert.ok(!preview.textContent.includes("closed-dialog"));
- console.log("Composer: 30 slider updates → zero extra calls; debounce, stale result and close verified");
+ // Failure while a requested filter is selected cannot produce a complete command.
+ const retryDialog = env.openPresetComposer();
+ const controls = all(retryDialog);
+ const retryCopy = controls.find(x => x.textContent === "Copy Command");
+ const retry = controls.find(x => x.textContent === "Retry planner");
+ const retryScale = controls.find(x => x.tag === "label" && x.children[0]?.textContent === "Scale").children[1];
+ const retryPreview = controls.find(x => x.cls === "cmd-preview");
+ calls[4].resolve({ffmpeg_args:[]});
+ await flush();
+ retryScale.value = "-2:720"; retryScale.events.change(); runTimers();
+ calls[5].reject(new Error("temporary failure"));
+ await flush();
+ assert.equal(retryCopy.disabled, true, "failed planner must not offer an incomplete filtered command");
+ assert.ok(retry && !retry.hidden, "failure should expose a retry for the same selected options");
+ retry.handler();
+ assert.equal(calls.length,7);
+ assert.equal(calls[6].body.scale_filter,"-2:720");
+ calls[6].resolve({ffmpeg_args:["-vf","scale=-2:720"]});
+ await flush();
+ assert.equal(retryCopy.disabled,false);
+ assert.equal(retry.hidden,true);
+ assert.match(retryPreview.textContent,/scale=-2:720/);
+ retryScale.value = "keep"; retryScale.events.change(); runTimers();
+ calls[7].reject(new Error("temporary failure"));
+ await flush();
+ assert.equal(retryCopy.disabled,false,"base-only local command remains available");
+ assert.equal(retry.hidden,false);
+ retryScale.value = "-2:480"; retryScale.events.change(); runTimers();
+ calls[8].resolve({ffmpeg_args:null});
+ await flush();
+ assert.equal(retryCopy.disabled,true,"invalid planner responses also block incomplete copy");
+ assert.equal(retry.hidden,false);
+ const retrySlider = controls.find(x => x.type === "range");
+ retrySlider.value = "30"; retrySlider.events.input();
+ assert.equal(calls.length,9,"local edits do not silently retry a failed planner");
+ assert.equal(timers.size,0);
+ assert.equal(retryCopy.disabled,true);
+ retryDialog.events.close();
+ console.log("Composer: local updates, stale results, close, planner failure and retry verified");
 }
 test().catch(error => { console.error(error); process.exitCode=1; });

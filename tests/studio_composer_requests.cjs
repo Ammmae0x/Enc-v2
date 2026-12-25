@@ -16,10 +16,11 @@ class Element {
 }
 const all = node => [node,...node.children.flatMap(all)];
 const el = (...args) => new Element(...args);
-const calls = [], timers = new Map();
+const calls = [], timers = new Map(), clipboard = [];
 let seq = 0;
 const env = vm.createContext({
  el, studio: () => el("dialog"), btn: (label, handler) => Object.assign(el("button","",label), {handler}),
+ navigator: {clipboard:{writeText:text=>clipboard.push(text)}},
  AbortController, setTimeout: fn => { timers.set(++seq, fn); return seq; }, clearTimeout: id => timers.delete(id),
  req: (url, body, signal) => new Promise((resolve,reject) => calls.push({url,body,signal,resolve,reject})),
 });
@@ -32,6 +33,8 @@ async function test() {
  const slider = elements.find(x => x.type === "range");
  const preview = elements.find(x => x.cls === "cmd-preview");
  const copy = elements.find(x => x.textContent === "Copy Command");
+ const copyTemplate = elements.find(x => x.textContent === "Copy Preset Template");
+ assert.ok(copyTemplate,"copy a reusable template without losing the original command button");
  const dropdown = label => elements.find(x => x.tag === "label" && x.children[0]?.textContent === label).children[1];
  assert.equal(calls.length, 1);
  for (let i = 0; i < 30; i++) { slider.value = String(14+i%22); slider.events.input(); }
@@ -39,6 +42,8 @@ async function test() {
  assert.equal(timers.size, 0);
  assert.match(preview.textContent, new RegExp("-crf " + slider.value));
  assert.equal(copy.disabled, true);
+ assert.equal(copyTemplate.disabled,true);
+ copyTemplate.handler(); assert.equal(clipboard.length,0);
  calls[0].resolve({ffmpeg_args:[], plan:{warnings:[]}});
  await flush();
  assert.equal(copy.disabled, false);
@@ -68,9 +73,17 @@ async function test() {
  assert.equal(calls[1].signal.aborted, true);
  runTimers();
  assert.equal(calls.length, 3);
- calls[2].resolve({ffmpeg_args:["-af","aeval='if(1,0,1)'"],plan:{warnings:[]}});
+ calls[2].resolve({ffmpeg_args:["-af","aeval='if(1,0,1)'","-metadata","comment=input.mkv output.mkv"],plan:{warnings:[]}});
  await flush();
  const latest = preview.textContent;
+ assert.equal(copyTemplate.disabled,false);
+ copy.handler();
+ assert.equal(clipboard.at(-1),latest);
+ copyTemplate.handler();
+ const template = clipboard.at(-1);
+ assert.equal(template,latest.replace("input.mkv",'"{}"').replace(/output\.mkv$/,'"{}"'));
+ assert.equal((template.match(/"\{\}"/g)||[]).length,2);
+ assert.ok(template.includes("comment=input.mkv output.mkv"),"literal option text must remain unchanged");
  assert.ok(latest.includes("aeval="));
  assert.ok(latest.includes("'\\''"), "literal quotes in filter argv are shell-escaped");
  assert.equal(copy.disabled, false);
@@ -90,6 +103,7 @@ async function test() {
  const retryDialog = env.openPresetComposer();
  const controls = all(retryDialog);
  const retryCopy = controls.find(x => x.textContent === "Copy Command");
+ const retryTemplate = controls.find(x => x.textContent === "Copy Preset Template");
  const retry = controls.find(x => x.textContent === "Retry planner");
  const retryScale = controls.find(x => x.tag === "label" && x.children[0]?.textContent === "Scale").children[1];
  const retryPreview = controls.find(x => x.cls === "cmd-preview");
@@ -99,6 +113,8 @@ async function test() {
  calls[5].reject(new Error("temporary failure"));
  await flush();
  assert.equal(retryCopy.disabled, true, "failed planner must not offer an incomplete filtered command");
+ assert.equal(retryTemplate.disabled,true);
+ const beforeCopy = clipboard.length; retryTemplate.handler(); assert.equal(clipboard.length,beforeCopy);
  assert.ok(retry && !retry.hidden, "failure should expose a retry for the same selected options");
  retry.handler();
  assert.equal(calls.length,7);
@@ -106,12 +122,15 @@ async function test() {
  calls[6].resolve({ffmpeg_args:["-vf","scale=-2:720"]});
  await flush();
  assert.equal(retryCopy.disabled,false);
+ assert.equal(retryTemplate.disabled,false);
+ retryTemplate.handler(); assert.match(clipboard.at(-1),/scale=-2:720 "\{\}"$/);
  assert.equal(retry.hidden,true);
  assert.match(retryPreview.textContent,/scale=-2:720/);
  retryScale.value = "keep"; retryScale.events.change(); runTimers();
  calls[7].reject(new Error("temporary failure"));
  await flush();
  assert.equal(retryCopy.disabled,false,"base-only local command remains available");
+ assert.equal(retryTemplate.disabled,false);
  assert.equal(retry.hidden,false);
  retryScale.value = "-2:480"; retryScale.events.change(); runTimers();
  calls[8].resolve({ffmpeg_args:null});

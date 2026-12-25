@@ -404,7 +404,7 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, pr
     return entries
 
 
-def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None):
+def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None, *, phase_changed=None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
@@ -425,12 +425,16 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
         entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats, **progress_args) if staged else None
         # Import/load the model only after all disposable decoder subprocesses
         # have exited. That is the point of the staged mode's lower peak.
+        if phase_changed is not None:
+            phase_changed("model_load")
         from faster_whisper import WhisperModel
 
         model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
                              cpu_threads=1, num_workers=1, local_files_only=True)
         if list(model.supported_languages) != ["en"]:
             raise ValueError("Use an English-only model (base.en recommended)")
+        if phase_changed is not None:
+            phase_changed("recognition" if staged else "recognition_and_decode")
         for index, (start, end, left, right) in enumerate(windows(duration, core)):
             if entries is not None:
                 path, length, silent = entries[index]
@@ -519,7 +523,7 @@ def vosk_result_words(raw):
     return words
 
 
-def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None):
+def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None, *, phase_changed=None):
     """Explicit local English Vosk candidate; bounded windows and no downloads."""
     model_path = Path(args.model).resolve()
     if not model_path.is_dir() or any(not (model_path / f).is_file() or
@@ -545,10 +549,14 @@ def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, sta
             for (_, _, _, right), (_, _, silent) in zip(windows(duration, core), entries, strict=True):
                 finished(right, silent=silent)
             return
+        if phase_changed is not None:
+            phase_changed("model_load")
         from vosk import KaldiRecognizer, Model, SetLogLevel
 
         SetLogLevel(-1)
         model = Model(str(model_path))
+        if phase_changed is not None:
+            phase_changed("recognition" if staged else "recognition_and_decode")
         for index, (start, end, left, right) in enumerate(windows(duration, core)):
             if entries is not None:
                 path, length, silent = entries[index]
@@ -612,11 +620,56 @@ def read_local_progress(output, duration, previous, *, phase="recognition"):
     return value
 
 
+_WORKER_PHASES = frozenset({"probe", "audio_preparation", "model_load", "recognition", "recognition_and_decode", "finalize"})
+
+
+def local_worker_phase(output, phase):
+    """A fixed private phase marker, independent of the progress counters."""
+    if phase not in _WORKER_PHASES:
+        raise ValueError("Unknown transcription phase")
+    marker = output / "worker-phase.tmp"
+    marker.write_text(phase, encoding="ascii")
+    marker.replace(output / "worker-phase")
+
+
+def read_worker_phase(output):
+    try:
+        with (output / "worker-phase").open(encoding="ascii") as stream:
+            phase = stream.read(64).strip()
+    except (OSError, UnicodeError):
+        return None
+    return phase if phase in _WORKER_PHASES else None
+
+
+def record_phase_memory(samples, before, after, rss, available):
+    """Attribute a sampled observation only to a stable phase label."""
+    phase = (before if before == after and before in _WORKER_PHASES else
+             "transition" if before != after else "startup_or_unknown")
+    row = samples.setdefault(phase, {"peak_bytes": 0, "min_available_mib": None, "samples": 0})
+    row["peak_bytes"] = max(row["peak_bytes"], rss)
+    row["samples"] += 1
+    if available is not None:
+        previous = row["min_available_mib"]
+        row["min_available_mib"] = available if previous is None else min(previous, available)
+
+
+def phase_memory_report(samples):
+    return {phase: {"sampled_tree_peak_mib": round(row["peak_bytes"] / 1024**2, 1),
+                    "minimum_raw_headroom_mib": None if row["min_available_mib"] is None else round(row["min_available_mib"], 1),
+                    "samples": row["samples"]}
+            for phase, row in samples.items()}
+
+
 def worker(args, output):
     source = Path(args.source).resolve(strict=True)
     if not source.is_file():
         raise ValueError("Choose a regular local media file")
+    phase_changed = (lambda phase: local_worker_phase(output, phase)) if args.progress else None
+    if phase_changed is not None:
+        phase_changed("probe")
     duration, channels = probe_audio(source, args.audio_track, args.max_duration, args.audio_channel)
+    if phase_changed is not None:
+        phase_changed("audio_preparation" if getattr(args, "staged_pcm", False) else "recognition_and_decode")
     silent_windows = 0
     channel_stats = {"recovered_windows": 0, "boosted_windows": 0, "max_boost_db": 0}
 
@@ -629,14 +682,16 @@ def worker(args, output):
     if args.backend == "whispercpp":
         cues = native_segments(args, source, output, duration, finished, stats=channel_stats)
     elif args.backend == "vosk":
-        cues = vosk_segments(args, source, duration, finished, stats=channel_stats, output=output)
+        cues = vosk_segments(args, source, duration, finished, stats=channel_stats, output=output, phase_changed=phase_changed)
     else:
-        cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats, output=output)
+        cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats, output=output, phase_changed=phase_changed)
     # Files remain hidden in the temporary workspace until the supervisor
     # verifies success. A timeout/overflow never publishes partial sidecars.
     with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
          (output / "transcript.txt").open("w", encoding="utf-8") as txt:
         count = write_cues(cues, srt, txt)
+    if phase_changed is not None:
+        phase_changed("finalize")
     # Use a private metrics file; native libraries may write arbitrary console warnings.
     import resource
     (output / "metrics.json").write_text(json.dumps({"duration": duration, "cues": count, "silent_windows_skipped": silent_windows,
@@ -901,6 +956,7 @@ def supervise(args, output):
     timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
     peak = 0
+    stage_samples = {}
     completed = 0.0
     prepared = 0.0
     next_progress_check = start
@@ -911,6 +967,7 @@ def supervise(args, output):
         while p.poll() is None:
             if time.monotonic() - start >= timeout:
                 raise RuntimeError("Transcription timed out; no outputs published")
+            marker_before = read_worker_phase(output) if args.progress else None
             try:
                 children = root.children(recursive=True)
                 rss = root.memory_info().rss
@@ -925,6 +982,8 @@ def supervise(args, output):
             available = cgroup_available_mib()
             _check_worker_memory(available, rss, args.memory_mib,
                                  had_finite_budget=admitted_headroom is not None)
+            if args.progress:
+                record_phase_memory(stage_samples, marker_before, read_worker_phase(output), rss, available)
             now = time.monotonic()
             if args.progress and now >= next_progress_check:
                 next_progress_check = now + .25
@@ -956,6 +1015,8 @@ def supervise(args, output):
         if max(report["worker_peak_mib"], report["child_peak_mib"]) > args.memory_mib:
             raise RuntimeError("Worker exceeded configured memory threshold")
         report["sampled_tree_peak_mib"] = round(peak / 1024**2, 1)
+        if args.progress:
+            report["sampled_stage_memory"] = phase_memory_report(stage_samples)
         report["wall_seconds"] = round(time.monotonic() - start, 2)
         return report
     finally:

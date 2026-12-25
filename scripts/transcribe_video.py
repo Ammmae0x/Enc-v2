@@ -6,11 +6,13 @@ worker decodes bounded PCM windows and returns SRT/TXT only on success.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import importlib.util
 import io
 import json
 import math
 import os
+import operator
 import re
 import shutil
 import signal
@@ -50,6 +52,9 @@ WORKER_STAGE_CODES = {
     ("PCM staging", "requires verified disk-backed workspace"): 28,
     ("PCM staging", "window data mismatch"): 29,
     ("local ASR inference", "invalid result"): 30,
+    ("VAD staging", "timeout"): 31,
+    ("VAD staging", "nonzero exit"): 32,
+    ("VAD staging", "invalid plan"): 33,
 }
 WORKER_STAGE_MESSAGES = {code: f"{stage} {reason}" for (stage, reason), code in WORKER_STAGE_CODES.items()}
 
@@ -356,6 +361,8 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, pr
     held in RAM; only nonzero windows are written to the private workspace.
     """
     reserve_mib = getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)
+    if getattr(args, "staged_vad", False):
+        reserve_mib += VAD_METADATA_RESERVE_MIB
     budget = staged_pcm_budget(duration, core, directory, reserve_mib)
     entries = []
     written = 0
@@ -404,6 +411,142 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, pr
     return entries
 
 
+
+# This experiment reproduces the pinned faster-whisper VAD path, including
+# its private timestamp restoration API. Unsupported versions are not assumed
+# compatible. The ordinary backend never takes this path without opt-in.
+VAD_RUNTIME_VERSION = "1.2.1"
+VAD_PLAN_MAX_BYTES = 4 * 1024**2
+VAD_METADATA_RESERVE_MIB = 8
+VAD_MAX_CHUNKS = 512
+VAD_MAX_WINDOWS = math.ceil(MAX_DURATION / min(p[0] for p in PROFILES.values()))
+VAD_MAX_PCM_BYTES = 2 * RATE * (WINDOW + 2 * OVERLAP + 1)
+
+
+def check_staged_vad_runtime():
+    try:
+        version = importlib.metadata.version("faster-whisper")
+    except importlib.metadata.PackageNotFoundError:
+        version = None
+    if version != VAD_RUNTIME_VERSION:
+        raise ValueError(f"Staged VAD requires faster-whisper {VAD_RUNTIME_VERSION}")
+
+
+def read_vad_json(path):
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(VAD_PLAN_MAX_BYTES + 1)
+        if len(raw) > VAD_PLAN_MAX_BYTES:
+            raise ValueError("oversized plan")
+        return json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        raise TranscriptionStageError("VAD staging", "invalid plan") from None
+
+
+def validate_vad_requests(rows):
+    if not isinstance(rows, list) or len(rows) > VAD_MAX_WINDOWS:
+        raise TranscriptionStageError("VAD staging", "invalid plan")
+    previous = -1
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        index, length = row
+        if (type(index) is not int or not previous < index < VAD_MAX_WINDOWS
+                or type(length) is not int or not 0 < length <= VAD_MAX_PCM_BYTES or length % 2):
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        previous = index
+    return rows
+
+
+def validate_vad_chunks(chunks, samples):
+    if not isinstance(chunks, list) or len(chunks) > VAD_MAX_CHUNKS:
+        raise TranscriptionStageError("VAD staging", "invalid plan")
+    previous = 0
+    result = []
+    for chunk in chunks:
+        if not isinstance(chunk, dict) or set(chunk) != {"start", "end"}:
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        start, end = chunk["start"], chunk["end"]
+        if (type(start) is not int or type(end) is not int
+                or not previous <= start < end <= samples):
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        result.append({"start": start, "end": end})
+        previous = end
+    return result
+
+
+def vad_stage_worker(directory, reserve_mib):
+    """Disposable child: read only bounded numbered PCM files and emit ranges."""
+    check_staged_vad_runtime()
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    requests = validate_vad_requests(read_vad_json(directory / "vad-request.json"))
+    records = []
+    for index, length in requests:
+        with (directory / f"{index}.pcm").open("rb") as stream:
+            pcm = stream.read(length + 1)
+        if len(pcm) != length:
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+        chunks = get_speech_timestamps(samples, VadOptions())
+        # The pinned implementation may return NumPy integer scalars.
+        # Reject booleans and fractional values rather than truncating them.
+        try:
+            if any(isinstance(c[k], (bool, np.bool_)) for c in chunks for k in ("start", "end")):
+                raise TypeError("boolean range")
+            chunks = [{k: operator.index(c[k]) for k in ("start", "end")} for c in chunks]
+        except (TypeError, KeyError):
+            raise TranscriptionStageError("VAD staging", "invalid plan") from None
+        records.append([index, validate_vad_chunks(chunks, length // 2)])
+        del pcm, samples
+    encoded = json.dumps(records, separators=(",", ":")).encode("ascii")
+    if len(encoded) > VAD_PLAN_MAX_BYTES:
+        raise TranscriptionStageError("VAD staging", "invalid plan")
+    if staging_disk_free(directory) < reserve_mib * 1024**2 + len(encoded):
+        raise TranscriptionStageError("PCM staging", "insufficient remaining disk headroom")
+    with (directory / "vad-result.json").open("xb") as stream:
+        if stream.write(encoded) != len(encoded):
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def stage_vad_plan(entries, directory, duration, reserve_mib=STAGING_RESERVE_MIB):
+    """Wait for the VAD child to exit before loading recognition weights."""
+    requests = []
+    for index, (path, length, _silent) in enumerate(entries):
+        if path is not None:
+            if path != directory / f"{index}.pcm":
+                raise TranscriptionStageError("VAD staging", "invalid plan")
+            requests.append([index, length])
+    validate_vad_requests(requests)
+    if not requests:
+        return {}
+    if staging_disk_free(directory) < (reserve_mib + VAD_METADATA_RESERVE_MIB) * 1024**2:
+        raise TranscriptionStageError("PCM staging", "insufficient remaining disk headroom")
+    with (directory / "vad-request.json").open("x", encoding="ascii") as stream:
+        json.dump(requests, stream)
+    # No new session: the existing supervisor can terminate this child with
+    # the worker group, and counts its RSS in the same process-tree cap.
+    run_local_stage("VAD staging",
+        [sys.executable, str(Path(__file__).resolve()), "--_vad-stage-worker", str(directory), str(reserve_mib)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=time_budget(duration), check=True,
+    )
+    rows = read_vad_json(directory / "vad-result.json")
+    if not isinstance(rows, list) or len(rows) != len(requests):
+        raise TranscriptionStageError("VAD staging", "invalid plan")
+    plan = {}
+    for request, row in zip(requests, rows, strict=True):
+        index, length = request
+        if not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int or row[0] != index:
+            raise TranscriptionStageError("VAD staging", "invalid plan")
+        plan[index] = validate_vad_chunks(row[1], length // 2)
+    (directory / "vad-request.json").unlink()
+    (directory / "vad-result.json").unlink()
+    return plan
+
 def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None, *, phase_changed=None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
@@ -412,6 +555,11 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
         raise ValueError("A complete local CTranslate2 model is required")
     core, beam = PROFILES[args.profile]
     staged = bool(getattr(args, "staged_pcm", False))
+    split_vad = bool(getattr(args, "staged_vad", False))
+    if split_vad:
+        if not staged:
+            raise ValueError("Staged VAD requires staged PCM")
+        check_staged_vad_runtime()
     if staged and output is None:
         raise ValueError("Staged PCM requires a private worker output directory")
     try:
@@ -431,6 +579,15 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
             for (_, _, _, right), _entry in zip(windows(duration, core), entries, strict=True):
                 finished(right, silent=True)
             return
+        vad_plan = None
+        if split_vad:
+            if phase_changed is not None:
+                phase_changed("vad_preparation")
+            vad_plan = stage_vad_plan(entries, Path(directory), duration,
+                                      getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB))
+            if stats is not None:
+                stats["staged_vad_windows"] = len(vad_plan)
+                stats["staged_vad_chunks"] = sum(len(chunks) for chunks in vad_plan.values())
         # Import/load the model only after all disposable decoder subprocesses
         # have exited. That is the point of the staged mode's lower peak.
         if phase_changed is not None:
@@ -441,6 +598,8 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
                              cpu_threads=1, num_workers=1, local_files_only=True)
         if list(model.supported_languages) != ["en"]:
             raise ValueError("Use an English-only model (base.en recommended)")
+        if split_vad and model.feature_extractor.sampling_rate != RATE:
+            raise ValueError("Staged VAD requires a 16 kHz model")
         if phase_changed is not None:
             phase_changed("recognition" if staged else "recognition_and_decode")
         for index, (start, end, left, right) in enumerate(windows(duration, core)):
@@ -471,12 +630,21 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
             if not samples.any():
                 finished(right, silent=True)
                 continue
+            if vad_plan is not None:
+                from faster_whisper.vad import collect_chunks
+                from faster_whisper.transcribe import restore_speech_timestamps
+
+                chunks = vad_plan[index]
+                audio_chunks, _ = collect_chunks(samples, chunks)
+                samples = np.concatenate(audio_chunks, axis=0)
             segments, _ = model.transcribe(
                 samples, language="en", task="transcribe", beam_size=beam,
-                vad_filter=True, word_timestamps=True, temperature=0,
+                vad_filter=vad_plan is None, word_timestamps=True, temperature=0,
                 condition_on_previous_text=False, no_speech_threshold=0.6,
                 log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
             )
+            if vad_plan is not None:
+                segments = restore_speech_timestamps(segments, chunks, RATE)
             yield from owned_cues(segments, start, end, left, right)
             finished(right)
 
@@ -628,7 +796,7 @@ def read_local_progress(output, duration, previous, *, phase="recognition"):
     return value
 
 
-_WORKER_PHASES = frozenset({"probe", "audio_preparation", "model_load", "recognition", "recognition_and_decode", "finalize"})
+_WORKER_PHASES = frozenset({"probe", "audio_preparation", "vad_preparation", "model_load", "recognition", "recognition_and_decode", "finalize"})
 
 
 def local_worker_phase(output, phase):
@@ -715,6 +883,8 @@ def worker(args, output):
                       "staged_pcm_windows": channel_stats.get("staged_pcm_windows", 0),
                       "staged_pcm_bytes": channel_stats.get("staged_pcm_bytes", 0),
                       "staged_pcm_cache_advised_windows": channel_stats.get("staged_pcm_cache_advised_windows", 0),
+                      **({"staged_vad_windows": channel_stats.get("staged_vad_windows", 0),
+                          "staged_vad_chunks": channel_stats.get("staged_vad_chunks", 0)} if getattr(args, "staged_vad", False) else {}),
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
@@ -903,6 +1073,8 @@ def check_headroom(memory_mib):
 
 def preflight(args, source, dest):
     """Read-only local setup check; no speech inference, files, or model load."""
+    if getattr(args, "staged_vad", False):
+        check_staged_vad_runtime()
     for binary in ("ffmpeg", "ffprobe"):
         if not shutil.which(binary):
             raise RuntimeError(f"Required local executable is missing: {binary}")
@@ -930,8 +1102,13 @@ def preflight(args, source, dest):
     if args.backend == "vosk":
         beam = None  # Vosk's model owns its decoder parameters.
     staged = bool(getattr(args, "staged_pcm", False))
-    staging_budget = staged_pcm_budget(duration, core, dest, getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)) if staged else None
+    reserve_mib = getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)
+    split_vad = bool(getattr(args, "staged_vad", False))
+    if split_vad:
+        reserve_mib += VAD_METADATA_RESERVE_MIB
+    staging_budget = staged_pcm_budget(duration, core, dest, reserve_mib) if staged else None
     return {"status": "preflight_passed", "staged_pcm": staged, "staging_max_bytes": staging_budget, "model_loaded": False,
+            **({"staged_vad": True, "vad_metadata_reserve_mib": VAD_METADATA_RESERVE_MIB} if split_vad else {}),
             "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
             "audio_channel": args.audio_channel, "input_channels": channels, "quiet_boost": args.quiet_boost,
             "duration": duration, "planned_windows": math.ceil(duration / core),
@@ -953,6 +1130,8 @@ def supervise(args, output):
                "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
     if getattr(args, "staged_pcm", False):
         command.extend(["--staged-pcm", "--staging-reserve-mib", str(args.staging_reserve_mib)])
+    if getattr(args, "staged_vad", False):
+        command.append("--staged-vad")
     if args.progress:
         command.append("--progress")
     stage_memory = args.progress or getattr(args, "stage_memory", False)
@@ -1053,6 +1232,16 @@ def request_stop(_signum, _frame):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 3 and argv[0] == "--_vad-stage-worker":
+        try:
+            reserve = int(argv[2])
+            if not STAGING_RESERVE_MIB <= reserve <= 65536:
+                return 1
+            vad_stage_worker(Path(argv[1]), reserve)
+            return 0
+        except (OSError, ValueError, RuntimeError, ImportError):
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="Authorized local audio/video file")
     parser.add_argument("--model", required=True, help="Pre-provisioned local English-only model")
@@ -1069,6 +1258,7 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
     parser.add_argument("--quiet-boost", action="store_true", help="Opt-in capped gain for very quiet PCM windows")
     parser.add_argument("--staged-pcm", action="store_true", help="Stage bounded PCM windows on disk before loading the local model")
+    parser.add_argument("--staged-vad", action="store_true", help="Experimental: run pinned local VAD in a separate stage before recognition")
     parser.add_argument("--staging-reserve-mib", type=int, default=STAGING_RESERVE_MIB,
                         help="Minimum disk headroom retained by staged PCM (at least 256 MiB)")
     parser.add_argument("--progress", action="store_true", help="Report confirmed preparation and recognition time on stderr")
@@ -1083,6 +1273,8 @@ def main(argv=None):
         parser.error("Preflight cannot be combined with worker execution")
     if args.backend != "whispercpp" and args.native_threads != 1:
         parser.error("--native-threads applies only to whispercpp")
+    if args.staged_vad and (not args.staged_pcm or args.backend != "faster-whisper"):
+        parser.error("--staged-vad requires --staged-pcm and faster-whisper")
     if args.staged_pcm and args.backend not in ("faster-whisper", "vosk"):
         parser.error("--staged-pcm applies only to faster-whisper or vosk")
     if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):

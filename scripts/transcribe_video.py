@@ -349,8 +349,8 @@ def staged_pcm_budget(duration, core, output, reserve_mib=STAGING_RESERVE_MIB):
     return budget
 
 
-def stage_pcm_windows(args, source, duration, core, directory, stats=None):
-    """Decode the same bounded windows before loading the CT model.
+def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, prepared=None):
+    """Decode the same bounded windows before loading the local model.
 
     Staging avoids concurrent FFmpeg and model RSS. No whole-media PCM is
     held in RAM; only nonzero windows are written to the private workspace.
@@ -360,7 +360,7 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None):
     entries = []
     written = 0
     advised = 0
-    for index, (start, end, _, _) in enumerate(windows(duration, core)):
+    for index, (start, end, _, right) in enumerate(windows(duration, core)):
         pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel,
                                stats=stats, quiet_boost=args.quiet_boost)
         if not pcm:
@@ -393,6 +393,10 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None):
                 raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
             written += length
             entries.append((path, length, False))
+        # The window's decode (and any required durable disk write) has
+        # completed. This is preparation, not recognition or output publish.
+        if prepared is not None:
+            prepared(right)
     if stats is not None:
         stats["staged_pcm_bytes"] = written
         stats["staged_pcm_windows"] = sum(path is not None for path, _, _ in entries)
@@ -415,7 +419,10 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
     except OSError:
         raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
     with workspace as directory:
-        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
+        progress_args = {}
+        if staged and getattr(args, "progress", False):
+            progress_args["prepared"] = lambda seconds: local_progress(output, seconds, phase="staging")
+        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats, **progress_args) if staged else None
         # Import/load the model only after all disposable decoder subprocesses
         # have exited. That is the point of the staged mode's lower peak.
         from faster_whisper import WhisperModel
@@ -527,7 +534,10 @@ def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, sta
     except OSError:
         raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
     with workspace as directory:
-        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
+        progress_args = {}
+        if staged and getattr(args, "progress", False):
+            progress_args["prepared"] = lambda seconds: local_progress(output, seconds, phase="staging")
+        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats, **progress_args) if staged else None
         # An entirely silent/empty staged recording requires no recognizer.
         # All windows have already been decoded, so confirm their source time
         # without importing the optional runtime or loading the model.
@@ -580,16 +590,20 @@ def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, sta
             finished(right)
 
 
-def local_progress(output, seconds):
-    """Publish only completed source time, never transcript text or estimates."""
-    path = output / "progress.tmp"
+_PROGRESS_FILES = {"recognition": "progress", "staging": "staging-progress"}
+
+
+def local_progress(output, seconds, *, phase="recognition"):
+    """Publish confirmed time separately for staged decode and recognition."""
+    filename = _PROGRESS_FILES[phase]
+    path = output / (filename + ".tmp")
     path.write_text(str(seconds), encoding="ascii")
-    path.replace(output / "progress")
+    path.replace(output / filename)
 
 
-def read_local_progress(output, duration, previous):
+def read_local_progress(output, duration, previous, *, phase="recognition"):
     try:
-        with (output / "progress").open("r", encoding="ascii") as stream:
+        with (output / _PROGRESS_FILES[phase]).open("r", encoding="ascii") as stream:
             value = float(stream.read(64))
     except (OSError, ValueError):
         return previous
@@ -888,6 +902,7 @@ def supervise(args, output):
     start = time.monotonic()
     peak = 0
     completed = 0.0
+    prepared = 0.0
     next_progress_check = start
     p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -913,6 +928,14 @@ def supervise(args, output):
             now = time.monotonic()
             if args.progress and now >= next_progress_check:
                 next_progress_check = now + .25
+                if getattr(args, "staged_pcm", False):
+                    value = read_local_progress(output, duration, prepared, phase="staging")
+                    if value > prepared:
+                        prepared = value
+                        # Never emit a completion percentage for pre-decode.
+                        # Recognition and atomic publication are still pending.
+                        print(f"Audio preparation: {prepared:.1f}/{duration:.1f}s staged",
+                              file=sys.stderr, flush=True)
                 value = read_local_progress(output, duration, completed)
                 if value > completed:
                     completed = value
@@ -964,7 +987,7 @@ def main(argv=None):
     parser.add_argument("--staged-pcm", action="store_true", help="Stage bounded PCM windows on disk before loading the local model")
     parser.add_argument("--staging-reserve-mib", type=int, default=STAGING_RESERVE_MIB,
                         help="Minimum disk headroom retained by staged PCM (at least 256 MiB)")
-    parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
+    parser.add_argument("--progress", action="store_true", help="Report confirmed preparation and recognition time on stderr")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--native-threads", type=int, choices=(1, 2), default=1,

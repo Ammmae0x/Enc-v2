@@ -718,3 +718,15 @@ read-side advice. VAD ranges were byte-identical. This is a measurement
 of private file page residency, not total container memory; kernel
 advice is best effort. A separate neutral speech CLI run retained
 byte-identical SRT/TXT.
+
+On the existing single retry after an explicit Low RAM/Ultra Low RAM
+Auto-Sub raw-headroom preflight failure, the wrapper may also request
+best-effort clean-page cache release for the regular local source file.
+It does not read or change source data, follow a newly substituted
+symlink, alter the initial admission, or apply any estimated memory
+credit. The same bounded preflight is retried and still must pass;
+other model profiles and successful initial admissions do not request
+it. A local 24 MiB synthetic disk-backed file measured zero resident
+pages before reading, 24 MiB after reading, and zero after the advice
+using Linux `mincore`; the file bytes were unchanged. Dirty pages or
+other cached files may remain, and the kernel can disregard advice.

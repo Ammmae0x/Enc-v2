@@ -6,6 +6,7 @@ import json
 import math
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -18,6 +19,31 @@ from bot.utils.sub_utils import build_text_sub_filter
 VALID_AUTO_SUB_MODES = frozenset({"off", "soft", "hard"})
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "transcribe_video.py"
 _MP4_EXTS = frozenset({".mp4", ".m4v", ".mov"})
+
+
+
+def _advise_source_cache(path: str) -> bool:
+    """Request eviction of clean pages only; never read, write or remove media."""
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+        return False
+    fd = None
+    try:
+        # The transient admission retry may see a just-changed path. Do not
+        # follow a symlink or block opening a FIFO/device in that case.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def normalize_auto_sub_mode(value: Any) -> str:
@@ -382,6 +408,12 @@ async def generate_auto_sub_srt(
                 and deadline - loop.time() >= 6.0):
             from bot.utils.telemetry import reclaim_memory
 
+            if model_profile in ("low_ram", "ultra_low_ram"):
+                # A large downloaded source may still own clean filesystem
+                # cache. Request reclamation only after a real failed raw
+                # admission; the identical retry remains authoritative.
+                if await asyncio.to_thread(_advise_source_cache, video_path):
+                    LOGS.info("[autosub] Requested clean source cache release before memory retry.")
             await asyncio.to_thread(reclaim_memory, "autosub_preflight_retry")
             await asyncio.sleep(0.5)
             remaining = deadline - loop.time()

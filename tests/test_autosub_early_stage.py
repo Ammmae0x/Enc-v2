@@ -198,3 +198,60 @@ async def test_low_ram_wait_cancellation_releases_prefetch_hold(tmp_path, monkey
             await task
         worker.assert_not_awaited()
         assert dl_helpers._prefetch_memory_holds == 0
+
+
+@pytest.mark.parametrize(
+    "mode,source_profile,cmd_opts,worker_out,expected,worker_calls",
+    [
+        ("off", {"audio_streams": [{}]}, [], (None, None), None, 0),
+        ("soft", {"audio_streams": []}, [], (None, None), "no_audio", 0),
+        ("soft", {}, [], (None, None), "audio_unverified", 0),
+        ("soft", {"audio_streams": [{}]}, [], (None, None), "not_generated", 1),
+        ("soft", {"audio_streams": [{}]}, ["-sn"], ("/tmp/neutral.srt", None), "command_unchanged", 1),
+        ("soft", {"audio_streams": [{}]}, [], ("/tmp/neutral.srt", None), "planned", 1),
+        ("hard", {"audio_streams": [{}]}, ["-c:v", "copy"], (None, None), "skipped_stream_copy", 0),
+    ],
+)
+async def test_autosub_plan_status_does_not_claim_success_for_unchanged_command(
+    tmp_path, mode, source_profile, cmd_opts, worker_out, expected, worker_calls,
+):
+    ctx = context(tmp_path, mode=mode)
+    ctx._src_meta = source_profile
+    cmd = ["ffmpeg", "-i", ctx.dl, "-c:v", "libx265", *cmd_opts, ctx.out]
+    worker = AsyncMock(return_value=worker_out)
+    with patch.object(adaptive_brain, "is_enabled", return_value=False), patch.object(
+        job_timeline, "is_enabled", return_value=False
+    ), patch.object(preprocess_studio, "is_enabled", return_value=False), patch.object(
+        autosub_utils, "generate_auto_sub_srt", worker
+    ), patch.object(enc.tc, "_stream_copy", return_value="-c:v" in cmd_opts):
+        result = await enc._apply_media_os_encode_hooks(ctx, cmd, False, False)
+    assert worker.await_count == worker_calls
+    if expected is None:
+        assert "auto_sub_attempt" not in ctx.decisions
+    else:
+        assert ctx.decisions["auto_sub_attempt"] == {
+            "mode": mode, "profile": "low_ram", "status": expected,
+        }
+    if expected == "planned":
+        assert result != cmd
+        assert "/tmp/neutral.srt" in result
+        assert ctx.decisions["auto_sub_mode"] == "soft"
+    else:
+        assert result == cmd
+        assert "auto_sub_mode" not in ctx.decisions
+        assert not getattr(ctx, "autosub_note", None)
+
+
+async def test_autosub_plan_status_records_worker_exception_without_changing_encode(tmp_path):
+    ctx = context(tmp_path)
+    cmd = ["ffmpeg", "-i", ctx.dl, "-c:v", "libx265", ctx.out]
+    worker = AsyncMock(side_effect=RuntimeError("neutral test failure"))
+    with patch.object(adaptive_brain, "is_enabled", return_value=False), patch.object(
+        job_timeline, "is_enabled", return_value=False
+    ), patch.object(preprocess_studio, "is_enabled", return_value=False), patch.object(
+        autosub_utils, "generate_auto_sub_srt", worker
+    ):
+        result = await enc._apply_media_os_encode_hooks(ctx, cmd, False, False)
+    assert result == cmd
+    assert ctx.decisions["auto_sub_attempt"]["status"] == "error"
+    assert "auto_sub_mode" not in ctx.decisions

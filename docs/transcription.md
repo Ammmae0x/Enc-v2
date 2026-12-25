@@ -705,3 +705,16 @@ behavior rather than silently changing the requested model or plan.
 The VAD phase appears in the existing bounded numeric stage-memory log.
 This setting does not enable Auto-Sub itself and does not require any
 change to the default runtime behavior.
+
+For staged VAD, the helper gives best-effort `POSIX_FADV_DONTNEED` advice
+after each bounded private PCM read, as staging already did after durable
+writes. This avoids leaving all freshly read clean PCM pages resident
+when the VAD helper exits and recognition starts. Advice failure is
+nonfatal and creates no credit against the raw container headroom guard.
+On a local Linux disk-backed 11-window AMI fixture (9,846,398 staged
+bytes), a cold-cache inspection using `mincore` found 9.41 MiB of
+resident staged file pages after the ordinary VAD path and zero after
+read-side advice. VAD ranges were byte-identical. This is a measurement
+of private file page residency, not total container memory; kernel
+advice is best effort. A separate neutral speech CLI run retained
+byte-identical SRT/TXT.

@@ -16,15 +16,39 @@ from pathlib import Path
 
 import anitopy
 import psutil
-import pymediainfo
 
-try:
-    from PIL import Image, ImageFilter, ImageOps, ImageStat
-except ImportError:
-    Image = None
-    ImageFilter = None
-    ImageOps = None
-    ImageStat = None
+_PIL_NAMES = ("Image", "ImageFilter", "ImageOps", "ImageStat")
+
+
+def _lazy_pil(name: str):
+    if name in globals():
+        return globals()[name]
+    try:
+        from PIL import Image, ImageFilter, ImageOps, ImageStat
+
+        mapping = {
+            "Image": Image,
+            "ImageFilter": ImageFilter,
+            "ImageOps": ImageOps,
+            "ImageStat": ImageStat,
+        }
+        globals().update(mapping)
+        return mapping[name]
+    except ImportError:
+        for key in _PIL_NAMES:
+            globals()[key] = None
+        return None
+
+
+def __getattr__(name: str):
+    if name == "pymediainfo":
+        import pymediainfo as _pmi
+
+        globals()["pymediainfo"] = _pmi
+        return _pmi
+    if name in _PIL_NAMES:
+        return _lazy_pil(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 from bot import LOGS, ffmpeg_file, signal, version_file
 from bot.config import _bot
@@ -149,6 +173,8 @@ async def is_running(proc):
 
 async def info(file, full=False):
     try:
+        import pymediainfo
+
         out = await sync_to_async(
             pymediainfo.MediaInfo.parse, file, output="HTML", full=full
         )
@@ -1061,6 +1087,8 @@ def is_image_blank_or_black(img_path: str) -> bool:
     Check whether an extracted thumbnail is blank, black, or a flat fade screen.
     Returns True if the image should be rejected in favor of another candidate frame.
     """
+    Image = _lazy_pil("Image")
+    ImageStat = _lazy_pil("ImageStat")
     if not file_exists(img_path) or Image is None or ImageStat is None:
         return False
     try:
@@ -1130,6 +1158,9 @@ def _score_thumbnail_frame(img_path: str):
     Returns a float score (higher is sharper/more detailed) or None if the frame
     is near-black, blown-out white, or completely flat.
     """
+    Image = _lazy_pil("Image")
+    ImageFilter = _lazy_pil("ImageFilter")
+    ImageStat = _lazy_pil("ImageStat")
     if not file_exists(img_path) or Image is None or ImageStat is None:
         return None
     gray = None
@@ -1229,6 +1260,8 @@ def _normalize_telegram_jpeg(
 
     A supplied in-memory image is borrowed, never closed by this function.
     """
+    Image = _lazy_pil("Image")
+    ImageOps = _lazy_pil("ImageOps")
     if Image is None or (source_image is None and (not src_path or not file_exists(src_path))):
         return None
     import uuid
@@ -1335,6 +1368,7 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
 
 def prepare_hd_canvas(canvas, dst_path: str, mode: str = "hd") -> str | None:
     """Prepare a generated RGB canvas directly, leaving its lifetime to the caller."""
+    Image = _lazy_pil("Image")
     if Image is None or not isinstance(canvas, Image.Image) or canvas.mode != "RGB":
         return None
     if mode not in ("off", "hd"):
@@ -1749,6 +1783,7 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
     if not await file_io(file_exists, input_path):
         return None
     try:
+        Image = _lazy_pil("Image")
         if Image is not None:
             def _pil_resize():
                 with Image.open(input_path) as img:
@@ -1813,6 +1848,7 @@ async def prepare_thumbnail(
 
 
 def _probe_image_dimensions(path: str) -> tuple[int, int] | None:
+    Image = _lazy_pil("Image")
     if not path or not file_exists(path) or Image is None:
         return None
     img = None
@@ -1926,7 +1962,7 @@ async def prepare_hd_video_cover(
             )
             if not await file_io(file_exists, raw_frame):
                 return None
-            if Image is not None:
+            if _lazy_pil("Image") is not None:
                 normalized = await sync_to_async(
                     _normalize_telegram_jpeg,
                     raw_frame,

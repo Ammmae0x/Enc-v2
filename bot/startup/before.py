@@ -292,7 +292,13 @@ def load_mongo_media_os_stores(_filterdb) -> None:
 
 
 if conf.DATABASE_URL:
-    cluster = MongoClient(conf.DATABASE_URL)
+    cluster = MongoClient(
+        conf.DATABASE_URL,
+        maxPoolSize=5,
+        maxIdleTimeMS=60000,
+        serverSelectionTimeoutMS=10000,
+        connectTimeoutMS=10000,
+    )
     db = cluster[conf.DBNAME]
     queuedb = db["queue"]
     ffmpegdb = db["code"]

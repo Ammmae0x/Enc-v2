@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import json
 import math
 import os
@@ -122,12 +121,31 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
     return {
         "backend": backend,
         "model": model,
+        "model_profile": model_profile,
         "whisper_cli": whisper_cli,
         "vad_model": vad_model,
         "memory_mib": memory_mib,
         "max_duration": max_duration,
         "native_threads": native_threads,
     }
+
+
+def _select_stt_profile(cfg: dict[str, Any]) -> str:
+    explicit = cfg.get("profile")
+    if explicit:
+        return str(explicit)
+    if str(cfg.get("model_profile") or "") in ("low_ram", "ultra_low_ram"):
+        return "low_ram"
+    try:
+        from bot.utils.telemetry import read_container_memory
+
+        mem = read_container_memory(require_explicit_limit=True)
+        lim = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        if isinstance(lim, (int, float)) and 0 < lim <= (1024**3):
+            return "low_ram"
+    except Exception:
+        pass
+    return "accurate"
 
 
 def _build_transcribe_argv(
@@ -137,6 +155,7 @@ def _build_transcribe_argv(
     *,
     preflight: bool = False,
 ) -> list[str]:
+    stt_profile = _select_stt_profile(cfg)
     argv = [
         sys.executable,
         str(_SCRIPT_PATH),
@@ -147,10 +166,10 @@ def _build_transcribe_argv(
         str(cfg["backend"]),
         "--output-dir",
         str(out_dir),
-        # Keep the wider beam/short cores unless a short Low RAM preflight
-        # expressly selected the bounded balanced plan.
+        # Default Low RAM / <= 1 GiB runs to low_ram (beam_size=1) unless a
+        # short Low RAM preflight expressly selected the bounded balanced plan.
         "--profile",
-        cfg.get("profile", "accurate"),
+        stt_profile,
         "--memory-mib",
         str(cfg["memory_mib"]),
         "--max-duration",
@@ -323,7 +342,9 @@ async def generate_auto_sub_srt(
         # Low RAM-only worker cap. The container reserve is never changed.
         if (rc == 1 and "Transcription failed: Insufficient container memory headroom" in (stderr or "")
                 and deadline - loop.time() >= 6.0):
-            await asyncio.to_thread(gc.collect)
+            from bot.utils.telemetry import reclaim_memory
+
+            await asyncio.to_thread(reclaim_memory, "autosub_preflight_retry")
             await asyncio.sleep(0.5)
             remaining = deadline - loop.time()
             if remaining >= 5.0:
@@ -482,6 +503,12 @@ async def generate_auto_sub_srt(
     finally:
         if owns_dir and not keep_dir:
             await asyncio.to_thread(shutil.rmtree, work_dir, True)
+        try:
+            from bot.utils.telemetry import reclaim_memory
+
+            await asyncio.to_thread(reclaim_memory, "post_autosub")
+        except Exception:
+            pass
 
 
 async def _is_nonempty_file(path: str) -> bool:

@@ -884,10 +884,42 @@ async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             "reclaimed_bytes": total_bytes,
         }
 
+    if action == "memory/reclaim":
+        from bot.utils.telemetry import reclaim_memory
+
+        res = await asyncio.to_thread(reclaim_memory, "dashboard_ops")
+        return {"ok": True, **res}
+
+    if action == "tracemalloc":
+        from bot.utils.memory_forensics import (
+            snapshot_tracemalloc,
+            start_tracemalloc,
+            stop_tracemalloc,
+        )
+
+        sub = str(data.get("action") or "").strip().lower()
+        if sub == "start":
+            nframe = data.get("nframe", 5)
+            ttl_s = data.get("ttl_s", 600.0)
+            return await asyncio.to_thread(start_tracemalloc, nframe=nframe, ttl_s=ttl_s)
+        if sub == "snapshot":
+            top = data.get("top", 20)
+            return await asyncio.to_thread(snapshot_tracemalloc, top=top)
+        if sub == "stop":
+            return await asyncio.to_thread(stop_tracemalloc)
+        raise APIError("action must be 'start', 'snapshot', or 'stop'", 400)
+
     raise web.HTTPNotFound()
 
 
+def _reject_non_finite_json(token: str) -> None:
+    raise ValueError(f"Non-finite JSON constant not allowed: {token!r}")
+
+
 async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
+    import json
+    import tempfile
+
     global _last_backup_at
     if maintenance._backup_lock.locked():
         raise APIError("Backup generation already in progress", 409)
@@ -895,14 +927,25 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
         payload = await db_utils.export_portable_backup()
 
         def _pack(data: dict[str, Any]) -> bytes:
-            raw = backup_utils.serialize_backup_json(data).encode("utf-8")
-            return gzip.compress(raw, compresslevel=5)
+            encoder = json.JSONEncoder(
+                indent=2,
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            with tempfile.SpooledTemporaryFile(max_size=512 * 1024) as spooled:
+                with gzip.GzipFile(fileobj=spooled, mode="wb", compresslevel=5) as gz:
+                    for chunk in encoder.iterencode(data):
+                        gz.write(chunk.encode("utf-8"))
+                    gz.write(b"\n")
+                spooled.seek(0)
+                return spooled.read()
 
+        warnings = list(payload.get("export_warnings") or [])
         compressed = await asyncio.to_thread(_pack, payload)
+        del payload
         stamp = datetime.now(UTC)
         _last_backup_at = stamp.isoformat()
         filename = f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"
-        warnings = list(payload.get("export_warnings") or [])
         if warnings:
             from bot import LOGS
 
@@ -912,6 +955,9 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
                 len(warnings),
                 "; ".join(warnings[:3]),
             )
+        from bot.utils.telemetry import reclaim_memory
+
+        await asyncio.to_thread(reclaim_memory, "post_backup")
         return compressed, filename, warnings
 
 
@@ -921,6 +967,7 @@ async def build_gzip_backup() -> tuple[bytes, str]:
 
 
 _MAX_BACKUP = 8 << 20
+_RESTORE_CHUNK_BYTES = 65536
 
 
 def _decode_backup(content, filename):
@@ -934,14 +981,25 @@ def _decode_backup(content, filename):
                 content = stream.read(_MAX_BACKUP + 1)
         if len(content) > _MAX_BACKUP:
             raise APIError("Expanded backup exceeds 8 MiB", 413)
-        raw = json.loads(content.decode("utf-8-sig"))
-        json.dumps(raw, allow_nan=False)
+        raw = json.loads(content.decode("utf-8-sig"), parse_constant=_reject_non_finite_json)
         valid, error, bundle = backup_utils.validate_backup_payload(raw)
     except (OSError, EOFError, zlib.error, RecursionError, ValueError, TypeError) as exc:
         raise APIError("Invalid JSON or gzip backup") from exc
     if not valid:
         raise APIError(error)
     return bundle
+
+
+async def _read_part_bounded(part, max_bytes: int) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = await part.read_chunk(_RESTORE_CHUNK_BYTES)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            raise APIError("Provide an upload of at most 8 MiB", 413)
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 async def restore_upload(request):
@@ -963,9 +1021,11 @@ async def restore_upload(request):
             filename = (part.filename or "").lower()
             if not filename.endswith((".json", ".json.gz")):
                 raise APIError("Choose a .json or .json.gz backup")
-            fields["file"] = await asyncio.to_thread(_decode_backup, await part.read(), filename)
+            raw_bytes = await _read_part_bounded(part, _MAX_BACKUP)
+            fields["file"] = await asyncio.to_thread(_decode_backup, raw_bytes, filename)
+            del raw_bytes
         else:
-            fields[part.name] = (await part.read()).decode()
+            fields[part.name] = (await _read_part_bounded(part, 64)).decode()
     mode = fields.get("mode", "merge")
     dry_run = fields.get("dry_run", "true")
     if "file" not in fields or mode not in ("merge", "replace") or dry_run not in ("true", "false"):
@@ -989,20 +1049,26 @@ async def restore_upload(request):
         elif not low_url.startswith("magnet:"):
             raise APIError("Unsupported URL scheme in backup entry", 400)
 
-    for _, entry, _ in bundle["queue"]:
-        await _check_entry_url(entry)
-    for row in (bundle.get("quarantine") or {}).values():
-        rec = row.get("record") if isinstance(row, dict) else None
-        if isinstance(rec, dict) and rec.get("job_entry"):
-            await _check_entry_url(rec["job_entry"])
-    for rec in (bundle.get("failed_jobs") or []):
-        if isinstance(rec, dict) and rec.get("job_entry"):
-            await _check_entry_url(rec["job_entry"])
-    if dry_run == "true":
-        preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
-        return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}
-    summary = await backup_utils.restore_portable_backup(bundle, mode=mode)
-    return {"ok": True, "dry_run": False, "summary": summary}
+    try:
+        for _, entry, _ in bundle["queue"]:
+            await _check_entry_url(entry)
+        for row in (bundle.get("quarantine") or {}).values():
+            rec = row.get("record") if isinstance(row, dict) else None
+            if isinstance(rec, dict) and rec.get("job_entry"):
+                await _check_entry_url(rec["job_entry"])
+        for rec in (bundle.get("failed_jobs") or []):
+            if isinstance(rec, dict) and rec.get("job_entry"):
+                await _check_entry_url(rec["job_entry"])
+        if dry_run == "true":
+            preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
+            return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}
+        summary = await backup_utils.restore_portable_backup(bundle, mode=mode)
+        return {"ok": True, "dry_run": False, "summary": summary}
+    finally:
+        fields.clear()
+        from bot.utils.telemetry import reclaim_memory
+
+        await asyncio.to_thread(reclaim_memory, "post_restore")
 
 
 def _extract_entry_host(entry: Any, meta: Any) -> str:

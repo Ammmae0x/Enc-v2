@@ -964,39 +964,58 @@ async def deliver(ctx: tc.TranscodeJob):
                 tc._bot, ctx.dl, ctx.out, want_sheet=want_sheet
             )
             try:
+                from bot.utils.telemetry import (
+                    should_serialize_stage3,
+                    wait_for_stage3_ram_gate,
+                )
+
+                _serialize_s3 = should_serialize_stage3()
                 if want_sheet and preview_sources.can_share_frames:
-                    # The gallery and sheet can only reuse frames from the same source.
-                    try:
-                        from bot.utils.screenshot_utils import generate_screenshots
-                        from bot.utils.sheet_utils import get_sheet_frame_semaphore
+                    if await wait_for_stage3_ram_gate("shared_frame_pool"):
+                        # The gallery and sheet can only reuse frames from the same source.
+                        try:
+                            from bot.utils.screenshot_utils import generate_screenshots
+                            from bot.utils.sheet_utils import get_sheet_frame_semaphore
 
-                        _shared_pool_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"fpool_{tc.uuid.uuid4().hex[:10]}")
-                        await tc.asyncio.to_thread(tc.os.makedirs, _shared_pool_dir, exist_ok=True)
-                        async with get_sheet_frame_semaphore():
-                            _shared_pool_frames = await tc.asyncio.wait_for(
-                                generate_screenshots(
-                                    video_path=preview_sources.screenshot_path,
-                                    title=ctx.name,
-                                    count=16,
-                                    work_dir=_shared_pool_dir,
-                                    overlay_timestamps=False,
-                                ),
-                                timeout=90.0,
-                            )
-                    except Exception as _pool_exc:
-                        tc.LOGS.debug(f"[thing] Shared frame pool skipped: {_pool_exc}")
-                        _shared_pool_frames = []
+                            _shared_pool_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"fpool_{tc.uuid.uuid4().hex[:10]}")
+                            await tc.asyncio.to_thread(tc.os.makedirs, _shared_pool_dir, exist_ok=True)
+                            async with get_sheet_frame_semaphore():
+                                _shared_pool_frames = await tc.asyncio.wait_for(
+                                    generate_screenshots(
+                                        video_path=preview_sources.screenshot_path,
+                                        title=ctx.name,
+                                        count=16,
+                                        work_dir=_shared_pool_dir,
+                                        overlay_timestamps=False,
+                                    ),
+                                    timeout=90.0,
+                                )
+                        except Exception as _pool_exc:
+                            tc.LOGS.debug(f"[thing] Shared frame pool skipped: {_pool_exc}")
+                            _shared_pool_frames = []
 
-                post_tasks = [_run_gallery()]
+                async def _gated_gallery():
+                    if _shared_pool_frames or await wait_for_stage3_ram_gate("gallery"):
+                        await _run_gallery()
+
+                async def _gated_sample():
+                    if await wait_for_stage3_ram_gate("auto_sample"):
+                        await _run_auto_sample()
+
+                async def _gated_sheet():
+                    if _shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
+                        await _run_auto_sheet()
+
+                post_tasks = [_gated_gallery()]
                 if want_sample:
-                    post_tasks.append(_run_auto_sample())
+                    post_tasks.append(_gated_sample())
                 if want_sheet:
-                    post_tasks.append(_run_auto_sheet())
+                    post_tasks.append(_gated_sheet())
                 if _want_dl_mi and not _mi_fetched:
                     post_tasks.append(_fetch_dl_mi())
                 if len(post_tasks) == 1:
                     await post_tasks[0]
-                elif getattr(tc.conf, "IS_RAILWAY", False):
+                elif _serialize_s3:
                     for _pt in post_tasks:
                         await _pt
                 else:
@@ -1382,7 +1401,9 @@ async def cleanup(ctx: tc.TranscodeJob):
                 await tc._maybe_send_run_recap(_digest_chat)
     if ctx.queue_id is not None or ctx.download_ready or ctx.encode is not None:
         try:
-            await tc.asyncio.to_thread(tc.gc.collect)
+            from bot.utils.telemetry import reclaim_memory
+
+            await tc.asyncio.to_thread(reclaim_memory, "post_encode")
         except Exception:
             pass
     if not getattr(tc._bot, "shutting_down", False):

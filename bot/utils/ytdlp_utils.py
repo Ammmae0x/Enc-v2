@@ -346,9 +346,9 @@ def effective_concurrent_fragments(requested: Any = None, *, url: str = "") -> i
         policy = media_registry.get_host_policy(url)
         target = min(target, policy.concurrent_fragments)
     try:
-        from bot.utils.telemetry import read_container_memory
+        from bot.utils.telemetry import is_low_ram_container, read_container_memory
 
-        mem = read_container_memory()
+        mem = read_container_memory(cache_ttl_s=0.5)
         pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
         avail_bytes = mem.get("available_bytes")
         if avail_bytes is None:
@@ -359,6 +359,14 @@ def effective_concurrent_fragments(requested: Any = None, *, url: str = "") -> i
             return 1
         if pct >= 82.0 or (avail_bytes is not None and avail_bytes < (200 << 20)):
             return min(target, 2)
+        if is_low_ram_container():
+            try:
+                from bot.workers.encoders.encode import get_all_active_encoders
+
+                if get_all_active_encoders():
+                    target = min(target, 2)
+            except Exception:
+                pass
         if pct >= 75.0 or (avail_bytes is not None and avail_bytes < (300 << 20)):
             return min(target, 4)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):

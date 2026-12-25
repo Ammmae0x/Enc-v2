@@ -52,10 +52,10 @@ _PRI_NAMES = {
 
 _UNDO_SNAPSHOT: dict[str, Any] | None = None
 _QFILTER_TOKENS: OrderedDict[str, dict[str, Any]] = OrderedDict()
-_QFILTER_TOKEN_CAP = 128
+_QFILTER_TOKEN_CAP = 32
 _QFILTER_TOKEN_TTL = 1800.0
 _COMPLETED_QIDS: OrderedDict[Any, int] = OrderedDict()
-_COMPLETED_QID_CAP = 2048
+_COMPLETED_QID_CAP = 512
 _LEDGER_SEQ: int = 0
 
 
@@ -433,6 +433,24 @@ def save_queue_undo_snapshot(
     return snap
 
 
+def clear_undo_snapshot_on_pressure(threshold_pct: float = 80.0) -> bool:
+    """Drop `_UNDO_SNAPSHOT` when container memory pressure meets or exceeds `threshold_pct`."""
+    global _UNDO_SNAPSHOT
+    if _UNDO_SNAPSHOT is None:
+        return False
+    try:
+        from bot.utils.telemetry import read_container_memory
+
+        mem = read_container_memory()
+        pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
+        if pct >= float(threshold_pct):
+            _UNDO_SNAPSHOT = None
+            return True
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        pass
+    return False
+
+
 def peek_queue_undo_snapshot(
     *,
     max_age_s: float = 600.0,
@@ -441,6 +459,8 @@ def peek_queue_undo_snapshot(
     """Return current undo snapshot if present and within `max_age_s`, else None."""
     global _UNDO_SNAPSHOT
     if _UNDO_SNAPSHOT is None:
+        return None
+    if clear_undo_snapshot_on_pressure(80.0):
         return None
     ref = time.time() if now is None else float(now)
     if (ref - float(_UNDO_SNAPSHOT.get("ts", 0.0))) > float(max_age_s):

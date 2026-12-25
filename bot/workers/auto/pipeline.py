@@ -719,6 +719,7 @@ class UploadPipelineManager:
                         pass
                 self._active_upload_binding = None
                 self._active_ctx = ctx
+                became_idle = False
                 try:
                     if self._custom_processor is not None:
                         try:
@@ -747,10 +748,18 @@ class UploadPipelineManager:
                         and self._queue.empty()
                         and not self._in_flight_qids
                     ):
+                        became_idle = True
                         self._idle_event.set()
                         if not _bot.queue and not _bot.shutting_down:
                             from bot.utils.webhook_utils import emit
                             emit("queue_drained")
+                if became_idle and not getattr(_bot, "shutting_down", False) and self._custom_processor is None:
+                    try:
+                        from bot.utils.telemetry import reclaim_memory
+
+                        await asyncio.to_thread(reclaim_memory, "pipeline_idle")
+                    except Exception:
+                        pass
         except asyncio.CancelledError:
             raise
         finally:
@@ -1270,7 +1279,9 @@ class UploadPipelineManager:
                             gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
                             await file_io(os.makedirs, gal_owned_dir, exist_ok=True)
                             dur_ref = preview_sources.screenshot_duration(out_profile, ctx.input_duration)
-                            gal_sem = asyncio.Semaphore(2)
+                            from bot.utils.telemetry import should_serialize_stage3
+
+                            gal_sem = asyncio.Semaphore(1 if should_serialize_stage3() else 2)
 
                             async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
                                 async with gal_sem:
@@ -1475,42 +1486,61 @@ class UploadPipelineManager:
                         _bot, ctx.dl_to_clean, ctx.out, want_sheet=want_sheet
                     )
                     try:
+                        from bot.utils.telemetry import (
+                            should_serialize_stage3,
+                            wait_for_stage3_ram_gate,
+                        )
+
+                        serialize_s3 = should_serialize_stage3()
                         if want_sheet and preview_sources.can_share_frames:
-                            try:
-                                from bot.utils.screenshot_utils import (
-                                    generate_screenshots,
-                                )
-                                from bot.utils.sheet_utils import (
-                                    get_sheet_frame_semaphore,
-                                )
-
-                                shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
-                                await file_io(os.makedirs, shared_pool_dir, exist_ok=True)
-                                async with get_sheet_frame_semaphore():
-                                    shared_pool_frames = await asyncio.wait_for(
-                                        generate_screenshots(
-                                            video_path=preview_sources.screenshot_path,
-                                            title=ctx.name,
-                                            count=16,
-                                            work_dir=shared_pool_dir,
-                                            overlay_timestamps=False,
-                                        ),
-                                        timeout=90.0,
+                            if await wait_for_stage3_ram_gate("shared_frame_pool"):
+                                try:
+                                    from bot.utils.screenshot_utils import (
+                                        generate_screenshots,
                                     )
-                            except Exception as pool_exc:
-                                LOGS.debug(f"[pipeline] Shared frame pool skipped: {pool_exc}")
-                                shared_pool_frames = []
+                                    from bot.utils.sheet_utils import (
+                                        get_sheet_frame_semaphore,
+                                    )
 
-                        post_tasks = [_run_gallery()]
+                                    shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
+                                    await file_io(os.makedirs, shared_pool_dir, exist_ok=True)
+                                    async with get_sheet_frame_semaphore():
+                                        shared_pool_frames = await asyncio.wait_for(
+                                            generate_screenshots(
+                                                video_path=preview_sources.screenshot_path,
+                                                title=ctx.name,
+                                                count=16,
+                                                work_dir=shared_pool_dir,
+                                                overlay_timestamps=False,
+                                            ),
+                                            timeout=90.0,
+                                        )
+                                except Exception as pool_exc:
+                                    LOGS.debug(f"[pipeline] Shared frame pool skipped: {pool_exc}")
+                                    shared_pool_frames = []
+
+                        async def _gated_gallery() -> None:
+                            if shared_pool_frames or await wait_for_stage3_ram_gate("gallery"):
+                                await _run_gallery()
+
+                        async def _gated_sample() -> None:
+                            if await wait_for_stage3_ram_gate("auto_sample"):
+                                await _run_auto_sample()
+
+                        async def _gated_sheet() -> None:
+                            if shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
+                                await _run_auto_sheet()
+
+                        post_tasks = [_gated_gallery()]
                         if want_sample:
-                            post_tasks.append(_run_auto_sample())
+                            post_tasks.append(_gated_sample())
                         if want_sheet:
-                            post_tasks.append(_run_auto_sheet())
+                            post_tasks.append(_gated_sheet())
                         if want_dl_mi and not mi_fetched:
                             post_tasks.append(_fetch_dl_mi())
                         if len(post_tasks) == 1:
                             await post_tasks[0]
-                        elif getattr(conf, "IS_RAILWAY", False):
+                        elif serialize_s3:
                             for _pt in post_tasks:
                                 await _pt
                         else:

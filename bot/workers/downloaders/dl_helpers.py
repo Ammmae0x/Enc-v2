@@ -573,9 +573,13 @@ class PrefetchManager:
         try:
             from bot.utils.telemetry import read_container_memory
 
-            mem = read_container_memory()
+            limit = _effective_prefetch_max_ram_pct()
+            try:
+                mem = read_container_memory(cache_ttl_s=0.5)
+            except TypeError:
+                mem = read_container_memory()
             pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
-            if pct >= 70.0:
+            if limit > 0 and pct >= limit:
                 return "high_ram"
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             pass
@@ -828,17 +832,30 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
     return file_list
 
 
+def _effective_prefetch_max_ram_pct() -> float:
+    from bot.config import _bot
+    from bot.utils.telemetry import is_low_ram_container
+
+    raw = getattr(_bot, "prefetch_max_ram_pct", None)
+    if raw is None:
+        return 70.0 if is_low_ram_container() else 80.0
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return 70.0 if is_low_ram_container() else 80.0
+
+
 async def _wait_prefetch_memory(current):
     from bot.config import _bot
     from bot.utils.telemetry import read_container_memory
     from bot.workers.encoders.encode import get_all_active_encoders
 
     while current() and not getattr(_bot, "shutting_down", False):
-        limit = getattr(_bot, "prefetch_max_ram_pct", 80)
+        limit = _effective_prefetch_max_ram_pct()
         if not limit or not get_all_active_encoders():
             return True
         try:
-            memory = read_container_memory()
+            memory = read_container_memory(cache_ttl_s=0.5)
             if memory.get("pressure_pct", memory["pct"]) < limit:
                 return True
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):

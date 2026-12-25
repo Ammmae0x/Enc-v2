@@ -1,8 +1,6 @@
 import asyncio
 import copy
 
-from feedparser import parse as feedparse
-
 from bot import pyro, rss_dict_lock
 from bot.config import _bot, conf
 from bot.workers.auto.schedule import addjob, scheduler
@@ -19,6 +17,12 @@ from .bot_utils import (
 from .db_utils import save2db2
 from .log_utils import log
 from .msg_utils import send_rss
+
+
+def feedparse(*args, **kwargs):
+    from feedparser import parse as _parse
+
+    return _parse(*args, **kwargs)
 
 RSS_JOB_ID = "0"
 _rss_poll_slot = asyncio.Lock()

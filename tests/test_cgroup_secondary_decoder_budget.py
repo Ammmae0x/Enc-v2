@@ -69,7 +69,7 @@ def test_local_overlay_output_is_unchanged(tmp_path):
               "-crf", "28", "-threads", "2"]
     before, after = tmp_path / "before.mp4", tmp_path / "after.mp4"
     subprocess.run(common + [str(before)], check=True, timeout=30)
-    tuned, _ = apply_cgroup_tune(common + [str(after)], cgroup_mem_bytes=1024**3, cgroup_vcpus=2)
+    tuned, _ = apply_cgroup_tune(common + [str(after)], cgroup_mem_bytes=4 * 1024**3, cgroup_vcpus=2)
     indexes = [i for i, v in enumerate(tuned) if v == "-i"]
     assert tuned[indexes[0]+2:indexes[1]] == ["-threads:v", "2"]
     subprocess.run(tuned, check=True, timeout=30)

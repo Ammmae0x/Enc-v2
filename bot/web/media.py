@@ -35,6 +35,7 @@ THUMB_MAX_BYTES = 512 * 1024
 THUMB_MAX_ATTEMPTS = 4
 THUMB_CACHE_MAX_BYTES = 8 * 1024 * 1024
 THUMB_CACHE_MAX_ITEMS = 64
+LIVE_COMPARISON_MAX_BYTES = 262 * 1024
 slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
 thumbs = OrderedDict()
 
@@ -58,7 +59,44 @@ NO_CACHE_HEADERS = {
 preview_cache = None
 comparison = None
 live_comparison = None
+_live_comparison_at: float | None = None
 last_pair = None
+
+
+def _thumb_cache_limits() -> tuple[int, int]:
+    try:
+        from bot.utils.telemetry import is_low_ram_container
+
+        if is_low_ram_container():
+            return min(THUMB_CACHE_MAX_BYTES, 2 * 1024 * 1024), min(THUMB_CACHE_MAX_ITEMS, 32)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        pass
+    return THUMB_CACHE_MAX_BYTES, THUMB_CACHE_MAX_ITEMS
+
+
+def prune_transient_caches(
+    *,
+    active_streams_count: int | None = None,
+    max_age_s: float = 60.0,
+) -> dict[str, bool]:
+    """Clear `preview_cache` and `live_comparison` when no streams are active or entries exceed `max_age_s`."""
+    global preview_cache, live_comparison, _live_comparison_at
+    now = time.monotonic()
+    cleared_preview = False
+    cleared_compare = False
+    no_streams = active_streams_count is not None and active_streams_count <= 0
+    if preview_cache is not None:
+        extracted_at = float(preview_cache[2]) if len(preview_cache) >= 3 else 0.0
+        if no_streams or (now - extracted_at) > max_age_s:
+            preview_cache = None
+            cleared_preview = True
+    if live_comparison is not None:
+        stored_at = _live_comparison_at if _live_comparison_at is not None else 0.0
+        if no_streams or (now - stored_at) > max_age_s:
+            live_comparison = None
+            _live_comparison_at = None
+            cleared_compare = True
+    return {"preview_cleared": cleared_preview, "live_comparison_cleared": cleared_compare}
 
 
 def _history_locator(row, prefix="output"):
@@ -183,8 +221,9 @@ def _cache_thumbnail(key, data, mime):
     thumbs.move_to_end(key)
     # Keep the former 16 × 512 KiB memory ceiling, but let small images
     # cover a full History page rather than evicting after the 16th image.
+    max_bytes, max_items = _thumb_cache_limits()
     total = sum(len(row[1]) for row in thumbs.values())
-    while len(thumbs) > THUMB_CACHE_MAX_ITEMS or total > THUMB_CACHE_MAX_BYTES:
+    while len(thumbs) > max_items or total > max_bytes:
         _, removed = thumbs.popitem(last=False)
         total -= len(removed[1])
 
@@ -826,7 +865,7 @@ def _current_comparison_pair(*, live=False):
 
 
 async def compare(request):
-    global live_comparison
+    global live_comparison, _live_comparison_at
     if request.query.get("saved") == "1":
         # The completed report is published as one immutable-by-convention
         # snapshot. It does not need to wait for a live FFmpeg extraction.
@@ -926,5 +965,14 @@ async def compare(request):
         ):
             raise web.HTTPConflict()
         if fp == after:
-            live_comparison = (cache_key, images)
+            def _frame_raw_bytes(val) -> int:
+                if isinstance(val, str) and "," in val:
+                    b64 = val.split(",", 1)[1]
+                    pad = 2 if b64.endswith("==") else (1 if b64.endswith("=") else 0)
+                    return max(0, (len(b64) * 3) // 4 - pad)
+                return len(val) if isinstance(val, (bytes, bytearray, str)) else 0
+
+            if all(_frame_raw_bytes(v) <= LIVE_COMPARISON_MAX_BYTES for v in images.values()):
+                live_comparison = (cache_key, images)
+                _live_comparison_at = time.monotonic()
         return web.json_response(images, headers=NO_CACHE_HEADERS)

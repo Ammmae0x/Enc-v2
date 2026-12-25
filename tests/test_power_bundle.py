@@ -400,8 +400,8 @@ def test_reconcile_prefetch_delete_pause_ram_and_reorder(tmp_path, monkeypatch):
     res2 = pm.reconcile_prefetch_with_queue(q2, active_qid=(1, "active"))
     assert (1, "almost") not in res2["cancelled"]
 
-    # High RAM (>=70%) suppresses and cancels non-active in-flight
-    monkeypatch.setattr("bot.utils.telemetry.read_container_memory", lambda: {"pct": 75.0})
+    # High RAM (>= unified prefetch_max_ram_pct, default 80% / 70% on <=1 GiB) suppresses and cancels non-active in-flight
+    monkeypatch.setattr("bot.utils.telemetry.read_container_memory", lambda: {"pct": 85.0})
     res3 = pm.reconcile_prefetch_with_queue(q2, active_qid=(1, "active"))
     assert res3["suppressed"] is not None
     assert (1, "almost") in res3["cancelled"]

@@ -1,12 +1,26 @@
 import time
 
-from quote import quote
-from random_word import RandomWords
-
 from .emojis import enmoji
 
 
+def __getattr__(name: str):
+    if name == "RandomWords":
+        from random_word import RandomWords
+
+        globals()["RandomWords"] = RandomWords
+        return RandomWords
+    if name == "quote":
+        from quote import quote
+
+        globals()["quote"] = quote
+        return quote
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def enquotes():
+    rw_cls = globals().get("RandomWords") or __getattr__("RandomWords")
+    quote_fn = globals().get("quote") or __getattr__("quote")
+
     em = enmoji()
     res = ""
     output = ""
@@ -18,9 +32,9 @@ def enquotes():
         try:
             if (time.time() - start) >= 4:
                 return f"{em} **Nubuki-all:** `The feature 'quote' is currently broken, and has therefore been temporarily disabled.`"
-            r = RandomWords()
+            r = rw_cls()
             w = r.get_random_word()
-            res = quote(w, limit=1)
+            res = quote_fn(w, limit=1)
             if res:
                 result = res[-1]["quote"]
                 result2 = res[-1]["author"]

@@ -9,10 +9,24 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageStat
-
 from bot.config import _bot
 from bot.utils.file_io import file_io, temporary_directory
+
+
+def _lazy_pil(name: str):
+    if name in globals():
+        return globals()[name]
+    from PIL import Image, ImageStat
+
+    mapping = {"Image": Image, "ImageStat": ImageStat}
+    globals().update(mapping)
+    return mapping[name]
+
+
+def __getattr__(name: str):
+    if name in ("Image", "ImageStat"):
+        return _lazy_pil(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 _EXCLUDED_CHAPTER_RE = re.compile(
     r"\b(op\d*|opening|ed\d*|ending|ncop\d*|nced\d*|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
@@ -258,6 +272,8 @@ def format_chapters_token(
 
 
 def luminance(path):
+    Image = _lazy_pil("Image")
+    ImageStat = _lazy_pil("ImageStat")
     try:
         with Image.open(path) as image, image.convert("L") as gray:
             return ImageStat.Stat(gray).mean[0]
@@ -303,6 +319,8 @@ def _score_thumbnail_frame(path: str) -> float | None:
     """Score a candidate frame: reward sharpness + contrast, penalize black (<25) and white (>235)."""
     from PIL import ImageFilter
 
+    Image = _lazy_pil("Image")
+    ImageStat = _lazy_pil("ImageStat")
     try:
         with Image.open(path) as img, img.convert("L") as gray:
             gray_stat = ImageStat.Stat(gray)
@@ -330,6 +348,7 @@ def _save_telegram_jpeg(src_path: str, out_thumb: str) -> str | None:
     """Save winning frame as Telegram-compatible JPEG (<=320px max side, <200 KiB), closing all handles."""
     import io
 
+    Image = _lazy_pil("Image")
     max_bytes = 200 * 1024
     try:
         with Image.open(src_path) as img, img.convert("RGB") as rgb:

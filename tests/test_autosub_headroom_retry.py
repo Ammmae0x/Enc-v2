@@ -114,7 +114,8 @@ async def test_short_balanced_plan_only_for_explicit_low_ram(tmp_path, monkeypat
         srt, _ = await autosub_utils.generate_auto_sub_srt(str(source), model_profile=profile, out_dir=str(dest))
     assert srt
     selections = [c.args[0][c.args[0].index('--profile') + 1] for c in runner.await_args_list]
-    assert selections == (['accurate', 'balanced', 'balanced'] if expected_balanced else ['accurate', 'accurate'])
+    base_profile = 'low_ram' if profile == 'low_ram' else 'accurate'
+    assert selections == ([base_profile, 'balanced', 'balanced'] if expected_balanced else [base_profile, base_profile])
     assert all(c.args[0][c.args[0].index('--memory-mib') + 1] == cap for c in runner.await_args_list)
 
 

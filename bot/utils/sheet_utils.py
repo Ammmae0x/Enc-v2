@@ -37,19 +37,57 @@ from bot.utils.screenshot_utils import (
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.ui_utils import clamp_telegram_caption, html_escape, nsfw_delivery_caption, utf16_len
 
-try:
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
-except ImportError:
-    Image = None
-    ImageDraw = None
-    ImageFont = None
-    ImageOps = None
+_PIL_NAMES = ("Image", "ImageDraw", "ImageFont", "ImageOps")
+
+
+def _lazy_pil(name: str):
+    if name in globals():
+        return globals()[name]
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+        mapping = {
+            "Image": Image,
+            "ImageDraw": ImageDraw,
+            "ImageFont": ImageFont,
+            "ImageOps": ImageOps,
+        }
+        globals().update(mapping)
+        return mapping[name]
+    except ImportError:
+        for key in _PIL_NAMES:
+            globals()[key] = None
+        return None
+
+
+def __getattr__(name: str):
+    if name in _PIL_NAMES:
+        return _lazy_pil(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _GRID_RE = re.compile(r"^(\d+)[x×](\d+)$", re.IGNORECASE)
 _TG_PHOTO_MAX_BYTES = 9_500_000
 _TG_PHOTO_MAX_DIM_SUM = 9800
 _TG_PHOTO_MAX_ASPECT = 19.0
 _SHEET_FRAME_SEMS: dict[int, asyncio.Semaphore] = {}
+
+
+def _sheet_frame_concurrency() -> int:
+    from bot.config import conf
+
+    if getattr(conf, "IS_RAILWAY", False):
+        return 1
+    try:
+        from bot.utils.telemetry import read_container_memory
+
+        mem = read_container_memory(require_explicit_limit=True)
+        lim = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        if isinstance(lim, (int, float)) and 0 < lim <= (1024**3):
+            return 1
+    except Exception:
+        pass
+    return 2
 
 
 def get_sheet_frame_semaphore() -> asyncio.Semaphore:
@@ -62,7 +100,7 @@ def get_sheet_frame_semaphore() -> asyncio.Semaphore:
     if sem is None:
         if len(_SHEET_FRAME_SEMS) > 8:
             _SHEET_FRAME_SEMS.clear()
-        sem = asyncio.Semaphore(2)
+        sem = asyncio.Semaphore(_sheet_frame_concurrency())
         _SHEET_FRAME_SEMS[loop_key] = sem
     return sem
 
@@ -126,6 +164,7 @@ def parse_sheet_args(args: str | None) -> tuple[SheetOptions, list[str]]:
 
 
 def _load_sheet_font(size: int):
+    ImageFont = _lazy_pil("ImageFont")
     if ImageFont is None:
         return None
     for candidate in (
@@ -172,6 +211,7 @@ class _UnreadableSheetFrame(ValueError):
 
 @contextmanager
 def _open_sheet_frame(path, tile_size=None):
+    Image = _lazy_pil("Image")
     try:
         image = Image.open(path)
     except OSError as exc:
@@ -214,6 +254,9 @@ def render_contact_sheet(
     as_png: bool = False,
 ) -> str:
     """Composite extracted frames + dark metadata banner into one contact sheet image."""
+    Image = _lazy_pil("Image")
+    ImageDraw = _lazy_pil("ImageDraw")
+    ImageOps = _lazy_pil("ImageOps")
     if Image is None or ImageDraw is None:
         raise RuntimeError("Pillow is required for /sheet generation.")
 
@@ -589,6 +632,7 @@ async def upload_contact_sheet(
 
     photo_mode = get_hd_photo_mode()
     send_as_doc = as_doc or (photo_mode == "document") or (await file_io(os.path.getsize, sheet_path) > _TG_PHOTO_MAX_BYTES)
+    Image = _lazy_pil("Image") if not send_as_doc else None
     if not send_as_doc and Image is not None:
         try:
             def _exceeds_tg_photo_dims(path: str) -> bool:

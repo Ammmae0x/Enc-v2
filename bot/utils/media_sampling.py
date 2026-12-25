@@ -310,16 +310,18 @@ async def sample(cmd, out, dest, start, length):
     ):
         raise ValueError("Unsupported sample template")
     if "libx265" in args:
-        params = "pools=none:frame-threads=1:lookahead-threads=1"
+        params = "pools=none:frame-threads=1:lookahead-threads=1:rc-lookahead=10"
         if "-x265-params" in args:
             args[args.index("-x265-params") + 1] += ":" + params
         else:
             args.extend(["-x265-params", params])
     if "libsvtav1" in args:
         if "-svtav1-params" in args:
-            args[args.index("-svtav1-params") + 1] += ":lp=1"
+            args[args.index("-svtav1-params") + 1] += ":lp=1:lookahead=8"
         else:
-            args.extend(["-svtav1-params", "lp=1"])
+            args.extend(["-svtav1-params", "lp=1:lookahead=8"])
+    if "libx264" in args or "libx264rgb" in args:
+        args.extend(["-rc-lookahead", "8"])
     await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120, encode_sample=True)
     return (await file_io(os.stat, dest)).st_size * 8 / length
 

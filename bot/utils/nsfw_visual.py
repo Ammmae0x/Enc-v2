@@ -323,9 +323,21 @@ async def _prepare_model_cache(mode, timeout):
         await _reap_worker(proc, task)
 
 
+def _has_active_encoders() -> bool:
+    try:
+        from bot.workers.encoders.encode import get_all_active_encoders
+
+        return bool(get_all_active_encoders())
+    except Exception:
+        return False
+
+
 async def warm_visual_model(mode):
     """Use the existing startup grace period to avoid consuming scan time later."""
     if mode not in ("balanced", "thorough") or sys.platform != "linux" or _SLOT.locked():
+        return
+    if _has_active_encoders():
+        LOG.info("Visual NSFW cache warmup skipped while an encoder is active")
         return
     try:
         if not importlib.util.find_spec("onnxruntime") or not _headroom(256):
@@ -336,7 +348,7 @@ async def warm_visual_model(mode):
         async with _SLOT:
             for chosen in (("thorough", "balanced") if mode == "thorough" else ("balanced",)):
                 remaining = deadline - time.monotonic()
-                if remaining < 5 or not _headroom(256):
+                if remaining < 5 or not _headroom(256) or _has_active_encoders():
                     break
                 try:
                     prepared = await _prepare_model_cache(chosen, remaining)

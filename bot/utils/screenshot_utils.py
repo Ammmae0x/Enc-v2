@@ -21,13 +21,33 @@ from bot.utils.os_utils import (
     sanitize_filename,
 )
 
-try:
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
-except ImportError:
-    Image = None
-    ImageDraw = None
-    ImageFont = None
-    ImageOps = None
+_PIL_NAMES = ("Image", "ImageDraw", "ImageFont", "ImageOps")
+
+
+def _lazy_pil(name: str):
+    if name in globals():
+        return globals()[name]
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+        mapping = {
+            "Image": Image,
+            "ImageDraw": ImageDraw,
+            "ImageFont": ImageFont,
+            "ImageOps": ImageOps,
+        }
+        globals().update(mapping)
+        return mapping[name]
+    except ImportError:
+        for key in _PIL_NAMES:
+            globals()[key] = None
+        return None
+
+
+def __getattr__(name: str):
+    if name in _PIL_NAMES:
+        return _lazy_pil(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def calculate_screenshot_timestamps(duration: float, count: int = 10) -> list[float]:
@@ -106,6 +126,10 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
       original extracted JPEG untouched and valid.
     - Preserves orientation via ImageOps.exif_transpose.
     """
+    Image = _lazy_pil("Image")
+    ImageDraw = _lazy_pil("ImageDraw")
+    ImageFont = _lazy_pil("ImageFont")
+    ImageOps = _lazy_pil("ImageOps")
     if not Image or not os.path.exists(image_path):
         return False
 
@@ -246,6 +270,15 @@ def _helper_screenshot_threads_and_conc() -> tuple[int, int]:
         active = len(_ACTIVE_ENCODERS)
     except Exception:
         active = 0
+    try:
+        from bot.utils.telemetry import read_container_memory
+
+        mem = read_container_memory(require_explicit_limit=True)
+        lim = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        if isinstance(lim, (int, float)) and 0 < lim <= (1024**3):
+            return 1, 1
+    except Exception:
+        pass
     if active > 0:
         return 1, 2
     try:

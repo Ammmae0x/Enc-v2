@@ -199,6 +199,8 @@ def get_recent_live_logs(
     since_seq: int = 0,
 ) -> list[dict[str, Any]]:
     """Return recent scrubbed INFO/WARNING/ERROR entries ordered oldest->newest."""
+    if since_seq > 0 and since_seq >= _live_log_seq:
+        return []
     cap = max(1, min(_LIVE_LOG_RING_MAXLEN, int(limit or 100)))
     items = list(_live_log_ring)
     if since_seq > 0:

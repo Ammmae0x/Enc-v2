@@ -91,12 +91,24 @@ class _OverviewSampler:
         if not task.cancelled():
             task.exception()
 
-    async def read(self):
+    @staticmethod
+    def _sample_bundle() -> tuple[dict, str, bytes]:
+        ov_data = api.overview()
+        comparable = {k: v for k, v in ov_data.items() if k != "uptime_seconds"}
+        fp = json.dumps(comparable, sort_keys=True, separators=(",", ":"))
+        frame = f"event: overview\ndata: {json.dumps(ov_data, separators=(',', ':'))}\n\n".encode()
+        return ov_data, fp, frame
+
+    async def read_bundle(self) -> tuple[dict, str, bytes]:
         task = self._task
         if task is None or task.done():
-            task = self._task = asyncio.create_task(asyncio.to_thread(api.overview))
+            task = self._task = asyncio.create_task(asyncio.to_thread(self._sample_bundle))
             task.add_done_callback(self._finished)
         return await asyncio.shield(task)
+
+    async def read(self):
+        ov_data, _, _ = await self.read_bundle()
+        return ov_data
 
     async def close(self):
         task = self._task
@@ -533,7 +545,11 @@ def create_app(token=""):
         return web.json_response(await ops.restore_upload(request))
 
     async def read(request):
-        return web.json_response(await api.snapshot(request.path, request.query))
+        payload = await api.snapshot(request.path, request.query)
+        raw = getattr(payload, "serialized_bytes", None)
+        if raw is not None:
+            return web.Response(body=raw, content_type="application/json")
+        return web.json_response(payload)
 
     async def backup_download(request):
         data, filename, warnings = await ops.build_gzip_backup_with_warnings()
@@ -597,19 +613,14 @@ def create_app(token=""):
             last_log_seq = 0
             last_ov_signal = time.monotonic()
 
-            def _ov_fingerprint(ov_data: dict) -> str:
-                comparable = {k: v for k, v in ov_data.items() if k != "uptime_seconds"}
-                return json.dumps(comparable, sort_keys=True, separators=(",", ":"))
-
             async def _send(event_name: str, payload) -> None:
                 frame = f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
                 await asyncio.wait_for(
                     response.write(frame.encode("utf-8")), timeout=5.0
                 )
 
-            ov = await overview_sampler.read()
-            last_ov_key = _ov_fingerprint(ov)
-            await _send("overview", ov)
+            ov, last_ov_key, ov_frame = await overview_sampler.read_bundle()
+            await asyncio.wait_for(response.write(ov_frame), timeout=5.0)
             last_ov_signal = time.monotonic()
             init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
             await _send(
@@ -638,11 +649,10 @@ def create_app(token=""):
                     break
                 if not _auth_still_valid():
                     break
-                ov = await overview_sampler.read()
-                ov_key = _ov_fingerprint(ov)
+                ov, ov_key, ov_frame = await overview_sampler.read_bundle()
                 if ov_key != last_ov_key:
                     last_ov_key = ov_key
-                    await _send("overview", ov)
+                    await asyncio.wait_for(response.write(ov_frame), timeout=5.0)
                     last_ov_signal = time.monotonic()
                 # The retained ring has 250 entries. Sending only the last 100
                 # would silently skip available messages during a burst.
@@ -675,6 +685,8 @@ def create_app(token=""):
             pass
         finally:
             active_streams.pop(close_ev, None)
+            if not active_streams:
+                media.prune_transient_caches(active_streams_count=0)
             if response.prepared:
                 try:
                     await asyncio.wait_for(response.write_eof(), timeout=5.0)
@@ -834,6 +846,7 @@ def create_app(token=""):
         "quarantine",
         "ops",
         "ops/host_health",
+        "ops/memory",
         "settings",
     ):
         app.router.add_get("/api/" + name, read)
@@ -887,6 +900,8 @@ def create_app(token=""):
         "ops/clear_errors",
         "ops/clear_logs",
         "ops/cleanup",
+        "ops/memory/reclaim",
+        "ops/tracemalloc",
         "settings",
         "settings/profile",
         "settings/nsfw-test",

@@ -793,8 +793,9 @@ def build_sample_segment_args(
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     # FFmpeg applies per-file thread flags to the next input/output.
     # Bound both the input decoder and the filter graph, not just x264.
-    if threads and threads > 0 and not opts.fast:
-        argv.extend(["-threads", str(threads), "-filter_threads", str(threads)])
+    eff_in_t = threads if (threads and threads > 0) else 1
+    if not opts.fast:
+        argv.extend(["-threads", str(eff_in_t), "-filter_threads", str(eff_in_t)])
     argv.extend(["-ss", f"{start_s:.3f}", "-i", str(src), "-t", f"{clip_dur:.3f}"])
     if threads and threads > 0:
         argv.extend(["-threads", str(threads)])
@@ -835,6 +836,8 @@ def build_sample_segment_args(
         "-crf", str(opts.crf),
         "-fps_mode", "cfr",
         "-fpsmax", str(opts.max_fps),
+        "-rc-lookahead", "10",
+        "-x264-params", f"threads={eff_in_t}:lookahead-threads=1:rc-lookahead=10",
     ])
 
     if has_audio and not opts.mute:

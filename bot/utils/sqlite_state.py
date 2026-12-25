@@ -198,6 +198,7 @@ BUILTIN_STORES: tuple[str, ...] = (
     "history_manual_tags",
     "job_timelines",
     "adaptive_calibration",
+    "memory_blackbox",
 )
 
 
@@ -216,6 +217,9 @@ class State:
                 raise RuntimeError("WAL unavailable")
             db.execute("PRAGMA synchronous=NORMAL")
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA cache_size=-1024")
+            db.execute("PRAGMA mmap_size=0")
+            db.execute("PRAGMA wal_autocheckpoint=250")
             if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("SQLite integrity check failed")
             migrated_sources: list[Path] = []

@@ -88,8 +88,27 @@ RUN set -eu; \
     chmod 0644 config.json tokenizer.json vocabulary.txt model.bin; \
     python3 -c "import faster_whisper, ctranslate2"
 
+# Separate opt-in English Tiny model for small containers (no runtime downloads).
+ARG AUTOSUB_TINY_MODEL_REV=0d3d19a32d3338f10357c0889762bd8d64bbdeba
+RUN set -eu; \
+    mkdir -p /opt/enc-stt/tiny.en; \
+    cd /opt/enc-stt/tiny.en; \
+    for f in config.json tokenizer.json vocabulary.txt model.bin; do \
+        curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 \
+            "https://huggingface.co/Systran/faster-whisper-tiny.en/resolve/${AUTOSUB_TINY_MODEL_REV}/${f}" -o "${f}"; \
+    done; \
+    printf '%s\n' \
+        '14b1b421a90349bc551b881461426b561a874049cb9e4c4864f2ca384f6a7cc5  config.json' \
+        '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df  tokenizer.json' \
+        'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf  vocabulary.txt' \
+        '1a5afae06a4db91c975c9a9d78be5cc110ee4ea022ad57d55492e4550e936b2a  model.bin' \
+        | sha256sum -c -; \
+    chmod 0755 /opt/enc-stt/tiny.en; \
+    chmod 0644 config.json tokenizer.json vocabulary.txt model.bin
+
 ENV AUTOSUB_BACKEND=faster-whisper \
     AUTOSUB_MODEL=/opt/enc-stt/base.en \
+    AUTOSUB_LOW_RAM_MODEL=/opt/enc-stt/tiny.en \
     AUTOSUB_MEMORY_MIB=512
 
 # 5. Copy application source & switch to non-root runtime user with writable workspace dirs

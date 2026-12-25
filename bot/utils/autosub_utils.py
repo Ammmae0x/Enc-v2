@@ -60,7 +60,11 @@ def has_audio_stream(profile: dict[str, Any] | None) -> bool:
     return False
 
 
-def resolve_stt_config() -> dict[str, Any]:
+def resolve_auto_sub_profile(job_meta: dict[str, Any] | None = None) -> str:
+    return "low_ram" if isinstance(job_meta, dict) and job_meta.get("auto_sub_profile") == "low_ram" else "standard"
+
+
+def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
     """Read optional local STT CLI configuration from environment/config without network calls."""
     from bot.config import conf
 
@@ -96,6 +100,12 @@ def resolve_stt_config() -> dict[str, Any]:
         max_duration = max(1, min(14400, int(raw_max_dur or 3600)))
     except (TypeError, ValueError):
         max_duration = 3600
+    if model_profile == "low_ram":
+        # Independent, explicitly selected smaller model; never fall back to
+        # the standard model or increase an operator's configured worker cap.
+        backend = "faster-whisper"
+        model = str(os.environ.get("AUTOSUB_LOW_RAM_MODEL") or "").strip()
+        memory_mib = min(memory_mib, 416)
     return {
         "backend": backend,
         "model": model,
@@ -250,6 +260,7 @@ async def generate_auto_sub_srt(
     *,
     profile: dict[str, Any] | None = None,
     out_dir: str | None = None,
+    model_profile: str = "standard",
     preflight_timeout: float = 30.0,
     timeout: float = 600.0,
 ) -> tuple[str | None, str | None]:
@@ -267,14 +278,15 @@ async def generate_auto_sub_srt(
         LOGS.warning("[autosub] Skipping auto-sub: transcription script unavailable.")
         return None, None
 
-    cfg = resolve_stt_config()
+    cfg = resolve_stt_config(model_profile)
     if not cfg["model"]:
-        LOGS.warning("[autosub] Skipping auto-sub: AUTOSUB_MODEL is not configured.")
+        LOGS.warning("[autosub] Skipping auto-sub: model for %s profile is not configured.", model_profile)
         return None, None
     if cfg["backend"] == "whispercpp" and (not cfg["whisper_cli"] or not cfg["vad_model"]):
         LOGS.warning("[autosub] Skipping auto-sub: whispercpp binary or VAD model is not configured.")
         return None, None
 
+    LOGS.info("[autosub] Model profile=%s worker cap=%s MiB", model_profile, cfg["memory_mib"])
     import asyncio
 
     owns_dir = out_dir is None

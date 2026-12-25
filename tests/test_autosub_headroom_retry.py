@@ -82,3 +82,53 @@ def test_tighter_worker_cap_still_requires_full_reserve():
         check_headroom(384)
     with patch('scripts.transcribe_video.cgroup_available_mib', return_value=512.0):
         assert check_headroom(384) == 512.0
+
+
+@pytest.mark.parametrize("duration,profile,cap,expected_balanced", [
+    (25.14, 'low_ram', '384', True),
+    (30.0, 'low_ram', '416', True),
+    (30.01, 'low_ram', '416', False),
+    (180, 'low_ram', '416', False),
+    (25, 'low_ram', '352', False),
+    (25, 'standard', '512', False),
+    (None, 'low_ram', '416', False),
+])
+async def test_short_balanced_plan_only_for_explicit_low_ram(tmp_path, monkeypatch, duration, profile, cap, expected_balanced):
+    source = tmp_path / 'fixture.mp4'
+    source.touch()
+    dest = tmp_path / 'sidecars'
+    dest.mkdir()
+    monkeypatch.setenv('AUTOSUB_LOW_RAM_MODEL', str(tmp_path / 'tiny'))
+    monkeypatch.setenv('AUTOSUB_MODEL', str(tmp_path / 'base'))
+    monkeypatch.setenv('AUTOSUB_MEMORY_MIB', cap)
+
+    async def run(argv, **kwargs):
+        selected = argv[argv.index('--profile') + 1]
+        if '--preflight' in argv:
+            return 0, json.dumps({'status': 'preflight_passed', 'profile': selected, 'duration': duration, 'wall_timeout_seconds': 90}), ''
+        (dest / 'fixture.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nHello\n')
+        return 0, '', ''
+
+    runner = AsyncMock(side_effect=run)
+    with patch.object(autosub_utils, 'run_subprocess_exec', runner):
+        srt, _ = await autosub_utils.generate_auto_sub_srt(str(source), model_profile=profile, out_dir=str(dest))
+    assert srt
+    selections = [c.args[0][c.args[0].index('--profile') + 1] for c in runner.await_args_list]
+    assert selections == (['accurate', 'balanced', 'balanced'] if expected_balanced else ['accurate', 'accurate'])
+    assert all(c.args[0][c.args[0].index('--memory-mib') + 1] == cap for c in runner.await_args_list)
+
+
+async def test_short_balanced_requires_fresh_preflight(tmp_path, monkeypatch):
+    source = tmp_path / 'fixture.mp4'
+    source.touch()
+    dest = tmp_path / 'sidecars'
+    dest.mkdir()
+    monkeypatch.setenv('AUTOSUB_LOW_RAM_MODEL', str(tmp_path / 'tiny'))
+    monkeypatch.setenv('AUTOSUB_MEMORY_MIB', '384')
+    accepted = (0, json.dumps({'status': 'preflight_passed', 'profile': 'accurate', 'duration': 25, 'wall_timeout_seconds': 90}), '')
+    runner = AsyncMock(side_effect=[accepted, LOW])
+    with patch.object(autosub_utils, 'run_subprocess_exec', runner):
+        srt, _ = await autosub_utils.generate_auto_sub_srt(str(source), model_profile='low_ram', out_dir=str(dest))
+    assert srt is None
+    assert runner.await_count == 2
+    assert all('--preflight' in c.args[0] for c in runner.await_args_list)

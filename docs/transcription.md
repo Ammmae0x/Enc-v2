@@ -17,6 +17,16 @@ For a single pending job, Queue → Configure → Auto-Sub profile → **Low RAM
 selects the separately pinned Tiny English model. Set Auto-Sub to Soft or Hard
 as usual. The Low RAM worker cap is at most 416 MiB (a smaller configured cap
 still wins); the same 128 MiB headroom reserve and memory supervision apply.
+If the usual preflight still reports insufficient headroom after its normal
+retry, this explicit profile can retry once with a **stricter 384 MiB worker
+cap**. Admission then requires 512 MiB of raw headroom; the worker uses the
+exact passing cap. An operator's smaller cap is never increased.
+
+For a confirmed source of at most 30 seconds, with a cap of at least 384 MiB,
+this CT Tiny.en profile can select the balanced decoding plan after a fresh
+preflight. Longer sources, uncertain duration, smaller caps, and other model
+profiles retain the accurate plan. This is an evidence-limited short-clip
+optimization, not a claim of equivalent accuracy on all speech.
 The standard Base model and global mode remain unchanged; missing Tiny model
 files or inadequate headroom skip transcription, never silently use Base.
 Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 GB.
@@ -65,16 +75,24 @@ default source duration remains one hour.
 For explicitly selected Low RAM or Ultra Low RAM + Soft jobs, transcription
 is attempted after source validation and before optional video analysis. A staged subtitle is
 reused during the normal encode; other modes retain their existing stage.
-This reduces overlap with video probes, but does not guarantee enough memory.
+This reduces overlap with video probes. The explicit low-memory early stage
+also defers new background lookahead and drains only separable in-flight
+lookahead, preserving completed ready caches and the foreground job. It does
+not guarantee enough memory.
 
 - `Insufficient container memory headroom`: the preflight did not find room
   for the worker cap and reserve. The default caps require 640 MiB (Base),
   544 MiB (Low RAM), or 384 MiB (Ultra Low RAM) of available headroom,
-  not just that much total RAM.
+  not just that much total RAM. The Low RAM-specific stricter-cap retry
+  requires 512 MiB; the 128 MiB reserve is unchanged.
 - `Transcription stopped to preserve container memory headroom`: the
   preflight was satisfied, but the runtime supervisor stopped inference
   when available memory dropped. This is not evidence of a successful
-  transcription or a container OOM.
+  transcription or a container OOM. The diagnostic includes raw headroom,
+  sampled worker-tree RSS, and available anonymous/file cache counters.
+- `Offline transcription worker failed` can identify probe, audio decoding,
+  or native inference timeout/nonzero exit with elapsed time and peak tree
+  RSS; raw media/command text is not forwarded by the worker diagnostic.
 - If transcription is skipped or interrupted, the normal encode can proceed
   without generated subtitles. A successful encode/upload alone does not
   establish that Auto-Sub succeeded; verify the output subtitle stream.
@@ -82,6 +100,34 @@ This reduces overlap with video probes, but does not guarantee enough memory.
 On a shared 1 GB container, even an early Tiny.en attempt may exhaust the
 available budget. Leave the reserve and watchdog intact and provision more
 memory if repeatable inference is required.
+
+### Local CT Tiny.en short-clip audit
+
+Pinned Faster-Whisper 1.2.1 / CTranslate2 4.6.0, INT8, single-threaded,
+worker cap 384 MiB with the same supervisor and reserve. Two small sets of
+four natural utterances each were selected at row indices 0, 5, 10 and 15
+from the clean and other splits of the
+[LibriSpeech dummy subset](https://huggingface.co/datasets/sanchit-gandhi/librispeech_asr_dummy),
+originating from [LibriSpeech](https://openslr.org/12) (CC BY 4.0). The
+utterances were concatenated with one second of silence per clip. WER uses
+lowercase word tokens with punctuation removed. These are single local
+runs on two speakers, not a general accuracy or Railway benchmark.
+
+| Source | Accurate wall / sampled tree peak | Balanced wall / sampled tree peak | Reference words / errors (accurate → balanced) |
+| --- | --- | --- | --- |
+| 25.14s clean | 8.36s / 331.2 MiB | 4.56s / 318.5 MiB | 69 / 3 → 3 |
+| 25.94s other | 7.74s / 323.0 MiB | 3.64s / 313.1 MiB | 78 / 6 → 5 |
+| 30s neutral speech | 6.06s / 307.1 MiB | 4.86s / 311.3 MiB | 22 / 0 → 0 |
+
+A 180s synthetic dense speech fixture passed the accurate plan at 368.5
+MiB sampled tree peak (44.7s local wall) but the balanced plan hit the
+384 MiB worker threshold. A separate dense 600s loop of the two natural
+speaker sets passed the accurate plan, 366.7 MiB sampled tree peak,
+98.38s local wall, 147 cues, last cue ended at 00:09:59.980. Repetition does
+not establish general long-form accuracy or throughput on Railway. That
+result and the dense balanced failure explain why the automatic balanced
+path is limited to short inputs. Short-plan selection does not alter the
+worker cap or container reserve.
 
 ## Setup (isolated Linux Python environment)
 

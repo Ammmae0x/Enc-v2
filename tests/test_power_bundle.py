@@ -467,6 +467,9 @@ async def test_autosub_defaults_flags_skip_and_mux_args(tmp_path, monkeypatch):
     assert err2 is None and mode2 == "hard" and "https://example.com/v.mp4" in rem2
     _, _, err3 = queue_enqueue._extract_autosub_flag("--autosub=invalid")
     assert err3 is not None
+    raw_unrelated = "-n 'My Episode (1080p)' https://example.com/v.mp4"
+    rem_fast, mode_fast, err_fast = queue_enqueue._extract_autosub_flag(raw_unrelated)
+    assert err_fast is None and mode_fast is None and rem_fast == raw_unrelated
 
     # No audio stream skips cleanly
     vid = tmp_path / "silent.mp4"

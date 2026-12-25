@@ -863,6 +863,8 @@ def _extract_autosub_flag(raw_args: str | None) -> tuple[str, str | None, str | 
     raw = str(raw_args or "").strip()
     if not raw:
         return "", None, None
+    if "autosub" not in raw.lower():
+        return raw, None, None
     try:
         tokens = _shlex.split(raw)
     except ValueError:

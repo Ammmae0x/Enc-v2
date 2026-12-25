@@ -1028,7 +1028,11 @@ async def dedup_queue_now(*, save_fn=None) -> dict[str, Any]:
     from bot import batch_lock, queue_lock
     from bot.utils.batch_utils import clean_batch
     from bot.utils.history_utils import history_records_for_dedup
-    from bot.utils.queue_utils import QueueSnapshot, bump_queue_version, get_protected_qids
+    from bot.utils.queue_utils import (
+        QueueSnapshot,
+        bump_queue_version,
+        get_protected_qids,
+    )
     from bot.utils.ytdlp_utils import find_duplicate_queue_qids
     from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
     from bot.workers.handlers import queue as queue_facade
@@ -1096,7 +1100,11 @@ async def bulk_remove_queue(data: dict[str, Any], *, save_fn=None) -> dict[str, 
     from bot import batch_lock, queue_lock
     from bot.utils.batch_utils import clean_batch
     from bot.utils.queue_query import queue_item_size_bytes
-    from bot.utils.queue_utils import QueueSnapshot, bump_queue_version, get_protected_qids
+    from bot.utils.queue_utils import (
+        QueueSnapshot,
+        bump_queue_version,
+        get_protected_qids,
+    )
     from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
     from bot.workers.handlers import queue as queue_facade
 

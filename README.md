@@ -119,6 +119,7 @@ qexport - Export UTF-8 JSON backup of queue and config
 qimport - Restore JSON queue backup (merge or replace)
 batch - View or live-preview queued batches
 pause - Pause or unpause encoding globally
+pauseafter - Pause queue automatically after the current job finishes
 cancel - Cancel active encode or download safely
 failed - Inspect, retry, or clear failed encode jobs
 clear - Remove queue index, range, or all with backup

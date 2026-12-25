@@ -874,8 +874,8 @@ async def enqueue_bulk_urls(
                 enqueued = len(staged_normal)
                 try:
                     queue_facade.sync_active_queue_uids()
-                except Exception:
-                    pass
+                except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+                    LOGS.debug("[intake] Failed to sync active queue UIDs after bulk enqueue: %s", exc)
             rev = _bot.queue_version
 
     return {

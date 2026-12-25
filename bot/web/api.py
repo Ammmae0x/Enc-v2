@@ -955,7 +955,9 @@ async def queue_action(action, data):
                 _restore_queue_locked(prev_queue, prev_meta)
                 raise web.HTTPServiceUnavailable()
             if action in ("promote", "move"):
-                from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+                from bot.workers.downloaders.dl_helpers import (
+                    reconcile_prefetch_with_queue,
+                )
 
                 reconcile_prefetch_with_queue(_bot.queue)
     return None

@@ -48,13 +48,16 @@ async def test_no_null_origin_bearer(client, path):
 
 
 async def test_live_control_and_stream(client, monkeypatch):
-    state = SimpleNamespace(
-        get_processed_seconds=lambda: 25,
-        fps=23.976,
-        speed_str="2x",
-        total_size=5 << 20,
-        bitrate="255k",
-    )
+    from bot.workers.encoders.encode_progress import FFmpegProgressState
+
+    state = FFmpegProgressState()
+    for seconds, size in ((10, 1 << 20), (25, 5 << 20)):
+        state.update("out_time_us", str(seconds * 1_000_000))
+        state.update("total_size", str(size))
+        state.update("progress", "continue")
+    state.update("fps", "23.976")
+    state.update("speed", "2x")
+    state.update("bitrate", "255k")
     enc = SimpleNamespace(
         _progress_state=state,
         _total_duration=100,

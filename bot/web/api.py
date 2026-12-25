@@ -333,11 +333,11 @@ def overview():
         scan = _nsfw_scan_summary(encoder, current)
         if scan is not None:
             row["nsfw_scan"] = scan
-        total_size = ops._finite_float(getattr(state, "total_size", None))
+        estimate = getattr(state, "estimated_output_bytes", None)
+        projected_bytes = estimate(duration_num) if callable(estimate) else None
         projected_mb = (
-            round(total_size / 1048576 / fraction, 2)
-            if fraction is not None and fraction >= 0.02 and total_size and total_size > 0
-            else None
+            round(projected_bytes / 1048576, 2)
+            if type(projected_bytes) is int and projected_bytes > 0 else None
         )
         row.update(
             stage="encode", progress_pct=row["progress"], fps=ops._finite_float(getattr(state, "fps", None)),

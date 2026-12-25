@@ -33,6 +33,16 @@ Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 G
 A successful build alone is not a production inference or RAM guarantee.
 Test with authorized neutral speech before enabling it for ongoing jobs.
 
+The opt-in hook logs a bounded `[autosub] Plan status=...` and records
+`auto_sub_attempt` in job decision metadata. `planned` means the command
+contains the new subtitle mapping or filter, not that the encoded file
+has been verified to contain subtitles. `command_unchanged` means the
+helper could not modify the command (for example, explicit `-sn`);
+`not_generated` means no SRT was returned (not necessarily silence).
+Other statuses distinguish no audio, unverified audio metadata, ineligible
+commands, hard-sub stream-copy, and hook errors. Off mode does not record
+an attempt. Check the actual output subtitle track to confirm a Soft result.
+
 For a separately selected **Ultra Low RAM (native Tiny.en)** job, the
 image provides a pinned whisper.cpp build with a quantized English Tiny
 model and Silero VAD. This profile uses two inference threads, a maximum

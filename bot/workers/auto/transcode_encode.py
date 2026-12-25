@@ -376,20 +376,32 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             tc.LOGS.debug(f"[studio_pipeline] Hook skipped: {exc}")
 
     # 3. Opt-in offline STT Auto-Sub (zero overhead when off)
+    attempt = None
     try:
         from bot.utils import autosub_utils
 
         _qmeta_as = getattr(ctx, "_qmeta_job", None)
         _as_mode = autosub_utils.resolve_effective_auto_sub_mode(ctx.policies, _qmeta_as)
-        if _as_mode in ("soft", "hard") and isinstance(cmd, list) and ctx.dl and ctx.out:
+        if _as_mode in ("soft", "hard"):
+            model_profile = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
+            attempt = {
+                "mode": _as_mode,
+                "profile": model_profile,
+                "status": "not_eligible",
+            }
+            ctx.decisions["auto_sub_attempt"] = attempt
+        if attempt is not None and isinstance(cmd, list) and ctx.dl and ctx.out:
             if ctx._src_meta is None and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
                 ctx._src_meta = await tc.probe_media_details(ctx.dl)
             if not autosub_utils.has_audio_stream(ctx._src_meta):
-                tc.LOGS.info("[autosub] Skipped: no audio stream in source.")
+                inventory_known = isinstance(ctx._src_meta, dict) and any(
+                    isinstance(ctx._src_meta.get(key), list)
+                    for key in ("audio_streams", "audio_tracks", "streams")
+                )
+                attempt["status"] = "no_audio" if inventory_known else "audio_unverified"
             elif _as_mode == "hard" and tc._stream_copy(cmd):
-                tc.LOGS.info("[autosub] Hard-sub skipped because video uses stream-copy.")
+                attempt["status"] = "skipped_stream_copy"
             else:
-                model_profile = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
                 if (_as_mode == "soft" and model_profile in ("low_ram", "ultra_low_ram")
                         and getattr(ctx, "_autosub_early_attempted", False)
                         and getattr(ctx, "_autosub_early_profile", None) == model_profile):
@@ -403,22 +415,41 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                     _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
                         ctx.dl, profile=ctx._src_meta, model_profile=model_profile,
                     )
-                if _srt_p:
+                if not _srt_p:
+                    # The worker may have skipped for resource limits, found no
+                    # speech, or failed. Its two-value contract cannot distinguish
+                    # these outcomes, so do not claim any specific cause.
+                    attempt["status"] = "not_generated"
+                else:
                     ctx._autosub_tmp_dir = _tmp_d
                     if _as_mode == "soft":
-                        cmd = autosub_utils.build_softsub_mux_args(
+                        planned = autosub_utils.build_softsub_mux_args(
                             cmd, _srt_p, str(ctx.out), src_profile=ctx._src_meta
                         )
-                        ctx.autosub_note = "Auto-Sub (EN soft)"
                     else:
                         _as_flt = autosub_utils.build_hardsub_burn_filter(_srt_p)
-                        cmd = _merge_ffmpeg_filter_arg(cmd, "-vf", _as_flt, str(ctx.out))
-                        ctx.autosub_note = "Auto-Sub (EN hard)"
-                    ctx.decisions["auto_sub_mode"] = _as_mode
-                    ctx.decisions["auto_sub_profile"] = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
-                    tc.LOGS.info(f"[autosub] Applied {ctx.autosub_note} to {ctx.dl}")
+                        planned = _merge_ffmpeg_filter_arg(cmd, "-vf", _as_flt, str(ctx.out))
+                    if planned == cmd:
+                        # For example, an explicit -sn or unresolved output token.
+                        # Do not record an applied subtitle if nothing changed.
+                        attempt["status"] = "command_unchanged"
+                    else:
+                        cmd = planned
+                        ctx.autosub_note = f"Auto-Sub (EN {_as_mode})"
+                        ctx.decisions["auto_sub_mode"] = _as_mode
+                        ctx.decisions["auto_sub_profile"] = model_profile
+                        attempt["status"] = "planned"
     except Exception as exc:  # noqa: BLE001
+        if attempt is not None:
+            attempt["status"] = "error"
         tc.LOGS.warning(f"[autosub] Hook skipped gracefully: {exc}")
+    if attempt is not None:
+        # This describes the encode plan only. Successful muxing/burning is
+        # not asserted until the actual encoded output is verified.
+        tc.LOGS.info(
+            "[autosub] Plan status=%s mode=%s profile=%s",
+            attempt["status"], attempt["mode"], attempt["profile"],
+        )
 
     return cmd
 

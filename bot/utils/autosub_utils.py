@@ -123,6 +123,9 @@ def _build_transcribe_argv(
         str(cfg["backend"]),
         "--output-dir",
         str(out_dir),
+        # Shorter audio windows and a wider beam for opt-in bot STT.
+        "--profile",
+        "accurate",
         "--memory-mib",
         str(cfg["memory_mib"]),
         "--max-duration",

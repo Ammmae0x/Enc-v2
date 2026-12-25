@@ -1,9 +1,20 @@
 # Experimental offline English transcription
 
-This opt-in **local CLI pilot** is not connected to the bot queue or web dashboard.
-It creates timestamped SRT and plain TXT sidecars for authorized local audio or
-video files. It never changes the video, overwrites an existing sidecar, sends
-media anywhere, or downloads a model at runtime.
+The standalone CLI creates timestamped SRT and plain TXT sidecars for authorized
+local audio or video files. It never changes the video, overwrites an existing
+sidecar, sends media anywhere, or downloads a model at runtime.
+
+## Docker Auto-Sub (opt-in)
+
+The Docker image provisions Faster-Whisper 1.2.1, CTranslate2 4.6.0 and the
+English-only base.en model at build time with pinned revision and file checksums.
+The bot's Auto-Sub mode remains **Off** by default. When the runtime has sufficient
+memory, Settings → Media OS → Studio Auto Sub Mode → **Soft** adds an English
+subtitle track (SRT inside MKV, mov_text inside MP4); it does not burn text into
+the picture. The bot uses the accurate profile and 512 MiB worker cap by default,
+with a separate preflight headroom reserve and runtime memory supervision.
+A successful build alone is not a production inference or RAM guarantee.
+Test with authorized neutral speech before enabling it for ongoing jobs.
 
 ## Setup (isolated Linux Python environment)
 
@@ -84,15 +95,13 @@ A 128 MiB watchdog test stopped the worker and left no sidecars.
 These are narrow local tests on one speaker and repeated words, not a general
 accuracy score or a Railway production RAM measurement.
 
-Before automatic bot integration, verify the exact deployed Python/runtime
-and model, real container headroom, longer varied authorized speech fixtures,
-cancellation and source lifetime. The current bot requirements do not include a
-speech engine, and post-processing can overlap the next encode in the staged
-pipeline. The original download is also cleaned up after the job. For a 1 GiB
-deployment this is a significant constraint: the local CLI must still be run
-separately, with an explicitly authorized local source and its own output
-directory. An automatic queue or Dashboard control is intentionally not
-advertised as available yet. No production configuration is changed.
+Before enabling bot Auto-Sub, verify the exact deployed Python/runtime and
+model, real container headroom, longer varied authorized speech fixtures,
+cancellation and source lifetime. Post-processing can overlap the next encode
+in the staged pipeline, and the original download is cleaned up after the job.
+For a 1 GiB deployment the preflight may decline transcription under memory
+pressure; this is deliberate rather than an indication that the model is
+missing. The standalone CLI remains useful for isolated local evaluation.
 
 
 ## Profile comparison (local, not Railway)

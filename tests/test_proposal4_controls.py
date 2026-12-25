@@ -202,14 +202,16 @@ async def test_encoder_projected_size_and_compression_ratio(tmp_path):
     enc._input_bytes = 1_000_000
 
     # 1. Suppressed below 2% (< 2.0s out of 100.0s)
-    enc._progress_state.out_time_us = 1_500_000  # 1.5%
-    enc._progress_state.total_size = 50_000
+    enc._progress_state.update("out_time_us", "1500000")
+    enc._progress_state.update("total_size", "50000")
+    enc._progress_state.update("progress", "continue")
     text_early, _ = enc._format_progress_messages()
     assert "<b>💾 Size:</b>" not in text_early
 
     # 2. Active at 25%: current=125KB -> projected=500KB -> 50.0% saved
-    enc._progress_state.out_time_us = 25_000_000  # 25.0%
-    enc._progress_state.total_size = 125_000
+    enc._progress_state.update("out_time_us", "25000000")
+    enc._progress_state.update("total_size", "125000")
+    enc._progress_state.update("progress", "continue")
     text_mid, _ = enc._format_progress_messages()
     assert "<b>💾 Size:</b>" in text_mid
     assert "50.0% saved" in text_mid

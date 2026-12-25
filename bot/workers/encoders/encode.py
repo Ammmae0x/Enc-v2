@@ -954,30 +954,19 @@ class Encoder:
 
     def _compute_size_projection(
         self, pct_val: float | None, is_final: bool = False
-    ) -> tuple[int, int, float | None] | None:
-        """Return (current_bytes, projected_bytes, saved_pct) once progress >= 2%."""
-        if pct_val is None or pct_val < 2.0:
-            return None
+    ) -> tuple[int, int | None, float | None] | None:
+        """Return measured bytes and a growth-anchored estimate when available."""
         state = self._progress_state
-        current_bytes = 0
-        if state.total_size and state.total_size > 0:
-            current_bytes = int(state.total_size)
-        elif self._output_file:
-            try:
-                current_bytes = int(os.path.getsize(self._output_file))
-            except OSError:
-                current_bytes = 0
+        rc = self.process.returncode if self.process else None
+        final = is_final and rc == 0
+        if not final and (pct_val is None or pct_val < 2.0):
+            return None
+        current_bytes = (self._get_output_file_bytes() if final else 0) or state.total_size or self._get_output_file_bytes()
         if current_bytes <= 0:
             return None
-
-        rc = self.process.returncode if self.process else None
-        if is_final and rc == 0:
-            projected_bytes = current_bytes
-        else:
-            projected_bytes = int(current_bytes / (pct_val / 100.0))
-
+        projected_bytes = current_bytes if final else state.estimated_output_bytes(self._total_duration)
         saved_pct = None
-        if self._input_bytes and self._input_bytes > 0:
+        if projected_bytes is not None and self._input_bytes and self._input_bytes > 0:
             saved_pct = ((self._input_bytes - projected_bytes) / self._input_bytes) * 100.0
         return current_bytes, projected_bytes, saved_pct
 
@@ -1049,10 +1038,14 @@ class Encoder:
         size_proj = self._compute_size_projection(pct_val, is_final=is_final)
         if size_proj is not None:
             cur_b, proj_b, saved_pct = size_proj
-            proj_prefix = "" if (is_final and rc == 0) else "~"
-            size_text = f"{hbs(cur_b)} → {proj_prefix}{hbs(proj_b)}" if not (is_final and rc == 0) else hbs(cur_b)
+            if is_final and rc == 0:
+                size_text = hbs(cur_b)
+            elif proj_b is not None:
+                size_text = f"{hbs(cur_b)} → ~{hbs(proj_b)}"
+            else:
+                size_text = f"{hbs(cur_b)} (estimating…)"
             if saved_pct is not None:
-                size_text += f" ({saved_pct:.1f}% saved)"
+                size_text += f" ({saved_pct:.1f}% saved)" if saved_pct >= 0 else f" ({-saved_pct:.1f}% larger)"
             speed_size_parts.append(f"<b>💾 Size:</b> <code>{html_escape(size_text)}</code>")
         prog_lines.append(" | ".join(speed_size_parts))
 

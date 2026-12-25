@@ -84,6 +84,40 @@ class FFmpegProgressState:
         self._last_stdout_time: float | None = None
         self._last_stderr_time: float = 0.0
         self._media_clock_source: str | None = None
+        self._size_packet_source: str | None = None
+        self._size_packet_bytes: int | None = None
+        self._size_packet_seconds: float | None = None
+        self._size_baseline: tuple[int, float] | None = None
+        self._size_anchor: tuple[int, float] | None = None
+
+    def _finish_size_packet(self) -> None:
+        size, seconds = self._size_packet_bytes, self._size_packet_seconds
+        self._size_packet_bytes = self._size_packet_seconds = None
+        if size is None or size <= 0 or seconds is None:
+            return
+        sample = (size, seconds)
+        previous = self._size_baseline
+        if previous is None or size < previous[0] or seconds < previous[1]:
+            self._size_baseline = sample
+            self._size_anchor = None
+        elif seconds > previous[1]:
+            if size > previous[0]:
+                self._size_anchor = sample
+            self._size_baseline = sample
+
+    def estimated_output_bytes(self, duration: float | None) -> int | None:
+        """Project from the latest measured byte growth, not a stale mux buffer."""
+        anchor = self._size_anchor
+        if (
+            anchor is None or self.total_size is None or self.total_size <= 0
+            or duration is None or not math.isfinite(duration) or duration <= 0
+        ):
+            return None
+        size, seconds = anchor
+        fraction = min(1.0, seconds / duration)
+        if fraction < 0.02:
+            return None
+        return max(self.total_size, size, round(size / fraction))
 
     def _accept_clock_source(self, source: str) -> None:
         # Clock representations from the old producer must not outrank
@@ -105,6 +139,14 @@ class FFmpegProgressState:
         if source == "stderr" and self._last_stdout_time is not None and now - self._last_stdout_time < 3.0:
             return
 
+        if source != self._size_packet_source and key in {
+            "frame", "fps", "total_size", "out_time_us", "out_time_ms", "out_time", "progress", "speed", "bitrate",
+        }:
+            self._size_packet_source = source
+            self._size_packet_bytes = self._size_packet_seconds = None
+            self._size_baseline = self._size_anchor = None
+            self.total_size = None
+
         if source == "stdout":
             self.source = "stdout"
         elif source == "stderr":
@@ -125,22 +167,28 @@ class FFmpegProgressState:
             except ValueError:
                 self.fps = None
         elif key == "total_size":
-            if val.isdigit():
-                self.total_size = int(val)
+            try:
+                size = int(val) if val.isdigit() else None
+            except ValueError:
+                size = None
+            self.total_size = self._size_packet_bytes = size if size is not None and size <= 2**63 - 1 else None
         elif key in ("out_time_us", "out_time_ms"):
             try:
                 stamp = int(val)
                 if math.isfinite(stamp / 1_000_000.0):
                     self._accept_clock_source(source)
                     setattr(self, key, stamp)
+                    self._size_packet_seconds = max(0.0, stamp / 1_000_000.0)
                     valid_clock = True
             except (ValueError, OverflowError):
                 pass
         elif key == "out_time":
-            valid_clock = _parse_progress_text(val) is not None
+            seconds = _parse_progress_text(val)
+            valid_clock = seconds is not None
             if valid_clock:
                 self._accept_clock_source(source)
                 self.out_time = val
+                self._size_packet_seconds = seconds
         elif key == "speed":
             self.speed_str = "N/A"
             self.speed_factor = None
@@ -156,6 +204,8 @@ class FFmpegProgressState:
             self.bitrate = val if val != "N/A" else "N/A"
         elif key == "progress":
             self.progress = val
+            if val in ("continue", "end"):
+                self._finish_size_packet()
 
         if source == "stdout" and valid_clock:
             self._last_stdout_time = now
@@ -240,6 +290,8 @@ class StderrProgressParser:
                 m_time = re.search(r"time=\s*([\d\:\.]+)", line)
                 m_speed = re.search(r"speed=\s*([^\s]+)", line)
                 m_bitrate = re.search(r"bitrate=\s*([^\s]+)", line)
+                m_size = re.search(r"\bL?size=\s*(\d{1,16})\s*kB\b", line)
+                state.update("total_size", str(int(m_size.group(1)) * 1024) if m_size else "N/A", source="stderr")
 
                 if m_frame:
                     state.update("frame", m_frame.group(1), source="stderr")

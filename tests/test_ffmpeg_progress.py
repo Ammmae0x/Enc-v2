@@ -1020,3 +1020,59 @@ def test_malformed_text_clock_does_not_erase_last_accepted_time():
     state.update("out_time", "00:00:07.500000")
     state.update("out_time", "N/A")
     assert state.get_processed_seconds() == pytest.approx(7.5)
+
+
+def test_size_estimate_tracks_complete_byte_growth_not_buffer_plateau():
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+
+    def packet(seconds, size):
+        parser.feed_chunk(f"total_size={size}\nout_time_us={int(seconds*1000000)}\nprogress=continue\n".encode(), state)
+        return state.estimated_output_bytes(30.0)
+
+    assert packet(0.46, 3184) is None
+    assert packet(4.83, 3184) is None  # Header only, no trustworthy rate.
+    first = packet(5.50, 210572)
+    assert first == round(210572 / (5.50 / 30.0))
+    assert packet(9.71, 210572) == first  # Muxer hasn't reported new bytes.
+    assert packet(10.21, 262144) == round(262144 / (10.21 / 30.0))
+    assert packet(11, "N/A") is None
+    assert packet(12, 100) is None  # New/regressed byte counter.
+    assert packet(13, 200) == round(200 / (13 / 30.0))
+    assert packet(14, 2**63) is None
+    assert state.estimated_output_bytes(float("nan")) is None
+
+
+def test_size_estimate_never_combines_unmatched_clock_and_byte_packets():
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    parser.feed_chunk(b"total_size=100\nout_time_us=1000000\nprogress=continue\n", state)
+    parser.feed_chunk(b"total_size=200\nprogress=continue\n", state)
+    parser.feed_chunk(b"out_time_us=5000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(30.0) is None
+    parser.feed_chunk(b"total_size=300\nout_time_us=6000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(30.0) == 1500
+
+
+def test_size_estimate_stderr_fallback_and_source_change(monkeypatch):
+    state = FFmpegProgressState()
+    stderr = StderrProgressParser()
+    stderr.feed_chunk(b"frame=10 fps=10 size=10kB time=00:00:02.00 speed=1x\r", state)
+    assert state.estimated_output_bytes(20.0) is None
+    stderr.feed_chunk(b"frame=20 fps=10 size=20kB time=00:00:04.00 speed=1x\r", state)
+    assert state.estimated_output_bytes(20.0) == 102400
+    FFmpegProgressParser().feed_chunk(b"total_size=22000\nout_time_us=5000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(20.0) is None
+
+
+def test_final_size_uses_measured_file_not_stale_progress_counter(tmp_path):
+    from types import SimpleNamespace
+
+    out = tmp_path / "neutral.mkv"
+    out.write_bytes(b"x" * 2000)
+    enc = Encoder(_id="-1001:99", duration=20.0)
+    enc._output_file = str(out)
+    enc._input_bytes = 1000
+    enc._progress_state.total_size = 999
+    enc.process = SimpleNamespace(returncode=0)
+    assert enc._compute_size_projection(100, is_final=True) == (2000, 2000, -100.0)

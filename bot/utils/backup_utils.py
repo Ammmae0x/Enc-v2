@@ -1267,10 +1267,13 @@ async def restore_backup_payload(
                     if batches_modified
                     else await save2db()
                 )
-            except asyncio.CancelledError:
-                await _rollback_queue_state_locked()
+            except asyncio.CancelledError as exc:
+                if getattr(exc, "outcome", "failed") == "failed":
+                    await _rollback_queue_state_locked()
                 raise
             except Exception as exc:
+                if getattr(exc, "outcome", None) == "unknown":
+                    raise
                 await _rollback_queue_state_locked()
                 label = "queue and batch queue" if batches_modified else "queue"
                 raise RuntimeError(

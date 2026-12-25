@@ -7,7 +7,7 @@ import time
 from contextvars import ContextVar
 from typing import Any
 
-from pymongo.errors import ServerSelectionTimeoutError
+from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, WriteConcernError
 
 from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
@@ -147,6 +147,8 @@ async def save2db(db="queue", retries=3) -> bool:
             snapshot = capture()
 
     async with _get_db_write_lock(store):
+        if not await _reconciled(store):
+            return False
         pending = snapshot if owned else _pending_write_data.get(snap_key, snapshot)
         actual_seq, (latest_snap, latest_meta) = pending
         if _db_written_seq.get(store, 0) >= actual_seq:
@@ -167,7 +169,8 @@ async def save2db(db="queue", retries=3) -> bool:
             update = {db: latest_snap}
             if latest_meta is not None:
                 update["queue_meta"] = latest_meta
-            await _write_queue_mongo(update, retries)
+            await _write_mongo_shielded(queuedb, update, retries, seqs={store: actual_seq})
+            return True
         _ack_snapshot(store, actual_seq)
         return True
 
@@ -180,29 +183,83 @@ def _ack_snapshot(store, actual_seq):
         _pending_write_data.pop(key)
 
 
-async def _write_mongo_shielded(coll, fields, retries=1):
+# Store locks protect settlement, including read-back after an ambiguous reply.
+# Queue and batch generations share a receipt for a paired atomic update.
+_unsettled: dict[str, tuple[dict, dict]] = {}
+
+
+class QueueWriteUnknown(RuntimeError):
+    outcome = "unknown"
+
+
+class SettledCancellation(asyncio.CancelledError):
+    def __init__(self, outcome):
+        super().__init__()
+        self.outcome = outcome
+
+
+async def _reconciled(*stores):
+    for store in stores:
+        receipt = _unsettled.get(store)
+        if receipt is None:
+            continue
+        seqs, update = receipt
+        try:
+            doc = await sync_to_async(queuedb.find_one, _filter, dict.fromkeys(update, 1))
+        except Exception:
+            return False
+        # Never overwrite a divergent or unreadable primary. Keep the latch
+        # until the full atomic snapshot is visible or the bot rehydrates.
+        if not doc or any(doc.get(k) != value for k, value in update.items()):
+            return False
+        for key, seq in seqs.items():
+            _ack_snapshot(key, seq)
+            _unsettled.pop(key, None)
+    return True
+
+
+async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
     update = await asyncio.to_thread(_pickle_fields, fields)
     for remaining in range(max(1, retries), 0, -1):
-        try:
-            # Cancelling the await cannot stop a Mongo worker already in flight.
-            # Keep the store lock until it settles so it cannot overwrite a retry.
-            worker = asyncio.create_task(
-                sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
-            )
+        worker = asyncio.create_task(
+            sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
+        )
+        cancelled = False
+        completion = asyncio.gather(worker, return_exceptions=True)
+        while not completion.done():
             try:
-                await asyncio.shield(worker)
+                await asyncio.shield(completion)
             except asyncio.CancelledError:
-                await asyncio.gather(worker, return_exceptions=True)
-                raise
-            return
-        except ServerSelectionTimeoutError:
-            if remaining == 1:
-                raise
-            await asyncio.sleep(0.5)
+                cancelled = True
+        result, = completion.result()
+        outcome = "committed"
+        if isinstance(result, ServerSelectionTimeoutError):
+            if remaining > 1 and not cancelled:
+                await asyncio.sleep(0.5)
+                continue
+            outcome = "failed"
+        elif (isinstance(result, (ConnectionFailure, WriteConcernError, OSError, asyncio.CancelledError))
+              or getattr(result, "timeout", False) is True
+              or getattr(result, "acknowledged", True) is False):
+            outcome = "unknown"
+        elif isinstance(result, BaseException) or result is False:
+            outcome = "failed"
 
-
-async def _write_queue_mongo(fields, retries):
-    await _write_mongo_shielded(queuedb, fields, retries)
+        if seqs:
+            for key, seq in seqs.items():
+                if outcome == "committed":
+                    _ack_snapshot(key, seq)
+                elif outcome == "unknown":
+                    _unsettled[key] = (seqs, update)
+        if cancelled:
+            raise SettledCancellation(outcome)
+        if outcome == "unknown" and seqs:
+            raise QueueWriteUnknown("Queue write pending primary reconciliation")
+        if isinstance(result, BaseException):
+            raise result
+        if outcome != "committed":
+            raise RuntimeError("MongoDB write was not acknowledged")
+        return
 
 
 async def save2db_queue_and_batches(retries=3) -> bool:
@@ -243,6 +300,8 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             q_snapshot, b_snapshot = capture()
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
+        if not await _reconciled("queue", "batches"):
+            return False
         actual_q, (queue, meta) = (
             q_snapshot if q_owned else _pending_write_data.get("save2db:queue", q_snapshot)
         )
@@ -268,7 +327,11 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             fields = {"queue": queue, "queue_meta": meta} if write_q else {}
             if write_b:
                 fields["batches"] = batches
-            await _write_queue_mongo(fields, retries)
+            seqs = {"queue": actual_q} if write_q else {}
+            if write_b:
+                seqs["batches"] = actual_b
+            await _write_mongo_shielded(queuedb, fields, retries, seqs=seqs)
+            return True
         elif write_q and write_b:
             if not await _save_local(save_queue_and_batches_lcl, queue, meta, batches):
                 return False

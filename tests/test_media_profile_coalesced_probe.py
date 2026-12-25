@@ -231,3 +231,60 @@ async def test_failed_leader_can_be_retried_by_waiter(monkeypatch, local_source)
     assert [row["duration"] for row in results] == [0, 1]
     assert len(calls) == 2
     assert not media_profile._PROFILE_PROBE_SLOTS
+
+
+async def test_warm_local_profile_needs_only_one_file_identity_lookup(monkeypatch, local_source):
+    calls = []
+
+    async def probe(cmd):
+        calls.append("probe")
+        return payload(1)
+
+    async def file_io(fn, *args, **kwargs):
+        calls.append("file")
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    monkeypatch.setattr(media_profile, "file_io", file_io)
+    source = str(local_source)
+    first = await media_profile.probe_media_profile(source)
+    calls.clear()
+    for _ in range(30):
+        assert await media_profile.probe_media_profile(source) is first
+    assert calls == ["file"] * 30
+
+
+async def test_nonregular_local_paths_do_not_probe_with_or_without_cache(monkeypatch, local_source, tmp_path):
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    missing = tmp_path / "absent.mkv"
+    for use_cache in (True, False):
+        for path in (directory, missing):
+            assert not (await media_profile.probe_media_profile(str(path), use_cache=use_cache))["streams"]
+    assert not calls
+
+
+async def test_regular_symlink_preserves_exact_profile_identity(monkeypatch, local_source, tmp_path):
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    link = tmp_path / "alias.mkv"
+    try:
+        link.symlink_to(local_source)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    profile = await media_profile.probe_media_profile(str(local_source))
+    assert await media_profile.probe_media_profile(str(link)) is profile
+    assert await media_profile.cached_media_profile(str(link)) is profile
+    assert len(calls) == 1

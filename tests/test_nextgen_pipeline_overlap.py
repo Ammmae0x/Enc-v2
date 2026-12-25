@@ -1592,3 +1592,66 @@ async def test_sigterm_race_before_and_during_enqueue_preserves_out_and_cleans_t
             assert journal_utils.load_valid_checkpoint(qid)["stage"] == "ENCODED"
     finally:
         mgr.reset()
+
+
+@pytest.mark.parametrize("terminate", [False, True])
+async def test_late_stage3_exit_reconciles_owned_work(tmp_path, terminate):
+    mgr = UploadPipelineManager()
+    started, gate = asyncio.Event(), asyncio.Event()
+    processed = []
+
+    async def process(ctx):
+        if ctx.queue_id == 1:
+            started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                await gate.wait()
+                raise
+        processed.append(ctx.queue_id)
+
+    def job(i):
+        thumb = tmp_path / str(i)
+        thumb.touch()
+        return UploadJobContext(queue_id=i, chat_id=1, target_chat_id=1, target_c_id=1,
+                                enc_id=str(i), name="video", fname="file", out="out", thumb_path=str(thumb))
+
+    mgr._custom_processor = process
+    await mgr.enqueue(job(1))
+    await started.wait()
+    await mgr.enqueue(job(2))
+    assert not await (mgr.shutdown if terminate else mgr.cancel_all)(timeout=.05)
+    assert mgr.is_active and (tmp_path / "2").exists()
+    gate.set()
+    assert await mgr.wait_until_idle(timeout=.7)
+    assert not mgr.in_flight_qids and not list(tmp_path.iterdir())
+    if terminate:
+        with pytest.raises(pipeline_mod.PipelineShuttingDownError):
+            await mgr.enqueue(job(3))
+    else:
+        await mgr.enqueue(job(3))
+        assert await mgr.wait_until_idle(timeout=.7)
+        assert processed == [3]
+    await mgr.shutdown()
+
+
+@pytest.mark.parametrize("serial", [False, True])
+async def test_stage3_factory_cancel(serial, recwarn):
+    import gc
+    entered = asyncio.Event()
+    calls = []
+
+    async def work():
+        calls.append(1)
+        entered.set()
+        await asyncio.Future()
+
+    task = asyncio.create_task(pipeline_mod.run_post_tasks([work] * 4, serial))
+    await entered.wait()
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gc.collect()
+    assert len(calls) == (1 if serial else 4)
+    assert not [w for w in recwarn if "never awaited" in str(w.message)]

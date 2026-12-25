@@ -313,6 +313,14 @@ def cleanup_video_cover(cover: str | None) -> None:
         LOGS.warning(f"[pipeline] Could not clean video cover: {exc}")
 
 
+async def run_post_tasks(factories: list[Callable[[], Awaitable[Any]]], serial: bool):
+    if serial or len(factories) == 1:
+        for create in factories:
+            await create()
+    else:
+        await asyncio.gather(*(create() for create in factories))
+
+
 class UploadPipelineManager:
     """Bounded `asyncio.Queue(maxsize=1)` Stage 3 upload/post-media background manager."""
 
@@ -326,6 +334,8 @@ class UploadPipelineManager:
         self._active_upload_binding: tuple[UploadJobContext, Any] | None = None
         self._queued_ctxs: list[UploadJobContext] = []
         self._in_flight_qids: set[Any] = set()
+        self._exit_finalizer: asyncio.Task | None = None
+        self._terminating = False
         self._shutting_down: bool = False
         self._preserve_checkpoints_on_cancel: bool = True
         self._custom_processor: Callable[[UploadJobContext], Awaitable[Any]] | None = None
@@ -579,6 +589,7 @@ class UploadPipelineManager:
 
     def begin_shutdown(self) -> None:
         """Stop accepting new Stage 3 jobs immediately during shutdown."""
+        self._terminating = True
         self._shutting_down = True
 
     @staticmethod
@@ -616,6 +627,10 @@ class UploadPipelineManager:
     async def shutdown(self, *, timeout: float = 1.0, preserve_checkpoints: bool = True) -> bool:
         """Gracefully stop Stage 3 on SIGTERM, preserving unfinished ENCODED checkpoints & queue entries."""
         self._shutting_down = True
+        self._terminating |= preserve_checkpoints
+        if self._exit_finalizer is not None:
+            done, _ = await asyncio.wait({self._exit_finalizer}, timeout=timeout)
+            return bool(done)
         self._preserve_checkpoints_on_cancel = bool(preserve_checkpoints)
         unfinished: list[UploadJobContext] = []
         if self._active_ctx is not None:
@@ -646,12 +661,6 @@ class UploadPipelineManager:
             for ctx in unfinished:
                 self._ensure_checkpoint_preserved(ctx)
         worker_stopped = task is None or task.done()
-        if worker_stopped:
-            for ctx in unfinished:
-                cleanup_video_cover(ctx.video_cover_override)
-                if ctx.thumb_path:
-                    await file_io(s_remove, ctx.thumb_path)
-
         my_queue = self._queue
         if my_queue is not None:
             while not my_queue.empty():
@@ -670,6 +679,29 @@ class UploadPipelineManager:
                 except Exception:
                     break
         if worker_stopped:
+            await self._finish_exit(my_queue, unfinished)
+        elif self._exit_finalizer is None:
+            # The worker clears _worker_task in its own finally. Retain this
+            # exact task and queue generation until its file ownership ends.
+            async def settle():
+                await asyncio.wait({task})
+                if self._exit_finalizer is asyncio.current_task():
+                    await self._finish_exit(my_queue, unfinished)
+                    self._exit_finalizer = None
+                    if not self._terminating and not _bot.shutting_down:
+                        self._shutting_down = False
+
+            self._exit_finalizer = track_background_task(settle(), name="upload_exit")
+        return worker_stopped
+
+    async def _finish_exit(self, generation, unfinished):
+        for ctx in unfinished:
+            if self._queue is not generation:
+                return
+            cleanup_video_cover(ctx.video_cover_override)
+            if ctx.thumb_path:
+                await file_io(s_remove, ctx.thumb_path)
+        if self._queue is generation:
             self._queued_ctxs.clear()
             self._active_ctx = None
             self._active_upload_binding = None
@@ -677,13 +709,12 @@ class UploadPipelineManager:
             self._worker_task = None
             if self._idle_event is not None:
                 self._idle_event.set()
-        return worker_stopped
 
     async def cancel_all(self, *, timeout: float = 1.0) -> bool:
         """Abort active & queued Stage 3 uploads (used by full `/clean -y` workspace wipe)."""
         stopped = await self.shutdown(timeout=timeout, preserve_checkpoints=False)
         self._preserve_checkpoints_on_cancel = True
-        if stopped:
+        if stopped and not self._terminating and not _bot.shutting_down:
             self._shutting_down = False
         return stopped
 
@@ -703,14 +734,17 @@ class UploadPipelineManager:
         self._shutting_down = False
         self._preserve_checkpoints_on_cancel = True
         self._custom_processor = None
+        self._exit_finalizer = None
+        self._terminating = False
         self._queue = None
         self._idle_event = None
         self._loop = None
 
     async def _upload_worker(self) -> None:
         assert self._queue is not None and self._idle_event is not None
+        generation = self._queue
         try:
-            while True:
+            while not self._shutting_down:
                 ctx = await self._queue.get()
                 if ctx in self._queued_ctxs:
                     try:
@@ -736,6 +770,8 @@ class UploadPipelineManager:
                         exc_info=True,
                     )
                 finally:
+                    if generation is not self._queue:
+                        raise asyncio.CancelledError
                     self._active_ctx = None
                     self._active_upload_binding = None
                     if ctx.queue_id is not None:
@@ -744,7 +780,8 @@ class UploadPipelineManager:
                             self._in_flight_qids.discard(ctx.queue_id)
                     self._queue.task_done()
                     if (
-                        self._active_ctx is None
+                        not self._shutting_down
+                        and self._active_ctx is None
                         and self._queue.empty()
                         and not self._in_flight_qids
                     ):
@@ -1531,20 +1568,14 @@ class UploadPipelineManager:
                             if shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
                                 await _run_auto_sheet()
 
-                        post_tasks = [_gated_gallery()]
+                        post_tasks = [_gated_gallery]
                         if want_sample:
-                            post_tasks.append(_gated_sample())
+                            post_tasks.append(_gated_sample)
                         if want_sheet:
-                            post_tasks.append(_gated_sheet())
+                            post_tasks.append(_gated_sheet)
                         if want_dl_mi and not mi_fetched:
-                            post_tasks.append(_fetch_dl_mi())
-                        if len(post_tasks) == 1:
-                            await post_tasks[0]
-                        elif serialize_s3:
-                            for _pt in post_tasks:
-                                await _pt
-                        else:
-                            await asyncio.gather(*post_tasks)
+                            post_tasks.append(_fetch_dl_mi)
+                        await run_post_tasks(post_tasks, serialize_s3)
                     finally:
                         if shared_pool_dir:
                             await file_io(_tc.s_remove, shared_pool_dir, folders=True)

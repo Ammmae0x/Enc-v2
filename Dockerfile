@@ -101,5 +101,8 @@ RUN useradd --system --uid 1000 --create-home --home-dir /home/appuser --shell /
 
 USER appuser
 
+# Catch a missing or unreadable STT entry point in the final image at build time.
+RUN python3 /bot/scripts/transcribe_video.py --help > /dev/null
+
 # 6. Start bot cleanly (exec preserves PID 1 signal handling)
 CMD ["bash", "run.sh"]

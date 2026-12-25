@@ -676,7 +676,8 @@ function renderQueue(d) {
   // minimum movable destination after the last protected slot, not the
   // first idle row; a retry-delayed item can otherwise expose invalid moves.
   const movableStart = items.reduce((start, job, index) => job.active ? index + 1 : start, 0);
-  const key = JSON.stringify([presets, list, movableStart, items.length]);
+  const catalogKey = JSON.stringify(presets);
+  const key = JSON.stringify([catalogKey, list, movableStart, items.length]);
   applyQueueLayout(oldTable);
   const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
   const updateRowState = (state) => {
@@ -727,12 +728,14 @@ function renderQueue(d) {
    const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
    state.statusCell.replaceChildren(el("span", "pill " + stageStyle, stageLabel));
   };
+  // Catalog identity is shared across the page, not repeated in every row key.
+  const reusableRows = previousState?.catalogKey === catalogKey ? previousState.rows : null;
   const rowStates = new Map();
   const rows = list.map(({ it, idx }) => {
    // Rebuild only when the actual controls or their identity/labels change.
    // Renumbering, read-only badges, or configuration metadata can update in place.
-   const rowKey = JSON.stringify([presets, it.id, it.name, it.active, it.preset, it.id == null ? idx : null]);
-   const retained = previousState?.rows.get(rowKey);
+   const rowKey = JSON.stringify([it.id, it.name, it.active, it.preset, it.id == null ? idx : null]);
+   const retained = reusableRows?.get(rowKey);
    if (retained) {
     updateRowState(retained);
     retained.item = it;
@@ -818,7 +821,7 @@ function renderQueue(d) {
     else body.append(row);
    });
    oldTable.scrollLeft = left;
-   QUEUE_TABLE_DATA.set(oldTable, { key, rows: rowStates });
+   QUEUE_TABLE_DATA.set(oldTable, { key, catalogKey, rows: rowStates });
   } else {
    const table = makeTable(["#", "Job", "Status", "Preset", "Actions"], rows);
    table.classList.add("queue-table");
@@ -831,7 +834,7 @@ function renderQueue(d) {
    table.querySelector("thead tr")?.setAttribute("role", "row");
    for (const header of table.querySelectorAll("th")) header.setAttribute("role", "columnheader");
    applyQueueLayout(table);
-   QUEUE_TABLE_DATA.set(table, { key, rows: rowStates });
+   QUEUE_TABLE_DATA.set(table, { key, catalogKey, rows: rowStates });
    host.replaceChildren(table);
    if (toolbar.hiddenScrollLeft != null) {
     if (table.dataset.queueLayout === "table") table.scrollLeft = toolbar.hiddenScrollLeft;

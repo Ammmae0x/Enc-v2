@@ -834,7 +834,7 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  await firstPreview;
  assert.equal(del.disabled,true,"a late preview cannot enable deletion for edited filters");
 
- vars.req=async()=>({matched_count:1,revision:101});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:101});
  await preview.click();
  assert.equal(del.disabled,false);
  let confirmDelete;
@@ -846,7 +846,7 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  confirmDelete(true);await confirmed;
  assert.equal(deletions.length,0,"edited filters invalidate a pending confirmation");
 
- vars.req=async()=>({matched_count:1,revision:101});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:101});
  await preview.click();
  const changed=del.click();
  vars.draw({...data,items:movable,revision:102});
@@ -854,13 +854,17 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  confirmDelete(true);await changed;
  assert.equal(deletions.length,0,"changed queue requires a fresh preview");
 
- vars.req=async()=>({matched_count:1,revision:102});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:102});
  await preview.click();
  assert.equal(del.disabled,false);
+ vars.draw({...data,items:movable,revision:102,paused:true});
+ assert.equal(del.disabled,true);
+ await preview.click();
  const valid=del.click();
  confirmDelete(true);await valid;
  assert.equal(deletions.length,1);
  assert.equal(deletions[0][0],"/api/queue/bulk_remove");
+ assert.equal(deletions[0][1].preview_token,"token");
  assert.equal(deletions[0][1].host,"third.invalid");
  assert.equal(deletions[0][1].revision,102,"apply is bound to the confirmed preview revision");
  assert.equal(del.disabled,true,"completed operation clears preview");

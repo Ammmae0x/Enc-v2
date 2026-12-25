@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import math
+import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -1181,6 +1182,10 @@ def _parse_optional_mb_bound(data: dict[str, Any], key: str) -> int | None:
     return int(num * 1048576)
 
 
+_delete_reviews: dict[str, tuple[float, tuple]] = {}
+_preview_clock = time.monotonic
+
+
 async def bulk_remove_queue(data: dict[str, Any], *, save_fn=None) -> dict[str, Any]:
     """Preview or atomically delete pending jobs matching host/contains/size filters."""
     from bot import batch_lock, queue_lock
@@ -1238,35 +1243,43 @@ async def bulk_remove_queue(data: dict[str, Any], *, save_fn=None) -> dict[str, 
                 return False
         return True
 
-    if dry_run:
-        async with queue_lock:
-            protected = get_protected_qids(_bot.queue, include_slot_zero=not _bot.paused)
-            matched_names = [
-                str(entry[0]) if isinstance(entry, (list, tuple)) and entry else str(qid)
-                for qid, entry in _bot.queue.items()
-                if qid not in protected and _matches(entry, _bot.queue_meta.get(qid))
-            ]
-            rev = _bot.queue_version
-        return {
-            "ok": True,
-            "dry_run": True,
-            "matched_count": len(matched_names),
-            "sample_names": matched_names[:10],
-            "revision": rev,
-        }
-
+    filters = target_host, target_contains, min_bytes, max_bytes
     saver = save_fn if save_fn is not None else db_utils.save2db_queue_and_batches
     async with queue_lock, batch_lock:
-        if "revision" in data:
-            rev_req = data.get("revision")
-            if type(rev_req) is not int or rev_req != _bot.queue_version:
-                raise web.HTTPConflict()
         protected = get_protected_qids(_bot.queue, include_slot_zero=not _bot.paused)
-        matched_keys = [
-            qid
-            for qid, entry in list(_bot.queue.items())
+        matched_keys = tuple(
+            qid for qid, entry in _bot.queue.items()
             if qid not in protected and _matches(entry, _bot.queue_meta.get(qid))
-        ]
+        )
+        rev = _bot.queue_version
+        review = (filters, rev, matched_keys)
+        now = _preview_clock()
+        while _delete_reviews:
+            oldest = next(iter(_delete_reviews))
+            if _delete_reviews[oldest][0] > now:
+                break
+            del _delete_reviews[oldest]
+        if dry_run:
+            token = secrets.token_urlsafe(24)
+            if len(_delete_reviews) >= 64:
+                del _delete_reviews[next(iter(_delete_reviews))]
+            _delete_reviews[token] = (now + 300, review)
+            return {
+                "ok": True,
+                "dry_run": True,
+                "matched_count": len(matched_keys),
+                "sample_names": [
+                    str(entry[0]) if isinstance(entry := _bot.queue[qid], (list, tuple)) and entry else str(qid)
+                    for qid in matched_keys[:10]
+                ],
+                "revision": rev,
+                "preview_token": token,
+            }
+        token = data.get("preview_token")
+        record = _delete_reviews.pop(token, None) if isinstance(token, str) else None
+        if (not record or record[1] != review or type(data.get("revision")) is not int
+                or data["revision"] != rev):
+            raise web.HTTPConflict()
         if not matched_keys:
             return {
                 "ok": True,

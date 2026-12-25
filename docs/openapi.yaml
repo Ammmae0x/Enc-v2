@@ -642,9 +642,10 @@ paths:
   /api/queue/bulk_remove:
     post:
       tags: [queue]
-      summary: POST /api/queue/bulk_remove
+      summary: Preview matching jobs or confirm the exact reviewed selection
+      description: Send dry_run true first. Repeat the filters with dry_run false, revision and the returned single-use preview_token within five minutes.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -654,6 +655,8 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+        '409':
+          description: Missing, expired or changed review. Preview again.
   /api/queue/clear_idle:
     post:
       tags: [queue]

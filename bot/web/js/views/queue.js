@@ -208,7 +208,7 @@ const QUEUE_STAGE_LABELS = {
  delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
 };
 const queueStage = it => Object.hasOwn(QUEUE_STAGE_LABELS, it.stage) ? it.stage : it.active ? "active" : "queued";
-let latestQueueData;
+let latestQueueData, pauseGeneration = 0;
 function applyQueueLayout(scroller) {
  if (!scroller) return;
  const cards = S.qLayout === "cards" ||
@@ -216,6 +216,7 @@ function applyQueueLayout(scroller) {
  scroller.dataset.queueLayout = cards ? "cards" : "table";
 }
 function renderQueue(d) {
+ if (Boolean(latestQueueData?.paused) !== Boolean(d.paused)) pauseGeneration++;
  latestQueueData = d;
  const root = $("view-root");
  const previousHost = root.querySelector(":scope > .queue-table-host");
@@ -928,6 +929,7 @@ function renderQueue(d) {
   let fdConfirmBtn, previewGeneration = 0;
   const currentRevision = () => maint?.data?.revision ?? d.revision;
   const validPreview = p => p && Number.isInteger(p.result?.revision)
+   && p.pauseGeneration === pauseGeneration && Boolean(p.result.preview_token)
    && p.result.revision === currentRevision()
    && JSON.stringify(p.payload) === JSON.stringify(buildFilterPayload());
   const canDelete = () => validPreview(fdState.preview)
@@ -958,12 +960,12 @@ function renderQueue(d) {
    });
   }
   const fdPreviewBtn = btn("Preview", async () => {
-   const generation = ++previewGeneration;
+   const generation = ++previewGeneration, pauseAtRequest = pauseGeneration;
    const payload = buildFilterPayload();
    fdState.preview = null;
    paintFdPreview();
    const result = await req("/api/queue/bulk_remove", { dry_run: true, ...payload });
-   const next = {result, payload};
+   const next = {result, payload, pauseGeneration: pauseAtRequest};
    if (generation !== previewGeneration || !validPreview(next)) return;
    fdState.preview = next;
    paintFdPreview();
@@ -987,7 +989,7 @@ function renderQueue(d) {
    // mutable form fields or a newer queue captured during confirmation.
    fdState.preview = null;
    paintFdPreview();
-   const res = await mutate("/api/queue/bulk_remove", { dry_run: false, ...p.payload, revision: p.result.revision });
+   const res = await mutate("/api/queue/bulk_remove", { dry_run: false, ...p.payload, preview_token: p.result.preview_token, revision: p.result.revision });
    toast(`Removed ${res.removed ?? 0} job(s)`, "ok");
   }, "btn sm danger", () => !canDelete());
   paintFdPreview();

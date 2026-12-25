@@ -34,6 +34,34 @@ QUIET_PEAK_TARGET = 8192  # about -12 dBFS
 QUIET_MAX_GAIN = 32.0  # about +30 dB
 AUDIO_CHANNELS = {"mix": "", "left": "pan=mono|c0=c0,", "right": "pan=mono|c0=c1,", "recover": ""}
 
+# Fixed worker exit codes communicate stage and reason without printing
+# command lines, file paths, model output, or speech content to the parent.
+WORKER_STAGE_CODES = {
+    ("audio probe", "timeout"): 20,
+    ("audio probe", "nonzero exit"): 21,
+    ("audio decoding", "timeout"): 22,
+    ("audio decoding", "nonzero exit"): 23,
+    ("native inference", "timeout"): 24,
+    ("native inference", "nonzero exit"): 25,
+}
+WORKER_STAGE_MESSAGES = {code: f"{stage} {reason}" for (stage, reason), code in WORKER_STAGE_CODES.items()}
+
+
+class TranscriptionStageError(RuntimeError):
+    def __init__(self, stage, reason):
+        self.worker_code = WORKER_STAGE_CODES[(stage, reason)]
+        super().__init__(WORKER_STAGE_MESSAGES[self.worker_code])
+
+
+def run_local_stage(stage, *args, **kwargs):
+    """Classify expected failures; never forward subprocess command content."""
+    try:
+        return subprocess.run(*args, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise TranscriptionStageError(stage, "timeout") from None
+    except subprocess.CalledProcessError:
+        raise TranscriptionStageError(stage, "nonzero exit") from None
+
 
 def windows(duration, core=WINDOW):
     """Read a little context on both sides of each non-overlapping core."""
@@ -49,7 +77,7 @@ def windows(duration, core=WINDOW):
 
 
 def probe_audio(source, audio_track, max_duration, audio_channel="mix"):
-    result = subprocess.run(
+    result = run_local_stage("audio probe",
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams",
          f"a:{audio_track}", "-show_entries", "format=duration:stream=index,channels",
          "-of", "json", str(source)],
@@ -112,7 +140,7 @@ def decode_pcm_bytes(source, track, start, end, audio_channel="mix", stats=None,
                 return boost_quiet_pcm(left, stats) if quiet_boost else left
         return boost_quiet_pcm(mixed, stats) if quiet_boost else mixed
     audio_filter = AUDIO_CHANNELS[audio_channel] + "aresample=async=1:first_pts=0"
-    result = subprocess.run(
+    result = run_local_stage("audio decoding",
         ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
          "-threads", "1", "-ss", f"{start:.6f}", "-i", str(source), "-map", f"0:a:{track}",
          "-vn", "-sn", "-dn", "-t", f"{end - start:.6f}",
@@ -198,7 +226,7 @@ def native_segments(args, source, output, duration, finished=lambda _, **kwargs:
                 stream.setframerate(RATE)
                 stream.writeframes(pcm)
             result = path / "words"
-            subprocess.run(
+            run_local_stage("native inference",
                 [str(cli), "-m", str(model), "-f", str(wav), "-l", "en", "-t", str(args.native_threads),
                  "-bs", str(beam), "-ng", "--vad", "-vm", str(vad), "-nf", "-mc", "0",
                  "-ml", "1", "-sow", "-oj", "-of", str(result)],
@@ -525,7 +553,11 @@ def supervise(args, output):
                               file=sys.stderr, flush=True)
             time.sleep(.05)
         if p.returncode:
-            raise RuntimeError("Offline transcription worker failed; confirm local model, audio track and dependencies")
+            reason = WORKER_STAGE_MESSAGES.get(p.returncode, "unknown worker failure")
+            raise RuntimeError(
+                f"Offline transcription worker failed: {reason} (worker_exit={p.returncode}, "
+                f"wall={time.monotonic() - start:.1f}s, peak_tree={peak / 1024**2:.1f} MiB)"
+            )
         with (output / "metrics.json").open("rb") as stream:
             report = json.loads(stream.read(4096))
         if max(report["worker_peak_mib"], report["child_peak_mib"]) > args.memory_mib:
@@ -615,6 +647,9 @@ def main(argv=None):
             print("Transcription complete (100%); both sidecars published", file=sys.stderr, flush=True)
         print(json.dumps(report))
         return 0
+    except TranscriptionStageError as exc:
+        print(f"Transcription failed: {exc}", file=sys.stderr)
+        return exc.worker_code if args.worker_output is not None else 1
     except KeyboardInterrupt:
         print("Transcription cancelled; no incomplete sidecars published", file=sys.stderr)
         return 130

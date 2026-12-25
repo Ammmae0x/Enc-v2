@@ -732,7 +732,13 @@ paths:
   /api/queue/enqueue_bulk:
     post:
       tags: [queue]
-      summary: POST /api/queue/enqueue_bulk
+      summary: Queue up to 100 individually classified media URLs
+      description: >
+        Recognized collection URLs and URLs of unverified type are returned in
+        review instead of being enqueued as single videos. Review and errors
+        include zero-based indices among submitted nonblank, non-comment
+        lines. Collections require separate review; bulk does not expand them.
+        The item limit setting applies to individually reviewed collections.
       requestBody:
         required: false
         content:

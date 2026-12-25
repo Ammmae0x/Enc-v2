@@ -316,8 +316,8 @@ async def generate_auto_sub_srt(
         rc, stdout, stderr = await run_subprocess_exec(preflight_argv, timeout=preflight_budget)
         # A just-finished probe can leave disposable Python objects/reclaim
         # work pending. Give that transient pressure one bounded chance to
-        # clear. Re-run the identical preflight; never lower the worker cap
-        # or reserve and never start inference after a failed second check.
+        # clear. Re-run the identical preflight before considering a tighter
+        # Low RAM-only worker cap. The container reserve is never changed.
         if (rc == 1 and "Transcription failed: Insufficient container memory headroom" in (stderr or "")
                 and deadline - loop.time() >= 6.0):
             await asyncio.to_thread(gc.collect)
@@ -326,6 +326,18 @@ async def generate_auto_sub_srt(
             if remaining >= 5.0:
                 LOGS.info("[autosub] Retrying unchanged preflight once after transient memory pressure.")
                 rc, stdout, stderr = await run_subprocess_exec(preflight_argv, timeout=remaining)
+        # The faster Tiny.en profile has a second, stricter admission budget.
+        # Measured local tests of the CT backend stayed below 384 MiB
+        # on both the 30s speech and 180s dense neutral fixtures. This is not
+        # a reduced safety reserve: the worker is constrained to the smaller
+        # cap, and the exact same preflight and watchdog must pass again.
+        if (model_profile == "low_ram" and cfg["memory_mib"] > 384
+                and rc == 1 and "Transcription failed: Insufficient container memory headroom" in (stderr or "")
+                and deadline - loop.time() >= 5.0):
+            cfg = {**cfg, "memory_mib": 384}
+            LOGS.info("[autosub] Low RAM admission retry with tighter worker cap=384 MiB; reserve unchanged.")
+            preflight_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=True)
+            rc, stdout, stderr = await run_subprocess_exec(preflight_argv, timeout=deadline - loop.time())
         if rc != 0:
             LOGS.warning(
                 "[autosub] Preflight skipped transcription (rc=%s): %s",

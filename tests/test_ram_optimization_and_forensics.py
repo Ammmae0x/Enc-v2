@@ -276,6 +276,23 @@ async def test_stage3_ram_gate_defers_when_tight(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stage3_ram_gate_uses_fresh_headroom_even_without_encoder(monkeypatch):
+    from bot.workers.encoders import encode
+
+    monkeypatch.setattr(telemetry, "should_serialize_stage3", lambda: True)
+    monkeypatch.setattr(encode, "get_all_active_encoders", lambda: [])
+    readings = []
+
+    def memory(**kwargs):
+        readings.append(kwargs)
+        return {"pressure_pct": 96.0, "available_bytes": 40 * MIB}
+
+    monkeypatch.setattr(telemetry, "read_container_memory", memory)
+    assert await telemetry.wait_for_stage3_ram_gate("sample", max_wait_s=0.0) is False
+    assert readings == [{"require_explicit_limit": True}]
+
+
+@pytest.mark.asyncio
 async def test_nsfw_warmup_skips_when_encoder_active(monkeypatch):
     monkeypatch.setattr(nsfw_visual, "_has_active_encoders", lambda: True)
     prep = AsyncMock(return_value=True)
@@ -287,7 +304,12 @@ async def test_nsfw_warmup_skips_when_encoder_active(monkeypatch):
 def test_autosub_low_ram_profile():
     cfg = {"model": "m", "backend": "faster-whisper", "model_profile": "low_ram", "memory_mib": 384, "max_duration": 600}
     argv = autosub_utils._build_transcribe_argv("v.mp4", "/tmp", cfg)
-    assert argv[argv.index("--profile") + 1] == "low_ram"
+    assert argv[argv.index("--profile") + 1] == "accurate"
+    for model_profile in ("standard", "low_ram", "ultra_low_ram"):
+        selected = {**cfg, "model_profile": model_profile}
+        assert autosub_utils._select_stt_profile(selected) == "accurate"
+        assert autosub_utils._select_stt_profile({**selected, "profile": "low_ram"}) == "low_ram"
+        assert autosub_utils._select_stt_profile({**selected, "profile": "balanced"}) == "balanced"
 
     import importlib.util
 
@@ -346,6 +368,19 @@ async def test_backup_streaming_and_decode_rejects_nan(monkeypatch):
 
     with pytest.raises(ops.APIError):
         ops._decode_backup(b'{"x": NaN}', "bad.json")
+
+
+def test_backup_finite_float_validation_before_schema(monkeypatch):
+    seen = []
+    def validate(payload):
+        seen.append(payload)
+        return True, "", payload
+
+    monkeypatch.setattr(ops.backup_utils, "validate_backup_payload", validate)
+    assert ops._decode_backup(b'{"numeric": 1.25}', "valid.json") == {"numeric": 1.25}
+    with pytest.raises(ops.APIError):
+        ops._decode_backup(b'{"numeric": 1e999}', "invalid.json")
+    assert seen == [{"numeric": 1.25}]
 
 
 def test_media_and_storyboard_low_ram_caps_and_pruning(monkeypatch):

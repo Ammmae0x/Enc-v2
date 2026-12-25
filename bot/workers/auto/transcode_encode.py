@@ -226,6 +226,7 @@ def _early_autosub_profile(ctx):
 async def _prepare_low_ram_autosub(ctx):
     """Stage explicit Low RAM Soft subtitles before probes and lookahead."""
     from bot.utils import autosub_utils
+    from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import hold_background_prefetch
 
     model_profile = _early_autosub_profile(ctx)
@@ -236,6 +237,12 @@ async def _prepare_low_ram_autosub(ctx):
     tc.LOGS.info("[autosub] Preparing explicit %s Soft subtitles before video analysis.", model_profile)
     try:
         async with hold_background_prefetch(ctx.queue_id):
+            # Stage 3 may own Pillow/FFmpeg and cached media for the previous
+            # job. Drain it instead of starting an STT worker in parallel.
+            # The single foreground job owns new pipeline submissions.
+            if upload_pipeline.is_active:
+                tc.LOGS.info("[autosub] Waiting for prior delivery to release its stage resources.")
+                await upload_pipeline.wait_until_idle()
             srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile=model_profile)
         ctx._autosub_srt_path = srt
         ctx._autosub_tmp_dir = directory

@@ -916,6 +916,13 @@ def _reject_non_finite_json(token: str) -> None:
     raise ValueError(f"Non-finite JSON constant not allowed: {token!r}")
 
 
+def _parse_finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON number not allowed")
+    return value
+
+
 async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
     import json
     import tempfile
@@ -981,7 +988,10 @@ def _decode_backup(content, filename):
                 content = stream.read(_MAX_BACKUP + 1)
         if len(content) > _MAX_BACKUP:
             raise APIError("Expanded backup exceeds 8 MiB", 413)
-        raw = json.loads(content.decode("utf-8-sig"), parse_constant=_reject_non_finite_json)
+        raw = json.loads(
+            content.decode("utf-8-sig"), parse_constant=_reject_non_finite_json,
+            parse_float=_parse_finite_json_float,
+        )
         valid, error, bundle = backup_utils.validate_backup_payload(raw)
     except (OSError, EOFError, zlib.error, RecursionError, ValueError, TypeError) as exc:
         raise APIError("Invalid JSON or gzip backup") from exc

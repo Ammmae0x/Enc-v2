@@ -132,3 +132,69 @@ async def test_low_ram_hold_never_cancels_foreground_ownership(tmp_path, monkeyp
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_low_ram_stage_waits_for_previous_delivery_without_cancelling(tmp_path, monkeypatch):
+    import asyncio
+    from bot.workers.auto import pipeline
+    from bot.workers.downloaders import dl_helpers
+
+    ctx = context(tmp_path)
+    monkeypatch.setattr(enc.tc._bot, 'queue_meta', {ctx.queue_id: ctx._qmeta_job})
+    waiting, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def wait_idle():
+        calls.append('wait')
+        assert dl_helpers._prefetch_memory_holds == 1
+        waiting.set()
+        await finish.wait()
+        calls.append('delivery-finished')
+        return True
+
+    async def worker(*args, **kwargs):
+        assert calls == ['wait', 'delivery-finished']
+        calls.append('stt')
+        return '/tmp/neutral.srt', None
+
+    fake_pipeline = SimpleNamespace(is_active=True, wait_until_idle=wait_idle)
+    monkeypatch.setattr(autosub_utils, 'generate_auto_sub_srt', worker)
+    with patch.object(pipeline, 'upload_pipeline', fake_pipeline):
+        task = asyncio.create_task(enc._prepare_low_ram_autosub(ctx))
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=1)
+            assert calls == ['wait'] and not task.done()
+            finish.set()
+            await asyncio.wait_for(task, timeout=1)
+            assert calls == ['wait', 'delivery-finished', 'stt']
+            assert ctx._autosub_srt_path == '/tmp/neutral.srt'
+            assert dl_helpers._prefetch_memory_holds == 0
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_low_ram_wait_cancellation_releases_prefetch_hold(tmp_path, monkeypatch):
+    import asyncio
+    from bot.workers.auto import pipeline
+    from bot.workers.downloaders import dl_helpers
+
+    ctx = context(tmp_path)
+    monkeypatch.setattr(enc.tc._bot, 'queue_meta', {ctx.queue_id: ctx._qmeta_job})
+    waiting = asyncio.Event()
+
+    async def wait_idle():
+        waiting.set()
+        await asyncio.Event().wait()
+
+    worker = AsyncMock()
+    monkeypatch.setattr(autosub_utils, 'generate_auto_sub_srt', worker)
+    with patch.object(pipeline, 'upload_pipeline', SimpleNamespace(is_active=True, wait_until_idle=wait_idle)):
+        task = asyncio.create_task(enc._prepare_low_ram_autosub(ctx))
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        worker.assert_not_awaited()
+        assert dl_helpers._prefetch_memory_holds == 0

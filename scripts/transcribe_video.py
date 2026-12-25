@@ -45,6 +45,10 @@ WORKER_STAGE_CODES = {
     ("audio decoding", "nonzero exit"): 23,
     ("native inference", "timeout"): 24,
     ("native inference", "nonzero exit"): 25,
+    ("PCM staging", "disk I/O failure"): 26,
+    ("PCM staging", "insufficient remaining disk headroom"): 27,
+    ("PCM staging", "requires verified disk-backed workspace"): 28,
+    ("PCM staging", "window data mismatch"): 29,
 }
 WORKER_STAGE_MESSAGES = {code: f"{stage} {reason}" for (stage, reason), code in WORKER_STAGE_CODES.items()}
 
@@ -321,10 +325,17 @@ def staging_filesystem_type(output):
                                 timeout=5, check=True, text=True)
         kind = result.stdout.strip().lower()
     except (OSError, subprocess.SubprocessError):
-        raise RuntimeError("Unable to verify disk-backed PCM staging workspace") from None
+        raise TranscriptionStageError("PCM staging", "requires verified disk-backed workspace") from None
     if not kind or kind in {"tmpfs", "ramfs", "devtmpfs", "hugetlbfs"}:
-        raise RuntimeError("PCM staging must use a disk-backed workspace")
+        raise TranscriptionStageError("PCM staging", "requires verified disk-backed workspace")
     return kind
+
+
+def staging_disk_free(output):
+    try:
+        return shutil.disk_usage(output).free
+    except OSError:
+        raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
 
 
 def staged_pcm_budget(duration, core, output, reserve_mib=STAGING_RESERVE_MIB):
@@ -332,8 +343,8 @@ def staged_pcm_budget(duration, core, output, reserve_mib=STAGING_RESERVE_MIB):
     staging_filesystem_type(output)
     budget = sum(math.ceil((end - start + 1) * RATE) * 2
                  for start, end, _, _ in windows(duration, core))
-    if shutil.disk_usage(output).free < budget + reserve_mib * 1024**2:
-        raise RuntimeError("Insufficient disk headroom for staged transcription PCM")
+    if staging_disk_free(output) < budget + reserve_mib * 1024**2:
+        raise TranscriptionStageError("PCM staging", "insufficient remaining disk headroom")
     return budget
 
 
@@ -358,22 +369,27 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None):
         else:
             length = len(pcm)
             if length % 2 or written + length > budget:
-                raise ValueError("Staged PCM exceeded its bounded window budget")
-            if shutil.disk_usage(directory).free < reserve_mib * 1024**2 + length:
-                raise RuntimeError("Insufficient remaining disk headroom for staged transcription PCM")
+                raise TranscriptionStageError("PCM staging", "window data mismatch")
+            if staging_disk_free(directory) < reserve_mib * 1024**2 + length:
+                raise TranscriptionStageError("PCM staging", "insufficient remaining disk headroom")
             path = directory / f"{index}.pcm"
-            with path.open("xb") as stream:
-                stream.write(pcm)
-                stream.flush()
-                # Clean disk pages can be reclaimed; do not keep a long
-                # staging pass resident in the container page cache.
-                if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
-                    try:
-                        os.fsync(stream.fileno())
-                        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-                        advised += 1
-                    except OSError:
-                        pass  # advisory only; the original cgroup guard still applies
+            try:
+                with path.open("xb") as stream:
+                    if stream.write(pcm) != length:
+                        raise TranscriptionStageError("PCM staging", "window data mismatch")
+                    stream.flush()
+                    # Delayed allocation can fail here (e.g. ENOSPC/EIO).
+                    # A durable write is required before model inference.
+                    os.fsync(stream.fileno())
+                    # Only cache eviction is advisory, never the disk write.
+                    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+                        try:
+                            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                            advised += 1
+                        except OSError:
+                            pass  # advisory only; the original cgroup guard still applies
+            except OSError:
+                raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
             written += length
             entries.append((path, length, False))
     if stats is not None:
@@ -393,7 +409,10 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
     staged = bool(getattr(args, "staged_pcm", False))
     if staged and output is None:
         raise ValueError("Staged PCM requires a private worker output directory")
-    workspace = tempfile.TemporaryDirectory(prefix="staged-pcm-", dir=output) if staged else nullcontext(None)
+    try:
+        workspace = tempfile.TemporaryDirectory(prefix="staged-pcm-", dir=output) if staged else nullcontext(None)
+    except OSError:
+        raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
     with workspace as directory:
         entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
         # Import/load the model only after all disposable decoder subprocesses
@@ -414,11 +433,14 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
                         finished(right)
                     continue
                 import numpy as np
-                with path.open("rb") as stream:
-                    pcm = stream.read(length + 1)
-                if len(pcm) != length:
-                    raise ValueError("Staged PCM window changed unexpectedly")
-                path.unlink()
+                try:
+                    with path.open("rb") as stream:
+                        pcm = stream.read(length + 1)
+                    if len(pcm) != length:
+                        raise TranscriptionStageError("PCM staging", "window data mismatch")
+                    path.unlink()
+                except OSError:
+                    raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
                 samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
             else:
                 samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats, quiet_boost=args.quiet_boost)

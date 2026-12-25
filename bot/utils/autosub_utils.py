@@ -131,21 +131,10 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
 
 
 def _select_stt_profile(cfg: dict[str, Any]) -> str:
-    explicit = cfg.get("profile")
-    if explicit:
-        return str(explicit)
-    if str(cfg.get("model_profile") or "") in ("low_ram", "ultra_low_ram"):
-        return "low_ram"
-    try:
-        from bot.utils.telemetry import read_container_memory
-
-        mem = read_container_memory(require_explicit_limit=True)
-        lim = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
-        if isinstance(lim, (int, float)) and 0 < lim <= (1024**3):
-            return "low_ram"
-    except Exception:
-        pass
-    return "accurate"
+    # The model profile controls worker memory, not automatic accuracy loss.
+    # Preserve the established accurate plan unless a validated alternate
+    # profile was explicitly selected by the caller (short CT plan, etc.).
+    return str(cfg.get("profile") or "accurate")
 
 
 def _build_transcribe_argv(
@@ -166,8 +155,8 @@ def _build_transcribe_argv(
         str(cfg["backend"]),
         "--output-dir",
         str(out_dir),
-        # Default Low RAM / <= 1 GiB runs to low_ram (beam_size=1) unless a
-        # short Low RAM preflight expressly selected the bounded balanced plan.
+        # Preserve the default accurate beam, independent of model RAM profile.
+        # Explicit bounded alternative plans are passed through unchanged.
         "--profile",
         stt_profile,
         "--memory-mib",

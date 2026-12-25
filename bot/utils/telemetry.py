@@ -555,25 +555,19 @@ async def wait_for_stage3_ram_gate(
     max_wait_s: float = 20.0,
     poll_s: float = 2.0,
 ) -> bool:
-    """On <=1 GiB / Railway, avoid colliding heavy Stage 3 tasks with active Stage 2 encoders."""
+    """On constrained containers, check fresh memory before optional Stage 3 work."""
     if not should_serialize_stage3():
         return True
     import asyncio
     import logging
 
-    from bot.workers.encoders.encode import get_all_active_encoders
-
     log = logging.getLogger(__name__)
     deadline = time.monotonic() + max(0.0, float(max_wait_s))
     waited = False
     while True:
-        try:
-            active_encoders = get_all_active_encoders()
-        except Exception:
-            active_encoders = []
-        if not active_encoders:
-            return True
-        mem = read_container_memory()
+        # Lack of an encoder is not proof of free RAM: an STT worker, a
+        # prior file cache burst, or another stage may still own the budget.
+        mem = read_container_memory(require_explicit_limit=True)
         pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
         avail = mem.get("available_bytes")
         if avail is None:
@@ -584,7 +578,7 @@ async def wait_for_stage3_ram_gate(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             log.warning(
-                "[Stage3Gate] Deferring %s: active encoder with high RAM (%.1f%%, avail=%s MiB)",
+                "[Stage3Gate] Deferring %s: high RAM (%.1f%%, avail=%s MiB)",
                 label,
                 pct,
                 round(int(avail) / (1024 * 1024), 1) if avail is not None else "?",
@@ -592,7 +586,7 @@ async def wait_for_stage3_ram_gate(
             return False
         if not waited:
             log.info(
-                "[Stage3Gate] Waiting briefly before %s (%.1f%% RAM, active encoder)",
+                "[Stage3Gate] Waiting briefly before %s (%.1f%% RAM)",
                 label,
                 pct,
             )

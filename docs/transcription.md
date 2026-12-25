@@ -13,6 +13,13 @@ memory, Settings → Media OS → Studio Auto Sub Mode → **Soft** adds an Engl
 subtitle track (SRT inside MKV, mov_text inside MP4); it does not burn text into
 the picture. The bot uses the accurate profile and 512 MiB worker cap by default,
 with a separate preflight headroom reserve and runtime memory supervision.
+For a single pending job, Queue → Configure → Auto-Sub profile → **Low RAM (Tiny.en)**
+selects the separately pinned Tiny English model. Set Auto-Sub to Soft or Hard
+as usual. The Low RAM worker cap is at most 416 MiB (a smaller configured cap
+still wins); the same 128 MiB headroom reserve and memory supervision apply.
+The standard Base model and global mode remain unchanged; missing Tiny model
+files or inadequate headroom skip transcription, never silently use Base.
+Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 GB.
 A successful build alone is not a production inference or RAM guarantee.
 Test with authorized neutral speech before enabling it for ongoing jobs.
 

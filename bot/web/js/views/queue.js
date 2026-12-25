@@ -20,12 +20,14 @@ async function configureJob(it, d) {
  const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
  const autoSubInitial = ["off", "soft", "hard"].includes(it.auto_sub_mode) ? it.auto_sub_mode : "";
  const autoSub = choices([["","Inherit default"],["off","Off"],["soft","Soft (selectable English subtitles)"],["hard","Hard (burned-in English subtitles)"]], autoSubInitial);
+ const asProfileInitial = it.auto_sub_profile === "low_ram" ? "low_ram" : "";
+ const asProfile = choices([["","Standard (configured model)"],["low_ram","Low RAM (Tiny.en)"]], asProfileInitial);
  const rename = el("input"), target = el("input"), ladder = el("input");
  if (DASHBOARD_PRIVACY.dashboard_hide_filenames) rename.type = "password";
  rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";
  ladder.value = (it.ladder || []).map(n => n + "p").join(",");
  target.placeholder = "150MB"; ladder.placeholder = "720p,480p";
- grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler),field("Auto-Sub",autoSub));
+ grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler),field("Auto-Sub",autoSub),field("Auto-Sub profile",asProfile));
  const tracks = el("section","card","Inspecting tracks…"), maps = {};
  dialog.append(grid,tracks,btn("Save changes", async () => {
   const body = {id:it.id, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
@@ -33,13 +35,14 @@ async function configureJob(it, d) {
   if (preset.value !== presetState.value) body.preset = preset.value;
   if (target.value !== (it.target_size || it.target_size_label || "")) body.target_size = target.value;
   if (autoSub.value !== autoSubInitial) body.auto_sub_mode = autoSub.value || null;
+  if (asProfile.value !== asProfileInitial) body.auto_sub_profile = asProfile.value || null;
   // A queue can advance while this dialog is open. Retry against its current
   // revision only if the same pending job still has the settings we inspected.
   const latest = await req("/api/queue");
   if (!dialog.open) return;
   const current = (latest.items || []).find(item => item.id === it.id);
   if (!current || current.active) throw new Error("This job is no longer pending.");
-  const fields = ["name", "preset", "rename", "target_size", "target_size_label", "ladder", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode"];
+  const fields = ["name", "preset", "rename", "target_size", "target_size_label", "ladder", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode", "auto_sub_profile"];
   if (fields.some(key => JSON.stringify(current[key] ?? null) !== JSON.stringify(it[key] ?? null))) {
    throw new Error("Job settings changed while this dialog was open. Reopen Configure to review them.");
   }

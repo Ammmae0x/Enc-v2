@@ -348,7 +348,8 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 tc.LOGS.info("[autosub] Hard-sub skipped because video uses stream-copy.")
             else:
                 _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
-                    ctx.dl, profile=ctx._src_meta
+                    ctx.dl, profile=ctx._src_meta,
+                    model_profile=autosub_utils.resolve_auto_sub_profile(_qmeta_as),
                 )
                 if _srt_p:
                     ctx._autosub_tmp_dir = _tmp_d
@@ -362,6 +363,7 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                         cmd = _merge_ffmpeg_filter_arg(cmd, "-vf", _as_flt, str(ctx.out))
                         ctx.autosub_note = "Auto-Sub (EN hard)"
                     ctx.decisions["auto_sub_mode"] = _as_mode
+                    ctx.decisions["auto_sub_profile"] = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
                     tc.LOGS.info(f"[autosub] Applied {ctx.autosub_note} to {ctx.dl}")
     except Exception as exc:  # noqa: BLE001
         tc.LOGS.warning(f"[autosub] Hook skipped gracefully: {exc}")

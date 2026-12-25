@@ -168,6 +168,7 @@ TIER3_KVS_DOMAINS = (
     "manysex.com",
     "uiporn.com",
     "pervertium.com",
+    "squirting.world",
 )
 
 # Tier 4: Short-form clip, GIF-to-video & social video hosts.
@@ -747,6 +748,15 @@ def get_host_policy(raw_url: str) -> HostPolicy:
             referer="https://pmvhaven.com/",
             origin="https://pmvhaven.com",
             stall_timeout_s=50.0,
+        )
+    if host_matches(host, ("erome.com",)):
+        # Erome video CDNs return 403 when Referer is missing or apex https://erome.com/.
+        return HostPolicy(
+            tier="tier2_tube",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer="https://www.erome.com/",
+            origin="https://www.erome.com",
         )
     if host_matches(host, TIER3_KVS_DOMAINS):
         return HostPolicy(

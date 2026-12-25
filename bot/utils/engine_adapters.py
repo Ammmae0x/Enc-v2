@@ -269,7 +269,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         is_vid = is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low
         if not is_vid:
             return
-        if "/get_file/" in path_low:
+        if "/get_file/" in path_low or "/get_video/" in path_low:
             leaf = path_low.rstrip("/").rsplit("/", 1)[-1]
             m_res = re.search(
                 r"(?:^|[._-])(\d{3,4})p(?=\.[a-z0-9]+$)|[._-](\d{3,4})(?=\.[a-z0-9]+$)",

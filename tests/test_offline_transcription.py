@@ -528,3 +528,57 @@ def test_staged_pcm_rechecks_disk_before_nonzero_write(tmp_path):
         except RuntimeError as exc:
             assert 'remaining disk headroom' in str(exc)
     assert not list(tmp_path.iterdir())
+
+
+def test_staged_pcm_failed_durable_write_prevents_model_load(tmp_path):
+    import errno
+
+    from scripts.transcribe_video import TranscriptionStageError
+    for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+        (tmp_path / name).touch()
+    args = SimpleNamespace(model=str(tmp_path), profile='accurate', audio_track=0,
+                           audio_channel='mix', quiet_boost=False, staged_pcm=True)
+    model = Mock(supported_languages=['en'])
+    model.transcribe.return_value = ([], None)
+    fake_runtime = SimpleNamespace(WhisperModel=Mock(return_value=model))
+    with patch.dict(sys.modules, {'faster_whisper': fake_runtime}), patch(
+        'scripts.transcribe_video.decode_pcm_bytes', return_value=b'\x01\x00'
+    ), patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'), patch(
+        'scripts.transcribe_video.os.fsync', side_effect=OSError(errno.ENOSPC, 'disk full', '/private/neutral.pcm')
+    ):
+        try:
+            list(faster_whisper_segments(args, tmp_path / 'neutral.wav', 1, output=tmp_path))
+            assert False, 'expected durable write failure before inference'
+        except TranscriptionStageError as exc:
+            assert str(exc) == 'PCM staging disk I/O failure'
+            assert '/private/' not in str(exc)
+    fake_runtime.WhisperModel.assert_not_called()
+    assert not list(tmp_path.glob('staged-pcm-*'))
+
+
+def test_staged_pcm_cache_advice_failure_is_still_nonfatal(tmp_path):
+    from scripts.transcribe_video import stage_pcm_windows
+
+    args = SimpleNamespace(audio_track=0, audio_channel='mix', quiet_boost=False, staging_reserve_mib=256)
+    stats = {}
+    with patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'), patch(
+        'scripts.transcribe_video.shutil.disk_usage', return_value=SimpleNamespace(free=1024**3)
+    ), patch('scripts.transcribe_video.decode_pcm_bytes', return_value=b'\x01\x00'), patch(
+        'scripts.transcribe_video.os.posix_fadvise', side_effect=OSError('advice unavailable')
+    ):
+        entries = stage_pcm_windows(args, tmp_path / 'neutral.wav', 1, 24, tmp_path, stats=stats)
+    path, length, silent = entries[0]
+    assert path.read_bytes() == b'\x01\x00'
+    assert length == 2 and not silent
+    assert stats['staged_pcm_cache_advised_windows'] == 0
+
+
+def test_staged_pcm_runtime_disk_error_has_fixed_exit_code(tmp_path):
+    from scripts.transcribe_video import WORKER_STAGE_CODES, TranscriptionStageError
+
+    args = ['neutral.wav', '--model', 'local-model', '--worker-output', str(tmp_path)]
+    failure = TranscriptionStageError('PCM staging', 'disk I/O failure')
+    with patch('scripts.transcribe_video.worker', side_effect=failure), redirect_stderr(StringIO()) as err:
+        code = main(args)
+    assert code == WORKER_STAGE_CODES[('PCM staging', 'disk I/O failure')]
+    assert err.getvalue().strip() == 'Transcription failed: PCM staging disk I/O failure'

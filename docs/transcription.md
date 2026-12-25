@@ -88,8 +88,12 @@ requires at least 2 GiB free beyond the computed worst-case staging budget
 (or a higher configured DISK_MIN_FREE_GB). The CLI accepts explicit
 `--staged-pcm` with a minimum 256 MiB standalone disk reserve; RAM-backed
 or unverifiable filesystems are rejected. Free space is rechecked before
-each nonzero write. Cache advice is best effort, not a guarantee of RAM
-reclamation. Failure skips Auto-Sub and retains the usual encode path;
+each nonzero write. A successful flush and fsync are required before
+loading the model; a delayed-allocation failure (such as disk full) stops
+Auto-Sub without starting inference. Only cache advice is best effort,
+not a guarantee of RAM reclamation. Fixed PCM staging diagnostics identify
+disk headroom, unverified disk-backed workspace, I/O failure, or unexpected
+window data without exposing private paths. Failure skips Auto-Sub and retains the usual encode path;
 the temporary staging workspace is removed on normal exit or supervised
 worker failure.
 

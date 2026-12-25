@@ -42,6 +42,12 @@ helper could not modify the command (for example, explicit `-sn`);
 Other statuses distinguish no audio, unverified audio metadata, ineligible
 commands, hard-sub stream-copy, and hook errors. Off mode does not record
 an attempt. Check the actual output subtitle track to confirm a Soft result.
+For a planned Soft result, delivery also records `output_tag_status` from the
+already available output profile or exact-identity cached profile, without an
+extra FFprobe. `matching_track_present` confirms the expected English text
+subtitle tag and codec are present; `tag_absent`, `tag_mismatch`, `ambiguous`,
+and `unverified` distinguish other outcomes. This checks metadata only, not
+the origin, wording or timing of cues, and never blocks delivery.
 
 For a separately selected **Ultra Low RAM (native Tiny.en)** job, the
 image provides a pinned whisper.cpp build with a quantized English Tiny

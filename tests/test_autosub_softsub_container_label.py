@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from bot.utils.autosub_utils import build_softsub_mux_args
+from bot.utils.autosub_utils import build_softsub_mux_args, softsub_output_tag_status
 
 
 def run(*args):
@@ -63,3 +63,6 @@ def test_soft_subtitle_label_survives_actual_container_mux(tmp_path, extension, 
                    "-map", "0:v:0", "-c", "copy", "-f", "hash", "-hash", "sha256", "-")
 
     assert video_hash(src) == video_hash(dst)
+
+    full_profile = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", dst))
+    assert softsub_output_tag_status(full_profile) == "matching_track_present"

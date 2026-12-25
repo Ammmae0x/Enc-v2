@@ -23,6 +23,14 @@ Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 G
 A successful build alone is not a production inference or RAM guarantee.
 Test with authorized neutral speech before enabling it for ongoing jobs.
 
+Opted-in bot jobs accept source durations up to four hours by default.
+Set `AUTOSUB_MAX_DURATION` to a lower number of seconds if operationally
+necessary. The subprocess deadline follows the CLI's bounded duration-aware
+plan (e.g. 7,320s for a two-hour and 10,920s for a three-hour faster-whisper
+source). These are maximum wall-time budgets, not measured runtimes; a
+long source may still exceed available RAM or the deadline. Standalone CLI
+default source duration remains one hour.
+
 ### Memory-related skips
 
 For explicitly selected Low RAM + Soft jobs, transcription is attempted after

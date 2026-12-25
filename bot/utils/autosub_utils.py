@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import json
+import math
 import os
 import shutil
 import sys
@@ -96,11 +97,11 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
         memory_mib = max(128, min(2048, int(raw_mem or 512)))
     except (TypeError, ValueError):
         memory_mib = 512
-    raw_max_dur = os.environ.get("AUTOSUB_MAX_DURATION") or getattr(conf, "AUTOSUB_MAX_DURATION", 3600)
+    raw_max_dur = os.environ.get("AUTOSUB_MAX_DURATION") or getattr(conf, "AUTOSUB_MAX_DURATION", 14400)
     try:
-        max_duration = max(1, min(14400, int(raw_max_dur or 3600)))
+        max_duration = max(1, min(14400, int(raw_max_dur or 14400)))
     except (TypeError, ValueError):
-        max_duration = 3600
+        max_duration = 14400
     if model_profile == "low_ram":
         # Independent, explicitly selected smaller model; never fall back to
         # the standard model or increase an operator's configured worker cap.
@@ -263,7 +264,7 @@ async def generate_auto_sub_srt(
     out_dir: str | None = None,
     model_profile: str = "standard",
     preflight_timeout: float = 30.0,
-    timeout: float = 600.0,
+    timeout: float | None = None,
 ) -> tuple[str | None, str | None]:
     """Run bounded STT preflight + transcription into a temp directory.
 
@@ -327,10 +328,20 @@ async def generate_auto_sub_srt(
             LOGS.warning("[autosub] Preflight did not pass; skipping auto-sub.")
             return None, None
 
+        # The CLI already computes a bounded duration-aware wall budget.
+        # Preserve an explicitly shorter caller deadline, but do not truncate
+        # ordinary long-media jobs at the historical ten-minute default.
         planned_timeout = plan.get("wall_timeout_seconds")
-        eff_timeout = float(timeout)
-        if isinstance(planned_timeout, (int, float)) and planned_timeout > 0:
-            eff_timeout = min(eff_timeout, float(planned_timeout))
+        eff_timeout = 600.0
+        if (
+            isinstance(planned_timeout, (int, float))
+            and not isinstance(planned_timeout, bool)
+            and math.isfinite(planned_timeout)
+            and 0 < planned_timeout <= 43200
+        ):
+            eff_timeout = float(planned_timeout)
+        if timeout is not None:
+            eff_timeout = min(eff_timeout, float(timeout))
 
         run_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=False)
         rc2, stdout2, stderr2 = await run_subprocess_exec(

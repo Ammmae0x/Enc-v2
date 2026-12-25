@@ -664,7 +664,7 @@ def worker(args, output):
     source = Path(args.source).resolve(strict=True)
     if not source.is_file():
         raise ValueError("Choose a regular local media file")
-    phase_changed = (lambda phase: local_worker_phase(output, phase)) if args.progress else None
+    phase_changed = (lambda phase: local_worker_phase(output, phase)) if args.progress or getattr(args, "stage_memory", False) else None
     if phase_changed is not None:
         phase_changed("probe")
     duration, channels = probe_audio(source, args.audio_track, args.max_duration, args.audio_channel)
@@ -943,6 +943,9 @@ def supervise(args, output):
         command.extend(["--staged-pcm", "--staging-reserve-mib", str(args.staging_reserve_mib)])
     if args.progress:
         command.append("--progress")
+    stage_memory = args.progress or getattr(args, "stage_memory", False)
+    if stage_memory and not args.progress:
+        command.append("--stage-memory")
     if args.quiet_boost:
         command.append("--quiet-boost")
     if args.backend == "whispercpp":
@@ -967,7 +970,7 @@ def supervise(args, output):
         while p.poll() is None:
             if time.monotonic() - start >= timeout:
                 raise RuntimeError("Transcription timed out; no outputs published")
-            marker_before = read_worker_phase(output) if args.progress else None
+            marker_before = read_worker_phase(output) if stage_memory else None
             try:
                 children = root.children(recursive=True)
                 rss = root.memory_info().rss
@@ -982,7 +985,7 @@ def supervise(args, output):
             available = cgroup_available_mib()
             _check_worker_memory(available, rss, args.memory_mib,
                                  had_finite_budget=admitted_headroom is not None)
-            if args.progress:
+            if stage_memory:
                 record_phase_memory(stage_samples, marker_before, read_worker_phase(output), rss, available)
             now = time.monotonic()
             if args.progress and now >= next_progress_check:
@@ -1015,7 +1018,7 @@ def supervise(args, output):
         if max(report["worker_peak_mib"], report["child_peak_mib"]) > args.memory_mib:
             raise RuntimeError("Worker exceeded configured memory threshold")
         report["sampled_tree_peak_mib"] = round(peak / 1024**2, 1)
-        if args.progress:
+        if stage_memory:
             report["sampled_stage_memory"] = phase_memory_report(stage_samples)
         report["wall_seconds"] = round(time.monotonic() - start, 2)
         return report
@@ -1049,6 +1052,7 @@ def main(argv=None):
     parser.add_argument("--staging-reserve-mib", type=int, default=STAGING_RESERVE_MIB,
                         help="Minimum disk headroom retained by staged PCM (at least 256 MiB)")
     parser.add_argument("--progress", action="store_true", help="Report confirmed preparation and recognition time on stderr")
+    parser.add_argument("--stage-memory", action="store_true", help="Include sampled phase memory in final JSON without progress messages")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--native-threads", type=int, choices=(1, 2), default=1,

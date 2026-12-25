@@ -179,7 +179,50 @@ def _build_transcribe_argv(
         argv.extend(["--staged-pcm", "--staging-reserve-mib", str(cfg["staging_reserve_mib"])])
     if preflight:
         argv.append("--preflight")
+    elif cfg.get("model_profile") in ("low_ram", "ultra_low_ram"):
+        argv.append("--stage-memory")
     return argv
+
+
+
+_STAGE_MEMORY_PHASES = (
+    "startup_or_unknown", "probe", "audio_preparation", "model_load",
+    "recognition", "recognition_and_decode", "finalize", "transition",
+)
+
+
+def _log_stage_memory(stdout: str | None) -> None:
+    """Log only bounded, known numeric telemetry from a successful local worker."""
+    if not isinstance(stdout, str) or len(stdout) > 8192:
+        return
+    try:
+        report = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return
+    rows = report.get("sampled_stage_memory") if isinstance(report, dict) else None
+    if not isinstance(rows, dict):
+        return
+
+    def valid_number(value: Any) -> bool:
+        # Bounds also avoid float conversion overflow for arbitrary JSON integers.
+        return type(value) in (int, float) and 0 <= value <= 1e9
+
+    parts = []
+    for phase in _STAGE_MEMORY_PHASES:
+        row = rows.get(phase)
+        if not isinstance(row, dict):
+            continue
+        peak = row.get("sampled_tree_peak_mib")
+        headroom = row.get("minimum_raw_headroom_mib")
+        samples = row.get("samples")
+        if (not valid_number(peak)
+                or (headroom is not None and not valid_number(headroom))
+                or type(samples) is not int or not 1 <= samples <= 1_000_000):
+            continue
+        raw = "unknown" if headroom is None else f"{headroom:.1f}"
+        parts.append(f"{phase}: peak={peak:.1f} MiB raw_headroom={raw} samples={samples}")
+    if parts:
+        LOGS.info("[autosub] Sampled stage memory | %s", " | ".join(parts))
 
 
 def _output_index(cmd: list[str], output_path: str) -> int | None:
@@ -476,6 +519,9 @@ async def generate_auto_sub_srt(
                 " ".join((stderr2 or stdout2 or "").split())[:240],
             )
             return None, None
+
+        if "--stage-memory" in run_argv:
+            _log_stage_memory(stdout2)
 
         stem = Path(video_path).stem
         srt_path = Path(work_dir) / f"{stem}.srt"

@@ -226,7 +226,10 @@ Then, with an existing output directory:
   These are sampled observations within the **same** container budget, not
   separate memory allocations or kernel guarantees. Very short phases may
   have no samples.
-  100% is only printed after both sidecars are published; without this option
+  Use `--stage-memory` for the same sampled JSON without progress messages;
+  explicit Low RAM and Ultra Low RAM Auto-Sub runs log bounded numeric phase
+  telemetry on successful worker completion. Unavailable headroom is unknown.
+  100% is only printed after both sidecars are published; without `--progress`
   the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,
   and checks visible container memory headroom (128 MiB reserve). The memory

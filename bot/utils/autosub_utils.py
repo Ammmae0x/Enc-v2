@@ -356,6 +356,59 @@ def build_softsub_mux_args(
     return result
 
 
+def softsub_output_tag_status(profile: dict[str, Any] | None) -> str:
+    """Check existing output stream metadata, not provenance or cue contents."""
+    streams = profile.get("streams") if isinstance(profile, dict) else None
+    if not isinstance(streams, list) or not streams or any(
+        not isinstance(stream, dict) or not stream.get("codec_type") for stream in streams
+    ):
+        return "unverified"
+    if not any(stream.get("codec_type") == "video" for stream in streams):
+        return "unverified"
+
+    labelled = []
+    for stream in streams:
+        if stream.get("codec_type") != "subtitle":
+            continue
+        tags = stream.get("tags")
+        if tags is not None and not isinstance(tags, dict):
+            return "unverified"
+        tags = {str(key).casefold(): value for key, value in (tags or {}).items()}
+        if "Auto-Sub (EN)" in (tags.get("title"), tags.get("handler_name")):
+            labelled.append((stream, tags))
+    if not labelled:
+        return "tag_absent"
+    if len(labelled) != 1:
+        return "ambiguous"
+    stream, tags = labelled[0]
+    if (
+        stream.get("codec_name") not in ("subrip", "mov_text", "srt")
+        or str(tags.get("language") or "").casefold() not in ("eng", "en")
+    ):
+        return "tag_mismatch"
+    return "matching_track_present"
+
+
+async def record_softsub_output_tag(
+    decisions: dict[str, Any], output_path: str, profile: dict[str, Any] | None = None,
+) -> None:
+    """Annotate only a planned soft-sub attempt using an existing local probe."""
+    attempt = decisions.get("auto_sub_attempt")
+    if not isinstance(attempt, dict) or attempt.get("mode") != "soft" or attempt.get("status") != "planned":
+        return
+    try:
+        if profile is None:
+            from bot.utils.media_profile import cached_media_profile
+
+            profile = await cached_media_profile(output_path)
+        status = softsub_output_tag_status(profile)
+    except Exception:  # noqa: BLE001
+        # Metadata verification is informational and must never block delivery.
+        status = "unverified"
+    attempt["output_tag_status"] = status
+    LOGS.info("[autosub] Output tag status=%s", status)
+
+
 def build_hardsub_burn_filter(srt_path: str) -> str:
     """Delegate hard-sub filter escaping strictly to sub_utils.build_text_sub_filter()."""
     return build_text_sub_filter(str(srt_path))

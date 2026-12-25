@@ -65,6 +65,10 @@ async def deliver(ctx: tc.TranscodeJob):
     )
     if isinstance(_cap_out_profile, dict) and _cap_out_profile.get("fps"):
         ctx.decisions["fps"] = _cap_out_profile["fps"]
+    if isinstance(ctx.decisions.get("auto_sub_attempt"), dict):
+        from bot.utils.autosub_utils import record_softsub_output_tag
+
+        await record_softsub_output_tag(ctx.decisions, ctx.out, _cap_out_profile)
     _cap_parse_mode = None
     if _cap_tmpl:
         from bot.utils.caption_template import template_uses_html

@@ -7,6 +7,7 @@ import { openPresetComposer } from "./studio.js";
 
 let latestPresetsData;
 const PRESET_EDITORS = new WeakMap();
+const PRESET_CATALOGS = new WeakMap();
 function renderPresets(d) {
  latestPresetsData = d;
  const root = $("view-root"), activeEl = document.activeElement, activeRole = activeEl?.dataset?.role;
@@ -88,47 +89,61 @@ function renderPresets(d) {
  }
  const hd = el("div", "section-head"); hd.append(el("h2", "", `Presets (${cat.length})`));
  nodes.push(hd);
- if (!cat.length) nodes.push(el("div", "empty-state", "No presets configured."));
- else {
-  const grid = el("section", "card-grid");
-  for (const p of cat) {
-   const card = el("article", "card preset-card" + (p.active ? " is-active" : ""));
-   const top = el("div", "preset-top"), tb = el("div"), bg = el("div", "cell-actions");
-   tb.append(el("strong", "", p.name), el("div", "kpi-meta mono", p.summary));
-   if (p.active) bg.append(el("span", "pill ok", "Active"));
-   bg.append(el("span", "pill", p.custom ? "Custom" : "Built-in"));
-   top.append(tb, bg); card.append(top);
-   if (p.description) card.append(el("div", "kpi-meta", p.description));
-   const m = p.metrics, ms = el("div", "preset-metrics num");
-   for (const [l, v] of [["Jobs", m ? String(m.jobs) : "0"], ["Speed", m ? fmtNum(m.speed, "×", 2) : "—"], ["Savings", m ? fmtNum(m.savings, "%", 1) : "—"], ["SSIM / GB", m ? `${fmtNum(m.ssim, "", 3)} · ${fmtNum(m.saved_gb, "G", 2)}` : "—"]]) {
-    const c = el("div"); c.append(el("span", "", l), el("strong", "", v)); ms.append(c);
+ if (!cat.length) {
+  PRESET_CATALOGS.delete(root);
+  nodes.push(el("div", "empty-state", "No presets configured."));
+ } else {
+  // Preset cards include native action controls. Unrelated polling must not
+  // rebuild them or discard focus and the button's pending state. Include
+  // the full editor source as well as visible metadata in the cache key.
+  const signature = JSON.stringify([Boolean(S.preBusy), cat.map(p => ({
+   name:p.name, description:p.description, command:p.command, summary:p.summary,
+   active:p.active, custom:p.custom, metrics:p.metrics,
+  }))]);
+  const cached = PRESET_CATALOGS.get(root);
+  if (cached?.signature === signature && cached.node.parentNode === root) nodes.push(cached.node);
+  else {
+   const grid = el("section", "card-grid");
+   for (const p of cat) {
+    const card = el("article", "card preset-card" + (p.active ? " is-active" : ""));
+    const top = el("div", "preset-top"), tb = el("div"), bg = el("div", "cell-actions");
+    tb.append(el("strong", "", p.name), el("div", "kpi-meta mono", p.summary));
+    if (p.active) bg.append(el("span", "pill ok", "Active"));
+    bg.append(el("span", "pill", p.custom ? "Custom" : "Built-in"));
+    top.append(tb, bg); card.append(top);
+    if (p.description) card.append(el("div", "kpi-meta", p.description));
+    const m = p.metrics, ms = el("div", "preset-metrics num");
+    for (const [l, v] of [["Jobs", m ? String(m.jobs) : "0"], ["Speed", m ? fmtNum(m.speed, "×", 2) : "—"], ["Savings", m ? fmtNum(m.savings, "%", 1) : "—"], ["SSIM / GB", m ? `${fmtNum(m.ssim, "", 3)} · ${fmtNum(m.saved_gb, "G", 2)}` : "—"]]) {
+     const c = el("div"); c.append(el("span", "", l), el("strong", "", v)); ms.append(c);
+    }
+    card.append(ms);
+    const ft = el("div", "preset-foot");
+    const bAct = btn(p.active ? "Active" : "Activate", () => mutate("/api/presets/activate", { name: p.name }, `Activated ${p.name}`), p.active ? "btn sm" : "btn sm primary");
+    bAct.disabled = p.active;
+    ft.append(
+     bAct,
+     btn("Edit", async () => {
+      if (S.preBusy) return;
+      if (S.preEdit?.originalName === p.name) {
+       S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" }); return;
+      }
+      if (S.preEdit?.dirty && !(await confirmDialog({ title: "Discard unsaved preset edits?", body: "Open another preset instead?", confirmText: "Discard edits", danger: true }))) return;
+      if (S.preBusy || S.view !== "presets") return;
+      S.preEdit = { name: p.name, description: p.description || "", command: p.command, originalName: p.name, dirty: false };
+      S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" });
+     }, "btn sm ghost"),
+     btn("Delete", async () => {
+      if (await confirmDialog({ title: `Delete preset "${p.name}"?`, body: "Removes this preset from storage.", confirmText: "Delete", danger: true })) {
+       await mutate("/api/presets/delete", { name: p.name, confirm: true }, `Deleted ${p.name}`);
+      }
+     }, "btn sm danger")
+    );
+    card.append(ft);
+    grid.append(card);
    }
-   card.append(ms);
-   const ft = el("div", "preset-foot");
-   const bAct = btn(p.active ? "Active" : "Activate", () => mutate("/api/presets/activate", { name: p.name }, `Activated ${p.name}`), p.active ? "btn sm" : "btn sm primary");
-   bAct.disabled = p.active;
-   ft.append(
-    bAct,
-    btn("Edit", async () => {
-     if (S.preBusy) return;
-     if (S.preEdit?.originalName === p.name) {
-      S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" }); return;
-     }
-     if (S.preEdit?.dirty && !(await confirmDialog({ title: "Discard unsaved preset edits?", body: "Open another preset instead?", confirmText: "Discard edits", danger: true }))) return;
-     if (S.preBusy || S.view !== "presets") return;
-     S.preEdit = { name: p.name, description: p.description || "", command: p.command, originalName: p.name, dirty: false };
-     S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" });
-    }, "btn sm ghost"),
-    btn("Delete", async () => {
-     if (await confirmDialog({ title: `Delete preset "${p.name}"?`, body: "Removes this preset from storage.", confirmText: "Delete", danger: true })) {
-      await mutate("/api/presets/delete", { name: p.name, confirm: true }, `Deleted ${p.name}`);
-     }
-    }, "btn sm danger")
-   );
-   card.append(ft);
-   grid.append(card);
+   PRESET_CATALOGS.set(root, {signature, node:grid});
+   nodes.push(grid);
   }
-  nodes.push(grid);
  }
  const keep = new Set(nodes);
  for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();

@@ -190,3 +190,25 @@ def test_supervisor_counts_vad_child_rss_with_same_cap(tmp_path, monkeypatch):
         stt.supervise(args, tmp_path)
     assert "--staged-vad" in launched.call_args.args[0]
     assert stopped == [process]
+
+
+def test_vad_child_advises_clean_private_pcm_after_read_without_changing_result(tmp_path):
+    pytest.importorskip("numpy")
+    if not hasattr(stt.os, "posix_fadvise") or not hasattr(stt.os, "POSIX_FADV_DONTNEED"):
+        pytest.skip("POSIX cache advice unavailable")
+    pcm = b"\x01\x00" * 4
+    (tmp_path / "0.pcm").write_bytes(pcm)
+    (tmp_path / "vad-request.json").write_text("[[0,8]]")
+    fake = SimpleNamespace(VadOptions=Mock(), get_speech_timestamps=lambda *_: [{"start": 1, "end": 4}])
+    for error in (None, OSError("advisory unavailable")):
+        with patch.dict(sys.modules, {"faster_whisper": SimpleNamespace(), "faster_whisper.vad": fake}), patch.object(
+            stt, "check_staged_vad_runtime"
+        ), patch.object(stt, "staging_disk_free", return_value=1024**3), patch.object(
+            stt.os, "posix_fadvise", side_effect=error
+        ) as advise:
+            stt.vad_stage_worker(tmp_path, 256)
+        assert advise.call_count == 1
+        assert advise.call_args.args[1:] == (0, 0, stt.os.POSIX_FADV_DONTNEED)
+        assert json.loads((tmp_path / "vad-result.json").read_text()) == [[0, [{"start": 1, "end": 4}]]]
+        assert (tmp_path / "0.pcm").read_bytes() == pcm
+        (tmp_path / "vad-result.json").unlink()

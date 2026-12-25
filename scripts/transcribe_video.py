@@ -354,6 +354,17 @@ def staged_pcm_budget(duration, core, output, reserve_mib=STAGING_RESERVE_MIB):
     return budget
 
 
+def advise_pcm_cache_away(stream):
+    """Best-effort page-cache advice for private staged PCM, not RAM credit."""
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+        return False
+    try:
+        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        return True
+    except OSError:
+        return False
+
+
 def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, prepared=None):
     """Decode the same bounded windows before loading the local model.
 
@@ -390,12 +401,8 @@ def stage_pcm_windows(args, source, duration, core, directory, stats=None, *, pr
                     # A durable write is required before model inference.
                     os.fsync(stream.fileno())
                     # Only cache eviction is advisory, never the disk write.
-                    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
-                        try:
-                            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-                            advised += 1
-                        except OSError:
-                            pass  # advisory only; the original cgroup guard still applies
+                    if advise_pcm_cache_away(stream):
+                        advised += 1
             except OSError:
                 raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
             written += length
@@ -486,8 +493,12 @@ def vad_stage_worker(directory, reserve_mib):
     for index, length in requests:
         with (directory / f"{index}.pcm").open("rb") as stream:
             pcm = stream.read(length + 1)
-        if len(pcm) != length:
-            raise TranscriptionStageError("VAD staging", "invalid plan")
+            if len(pcm) != length:
+                raise TranscriptionStageError("VAD staging", "invalid plan")
+            # Reading the private file can fault its clean pages back into the
+            # container cache. Drop that cache before moving to the next window;
+            # recognition will read its own bounded window later.
+            advise_pcm_cache_away(stream)
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         chunks = get_speech_timestamps(samples, VadOptions())
         # The pinned implementation may return NumPy integer scalars.

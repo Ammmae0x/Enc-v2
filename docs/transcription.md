@@ -692,3 +692,16 @@ VAD phase peaked at 129.4 MiB. Wall time was 27.46 versus 27.52 seconds
 on that local fixture. The measured benefit was lower peak RSS, not
 greater accuracy or a general speed gain. Local raw cgroup headroom was
 unavailable; these figures are not Railway memory validation.
+
+For an explicitly selected Low RAM Auto-Sub job longer than 180 seconds,
+an operator can additionally set `AUTOSUB_LOW_RAM_STAGED_VAD=1` to request
+this staged VAD plan. It is off by default, has no effect on Standard,
+Ultra Low RAM, shorter jobs or non-staged jobs, and must receive a matching
+disk/runtime preflight before recognition. The Bot's existing minimum
+disk reserve (at least 2 GiB) is retained in addition to the VAD metadata
+reserve. The worker cap is unchanged. If the requested preflight cannot
+be validated, the job follows the existing graceful Auto-Sub skip
+behavior rather than silently changing the requested model or plan.
+The VAD phase appears in the existing bounded numeric stage-memory log.
+This setting does not enable Auto-Sub itself and does not require any
+change to the default runtime behavior.

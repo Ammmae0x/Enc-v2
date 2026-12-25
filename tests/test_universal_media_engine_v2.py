@@ -1288,3 +1288,91 @@ def test_kvs_get_file_height_parsing_and_flashvars_extraction():
     assert "height" not in info["formats"][0]
 
 
+def test_erome_album_policy_dedup_and_reserved_paths():
+    album_www = "https://www.erome.com/a/MHQQW0wt"
+    album_apex = "https://erome.com/a/MHQQW0wt/"
+    album_track = "http://www.erome.com/a/MHQQW0wt?utm_source=tg"
+    album_other = "https://www.erome.com/a/Sfre0hSh"
+    cdn_item = "https://v92-sbg.erome.com/9752/MHQQW0wt/asAxkVoR_720p.mp4"
+
+    assert mr.looks_like_collection_url(album_www) is True
+    assert mr.looks_like_collection_url(album_apex) is True
+    for route in ("/explore", "/search?q=test", "/login", "/register", "/contact", "/terms", "/privacy", "/dmca"):
+        assert mr.looks_like_collection_url(f"https://www.erome.com{route}") is False
+    # Public profiles are gated by BunnyShield HTTP 403 JS challenge; keep unrouted as collections.
+    assert mr.looks_like_collection_url("https://www.erome.com/Justgoon") is False
+
+    expected_policy = mr.HostPolicy(
+        tier="tier2_tube",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://www.erome.com/",
+        origin="https://www.erome.com",
+    )
+    assert mr.get_host_policy(album_www) == expected_policy
+    assert mr.get_host_policy(album_apex) == expected_policy
+    assert mr.get_host_policy(cdn_item) == expected_policy
+    assert mr.host_matches("evilerome.com", ("erome.com",)) is False
+
+    assert mr.canonicalize_dedup_url(album_www) == ("erome.com", "/a/MHQQW0wt", "")
+    assert mr.dedup_url_key(album_www) == mr.dedup_url_key(album_apex) == mr.dedup_url_key(album_track)
+    assert mr.dedup_url_key(album_www) != mr.dedup_url_key(album_other)
+
+    # GenericIE emits duplicate entries for page + lightgallery <source> tags; URL dedup collapses them.
+    e1 = {"extractor": "generic", "id": "MHQQW0wt-1", "url": cdn_item}
+    e2 = {"extractor": "generic", "id": "MHQQW0wt-2", "url": cdn_item}
+    assert mr.dedup_url_key(e1["url"]) == mr.dedup_url_key(e2["url"])
+
+
+def test_squirting_world_registry_policy_dedup_and_hls_extraction():
+    apex_url = "https://squirting.world/videos/9447/sample-clip/"
+    www_url = "https://www.squirting.world/videos/9447/sample-clip"
+    tracking_url = "http://squirting.world/videos/9447/sample-clip/?utm_source=tg&fbclid=xyz"
+    other_url = "https://squirting.world/videos/45023/another-clip/"
+
+    assert "squirting.world" in mr.TIER3_KVS_DOMAINS
+    assert "squirting.world" in mr.ALL_EXTRACTOR_DOMAINS
+    assert "squirting.world" not in ea._KVS_FALLBACK_DOMAINS
+    assert mr.classify_host_tier(apex_url) == "tier3_kvs"
+    assert mr.classify_host_tier(www_url) == "tier3_kvs"
+    assert mr.is_known_extractor_url(apex_url) is True
+    assert mr.looks_like_collection_url(apex_url) is False
+    assert mr.looks_like_collection_url("https://squirting.world/categories/danish/") is False
+    assert mr.host_matches("evilsquirting.world", mr.TIER3_KVS_DOMAINS) is False
+
+    assert mr.get_host_policy(apex_url) == mr.HostPolicy(
+        tier="tier3_kvs",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://squirting.world/",
+        origin="https://squirting.world",
+    )
+    assert mr.get_host_policy(www_url) == mr.HostPolicy(
+        tier="tier3_kvs",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://www.squirting.world/",
+        origin="https://www.squirting.world",
+    )
+
+    assert mr.canonicalize_dedup_url(apex_url) == ("squirting.world", "/videos/9447/sample-clip", "")
+    assert mr.dedup_url_key(apex_url) == mr.dedup_url_key(www_url) == mr.dedup_url_key(tracking_url)
+    assert mr.dedup_url_key(apex_url) != mr.dedup_url_key(other_url)
+
+    # Mocked KVS /get_video/ HLS page: must not hallucinate height from MD5 hash and keeps <source> HLS last.
+    gv_url = "https://squirting.world/get_video/video/1/546d77e9e8124247e7bc87909ccf6194/9000/9447/9447.mp4/index.m3u8"
+    unsigned_url = "https://video.squirting.world/vod/squirting/9000/9447/9447_hls/index.m3u8"
+    page_html = (
+        '<meta property="og:title" content="Sample Squirt Clip"/>'
+        '<script type="application/ld+json">'
+        '{"@type":"VideoObject","name":"Sample Squirt Clip","duration":"PT3M23S",'
+        f'"thumbnailUrl":"https://squirting.world/contents/videos_screenshots/9000/9447/preview.jpg","contentUrl":"{unsigned_url}"}}'
+        "</script>"
+        f'<video id="video-id-kvs" controls><source src="{gv_url}" type="application/x-mpegURL" /></video>'
+    )
+    parsed = ea.extract_html5_or_kvs_sources(page_html, apex_url)
+    assert parsed["title"] == "Sample Squirt Clip"
+    assert parsed["duration"] == 203.0
+    assert parsed["formats"][-1]["url"] == gv_url
+    assert parsed["formats"][-1]["protocol"] == "m3u8_native"
+    assert "height" not in parsed["formats"][-1]

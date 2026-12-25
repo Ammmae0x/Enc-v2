@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import mean
 
 from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
+from bot.utils.probe_memory import run_watched_probe
 
 _SLOT = asyncio.Semaphore(1)
 _IDET_CACHE: OrderedDict[tuple, bool] = OrderedDict()
@@ -20,6 +21,7 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
     from bot.config import _bot
 
     async with asyncio.timeout(timeout), _SLOT:
+        mem = {}
         if not required:
             mem = read_container_memory()
             avail_b = mem.get("available_bytes")
@@ -46,43 +48,55 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
                 "1",
             ]
         )
-        proc = await asyncio.create_subprocess_exec(
-            *base,
-            *map(str, args),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        buf = bytearray()
-        completed = False
-        try:
-            while chunk := await proc.stdout.read(16384):
-                buf.extend(chunk)
-                del buf[:-131072]
-            returncode = await proc.wait()
-            completed = True
-            if returncode:
-                raise RuntimeError(buf[-512:].decode(errors="replace"))
-            return buf.decode(errors="replace")
-        finally:
-            if not completed:
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                # Do not release the sampling slot until the child and its pipe
-                # are cleaned up, even if another cancellation interrupts us.
-                cleanup = asyncio.create_task(proc.communicate())
+        async def operation():
+            return await _run_probe_process(base, args)
+
+        if not required and not probe:
+            return await run_watched_probe(
+                operation, memory=mem, read_memory=read_container_memory,
+                stage="sample_encode" if encode_sample else "media_sampling",
+            )
+        return await operation()
+
+
+async def _run_probe_process(base, args):
+    proc = await asyncio.create_subprocess_exec(
+        *base,
+        *map(str, args),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    buf = bytearray()
+    completed = False
+    try:
+        while chunk := await proc.stdout.read(16384):
+            buf.extend(chunk)
+            del buf[:-131072]
+        returncode = await proc.wait()
+        completed = True
+        if returncode:
+            raise RuntimeError(buf[-512:].decode(errors="replace"))
+        return buf.decode(errors="replace")
+    finally:
+        if not completed:
+            if proc.returncode is None:
                 try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:
-                    completion = asyncio.gather(cleanup, return_exceptions=True)
-                    while not completion.done():
-                        try:
-                            await asyncio.shield(completion)
-                        except asyncio.CancelledError:
-                            continue
-                    raise
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            # Do not release the sampling slot until the child and its pipe
+            # are cleaned up, even if another cancellation interrupts us.
+            cleanup = asyncio.create_task(proc.communicate())
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                completion = asyncio.gather(cleanup, return_exceptions=True)
+                while not completion.done():
+                    try:
+                        await asyncio.shield(completion)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
 
 def _idet_counts(log):

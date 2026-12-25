@@ -644,6 +644,7 @@ async def prepare(cmd, src, out, name, s, info):
             info.pop("interlaced", None)
         if video_duration > 0:
             try:
+                LOG.info("[preflight] Interlace analysis started")
                 info["interlaced"] = await sampling.idet(
                     src, video_duration, start_time=video_start,
                     **({"video_map": alternate[1]} if alternate else {}),
@@ -662,6 +663,7 @@ async def prepare(cmd, src, out, name, s, info):
         and not any(k in cmd for k in ("-ss", "-t", "-to", "-an"))
     ):
         try:
+            LOG.info("[preflight] Edge analysis started")
             trim = await sampling.edges(src, d, s.get("edge_trim_max_pct", 15))
             if any(trim):
                 info["trim"] = trim
@@ -679,6 +681,7 @@ async def prepare(cmd, src, out, name, s, info):
     ):
         try:
             video_start, video_duration = visual_track_seek_window(p)
+            LOG.info("[preflight] Sample CRF analysis started")
             delta = await sampling.crf_delta(
                 cmd, out, video_duration, p["bitrate_bps"], s, start_time=video_start,
             )

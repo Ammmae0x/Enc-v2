@@ -1228,6 +1228,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     _acrf_lop = getattr(
                         tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn")
                     )
+                    tc.LOGS.info("[preflight] Adaptive CRF analysis started")
                     _acrf_res = await evaluate_adaptive_crf(
                         ctx.dl,
                         cmd,

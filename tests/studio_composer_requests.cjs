@@ -42,6 +42,17 @@ async function test() {
  calls[0].resolve({ffmpeg_args:[], plan:{warnings:[]}});
  await flush();
  assert.equal(copy.disabled, false);
+ const codec = dropdown("Codec"), speed = dropdown("Preset Speed");
+ codec.value = "libsvtav1"; codec.events.change();
+ for (const [label,numeric] of [["fast",8],["medium",6],["slow",4]]) {
+  speed.value = label; speed.events.change();
+  assert.match(preview.textContent,new RegExp("-c:v libsvtav1 -preset " + numeric + " "));
+ }
+ codec.value = "libx264"; codec.events.change();
+ assert.match(preview.textContent,/-c:v libx264 -preset slow /);
+ codec.value = "libx265"; codec.events.change();
+ assert.match(preview.textContent,/-c:v libx265 -preset slow /);
+ assert.equal(calls.length,1,"codec and speed are local edits");
 
  const scale = dropdown("Scale");
  scale.value = "-2:1080"; scale.events.change();

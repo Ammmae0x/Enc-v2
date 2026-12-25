@@ -25,7 +25,7 @@ from bot.utils.media_sampling import frame, run
 LOG = logging.getLogger(__name__)
 
 
-async def sanity(out, expected, need_audio, *, reference=None):
+async def sanity(out, expected, need_audio, *, reference=None, picture_duration=None):
     from bot.config import _bot
 
     tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
@@ -47,6 +47,10 @@ async def sanity(out, expected, need_audio, *, reference=None):
                 False,
                 f"Duration mismatch ({p['duration']:.2f}s vs {expected:.2f}s expected)",
             )
+        from bot.utils.media_timing import check_picture_duration
+
+        if reason := check_picture_duration(p, picture_duration, tolerance):
+            return False, reason
         if need_audio and not p["has_audio"]:
             return False, "Missing expected audio"
         if reference is not None:

@@ -7,6 +7,11 @@ import re
 from . import transcode as tc
 
 
+def _picture_validation(ctx):
+    duration = ctx.decisions.get("picture_duration")
+    return {"picture_duration": duration} if duration is not None else {}
+
+
 def _read_mux_args():
     with open(tc.mux_file, "r", encoding="utf-8", errors="replace") as file:
         return file.read().rstrip()
@@ -1411,6 +1416,13 @@ async def encode_media(ctx: tc.TranscodeJob):
             profile = ctx._src_meta or await probe_media_profile(ctx.dl)
             if profile and (profile.get("streams") or profile.get("audio_streams")):
                 ctx.decisions["need_audio"] = output_needs_audio(cmd, profile)
+                from bot.utils.media_timing import expected_picture_duration
+
+                picture = expected_picture_duration(
+                    profile, cmd, ctx.decisions.get("source_offset", 0), ctx.input_duration
+                )
+                if picture is not None:
+                    ctx.decisions["picture_duration"] = picture
             if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
                 await tc.update_metadata(ctx.queue_id, **{k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
@@ -1490,7 +1502,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                         return "cancelled"
                     if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
                         val_ok, val_err = await tc.validate_output_file(
-                            rung_out, input_duration=ctx.input_duration
+                            rung_out, input_duration=ctx.input_duration,
+                            **_picture_validation(ctx)
                         )
                         if not val_ok:
                             tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
@@ -1722,7 +1735,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     f"[thing] Shutdown in progress after encode; preserving job {ctx.queue_id}, source, and checkpoint."
                 )
                 if ctx.encode.process and ctx.encode.process.returncode == 0 and ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out):
-                    _sd_valid, _ = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+                    _sd_valid, _ = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx))
                     if _sd_valid:
                         try:
                             await tc.asyncio.to_thread(record_checkpoint,
@@ -1803,7 +1816,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.etime = tc.tf(ctx.eet - ctx._set)
 
             # Validate output file before proceeding to mux/upload
-            out_valid, out_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+            out_valid, out_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx))
             if not out_valid:
                 tc.LOGS.error(f"[thing] Output validation failed: {out_err}")
                 stderr_summary = ctx.encode.get_stderr_text()[-500:] if hasattr(ctx.encode, 'get_stderr_text') else ''
@@ -2052,7 +2065,11 @@ async def encode_media(ctx: tc.TranscodeJob):
 
     # Validate muxed outputs, then enforce the upload contract on both delivery paths.
     if ctx.mux_args is not None:
-        final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+        final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx))
+    elif _picture_validation(ctx):
+        final_valid, final_err = await tc.validate_output_file(
+            ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx)
+        )
     else:
         final_valid, final_err = True, None
     if final_valid and ctx.policies["post_encode_sanity_gate"]:

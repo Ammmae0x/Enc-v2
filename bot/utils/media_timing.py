@@ -1,5 +1,6 @@
 """Pure primary-track timing helpers shared by media probing and offline evaluation."""
 import math
+import re
 from typing import Any
 
 
@@ -116,3 +117,75 @@ def visual_track_seek_window(meta: dict[str, Any]) -> tuple[float, float]:
     if container:
         length = min(length, max(0.0, container - start))
     return start, length
+
+def measured_picture_span(meta: dict, track: dict) -> tuple[float, float]:
+    """Return the seek offset and measured length, or zero length if unprobed."""
+    fmt = meta.get("format") or {}
+    try:
+        start = _parse_pos_float(float(track["start_time"]) - float(fmt["start_time"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        start = 0.0
+    duration = _parse_duration_any(track.get("duration"))
+    if not duration and not start:
+        duration = _tagged_duration(track.get("tags"))
+    return start, duration
+
+
+def expected_picture_duration(meta, cmd, source_offset, window):
+    """Intersect the mapped source video with the intended output window."""
+    if not isinstance(cmd, (list, tuple)) or "-vn" in cmd:
+        return None
+    videos = meta.get("video_streams") or []
+    pictures = [s for s in videos if not (s.get("disposition") or {}).get("attached_pic")]
+    if not pictures:
+        return None
+    specs = [str(cmd[i + 1]) if token == "-map" else token[5:]
+             for i, token in enumerate(cmd[:-1])
+             if token == "-map" or token.startswith("-map=")]
+    selected = []
+    for raw in specs:
+        spec = raw.lstrip("-").rstrip("?")
+        if spec in ("0", "0:v", "0:V"):
+            matched = pictures
+        elif match := re.fullmatch(r"0:([vV]):(\d+)", spec):
+            tracks = videos if match[1] == "v" else pictures
+            matched = [s for s in tracks[int(match[2]):int(match[2]) + 1] if s in pictures]
+        elif match := re.fullmatch(r"0:(\d+)", spec):
+            matched = [s for s in pictures if str(s.get("index")) == match[1]]
+        elif spec.startswith("["):
+            # A filter output may combine sources. Only infer a source when
+            # there is a single picture input and a single media input.
+            if len(pictures) != 1 or cmd.count("-i") != 1:
+                return None
+            matched = pictures
+        else:
+            matched = []
+        if raw.startswith("-"):
+            selected = [s for s in selected if s not in matched]
+        else:
+            selected.extend(matched)
+    if specs and not selected:
+        return None
+    track = selected[0] if specs else max(
+        pictures, key=lambda s: (s.get("width") or 0) * (s.get("height") or 0)
+    )
+    start, length = measured_picture_span(meta, track)
+    if not length:
+        return None
+    end = min(start + length, source_offset + window) if window > 0 else start + length
+    return max(0.0, end - max(start, source_offset))
+
+
+def check_picture_duration(profile, expected, tolerance):
+    if expected is None or expected <= 0:
+        return None
+    for track in profile.get("video_streams") or ():
+        if (track.get("disposition") or {}).get("attached_pic"):
+            continue
+        _, actual = measured_picture_span(profile, track)
+        if not actual:
+            return "Could not establish output picture duration"
+        if actual < expected * (1.0 - tolerance):
+            return f"Video duration too short ({actual:.2f}s vs {expected:.2f}s expected)"
+        return None
+    return "Missing video stream"

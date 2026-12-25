@@ -44,3 +44,36 @@ async def test_quality_retry_cannot_replace_complete_video_with_short_picture(tm
         )
     assert original.read_bytes() == original_bytes
     assert metric.await_count == 1, "do not measure a retry that lost most of the picture"
+
+
+@pytest.mark.parametrize("case", ["truncated", "full10", "tail", "trim", "delayed", "full8"])
+async def test_first_validation_checks_selected_picture_span(tmp_path, case):
+    from bot.utils.media_profile import probe_media_profile
+    from bot.utils.os_utils import validate_output_file
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg not installed")
+
+    async def fixture(name, picture, audio, *, delay=0, pixel="yuv420p"):
+        path = str(tmp_path / name)
+        await media_sampling.run("-itsoffset", str(delay), "-f", "lavfi", "-i",
+                                 f"testsrc2=s=128x96:r=12:d={picture}", "-f", "lavfi", "-i",
+                                 f"sine=duration={audio}", "-c:v", "libx264", "-pix_fmt", pixel,
+                                 "-threads", "1", "-c:a", "aac", path)
+        return path
+
+    picture, audio, delay, offset, expected = {
+        "truncated": (1, 8, 0, 0, 8), "full10": (8, 8, 0, 0, 8),
+        "tail": (3, 8, 0, 0, 8), "trim": (3, 3, 0, 2, 3),
+        "delayed": (3, 8, 4, 0, 8), "full8": (8, 8, 0, 0, 8),
+    }[case]
+    source = await fixture("source.mp4", picture if case in {"tail", "delayed"} else 8, 8, delay=delay)
+    out = await fixture("output.mp4", picture, audio, delay=delay, pixel="yuv420p10le" if case == "full10" else "yuv420p")
+    if case == "truncated":
+        assert not (await validate_output_file(out, source, expected, contract={"need_audio": True, "picture_duration": 8}))[0]
+    profile = await probe_media_profile(source)
+    from bot.utils.media_timing import expected_picture_duration
+
+    span = expected_picture_duration(profile, ["ffmpeg", "-i", source, "-map", "0:v:0", out], offset, expected)
+    valid, error = await validate_output_file(out, source, expected, picture_duration=span)
+    assert valid == (case != "truncated"), error

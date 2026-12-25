@@ -227,8 +227,10 @@ function renderQueue(d) {
   header.sort = btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: header.data.revision }, "Episodes sorted"), "btn sm", () => false);
   header.pauseAfter = btn("Pause After Current", async () => {
    const next = !Boolean(header.data.pause_after_current);
-   const res = await mutate("/api/queue/pause_after_current", { enabled: next }, next ? "Pause armed after current job" : "Pause after current disarmed");
-   if (header.data) header.data.pause_after_current = Boolean(res.pause_after_current);
+   // mutate refreshes the authoritative queue snapshot before it returns.
+   // An armed request may already have completed the pause by then; never
+   // replace the newer rendered state with the older action response.
+   await mutate("/api/queue/pause_after_current", { enabled: next }, next ? "Pause armed after current job" : "Pause after current disarmed");
   }, "btn sm", () => false);
   header.pauseBadge = el("span", "pill warn", "Pause Armed");
   header.clear = btn("Clear Idle", async () => {

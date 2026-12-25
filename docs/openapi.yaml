@@ -734,20 +734,90 @@ paths:
       tags: [queue]
       summary: Queue up to 100 individually classified media URLs
       description: >
-        Recognized collection URLs and URLs of unverified type are returned in
-        review instead of being enqueued as single videos. Review and errors
-        include zero-based indices among submitted nonblank, non-comment
-        lines. Collections require separate review; bulk does not expand them.
-        The item limit setting applies to individually reviewed collections.
+        Recognized collection URLs stay in review unless expand_collections is
+        true, in which case collections are expanded sequentially (concurrency
+        1) up to 20 collections and 250 total expanded entries per request.
+        Unverified URLs always stay in review without blind network probes.
+        Review and errors include zero-based indices among submitted nonblank,
+        non-comment lines.
       requestBody:
         required: false
         content:
           application/json:
             schema:
               type: object
+              properties:
+                urls:
+                  oneOf:
+                    - type: string
+                    - type: array
+                      items:
+                        type: string
+                  description: Up to 100 URLs as newline-separated text or a string list.
+                preset:
+                  type: string
+                  description: Optional preset name applied to queued items.
+                force:
+                  type: boolean
+                  default: false
+                  description: Bypass queue and history deduplication when true.
+                allow_duplicate:
+                  type: boolean
+                  default: false
+                  description: Alias for force.
+                expand_collections:
+                  type: boolean
+                  default: false
+                  description: >
+                    Opt in to sequentially expanding recognized album, playlist,
+                    and profile URLs (capped at 20 collections and 250 total
+                    expanded entries per request).
+                limit:
+                  oneOf:
+                    - type: integer
+                      minimum: 1
+                      maximum: 2000
+                    - type: string
+                      enum: [all]
+                  description: >
+                    Optional per-collection item cap when expanding collections,
+                    clamped to the remaining 250-item bulk budget.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  total_submitted:
+                    type: integer
+                  enqueued:
+                    type: integer
+                  duplicates_skipped:
+                    type: integer
+                  collections_expanded:
+                    type: integer
+                  invalid_count:
+                    type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                  review_count:
+                    type: integer
+                  review:
+                    type: array
+                    items:
+                      type: object
+                  ids:
+                    type: array
+                    items:
+                      type: string
+                  revision:
+                    type: integer
         '401':
           description: Unauthorized
   /api/queue/inspect:

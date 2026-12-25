@@ -678,6 +678,8 @@ async def enqueue_direct_url(
 
 
 MAX_BULK_URLS = 100
+MAX_BULK_COLLECTIONS = 20
+MAX_BULK_EXPANDED_ITEMS = 250
 
 
 async def enqueue_bulk_urls(
@@ -686,13 +688,19 @@ async def enqueue_bulk_urls(
     identity_fn,
     save_fn,
 ) -> dict[str, Any]:
-    """Queue independently classified single URLs atomically; report collections for review."""
+    """Queue independently classified single URLs atomically; optionally expand collections."""
+    import math
+
     from bot.utils import media_registry
     from bot.utils.ytdlp_utils import (
+        MAX_PLAYLIST_ITEMS_LIMIT,
+        canonical_item_id,
         collect_existing_dedup_keys,
         dedup_url_key,
         entry_dedup_keys,
+        extract_collection,
         normalize_media_url,
+        unique_queue_filename,
     )
 
     raw_urls = data.get("urls")
@@ -723,6 +731,7 @@ async def enqueue_bulk_urls(
             "total_submitted": 0,
             "enqueued": 0,
             "duplicates_skipped": 0,
+            "collections_expanded": 0,
             "invalid_count": 0,
             "errors": [],
             "review_count": 0,
@@ -730,10 +739,25 @@ async def enqueue_bulk_urls(
             "revision": _bot.queue_version,
         }
 
-    # Validate optional limit parameter without requiring collection extraction.
-    _parse_optional_collection_args(
+    expand_collections = bool(data.get("expand_collections", False))
+    max_items_arg, _start_arg, _end_arg, _order_arg = _parse_optional_collection_args(
         {"limit": data.get("limit")} if data.get("limit") is not None else {}
     )
+    if (
+        expand_collections
+        and max_items_arg is not None
+        and not 1 <= max_items_arg <= MAX_PLAYLIST_ITEMS_LIMIT
+    ):
+        raise APIError(f"Item limit must be between 1 and {MAX_PLAYLIST_ITEMS_LIMIT}", 400)
+    raw_default_cap = getattr(_bot, "ytdlp_max_playlist_items", 50)
+    try:
+        default_col_cap = max(1, int(raw_default_cap or 50))
+    except (TypeError, ValueError):
+        default_col_cap = 50
+    base_per_collection_cap = (
+        max_items_arg if max_items_arg is not None else default_col_cap
+    )
+
     raw_preset = data.get("preset")
     if raw_preset is not None and not isinstance(raw_preset, str):
         raise APIError("Preset must be a string", 400)
@@ -751,7 +775,10 @@ async def enqueue_bulk_urls(
     owner_id = _primary_owner_id()
     errors: list[dict[str, Any]] = []
     review: list[dict[str, Any]] = []
-    candidates: list[tuple[str, dict[str, Any], str]] = []
+    candidates: list[dict[str, Any]] = []
+    collections_seen = 0
+    collections_expanded = 0
+    expanded_items_used = 0
 
     for index, raw_url in enumerate(cleaned_lines):
         try:
@@ -761,22 +788,104 @@ async def enqueue_bulk_urls(
             clean_url = media_registry.normalize_url_scheme(validated)
             detected = await detect_url_intake_mode(clean_url, probe_network=False)
             mode = detected.get("mode")
-            if mode == "collection" or detected.get("reason") == "default_direct":
-                # A collection is not a single video. Likewise, an unknown URL
-                # cannot be identified from its path alone without a network probe.
-                # Keep both out of the queue until the owner reviews them.
+            if detected.get("reason") == "default_direct":
+                # Unknown URLs cannot be identified from their path alone without
+                # a network probe. Keep them out of the queue even when expanding.
                 review.append({
                     "index": index,
-                    "mode": "collection" if mode == "collection" else "unknown",
-                    "reason": (
-                        "Collection requires individual review"
-                        if mode == "collection"
-                        else "URL type unverified; inspect individually"
-                    ),
+                    "mode": "unknown",
+                    "reason": "URL type unverified; inspect individually",
                 })
                 continue
+            if mode == "collection":
+                if not expand_collections:
+                    review.append({
+                        "index": index,
+                        "mode": "collection",
+                        "reason": "Collection requires individual review",
+                    })
+                    continue
+                remaining_budget = MAX_BULK_EXPANDED_ITEMS - expanded_items_used
+                if collections_seen >= MAX_BULK_COLLECTIONS or remaining_budget <= 0:
+                    review.append({
+                        "index": index,
+                        "mode": "collection",
+                        "reason": (
+                            "Bulk collection expansion cap reached; "
+                            "enqueue remaining collections separately"
+                        ),
+                    })
+                    continue
+                collections_seen += 1
+                fetch_cap = min(base_per_collection_cap, remaining_budget)
+                try:
+                    extracted = await extract_collection(clean_url, max_items=fetch_cap)
+                except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
+                    err_msg = str(exc) or (
+                        "Collection expansion timed out"
+                        if isinstance(exc, TimeoutError)
+                        else "Collection expansion failed"
+                    )
+                    classified = media_registry.classify_media_error(err_msg)
+                    errors.append({
+                        "index": index,
+                        "url": raw_url[:200],
+                        "reason": classified["summary"][:200] or "Collection expansion failed",
+                    })
+                    continue
+                raw_items = list(extracted.get("items") or [])[:remaining_budget]
+                collection_title = str(extracted.get("title") or "").strip()[:200]
+                collection_kind = str(extracted.get("kind") or "playlist")
+                collection_quality = detected.get("quality") or "best"
+                collection_entries: list[dict[str, Any]] = []
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_item_url = media_registry.normalize_url_scheme(
+                        str(item.get("url") or "").strip()
+                    )
+                    if not raw_item_url:
+                        continue
+                    try:
+                        validated_item_url = validate_public_http_url(raw_item_url)
+                    except (ValueError, APIError):
+                        continue
+                    norm_item_url = normalize_media_url(validated_item_url)
+                    cid = str(item.get("canonical_id") or "").strip() or canonical_item_id(
+                        {
+                            **item,
+                            "url": validated_item_url,
+                            "canonical_url": norm_item_url,
+                        }
+                    )
+                    collection_entries.append({
+                        "is_collection_item": True,
+                        "url": validated_item_url,
+                        "canonical_url": norm_item_url,
+                        "canonical_id": cid,
+                        "item": item,
+                        "yt_quality": collection_quality,
+                        "collection_title": collection_title,
+                        "collection_kind": collection_kind,
+                    })
+                if not collection_entries:
+                    errors.append({
+                        "index": index,
+                        "url": raw_url[:200],
+                        "reason": "No playable public video URLs found at this link.",
+                    })
+                    continue
+                expanded_items_used += len(collection_entries)
+                collections_expanded += 1
+                candidates.extend(collection_entries)
+                continue
             url_uid = dedup_url_key(clean_url)
-            candidates.append((clean_url, detected, url_uid))
+            candidates.append({
+                "is_collection_item": False,
+                "url": clean_url,
+                "detected": detected,
+                "url_uid": url_uid,
+            })
         except APIError as exc:
             errors.append({"index": index, "url": raw_url[:200], "reason": exc.message[:200]})
         except Exception as exc:  # noqa: BLE001
@@ -817,59 +926,134 @@ async def enqueue_bulk_urls(
             staged_meta: dict[Any, dict[str, Any]] = {}
             stamp = int(time.time() * 1000)
 
-            for idx, (clean_url, detected, url_uid) in enumerate(candidates):
-                cand_keys = entry_dedup_keys(
-                    {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
-                )
-                if not allow_duplicate and url_uid and (
-                    (cand_keys & existing_keys) or (cand_keys & batch_seen)
-                ):
-                    duplicates_skipped += 1
-                    continue
-                if url_uid:
-                    batch_seen.update(cand_keys)
+            for idx, cand in enumerate(candidates):
+                if cand["is_collection_item"]:
+                    item = cand["item"]
+                    item_url = cand["url"]
+                    norm_item_url = cand["canonical_url"]
+                    cid = cand["canonical_id"]
+                    cand_keys = entry_dedup_keys(
+                        {
+                            "url": item_url,
+                            "canonical_url": norm_item_url,
+                            "id": item.get("id") or "",
+                            "extractor": item.get("extractor") or "",
+                            "file_unique_id": cid,
+                        }
+                    )
+                    if not allow_duplicate and cand_keys and (
+                        (cand_keys & existing_keys) or (cand_keys & batch_seen)
+                    ):
+                        duplicates_skipped += 1
+                        continue
+                    if cand_keys:
+                        batch_seen.update(cand_keys)
 
-                yt_enabled = bool(detected.get("yt"))
-                name = (
-                    f"video_{secrets.token_hex(5)}.mkv"
-                    if yt_enabled
-                    else _derive_url_filename(clean_url)
-                )
-                if name in existing_names:
-                    stem, ext = posixpath.splitext(name)
-                    name = f"{stem}_{secrets.token_hex(2)}{ext}"
-                existing_names.add(name)
+                    name = unique_queue_filename(item.get("title") or "video", existing_names)
+                    existing_names.add(name)
 
-                qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
-                while qid in _bot.queue or qid in _bot.queue_meta or qid in staged_meta:
-                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(5)}")
+                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
+                    while qid in _bot.queue or qid in _bot.queue_meta or qid in staged_meta:
+                        qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(5)}")
 
-                entry = [
-                    name,
-                    (owner_id, None),
-                    (
-                        v_val,
-                        f_val,
-                        ("yt-dlp" if yt_enabled else "aria2", "None"),
-                        None,
-                        (True, clean_url),
-                    ),
-                ]
-                meta: dict[str, Any] = {
-                    "source": "web",
-                    "priority": 1,
-                    "source_chat_id": owner_id,
-                    "explicit_fields": list(explicit_fields),
-                }
-                if url_uid:
-                    meta["file_unique_id"] = url_uid
-                if allow_duplicate:
-                    meta["force_dup"] = True
-                if yt_enabled:
-                    meta["yt_height"] = detected.get("quality") or "best"
-                    meta["yt_url"] = normalize_media_url(clean_url)
-                if resolved_preset:
-                    meta["preset"] = resolved_preset
+                    entry = [
+                        name,
+                        (owner_id, None),
+                        (
+                            v_val,
+                            f_val,
+                            ("yt-dlp", "None"),
+                            None,
+                            (True, item_url),
+                        ),
+                    ]
+                    meta: dict[str, Any] = {
+                        "source": "web",
+                        "priority": 1,
+                        "source_chat_id": owner_id,
+                        "yt_height": cand["yt_quality"],
+                        "yt_url": norm_item_url,
+                        "file_unique_id": cid,
+                        "explicit_fields": list(explicit_fields),
+                    }
+                    if allow_duplicate:
+                        meta["force_dup"] = True
+                    if item.get("id"):
+                        meta["yt_id"] = item["id"]
+                    if item.get("extractor"):
+                        meta["yt_extractor"] = item["extractor"]
+                    if item.get("title"):
+                        meta["yt_title"] = item["title"]
+                    if item.get("uploader"):
+                        meta["yt_uploader"] = item["uploader"]
+                    dur = item.get("duration")
+                    if (
+                        isinstance(dur, (int, float))
+                        and not isinstance(dur, bool)
+                        and math.isfinite(dur)
+                        and dur > 0
+                    ):
+                        meta["media_seconds"] = float(dur)
+                    if cand["collection_title"] and cand["collection_kind"] != "single":
+                        meta["yt_collection"] = cand["collection_title"]
+                    if resolved_preset:
+                        meta["preset"] = resolved_preset
+                else:
+                    clean_url = cand["url"]
+                    detected = cand["detected"]
+                    url_uid = cand["url_uid"]
+                    cand_keys = entry_dedup_keys(
+                        {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
+                    )
+                    if not allow_duplicate and url_uid and (
+                        (cand_keys & existing_keys) or (cand_keys & batch_seen)
+                    ):
+                        duplicates_skipped += 1
+                        continue
+                    if url_uid:
+                        batch_seen.update(cand_keys)
+
+                    yt_enabled = bool(detected.get("yt"))
+                    name = (
+                        f"video_{secrets.token_hex(5)}.mkv"
+                        if yt_enabled
+                        else _derive_url_filename(clean_url)
+                    )
+                    if name in existing_names:
+                        stem, ext = posixpath.splitext(name)
+                        name = f"{stem}_{secrets.token_hex(2)}{ext}"
+                    existing_names.add(name)
+
+                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
+                    while qid in _bot.queue or qid in _bot.queue_meta or qid in staged_meta:
+                        qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(5)}")
+
+                    entry = [
+                        name,
+                        (owner_id, None),
+                        (
+                            v_val,
+                            f_val,
+                            ("yt-dlp" if yt_enabled else "aria2", "None"),
+                            None,
+                            (True, clean_url),
+                        ),
+                    ]
+                    meta = {
+                        "source": "web",
+                        "priority": 1,
+                        "source_chat_id": owner_id,
+                        "explicit_fields": list(explicit_fields),
+                    }
+                    if url_uid:
+                        meta["file_unique_id"] = url_uid
+                    if allow_duplicate:
+                        meta["force_dup"] = True
+                    if yt_enabled:
+                        meta["yt_height"] = detected.get("quality") or "best"
+                        meta["yt_url"] = normalize_media_url(clean_url)
+                    if resolved_preset:
+                        meta["preset"] = resolved_preset
 
                 staged_normal.append((qid, entry))
                 staged_meta[qid] = meta
@@ -899,6 +1083,7 @@ async def enqueue_bulk_urls(
         "total_submitted": len(cleaned_lines),
         "enqueued": enqueued,
         "duplicates_skipped": duplicates_skipped,
+        "collections_expanded": collections_expanded,
         "invalid_count": len(errors),
         "errors": errors,
         "review_count": len(review),

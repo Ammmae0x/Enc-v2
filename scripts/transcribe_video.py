@@ -423,6 +423,14 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
         if staged and getattr(args, "progress", False):
             progress_args["prepared"] = lambda seconds: local_progress(output, seconds, phase="staging")
         entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats, **progress_args) if staged else None
+        # Fully decoded exact-zero PCM needs no recognizer. Do not treat empty
+        # decodes as silence, skip quiet nonzero audio, or use this shortcut
+        # when model artifacts are empty. The ordinary setup path is unchanged.
+        if (entries is not None and all(path is None and silent for path, _, silent in entries)
+                and all((model_path / name).stat().st_size > 0 for name in required)):
+            for (_, _, _, right), _entry in zip(windows(duration, core), entries, strict=True):
+                finished(right, silent=True)
+            return
         # Import/load the model only after all disposable decoder subprocesses
         # have exited. That is the point of the staged mode's lower peak.
         if phase_changed is not None:

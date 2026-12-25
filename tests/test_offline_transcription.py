@@ -582,3 +582,45 @@ def test_staged_pcm_runtime_disk_error_has_fixed_exit_code(tmp_path):
         code = main(args)
     assert code == WORKER_STAGE_CODES[('PCM staging', 'disk I/O failure')]
     assert err.getvalue().strip() == 'Transcription failed: PCM staging disk I/O failure'
+
+
+def test_exact_silent_ct_staging_never_loads_model(tmp_path):
+    """Two confirmed silent windows need no model or inference."""
+    for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+        (tmp_path / name).write_bytes(b'model')
+    args = SimpleNamespace(model=str(tmp_path), profile='accurate', audio_track=0,
+                           audio_channel='mix', quiet_boost=False, staged_pcm=True)
+    finished = Mock()
+    phase = Mock()
+    fake_runtime = SimpleNamespace(WhisperModel=Mock(side_effect=AssertionError('unneeded model load')))
+    with patch.dict(sys.modules, {'faster_whisper': fake_runtime}), patch(
+        'scripts.transcribe_video.decode_pcm_bytes', return_value=b'\x00\x00' * 100
+    ), patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'):
+        assert list(faster_whisper_segments(args, tmp_path / 'neutral.wav', 30,
+                                           finished, output=tmp_path, phase_changed=phase)) == []
+    assert [c.args[0] for c in finished.call_args_list] == [24, 30]
+    assert [c.kwargs for c in finished.call_args_list] == [{'silent': True}, {'silent': True}]
+    phase.assert_not_called()
+    fake_runtime.WhisperModel.assert_not_called()
+    assert not list(tmp_path.glob('staged-pcm-*'))
+
+
+def test_unconfirmed_ct_staging_still_runs_model_setup(tmp_path):
+    """An empty decode or incomplete artifacts are not confirmed silence."""
+    for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+        (tmp_path / name).write_bytes(b'model')
+    args = SimpleNamespace(model=str(tmp_path), profile='accurate', audio_track=0,
+                           audio_channel='mix', quiet_boost=False, staged_pcm=True)
+    fake = Mock(supported_languages=['en'])
+    fake_runtime = SimpleNamespace(WhisperModel=Mock(return_value=fake))
+    for pcm in (b'', b'\x00\x00'):
+        if pcm:
+            (tmp_path / 'tokenizer.json').write_bytes(b'')
+        finished = Mock()
+        with patch.dict(sys.modules, {'faster_whisper': fake_runtime}), patch(
+            'scripts.transcribe_video.decode_pcm_bytes', return_value=pcm
+        ), patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'):
+            assert list(faster_whisper_segments(args, tmp_path / 'neutral.wav', 24,
+                                               finished, output=tmp_path)) == []
+    assert fake_runtime.WhisperModel.call_count == 2
+    fake.transcribe.assert_not_called()

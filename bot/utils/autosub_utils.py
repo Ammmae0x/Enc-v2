@@ -342,6 +342,10 @@ async def generate_auto_sub_srt(
             LOGS.warning("[autosub] Preflight did not pass; skipping auto-sub.")
             return None, None
 
+        available = plan.get("available_container_mib")
+        if type(available) in (int, float) and math.isfinite(available) and available >= 0:
+            LOGS.info("[autosub] Preflight container headroom=%.1f MiB", available)
+
         # The CLI already computes a bounded duration-aware wall budget.
         # Preserve an explicitly shorter caller deadline, but do not truncate
         # ordinary long-media jobs at the historical ten-minute default.

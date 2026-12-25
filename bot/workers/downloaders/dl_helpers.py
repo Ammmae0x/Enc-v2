@@ -7,6 +7,7 @@ import stat
 import threading
 import uuid
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 
 import aiofiles
 from pyrogram import errors as pyro_errors
@@ -35,6 +36,7 @@ from bot.web.progress import TransferSlot, display_basename, finish_transfer, tr
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
 _cache_spawning: bool = False
+_prefetch_memory_holds: int = 0
 _cache_stage_path: str | None = None
 _cache_target_qid = None
 _self_cached_qid = None
@@ -558,6 +560,8 @@ class PrefetchManager:
         return max(0.0, min(1.0, float(cur_i) / float(tot_i)))
 
     def _suppress_prefetch_reason(self, *, pause_after_current: bool = False) -> str | None:
+        if _prefetch_memory_holds:
+            return "foreground_memory_reservation"
         if pause_after_current or getattr(_bot, "pause_after_current", False):
             return "pause_after_current"
         if getattr(_bot, "shutting_down", False):
@@ -919,6 +923,31 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
     return acted
 
 
+@asynccontextmanager
+async def hold_background_prefetch(active_qid):
+    """Reserve RAM for an explicit low-memory foreground operation.
+
+    Preserve completed cache entries and never cancel the foreground item's
+    own transfer. An already-running lookahead must finish its cancellation
+    cleanup before the optional operation starts.
+    """
+    global _prefetch_memory_holds
+    _prefetch_memory_holds += 1
+    try:
+        task, qid = _cache_task, _cache_target_qid
+        if task is not None and not task.done():
+            if qid is None or qid == active_qid:
+                raise RuntimeError("Background transfer ownership is not safely separable")
+            cancel_prefetch(target_qid=qid, preserve_ready=True)
+            done, _ = await asyncio.wait({task}, timeout=5.0)
+            if not done:
+                raise RuntimeError("Background prefetch cleanup still in progress")
+            LOGS.info("[autosub] Background prefetch drained before transcription.")
+        yield
+    finally:
+        _prefetch_memory_holds -= 1
+
+
 def clear_self_cache(target_qid=None) -> None:
     """Clear current job's multi-pass self-cache flag without clobbering another job's prefetch."""
     global _self_cached_qid
@@ -983,7 +1012,8 @@ async def download2(
 ):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _cache_dashboard_binding
     if (
-        getattr(_bot, "draining", False)
+        _prefetch_memory_holds
+        or getattr(_bot, "draining", False)
         or getattr(_bot, "pause_after_current", False)
         or "maintenance" in _bot.paused
     ):
@@ -1001,6 +1031,8 @@ async def download2(
         await file_io(os.makedirs, os.path.dirname(stage_path), exist_ok=True)
     except OSError:
         # Never fall back to a foreground download path.
+        return None
+    if _prefetch_memory_holds:
         return None
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
@@ -1399,7 +1431,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         _self_cached_qid = active_queue_id
         _bot.cached = True
         return
-    if _cache_spawning or (_cache_task is not None and not _cache_task.done()):
+    if _prefetch_memory_holds or _cache_spawning or (_cache_task is not None and not _cache_task.done()):
         return
     if len(prefetch_manager.ready) >= prefetch_manager.max_items():
         return
@@ -1467,7 +1499,8 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         # appends are fine but removal/reprioritization must stop stale caching.
         async with queue_lock:
             if (
-                getattr(_bot, "draining", False)
+                _prefetch_memory_holds
+                or getattr(_bot, "draining", False)
                 or getattr(_bot, "pause_after_current", False)
                 or getattr(_bot, "shutting_down", False)
                 or "maintenance" in _bot.paused

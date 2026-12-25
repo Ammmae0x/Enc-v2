@@ -365,7 +365,8 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
     from bot.utils.history_utils import (
-        _coerce_nonneg_float, _coerce_nonneg_int, average_encode_speed, ensure_history_dict, format_storage_change_html,
+        _coerce_nonneg_int, average_encode_speed, ensure_history_dict, format_storage_change_html,
+        parse_history_timestamp,
     )
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
@@ -374,15 +375,29 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     cutoff = ref_now - 86400.0
     hist = ensure_history_dict()
     recent_24h = []
+    tz = get_display_tz()
+    in_24h = out_24h = measured_jobs = 0
     for record in hist.get("records") or []:
-        if isinstance(record, dict):
-            timestamp = _coerce_nonneg_float(record.get("timestamp"))
-            if timestamp > 0 and cutoff <= timestamp <= ref_now:
-                recent_24h.append(record)
+        if not isinstance(record, dict) or (
+            record.get("status", "completed") not in ("completed", "success")
+            or record.get("success") is False or record.get("quarantined")
+        ):
+            continue
+        timestamp = parse_history_timestamp(record.get("timestamp"), tz=tz)
+        if timestamp is None or not cutoff <= timestamp <= ref_now:
+            continue
+        recent_24h.append(record)
+        # Match the dashboard's measured-volume semantics: an old partial
+        # size record or boolean flag cannot establish saved storage.
+        source, output = record.get("input_bytes"), record.get("output_bytes")
+        source = 0 if isinstance(source, bool) else _coerce_nonneg_int(source)
+        output = 0 if isinstance(output, bool) else _coerce_nonneg_int(output)
+        if source > 0 and output > 0:
+            in_24h += source
+            out_24h += output
+            measured_jobs += 1
 
     jobs_24h = len(recent_24h)
-    in_24h = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in recent_24h)
-    out_24h = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in recent_24h)
     speed_24h = average_encode_speed(recent_24h)
     avg_spd = f"{speed_24h:.2f}x" if speed_24h > 0.0 else "N/A"
 
@@ -392,7 +407,6 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     q = snap["queue"]
     tp = (snap.get("media") or {}).get("throughput") or {}
 
-    tz = get_display_tz()
     now_lbl = datetime.fromtimestamp(ref_now, tz=tz).strftime("%Y-%m-%d %I:%M %p")
     q_pref = "~" if q["approx"] else ""
     q_line = (
@@ -401,13 +415,22 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
         else "Empty (Idle)"
     )
 
+    storage_lines = []
+    if measured_jobs:
+        volume_label = "Volume" if measured_jobs == jobs_24h else f"Measured volume ({measured_jobs}/{jobs_24h} jobs)"
+        storage_lines = [
+            f"• <b>{volume_label}:</b> <code>{html_escape(hbs(in_24h) or '0 B')} → {html_escape(hbs(out_24h) or '0 B')}</code>",
+            format_storage_change_html(in_24h, out_24h, savings_label="Space Saved"),
+        ]
+    else:
+        storage_lines = ["• <b>Storage change:</b> unknown (no recorded input/output size pairs)"]
+
     lines = [
         f"<b>🗞 Daily Cairo Encode Digest</b> (<code>{html_escape(now_lbl)}</code>)",
         "",
         "<b>📊 Last 24 Hours:</b>",
         f"• <b>Completed:</b> <code>{jobs_24h}</code> job(s) | <b>Avg Speed:</b> <code>{avg_spd}</code>",
-        f"• <b>Volume:</b> <code>{html_escape(hbs(in_24h) or '0 B')} → {html_escape(hbs(out_24h) or '0 B')}</code>",
-        format_storage_change_html(in_24h, out_24h, savings_label="Space Saved"),
+        *storage_lines,
         "",
         "<b>🩺 Live Queue &amp; Container Health:</b>",
         f"• <b>Queue:</b> <code>{html_escape(q_line)}</code>",

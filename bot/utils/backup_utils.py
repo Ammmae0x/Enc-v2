@@ -852,6 +852,7 @@ def validate_backup_payload(
     return True, None, _ValidatedBackup({
         "_validated": True,
         "version": ver,
+        "queue_present": isinstance(raw.get("queue"), list),
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
         "web_subtitles": subtitles,
@@ -979,6 +980,7 @@ async def restore_backup_payload(
     settings_path: str | None = None,
     persist_db: bool = True,
     dry_run: bool = False,
+    confirm_empty: bool = False,
 ) -> dict[str, Any]:
     """Validate (if raw) and restore a backup into live bot state under `queue_lock` with single `save2db()`."""
     eff_mode = str(mode or "merge").strip().lower()
@@ -992,6 +994,12 @@ async def restore_backup_payload(
             raise ValueError(err or "Invalid backup payload.")
     else:
         bundle = raw_or_bundle
+
+    if eff_mode == "replace":
+        if not bundle["queue_present"]:
+            raise ValueError("A backup without a queue list supports merge only.")
+        if not bundle["queue"] and not dry_run and confirm_empty is not True:
+            raise ValueError("Empty queue would clear idle jobs. Use replace --confirm-empty to confirm.")
 
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.utils.queue_utils import bump_queue_version
@@ -1593,5 +1601,5 @@ async def preview_portable_backup(bundle, *, mode="merge"):
     return await restore_backup_payload(bundle, mode=mode, dry_run=True)
 
 
-async def restore_portable_backup(bundle, *, mode="merge"):
-    return await restore_backup_payload(bundle, mode=mode)
+async def restore_portable_backup(bundle, *, mode="merge", confirm_empty=False):
+    return await restore_backup_payload(bundle, mode=mode, confirm_empty=confirm_empty)

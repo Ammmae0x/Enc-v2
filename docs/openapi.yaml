@@ -204,13 +204,21 @@ paths:
   /api/backup/restore:
     post:
       tags: [backup]
-      summary: POST /api/backup/restore
+      summary: Preview or restore a portable backup
+      description: Replace requires a queue list. When the preview returns empty_replace true, apply also requires confirm_empty true.
       requestBody:
-        required: false
+        required: true
         content:
-          application/json:
+          multipart/form-data:
             schema:
               type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                mode: {type: string, enum: [merge, replace]}
+                dry_run: {type: boolean, default: true}
+                confirm: {type: boolean}
+                confirm_empty: {type: boolean}
       responses:
         '200':
           description: OK

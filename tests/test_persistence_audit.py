@@ -528,7 +528,7 @@ async def test_replace_backup_subtitle_cleanup(monkeypatch, jobs, tmp_path):
     await backup_utils.restore_backup_payload(bundle, mode="replace", dry_run=True)
     assert (tmp_path / path).exists()
     monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=True))
-    await backup_utils.restore_backup_payload(bundle, mode="replace")
+    await backup_utils.restore_backup_payload(bundle, mode="replace", confirm_empty=True)
     assert QID not in _bot.queue and not (tmp_path / path).exists()
 
 
@@ -729,3 +729,20 @@ async def test_committed_snapshot_does_not_report_failure_if_optional_cleanup_ca
     monkeypatch.setattr(queue_utils.asyncio, "to_thread", AsyncMock(side_effect=RuntimeError("executor stopping")))
     assert await before.persist(AsyncMock(return_value=True))
     assert QID not in _bot.queue
+
+
+@pytest.mark.parametrize("section", [{}, {"queue": None}, {"queue": []}])
+@pytest.mark.parametrize("normalized", [True, False])
+async def test_replace_requires_reviewed_queue(monkeypatch, jobs, section, normalized):
+    raw = {"version": 1, "settings": {}, **section}
+    payload = backup_utils.validate_backup_payload(raw)[2] if normalized else raw
+    save = AsyncMock(return_value=True)
+    for name in ("save2db", "save2db_queue_and_batches"):
+        monkeypatch.setattr(db_utils, name, save)
+    before = _bot.queue.copy()
+    with pytest.raises(ValueError, match="confirm" if section.get("queue") == [] else "merge"):
+        await backup_utils.restore_backup_payload(payload, mode="replace")
+    save.assert_not_called()
+    assert _bot.queue == before
+    await backup_utils.restore_backup_payload(payload, mode="merge", persist_db=False)
+    assert _bot.queue == before

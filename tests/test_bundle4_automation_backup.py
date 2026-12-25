@@ -412,7 +412,7 @@ async def test_u6_persist_db_false_suppresses_mirrors_and_live_msg_not_deepcopie
     }
     await backup_utils.restore_backup_payload(
         restore_in,
-        mode="replace",
+        mode="merge",
         presets_path=pre_default,
         autorules_path=ar_default,
         settings_path=set_default,

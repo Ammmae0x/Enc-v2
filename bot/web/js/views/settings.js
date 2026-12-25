@@ -30,13 +30,14 @@ function restoreCard() {
  card.append(el("h2", "", "Restore Backup"), grid, btn("Dry-Run Preview", async () => {
   const file = picker.files[0], selected = mode.value;
   if (!file) throw new Error("Choose a JSON or gzip backup.");
-  const send = (preview) => {
+  const send = (preview, empty = false) => {
    const form = new FormData();
+   if (empty) form.set("confirm_empty", "true");
    form.set("file", file); form.set("mode", selected);
    form.set("dry_run", String(preview)); form.set("confirm", String(!preview));
    return req("/api/backup/restore", form);
   };
-  const { preview } = await send(true);
+  const { preview, empty_replace } = await send(true);
   const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
   const counts = Object.entries(preview)
    .filter(([key]) => key !== "warnings")
@@ -46,7 +47,8 @@ function restoreCard() {
    ? counts + "\n\nWarnings:\n" + warnings.map((w) => "• " + w).join("\n")
    : counts;
   if (await confirmDialog({ title: "Restore preview · " + selected, body, confirmText: "Confirm Restore", danger: true })) {
-   const { summary } = await send(false);
+   if (empty_replace && !await confirmDialog({ title: "Clear all idle jobs?", body: "The backup queue is empty. Active and uploading jobs will be preserved.", confirmText: "Clear idle jobs", danger: true })) return;
+   const { summary } = await send(false, empty_replace);
    const count = summary.warnings?.length || 0;
    toast("Restore complete · " + summary.queue_total + " queued" +
      (count ? " · " + count + " missing or unsafe subtitles removed" : ""), count ? "warn" : "ok");

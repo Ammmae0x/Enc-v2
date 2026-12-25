@@ -1026,7 +1026,7 @@ async def restore_upload(request):
     while part := await reader.next():
         if not hasattr(part, "filename"):
             raise APIError("Nested multipart uploads are not supported", 400)
-        if part.name not in ("file", "mode", "dry_run", "confirm") or part.name in fields:
+        if part.name not in ("file", "mode", "dry_run", "confirm", "confirm_empty") or part.name in fields:
             raise APIError("Unexpected upload field")
         if part.name == "file":
             filename = (part.filename or "").lower()
@@ -1044,6 +1044,11 @@ async def restore_upload(request):
     if dry_run == "false" and fields.get("confirm") != "true":
         raise APIError("Confirm the restore first")
     bundle = fields["file"]
+    if mode == "replace" and not bundle["queue_present"]:
+        raise APIError("A backup without a queue list supports merge only.", 400)
+    empty = mode == "replace" and not bundle["queue"]
+    if empty and dry_run == "false" and fields.get("confirm_empty") != "true":
+        raise APIError("Explicitly confirm removal of all idle jobs.", 400)
     from .intake import resolve_and_validate_public_http_url
 
     async def _check_entry_url(entry_obj):
@@ -1072,8 +1077,8 @@ async def restore_upload(request):
                 await _check_entry_url(rec["job_entry"])
         if dry_run == "true":
             preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
-            return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}
-        summary = await backup_utils.restore_portable_backup(bundle, mode=mode)
+            return {"ok": True, "dry_run": True, "mode": mode, "preview": preview, "empty_replace": empty}
+        summary = await backup_utils.restore_portable_backup(bundle, mode=mode, confirm_empty=empty)
         return {"ok": True, "dry_run": False, "summary": summary}
     finally:
         fields.clear()

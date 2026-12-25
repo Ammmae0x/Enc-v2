@@ -829,8 +829,8 @@ async def export_portable_backup() -> dict[str, Any]:
         )
 
 
-async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge") -> dict[str, Any]:
+async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge", confirm_empty=False) -> dict[str, Any]:
     """Validate and restore a portable backup payload under `queue_lock` with a single `save2db()` persist."""
     from bot.utils.backup_utils import restore_backup_payload
 
-    return await restore_backup_payload(raw_payload, mode=mode, persist_db=True)
+    return await restore_backup_payload(raw_payload, mode=mode, persist_db=True, confirm_empty=confirm_empty)

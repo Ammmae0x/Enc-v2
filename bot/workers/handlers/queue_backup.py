@@ -139,6 +139,9 @@ async def qimport_cmd(event, args, client=None):
         return await facade.try_delete(event)
 
     tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
+    confirm_empty = "--confirm-empty" in tokens and "replace" in tokens
+    if confirm_empty:
+        tokens.remove("--confirm-empty")
     if tokens and tokens[0] in ("list", "backups") and len(tokens) == 1:
         snaps = await facade.asyncio.to_thread(list_pre_clear_backups)
         if not snaps:
@@ -212,7 +215,7 @@ async def qimport_cmd(event, args, client=None):
                 parse_mode="html",
             )
         try:
-            summary = await import_portable_backup(parsed, mode=mode)
+            summary = await import_portable_backup(parsed, mode=mode, confirm_empty=confirm_empty)
         except Exception as exc:
             await facade.logger(exc)
             return await facade.reply_message(
@@ -361,7 +364,7 @@ async def qimport_cmd(event, args, client=None):
                 parse_mode="html",
             )
 
-        summary = await import_portable_backup(parsed, mode=mode)
+        summary = await import_portable_backup(parsed, mode=mode, confirm_empty=confirm_empty)
         return await facade.reply_message(
             event,
             format_backup_restore_html(summary),

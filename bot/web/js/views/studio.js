@@ -924,7 +924,10 @@ function openPresetComposer(baseCmd = "") {
  };
  const renderPreview = () => {
   const pixFmt = bitDepth.value === "10" ? "yuv420p10le" : "yuv420p";
-  const baseParts = ["ffmpeg", "-i", "input.mkv", "-c:v", codec.value, "-preset", speed.value, "-crf", crf.value, "-pix_fmt", pixFmt];
+  // SVT-AV1 takes numeric speed presets, unlike x264/x265. Match the
+  // encoder's existing software fallback mapping for these three labels.
+  const preset = codec.value === "libsvtav1" ? ({fast:"8", medium:"6", slow:"4"}[speed.value] || "6") : speed.value;
+  const baseParts = ["ffmpeg", "-i", "input.mkv", "-c:v", codec.value, "-preset", preset, "-crf", crf.value, "-pix_fmt", pixFmt];
   const cmdStr = [...baseParts, ...extra, "output.mkv"].map(quoteArg).join(" ");
   preview.textContent = cmdStr;
   diffBox.textContent = baseCmd ? (cmdStr === baseCmd ? "Identical to base preset." : "Modified vs base preset: " + baseCmd.slice(0, 64)) : "New composed command.";

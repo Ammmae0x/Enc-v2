@@ -558,6 +558,28 @@ def stage_vad_plan(entries, directory, duration, reserve_mib=STAGING_RESERVE_MIB
     (directory / "vad-result.json").unlink()
     return plan
 
+
+def reclaim_staged_vad_heap():
+    """Best-effort release of unused allocator pages between recognition cores."""
+    import gc
+
+    try:
+        gc.collect()
+    except Exception:
+        pass  # reclamation must never change the transcription outcome
+    if sys.platform != "linux":
+        return False
+    try:
+        import ctypes
+
+        trim = ctypes.CDLL(None).malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        trim.restype = ctypes.c_int
+        return bool(trim(0))
+    except Exception:
+        return False
+
+
 def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None, *, phase_changed=None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
@@ -657,6 +679,15 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
             if vad_plan is not None:
                 segments = restore_speech_timestamps(segments, chunks, RATE)
             yield from owned_cues(segments, start, end, left, right)
+            if vad_plan is not None:
+                # These buffers belong only to the finished staged core. In
+                # particular audio_chunks can retain views of the original
+                # PCM even after concatenating the speech into samples.
+                del segments, samples, pcm, audio_chunks, chunks
+                trimmed = reclaim_staged_vad_heap()
+                if stats is not None:
+                    stats["staged_vad_heap_reclaims"] = stats.get("staged_vad_heap_reclaims", 0) + 1
+                    stats["staged_vad_heap_trims"] = stats.get("staged_vad_heap_trims", 0) + int(trimmed)
             finished(right)
 
 
@@ -895,7 +926,9 @@ def worker(args, output):
                       "staged_pcm_bytes": channel_stats.get("staged_pcm_bytes", 0),
                       "staged_pcm_cache_advised_windows": channel_stats.get("staged_pcm_cache_advised_windows", 0),
                       **({"staged_vad_windows": channel_stats.get("staged_vad_windows", 0),
-                          "staged_vad_chunks": channel_stats.get("staged_vad_chunks", 0)} if getattr(args, "staged_vad", False) else {}),
+                          "staged_vad_chunks": channel_stats.get("staged_vad_chunks", 0),
+                          "staged_vad_heap_reclaims": channel_stats.get("staged_vad_heap_reclaims", 0),
+                          "staged_vad_heap_trims": channel_stats.get("staged_vad_heap_trims", 0)} if getattr(args, "staged_vad", False) else {}),
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 

@@ -70,6 +70,11 @@ const metricNumber = value => {
  const n = Number(value);
  return Number.isFinite(n) ? n : null;
 };
+// Do not infer RAM headroom from missing or malformed percentage telemetry.
+const ramUsagePct = memory => {
+ const value = metricNumber(memory?.pct);
+ return value != null && value >= 0 && value <= 100 ? value : null;
+};
 // A failed disk sample is not zero capacity or zero utilization. Derive
 // missing values only from two measured, consistent byte counts.
 const diskDisplayMetrics = disk => {
@@ -362,4 +367,4 @@ function initUI() {
  $("mb-theme-toggle").addEventListener("click", flipTheme);
 }
 
-export { NS, $, el, svg, btn, makeTable, kpiCard, ICONS, STROKE_ICONS, icon, diskDisplayMetrics, fmtBytes, fmtDur, fmtTime, fmtNum, titleCase, tone, safePct, toast, modalRes, prevFocus, closeModal, confirmDialog, inspectController, closeInspect, moreTrigger, setMoreOpen, trapMoreFocus, openInspectModal, setTheme, savedTheme, flipTheme, studio, choices, field, setMoreTrigger, initUI };
+export { NS, $, el, svg, btn, makeTable, kpiCard, ICONS, STROKE_ICONS, icon, ramUsagePct, diskDisplayMetrics, fmtBytes, fmtDur, fmtTime, fmtNum, titleCase, tone, safePct, toast, modalRes, prevFocus, closeModal, confirmDialog, inspectController, closeInspect, moreTrigger, setMoreOpen, trapMoreFocus, openInspectModal, setTheme, savedTheme, flipTheme, studio, choices, field, setMoreTrigger, initUI };

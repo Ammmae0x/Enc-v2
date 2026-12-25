@@ -27,13 +27,13 @@ const el=(...args)=>new Node(...args);
 let pollSchedules=0, dailyChartBuilds=0;
 const S={pollMs:5000,ramRing:[]};
 const env={S,$:id=>id==="view-actions"?actions:root,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
- updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:value=>Object.assign(el("svg"),{value}),svgSpark:()=>el("svg"),
+ updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:value=>Object.assign(el("svg"),{value}),svgSpark:values=>Object.assign(el("svg"),{values:[...values]}),
  svg:(tag,attrs={})=>Object.assign(el(tag,attrs.class||""),{attributes:attrs}),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
  paintConfirmedProgress:()=>{},stopProgressMotion:()=>{},progressIdentity:()=>null,
  compareFrames:()=>{},refresh:()=>{},schedulePoll:()=>pollSchedules++,
  localStorage:{setItem:()=>{}},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
-vm.runInContext(app.slice(app.indexOf(" const metricNumber ="),app.indexOf(" const fmtBytes ="))+"\nthis.diskDisplayMetrics=diskDisplayMetrics;",env);
+vm.runInContext(app.slice(app.indexOf(" const metricNumber ="),app.indexOf(" const fmtBytes ="))+"\nthis.diskDisplayMetrics=diskDisplayMetrics;this.ramUsagePct=ramUsagePct;",env);
 const chartSource=app.slice(app.indexOf(" const svgDailyChart ="),app.indexOf(" // Toasts & Confirmation Modal"));
 const actualChart=vm.runInContext("(()=>{"+chartSource+";return svgDailyChart;})()",env);
 env.svgDailyChart=daily=>{dailyChartBuilds++;return actualChart(daily);};
@@ -116,6 +116,17 @@ env.draw({...overview,disk:{pct:null,used_bytes:0,limit_bytes:100}});
 const recovered=walk(root).find(n=>n.text==="Disk Space").parent;
 assert.ok(walk(recovered).some(n=>n.tag==="svg"&&n.value===0));
 assert.ok(walk(recovered).some(n=>n.text==="100 free"));
+// A missing RAM snapshot must not be plotted as a sudden 0% measurement.
+env.draw({...overview,memory:{pct:97,used_bytes:97,limit_bytes:100,free_bytes:3}});
+env.draw({...overview,memory:{pct:null,used_bytes:null,limit_bytes:null,free_bytes:null}});
+const missingRam=walk(root).find(n=>n.text==="Container Memory").parent.parent;
+assert.ok(walk(missingRam).some(n=>n.tag==="svg"&&n.value===null));
+assert.ok(walk(missingRam).some(n=>n.text==="Memory usage unavailable"));
+assert.equal(S.ramRing.length,0,"unknown samples must break the RAM trace");
+env.draw({...overview,memory:{pct:96,used_bytes:96,limit_bytes:100,free_bytes:4}});
+assert.deepEqual(S.ramRing,[96],"recover only with fresh measured samples");
+assert.ok(walk(root).some(n=>n.values?.length===1&&n.values[0]===96));
+
 
 
 env.draw({...overview,prefetch_ready:{count:2,bytes:500}});

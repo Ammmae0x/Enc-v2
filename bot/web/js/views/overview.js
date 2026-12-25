@@ -2,7 +2,7 @@ import { mutate } from "../api.js";
 import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
 import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
 import { S } from "../store.js";
-import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, titleCase } from "../ui.js";
+import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, ramUsagePct, titleCase } from "../ui.js";
 import { compareFrames } from "./studio.js";
 
 function nsfwScanLabel(scan) {
@@ -108,9 +108,13 @@ function liveCard(job, previous = null) {
 }
 
 function renderOverview(d) {
- const ramPct = Number(d.memory?.pct || 0);
- S.ramRing.push(ramPct);
- if (S.ramRing.length > 30) S.ramRing.shift();
+ const ramPct = ramUsagePct(d.memory);
+ // Break the trace on missing data; a gap is not a measured RAM drop.
+ if (ramPct == null) S.ramRing.length = 0;
+ else {
+  S.ramRing.push(ramPct);
+  if (S.ramRing.length > 30) S.ramRing.shift();
+ }
  updateChrome(d);
  const actions = $("view-actions");
  // SSE updates metrics, not the controls currently in use.
@@ -137,11 +141,12 @@ function renderOverview(d) {
  }
  const kpi = el("section", "kpi-grid");
  const mCard = el("article", "card");
- const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || "ram"));
+ const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || (ramPct == null ? "unavailable" : "ram")));
  const mBody = el("div", "kpi-body"), mTxt = el("div");
- mTxt.append(el("div", "kpi-val num", fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
+ mTxt.append(el("div", "kpi-val num", d.memory?.used_bytes == null && ramPct == null ? "Memory usage unavailable" : fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
  mBody.append(svgGauge(ramPct), mTxt);
- mCard.append(mHead, mBody, svgSpark(S.ramRing, ramPct));
+ mCard.append(mHead, mBody);
+ if (ramPct != null) mCard.append(svgSpark(S.ramRing, ramPct));
  const { pct: dPct, free: dFree } = diskDisplayMetrics(d.disk);
  const dCard = el("article", "card");
  const separateVolumes = Array.isArray(d.disk?.volumes) ? d.disk.volumes : [];

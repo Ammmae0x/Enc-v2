@@ -94,7 +94,27 @@ async def _call_send_video(fn, *, video_cover_path=None, **kwargs):
 
 
 async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duration: float = 0):
-    """Respect custom thumb.jpg override when smart_thumb is active, else prepare video thumb."""
+    """Respect custom thumb.jpg or per-job thumb override; else try smart auto-thumbnail with fallback."""
+    from bot.utils import intel_settings
+
+    custom_thumb = None
+    if thum and await file_io(file_exists, thum):
+        try:
+            is_distinct = os.path.abspath(str(thum)) != os.path.abspath(str(temp_thumb))
+        except OSError:
+            is_distinct = str(thum) != str(temp_thumb)
+        if is_distinct:
+            if os.path.basename(str(thum)) == "thumb.jpg":
+                try:
+                    from bot.utils.local_db_utils import is_local_thumb_deleted
+
+                    if not await asyncio.to_thread(is_local_thumb_deleted):
+                        custom_thumb = thum
+                except Exception:
+                    custom_thumb = thum
+            else:
+                custom_thumb = thum
+
     if bool(getattr(_bot, "smart_thumb", getattr(conf, "SMART_THUMB", False))):
         try:
             from bot.utils.local_db_utils import is_local_thumb_deleted
@@ -103,6 +123,20 @@ async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duratio
                 return "thumb.jpg"
         except Exception:
             pass
+
+    if custom_thumb:
+        return custom_thumb
+
+    if bool(intel_settings.get_runtime_flag("smart_auto_thumb_enabled", True)):
+        try:
+            from bot.utils.frame_selection import select_smart_thumbnail
+
+            picked = await select_smart_thumbnail(filepath, temp_thumb, duration=float(duration or 0.0))
+            if picked:
+                return picked
+        except Exception as exc:  # noqa: BLE001
+            LOGS.debug("[smart_auto_thumb] Falling back to legacy thumbnailer: %s", exc)
+
     final_thumb = (
         await prepare_thumbnail(filepath, duration=duration, output=temp_thumb)
         if duration and float(duration) > 0

@@ -194,6 +194,10 @@ def _finish_removals(keys):
                 _active_queue_uids.pop(uid, None)
     for key in keys:
         cancel_prefetch(target_qid=key)
+    if keys:
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+        reconcile_prefetch_with_queue(get_queue())
 
 
 def _cleanup_cleared_job_state(keys_to_clean):
@@ -675,8 +679,9 @@ async def promote_queue(event, args, client=None):
     if not saved:
         return await event.reply(QUEUE_SAVE_ERROR)
     if pos1_changed:
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=False, preserve_ready=True)
+        from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+        reconcile_prefetch_with_queue(get_queue())
 
     await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
 

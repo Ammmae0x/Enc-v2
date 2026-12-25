@@ -176,17 +176,19 @@ async def test_sortq_move_and_queue_dry_run():
         with (
             patch.object(queue_handler, "reply_message", AsyncMock(side_effect=_cap)),
             patch.object(queue_handler, "save2db", AsyncMock()),
-            patch("bot.workers.downloaders.dl_helpers.cancel_prefetch") as m_cancel,
+            patch("bot.workers.downloaders.dl_helpers.reconcile_prefetch_with_queue") as m_reconcile,
         ):
             # 1. /sortq size asc -> Ep02 (150M) first pending, Ep01 (500M), NoMeta last
             await queue_handler.sort_queue(ev, "size asc", None)
             assert list(_bot.queue.keys()) == [(1, 0), (1, 2), (1, 1), (1, 3)]
-            assert m_cancel.call_count == 1
+            assert m_reconcile.call_count == 1
+            assert m_reconcile.call_args.args == (_bot.queue,)
 
             # 2. /move 3 1 -> NoMeta to slot 1
             await queue_handler.move_queue(ev, "3 1", None)
             assert list(_bot.queue.keys()) == [(1, 0), (1, 3), (1, 2), (1, 1)]
-            assert m_cancel.call_count == 2
+            assert m_reconcile.call_count == 2
+            assert m_reconcile.call_args.args == (_bot.queue,)
 
             # 3. Reject moving slot 0
             await queue_handler.move_queue(ev, "0 2", None)

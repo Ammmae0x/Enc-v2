@@ -833,6 +833,7 @@ def create_app(token=""):
         "rss",
         "quarantine",
         "ops",
+        "ops/host_health",
         "settings",
     ):
         app.router.add_get("/api/" + name, read)
@@ -856,7 +857,10 @@ def create_app(token=""):
         "encode/cancel",
         "queue/probe_url",
         "queue/sort",
+        "queue/dedup",
+        "queue/bulk_remove",
         "queue/pause",
+        "queue/pause_after_current",
         "queue/drain",
         "queue/resume",
         "queue/promote",
@@ -866,6 +870,7 @@ def create_app(token=""):
         "queue/remove",
         "queue/clear_idle",
         "queue/enqueue",
+        "queue/enqueue_bulk",
         "presets/activate",
         "presets/save",
         "presets/delete",

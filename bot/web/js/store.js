@@ -14,10 +14,10 @@ const GROUPS = [
  { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "nsfw_visual_mode", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
  { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
  { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures", "ytdlp_default_quality", "ytdlp_concurrent_fragments", "ytdlp_max_playlist_items"] },
- { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample"] },
+ { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample", "smart_auto_thumb_enabled"] },
  { id: "privacy", label: "Dashboard Privacy", keys: ["dashboard_hide_filenames", "dashboard_hide_nsfw_badges"] },
  { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
- { id: "media_os", label: "Media OS", keys: ["adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices", "studio_hdr_tonemap_mode", "studio_denoise_preset", "studio_loudness_profile", "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene", "workflow_engine_enabled", "job_timeline_enabled", "alerts_hub_enabled", "rbac_enabled", "telegram_webapp_enabled", "storyboard_enabled", "wrapped_report_enabled"] },
+ { id: "media_os", label: "Media OS", keys: ["adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices", "studio_hdr_tonemap_mode", "studio_denoise_preset", "studio_loudness_profile", "studio_auto_sub_mode", "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene", "workflow_engine_enabled", "job_timeline_enabled", "alerts_hub_enabled", "rbac_enabled", "telegram_webapp_enabled", "storyboard_enabled", "wrapped_report_enabled"] },
  { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
 ];
 const PREVIEW_SOURCE_SETTINGS = {
@@ -31,7 +31,7 @@ const PREVIEW_SOURCE_OPTIONS = {
 const S = {
  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
  es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
- queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+ queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null }, qSortBy: "series", qSortOrder: "asc", qFilterDelOpen: false, qFilterDel: { host: "", contains: "", min_size_mb: "", max_size_mb: "", preview: null }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
  hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
  setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
 };
@@ -105,6 +105,12 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
   return result;
  }
  if (endpoint === "/api/queue/enqueue") return media(data);
+ if (endpoint === "/api/queue/bulk_remove" && hideNames && Array.isArray(data.sample_names)) {
+  return {...data, sample_names:data.sample_names.map(n => masked(n))};
+ }
+ if (endpoint === "/api/queue/enqueue_bulk" && hideNames && Array.isArray(data.errors)) {
+  return {...data, errors:data.errors.map(err => ({...err, url:err?.url ? "URL hidden" : err?.url}))};
+ }
  if (endpoint === "/api/quarantine") return {...data, items:(data.items || []).map(item => ({
   ...media(item), error_message:dashboardPrivacyText(item.error_message, hideNames, hideNsfw)
  }))};

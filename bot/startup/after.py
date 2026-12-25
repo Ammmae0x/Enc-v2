@@ -428,6 +428,72 @@ async def finish_drain():
     return True
 
 
+async def maybe_complete_pause_after_current() -> bool:
+    """When armed and no stage is active, pause the queue automatically and clear the flag."""
+    from bot.startup.before import entime
+    from bot.utils.queue_utils import is_any_stage_active
+    from bot.workers.downloaders import dl_helpers
+
+    if not getattr(_bot, "pause_after_current", False):
+        return False
+    task = getattr(dl_helpers, "_cache_task", None)
+    if (
+        getattr(_bot, "abtest_active", False)
+        or is_any_stage_active()
+        or (task and not task.done())
+    ):
+        return False
+    _bot.pause_after_current = False
+    entime.pause_indefinitely()
+    if 0 not in _bot.paused:
+        _bot.paused.insert(0, 0)
+    LOGS.info("[pause_after_current] Active job finished; queue paused automatically.")
+    owners = str(getattr(conf, "OWNER", "") or "").split()
+    owner_id = None
+    if owners:
+        try:
+            owner_id = int(owners[0])
+        except ValueError:
+            owner_id = None
+    if owner_id:
+        try:
+            await tele.send_message(
+                owner_id,
+                "⏸ Active job finished — queue paused automatically. Use /pause off or Resume to continue.",
+            )
+        except Exception:
+            pass
+    return True
+
+
+async def set_pause_after_current(enabled: bool) -> dict:
+    """Arm or disarm one-click Pause After Current Job without interrupting active work."""
+    from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
+
+    armed = bool(enabled)
+    _bot.pause_after_current = armed
+    try:
+        from bot.utils.bot_utils import encode_info as einfo
+
+        active_qid = getattr(einfo, "queue_id", None)
+    except Exception:
+        active_qid = None
+    reconcile_prefetch_with_queue(
+        _bot.queue,
+        active_qid=active_qid,
+        pause_after_current=armed,
+    )
+    LOGS.info(
+        "[pause_after_current] %s",
+        "Armed — active job will finish, then queue will pause." if armed else "Disarmed.",
+    )
+    return {
+        "ok": True,
+        "pause_after_current": bool(_bot.pause_after_current),
+        "paused": bool(_bot.paused),
+    }
+
+
 async def something():
     global _queue_worker_task
     try:
@@ -445,6 +511,11 @@ async def something():
                     await finish_drain()
                     await asyncio.sleep(1)
                     continue
+                if getattr(_bot, "pause_after_current", False):
+                    await maybe_complete_pause_after_current()
+                    if _bot.paused:
+                        await asyncio.sleep(1)
+                        continue
                 global_wait = tg_gate.get_flood_wait_remaining()
                 if global_wait > 0:
                     await asyncio.sleep(min(global_wait, 15.0))

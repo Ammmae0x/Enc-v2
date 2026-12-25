@@ -47,6 +47,7 @@ from .workers.handlers.manage import (
     get_mux_args,
     nuke,
     pause,
+    pauseafter,
     preset_cmd,
     reffmpeg,
     restart,
@@ -281,6 +282,10 @@ def register_handlers(pyro, identity):
     @on_command(command(["lock", "pause"]))
     async def _(e):
         await event_handler(e, pause)
+
+    @on_command(command(["pauseafter"]))
+    async def _(e):
+        await event_handler(e, pauseafter)
 
     @on_command(command(["rss"]))
     async def _(e):

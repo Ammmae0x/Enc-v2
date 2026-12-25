@@ -196,6 +196,7 @@ const QUEUE_TABLE_DATA = new WeakMap();
 const QUEUE_TOOLBARS = new WeakMap();
 const QUEUE_HEADER_ACTIONS = new WeakMap();
 const QUEUE_ADD_FORMS = new WeakMap();
+const QUEUE_MAINT_BARS = new WeakMap();
 const QUEUE_STAGE_LABELS = {
  reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
  delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
@@ -224,6 +225,12 @@ function renderQueue(d) {
    S.qAddOpen = !S.qAddOpen; renderQueue(header.data); schedulePoll();
   }, "btn sm primary", () => Boolean(S.qAddBusy));
   header.sort = btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: header.data.revision }, "Episodes sorted"), "btn sm", () => false);
+  header.pauseAfter = btn("Pause After Current", async () => {
+   const next = !Boolean(header.data.pause_after_current);
+   const res = await mutate("/api/queue/pause_after_current", { enabled: next }, next ? "Pause armed after current job" : "Pause after current disarmed");
+   if (header.data) header.data.pause_after_current = Boolean(res.pause_after_current);
+  }, "btn sm", () => false);
+  header.pauseBadge = el("span", "pill warn", "Pause Armed");
   header.clear = btn("Clear Idle", async () => {
    // Freeze the confirmed queue revision/count at click time. A refresh
    // during confirmation must not expand the action to newly added jobs.
@@ -236,59 +243,69 @@ function renderQueue(d) {
  }
  header.data = d;
  header.idleN = idleN;
- const { add: addToggle, sort: sortBtn, clear: clearBtn } = header;
+ const { add: addToggle, sort: sortBtn, pauseAfter: pauseAfterBtn, pauseBadge, clear: clearBtn } = header;
+ const pauseArmed = Boolean(d.pause_after_current);
  addToggle.textContent = S.qAddOpen ? "Hide Add Job" : "Add Job";
+ pauseAfterBtn.textContent = pauseArmed ? "Cancel Pause After" : "Pause After Current";
+ pauseAfterBtn.className = pauseArmed ? "btn sm warn" : "btn sm";
+ pauseAfterBtn.setAttribute("aria-pressed", String(pauseArmed));
+ pauseBadge.hidden = !pauseArmed;
  clearBtn.textContent = `Clear Idle (${idleN})`;
  // Native taps and focus survive polling; do not enable a pending action.
  addToggle.disabled = Boolean(S.qAddBusy) || addToggle.dataset.queueBusy === "true";
  sortBtn.disabled = sortBtn.dataset.queueBusy === "true";
+ pauseAfterBtn.disabled = pauseAfterBtn.dataset.queueBusy === "true";
  clearBtn.disabled = !idleN || clearBtn.dataset.queueBusy === "true";
  const actionRoot = $("view-actions");
- if ([addToggle, sortBtn, clearBtn].some(node => node.parentNode !== actionRoot)) {
-  actionRoot.replaceChildren(addToggle, sortBtn, clearBtn);
+ if ([addToggle, sortBtn, pauseAfterBtn, pauseBadge, clearBtn].some(node => node.parentNode !== actionRoot)) {
+  actionRoot.replaceChildren(addToggle, sortBtn, pauseAfterBtn, pauseBadge, clearBtn);
  }
  const activeEl = document.activeElement;
  const activeRole = activeEl?.dataset?.role;
- const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-limit"].includes(activeRole);
+ const wasFocused = ["q-url", "q-bulk-urls", "q-rename", "q-ladder", "q-target", "q-preset", "q-limit"].includes(activeRole);
  const selection = wasFocused && typeof activeEl.selectionStart === "number"
   ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
   : null;
  const nodes = [];
  const addForm = QUEUE_ADD_FORMS.get(host);
- const addFormKey = JSON.stringify([presets, Boolean(S.qAddBusy)]);
+ const addFormKey = JSON.stringify([presets, Boolean(S.qAddBusy), Boolean(S.qDraft?.bulkMode), S.qDraft?.bulkSummary || null]);
  if (S.qAddOpen && addForm?.draft === S.qDraft && addForm.key === addFormKey) {
   // Tab-return/queue refreshes must not dismiss mobile selectors or input
   // composition. Only rebuild when the draft, preset catalog, or busy state changes.
   nodes.push(addForm.node);
  } else if (S.qAddOpen) {
+  if (!S.qDraft) S.qDraft = { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null };
   const fc = el("section", "card spacer-bot");
   fc.append(el("div", "card-label", "Enqueue Any Media, Playlist, Profile, or Filehost URL"));
-  const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "Paste any video, playlist, profile, filehost, or direct URL…"; uIn.value = S.qDraft.url;
-  const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
+  const modeBar = el("div", "toolbar");
+  const singleTab = el("button", S.qDraft.bulkMode ? "btn sm ghost" : "btn sm primary", "Single URL");
+  singleTab.type = "button";
+  singleTab.setAttribute("aria-pressed", String(!S.qDraft.bulkMode));
+  singleTab.addEventListener("click", () => {
+   if (S.qAddBusy || !S.qDraft.bulkMode) return;
+   S.qDraft.bulkMode = false;
+   renderQueue(latestQueueData || d);
+  });
+  const bulkTab = el("button", S.qDraft.bulkMode ? "btn sm primary" : "btn sm ghost", "Bulk Paste");
+  bulkTab.type = "button";
+  bulkTab.setAttribute("aria-pressed", String(Boolean(S.qDraft.bulkMode)));
+  bulkTab.addEventListener("click", () => {
+   if (S.qAddBusy || S.qDraft.bulkMode) return;
+   S.qDraft.bulkMode = true;
+   renderQueue(latestQueueData || d);
+  });
+  modeBar.append(singleTab, bulkTab);
+  fc.append(modeBar);
   const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
   const presetState = queuePresetOptions(presets, S.qDraft.preset, "Default active preset");
   for (const [value, label] of presetState.options) pSel.add(new Option(label, value));
   pSel.value = presetState.value;
-  rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
   pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
-  const f1 = el("div", "field"); f1.append(el("label", "", "URL (auto-detected at best quality)"), uIn);
-  const gr = el("div", "form-grid");
-  const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
-  const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
-  const ladder = el("input"), target = el("input"), limitIn = el("input"), probe = el("div", "probe-result");
-  ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; limitIn.dataset.role = "q-limit";
-  ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
+  const limitIn = el("input");
+  limitIn.dataset.role = "q-limit";
   limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = "50 (or all, up to 2000)";
   limitIn.value = S.qDraft.limit || "";
   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
-  for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
-   input.value = S.qDraft[key] || "";
-   input.oninput = () => { S.qDraft[key] = input.value; };
-  }
-  gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Item limit (albums/profiles)", limitIn));
-  const fa = el("div", "toolbar");
-  // Queue can refresh when returning to the tab, even with Add Job open.
-  // Keep the metadata request/result on its draft rather than on a detached form.
   const parseLimit = () => {
    const lim = limitIn.value.trim();
    if (!lim) return undefined;
@@ -296,6 +313,107 @@ function renderQueue(d) {
    const num = Number(lim);
    return Number.isInteger(num) && num >= 1 ? num : undefined;
   };
+  const resetDraft = () => ({ url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkSummary: null });
+  const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
+  const cancelBtn = btn("Cancel", () => {
+   if (S.qAddBusy) return;
+   S.qDraft.probe?.controller?.abort();
+   S.qAddOpen = false; S.qDraft = resetDraft(); renderQueue(latestQueueData || d); schedulePoll();
+  }, "btn ghost");
+  if (S.qDraft.bulkMode) {
+   const bulkArea = el("textarea");
+   bulkArea.dataset.role = "q-bulk-urls";
+   bulkArea.rows = 6;
+   bulkArea.placeholder = "One HTTP/HTTPS URL per line (max 100).\nBlank lines and # comments are ignored.";
+   bulkArea.value = S.qDraft.bulkText || "";
+   bulkArea.setAttribute("aria-label", "Bulk URLs (one per line)");
+   bulkArea.addEventListener("input", () => { S.qDraft.bulkText = bulkArea.value; });
+   const fBulk = el("div", "field");
+   fBulk.append(el("label", "", "URLs (one per line, max 100)"), bulkArea);
+   const forceWrap = el("label", "check");
+   const forceChk = el("input");
+   forceChk.type = "checkbox";
+   forceChk.checked = Boolean(S.qDraft.bulkForce);
+   forceChk.addEventListener("change", () => { S.qDraft.bulkForce = Boolean(forceChk.checked); });
+   forceWrap.append(forceChk, document.createTextNode(" Force duplicates (bypass queue & history dedup)"));
+   const grBulk = el("div", "form-grid");
+   grBulk.append(f2, field("Item limit (albums/profiles)", limitIn));
+   const faBulk = el("div", "toolbar");
+   const bulkSubmitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue Bulk", async () => {
+    if (S.qAddBusy) return;
+    const raw = bulkArea.value;
+    if (!raw.trim()) { toast("Paste one or more HTTP/HTTPS URLs first.", "err"); return; }
+    const payload = { urls: raw, force: Boolean(forceChk.checked) };
+    const rawLim = limitIn.value.trim();
+    if (rawLim) {
+     const lim = parseLimit();
+     if (lim === undefined) { toast("Item limit must be a positive integer or 'all'.", "err"); return; }
+     payload.limit = lim;
+    }
+    if (pSel.value) {
+     const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
+     if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
+     payload.preset = selection.value;
+    }
+    S.qAddBusy = true;
+    try {
+     renderQueue(latestQueueData || d);
+     const res = await req("/api/queue/enqueue_bulk", payload);
+     const enq = Number(res.enqueued ?? 0);
+     const dup = Number(res.duplicates_skipped ?? 0);
+     const inv = Number(res.invalid_count ?? 0);
+     const summaryText = `Queued ${enq} · ${dup} duplicates skipped · ${inv} invalid`;
+     S.qDraft.bulkSummary = { text: summaryText, errors: Array.isArray(res.errors) ? res.errors : [], invalid_count: inv };
+     if (inv === 0) S.qDraft.bulkText = "";
+     toast(summaryText, inv > 0 ? "info" : "ok");
+     await refresh();
+    } finally {
+     S.qAddBusy = false;
+     if (S.view === "queue") renderQueue(latestQueueData || d);
+     schedulePoll();
+    }
+   }, "btn primary");
+   faBulk.append(bulkSubmitBtn, cancelBtn);
+   for (const control of [bulkArea, pSel, limitIn, forceChk, bulkSubmitBtn, cancelBtn]) {
+    control.disabled = Boolean(S.qAddBusy);
+   }
+   fc.append(fBulk, grBulk, forceWrap, faBulk);
+   const summary = S.qDraft.bulkSummary;
+   if (summary) {
+    const sumBox = el("div", "probe-result");
+    sumBox.setAttribute("aria-live", "polite");
+    sumBox.append(el("strong", "", summary.text));
+    if (Array.isArray(summary.errors) && summary.errors.length) {
+     const list = el("div", "kpi-meta");
+     for (const err of summary.errors.slice(0, 20)) {
+      const label = [err?.url, err?.reason].filter(Boolean).join(" — ");
+      list.append(el("div", "", label || "Invalid URL"));
+     }
+     if (summary.errors.length > 20) {
+      list.append(el("div", "", `…and ${summary.errors.length - 20} more error(s)`));
+     }
+     sumBox.append(list);
+    }
+    fc.append(sumBox);
+   }
+   QUEUE_ADD_FORMS.set(host, { draft: S.qDraft, key: addFormKey, node: fc });
+   nodes.push(fc);
+  } else {
+  const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "Paste any video, playlist, profile, filehost, or direct URL…"; uIn.value = S.qDraft.url;
+  const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
+  rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
+  const f1 = el("div", "field"); f1.append(el("label", "", "URL (auto-detected at best quality)"), uIn);
+  const gr = el("div", "form-grid");
+  const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
+  const ladder = el("input"), target = el("input"), probe = el("div", "probe-result");
+  ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target";
+  ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
+  for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
+   input.value = S.qDraft[key] || "";
+   input.oninput = () => { S.qDraft[key] = input.value; };
+  }
+  gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Item limit (albums/profiles)", limitIn));
+  const fa = el("div", "toolbar");
   const paintProbe = (panel, button) => {
    if (!panel || !button) return;
    const state = S.qDraft.probe;
@@ -408,7 +526,7 @@ function renderQueue(d) {
      // Submission clears the completed draft, not the user's Add Job panel.
      // Only the explicit Hide Add Job or Cancel controls close it.
      S.qDraft.probe?.controller?.abort();
-     S.qDraft = { url: "", preset: "", rename: "" };
+     S.qDraft = resetDraft();
      if (res.duplicate) {
       toast(res.message || "Duplicate URL skipped — already in queue or history", "info");
      } else if (res.collection) {
@@ -423,15 +541,10 @@ function renderQueue(d) {
      schedulePoll();
     }
    }, "btn primary");
-  const cancelBtn = btn("Cancel", () => {
-   if (S.qAddBusy) return;
-   S.qDraft.probe?.controller?.abort();
-   S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
-  }, "btn ghost");
   const previewList = btn("Bulk URL preview", () => previewExportedMediaList(url => {
    if (S.qAddBusy || S.view !== "queue" || !S.qAddOpen) return false;
    S.qDraft.probe?.controller?.abort();
-   S.qDraft = {url,preset:S.qDraft.preset || "",rename:""};
+   S.qDraft = { ...resetDraft(), url, preset: S.qDraft.preset || "" };
    renderQueue(latestQueueData || d);
    return true;
   }), "btn sm");
@@ -443,6 +556,7 @@ function renderQueue(d) {
   fc.append(f1, gr, fa, el("p", "kpi-meta", "Add Job stays open after queuing. Bulk URL preview lets you paste or open a list of authorized direct video-file links and review them before preparing a job."), probe);
   QUEUE_ADD_FORMS.set(host, { draft: S.qDraft, key: addFormKey, node: fc });
   nodes.push(fc);
+  }
  } else {
   QUEUE_ADD_FORMS.delete(host);
  }
@@ -724,16 +838,137 @@ function renderQueue(d) {
  };
  toolbar.draw = draw;
  draw();
+ let maint = QUEUE_MAINT_BARS.get(host);
+ if (!maint) {
+  const wrap = el("div", "queue-maint");
+  const mBar = el("div", "toolbar");
+  const sortSel = el("select", "queue-layout");
+  sortSel.dataset.role = "q-sort-by";
+  sortSel.setAttribute("aria-label", "Sort queue by");
+  for (const [val, lbl] of [["series", "Series / Episode"], ["size", "Size"], ["dur", "Duration"], ["name", "Name"]]) {
+   sortSel.add(new Option(lbl, val));
+  }
+  sortSel.value = S.qSortBy || "series";
+  sortSel.addEventListener("change", () => { S.qSortBy = sortSel.value; });
+  const orderBtn = el("button", "btn sm ghost", (S.qSortOrder || "asc") === "desc" ? "Desc ↓" : "Asc ↑");
+  orderBtn.type = "button";
+  orderBtn.setAttribute("aria-label", "Toggle sort order");
+  orderBtn.addEventListener("click", () => {
+   S.qSortOrder = (S.qSortOrder || "asc") === "desc" ? "asc" : "desc";
+   orderBtn.textContent = S.qSortOrder === "desc" ? "Desc ↓" : "Asc ↑";
+  });
+  const applySortBtn = btn("Sort Queue", () => {
+   const by = S.qSortBy || "series";
+   const order = S.qSortOrder || "asc";
+   return mutate("/api/queue/sort", { by, order, revision: maint.data.revision }, `Sorted by ${by} (${order})`);
+  }, "btn sm", () => false);
+  const dedupBtn = btn("Deduplicate", async () => {
+   const res = await mutate("/api/queue/dedup", {});
+   toast(`Removed ${res.removed ?? 0} duplicate(s)`, "ok");
+  }, "btn sm", () => false);
+  const fdToggle = el("button", "btn sm ghost", "Filter Delete");
+  fdToggle.type = "button";
+  fdToggle.setAttribute("aria-expanded", String(Boolean(S.qFilterDelOpen)));
+  const fdPanel = el("section", "card spacer-bot");
+  fdPanel.hidden = !S.qFilterDelOpen;
+  const fdHost = el("input"); fdHost.type = "text"; fdHost.dataset.role = "q-fd-host"; fdHost.placeholder = "e.g. example.com";
+  const fdContains = el("input"); fdContains.type = "text"; fdContains.dataset.role = "q-fd-contains"; fdContains.placeholder = "Filename/URL substring";
+  const fdMin = el("input"); fdMin.type = "number"; fdMin.min = "0"; fdMin.step = "any"; fdMin.dataset.role = "q-fd-min"; fdMin.placeholder = "0";
+  const fdMax = el("input"); fdMax.type = "number"; fdMax.min = "0"; fdMax.step = "any"; fdMax.dataset.role = "q-fd-max"; fdMax.placeholder = "e.g. 500";
+  const fdState = S.qFilterDel || (S.qFilterDel = { host: "", contains: "", min_size_mb: "", max_size_mb: "", preview: null });
+  fdHost.value = fdState.host || "";
+  fdContains.value = fdState.contains || "";
+  fdMin.value = fdState.min_size_mb || "";
+  fdMax.value = fdState.max_size_mb || "";
+  const fdPreviewBox = el("div", "probe-result");
+  fdPreviewBox.setAttribute("aria-live", "polite");
+  const buildFilterPayload = () => {
+   const body = {};
+   if (fdHost.value.trim()) body.host = fdHost.value.trim();
+   if (fdContains.value.trim()) body.contains = fdContains.value.trim();
+   if (fdMin.value.trim() !== "") body.min_size_mb = Number(fdMin.value);
+   if (fdMax.value.trim() !== "") body.max_size_mb = Number(fdMax.value);
+   return body;
+  };
+  let fdConfirmBtn;
+  const paintFdPreview = () => {
+   const p = fdState.preview;
+   fdPreviewBox.replaceChildren();
+   if (!p) {
+    fdConfirmBtn.disabled = true;
+    return;
+   }
+   const n = Number(p.matched_count ?? 0);
+   fdConfirmBtn.disabled = n <= 0;
+   fdPreviewBox.append(el("strong", "", `Matched ${n} idle job(s)`));
+   if (Array.isArray(p.sample_names) && p.sample_names.length) {
+    const sample = el("div", "kpi-meta");
+    for (const name of p.sample_names.slice(0, 8)) sample.append(el("div", "", String(name)));
+    fdPreviewBox.append(sample);
+   }
+  };
+  for (const [inp, key] of [[fdHost, "host"], [fdContains, "contains"], [fdMin, "min_size_mb"], [fdMax, "max_size_mb"]]) {
+   inp.addEventListener("input", () => {
+    fdState[key] = inp.value;
+    fdState.preview = null;
+    paintFdPreview();
+   });
+  }
+  const fdPreviewBtn = btn("Preview", async () => {
+   const res = await req("/api/queue/bulk_remove", { dry_run: true, ...buildFilterPayload() });
+   fdState.preview = res;
+   paintFdPreview();
+  }, "btn sm", () => false);
+  fdConfirmBtn = btn("Delete Matched", async () => {
+   const p = fdState.preview;
+   const n = Number(p?.matched_count ?? 0);
+   if (n <= 0) return;
+   const ok = await confirmDialog({
+    title: "Delete matched idle jobs?",
+    body: `Remove ${n} matched idle job(s)? Protected, active, and in-flight jobs are excluded.`,
+    confirmText: "Delete matched",
+    danger: true,
+   });
+   if (!ok) return;
+   const res = await mutate("/api/queue/bulk_remove", { dry_run: false, ...buildFilterPayload() });
+   fdState.preview = null;
+   paintFdPreview();
+   toast(`Removed ${res.removed ?? 0} job(s)`, "ok");
+  }, "btn sm danger", () => !(Number(fdState.preview?.matched_count ?? 0) > 0));
+  paintFdPreview();
+  const mkField = (lbl, inp) => { const w = el("div", "field"); w.append(el("label", "", lbl), inp); return w; };
+  const fdGrid = el("div", "form-grid");
+  fdGrid.append(mkField("Host", fdHost), mkField("Contains", fdContains), mkField("Min size (MB)", fdMin), mkField("Max size (MB)", fdMax));
+  const fdActions = el("div", "toolbar");
+  fdActions.append(fdPreviewBtn, fdConfirmBtn);
+  fdPanel.append(fdGrid, fdActions, el("p", "kpi-meta", "Protected, active, and in-flight jobs are always excluded. Preview before deleting."), fdPreviewBox);
+  fdToggle.addEventListener("click", () => {
+   S.qFilterDelOpen = !S.qFilterDelOpen;
+   fdPanel.hidden = !S.qFilterDelOpen;
+   fdToggle.setAttribute("aria-expanded", String(Boolean(S.qFilterDelOpen)));
+  });
+  mBar.append(sortSel, orderBtn, applySortBtn, dedupBtn, fdToggle);
+  wrap.append(mBar, fdPanel);
+  maint = { node: wrap, data: d, sortSel, orderBtn, fdToggle, fdPanel, paintFdPreview };
+  QUEUE_MAINT_BARS.set(host, maint);
+ }
+ maint.data = d;
+ maint.sortSel.value = S.qSortBy || "series";
+ maint.orderBtn.textContent = (S.qSortOrder || "asc") === "desc" ? "Desc ↓" : "Asc ↑";
+ maint.fdPanel.hidden = !S.qFilterDelOpen;
+ maint.fdToggle.setAttribute("aria-expanded", String(Boolean(S.qFilterDelOpen)));
+ maint.paintFdPreview();
  const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
  if (previousHost) {
   // Keep the scroller, search focus/composition, and native picker mounted.
-  const keep = new Set([host, upload, bar, ...nodes]);
+  const keep = new Set([host, upload, bar, maint.node, ...nodes]);
   for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
-  if (bar.parentNode !== root) root.insertBefore(bar, host);
+  if (maint.node.parentNode !== root) root.insertBefore(maint.node, host);
+  if (bar.parentNode !== root) root.insertBefore(bar, maint.node);
   if (upload.parentNode !== root) root.insertBefore(upload, bar);
   for (const node of nodes) if (node.parentNode !== root) root.insertBefore(node, upload);
  } else {
-  root.replaceChildren(...nodes, upload, bar, host);
+  root.replaceChildren(...nodes, upload, bar, maint.node, host);
  }
  if (wasFocused && activeRole) {
   const targetEl = root.querySelector(`[data-role="${activeRole}"]`);
@@ -745,4 +980,4 @@ function renderQueue(d) {
  restoreQueueViewport(host, viewport);
 }
 
-export { queuePresetOptions, configureJob, selectedJob, selectedMode, QUEUE_UPLOAD_STATE, updateUploadJobs, uploadZone, queueViewport, restoreQueueViewport, QUEUE_TABLE_DATA, QUEUE_TOOLBARS, QUEUE_HEADER_ACTIONS, QUEUE_ADD_FORMS, QUEUE_STAGE_LABELS, queueStage, latestQueueData, applyQueueLayout, renderQueue };
+export { queuePresetOptions, configureJob, selectedJob, selectedMode, QUEUE_UPLOAD_STATE, updateUploadJobs, uploadZone, queueViewport, restoreQueueViewport, QUEUE_TABLE_DATA, QUEUE_TOOLBARS, QUEUE_HEADER_ACTIONS, QUEUE_ADD_FORMS, QUEUE_MAINT_BARS, QUEUE_STAGE_LABELS, queueStage, latestQueueData, applyQueueLayout, renderQueue };

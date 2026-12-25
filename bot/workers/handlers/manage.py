@@ -101,6 +101,7 @@ from .manage_lifecycle import (
     fc_forward,
     nuke,
     pause,
+    pauseafter,  # noqa: F401
     restart,
     update2,
 )

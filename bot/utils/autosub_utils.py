@@ -1,0 +1,355 @@
+"""Opt-in offline English STT Auto-Sub wrapper around scripts/transcribe_video.py."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from bot import LOGS
+from bot.utils.sample_utils import run_subprocess_exec
+from bot.utils.sub_utils import build_text_sub_filter
+
+VALID_AUTO_SUB_MODES = frozenset({"off", "soft", "hard"})
+_SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "transcribe_video.py"
+_MP4_EXTS = frozenset({".mp4", ".m4v", ".mov"})
+
+
+def normalize_auto_sub_mode(value: Any) -> str:
+    """Normalize auto-sub mode to 'off', 'soft', or 'hard'."""
+    if value is None or isinstance(value, bool):
+        return "off"
+    low = str(value).strip().lower()
+    if low in ("soft", "softsub", "srt", "mux"):
+        return "soft"
+    if low in ("hard", "hardsub", "burn", "burnin"):
+        return "hard"
+    return "off"
+
+
+def resolve_effective_auto_sub_mode(
+    policies: dict[str, Any] | None = None,
+    job_meta: dict[str, Any] | None = None,
+) -> str:
+    """Prefer per-job auto_sub_mode override over global studio_auto_sub_mode setting."""
+    if isinstance(job_meta, dict) and job_meta.get("auto_sub_mode") is not None:
+        return normalize_auto_sub_mode(job_meta.get("auto_sub_mode"))
+    if isinstance(policies, dict):
+        return normalize_auto_sub_mode(policies.get("studio_auto_sub_mode", "off"))
+    return "off"
+
+
+def has_audio_stream(profile: dict[str, Any] | None) -> bool:
+    """Return True if the probed media profile contains at least one audio stream."""
+    if not isinstance(profile, dict):
+        return False
+    for key in ("audio_streams", "audio_tracks"):
+        items = profile.get(key)
+        if isinstance(items, list) and len(items) > 0:
+            return True
+    streams = profile.get("streams")
+    if isinstance(streams, list):
+        return any(
+            isinstance(s, dict) and str(s.get("codec_type") or "").lower() == "audio"
+            for s in streams
+        )
+    return False
+
+
+def resolve_stt_config() -> dict[str, Any]:
+    """Read optional local STT CLI configuration from environment/config without network calls."""
+    from bot.config import conf
+
+    backend = str(
+        os.environ.get("AUTOSUB_BACKEND")
+        or getattr(conf, "AUTOSUB_BACKEND", "faster-whisper")
+        or "faster-whisper"
+    ).strip().lower()
+    if backend not in ("faster-whisper", "whispercpp"):
+        backend = "faster-whisper"
+    model = str(
+        os.environ.get("AUTOSUB_MODEL")
+        or getattr(conf, "AUTOSUB_MODEL", "")
+        or ""
+    ).strip()
+    whisper_cli = str(
+        os.environ.get("AUTOSUB_WHISPER_CLI")
+        or getattr(conf, "AUTOSUB_WHISPER_CLI", "")
+        or ""
+    ).strip()
+    vad_model = str(
+        os.environ.get("AUTOSUB_VAD_MODEL")
+        or getattr(conf, "AUTOSUB_VAD_MODEL", "")
+        or ""
+    ).strip()
+    raw_mem = os.environ.get("AUTOSUB_MEMORY_MIB") or getattr(conf, "AUTOSUB_MEMORY_MIB", 512)
+    try:
+        memory_mib = max(128, min(2048, int(raw_mem or 512)))
+    except (TypeError, ValueError):
+        memory_mib = 512
+    raw_max_dur = os.environ.get("AUTOSUB_MAX_DURATION") or getattr(conf, "AUTOSUB_MAX_DURATION", 3600)
+    try:
+        max_duration = max(1, min(14400, int(raw_max_dur or 3600)))
+    except (TypeError, ValueError):
+        max_duration = 3600
+    return {
+        "backend": backend,
+        "model": model,
+        "whisper_cli": whisper_cli,
+        "vad_model": vad_model,
+        "memory_mib": memory_mib,
+        "max_duration": max_duration,
+    }
+
+
+def _build_transcribe_argv(
+    video_path: str,
+    out_dir: str,
+    cfg: dict[str, Any],
+    *,
+    preflight: bool = False,
+) -> list[str]:
+    argv = [
+        sys.executable,
+        str(_SCRIPT_PATH),
+        str(video_path),
+        "--model",
+        str(cfg["model"]),
+        "--backend",
+        str(cfg["backend"]),
+        "--output-dir",
+        str(out_dir),
+        "--memory-mib",
+        str(cfg["memory_mib"]),
+        "--max-duration",
+        str(cfg["max_duration"]),
+    ]
+    if cfg["backend"] == "whispercpp":
+        argv.extend(
+            [
+                "--whisper-cli",
+                str(cfg["whisper_cli"]),
+                "--vad-model",
+                str(cfg["vad_model"]),
+            ]
+        )
+    if preflight:
+        argv.append("--preflight")
+    return argv
+
+
+def _output_index(cmd: list[str], output_path: str) -> int | None:
+    matches = [i for i, tok in enumerate(cmd) if str(tok) == str(output_path)]
+    return matches[0] if output_path and len(matches) == 1 else None
+
+
+def _count_mapped_subtitle_streams(output_opts: list[str], src_profile: dict[str, Any] | None) -> int:
+    """Estimate how many subtitle streams already precede an appended soft-sub input."""
+    maps: list[str] = []
+    for i, tok in enumerate(output_opts):
+        if tok == "-map" and i + 1 < len(output_opts):
+            maps.append(str(output_opts[i + 1]))
+        elif str(tok).startswith("-map="):
+            maps.append(str(tok).split("=", 1)[1])
+    if "-sn" in output_opts:
+        return 0
+    if not maps:
+        return 0
+    src_subs = 0
+    if isinstance(src_profile, dict):
+        sub_list = src_profile.get("subtitle_streams")
+        if isinstance(sub_list, list):
+            src_subs = len(sub_list)
+        elif isinstance(src_profile.get("streams"), list):
+            src_subs = sum(
+                1
+                for s in src_profile["streams"]
+                if isinstance(s, dict) and str(s.get("codec_type") or "").lower() == "subtitle"
+            )
+    count = 0
+    for spec in maps:
+        low = spec.lower().rstrip("?")
+        if low.startswith("-"):
+            continue
+        if ":s:" in low or low.endswith(":s"):
+            count += 1
+        elif low == "0" and src_subs > 0:
+            count += src_subs
+    return count
+
+
+def build_softsub_mux_args(
+    cmd: list[str],
+    srt_path: str,
+    output_path: str,
+    *,
+    src_profile: dict[str, Any] | None = None,
+) -> list[str]:
+    """Inject an external English SRT as a soft subtitle stream without re-encoding video."""
+    if not isinstance(cmd, list) or not srt_path or not output_path:
+        return cmd
+    out_idx = _output_index(cmd, output_path)
+    if out_idx is None:
+        return cmd
+
+    result = list(cmd)
+    # Count existing inputs before output so our new subtitle input gets the exact next index.
+    input_indices = [i for i, tok in enumerate(result[:out_idx]) if tok == "-i" and i + 1 < out_idx]
+    if not input_indices:
+        return cmd
+    sub_input_idx = len(input_indices)
+    output_start = input_indices[-1] + 2
+    output_opts = result[output_start:out_idx]
+    if "-sn" in output_opts:
+        return cmd
+
+    ext = os.path.splitext(str(output_path))[1].lower()
+    sub_codec = "mov_text" if ext in _MP4_EXTS else "srt"
+    has_explicit_map = any(
+        tok == "-map" or str(tok).startswith("-map=") for tok in output_opts
+    )
+    out_sub_idx = _count_mapped_subtitle_streams(output_opts, src_profile)
+
+    # Insert `-i <srt_path>` right after the last existing input pair.
+    result[output_start:output_start] = ["-i", str(srt_path)]
+    new_out_idx = out_idx + 2
+
+    extra_args: list[str] = []
+    if not has_explicit_map:
+        extra_args.extend(["-map", "0:v:0", "-map", "0:a?"])
+    extra_args.extend(
+        [
+            "-map",
+            f"{sub_input_idx}:0",
+            "-c:s",
+            sub_codec,
+            f"-metadata:s:s:{out_sub_idx}",
+            "language=eng",
+            f"-metadata:s:s:{out_sub_idx}",
+            "title=Auto-Sub (EN)",
+        ]
+    )
+    result[new_out_idx:new_out_idx] = extra_args
+    return result
+
+
+def build_hardsub_burn_filter(srt_path: str) -> str:
+    """Delegate hard-sub filter escaping strictly to sub_utils.build_text_sub_filter()."""
+    return build_text_sub_filter(str(srt_path))
+
+
+async def generate_auto_sub_srt(
+    video_path: str,
+    *,
+    profile: dict[str, Any] | None = None,
+    out_dir: str | None = None,
+    preflight_timeout: float = 30.0,
+    timeout: float = 600.0,
+) -> tuple[str | None, str | None]:
+    """Run bounded STT preflight + transcription into a temp directory.
+
+    Returns `(srt_path, temp_dir_to_cleanup)` on success, or `(None, None)` on any skip/error.
+    Caller must remove `temp_dir_to_cleanup` once FFmpeg has finished consuming `srt_path`.
+    """
+    if not video_path or not await _is_regular_file(video_path):
+        return None, None
+    if profile is not None and not has_audio_stream(profile):
+        LOGS.info("[autosub] Skipping auto-sub: source has no audio stream.")
+        return None, None
+    if not _SCRIPT_PATH.is_file():
+        LOGS.warning("[autosub] Skipping auto-sub: transcription script unavailable.")
+        return None, None
+
+    cfg = resolve_stt_config()
+    if not cfg["model"]:
+        LOGS.warning("[autosub] Skipping auto-sub: AUTOSUB_MODEL is not configured.")
+        return None, None
+    if cfg["backend"] == "whispercpp" and (not cfg["whisper_cli"] or not cfg["vad_model"]):
+        LOGS.warning("[autosub] Skipping auto-sub: whispercpp binary or VAD model is not configured.")
+        return None, None
+
+    import asyncio
+
+    owns_dir = out_dir is None
+    work_dir = out_dir or await asyncio.to_thread(tempfile.mkdtemp, prefix="enc-autosub-")
+    keep_dir = False
+    try:
+        preflight_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=True)
+        rc, stdout, stderr = await run_subprocess_exec(
+            preflight_argv,
+            timeout=max(5.0, float(preflight_timeout)),
+        )
+        if rc != 0:
+            LOGS.warning(
+                "[autosub] Preflight skipped transcription (rc=%s): %s",
+                rc,
+                " ".join((stderr or stdout or "").split())[:240],
+            )
+            return None, None
+        try:
+            plan = json.loads(stdout)
+        except ValueError:
+            LOGS.warning("[autosub] Preflight returned invalid JSON; skipping auto-sub.")
+            return None, None
+        if not isinstance(plan, dict) or plan.get("status") != "preflight_passed":
+            LOGS.warning("[autosub] Preflight did not pass; skipping auto-sub.")
+            return None, None
+
+        planned_timeout = plan.get("wall_timeout_seconds")
+        eff_timeout = float(timeout)
+        if isinstance(planned_timeout, (int, float)) and planned_timeout > 0:
+            eff_timeout = min(eff_timeout, float(planned_timeout))
+
+        run_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=False)
+        rc2, stdout2, stderr2 = await run_subprocess_exec(
+            run_argv,
+            timeout=max(10.0, eff_timeout),
+        )
+        if rc2 != 0:
+            LOGS.warning(
+                "[autosub] Offline transcription failed (rc=%s): %s",
+                rc2,
+                " ".join((stderr2 or stdout2 or "").split())[:240],
+            )
+            return None, None
+
+        stem = Path(video_path).stem
+        srt_path = Path(work_dir) / f"{stem}.srt"
+        txt_path = Path(work_dir) / f"{stem}.txt"
+        await asyncio.to_thread(txt_path.unlink, missing_ok=True)
+        if not await _is_nonempty_file(str(srt_path)):
+            LOGS.warning("[autosub] Transcription completed without a non-empty SRT sidecar.")
+            return None, None
+        keep_dir = True
+        return str(srt_path), (work_dir if owns_dir else None)
+    except Exception as exc:  # noqa: BLE001
+        LOGS.warning("[autosub] Auto-sub skipped gracefully: %s", exc)
+        return None, None
+    finally:
+        if owns_dir and not keep_dir:
+            await asyncio.to_thread(shutil.rmtree, work_dir, True)
+
+
+async def _is_nonempty_file(path: str) -> bool:
+    import asyncio
+
+    def _check(p: str) -> bool:
+        return os.path.isfile(p) and os.path.getsize(p) > 0
+
+    return await asyncio.to_thread(_check, str(path))
+
+
+async def _is_regular_file(path: str) -> bool:
+    import asyncio
+
+    return await asyncio.to_thread(os.path.isfile, str(path))
+
+
+def cleanup_autosub_dir(path: str | None) -> None:
+    """Safely remove a temporary auto-sub directory."""
+    if path:
+        shutil.rmtree(path, ignore_errors=True)

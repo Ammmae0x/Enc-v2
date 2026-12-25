@@ -200,6 +200,43 @@ function errorRingPanel(d, root) {
  }
  return panel;
 }
+function hostHealthCard(hostHealth) {
+ const card = el("section", "card spacer-bot ops-host-health");
+ const head = el("div", "card-label");
+ const hosts = Array.isArray(hostHealth?.hosts) ? hostHealth.hosts : [];
+ const totalEvents = Number.isSafeInteger(hostHealth?.event_count) ? hostHealth.event_count : 0;
+ const cap = Number.isSafeInteger(hostHealth?.max_events) ? hostHealth.max_events : 200;
+ head.append(el("span", "", "Host Speed & Health"), el("span", "pill num", `${totalEvents}/${cap} events`));
+ card.append(head);
+ if (!hosts.length) {
+  card.append(el("p", "kpi-meta", "No download telemetry recorded yet."));
+  return card;
+ }
+ const table = makeTable(
+  ["Host", "Attempts", "Success", "Avg Speed", "Max Speed", "Mode", "Top Error", "Last Seen"],
+  hosts.map((row) => {
+   const tr = el("tr");
+   const rate = Number.isFinite(Number(row.success_rate_pct)) ? Number(row.success_rate_pct) : 0;
+   const rateCell = el("td", "num");
+   rateCell.append(el("span", "pill " + (rate >= 90 ? "ok" : rate >= 60 ? "warn" : "crit"), `${rate.toFixed(1)}%`));
+   const avgSpd = Number(row.avg_speed_mbs || 0);
+   const maxSpd = Number(row.max_speed_mbs || 0);
+   tr.append(
+    el("td", "mono", String(row.host || "unknown")),
+    el("td", "num", `${row.success_count ?? 0}/${row.attempts ?? 0}`),
+    rateCell,
+    el("td", "num", avgSpd > 0 ? `${avgSpd.toFixed(2)} MB/s` : "—"),
+    el("td", "num", maxSpd > 0 ? `${maxSpd.toFixed(2)} MB/s` : "—"),
+    el("td", "mono", String(row.last_mode || "—")),
+    el("td", "mono", String(row.top_error_category || "—")),
+    el("td", "num", row.last_seen_ts ? fmtTime(row.last_seen_ts) : "—"),
+   );
+   return tr;
+  }),
+ );
+ card.append(table);
+ return card;
+}
 function renderOps(d) {
  const root = $("view-root");
  if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
@@ -370,7 +407,7 @@ function renderOps(d) {
   }
  };
  S.opsLogDraw = draw;
- const nodes = [kpi, restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
+ const nodes = [kpi, hostHealthCard(d.host_health), restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.
@@ -385,4 +422,4 @@ function renderOps(d) {
  draw();
 }
 
-export { webhookCard, analyticsCard, renderQuarantine, downloadBackup, OPS_LOG_SIGNATURES, OPS_LOG_INSIGHTS, opsSeverity, opsLogSummary, renderOps };
+export { webhookCard, analyticsCard, renderQuarantine, downloadBackup, OPS_LOG_SIGNATURES, OPS_LOG_INSIGHTS, opsSeverity, opsLogSummary, hostHealthCard, renderOps };

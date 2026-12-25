@@ -88,6 +88,8 @@ _POST_QUEUE_WRITE = frozenset(
     {
         "/api/queue/probe_url",
         "/api/queue/sort",
+        "/api/queue/dedup",
+        "/api/queue/bulk_remove",
         "/api/queue/pause",
         "/api/queue/drain",
         "/api/queue/resume",
@@ -105,6 +107,7 @@ _POST_ENCODE_CONTROL = frozenset(
         "/api/encode/pause",
         "/api/encode/resume",
         "/api/encode/cancel",
+        "/api/queue/pause_after_current",
     }
 )
 _POST_STUDIO_WRITE = frozenset(
@@ -274,6 +277,8 @@ def required_permission(method: str, path: str) -> str:
     p = str(path or "")
     if m not in ("GET", "HEAD", "POST"):
         return _DENY_PERMISSION
+    if m in ("GET", "HEAD") and p == "/api/ops/host_health":
+        return "read"
     if p in _ADMIN_EXACT or p.startswith(_ADMIN_PREFIXES):
         return "admin"
     if m in ("GET", "HEAD"):
@@ -283,7 +288,7 @@ def required_permission(method: str, path: str) -> str:
             return "read"
         return _DENY_PERMISSION
     if m == "POST":
-        if p == "/api/queue/enqueue":
+        if p in ("/api/queue/enqueue", "/api/queue/enqueue_bulk"):
             return "enqueue"
         if p in _POST_QUEUE_WRITE:
             return "queue_write"

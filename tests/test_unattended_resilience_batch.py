@@ -48,7 +48,7 @@ def _extract_cb_data(btn) -> str:
 class TestDayNightAndQueueETA:
     @pytest.mark.asyncio
     async def test_night_settings_persistence_validation_and_midnight_wrap(self, tmp_path, monkeypatch):
-        assert len(COMMAND_SPECS) == 87
+        assert len(COMMAND_SPECS) == 88
         sfile = str(tmp_path / ".settings.json")
         monkeypatch.setattr(settings_handler, "SETTINGS_FILE", sfile)
 

@@ -262,31 +262,56 @@ async def test_promote_queue_reordering_auth_and_prefetch_cancellation():
             await queue_handler.promote_queue(ev_err, bad_arg, None)
             assert list(_bot.queue.keys()) == [k0, k1, k2, k3]
 
-        # 3. /queue -f 3 promotes k3 -> position 1, cancels stale prefetch, persists DB
+        # 3. /queue -f 3 promotes k3 -> position 1, reconciles prefetch, persists DB
         ev_f = MagicMock(sender_id=123456789, is_channel=False, is_group=False, reply=AsyncMock())
         with patch("bot.workers.handlers.queue.save2db", AsyncMock()) as m_save, \
-             patch("bot.workers.downloaders.dl_helpers.cancel_prefetch", return_value=True) as m_cp:
+             patch("bot.workers.downloaders.dl_helpers.reconcile_prefetch_with_queue") as m_rec:
             await queue_handler.listqueue(ev_f, "-f 3", None, deletable=True)
         assert list(_bot.queue.keys()) == [k0, k3, k1, k2]
-        m_cp.assert_called_once_with(force=False, preserve_ready=True)
+        m_rec.assert_called_once_with(_bot.queue)
         m_save.assert_awaited_once()
         assert "fourth.mkv" in ev_f.reply.await_args.args[0]
 
         # 4. /top 2 promotes current index 2 (k1) -> position 1 (right after k0)
         ev_top = MagicMock(sender_id=123456789, reply=AsyncMock())
         with patch("bot.workers.handlers.queue.save2db", AsyncMock()), \
-             patch("bot.workers.downloaders.dl_helpers.cancel_prefetch") as m_cp2:
+             patch("bot.workers.downloaders.dl_helpers.reconcile_prefetch_with_queue") as m_rec2:
             await queue_handler.promote_queue(ev_top, "2", None)
         assert list(_bot.queue.keys()) == [k0, k1, k3, k2]
-        m_cp2.assert_called_once_with(force=False, preserve_ready=True)
+        m_rec2.assert_called_once_with(_bot.queue)
 
         # 5. Bypassed URI at index 0, active job at index 1 -> promoting index 3 places it at index 2 (after active k1)
+        #    and stale in-flight prefetch for k3 is cancelled via reconcile_prefetch_with_queue
+        from types import SimpleNamespace
+        from bot.workers.downloaders import dl_helpers
         einfo.queue_id = k1
-        ev_bypass = MagicMock(sender_id=123456789, reply=AsyncMock())
-        with patch("bot.workers.handlers.queue.save2db", AsyncMock()), \
-             patch("bot.workers.downloaders.dl_helpers.cancel_prefetch"):
-            await queue_handler.promote_queue(ev_bypass, "3", None)
-        assert list(_bot.queue.keys()) == [k0, k1, k2, k3]
+        orig_in_flight = dict(dl_helpers.prefetch_manager.in_flight)
+        orig_progress = dict(dl_helpers.prefetch_manager.progress_by_qid)
+        orig_paused = list(_bot.paused)
+        orig_draining = getattr(_bot, "draining", False)
+        orig_pac = getattr(_bot, "pause_after_current", False)
+        dl_helpers.prefetch_manager.in_flight[k3] = SimpleNamespace(done=lambda: False)
+        dl_helpers.prefetch_manager.progress_by_qid[k3] = (10, 100)
+        _bot.paused.clear()
+        _bot.draining = False
+        _bot.pause_after_current = False
+        try:
+            ev_bypass = MagicMock(sender_id=123456789, reply=AsyncMock())
+            with patch("bot.workers.handlers.queue.save2db", AsyncMock()), \
+                 patch("bot.utils.telemetry.read_container_memory", return_value={"pct": 25.0}), \
+                 patch.object(dl_helpers.prefetch_manager, "has_disk_budget", return_value=True), \
+                 patch("bot.workers.downloaders.dl_helpers.cancel_prefetch", return_value=True) as m_cp3:
+                await queue_handler.promote_queue(ev_bypass, "3", None)
+            assert list(_bot.queue.keys()) == [k0, k1, k2, k3]
+            m_cp3.assert_called_once_with(target_qid=k3, preserve_ready=True)
+        finally:
+            dl_helpers.prefetch_manager.in_flight.clear()
+            dl_helpers.prefetch_manager.in_flight.update(orig_in_flight)
+            dl_helpers.prefetch_manager.progress_by_qid.clear()
+            dl_helpers.prefetch_manager.progress_by_qid.update(orig_progress)
+            _bot.paused[:] = orig_paused
+            _bot.draining = orig_draining
+            _bot.pause_after_current = orig_pac
     finally:
         einfo.queue_id = orig_qid
         _bot.queue.clear()

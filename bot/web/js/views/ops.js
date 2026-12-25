@@ -142,6 +142,7 @@ async function downloadBackup() {
 const OPS_LOG_SIGNATURES = new WeakMap();
 const OPS_LOG_INSIGHTS = new WeakMap();
 const OPS_ERROR_RING = new WeakMap();
+const OPS_HOST_HEALTH = new WeakMap();
 const opsSeverity = level => {
  const name = String(level || "INFO").toUpperCase();
  return name === "WARN" || name === "WARNING" ? "WARN"
@@ -200,16 +201,19 @@ function errorRingPanel(d, root) {
  }
  return panel;
 }
-function hostHealthCard(hostHealth) {
- const card = el("section", "card spacer-bot ops-host-health");
- const head = el("div", "card-label");
+function hostHealthCard(hostHealth, root) {
+ const card = root?.querySelector(".ops-host-health") || el("section", "card spacer-bot ops-host-health");
  const hosts = Array.isArray(hostHealth?.hosts) ? hostHealth.hosts : [];
  const totalEvents = Number.isSafeInteger(hostHealth?.event_count) ? hostHealth.event_count : 0;
  const cap = Number.isSafeInteger(hostHealth?.max_events) ? hostHealth.max_events : 200;
+ const signature = JSON.stringify([totalEvents, cap, hosts.map(row => [row.host, row.success_count, row.attempts, row.success_rate_pct, row.avg_speed_mbs, row.max_speed_mbs, row.last_mode, row.top_error_category, row.last_seen_ts ? fmtTime(row.last_seen_ts) : "—"])]);
+ if (OPS_HOST_HEALTH.get(card) === signature) return card;
+ const scrollLeft = card.querySelector(".table-wrap")?.scrollLeft || 0;
+ const head = el("div", "card-label");
  head.append(el("span", "", "Host Speed & Health"), el("span", "pill num", `${totalEvents}/${cap} events`));
- card.append(head);
+ OPS_HOST_HEALTH.set(card, signature);
  if (!hosts.length) {
-  card.append(el("p", "kpi-meta", "No download telemetry recorded yet."));
+  card.replaceChildren(head, el("p", "kpi-meta", "No download telemetry recorded yet."));
   return card;
  }
  const table = makeTable(
@@ -234,7 +238,8 @@ function hostHealthCard(hostHealth) {
    return tr;
   }),
  );
- card.append(table);
+ card.replaceChildren(head, table);
+ table.scrollLeft = scrollLeft;
  return card;
 }
 function renderOps(d) {
@@ -407,7 +412,7 @@ function renderOps(d) {
   }
  };
  S.opsLogDraw = draw;
- const nodes = [kpi, hostHealthCard(d.host_health), restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
+ const nodes = [kpi, hostHealthCard(d.host_health, root), restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

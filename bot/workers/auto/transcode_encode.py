@@ -208,6 +208,31 @@ def _apply_studio_plan_to_command(cmd: list[str], plan, output_path: str) -> tup
     return result, warnings
 
 
+async def _prepare_low_ram_autosub(ctx):
+    """Stage explicitly selected Low RAM Soft subtitles before video probes.
+
+    Keep normal/Hard modes on the existing path; do not generate a second
+    transcript or use an early result for a completed checkpoint.
+    """
+    from bot.utils import autosub_utils
+
+    if (ctx.resume.stage in ctx.post_encode_stages or getattr(ctx, "resume_without_message", False)
+            or not ctx.dl or getattr(ctx, "_autosub_early_attempted", False)):
+        return
+    meta = getattr(tc._bot, "queue_meta", {}).get(ctx.queue_id)
+    if (not isinstance(meta, dict) or meta.get("auto_sub_mode") != "soft"
+            or autosub_utils.resolve_auto_sub_profile(meta) != "low_ram"):
+        return
+    ctx._autosub_early_attempted = True
+    tc.LOGS.info("[autosub] Preparing explicit Low RAM Soft subtitles before video analysis.")
+    try:
+        srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile="low_ram")
+        ctx._autosub_srt_path = srt
+        ctx._autosub_tmp_dir = directory
+    except Exception as exc:  # noqa: BLE001
+        tc.LOGS.warning("[autosub] Early preparation skipped gracefully: %s", exc)
+
+
 async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
     """Opt-in Media OS hooks (adaptive_brain, preprocess_studio, job_timeline). Zero-op when off."""
     from bot.utils import (
@@ -347,10 +372,19 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
             elif _as_mode == "hard" and tc._stream_copy(cmd):
                 tc.LOGS.info("[autosub] Hard-sub skipped because video uses stream-copy.")
             else:
-                _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
-                    ctx.dl, profile=ctx._src_meta,
-                    model_profile=autosub_utils.resolve_auto_sub_profile(_qmeta_as),
-                )
+                model_profile = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
+                if (_as_mode == "soft" and model_profile == "low_ram"
+                        and getattr(ctx, "_autosub_early_attempted", False)):
+                    _srt_p = ctx._autosub_srt_path
+                    _tmp_d = ctx._autosub_tmp_dir
+                else:
+                    if getattr(ctx, "_autosub_early_attempted", False) and ctx._autosub_tmp_dir:
+                        await tc.asyncio.to_thread(autosub_utils.cleanup_autosub_dir, ctx._autosub_tmp_dir)
+                        ctx._autosub_tmp_dir = None
+                        ctx._autosub_srt_path = None
+                    _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
+                        ctx.dl, profile=ctx._src_meta, model_profile=model_profile,
+                    )
                 if _srt_p:
                     ctx._autosub_tmp_dir = _tmp_d
                     if _as_mode == "soft":
@@ -636,6 +670,7 @@ async def encode_media(ctx: tc.TranscodeJob):
     ctx.input_duration = ctx.decisions.get("expected_duration", ctx.input_duration)
     _skip_encode = False
     ctx._src_meta = None
+    await _prepare_low_ram_autosub(ctx)
     (
         _ar_applied,
         ctx.autorule_note,

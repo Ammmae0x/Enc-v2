@@ -470,6 +470,8 @@ class TranscodeJob:
     visual_restore_note: Any = None
     watermark_note: Any = None
     _autosub_tmp_dir: Any = None
+    _autosub_early_attempted: bool = False
+    _autosub_srt_path: str | None = None
     autosub_note: Any = None
 
 

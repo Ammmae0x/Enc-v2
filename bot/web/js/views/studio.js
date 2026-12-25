@@ -907,7 +907,15 @@ function openPresetComposer(baseCmd = "") {
  const diffBox = el("p", "kpi-meta");
  const warnBox = el("p", "kpi-meta");
 
- const copyButton = btn("Copy Command", () => navigator.clipboard?.writeText(preview.textContent), "btn sm primary");
+ let canCopy = false;
+ const copyButton = btn("Copy Command", () => {
+  if (canCopy) return navigator.clipboard?.writeText(preview.textContent);
+ }, "btn sm primary", () => !canCopy);
+ const retryButton = btn("Retry planner", () => {
+  planKey = null;
+  updatePreview(true);
+ }, "btn sm");
+ retryButton.hidden = true;
  let planKey = null, extra = [], debounce = null, requestController = null, revision = 0, closed = false;
  // Quote FFmpeg argv (notably filter graphs) as individual POSIX shell arguments.
  const quoteArg = value => {
@@ -944,7 +952,9 @@ function openPresetComposer(baseCmd = "") {
   requestController?.abort();
   requestController = null;
   extra = [];
+  canCopy = false;
   copyButton.disabled = true;
+  retryButton.hidden = true;
   warnBox.textContent = "Validating Studio options…";
   renderPreview();
   const requestPlan = async () => {
@@ -956,14 +966,22 @@ function openPresetComposer(baseCmd = "") {
     if (closed || generation !== revision || controller.signal.aborted) return;
     if (!Array.isArray(res?.ffmpeg_args)) throw new Error("Invalid Studio plan");
     extra = res.ffmpeg_args;
+    canCopy = true;
     warnBox.textContent = (res?.plan?.warnings || []).join(" · ") || "No validation warnings.";
    } catch (_) {
     if (closed || generation !== revision || controller.signal.aborted) return;
-    warnBox.textContent = "Preview built locally (server studio planner unavailable).";
+    // The base command does not contain options that require the planner.
+    // In failure cases, keep the local preview but don't offer a misleading
+    // copy when the selected filters or hygiene settings are missing.
+    canCopy = payload.scale_filter === "keep" && payload.hdr_mode === "off"
+     && payload.denoise_preset === "off" && payload.loudness_profile === "passthrough" && !payload.hygiene_tags;
+    warnBox.textContent = canCopy ? "Base command only (server Studio planner unavailable)."
+     : "Planner unavailable. Selected Studio options are missing from the preview. Retry before copying.";
+    retryButton.hidden = false;
    } finally {
     if (!closed && generation === revision && !controller.signal.aborted) {
      requestController = null;
-     copyButton.disabled = false;
+     copyButton.disabled = !canCopy;
      renderPreview();
     }
    }
@@ -993,7 +1011,7 @@ function openPresetComposer(baseCmd = "") {
   wrap("Subtitle/ISO-639 Hygiene", hygiene),
  );
  dialog.append(grid, el("div", "card-label", "Live FFmpeg Command"), preview, diffBox, warnBox);
- dialog.append(copyButton);
+ dialog.append(copyButton, retryButton);
  updatePreview(true);
  return dialog;
 }

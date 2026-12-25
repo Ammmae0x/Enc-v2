@@ -647,24 +647,136 @@ def terminate(process):
     process.wait()
 
 
-def cgroup_available_mib(root=Path("/sys/fs/cgroup")):
-    """Read a visible finite v2/v1 memory budget when available."""
-    for limit, used in (("memory.max", "memory.current"),
-                        ("memory/memory.limit_in_bytes", "memory/memory.usage_in_bytes")):
+CGROUP_MEMORY_ROOT = Path("/sys/fs/cgroup")
+
+
+def _cgroup_path_parts(path):
+    if not path.startswith("/"):
+        return None
+    parts = tuple(part for part in path.split("/") if part)
+    return None if any(part in (".", "..") for part in parts) else parts
+
+
+def _mountinfo_path(token):
+    # Linux mountinfo escapes whitespace and backslashes as octal sequences.
+    return re.sub(r"\\(040|011|012|134)", lambda match: chr(int(match.group(1), 8)), token)
+
+
+def _cgroup_mount_roots(roots, mountinfo):
+    result = {}
+    for line in (mountinfo or "").splitlines():
+        before, separator, after = line.partition(" - ")
+        if not separator:
+            continue
+        fields, tail = before.split(), after.split()
+        if len(fields) < 5 or len(tail) < 3:
+            continue
+        kind = ("v2" if tail[0] == "cgroup2" else "v1"
+                if tail[0] == "cgroup" and "memory" in tail[2].split(",") else None)
+        if kind is None or Path(_mountinfo_path(fields[4])) != roots[kind]:
+            continue
+        components = _cgroup_path_parts(_mountinfo_path(fields[3]))
+        if components is not None:
+            result[kind] = components
+    return result
+
+
+def _cgroup_memory_paths(root, membership=None, mountinfo=None):
+    """Visible leaf-to-root memory-controller paths; never escape the mount."""
+    root = Path(root)
+    if root == CGROUP_MEMORY_ROOT:
+        if membership is None:
+            try:
+                membership = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                membership = ""
+        # A namespace-relative root needs no mount translation. Avoid
+        # parsing a potentially large mount table on every watchdog poll.
+        nested = any(len(parts) == 3 and parts[2].strip("/") and
+                     (not parts[1] or "memory" in parts[1].split(","))
+                     for parts in (line.split(":", 2) for line in membership.splitlines()))
+        if mountinfo is None and nested:
+            try:
+                mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                mountinfo = ""
+    roots = {"v2": root, "v1": root / "memory"}
+    mount_roots = _cgroup_mount_roots(roots, mountinfo)
+    leaves = dict(roots)
+    for line in (membership or "").splitlines():
+        fields = line.split(":", 2)
+        if len(fields) != 3:
+            continue
+        _, controllers, path = fields
+        kind = "v2" if not controllers else "v1" if "memory" in controllers.split(",") else None
+        components = _cgroup_path_parts(path)
+        if kind is None or components is None:
+            continue
+        mount_root = mount_roots.get(kind, ())
+        if mount_root and components[:len(mount_root)] == mount_root:
+            components = components[len(mount_root):]
+        # A cgroup namespace can already express the path relative to its
+        # mount root. In either case only descend within the known mount.
+        leaves[kind] = roots[kind].joinpath(*components)
+    for kind in ("v2", "v1"):
+        directory = leaves[kind]
+        while True:
+            yield kind, directory
+            if directory == roots[kind]:
+                break
+            directory = directory.parent
+
+
+def _cgroup_memory_reading(root=CGROUP_MEMORY_ROOT, *, membership=None, mountinfo=None):
+    """Return the tightest finite *raw* ancestor budget and its stat file.
+
+    A visible finite limit with unreadable/malformed usage is unknown, not
+    permission to use a more generous ancestor. Cache is never subtracted.
+    """
+    best = None
+    for kind, directory in _cgroup_memory_paths(root, membership, mountinfo):
+        limit_name, used_name = (("memory.max", "memory.current") if kind == "v2"
+                                 else ("memory.limit_in_bytes", "memory.usage_in_bytes"))
         try:
-            cap = int((root / limit).read_text())
-            usage = int((root / used).read_text())
-            if 0 < cap < 2**60 and usage >= 0:
-                return max(0, cap - usage) / 1024**2
-        except (OSError, ValueError):
-            pass
-    return None
+            raw_limit = (directory / limit_name).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError):
+            return None
+        if raw_limit == "max":
+            continue
+        try:
+            cap = int(raw_limit)
+        except ValueError:
+            return None
+        if cap < 0:
+            return None
+        if cap >= 2**60:  # The cgroup-v1 unlimited sentinel is not a budget.
+            continue
+        try:
+            usage = int((directory / used_name).read_text(encoding="ascii"))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        if usage < 0:
+            return None
+        remaining = max(0, cap - usage)
+        if best is None or remaining < best[0]:
+            best = (remaining, directory / "memory.stat")
+    return best
 
 
-def memory_abort_detail(available, rss, root=Path("/sys/fs/cgroup")):
-    """Diagnostic only: no cache credit and no change to abort thresholds."""
+def cgroup_available_mib(root=CGROUP_MEMORY_ROOT, *, membership=None, mountinfo=None):
+    """Read the smallest visible finite remaining cgroup budget (v2/v1)."""
+    reading = _cgroup_memory_reading(root, membership=membership, mountinfo=mountinfo)
+    return None if reading is None else reading[0] / 1024**2
+
+
+def memory_abort_detail(available, rss, root=CGROUP_MEMORY_ROOT, *, membership=None, mountinfo=None):
+    """Diagnostic only: describe the tightest visible cgroup; no cache credit."""
     parts = [f"available={available:.1f} MiB", f"worker_tree={rss / 1024**2:.1f} MiB"]
-    for path in (root / "memory.stat", root / "memory" / "memory.stat"):
+    reading = _cgroup_memory_reading(root, membership=membership, mountinfo=mountinfo)
+    if reading is not None:
+        path = reading[1]
         try:
             stats = {}
             with path.open(encoding="ascii") as stream:
@@ -677,10 +789,25 @@ def memory_abort_detail(available, rss, root=Path("/sys/fs/cgroup")):
                 value = next((stats[name] for name in names if name in stats and stats[name] >= 0), None)
                 if value is not None:
                     parts.append(f"{label}={value / 1024**2:.1f} MiB")
-            break
         except (OSError, ValueError, UnicodeError):
-            continue
+            pass
     return ", ".join(parts)
+
+
+def _requires_container_headroom():
+    return any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID"))
+
+
+def _check_worker_memory(available, rss, memory_mib, *, had_finite_budget=False):
+    if available is None and (had_finite_budget or _requires_container_headroom()):
+        raise RuntimeError("Transcription stopped: unable to establish container memory headroom")
+    if available is not None and available < 128:
+        raise RuntimeError(
+            "Transcription stopped to preserve container memory headroom ("
+            + memory_abort_detail(available, rss) + ")"
+        )
+    if rss > memory_mib * 1024**2:
+        raise RuntimeError(f"Transcription stopped at configured memory threshold (worker_tree={rss / 1024**2:.1f} MiB; cap={memory_mib} MiB)")
 
 
 def check_headroom(memory_mib):
@@ -688,7 +815,7 @@ def check_headroom(memory_mib):
     if available is not None and available < memory_mib + 128:
         raise RuntimeError(f"Insufficient container memory headroom (available {available:.1f} MiB; "
                            f"required {memory_mib + 128:.1f} MiB)")
-    if available is None and any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID")):
+    if available is None and _requires_container_headroom():
         raise RuntimeError("Unable to establish container memory headroom")
     return available
 
@@ -755,7 +882,7 @@ def supervise(args, output):
                         "--native-threads", str(args.native_threads)])
     # A sampled RSS watchdog is not a kernel hard limit. Leave headroom for
     # other processes on an explicitly limited container, and fail closed.
-    check_headroom(args.memory_mib)
+    admitted_headroom = check_headroom(args.memory_mib)
     duration, _ = probe_audio(Path(args.source).resolve(), args.audio_track, args.max_duration, args.audio_channel)
     timeout = args.timeout if args.timeout is not None else time_budget(duration, args.backend)
     start = time.monotonic()
@@ -781,13 +908,8 @@ def supervise(args, output):
                 continue
             peak = max(peak, rss)
             available = cgroup_available_mib()
-            if available is not None and available < 128:
-                raise RuntimeError(
-                    "Transcription stopped to preserve container memory headroom ("
-                    + memory_abort_detail(available, rss) + ")"
-                )
-            if rss > args.memory_mib * 1024 ** 2:
-                raise RuntimeError(f"Transcription stopped at configured memory threshold (worker_tree={rss / 1024**2:.1f} MiB; cap={args.memory_mib} MiB)")
+            _check_worker_memory(available, rss, args.memory_mib,
+                                 had_finite_budget=admitted_headroom is not None)
             now = time.monotonic()
             if args.progress and now >= next_progress_check:
                 next_progress_check = now + .25

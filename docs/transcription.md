@@ -217,7 +217,13 @@ Then, with an existing output directory:
   100% is only printed after both sidecars are published; without this option
   the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,
-  and checks visible container memory headroom (128 MiB reserve). It publishes
+  and checks visible container memory headroom (128 MiB reserve). The memory
+  check walks the process's visible cgroup v2/v1 hierarchy and uses the smallest
+  finite raw remaining budget, including ancestors with other workloads; it
+  does not subtract file cache. Subtree-mounted cgroup roots are accounted for.
+  If previously finite container telemetry disappears during inference (or a
+  Railway worker cannot establish its memory budget), the supervisor stops the
+  isolated worker rather than treating memory as unlimited. It publishes
   sidecars only after successful completion. This is **not** a hard kernel
   memory guarantee. Run it separately from encoding; never enable concurrent
   transcription without measuring total container RAM.

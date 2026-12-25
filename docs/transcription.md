@@ -213,7 +213,10 @@ Then, with an existing output directory:
   not accumulated in RAM, and published only on full success. Four hours
   is the configurable source upper limit, not a four-hour real-world benchmark.
   Add `--progress` to display confirmed completed source time on stderr after
-  each window (stdout remains the final machine-readable JSON summary).
+  each window (stdout remains the final machine-readable JSON summary). Staged
+  PCM decoding reports `Audio preparation: ... staged` separately, only after
+  each completed window including any durable disk write. It never advances the
+  transcription percentage or implies caption publication.
   100% is only printed after both sidecars are published; without this option
   the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,

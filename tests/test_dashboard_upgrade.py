@@ -341,14 +341,15 @@ async def test_configure_job_autosub_rejects_invalid_value(client, queued, mode)
     api.save2db.assert_not_awaited()
 
 
-async def test_configure_job_autosub_low_ram_roundtrip(client, queued):
-    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_mode": "soft", "auto_sub_profile": "low_ram"})
+@pytest.mark.parametrize("profile", ["low_ram", "ultra_low_ram"])
+async def test_configure_job_autosub_low_ram_roundtrip(client, queued, profile):
+    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_mode": "soft", "auto_sub_profile": profile})
     assert res.status == 200
-    assert _bot.queue_meta[JOB]["auto_sub_profile"] == "low_ram"
+    assert _bot.queue_meta[JOB]["auto_sub_profile"] == profile
     rows = (await (await client.get("/api/queue")).json())["items"]
-    assert next(row for row in rows if row["id"] == queued["id"])["auto_sub_profile"] == "low_ram"
+    assert next(row for row in rows if row["id"] == queued["id"])["auto_sub_profile"] == profile
     res = await client.post("/api/queue/configure", json=queued | {"revision": _bot.queue_version, "spoiler": False})
-    assert res.status == 200 and _bot.queue_meta[JOB]["auto_sub_profile"] == "low_ram"
+    assert res.status == 200 and _bot.queue_meta[JOB]["auto_sub_profile"] == profile
     res = await client.post("/api/queue/configure", json=queued | {"revision": _bot.queue_version, "auto_sub_profile": None})
     assert res.status == 200
     assert "auto_sub_profile" not in _bot.queue_meta[JOB]

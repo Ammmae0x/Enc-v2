@@ -220,13 +220,15 @@ async def _prepare_low_ram_autosub(ctx):
             or not ctx.dl or getattr(ctx, "_autosub_early_attempted", False)):
         return
     meta = getattr(tc._bot, "queue_meta", {}).get(ctx.queue_id)
+    model_profile = autosub_utils.resolve_auto_sub_profile(meta)
     if (not isinstance(meta, dict) or meta.get("auto_sub_mode") != "soft"
-            or autosub_utils.resolve_auto_sub_profile(meta) != "low_ram"):
+            or model_profile not in ("low_ram", "ultra_low_ram")):
         return
     ctx._autosub_early_attempted = True
-    tc.LOGS.info("[autosub] Preparing explicit Low RAM Soft subtitles before video analysis.")
+    ctx._autosub_early_profile = model_profile
+    tc.LOGS.info("[autosub] Preparing explicit %s Soft subtitles before video analysis.", model_profile)
     try:
-        srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile="low_ram")
+        srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile=model_profile)
         ctx._autosub_srt_path = srt
         ctx._autosub_tmp_dir = directory
     except Exception as exc:  # noqa: BLE001
@@ -373,8 +375,9 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 tc.LOGS.info("[autosub] Hard-sub skipped because video uses stream-copy.")
             else:
                 model_profile = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
-                if (_as_mode == "soft" and model_profile == "low_ram"
-                        and getattr(ctx, "_autosub_early_attempted", False)):
+                if (_as_mode == "soft" and model_profile in ("low_ram", "ultra_low_ram")
+                        and getattr(ctx, "_autosub_early_attempted", False)
+                        and getattr(ctx, "_autosub_early_profile", None) == model_profile):
                     _srt_p = ctx._autosub_srt_path
                     _tmp_d = ctx._autosub_tmp_dir
                 else:

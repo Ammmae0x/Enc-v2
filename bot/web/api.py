@@ -1281,7 +1281,7 @@ async def configure(data):
             profile = data["auto_sub_profile"]
             if profile is None:
                 meta.pop("auto_sub_profile", None)
-            elif isinstance(profile, str) and profile == "low_ram":
+            elif isinstance(profile, str) and profile in ("low_ram", "ultra_low_ram"):
                 meta["auto_sub_profile"] = profile
             else:
                 raise web.HTTPBadRequest()

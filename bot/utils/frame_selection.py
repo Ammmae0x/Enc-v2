@@ -308,8 +308,14 @@ def _score_thumbnail_frame(path: str) -> float | None:
             gray_stat = ImageStat.Stat(gray)
             mean_lum = float(gray_stat.mean[0])
             contrast = float(gray_stat.stddev[0])
-            with gray.filter(ImageFilter.FIND_EDGES) as edges:
-                edge_std = float(ImageStat.Stat(edges).stddev[0])
+            # FIND_EDGES copies the unfiltered one-pixel border. Its
+            # brightness is not measured detail and can make a uniformly
+            # lit frame score above a sharp, low-contrast picture.
+            edge_std = 0.0
+            if gray.width > 2 and gray.height > 2:
+                with gray.filter(ImageFilter.FIND_EDGES) as edges:
+                    with edges.crop((1, 1, gray.width - 1, gray.height - 1)) as interior:
+                        edge_std = float(ImageStat.Stat(interior).stddev[0])
     except (OSError, ValueError):
         return None
     if not (math.isfinite(mean_lum) and math.isfinite(contrast) and math.isfinite(edge_std)):

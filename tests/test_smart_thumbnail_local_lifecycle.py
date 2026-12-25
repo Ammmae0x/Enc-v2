@@ -128,3 +128,34 @@ async def test_smart_thumbnail_samples_only_primary_picture_window(tmp_path, mon
     assert positions == [pytest.approx(delay + 0.5, abs=0.01)]
     assert result == str(output)
     assert output.stat().st_size > 0
+
+
+@pytest.mark.parametrize("size", [(64, 64), (320, 180), (360, 640)])
+def test_smart_thumbnail_ignores_artificial_filter_border(tmp_path, size):
+    from PIL import ImageDraw
+
+    flat = tmp_path / "flat.png"
+    detail = tmp_path / "detail.png"
+    with Image.new("L", size, 200) as image:
+        image.save(flat)
+    with Image.new("L", size, 110) as image:
+        draw = ImageDraw.Draw(image)
+        for x in range(0, size[0], 16):
+            draw.rectangle((x, 0, x + 7, size[1] - 1), fill=116)
+        image.save(detail)
+
+    assert frame_selection._score_thumbnail_frame(str(flat)) == pytest.approx(0)
+    assert frame_selection._score_thumbnail_frame(str(detail)) > 0
+    output = tmp_path / "chosen.jpg"
+    assert frame_selection._pick_and_save_best_frame([str(flat), str(detail)], str(output)) == str(output)
+    with Image.open(output) as chosen, chosen.convert("L") as gray:
+        assert gray.getextrema()[1] < 150
+
+
+@pytest.mark.parametrize("size", [(1, 1), (2, 5), (5, 2)])
+def test_smart_thumbnail_tiny_flat_frames_keep_exposure_penalty(tmp_path, size):
+    for brightness, expected in [(0, -100), (128, 0), (255, -100)]:
+        path = tmp_path / f"{brightness}.png"
+        with Image.new("L", size, brightness) as image:
+            image.save(path)
+        assert frame_selection._score_thumbnail_frame(str(path)) == pytest.approx(expected)

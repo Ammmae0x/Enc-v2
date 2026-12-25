@@ -167,6 +167,8 @@ def _build_transcribe_argv(
         )
         if cfg.get("native_threads") == 2:
             argv.extend(["--native-threads", "2"])
+    if cfg.get("staged_pcm"):
+        argv.extend(["--staged-pcm", "--staging-reserve-mib", str(cfg["staging_reserve_mib"])])
     if preflight:
         argv.append("--preflight")
     return argv
@@ -384,6 +386,53 @@ async def generate_auto_sub_srt(
                 return None, None
             cfg, plan = short_cfg, short_plan
             LOGS.info("[autosub] Short Low RAM balanced plan selected for %.1fs source.", duration)
+        elif (model_profile == "low_ram" and type(duration) in (int, float)
+                and math.isfinite(duration) and duration > 180):
+            # Stage the unchanged PCM windows before loading the model. In
+            # bot jobs use the source filesystem for the private workspace,
+            # not the container's potentially RAM-backed default /tmp.
+            if deadline - loop.time() < 5.0:
+                LOGS.warning("[autosub] Long Low RAM staging could not be preflighted within budget.")
+                return None, None
+            if owns_dir:
+                staged_dir = await asyncio.to_thread(
+                    tempfile.mkdtemp, prefix=".enc-autosub-", dir=str(Path(video_path).resolve().parent)
+                )
+                old_dir, work_dir = work_dir, staged_dir
+                await asyncio.to_thread(shutil.rmtree, old_dir, True)
+            from bot.config import conf
+
+            try:
+                disk_reserve = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 2.0)
+                reserve_mib = max(2048, math.ceil(disk_reserve * 1024)) if math.isfinite(disk_reserve) else 2048
+            except (TypeError, ValueError, OverflowError):
+                reserve_mib = 2048
+            if reserve_mib > 65536 or deadline - loop.time() < 5.0:
+                LOGS.warning("[autosub] Long Low RAM staging cannot honor its disk/budget bounds.")
+                return None, None
+            long_cfg = {**cfg, "staged_pcm": True, "staging_reserve_mib": reserve_mib}
+            long_argv = _build_transcribe_argv(video_path, work_dir, long_cfg, preflight=True)
+            long_rc, long_stdout, long_stderr = await run_subprocess_exec(
+                long_argv, timeout=deadline - loop.time()
+            )
+            if long_rc != 0:
+                LOGS.warning("[autosub] Long Low RAM staging preflight skipped (rc=%s): %s", long_rc,
+                             " ".join((long_stderr or long_stdout or "").split())[:240])
+                return None, None
+            try:
+                long_plan = json.loads(long_stdout)
+            except ValueError:
+                LOGS.warning("[autosub] Long Low RAM staging returned invalid JSON.")
+                return None, None
+            if (not isinstance(long_plan, dict) or long_plan.get("status") != "preflight_passed"
+                    or type(long_plan.get("duration")) not in (int, float)
+                    or long_plan.get("duration") != duration or long_plan.get("staged_pcm") is not True
+                    or type(long_plan.get("staging_max_bytes")) is not int or long_plan["staging_max_bytes"] <= 0):
+                LOGS.warning("[autosub] Long Low RAM staging preflight changed or did not pass.")
+                return None, None
+            cfg, plan = long_cfg, long_plan
+            LOGS.info("[autosub] Long Low RAM disk staging max=%.1f MiB; reserve=%d MiB.",
+                      plan["staging_max_bytes"] / 1024**2, reserve_mib)
 
         available = plan.get("available_container_mib")
         if type(available) in (int, float) and math.isfinite(available) and available >= 0:

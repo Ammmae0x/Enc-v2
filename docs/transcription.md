@@ -70,6 +70,44 @@ source). These are maximum wall-time budgets, not measured runtimes; a
 long source may still exceed available RAM or the deadline. Standalone CLI
 default source duration remains one hour.
 
+### Long Low RAM disk staging
+
+Explicit Low RAM (CT Tiny.en) jobs with a verified source duration above
+180 seconds now preflight disk-backed PCM staging before inference. Each
+ordinary bounded window is decoded with the existing timing, audio channel,
+gain and overlap rules. Exact digital silence is represented without a
+PCM file; nonzero windows are written to a private directory. The CT model
+is imported/loaded only after decoding has finished, avoiding simultaneous
+decoder and model residency. Each staged window is read and removed before
+inference. The normal cap, 128 MiB memory reserve, accuracy profile and
+duration-aware timeout remain intact. This trades temporary disk and a
+separate decoding pass for resource isolation; it is not inherently faster.
+
+The bot uses an owned private directory on the source filesystem and
+requires at least 2 GiB free beyond the computed worst-case staging budget
+(or a higher configured DISK_MIN_FREE_GB). The CLI accepts explicit
+`--staged-pcm` with a minimum 256 MiB standalone disk reserve; RAM-backed
+or unverifiable filesystems are rejected. Free space is rechecked before
+each nonzero write. Cache advice is best effort, not a guarantee of RAM
+reclamation. Failure skips Auto-Sub and retains the usual encode path;
+the temporary staging workspace is removed on normal exit or supervised
+worker failure.
+
+Local pinned CT Tiny.en INT8 accurate tests with a 384 MiB process-tree cap,
+on a verified ext filesystem with the standalone 256 MiB disk reserve:
+
+| Fixture | Staged wall | Sampled tree peak | PCM written | Comparison |
+| --- | --- | --- | --- | --- |
+| 180s dense neutral speech | 32.61s | 369.2 MiB | 7,104,000 bytes | SRT/TXT byte-identical to unstaged cap 384 |
+| 10,800s sparse neutral speech | 83.42s | 323.8 MiB | 5,568,000 bytes | SRT/TXT byte-identical to unstaged cap 416 |
+
+The three-hour recording contains four short public-domain utterances
+separated by silence (444 skipped windows); it is not a continuous-speech
+benchmark. An earlier unstaged 384 MiB attempt exceeded the worker budget,
+but that does not establish failure on every unstaged run. The dense
+180s test was a single local run; neither result establishes total Railway
+container memory, throughput, or model accuracy across arbitrary speech.
+
 ### Memory-related skips
 
 For explicitly selected Low RAM or Ultra Low RAM + Soft jobs, transcription

@@ -313,6 +313,16 @@ _overview_daily_cache: _OverviewDailyCache | None = None
 _overview_daily_lock = threading.Lock()
 
 
+def _daily_completed(row: Any) -> bool:
+    """Match completed-history reporting; legacy rows need no status field."""
+    return (
+        isinstance(row, dict)
+        and row.get("status", "completed") in ("completed", "success")
+        and row.get("success") is not False
+        and not row.get("quarantined")
+    )
+
+
 def _overview_daily_signature(records, daily_meta, daily_history):
     """Identify only the fields that contribute to daily charts.
 
@@ -323,7 +333,7 @@ def _overview_daily_signature(records, daily_meta, daily_history):
         return None
     rows = []
     for row in records:
-        if not isinstance(row, dict):
+        if not _daily_completed(row):
             continue
         timestamp = row.get("timestamp")
         if timestamp is not None and type(timestamp) not in (str, int, float, bool):
@@ -404,7 +414,7 @@ def daily_series(
         }
 
     for rec in records:
-        if not isinstance(rec, dict):
+        if not _daily_completed(rec):
             continue
         ts = history_utils.parse_history_timestamp(rec.get("timestamp"), tz=tz)
         if ts is None or ts < utc_floor:

@@ -127,6 +127,9 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
         "memory_mib": memory_mib,
         "max_duration": max_duration,
         "native_threads": native_threads,
+        # Explicit operator opt-in only; no change to model or ordinary jobs.
+        "staged_vad_requested": (model_profile == "low_ram"
+                                 and os.environ.get("AUTOSUB_LOW_RAM_STAGED_VAD") == "1"),
     }
 
 
@@ -177,6 +180,9 @@ def _build_transcribe_argv(
             argv.extend(["--native-threads", "2"])
     if cfg.get("staged_pcm"):
         argv.extend(["--staged-pcm", "--staging-reserve-mib", str(cfg["staging_reserve_mib"])])
+        if (cfg.get("staged_vad") is True and cfg.get("model_profile") == "low_ram"
+                and cfg["backend"] == "faster-whisper"):
+            argv.append("--staged-vad")
     if preflight:
         argv.append("--preflight")
     elif cfg.get("model_profile") in ("low_ram", "ultra_low_ram"):
@@ -186,7 +192,7 @@ def _build_transcribe_argv(
 
 
 _STAGE_MEMORY_PHASES = (
-    "startup_or_unknown", "probe", "audio_preparation", "model_load",
+    "startup_or_unknown", "probe", "audio_preparation", "vad_preparation", "model_load",
     "recognition", "recognition_and_decode", "finalize", "transition",
 )
 
@@ -464,6 +470,8 @@ async def generate_auto_sub_srt(
                 LOGS.warning("[autosub] Long Low RAM staging cannot honor its disk/budget bounds.")
                 return None, None
             long_cfg = {**cfg, "staged_pcm": True, "staging_reserve_mib": reserve_mib}
+            if cfg.get("staged_vad_requested") is True:
+                long_cfg["staged_vad"] = True
             long_argv = _build_transcribe_argv(video_path, work_dir, long_cfg, preflight=True)
             long_rc, long_stdout, long_stderr = await run_subprocess_exec(
                 long_argv, timeout=deadline - loop.time()
@@ -483,7 +491,15 @@ async def generate_auto_sub_srt(
                     or type(long_plan.get("staging_max_bytes")) is not int or long_plan["staging_max_bytes"] <= 0):
                 LOGS.warning("[autosub] Long Low RAM staging preflight changed or did not pass.")
                 return None, None
+            if (long_cfg.get("staged_vad") is True
+                    and (long_plan.get("staged_vad") is not True
+                         or type(long_plan.get("vad_metadata_reserve_mib")) is not int
+                         or long_plan["vad_metadata_reserve_mib"] != 8)):
+                LOGS.warning("[autosub] Requested separate VAD plan did not pass; skipping auto-sub.")
+                return None, None
             cfg, plan = long_cfg, long_plan
+            if cfg.get("staged_vad") is True:
+                LOGS.info("[autosub] Explicit separate Low RAM VAD stage admitted.")
             LOGS.info("[autosub] Long Low RAM disk staging max=%.1f MiB; reserve=%d MiB.",
                       plan["staging_max_bytes"] / 1024**2, reserve_mib)
 

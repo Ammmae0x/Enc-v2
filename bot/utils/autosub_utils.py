@@ -147,9 +147,10 @@ def _build_transcribe_argv(
         str(cfg["backend"]),
         "--output-dir",
         str(out_dir),
-        # Shorter audio windows and a wider beam for opt-in bot STT.
+        # Keep the wider beam/short cores unless a short Low RAM preflight
+        # expressly selected the bounded balanced plan.
         "--profile",
-        "accurate",
+        cfg.get("profile", "accurate"),
         "--memory-mib",
         str(cfg["memory_mib"]),
         "--max-duration",
@@ -353,6 +354,36 @@ async def generate_auto_sub_srt(
         if not isinstance(plan, dict) or plan.get("status") != "preflight_passed":
             LOGS.warning("[autosub] Preflight did not pass; skipping auto-sub.")
             return None, None
+
+        # The CT Tiny.en balanced plan is faster on short speech fixtures
+        # (≤30s) but exceeded the tight worker cap on a dense 180s fixture.
+        # Select it only for one bounded short source, after duration is
+        # known, and preflight the exact alternate command with the same cap.
+        duration = plan.get("duration")
+        if (model_profile == "low_ram" and cfg["memory_mib"] >= 384
+                and type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 30
+                and deadline - loop.time() >= 5.0):
+            short_cfg = {**cfg, "profile": "balanced"}
+            short_argv = _build_transcribe_argv(video_path, work_dir, short_cfg, preflight=True)
+            short_rc, short_stdout, short_stderr = await run_subprocess_exec(
+                short_argv, timeout=deadline - loop.time()
+            )
+            if short_rc != 0:
+                LOGS.warning("[autosub] Short Low RAM preflight skipped (rc=%s): %s", short_rc,
+                             " ".join((short_stderr or short_stdout or "").split())[:240])
+                return None, None
+            try:
+                short_plan = json.loads(short_stdout)
+            except ValueError:
+                LOGS.warning("[autosub] Short Low RAM preflight returned invalid JSON.")
+                return None, None
+            if (not isinstance(short_plan, dict) or short_plan.get("status") != "preflight_passed"
+                    or type(short_plan.get("duration")) not in (int, float)
+                    or short_plan.get("duration") != duration or short_plan.get("profile") != "balanced"):
+                LOGS.warning("[autosub] Short Low RAM preflight changed or did not pass; skipping.")
+                return None, None
+            cfg, plan = short_cfg, short_plan
+            LOGS.info("[autosub] Short Low RAM balanced plan selected for %.1fs source.", duration)
 
         available = plan.get("available_container_mib")
         if type(available) in (int, float) and math.isfinite(available) and available >= 0:

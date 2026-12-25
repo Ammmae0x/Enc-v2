@@ -542,7 +542,8 @@ paths:
   /api/presets/delete:
     post:
       tags: [presets]
-      summary: POST /api/presets/delete
+      summary: Delete a preset
+      description: Durability is local, pending MongoDB acknowledgement, or acknowledged.
       requestBody:
         required: false
         content:
@@ -557,7 +558,8 @@ paths:
   /api/presets/save:
     post:
       tags: [presets]
-      summary: POST /api/presets/save
+      summary: Save a preset
+      description: Durability is local, pending MongoDB acknowledgement, or acknowledged.
       requestBody:
         required: false
         content:

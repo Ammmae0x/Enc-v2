@@ -69,7 +69,8 @@ function renderPresets(d) {
      renderPresets(latestPresetsData || d);
      const res = await req("/api/presets/save", payload);
      S.preForm = false; S.preEdit = null;
-     toast(res.validation ? `Saved · ${res.validation}` : "Preset saved", "ok");
+     if (res.durability === "pending") toast("Saved locally. MongoDB acknowledgement pending.", "warn");
+     else toast(res.validation ? `Saved · ${res.validation}` : "Preset saved", "ok");
      if (S.view === "presets") await refresh();
     } finally {
      S.preBusy = false;
@@ -134,7 +135,9 @@ function renderPresets(d) {
      }, "btn sm ghost"),
      btn("Delete", async () => {
       if (await confirmDialog({ title: `Delete preset "${p.name}"?`, body: "Removes this preset from storage.", confirmText: "Delete", danger: true })) {
-       await mutate("/api/presets/delete", { name: p.name, confirm: true }, `Deleted ${p.name}`);
+       const result = await mutate("/api/presets/delete", { name: p.name, confirm: true });
+       if (result.durability === "pending") toast("Deleted locally. MongoDB acknowledgement pending.", "warn");
+       else toast( `Deleted ${p.name}`, "ok");
       }
      }, "btn sm danger")
     );

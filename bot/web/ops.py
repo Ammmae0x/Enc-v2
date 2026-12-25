@@ -680,7 +680,7 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             )
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
-        return {"ok": True, "preset": entry, "validation": detail}
+        return {"ok": True, "preset": entry, "validation": detail, "durability": db_utils.mongo_mirror_status("presets")}
 
     if action == "delete":
         if data.get("confirm") is not True:
@@ -697,7 +697,7 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
                 raise APIError(f"Preset {norm_name!r} not found", 404)
 
         await backup_utils.change_config("presets", delete)
-        return {"ok": True, "name": norm_name}
+        return {"ok": True, "name": norm_name, "durability": db_utils.mongo_mirror_status("presets")}
 
     raise web.HTTPNotFound()
 

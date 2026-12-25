@@ -160,3 +160,34 @@ async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
     assert len(pickle.loads(primary["queue"]) if primary else {}) == expected
     for store in (["queue", "batches"] if paired else ["queue"]):
         assert bool(db_utils._db_written_seq.get(store)) == bool(expected)
+
+
+async def test_failed_mirror_retries_latest_after_task_exit(monkeypatch, tmp_path):
+    monkeypatch.setattr(db_utils, "database", True)
+    monkeypatch.setattr(db_utils, "_mirror_states", {}, raising=False)
+    old, release = asyncio.Event(), asyncio.Event()
+    path = tmp_path / "presets.json"
+    available = False
+
+    async def write(value, db):
+        if value == "old":
+            old.set()
+            await release.wait()
+        elif not available:
+            return False
+        path.write_text(value)
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", write)
+    db_utils.schedule_mongo_mirror("old", "presets")
+    await old.wait()
+    db_utils.schedule_mongo_mirror("latest", "presets")
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(*db_utils._PENDING_MIRRORS)
+    await asyncio.sleep(0)
+    assert not db_utils._PENDING_MIRRORS
+    assert not await db_utils.flush_mongo_mirrors()
+    available = True
+    assert await db_utils.flush_mongo_mirrors()
+    assert path.read_text() == "latest"

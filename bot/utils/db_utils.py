@@ -5,6 +5,8 @@ import pickle
 import threading
 import time
 from contextvars import ContextVar
+from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 from typing import Any
 
 from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, WriteConcernError
@@ -578,6 +580,7 @@ _mongo_store_seq: dict[str, int] = {}
 _mongo_store_latest: dict[str, tuple[int, bytes]] = {}
 _mongo_store_written_seq: dict[str, int] = {}
 _mongo_store_io_locks: dict[str, threading.Lock] = {}
+_scheduled_builtin_mirrors = WeakKeyDictionary()
 
 
 def _get_mongo_store_io_lock(store_name: str) -> threading.Lock:
@@ -657,6 +660,7 @@ def _flush_single_mongo_store(
 
 def _schedule_state_store_mirror_task(store_name: str, seq: int) -> None:
     """Schedule a non-blocking monotonic MongoDB mirror on the running event loop."""
+    _scheduled_builtin_mirrors.setdefault(asyncio.get_running_loop(), set()).add(store_name)
 
     async def _run() -> bool:
         try:
@@ -770,20 +774,62 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
         _schedule_state_store_mirror_task(db, seqs[db])
         return
 
-    async def _run() -> bool:
-        try:
-            return (await save2db2(data, db)) is not False
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            LOGS.warning(f"[db_utils] Mongo mirror failed for '{db}': {exc}")
-            return False
+    states = _mirror_states.setdefault(asyncio.get_running_loop(), {})
+    state = states.setdefault(db, _MirrorState())
+    state.generation += 1
+    state.payload = copy.deepcopy(data)
+    if state.task is None or state.task.done():
+        _start_mirror(db, state)
+
+
+@dataclass
+class _MirrorState:
+    generation: int = 0
+    acknowledged: int = 0
+    payload: Any = None
+    task: Any = None
+
+
+_mirror_states = WeakKeyDictionary()
+
+
+def _start_mirror(db, state):
+    async def write_latest():
+        while state.acknowledged < state.generation:
+            target, payload = state.generation, state.payload
+            try:
+                ok = await save2db2(payload, db) is not False
+            except Exception as exc:
+                LOGS.warning(f"Mongo mirror failed for '{db}': {type(exc).__name__}")
+                ok = False
+            if ok:
+                state.acknowledged = target
+            elif target == state.generation:
+                return False
+        state.payload = None
+        return True
 
     from bot.utils.bot_utils import track_background_task
 
-    task = track_background_task(_run(), name=f"mongo_mirror:{db}")
+    task = track_background_task(write_latest(), name=f"mongo_mirror:{db}")
+    state.task = task
     _PENDING_MIRRORS.add(task)
-    task.add_done_callback(_PENDING_MIRRORS.discard)
+
+    def done(finished):
+        _PENDING_MIRRORS.discard(finished)
+        if state.task is finished:
+            state.task = None
+
+    task.add_done_callback(done)
+
+
+def mongo_mirror_status(db):
+    if not database:
+        return "local"
+    if _has_unhydrated_mongo_keys(db):
+        return "pending"
+    state = _mirror_states.get(asyncio.get_running_loop(), {}).get(db)
+    return "pending" if state and state.acknowledged < state.generation else "acknowledged"
 
 
 async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
@@ -791,12 +837,22 @@ async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
 
     Returns True only when all pending mirror tasks completed cleanly without failure or timeout.
     """
-    if not _PENDING_MIRRORS:
-        return True
-    try:
-        cur_loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return True
+    cur_loop = asyncio.get_running_loop()
+    states = _mirror_states.get(cur_loop, {})
+    # Retry failures already present when the flush started.
+    if timeout > 0:
+        for db, state in states.items():
+            if state.acknowledged < state.generation and (state.task is None or state.task.done()):
+                _start_mirror(db, state)
+        with _mongo_store_seq_lock:
+            outstanding = {key: seq for key, (seq, _) in _mongo_store_latest.items()
+                           if key in _scheduled_builtin_mirrors.get(cur_loop, ())
+                           and _mongo_store_written_seq.get(key, 0) < seq}
+        if is_mongo_store_active():
+            for key, seq in outstanding.items():
+                if not any(t.get_loop() is cur_loop and not t.done() and
+                           t.get_name() == f"mongo_mirror:{key}" for t in _PENDING_MIRRORS):
+                    _schedule_state_store_mirror_task(key, seq)
 
     all_ok = True
     deadline = time.monotonic() + max(0.0, float(timeout))
@@ -832,7 +888,15 @@ async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
             )
             all_ok = False
             break
-    return all_ok
+    with _mongo_store_seq_lock:
+        builtin_dirty = is_mongo_store_active() and any(
+            key in _scheduled_builtin_mirrors.get(cur_loop, ())
+            and _mongo_store_written_seq.get(key, 0) < seq
+            for key, (seq, _) in _mongo_store_latest.items()
+        )
+    return all_ok and not builtin_dirty and all(
+        state.acknowledged >= state.generation for state in states.values()
+    )
 
 
 def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:

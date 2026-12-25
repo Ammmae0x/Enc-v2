@@ -36,6 +36,6 @@ def test_rolling_trends_accept_legacy_dates_and_inclusive_cutoffs(monkeypatch):
     assert month["daily"][0]["jobs"] == 1
     assert month["daily"][-1]["jobs"] == 4
     # Only successful rows are represented in preset efficiency trends.
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": [r for r in rows if r.get("status") != "failed"]})
+    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": rows})
     assert history_utils.compute_history_analytics("7d", now_ts=now.timestamp())["count"] == week["jobs"]
     assert history_utils.compute_history_analytics("30d", now_ts=now.timestamp())["count"] == month["jobs"]

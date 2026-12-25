@@ -971,6 +971,7 @@ def compute_history_analytics(
     window: str = "all",
     *,
     now_ts: float | None = None,
+    include_ranking_records: bool = False,
 ) -> dict[str, Any]:
     """Aggregate compression, throughput, per-preset breakdown, and best/worst records."""
     win = normalize_stats_window(window)
@@ -980,12 +981,26 @@ def compute_history_analytics(
     ref_now = time.time() if now_ts is None else float(now_ts)
 
     filtered: list[dict[str, Any]] = []
+    ranking_records = [] if include_ranking_records else None
     tz = get_display_tz() if cutoff_delta is not None else None
     for rec in records:
         if cutoff_delta is not None:
             ts = parse_history_timestamp(rec.get("timestamp"), tz=tz)
             if ts is None or not ref_now - cutoff_delta <= ts <= ref_now:
                 continue
+        # Preset efficiency includes the success rate, so its input also
+        # needs unsuccessful attempts within this same time window.
+        if ranking_records is not None:
+            ranking_records.append(rec)
+        # Match dashboard analytics and Wrapped: a failed/held/pending
+        # ledger row is not a completed encode. Missing legacy status is
+        # still accepted for older successful history records.
+        if (
+            rec.get("status", "completed") not in ("completed", "success")
+            or rec.get("success") is False
+            or rec.get("quarantined")
+        ):
+            continue
         filtered.append(rec)
 
     total_in = total_out = 0
@@ -1033,7 +1048,7 @@ def compute_history_analytics(
         group_list.append(g)
     group_list.sort(key=lambda x: x["in_bytes"], reverse=True)
 
-    return {
+    result = {
         "window": win,
         "count": len(filtered),
         "records": filtered,
@@ -1050,6 +1065,9 @@ def compute_history_analytics(
         "worst": worst_rec,
         "groups": group_list,
     }
+    if ranking_records is not None:
+        result["ranking_records"] = ranking_records
+    return result
 
 
 def format_history_stats_report(window: str = "all", *, now_ts: float | None = None) -> tuple[str, list[list[Any]]]:
@@ -1057,7 +1075,7 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
     from bot.utils.ui_utils import ui_button
 
     win = normalize_stats_window(window)
-    st = compute_history_analytics(win, now_ts=now_ts)
+    st = compute_history_analytics(win, now_ts=now_ts, include_ranking_records=True)
     win_lbl = {"7d": "Last 7 Days", "30d": "Last 30 Days", "all": "All Recorded"}[win]
 
     tab_row = [
@@ -1105,7 +1123,7 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         )
 
     from bot.utils.analytics_utils import rank_presets
-    leaders = rank_presets(st["records"])[:3]
+    leaders = rank_presets(st["ranking_records"])[:3]
     if leaders:
         lines.append("\n<b>Best presets by efficiency</b>")
         for row in leaders:

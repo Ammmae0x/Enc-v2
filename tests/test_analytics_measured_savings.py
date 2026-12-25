@@ -136,3 +136,35 @@ def test_history_chart_selects_scale_for_small_files(monkeypatch, tmp_path):
     history_utils.render_history_chart(str(tmp_path / "unknown.png"))
     assert not bars
     assert any("Storage change unknown" in text for text in labels)
+
+
+def test_telegram_history_stats_exclude_unsuccessful_rows(monkeypatch):
+    now = 1_800_000_000
+    base = {"timestamp": now, "preset": "fixture", "input_bytes": 100,
+            "output_bytes": 50, "media_seconds": 100, "encode_seconds": 50}
+    rows = [dict(base, name="legacy"), dict(base, name="modern", status="success")]
+    rows.extend(dict(base, name=name, input_bytes=10000, output_bytes=20000,
+                     media_seconds=10000, encode_seconds=1, **flags)
+                for name, flags in [("failed", {"status": "failed"}),
+                                    ("held", {"quarantined": True}),
+                                    ("failed flag", {"status": "completed", "success": False}),
+                                    ("pending", {"status": "queued"})])
+    monkeypatch.setattr(_bot, "encode_history", {"records": rows})
+    result = history_utils.compute_history_analytics("all", now_ts=now)
+    assert [row["name"] for row in result["records"]] == ["legacy", "modern"]
+    assert result["count"] == 2 and result["measured_size_jobs"] == 2
+    assert result["total_in"] == 200 and result["total_out"] == 100
+    assert result["saved_pct"] == 50 and result["avg_speed_x"] == 2
+    assert result["best"]["name"] == result["worst"]["name"] == "legacy"
+    assert result["groups"][0]["count"] == 2
+    dashboard = analytics_utils.analytics(rows, now=now)
+    for window in ("7d", "30d"):
+        stats = history_utils.compute_history_analytics(window, now_ts=now)
+        assert stats["count"] == dashboard["trends"][window]["jobs"] == 2
+        assert stats["measured_size_jobs"] == 2
+    monkeypatch.setattr(_bot, "encode_history", {"records": rows[2:]})
+    empty = history_utils.compute_history_analytics("all", now_ts=now)
+    assert empty["count"] == 0 and empty["saved_pct"] is None
+    assert empty["groups"] == [] and empty["best"] is None and empty["avg_speed_x"] == 0
+    report, _ = history_utils.format_history_stats_report("all", now_ts=now)
+    assert "No completed encodes" in report

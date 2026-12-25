@@ -867,6 +867,15 @@ def build_concat_args(list_file: str, out_path: str) -> list[str]:
     return argv
 
 
+def _sample_artifact_ready(path: str) -> bool:
+    """Validate a completed artifact's type and nonempty size in one stat."""
+    try:
+        st = os.stat(path)
+        return stat.S_ISREG(st.st_mode) and st.st_size > 0
+    except OSError:
+        return False
+
+
 async def _release_sample_scratch(seg_paths: list[str], list_file: str | None = None) -> None:
     """Release this run's temporary clips only after final packaging succeeds."""
     for scratch in (*seg_paths, *((list_file,) if list_file else ())):
@@ -931,7 +940,8 @@ async def generate_sample_montage(
                 faststart=total_segs == 1,
             )
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv), timeout=180.0)
-            if (rc != 0 or not await file_io(os.path.isfile, seg_path) or await file_io(os.path.getsize, seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
+            segment_ok = rc == 0 and await file_io(_sample_artifact_ready, seg_path)
+            if not segment_ok and allow_drawtext and is_drawtext_error(err_txt):
                 LOGS.warning("[sample_utils] drawtext failed at runtime; retrying segment without overlay: %s", err_txt.strip())
                 allow_drawtext = False
                 drawtext_fallback_used = True
@@ -949,8 +959,9 @@ async def generate_sample_montage(
                     faststart=total_segs == 1,
                 )
                 rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv_retry), timeout=180.0)
+                segment_ok = rc == 0 and await file_io(_sample_artifact_ready, seg_path)
 
-            if rc != 0 or not await file_io(os.path.isfile, seg_path) or await file_io(os.path.getsize, seg_path) == 0:
+            if not segment_ok:
                 raise RuntimeError(f"Sample segment {idx + 1} failed: {err_txt.strip() or f'exit {rc}'}")
             seg_paths.append(seg_path)
 
@@ -960,7 +971,7 @@ async def generate_sample_montage(
 
         if not opts.fast:
             if len(seg_paths) == 1:
-                _move_or_copy(seg_paths[0], out_path)
+                await file_io(_move_or_copy, seg_paths[0], out_path)
                 return out_path, segments, drawtext_fallback_used
 
             list_file = os.path.join(work_dir, "concat.txt")
@@ -974,7 +985,7 @@ async def generate_sample_montage(
                 await on_status("🎞 Stitching highlight clips into streaming MP4…")
             concat_argv = build_concat_args(list_file, out_path)
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(concat_argv), timeout=180.0)
-            if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
+            if rc != 0 or not await file_io(_sample_artifact_ready, out_path):
                 raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
             # The final MP4 is now complete. Release this run's scratch clips
             # before the potentially long upload, without touching its source.
@@ -997,7 +1008,7 @@ async def generate_sample_montage(
                 remux_copy.extend(["-an", "-c:v", "copy"])
             remux_copy.extend(["-movflags", "+faststart", out_path])
             rc, _, _ = await run_subprocess_exec(remux_copy, timeout=120.0)
-            if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+            if rc == 0 and await file_io(_sample_artifact_ready, out_path):
                 await _release_sample_scratch(seg_paths)
                 return out_path, segments, drawtext_fallback_used
             if has_audio and not opts.mute:
@@ -1008,10 +1019,10 @@ async def generate_sample_montage(
                     "-movflags", "+faststart", out_path,
                 ]
                 rc, _, _ = await run_subprocess_exec(remux_aac, timeout=120.0)
-                if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+                if rc == 0 and await file_io(_sample_artifact_ready, out_path):
                     await _release_sample_scratch(seg_paths)
                     return out_path, segments, drawtext_fallback_used
-            _move_or_copy(seg_paths[0], out_mkv)
+            await file_io(_move_or_copy, seg_paths[0], out_mkv)
             await _release_sample_scratch(seg_paths)
             return out_mkv, segments, drawtext_fallback_used
 
@@ -1026,7 +1037,7 @@ async def generate_sample_montage(
             await on_status("🎞 Stitching highlight clips into streaming MP4…")
         concat_argv = build_concat_args(list_file, out_path)
         rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
-        if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+        if rc == 0 and await file_io(_sample_artifact_ready, out_path):
             await _release_sample_scratch(seg_paths, list_file)
             return out_path, segments, drawtext_fallback_used
         if has_audio and not opts.mute:
@@ -1037,12 +1048,12 @@ async def generate_sample_montage(
                 "-movflags", "+faststart", out_path,
             ]
             rc_aac, _, _ = await run_subprocess_exec(concat_aac, timeout=180.0)
-            if rc_aac == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
+            if rc_aac == 0 and await file_io(_sample_artifact_ready, out_path):
                 await _release_sample_scratch(seg_paths, list_file)
                 return out_path, segments, drawtext_fallback_used
 
         rc_mkv, _, err_mkv = await run_subprocess_exec(build_concat_args(list_file, out_mkv), timeout=180.0)
-        if rc_mkv != 0 or not await file_io(os.path.isfile, out_mkv) or await file_io(os.path.getsize, out_mkv) == 0:
+        if rc_mkv != 0 or not await file_io(_sample_artifact_ready, out_mkv):
             raise RuntimeError(f"Sample concat failed: {err_mkv.strip() or err_txt.strip() or f'exit {rc_mkv}'}")
         await _release_sample_scratch(seg_paths, list_file)
         return out_mkv, segments, drawtext_fallback_used

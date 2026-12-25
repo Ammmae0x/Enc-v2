@@ -7,7 +7,9 @@
 
 # Tests, docs, and local scripts
 tests/
-scripts/
+# Auto-Sub executes this one standalone script; other developer scripts stay excluded.
+scripts/*
+!scripts/transcribe_video.py
 *.md
 LICENSE
 License

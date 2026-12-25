@@ -413,3 +413,28 @@ def test_memory_abort_breakdown_is_diagnostic_and_does_not_credit_cache(tmp_path
     assert available == 84  # Inactive file is still charged to the guard.
     detail = memory_abort_detail(available, 128*mib, tmp_path)
     assert detail == 'available=84.0 MiB, worker_tree=128.0 MiB, anon=300.0 MiB, file=500.0 MiB, inactive_file=400.0 MiB'
+
+
+def test_native_timeout_reports_only_stage_and_reason(tmp_path):
+    import subprocess
+    from scripts.transcribe_video import TranscriptionStageError, run_local_stage, WORKER_STAGE_CODES
+
+    private_command = ['whisper-cli', '-f', '/private/neutral.wav']
+    with patch('scripts.transcribe_video.subprocess.run', side_effect=subprocess.TimeoutExpired(private_command, 180)):
+        try:
+            run_local_stage('native inference', private_command, timeout=180, check=True)
+            assert False, 'expected failure'
+        except TranscriptionStageError as exc:
+            assert exc.worker_code == WORKER_STAGE_CODES[('native inference', 'timeout')]
+            assert str(exc) == 'native inference timeout'
+            assert '/private/' not in str(exc)
+
+
+def test_worker_stage_exit_is_specific_but_top_level_remains_failure(tmp_path):
+    from scripts.transcribe_video import TranscriptionStageError, WORKER_STAGE_CODES
+
+    args = ['neutral.wav', '--model', 'local-model', '--worker-output', str(tmp_path)]
+    with patch('scripts.transcribe_video.worker', side_effect=TranscriptionStageError('audio decoding', 'nonzero exit')), redirect_stderr(StringIO()) as err:
+        code = main(args)
+    assert code == WORKER_STAGE_CODES[('audio decoding', 'nonzero exit')]
+    assert err.getvalue().strip() == 'Transcription failed: audio decoding nonzero exit'

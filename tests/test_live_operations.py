@@ -136,7 +136,21 @@ async def test_cancel_job_keeps_consumer_alive(
     qid, other = (12, 1), (12, 2)
     _bot.queue.update({qid: ["episode 1"], other: ["episode 2"]})
     _bot.queue_meta[qid] = {"preset": "fast720"}
-    ctx = transcode.TranscodeJob(queue_id=qid, download=object(), _id="queue-fixture")
+    source = SimpleNamespace(chat_id=12, id=1, delete=AsyncMock())
+    progress = SimpleNamespace(chat_id=12, id=10, delete=AsyncMock())
+    log_progress = SimpleNamespace(chat_id=34, id=10, delete=AsyncMock())
+    ctx = transcode.TranscodeJob(
+        queue_id=qid, download=object(), _id="queue-fixture",
+        message=source, msg_p=progress, msg_t=progress, op=log_progress,
+    )
+    cancelled_updates = Mock()
+    monkeypatch.setattr(transcode.tg_gate, "cancel_progress", cancelled_updates)
+
+    async def execute(delete, **_kwargs):
+        assert not queue_lock.owned_by_current_task() and not batch_lock.owned_by_current_task()
+        await delete()
+
+    monkeypatch.setattr(transcode.tg_gate, "execute", execute)
     monkeypatch.setattr(api.einfo, "queue_id", qid)
     monkeypatch.setattr(
         api, "get_all_active_encoders", lambda: [SimpleNamespace(enc_id=ctx._id)] if stage == "encode" else []
@@ -166,6 +180,48 @@ async def test_cancel_job_keeps_consumer_alive(
         [qid, other] if not saved else [other, qid] if requeue else [other]
     )
     assert (qid in _bot.queue_meta) == (requeue or not saved)
+    assert progress.delete.await_count == int(saved)
+    assert log_progress.delete.await_count == int(saved)
+    assert cancelled_updates.call_count == 2 * int(saved)
+    source.delete.assert_not_awaited()
+
+
+async def test_cancel_progress_dedupes_and_ignores_source(monkeypatch):
+    source = SimpleNamespace(chat_id=12, id=1, delete=AsyncMock())
+    alias = SimpleNamespace(chat_id=12, id=1, delete=AsyncMock())
+    progress = SimpleNamespace(chat_id=12, id=10, delete=AsyncMock())
+    duplicate = SimpleNamespace(chat_id=12, id=10, delete=AsyncMock())
+    cancel = Mock()
+    monkeypatch.setattr(transcode.tg_gate, "cancel_progress", cancel)
+
+    async def execute(delete, **_kwargs):
+        await delete()
+
+    monkeypatch.setattr(transcode.tg_gate, "execute", execute)
+    await job_control._delete_cancelled_progress(
+        SimpleNamespace(message=source, msg_p=progress, op=duplicate)
+    )
+    await job_control._delete_cancelled_progress(
+        SimpleNamespace(message=source, msg_p=source, op=alias)
+    )
+    progress.delete.assert_awaited_once()
+    for message in (source, alias, duplicate):
+        message.delete.assert_not_awaited()
+    cancel.assert_called_once_with(progress)
+
+
+async def test_cancel_progress_deletion_failure_is_best_effort(monkeypatch):
+    progress = SimpleNamespace(chat_id=12, id=10, delete=AsyncMock(side_effect=OSError))
+    log = SimpleNamespace(chat_id=34, id=10, delete=AsyncMock())
+    monkeypatch.setattr(transcode.tg_gate, "cancel_progress", Mock())
+
+    async def execute(delete, **_kwargs):
+        await delete()
+
+    monkeypatch.setattr(transcode.tg_gate, "execute", execute)
+    await job_control._delete_cancelled_progress(SimpleNamespace(msg_p=progress, op=log))
+    progress.delete.assert_awaited_once()
+    log.delete.assert_awaited_once()
 
 
 def form(raw, *, compressed=False, **fields):

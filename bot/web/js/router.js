@@ -1,7 +1,7 @@
 import { req, reqSnapshot } from "./api.js";
 import { clearProgressMotion } from "./charts.js";
 import { LIVE, S, VIEWS, dashboardPrivacyProjection } from "./store.js";
-import { $, btn, el, fmtBytes, fmtDur, icon, setMoreOpen, setMoreTrigger, toast, tone } from "./ui.js";
+import { $, btn, diskDisplayMetrics, el, fmtBytes, fmtDur, icon, setMoreOpen, setMoreTrigger, toast, tone } from "./ui.js";
 import { renderHistory, stopHistoryThumbWork } from "./views/history.js";
 import { analyticsCard, renderOps, renderQuarantine, webhookCard } from "./views/ops.js";
 import { renderOverview } from "./views/overview.js";
@@ -27,15 +27,18 @@ const updateChrome = (ov, offline = false) => {
  setP($("mb-state-pill"), $("mb-state-text"), lbl, cls);
  $("sb-live").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
  const ram = Number(ov.memory?.pct || 0);
- const dsk = Number(ov.disk?.pct ?? (ov.disk?.limit_bytes ? (100 * ov.disk.used_bytes) / ov.disk.limit_bytes : 0));
- const dFree = ov.disk?.free_bytes ?? Math.max(0, (ov.disk?.limit_bytes || 0) - (ov.disk?.used_bytes || 0));
+ const { pct: dsk, free: dFree } = diskDisplayMetrics(ov.disk);
+ const dskLabel = dsk == null ? "—" : dsk.toFixed(0) + "%";
  $("mini-ram-txt").textContent = `${ram.toFixed(0)}% · ${fmtBytes(ov.memory?.used_bytes)}`;
  $("mini-ram-bar").value = ram;
  $("mini-ram-bar").className = "mini-bar " + tone(ram);
- $("mini-disk-txt").textContent = `${dsk.toFixed(0)}% · ${fmtBytes(dFree)} free`;
- $("mini-disk-bar").value = dsk;
- $("mini-disk-bar").className = "mini-bar " + tone(dsk);
- $("sheet-meters").replaceChildren(el("span", "num", `RAM ${ram.toFixed(0)}%`), el("span", "num", `Disk ${dsk.toFixed(0)}%`));
+ $("mini-disk-txt").textContent = `${dskLabel} · ${dFree == null ? "Free space unavailable" : fmtBytes(dFree) + " free"}`;
+ $("mini-disk-bar").hidden = dsk == null;
+ if (dsk != null) {
+  $("mini-disk-bar").value = dsk;
+  $("mini-disk-bar").className = "mini-bar " + tone(dsk);
+ }
+ $("sheet-meters").replaceChildren(el("span", "num", `RAM ${ram.toFixed(0)}%`), el("span", "num", `Disk ${dskLabel}`));
  for (const [id, n, c] of [["queue", ov.queue_length, ""], ["quarantine", ov.quarantine_count, ov.quarantine_count ? "warn" : ""], ["ops", ov.error_ring_count, ov.error_ring_count ? "crit" : ""]]) {
   if (badges[id]) { badges[id].hidden = !n; badges[id].textContent = String(n || 0); badges[id].className = "nav-badge " + c; }
  }

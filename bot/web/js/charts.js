@@ -1,14 +1,12 @@
 import { $, el, safePct, svg, tone } from "./ui.js";
 
 const svgGauge = (pct) => {
- const val = safePct(pct), r = 24, c = 2 * Math.PI * r;
- const s = svg("svg", { viewBox: "0 0 64 64", class: "gauge-svg", role: "img", "aria-label": `${val.toFixed(1)}%` });
- s.append(
-  svg("circle", { cx: 32, cy: 32, r, class: "gauge-track" }),
-  svg("circle", { cx: 32, cy: 32, r, class: "gauge-arc " + tone(val), "stroke-dasharray": c.toFixed(2), "stroke-dashoffset": (c * (1 - val / 100)).toFixed(2) })
- );
+ const val = safePct(pct), unknown = pct == null, r = 24, c = 2 * Math.PI * r;
+ const s = svg("svg", { viewBox: "0 0 64 64", class: "gauge-svg", role: "img", "aria-label": unknown ? "Usage unavailable" : `${val.toFixed(1)}%` });
+ s.append(svg("circle", { cx: 32, cy: 32, r, class: "gauge-track" }));
+ if (!unknown) s.append(svg("circle", { cx: 32, cy: 32, r, class: "gauge-arc " + tone(val), "stroke-dasharray": c.toFixed(2), "stroke-dashoffset": (c * (1 - val / 100)).toFixed(2) }));
  const tx = svg("text", { x: 32, y: 32, class: "gauge-txt num" });
- tx.textContent = Math.round(val) + "%";
+ tx.textContent = unknown ? "—" : Math.round(val) + "%";
  s.append(tx);
  return s;
 };

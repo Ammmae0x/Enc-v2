@@ -2,7 +2,7 @@ import { mutate } from "../api.js";
 import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
 import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
 import { S } from "../store.js";
-import { $, btn, confirmDialog, el, fmtBytes, fmtDur, fmtNum, titleCase } from "../ui.js";
+import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, titleCase } from "../ui.js";
 import { compareFrames } from "./studio.js";
 
 function nsfwScanLabel(scan) {
@@ -142,13 +142,12 @@ function renderOverview(d) {
  mTxt.append(el("div", "kpi-val num", fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
  mBody.append(svgGauge(ramPct), mTxt);
  mCard.append(mHead, mBody, svgSpark(S.ramRing, ramPct));
- const dPct = Number(d.disk?.pct ?? (d.disk?.limit_bytes ? (100 * d.disk.used_bytes) / d.disk.limit_bytes : 0));
- const dFree = d.disk?.free_bytes ?? Math.max(0, (d.disk?.limit_bytes || 0) - (d.disk?.used_bytes || 0));
+ const { pct: dPct, free: dFree } = diskDisplayMetrics(d.disk);
  const dCard = el("article", "card");
  const separateVolumes = Array.isArray(d.disk?.volumes) ? d.disk.volumes : [];
  dCard.append(el("div", "card-label", separateVolumes.length ? "Disk Space · App" : "Disk Space"));
  const dBody = el("div", "kpi-body"), dTxt = el("div");
- dTxt.append(el("div", "kpi-val num", fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
+ dTxt.append(el("div", "kpi-val num", dFree == null ? "Free space unavailable" : fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
  dBody.append(svgGauge(dPct), dTxt);
  dCard.append(dBody);
  for (const volume of separateVolumes) {

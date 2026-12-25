@@ -226,6 +226,7 @@ def _early_autosub_profile(ctx):
 async def _prepare_low_ram_autosub(ctx):
     """Stage explicit Low RAM Soft subtitles before probes and lookahead."""
     from bot.utils import autosub_utils
+    from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import hold_background_prefetch
 
     model_profile = _early_autosub_profile(ctx)
@@ -236,6 +237,12 @@ async def _prepare_low_ram_autosub(ctx):
     tc.LOGS.info("[autosub] Preparing explicit %s Soft subtitles before video analysis.", model_profile)
     try:
         async with hold_background_prefetch(ctx.queue_id):
+            # Stage 3 may own Pillow/FFmpeg and cached media for the previous
+            # job. Drain it instead of starting an STT worker in parallel.
+            # The single foreground job owns new pipeline submissions.
+            if upload_pipeline.is_active:
+                tc.LOGS.info("[autosub] Waiting for prior delivery to release its stage resources.")
+                await upload_pipeline.wait_until_idle()
             srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile=model_profile)
         ctx._autosub_srt_path = srt
         ctx._autosub_tmp_dir = directory
@@ -1587,19 +1594,88 @@ async def encode_media(ctx: tc.TranscodeJob):
                 return
 
             exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-            ctx.encode, stdout, stderr, cmd, ctx.hw_fallback_used = await tc.execute_encode_with_fallback(
-                cmd=cmd,
-                dl=ctx.dl,
-                out=ctx.out,
-                enc_id=ctx._id,
-                sender=ctx.sender,
-                sender_id=ctx.sender_id,
-                msg_t=ctx.msg_t,
-                op=ctx.op,
-                input_duration=ctx.input_duration,
-                stime=ctx._set,
-                **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
-            )
+            _ram_stats = {
+                "peak_cgroup_mb": 0.0,
+                "peak_anon_mb": 0.0,
+                "peak_ffmpeg_rss_mb": 0.0,
+                "oom_events_delta": 0,
+            }
+            _stop_ram_sample = tc.asyncio.Event()
+
+            async def _sample_encode_ram() -> None:
+                from bot.utils.memory_forensics import record_blackbox_sample
+                from bot.utils.telemetry import (
+                    _read_proc_smaps_rollup,
+                    read_container_memory,
+                )
+
+                base_oom: int | None = None
+
+                def _tick() -> None:
+                    nonlocal base_oom
+                    mem = read_container_memory()
+                    used_mb = round(float(mem.get("used_bytes", 0) or 0) / 1048576.0, 1)
+                    stat = mem.get("stat") if isinstance(mem.get("stat"), dict) else {}
+                    anon_mb = round(float(stat.get("anon", 0) or 0) / 1048576.0, 1)
+                    ev = mem.get("events") if isinstance(mem.get("events"), dict) else {}
+                    oom_total = int(ev.get("oom", 0) or 0) + int(ev.get("oom_kill", 0) or 0)
+                    if base_oom is None:
+                        base_oom = oom_total
+                    _ram_stats["peak_cgroup_mb"] = max(_ram_stats["peak_cgroup_mb"], used_mb)
+                    _ram_stats["peak_anon_mb"] = max(_ram_stats["peak_anon_mb"], anon_mb)
+                    _ram_stats["oom_events_delta"] = max(
+                        _ram_stats["oom_events_delta"],
+                        max(0, oom_total - base_oom),
+                    )
+                    try:
+                        from bot.workers.encoders.encode import get_all_active_encoders
+
+                        ff_rss = 0
+                        for enc in get_all_active_encoders():
+                            proc = getattr(enc, "process", None)
+                            pid = getattr(proc, "pid", None)
+                            if isinstance(pid, int) and pid > 0:
+                                ff_rss += int(_read_proc_smaps_rollup(pid).get("Rss", 0))
+                        ff_mb = round(ff_rss / 1048576.0, 1)
+                        _ram_stats["peak_ffmpeg_rss_mb"] = max(_ram_stats["peak_ffmpeg_rss_mb"], ff_mb)
+                    except Exception:
+                        pass
+                    record_blackbox_sample(mem)
+
+                while not _stop_ram_sample.is_set():
+                    try:
+                        await tc.asyncio.to_thread(_tick)
+                    except Exception:
+                        pass
+                    try:
+                        await tc.asyncio.wait_for(_stop_ram_sample.wait(), timeout=2.0)
+                    except TimeoutError:
+                        continue
+
+            _ram_task = tc.asyncio.create_task(_sample_encode_ram())
+            try:
+                ctx.encode, stdout, stderr, cmd, ctx.hw_fallback_used = await tc.execute_encode_with_fallback(
+                    cmd=cmd,
+                    dl=ctx.dl,
+                    out=ctx.out,
+                    enc_id=ctx._id,
+                    sender=ctx.sender,
+                    sender_id=ctx.sender_id,
+                    msg_t=ctx.msg_t,
+                    op=ctx.op,
+                    input_duration=ctx.input_duration,
+                    stime=ctx._set,
+                    **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+                )
+            finally:
+                _stop_ram_sample.set()
+                try:
+                    await _ram_task
+                except (tc.asyncio.CancelledError, Exception):
+                    _ram_task.cancel()
+                    await tc.asyncio.gather(_ram_task, return_exceptions=True)
+                if isinstance(ctx.decisions, dict):
+                    ctx.decisions.update(_ram_stats)
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:
@@ -2185,19 +2261,25 @@ async def encode_media(ctx: tc.TranscodeJob):
         if job_timeline.is_enabled() and jid:
             enc_ms = _encode_duration_ms(ctx)
             saved_pct = round(((_sg_in_b - _sg_out_b) / _sg_in_b) * 100.0, 1) if _sg_in_b > 0 and _sg_out_b > 0 else None
+            dec = ctx.decisions if isinstance(ctx.decisions, dict) else {}
+            tl_meta = {
+                "name": str(ctx.name or ""),
+                "preset": ctx._job_preset_name,
+                "input_bytes": _sg_in_b or None,
+                "output_bytes": _sg_out_b or None,
+                "saved_pct": saved_pct,
+            }
+            for _rk in ("peak_cgroup_mb", "peak_anon_mb", "peak_ffmpeg_rss_mb", "oom_events_delta"):
+                if _rk in dec:
+                    tl_meta[_rk] = dec[_rk]
             await tc.asyncio.to_thread(
                 job_timeline.record_event,
                 jid,
                 "encoded",
                 duration_ms=enc_ms,
+                peak_ram_mb=dec.get("peak_cgroup_mb") or None,
                 ffmpeg_args=ctx.nani,
-                meta={
-                    "name": str(ctx.name or ""),
-                    "preset": ctx._job_preset_name,
-                    "input_bytes": _sg_in_b or None,
-                    "output_bytes": _sg_out_b or None,
-                    "saved_pct": saved_pct,
-                },
+                meta=tl_meta,
                 persist=True,
             )
     except Exception as _mos_enc_exc:  # noqa: BLE001

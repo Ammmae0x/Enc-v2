@@ -14,18 +14,18 @@ from bot.utils.tg_gate import TelegramMediaGate
 
 
 def test_wzgram_media_session_idle_timeout_default_without_clobbering_override():
-    """bot/__init__.py must set WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT=3600 before pyrogram loads without clobbering overrides."""
+    """bot/__init__.py must set WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT=180 before pyrogram loads without clobbering overrides."""
     # Check ordering directly in bot/__init__.py source
     with open("bot/__init__.py", "r", encoding="utf-8") as fh:
         init_src = fh.read()
-    pos_setdefault = init_src.find('os.environ.setdefault("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", "3600")')
+    pos_setdefault = init_src.find('os.environ.setdefault("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", "180")')
     pos_wzgram = init_src.find("from wzgram import")
     pos_pyrogram = init_src.find("from pyrogram import")
     assert pos_setdefault != -1
     assert pos_setdefault < pos_wzgram
     assert pos_setdefault < pos_pyrogram
 
-    # Fresh interpreter subprocess without env var -> defaults to "3600"
+    # Fresh interpreter subprocess without env var -> defaults to "180"
     env_clean = os.environ.copy()
     env_clean.pop("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", None)
     res_default = subprocess.run(
@@ -35,7 +35,7 @@ def test_wzgram_media_session_idle_timeout_default_without_clobbering_override()
         env=env_clean,
         check=True,
     )
-    assert res_default.stdout.strip().splitlines()[-1] == "3600"
+    assert res_default.stdout.strip().splitlines()[-1] == "180"
 
     # Fresh interpreter subprocess with explicit override -> preserved untouched
     env_override = os.environ.copy()

@@ -303,7 +303,7 @@ def _find_ffmpeg_token_index(tokens: list[str]) -> int | None:
     return None
 
 
-def build_oom_hevc_command(cmd):
+def build_oom_hevc_command(cmd, *, memory_limit_bytes=None):
     """Translate a single SVT output while retaining stream maps and filters."""
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         return None
@@ -320,8 +320,26 @@ def build_oom_hevc_command(cmd):
             or (str(v).lower().startswith(("-c:v:", "-codec:v:")) and str(argv[i + 1]).lower() != "copy")
         )
     ]
-    if len(codecs) != 1 or argv[codecs[0] + 1].lower() != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
+    ff_idx = _find_ffmpeg_token_index(argv)
+    if len(codecs) != 1 or argv[codecs[0] + 1].lower() != "libsvtav1" or ff_idx is None:
         return None
+    if memory_limit_bytes is None:
+        try:
+            from bot.utils.telemetry import read_container_memory
+
+            mem = read_container_memory(require_explicit_limit=True)
+            memory_limit_bytes = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        except Exception:
+            memory_limit_bytes = None
+    ultra_low = bool(
+        isinstance(memory_limit_bytes, (int, float)) and 0 < memory_limit_bytes <= (1024**3)
+    )
+    pix_fmt = "yuv420p" if ultra_low else "yuv420p10le"
+    x265_params = (
+        "pools=1:frame-threads=1:rc-lookahead=10"
+        if ultra_low
+        else "pools=1:frame-threads=1:rc-lookahead=12"
+    )
     result = []
     skip = {"-svtav1-params", "-preset", "-crf", "-pix_fmt", "-profile:v", "-tier", "-level:v",
             "-qp", "-b:v", "-tile_columns", "-tile_rows", "-la_depth", "-sc_detection", "-hielevel"}
@@ -329,12 +347,14 @@ def build_oom_hevc_command(cmd):
     while i < len(argv):
         if i == codecs[0]:
             result.extend(["-threads", "2", "-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
-                           "yuv420p10le", "-x265-params", "pools=1:frame-threads=1:rc-lookahead=12"])
+                           pix_fmt, "-x265-params", x265_params])
             i += 2
         elif argv[i].lower() in skip:
             i += 2
         else:
             result.append(argv[i])
+            if ultra_low and i == ff_idx:
+                result.extend(["-threads:v", "2", "-filter_threads", "1", "-filter_complex_threads", "1"])
             i += 1
     return shlex.join(result) if isinstance(cmd, str) else result
 
@@ -748,15 +768,15 @@ def apply_cgroup_tune(
         except ValueError:
             pass
 
-    flt_t = min(2, vcpus)
+    flt_t = 1 if ultra_low_ram else min(2, vcpus)
     if filter_thread_val_indices:
         for ft_idx in filter_thread_val_indices:
             try:
                 cur_ft = int(rewritten[ft_idx])
-                if cur_ft <= 0 or cur_ft > vcpus:
-                    rewritten[ft_idx] = str(vcpus)
-                    if f"filter_threads={vcpus}" not in notes:
-                        notes.append(f"filter_threads={vcpus}")
+                if cur_ft <= 0 or cur_ft > flt_t:
+                    rewritten[ft_idx] = str(flt_t)
+                    if f"filter_threads={flt_t}" not in notes:
+                        notes.append(f"filter_threads={flt_t}")
             except ValueError:
                 pass
     elif has_vf:
@@ -767,10 +787,10 @@ def apply_cgroup_tune(
         for fct_idx in filter_complex_thread_val_indices:
             try:
                 cur_fct = int(rewritten[fct_idx])
-                if cur_fct <= 0 or cur_fct > vcpus:
-                    rewritten[fct_idx] = str(vcpus)
-                    if f"filter_complex_threads={vcpus}" not in notes:
-                        notes.append(f"filter_complex_threads={vcpus}")
+                if cur_fct <= 0 or cur_fct > flt_t:
+                    rewritten[fct_idx] = str(flt_t)
+                    if f"filter_complex_threads={flt_t}" not in notes:
+                        notes.append(f"filter_complex_threads={flt_t}")
             except ValueError:
                 pass
     elif has_fc:
@@ -779,14 +799,47 @@ def apply_cgroup_tune(
 
     if target_vcodec in ("libx264", "libx264rgb"):
         lookahead_threads = 1 if ultra_low_ram else min(2, vcpus) if low_ram else vcpus
+        x264_caps = {"threads": vcpus, "lookahead-threads": lookahead_threads}
+        if ultra_low_ram:
+            x264_caps["rc-lookahead"] = 12
         for idx in x264_indices:
             capped, changed = _cap_colon_param_ints(
-                rewritten[idx + 1], {"threads": vcpus, "lookahead-threads": lookahead_threads},
+                rewritten[idx + 1],
+                x264_caps,
                 normalize_underscores=True,
+                zero_valid=("rc-lookahead",) if ultra_low_ram else (),
             )
             if changed:
                 rewritten[idx + 1] = capped
                 notes.append(f"x264:{':'.join(changed)}")
+            if ultra_low_ram:
+                merged, added = _merge_colon_params(
+                    rewritten[idx + 1],
+                    [("lookahead-threads", "1"), ("rc-lookahead", "12")],
+                )
+                if added:
+                    rewritten[idx + 1] = merged
+                    notes.append(f"x264:{':'.join(added)}")
+        if ultra_low_ram:
+            rc_la_idx = None
+            for tok_i in range(len(rewritten) - 1):
+                if rewritten[tok_i].lower() == "-rc-lookahead":
+                    rc_la_idx = tok_i + 1
+                    break
+            if rc_la_idx is not None:
+                try:
+                    if int(rewritten[rc_la_idx]) > 12 or int(rewritten[rc_la_idx]) < 0:
+                        rewritten[rc_la_idx] = "12"
+                        notes.append("x264:rc-lookahead=12")
+                except ValueError:
+                    pass
+            else:
+                inject.extend(["-rc-lookahead", "12"])
+                if not x264_indices:
+                    notes.append("x264:rc-lookahead=12")
+            if not x264_indices:
+                inject.extend(["-x264-params", "lookahead-threads=1:rc-lookahead=12"])
+                notes.append("x264:lookahead-threads=1")
 
     if "x265" in target_vcodec:
         frame_threads = 1 if ultra_low_ram else min(2, vcpus)
@@ -829,8 +882,16 @@ def apply_cgroup_tune(
     if "svtav1" in target_vcodec:
         svt_lp = 1 if ultra_low_ram else vcpus
         svt_defaults = [("lp", str(svt_lp))]
+        svt_caps = {"lp": svt_lp}
+        if ultra_low_ram:
+            svt_defaults.append(("lookahead", "8"))
+            svt_caps["lookahead"] = 8
         if svt_idx is not None and svt_idx + 1 < len(rewritten):
-            capped_svt, capped_parts = _cap_colon_param_ints(rewritten[svt_idx + 1], {"lp": svt_lp})
+            capped_svt, capped_parts = _cap_colon_param_ints(
+                rewritten[svt_idx + 1],
+                svt_caps,
+                zero_valid=("lookahead",) if ultra_low_ram else (),
+            )
             if capped_parts:
                 rewritten[svt_idx + 1] = capped_svt
                 notes.append(f"svtav1:{':'.join(capped_parts)}")
@@ -839,8 +900,40 @@ def apply_cgroup_tune(
                 rewritten[svt_idx + 1] = merged
                 notes.append(f"svtav1:{':'.join(added)}")
         else:
-            inject.extend(["-svtav1-params", f"lp={svt_lp}"])
-            notes.append(f"svtav1:lp={svt_lp}")
+            params_str = ":".join(f"{k}={v}" for k, v in svt_defaults)
+            inject.extend(["-svtav1-params", params_str])
+            notes.append(f"svtav1:{params_str}")
+
+    if ultra_low_ram and "libaom" in target_vcodec:
+        aom_notes: list[str] = []
+        lag_idx = next(
+            (i + 1 for i in range(len(rewritten) - 1) if rewritten[i].lower() == "-lag-in-frames"),
+            None,
+        )
+        if lag_idx is not None:
+            try:
+                cur_lag = int(rewritten[lag_idx])
+                if cur_lag <= 0 or cur_lag > 8:
+                    rewritten[lag_idx] = "8"
+                    aom_notes.append("lag-in-frames=8")
+            except ValueError:
+                pass
+        else:
+            inject.extend(["-lag-in-frames", "8"])
+            aom_notes.append("lag-in-frames=8")
+        row_mt_idx = next(
+            (i + 1 for i in range(len(rewritten) - 1) if rewritten[i].lower() == "-row-mt"),
+            None,
+        )
+        if row_mt_idx is not None:
+            if rewritten[row_mt_idx] != "0":
+                rewritten[row_mt_idx] = "0"
+                aom_notes.append("row-mt=0")
+        else:
+            inject.extend(["-row-mt", "0"])
+            aom_notes.append("row-mt=0")
+        if aom_notes:
+            notes.append(f"aom:{':'.join(aom_notes)}")
 
     if not notes:
         return (sanitize_ffmpeg_template(cmd) if not is_list else cmd), None

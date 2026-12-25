@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import math
 import os
 import shutil
@@ -25,6 +27,22 @@ from bot.utils.ui_utils import (
 _UNLIMITED_MEM_THRESHOLD = 1 << 50
 _cpu_sample_lock = threading.Lock()
 _prev_cpu_samples: dict[tuple[str, str], tuple[int, float]] = {}
+_mem_cache_lock = threading.Lock()
+_mem_cache: dict[tuple[str, str, bool], tuple[float, dict[str, Any]]] = {}
+_mem_ewma_pressure: dict[tuple[str, str, bool], float] = {}
+_libc_lock = threading.Lock()
+_libc_handle: Any = False
+
+_CGROUP_V2_STAT_KEYS = (
+    "anon",
+    "file",
+    "inactive_file",
+    "active_file",
+    "kernel_stack",
+    "slab_reclaimable",
+    "slab_unreclaimable",
+    "shmem",
+)
 
 
 def _read_first_line(path: str) -> str | None:
@@ -49,6 +67,74 @@ def _read_cgroup_stat_value(path: str, key: str) -> int:
     except (OSError, ValueError, TypeError):
         pass
     return 0
+
+
+_DEFAULT_READ_CGROUP_STAT_VALUE = _read_cgroup_stat_value
+
+
+def _read_cgroup_stat_map(path: str, keys: tuple[str, ...] = _CGROUP_V2_STAT_KEYS) -> dict[str, int]:
+    """Parse multiple keys from a cgroup stat/events file in a single pass."""
+    result = {k: 0 for k in keys}
+    if _read_cgroup_stat_value is not _DEFAULT_READ_CGROUP_STAT_VALUE:
+        for k in keys:
+            result[k] = max(0, int(_read_cgroup_stat_value(path, k) or 0))
+        return result
+    wanted = set(keys)
+    try:
+        if not os.path.isfile(path):
+            return result
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] in wanted:
+                    try:
+                        result[parts[0]] = max(0, int(parts[1]))
+                    except (ValueError, TypeError):
+                        pass
+    except OSError:
+        pass
+    return result
+
+
+def _read_cgroup_pressure(path: str) -> dict[str, dict[str, float]] | None:
+    """Parse Linux PSI `memory.pressure` (`some`/`full` `avg10/60/300`)."""
+    try:
+        if not os.path.isfile(path):
+            return None
+        out: dict[str, dict[str, float]] = {}
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.strip().split()
+                if not parts or parts[0] not in ("some", "full"):
+                    continue
+                bucket: dict[str, float] = {}
+                for token in parts[1:]:
+                    if "=" not in token:
+                        continue
+                    k, v = token.split("=", 1)
+                    if k in ("avg10", "avg60", "avg300"):
+                        try:
+                            bucket[k] = round(max(0.0, float(v)), 2)
+                        except ValueError:
+                            pass
+                if bucket:
+                    out[parts[0]] = bucket
+        return out or None
+    except OSError:
+        return None
+
+
+def _read_optional_int(path: str) -> int | None:
+    raw = _read_first_line(path)
+    if raw is None or raw.lower() == "max":
+        return None
+    try:
+        return max(0, int(raw))
+    except (ValueError, TypeError):
+        return None
+
+
+_DEFAULT_READ_FIRST_LINE = _read_first_line
 
 
 def _resolve_self_cgroup_dirs(default_v2: str, default_v1: str) -> tuple[str, str]:
@@ -80,6 +166,9 @@ def _resolve_self_cgroup_dirs(default_v2: str, default_v1: str) -> tuple[str, st
     return v2_dir, v1_dir
 
 
+_DEFAULT_RESOLVE_SELF_CGROUP_DIRS = _resolve_self_cgroup_dirs
+
+
 def require_encode_probe_headroom(memory: dict[str, Any], minimum_mb: int = 128) -> None:
     """Refuse a disposable encoder when its known memory budget is tight.
 
@@ -104,17 +193,41 @@ def require_encode_probe_headroom(memory: dict[str, Any], minimum_mb: int = 128)
         )
 
 
+def _attach_smoothed_pressure(key: tuple[str, str, bool], row: dict[str, Any]) -> dict[str, Any]:
+    raw_p = float(row.get("pressure_pct", row.get("pct", 0.0)) or 0.0)
+    with _mem_cache_lock:
+        prev = _mem_ewma_pressure.get(key)
+        smoothed = raw_p if prev is None else (0.35 * raw_p + 0.65 * prev)
+        _mem_ewma_pressure[key] = smoothed
+    row["smoothed_pressure_pct"] = round(smoothed, 1)
+    return row
+
+
 def read_container_memory(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
     cgroup_v1_dir: str = "/sys/fs/cgroup/memory",
     require_explicit_limit: bool = False,
+    cache_ttl_s: float = 0.0,
 ) -> dict[str, Any]:
     """Read container memory (cgroup v2/v1, then host fallback).
 
     For an optional resource expansion, require an actual finite cgroup limit
     and do not give credit for reclaimable cache or unavailable host memory.
     """
+    cache_key = (cgroup_v2_dir, cgroup_v1_dir, bool(require_explicit_limit))
+    now_mono = time.monotonic()
+    use_cache = (
+        cache_ttl_s > 0.0
+        and _read_first_line is _DEFAULT_READ_FIRST_LINE
+        and _read_cgroup_stat_value is _DEFAULT_READ_CGROUP_STAT_VALUE
+        and _resolve_self_cgroup_dirs is _DEFAULT_RESOLVE_SELF_CGROUP_DIRS
+    )
+    if use_cache:
+        with _mem_cache_lock:
+            cached = _mem_cache.get(cache_key)
+            if cached is not None and (now_mono - cached[0]) < cache_ttl_s:
+                return dict(cached[1])
 
     vm = psutil.virtual_memory()
     host_total = max(1, int(getattr(vm, "total", 0) or 1))
@@ -147,21 +260,31 @@ def read_container_memory(
             continue
         try:
             raw_used_b = max(0, int(v2_cur_raw))
-            inactive_file = _read_cgroup_stat_value(
-                os.path.join(directory, "memory.stat"), "inactive_file"
-            )
+            stat_map = _read_cgroup_stat_map(os.path.join(directory, "memory.stat"))
+            inactive_file = stat_map["inactive_file"]
             used_b = max(0, raw_used_b - inactive_file)
             parsed_lim = 0 if v2_max_raw.lower() == "max" else int(v2_max_raw)
             finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
             if require_explicit_limit and not finite_limit:
                 continue
             limit_b = max(1, min(parsed_lim, host_total) if finite_limit else host_total)
-            free_b = min(max(0, limit_b - used_b), host_avail)
             if require_explicit_limit:
+                effective_used = raw_used_b
                 free_b = min(max(0, limit_b - raw_used_b), host_avail)
-            pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
+            else:
+                effective_used = used_b
+                free_b = min(max(0, limit_b - used_b), host_avail)
+            pct = min(100.0, max(0.0, (effective_used / limit_b) * 100.0))
+            events = _read_cgroup_stat_map(
+                os.path.join(directory, "memory.events"),
+                ("high", "max", "oom", "oom_kill"),
+            )
+            peak_b = _read_optional_int(os.path.join(directory, "memory.peak"))
+            swap_b = _read_optional_int(os.path.join(directory, "memory.swap.current"))
+            psi = _read_cgroup_pressure(os.path.join(directory, "memory.pressure"))
             row = {
-                "used_bytes": used_b,
+                "used_bytes": effective_used,
+                "raw_used_bytes": raw_used_b,
                 "limit_bytes": limit_b,
                 "free_bytes": free_b,
                 "available_bytes": free_b,
@@ -169,6 +292,11 @@ def read_container_memory(
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
                 "explicit_limit": finite_limit,
+                "stat": stat_map,
+                "events": events,
+                "peak_bytes": peak_b,
+                "swap_bytes": swap_b,
+                "psi": psi,
             }
             if finite_limit:
                 finite_v2.append(row)
@@ -176,63 +304,294 @@ def read_container_memory(
                 unlimited_v2 = row
         except (ValueError, TypeError):
             continue
+    result: dict[str, Any] | None = None
     if finite_v2:
         # Peak allocation is bounded by the smallest configured limit, even
         # when a larger ancestor is the current free-memory bottleneck.
-        row = dict(min(finite_v2, key=lambda row: row["available_bytes"]))
+        row = dict(min(finite_v2, key=lambda r: r["available_bytes"]))
         row["effective_limit_bytes"] = min(item["limit_bytes"] for item in finite_v2)
         # Percentage-based admission guards also need the most saturated
         # ancestor, which may not be the absolute free-memory bottleneck.
         row["pressure_pct"] = max(item["pct"] for item in finite_v2)
-        return row
-    if unlimited_v2 is not None:
-        return unlimited_v2
+        result = _attach_smoothed_pressure(cache_key, row)
+    elif unlimited_v2 is not None:
+        result = _attach_smoothed_pressure(cache_key, dict(unlimited_v2))
 
     # 2. cgroup v1: memory.usage_in_bytes - total_inactive_file & memory.limit_in_bytes
-    v1_cur_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.usage_in_bytes"))
-    v1_max_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.limit_in_bytes"))
-    if v1_cur_raw is not None and v1_max_raw is not None:
-        try:
-            raw_used_b = max(0, int(v1_cur_raw))
-            inactive_file = _read_cgroup_stat_value(
-                os.path.join(cgroup_v1_dir, "memory.stat"), "total_inactive_file"
-            )
-            used_b = max(0, raw_used_b - inactive_file)
-            parsed_lim = int(v1_max_raw)
-            finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
-            if require_explicit_limit and not finite_limit:
-                raise ValueError("No explicit cgroup v1 memory limit")
-            limit_b = parsed_lim if finite_limit else host_total
-            limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
-            free_b = min(max(0, limit_b - used_b), host_avail)
-            if require_explicit_limit:
-                free_b = min(max(0, limit_b - raw_used_b), host_avail)
-            pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
-            return {
-                "used_bytes": used_b,
-                "limit_bytes": limit_b,
-                "free_bytes": free_b,
-                "available_bytes": free_b,
-                "available_mb": round(free_b / (1024 * 1024), 1),
-                "pct": round(pct, 1),
-                "source": "cgroup_v1",
-                "explicit_limit": finite_limit,
-            }
-        except (ValueError, TypeError):
-            pass
+    if result is None:
+        v1_cur_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.usage_in_bytes"))
+        v1_max_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.limit_in_bytes"))
+        if v1_cur_raw is not None and v1_max_raw is not None:
+            try:
+                raw_used_b = max(0, int(v1_cur_raw))
+                inactive_file = _read_cgroup_stat_value(
+                    os.path.join(cgroup_v1_dir, "memory.stat"), "total_inactive_file"
+                )
+                used_b = max(0, raw_used_b - inactive_file)
+                parsed_lim = int(v1_max_raw)
+                finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
+                if require_explicit_limit and not finite_limit:
+                    raise ValueError("No explicit cgroup v1 memory limit")
+                limit_b = parsed_lim if finite_limit else host_total
+                limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
+                if require_explicit_limit:
+                    effective_used = raw_used_b
+                    free_b = min(max(0, limit_b - raw_used_b), host_avail)
+                else:
+                    effective_used = used_b
+                    free_b = min(max(0, limit_b - used_b), host_avail)
+                pct = min(100.0, max(0.0, (effective_used / limit_b) * 100.0))
+                result = _attach_smoothed_pressure(
+                    cache_key,
+                    {
+                        "used_bytes": effective_used,
+                        "raw_used_bytes": raw_used_b,
+                        "limit_bytes": limit_b,
+                        "free_bytes": free_b,
+                        "available_bytes": free_b,
+                        "available_mb": round(free_b / (1024 * 1024), 1),
+                        "pct": round(pct, 1),
+                        "source": "cgroup_v1",
+                        "explicit_limit": finite_limit,
+                    },
+                )
+            except (ValueError, TypeError):
+                pass
 
     # 3. Host fallback via psutil
-    pct = float(getattr(vm, "percent", round((host_used / host_total) * 100.0, 1)))
+    if result is None:
+        pct = float(getattr(vm, "percent", round((host_used / host_total) * 100.0, 1)))
+        result = _attach_smoothed_pressure(
+            cache_key,
+            {
+                "used_bytes": host_used,
+                "limit_bytes": host_total,
+                "free_bytes": host_avail,
+                "available_bytes": host_avail,
+                "available_mb": round(host_avail / (1024 * 1024), 1),
+                "pct": round(pct, 1),
+                "source": "host",
+                "explicit_limit": False,
+            },
+        )
+
+    if use_cache:
+        with _mem_cache_lock:
+            if len(_mem_cache) > 16:
+                _mem_cache.clear()
+            _mem_cache[cache_key] = (now_mono, dict(result))
+    return result
+
+
+def _read_proc_smaps_rollup(pid: int) -> dict[str, int]:
+    """Read Linux `/proc/<pid>/smaps_rollup` memory metrics in bytes, with statm/psutil fallback."""
+    keys = ("Rss", "Pss", "Private_Clean", "Private_Dirty", "Anonymous", "SwapPss")
+    out: dict[str, int] = {}
+    rollup_path = f"/proc/{pid}/smaps_rollup"
+    try:
+        with open(rollup_path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                if ":" not in line:
+                    continue
+                k, rest = line.split(":", 1)
+                if k in keys:
+                    parts = rest.split()
+                    if parts:
+                        out[k] = max(0, int(parts[0])) * 1024
+        if out:
+            for k in keys:
+                out.setdefault(k, 0)
+            return out
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(f"/proc/{pid}/statm", "r", encoding="utf-8") as fh:
+            parts = fh.readline().split()
+            if len(parts) >= 2:
+                page_size = os.sysconf("SC_PAGE_SIZE")
+                rss = max(0, int(parts[1])) * page_size
+                return {
+                    "Rss": rss,
+                    "Pss": 0,
+                    "Private_Clean": 0,
+                    "Private_Dirty": 0,
+                    "Anonymous": 0,
+                    "SwapPss": 0,
+                }
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        rss = int(psutil.Process(pid).memory_info().rss)
+        return {
+            "Rss": max(0, rss),
+            "Pss": 0,
+            "Private_Clean": 0,
+            "Private_Dirty": 0,
+            "Anonymous": 0,
+            "SwapPss": 0,
+        }
+    except (psutil.Error, OSError, ValueError):
+        return {k: 0 for k in keys}
+
+
+def read_process_tree_memory(root_pid: int | None = None) -> dict[str, Any]:
+    """Read memory breakdown for `main` plus recursive child subprocesses."""
+    pid = os.getpid() if root_pid is None else int(root_pid)
+    main_mem = _read_proc_smaps_rollup(pid)
+    main_info = {"pid": pid, "name": "main", **main_mem}
+    children_rows: list[dict[str, Any]] = []
+    totals = dict(main_mem)
+    try:
+        root_proc = psutil.Process(pid)
+        for child in root_proc.children(recursive=True):
+            try:
+                cpid = child.pid
+                cname = child.name()
+                cmem = _read_proc_smaps_rollup(cpid)
+                children_rows.append({"pid": cpid, "name": cname, **cmem})
+                for k, v in cmem.items():
+                    totals[k] = totals.get(k, 0) + v
+            except (psutil.Error, OSError):
+                continue
+    except (psutil.Error, OSError):
+        pass
+    children_rows.sort(key=lambda r: r.get("Rss", 0), reverse=True)
     return {
-        "used_bytes": host_used,
-        "limit_bytes": host_total,
-        "free_bytes": host_avail,
-        "available_bytes": host_avail,
-        "available_mb": round(host_avail / (1024 * 1024), 1),
-        "pct": round(pct, 1),
-        "source": "host",
-        "explicit_limit": False,
+        "main": main_info,
+        "children": children_rows,
+        "totals": totals,
     }
+
+
+def _try_malloc_trim() -> bool:
+    """Call glibc `malloc_trim(0)` on Linux glibc, safe no-op elsewhere."""
+    global _libc_handle
+    if os.name != "nt" and os.uname().sysname.lower() != "linux":
+        return False
+    if os.name == "nt":
+        return False
+    with _libc_lock:
+        if _libc_handle is False:
+            try:
+                lib = ctypes.CDLL("libc.so.6")
+                if hasattr(lib, "malloc_trim"):
+                    lib.malloc_trim.argtypes = [ctypes.c_size_t]
+                    lib.malloc_trim.restype = ctypes.c_int
+                    _libc_handle = lib
+                else:
+                    _libc_handle = None
+            except OSError:
+                _libc_handle = None
+        lib = _libc_handle
+    if lib is None:
+        return False
+    try:
+        return bool(lib.malloc_trim(0))
+    except Exception:
+        return False
+
+
+def _self_rss_bytes() -> int:
+    try:
+        return int(_read_proc_smaps_rollup(os.getpid()).get("Rss", 0))
+    except Exception:
+        return 0
+
+
+def reclaim_memory(reason: str = "") -> dict[str, Any]:
+    """Run safe memory reclamation: drop pressure caches, `gc.collect()`, and glibc `malloc_trim(0)`."""
+    before = _self_rss_bytes()
+    undo_cleared = False
+    try:
+        from bot.utils.queue_query import clear_undo_snapshot_on_pressure
+
+        undo_cleared = clear_undo_snapshot_on_pressure(80.0)
+    except Exception:
+        pass
+    try:
+        from bot.web.media import prune_transient_caches
+
+        prune_transient_caches()
+    except Exception:
+        pass
+    collected = 0
+    try:
+        collected = gc.collect()
+    except Exception:
+        pass
+    trimmed = _try_malloc_trim()
+    after = _self_rss_bytes()
+    return {
+        "reason": str(reason or ""),
+        "collected": int(collected),
+        "malloc_trimmed": bool(trimmed),
+        "undo_cleared": bool(undo_cleared),
+        "rss_before_bytes": before,
+        "rss_after_bytes": after,
+        "freed_bytes": max(0, before - after),
+    }
+
+
+def is_low_ram_container() -> bool:
+    """Return True on Railway or when an explicit cgroup memory limit is <= 1 GiB."""
+    if getattr(conf, "IS_RAILWAY", False):
+        return True
+    try:
+        mem = read_container_memory(require_explicit_limit=True, cache_ttl_s=0.5)
+        lim = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        return bool(isinstance(lim, (int, float)) and 0 < lim <= (1024**3))
+    except Exception:
+        return False
+
+
+def should_serialize_stage3() -> bool:
+    """Return True when Stage 3 heavy FFmpeg/Pillow work should serialize and gate on RAM."""
+    return is_low_ram_container()
+
+
+async def wait_for_stage3_ram_gate(
+    label: str,
+    *,
+    max_wait_s: float = 20.0,
+    poll_s: float = 2.0,
+) -> bool:
+    """On constrained containers, check fresh memory before optional Stage 3 work."""
+    if not should_serialize_stage3():
+        return True
+    import asyncio
+    import logging
+
+    log = logging.getLogger(__name__)
+    deadline = time.monotonic() + max(0.0, float(max_wait_s))
+    waited = False
+    while True:
+        # Lack of an encoder is not proof of free RAM: an STT worker, a
+        # prior file cache burst, or another stage may still own the budget.
+        mem = read_container_memory(require_explicit_limit=True)
+        pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
+        avail = mem.get("available_bytes")
+        if avail is None:
+            avail = mem.get("free_bytes")
+        tight = pct >= 70.0 or (avail is not None and int(avail) < (256 << 20))
+        if not tight:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            log.warning(
+                "[Stage3Gate] Deferring %s: high RAM (%.1f%%, avail=%s MiB)",
+                label,
+                pct,
+                round(int(avail) / (1024 * 1024), 1) if avail is not None else "?",
+            )
+            return False
+        if not waited:
+            log.info(
+                "[Stage3Gate] Waiting briefly before %s (%.1f%% RAM)",
+                label,
+                pct,
+            )
+            waited = True
+        await asyncio.sleep(min(poll_s, remaining))
 
 
 def _cpu_v2_paths(root: str) -> list[str]:

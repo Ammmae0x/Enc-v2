@@ -22,11 +22,14 @@ import itertools  # noqa: F401
 import json  # noqa: F401
 import logging
 import math  # noqa: F401
+import gc
 import os
 
-os.environ.setdefault("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", "3600")
-os.environ.setdefault("WZGRAM_UPLOAD_POOL_BOT", "3")
+os.environ.setdefault("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", "180")
+os.environ.setdefault("WZGRAM_PEER_CACHE", "512")
+os.environ.setdefault("WZGRAM_UPLOAD_POOL_BOT", "2")
 os.environ.setdefault("WZGRAM_UPLOAD_RATE_BOT", "16")
+gc.set_threshold(700, 10, 5)
 import random  # noqa: F401
 import re  # noqa: F401
 import shlex  # noqa: F401
@@ -34,6 +37,7 @@ import shutil  # noqa: F401
 import signal  # noqa: F401
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor  # noqa: F401
 from datetime import datetime as dt  # noqa: F401
@@ -42,8 +46,6 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path  # noqa: F401
 
 import aiohttp  # noqa: F401
-from html_telegraph_poster import TelegraphPoster
-from html_telegraph_poster import errors as telegraph_errors  # noqa: F401
 
 try:
     from wzgram import Client, filters
@@ -252,7 +254,47 @@ if sys.version_info < (3, 10):
     exit(1)
 
 
-tgp_client = TelegraphPoster(use_api=True, telegraph_api_url=conf.TELEGRAPH_API)
+_tgp_lock = threading.Lock()
+_tgp_instance = None
+
+
+def get_tgp_client():
+    """Lazily construct and return the shared TelegraphPoster client."""
+    global _tgp_instance
+    if _tgp_instance is None:
+        with _tgp_lock:
+            if _tgp_instance is None:
+                from html_telegraph_poster import TelegraphPoster
+
+                _tgp_instance = TelegraphPoster(
+                    use_api=True, telegraph_api_url=conf.TELEGRAPH_API
+                )
+    return _tgp_instance
+
+
+class _LazyTelegraphProxy:
+    """Backward-compatible proxy deferring html_telegraph_poster import until first use."""
+
+    def __getattr__(self, name):
+        return getattr(get_tgp_client(), name)
+
+    def __setattr__(self, name, value):
+        setattr(get_tgp_client(), name, value)
+
+    def __delattr__(self, name):
+        delattr(get_tgp_client(), name)
+
+
+tgp_client = _LazyTelegraphProxy()
+
+
+def __getattr__(name: str):
+    if name == "telegraph_errors":
+        from html_telegraph_poster import errors as _tg_errors
+
+        globals()["telegraph_errors"] = _tg_errors
+        return _tg_errors
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 try:
@@ -260,9 +302,16 @@ try:
         "sleep_threshold": max(30, int(conf.FS_THRESHOLD)),
         "workers": conf.WORKERS,
     }
-    import inspect
-    if "max_concurrent_transmissions" in inspect.signature(Client.__init__).parameters:
-        pyro_kwargs["max_concurrent_transmissions"] = conf.MAX_CONCURRENT_TRANSMISSIONS
+    _client_params = inspect.signature(Client.__init__).parameters
+    for _kw, _val in (
+        ("max_concurrent_transmissions", conf.MAX_CONCURRENT_TRANSMISSIONS),
+        ("max_message_cache_size", 128),
+        ("max_topic_cache_size", 64),
+        ("fetch_stories", False),
+        ("fetch_topics", False),
+    ):
+        if _kw in _client_params:
+            pyro_kwargs[_kw] = _val
 
     pyro = Client(
         "pyro",

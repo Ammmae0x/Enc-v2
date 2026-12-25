@@ -69,6 +69,9 @@ _ADMIN_EXACT = frozenset(
     {
         "/logout",
         "/api/ops",
+        "/api/ops/memory",
+        "/api/ops/memory/reclaim",
+        "/api/ops/tracemalloc",
         "/api/settings",
         "/api/webhooks",
         "/api/alerts",

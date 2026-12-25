@@ -13,10 +13,8 @@ from datetime import datetime
 import aiofiles
 import aiohttp
 import anitopy
-import country_converter as coco
 import flag
 import humanize
-import pycountry
 
 from bot import (
     _bot,
@@ -532,6 +530,8 @@ def get_flag(lang_t):
         elif lang_t.casefold() == "chi":
             lang_t = "China"
         try:
+            import pycountry
+
             lang_t = pycountry.countries.search_fuzzy(lang_t)
         except Exception:
             return " 🇱🇱͜ "
@@ -578,6 +578,13 @@ async def filter_name(name, _filter):
     return name, fil2, fil3
 
 
+_COUNTRY_CODE_ALIASES = {
+    "UK": "GBR",
+    "EL": "GRC",
+    "XK": "XKX",
+}
+
+
 def conconvert(iso2_codes):
     if not iso2_codes:
         return ""
@@ -586,12 +593,19 @@ def conconvert(iso2_codes):
         return ""
     iso3_codes = iso2_codes
     try:
-        res = coco.convert(names=iso2_codes, to="ISO3")
-        if res and isinstance(res, str) and res.strip().lower() not in ("not found", "none"):
-            return res.capitalize()
-        country = pycountry.countries.get(alpha_2=raw.upper())
+        upper = raw.upper()
+        alias = _COUNTRY_CODE_ALIASES.get(upper)
+        if alias:
+            return alias.capitalize()
+        import pycountry
+
+        country = pycountry.countries.get(alpha_2=upper)
         if country and getattr(country, "alpha_3", None):
             return country.alpha_3.capitalize()
+        if len(upper) == 3:
+            country = pycountry.countries.get(alpha_3=upper)
+            if country and getattr(country, "alpha_3", None):
+                return country.alpha_3.capitalize()
         return ""
     except Exception as _exc:
         log(_exc)

@@ -195,8 +195,21 @@ async def health_cmd(event, args, client):
         return await event.delete()
     from bot.utils.telemetry import render_health_card, render_queue_runway
 
-    if str(args or "").strip().lower() == "runway":
+    raw_arg = str(args or "").strip().lower()
+    if raw_arg == "runway":
         return await reply_message(event, render_queue_runway(), quote=True, parse_mode="html")
+    if raw_arg in ("-mem", "mem"):
+        from bot.utils.memory_forensics import render_health_mem_card
+
+        text_html, buttons = await sync_to_async(render_health_mem_card)
+        return await reply_message(
+            event,
+            text_html,
+            buttons=buttons,
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
     text_html, buttons = await sync_to_async(render_health_card)
     await reply_message(
         event,

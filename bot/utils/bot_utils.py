@@ -26,8 +26,8 @@ from bot import (
     ffmpeg_file4,
     filter_file,
     itertools,
+    get_tgp_client,
     tele,
-    telegraph_errors,
     tgp_author,
     tgp_author_url,
     tgp_client,
@@ -780,11 +780,13 @@ async def post_to_tgph(title, out):
         )
     )
 
+    from html_telegraph_poster import errors as telegraph_errors
+
     retries = 10
     while retries:
         try:
             page = await sync_to_async(
-                tgp_client.post,
+                get_tgp_client().post,
                 title=title,
                 author=author,
                 author_url=author_url,

@@ -7,7 +7,11 @@ import re
 import sys
 import uuid
 
-from feedparser import parse as feedparse
+def feedparse(*args, **kwargs):
+    from feedparser import parse as _parse
+
+    return _parse(*args, **kwargs)
+
 
 from bot.utils.preset_utils import persist_override
 from bot import (

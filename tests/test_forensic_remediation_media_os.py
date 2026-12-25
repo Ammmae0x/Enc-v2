@@ -219,7 +219,10 @@ async def test_crit02_mongodb_mirroring_and_reload_without_503(tmp_path, monkeyp
             name="m.mkv", input_bytes=200_000_000, duration_seconds=600, height=1080, mode="recommend"
         )
         adaptive_brain.record_actual_outcome(d, 100_000_000, persist=True)
-        assert local_db_utils._commit(webhooks={"wh_m": {"url": "https://example.com"}}) is True
+        assert local_db_utils._commit(
+            webhooks={"wh_m": {"url": "https://example.com"}},
+            memory_blackbox={"updated_at": 1.0, "trigger": "test", "samples": [{"pct": 90.0}]},
+        ) is True
         auth_state = web_auth.Auth()
         auth_state.sessions["s_mongo"] = {"exp": time.time() + 3600}
         auth_state.write(dict(auth_state.sessions))

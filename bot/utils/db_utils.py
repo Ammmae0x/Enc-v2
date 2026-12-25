@@ -495,6 +495,7 @@ async def save2db2(
                 "history_manual_tags",
                 "job_timelines",
                 "adaptive_calibration",
+                "memory_blackbox",
             ):
                 await _write_mongo_shielded(filterdb, {db: snap})
             elif db == "rss":
@@ -511,7 +512,7 @@ _mirror_buffer = ContextVar("mongo_mirror_buffer", default=None)
 
 _mongo_store_seq_lock = threading.Lock()
 _mongo_store_seq: dict[str, int] = {}
-_mongo_store_latest: dict[str, tuple[int, Any]] = {}
+_mongo_store_latest: dict[str, tuple[int, bytes]] = {}
 _mongo_store_written_seq: dict[str, int] = {}
 _mongo_store_io_locks: dict[str, threading.Lock] = {}
 
@@ -526,17 +527,20 @@ def _get_mongo_store_io_lock(store_name: str) -> threading.Lock:
 
 
 def reserve_mongo_store_seq(stores: dict[str, Any]) -> dict[str, int]:
-    """Atomically reserve strictly monotonic sequence numbers and snapshot payloads per store.
+    """Atomically reserve strictly monotonic sequence numbers and pre-serialized bytes per store.
 
-    Safe to call while holding `_local_db_lock` (in-memory only, zero network I/O).
+    Serializes once outside the lock so live dict + deepcopy graph + pickled bytes
+    are never held simultaneously. Safe to call while holding `_local_db_lock`.
     """
+    prepared = {name: pickle.dumps(value) for name, value in stores.items()}
     seqs: dict[str, int] = {}
     with _mongo_store_seq_lock:
-        for name, value in stores.items():
+        for name, raw_bytes in prepared.items():
             seq = _mongo_store_seq.get(name, 0) + 1
             _mongo_store_seq[name] = seq
-            _mongo_store_latest[name] = (seq, copy.deepcopy(value))
+            _mongo_store_latest[name] = (seq, raw_bytes)
             seqs[name] = seq
+    del prepared
     return seqs
 
 
@@ -564,10 +568,12 @@ def _flush_single_mongo_store(
                 if latest is not None and written >= latest[0]:
                     _mongo_store_latest.pop(store_name, None)
                 return written >= min_seq
-            target_seq, snap = latest
+            target_seq, raw_bytes = latest
         try:
-            payload = _pickle_fields({store_name: snap})
+            payload = {store_name: raw_bytes}
+            raw_bytes = None
             filterdb.update_one(_filter, {"$set": payload}, upsert=True)
+            del payload
         except Exception as exc:  # noqa: BLE001
             LOGS.warning(
                 "[db_utils] Direct Mongo mirror failed for %s: %s",

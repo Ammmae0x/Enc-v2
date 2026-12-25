@@ -350,7 +350,7 @@ def test_wzgram_bot_upload_defaults_respect_overrides(overrides):
         text=True,
         timeout=30,
     )
-    assert tuple(output.stdout.strip().splitlines()[-1].split()) == (overrides or ("3", "16"))
+    assert tuple(output.stdout.strip().splitlines()[-1].split()) == (overrides or ("2", "16"))
 
 
 @pytest.mark.asyncio

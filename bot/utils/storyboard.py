@@ -192,13 +192,25 @@ def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, 
     return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
 
 
+def _cache_limits() -> tuple[int, int]:
+    try:
+        from bot.utils.telemetry import is_low_ram_container
+
+        if is_low_ram_container():
+            return min(MAX_CACHE_BYTES, 1 * 1024 * 1024), min(MAX_CACHE_ITEMS, 16)
+    except Exception:
+        pass
+    return MAX_CACHE_BYTES, MAX_CACHE_ITEMS
+
+
 def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
     hid = str(history_id or "").strip()
+    max_bytes, max_items = _cache_limits()
     if (
         not hid
         or not isinstance(jpeg_bytes, (bytes, bytearray))
         or len(jpeg_bytes) < 4
-        or len(jpeg_bytes) > MAX_CACHE_BYTES
+        or len(jpeg_bytes) > max_bytes
         or not bytes(jpeg_bytes[:2]) == b"\xff\xd8"
     ):
         return False
@@ -206,7 +218,7 @@ def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
     with _lock:
         _strips[hid] = (payload, time.time())
         _strips.move_to_end(hid)
-        while len(_strips) > MAX_CACHE_ITEMS or sum(len(v[0]) for v in _strips.values()) > MAX_CACHE_BYTES:
+        while len(_strips) > max_items or sum(len(v[0]) for v in _strips.values()) > max_bytes:
             _strips.popitem(last=False)
     return True
 

@@ -575,6 +575,16 @@ async def inspect_queue_job(query):
     }
 
 
+class _PreEncodedJSON(dict):
+    """Dict-compatible API result carrying pre-serialized UTF-8 JSON bytes."""
+
+    __slots__ = ("serialized_bytes",)
+
+    def __init__(self, data, serialized_bytes: bytes):
+        super().__init__(data)
+        self.serialized_bytes = serialized_bytes
+
+
 def _queue_conditional_payload(payload, since):
     # The token describes the complete projection, not merely queue_version:
     # active stages, presets, cached bytes and media metadata can change
@@ -582,8 +592,16 @@ def _queue_conditional_payload(payload, since):
     serialized = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     token = hashlib.sha256(serialized).hexdigest()
     if since == token:
-        return {"unchanged": True, "snapshot_token": token}
-    return {**payload, "snapshot_token": token}
+        unchanged = {"unchanged": True, "snapshot_token": token}
+        return _PreEncodedJSON(unchanged, json.dumps(unchanged, separators=(",", ":")).encode("utf-8"))
+    if serialized.endswith(b"}") and serialized != b"{}":
+        token_suffix = f',"snapshot_token":{json.dumps(token)}}}'.encode()
+        merged_bytes = serialized[:-1] + token_suffix
+    elif serialized == b"{}":
+        merged_bytes = f'{{"snapshot_token":{json.dumps(token)}}}'.encode()
+    else:
+        merged_bytes = json.dumps({**payload, "snapshot_token": token}, separators=(",", ":")).encode("utf-8")
+    return _PreEncodedJSON({**payload, "snapshot_token": token}, merged_bytes)
 
 
 async def snapshot(path, query):
@@ -650,6 +668,10 @@ async def snapshot(path, query):
         from bot.utils.host_telemetry import get_host_health_snapshot
 
         return await asyncio.to_thread(get_host_health_snapshot)
+    if path == "/api/ops/memory":
+        from bot.utils.memory_forensics import collect_memory_diagnostics
+
+        return await asyncio.to_thread(collect_memory_diagnostics)
     if path == "/api/timelines":
         from bot.utils.job_timeline import snapshot as timelines_snapshot
         return await asyncio.to_thread(timelines_snapshot, job_id=query.get("job_id"))
@@ -1149,7 +1171,7 @@ async def change(path, data):
     if path.startswith("/api/quarantine/"):
         return await ops.quarantine_action(action, data)
     if path.startswith("/api/ops/"):
-        return await ops.ops_action(action, data)
+        return await ops.ops_action(path.removeprefix("/api/ops/"), data)
     if path == "/api/settings/nsfw-test":
         if set(data) != {"mode"} or data.get("mode") not in ("balanced", "thorough"):
             raise web.HTTPBadRequest()

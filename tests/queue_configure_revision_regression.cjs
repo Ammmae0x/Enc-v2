@@ -66,10 +66,15 @@ const open=async(state)=>{
  assert.equal(sent[0].body.auto_sub_mode,"soft");
  form=await open({revision:12,items:[{...item}]});
  let asProfile=walk(dialog).find(n=>n.tag==="field"&&n.text==="Auto-Sub profile").children[0];
- assert.deepEqual(Array.from(asProfile.options,x=>x[0]),["","low_ram"]);
+ assert.deepEqual(Array.from(asProfile.options,x=>x[0]),["","low_ram","ultra_low_ram"]);
  asProfile.value="low_ram";
  await form.save();
  assert.equal(sent[0].body.auto_sub_profile,"low_ram");
+ form=await open({revision:12,items:[{...item}]});
+ asProfile=walk(dialog).find(n=>n.tag==="field"&&n.text==="Auto-Sub profile").children[0];
+ asProfile.value="ultra_low_ram";
+ await form.save();
+ assert.equal(sent[0].body.auto_sub_profile,"ultra_low_ram");
  form=await open({revision:12,items:[{...item,auto_sub_profile:"low_ram"}]});
  await assert.rejects(form.save(),/settings changed/i);
  assert.equal(sent.length,0);

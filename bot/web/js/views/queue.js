@@ -20,8 +20,8 @@ async function configureJob(it, d) {
  const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
  const autoSubInitial = ["off", "soft", "hard"].includes(it.auto_sub_mode) ? it.auto_sub_mode : "";
  const autoSub = choices([["","Inherit default"],["off","Off"],["soft","Soft (selectable English subtitles)"],["hard","Hard (burned-in English subtitles)"]], autoSubInitial);
- const asProfileInitial = it.auto_sub_profile === "low_ram" ? "low_ram" : "";
- const asProfile = choices([["","Standard (configured model)"],["low_ram","Low RAM (Tiny.en)"]], asProfileInitial);
+ const asProfileInitial = ["low_ram","ultra_low_ram"].includes(it.auto_sub_profile) ? it.auto_sub_profile : "";
+ const asProfile = choices([["","Standard (configured model)"],["low_ram","Low RAM (Tiny.en)"],["ultra_low_ram","Ultra Low RAM (native Tiny.en)"]], asProfileInitial);
  const rename = el("input"), target = el("input"), ladder = el("input");
  if (DASHBOARD_PRIVACY.dashboard_hide_filenames) rename.type = "password";
  rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";

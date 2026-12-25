@@ -23,6 +23,35 @@ Tiny can be less accurate on difficult speech; it is not a guaranteed fit on 1 G
 A successful build alone is not a production inference or RAM guarantee.
 Test with authorized neutral speech before enabling it for ongoing jobs.
 
+For a separately selected **Ultra Low RAM (native Tiny.en)** job, the
+image provides a pinned whisper.cpp build with a quantized English Tiny
+model and Silero VAD. This profile uses two inference threads, a maximum
+256 MiB worker cap (or a smaller configured cap), and the unchanged
+128 MiB reserve. The model and executables are local; missing files or
+insufficient headroom skip transcription. It never changes the standard
+or existing Low RAM backend. Explicit Soft jobs use the early stage,
+before optional video analysis. This is a lower-memory tradeoff, not a
+guarantee of successful inference on a 1 GB deployment.
+
+Local comparison on the same authorized neutral speech (CPU; no
+production workload): the 30s fixture used 146.5 MiB native versus
+304.9 MiB Faster-Whisper Tiny.en sampled process-tree RSS (5.17s vs
+4.71s, both all 22 reference words). A 180s sparse sample with four
+repeated utterances used 148.0 MiB native versus 321.3 MiB (81.55s vs
+11.06s; two versus zero word errors on 88 reference words). The native
+variant trades throughput and potentially recognition accuracy for
+roughly half the process memory on these narrow fixtures. No general
+accuracy or Railway capacity claim is made.
+
+A separate neutral sparse three-hour WAV (four public-domain utterances
+spread across the full 10,800s, mostly digital silence) completed the real
+native inference pipeline within the 256 MiB worker cap: 148.1 MiB peak
+sampled process-tree RSS, 142.01s wall time, 444 skipped silent windows,
+all 88 reference words, and final cue ended at 02:59:50.490. This verifies
+bounded memory and timestamp handling for this sparse fixture, not a
+three-hour continuous-speech throughput estimate. A local 30s wrapper +
+FFmpeg Soft mux also confirmed a selectable SubRip stream.
+
 Opted-in bot jobs accept source durations up to four hours by default.
 Set `AUTOSUB_MAX_DURATION` to a lower number of seconds if operationally
 necessary. The subprocess deadline follows the CLI's bounded duration-aware
@@ -33,14 +62,15 @@ default source duration remains one hour.
 
 ### Memory-related skips
 
-For explicitly selected Low RAM + Soft jobs, transcription is attempted after
-source validation and before optional video analysis. A staged subtitle is
+For explicitly selected Low RAM or Ultra Low RAM + Soft jobs, transcription
+is attempted after source validation and before optional video analysis. A staged subtitle is
 reused during the normal encode; other modes retain their existing stage.
 This reduces overlap with video probes, but does not guarantee enough memory.
 
 - `Insufficient container memory headroom`: the preflight did not find room
-  for the worker cap and reserve. The default caps require 640 MiB (Base)
-  or 544 MiB (Low RAM) of available headroom, not just that much total RAM.
+  for the worker cap and reserve. The default caps require 640 MiB (Base),
+  544 MiB (Low RAM), or 384 MiB (Ultra Low RAM) of available headroom,
+  not just that much total RAM.
 - `Transcription stopped to preserve container memory headroom`: the
   preflight was satisfied, but the runtime supervisor stopped inference
   when available memory dropped. This is not evidence of a successful

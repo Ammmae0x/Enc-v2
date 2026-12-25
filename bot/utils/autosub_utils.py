@@ -63,7 +63,8 @@ def has_audio_stream(profile: dict[str, Any] | None) -> bool:
 
 
 def resolve_auto_sub_profile(job_meta: dict[str, Any] | None = None) -> str:
-    return "low_ram" if isinstance(job_meta, dict) and job_meta.get("auto_sub_profile") == "low_ram" else "standard"
+    value = job_meta.get("auto_sub_profile") if isinstance(job_meta, dict) else None
+    return value if value in ("low_ram", "ultra_low_ram") else "standard"
 
 
 def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
@@ -102,12 +103,22 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
         max_duration = max(1, min(14400, int(raw_max_dur or 14400)))
     except (TypeError, ValueError):
         max_duration = 14400
+    native_threads = 1
     if model_profile == "low_ram":
         # Independent, explicitly selected smaller model; never fall back to
         # the standard model or increase an operator's configured worker cap.
         backend = "faster-whisper"
         model = str(os.environ.get("AUTOSUB_LOW_RAM_MODEL") or "").strip()
         memory_mib = min(memory_mib, 416)
+    elif model_profile == "ultra_low_ram":
+        # An independently selected quantized native Tiny.en backend with
+        # measured smaller worker RSS; the supervisor reserve is unchanged.
+        backend = "whispercpp"
+        model = str(os.environ.get("AUTOSUB_ULTRA_MODEL") or "").strip()
+        whisper_cli = str(os.environ.get("AUTOSUB_ULTRA_WHISPER_CLI") or "").strip()
+        vad_model = str(os.environ.get("AUTOSUB_ULTRA_VAD_MODEL") or "").strip()
+        memory_mib = min(memory_mib, 256)
+        native_threads = 2
     return {
         "backend": backend,
         "model": model,
@@ -115,6 +126,7 @@ def resolve_stt_config(model_profile: str = "standard") -> dict[str, Any]:
         "vad_model": vad_model,
         "memory_mib": memory_mib,
         "max_duration": max_duration,
+        "native_threads": native_threads,
     }
 
 
@@ -152,6 +164,8 @@ def _build_transcribe_argv(
                 str(cfg["vad_model"]),
             ]
         )
+        if cfg.get("native_threads") == 2:
+            argv.extend(["--native-threads", "2"])
     if preflight:
         argv.append("--preflight")
     return argv

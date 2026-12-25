@@ -513,7 +513,11 @@ async def something():
                     continue
                 if getattr(_bot, "pause_after_current", False):
                     await maybe_complete_pause_after_current()
-                    if _bot.paused:
+                    # At this job boundary an overlapping upload or cache
+                    # cleanup may still be active. Drain it before admitting
+                    # another job, rather than waiting for the pause flag
+                    # to become the normal paused state.
+                    if _bot.paused or getattr(_bot, "pause_after_current", False):
                         await asyncio.sleep(1)
                         continue
                 global_wait = tg_gate.get_flood_wait_remaining()

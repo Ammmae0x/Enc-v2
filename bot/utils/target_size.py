@@ -292,6 +292,7 @@ async def _run_probe_slices(
     """Encode distributed short slices at `crf_val` and return total video bytes."""
     from bot.config import _bot, conf
     from bot.utils.os_utils import _helper_ffmpeg_threads
+    from bot.utils.probe_memory import run_watched_probe
     from bot.utils.telemetry import (
         read_container_memory, read_container_vcpus, require_encode_probe_headroom,
     )
@@ -318,13 +319,14 @@ async def _run_probe_slices(
                 pass
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
+        memory = {}
         if local_source:
             # Re-read current usage for every sample, including when the user
             # opted out of automatic thread tuning.
             try:
+                memory = await file_io(read_container_memory)
                 require_encode_probe_headroom(
-                    await file_io(read_container_memory),
-                    getattr(_bot, "sampling_min_free_ram_mb", 128),
+                    memory, getattr(_bot, "sampling_min_free_ram_mb", 128),
                 )
             except RuntimeError as exc:
                 LOGS.warning("[crf_probe] %s", exc)
@@ -362,7 +364,13 @@ async def _run_probe_slices(
                 limit, vcpus = tune_budget
                 argv, _ = apply_cgroup_tune(argv, cgroup_mem_bytes=limit, cgroup_vcpus=vcpus)
             argv = apply_ffmpeg_nice_args(argv)
-            rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
+            async def operation():
+                return await run_subprocess_exec(argv, timeout=timeout_per_slice)
+
+            rc, _, err = await run_watched_probe(
+                operation, memory=memory, read_memory=read_container_memory,
+                stage="crf_probe",
+            )
             if rc != 0 or not await file_io(os.path.isfile, out_p):
                 raise RuntimeError(f"CRF probe slice {idx} failed ({tag}, rc={rc}): {err[-180:]}")
             sample_bytes = await file_io(os.path.getsize, out_p)

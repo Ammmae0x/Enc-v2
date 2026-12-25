@@ -27,12 +27,13 @@ const el=(...args)=>new Node(...args);
 let pollSchedules=0, dailyChartBuilds=0;
 const S={pollMs:5000,ramRing:[]};
 const env={S,$:id=>id==="view-actions"?actions:root,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
- updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:()=>el("svg"),svgSpark:()=>el("svg"),
+ updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:value=>Object.assign(el("svg"),{value}),svgSpark:()=>el("svg"),
  svg:(tag,attrs={})=>Object.assign(el(tag,attrs.class||""),{attributes:attrs}),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
  paintConfirmedProgress:()=>{},stopProgressMotion:()=>{},progressIdentity:()=>null,
  compareFrames:()=>{},refresh:()=>{},schedulePoll:()=>pollSchedules++,
  localStorage:{setItem:()=>{}},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const metricNumber ="),app.indexOf(" const fmtBytes ="))+"\nthis.diskDisplayMetrics=diskDisplayMetrics;",env);
 const chartSource=app.slice(app.indexOf(" const svgDailyChart ="),app.indexOf(" // Toasts & Confirmation Modal"));
 const actualChart=vm.runInContext("(()=>{"+chartSource+";return svgDailyChart;})()",env);
 env.svgDailyChart=daily=>{dailyChartBuilds++;return actualChart(daily);};
@@ -106,6 +107,16 @@ assert.ok(walk(root).some(n=>n.text==="Encode: 15 free / 20"));
 env.draw({...overview,disk:{pct:5,volumes:[]}});
 assert.ok(walk(root).some(n=>n.text==="Disk Space"));
 assert.ok(!walk(root).some(n=>n.text==="Disk Space · App"));
+// Missing filesystem telemetry must never fabricate a full disk or a 0% gauge.
+env.draw({...overview,disk:{pct:null,used_bytes:null,limit_bytes:null,free_bytes:null,volumes:[]}});
+const diskCard=walk(root).find(n=>n.text==="Disk Space").parent;
+assert.ok(walk(diskCard).some(n=>n.tag==="svg"&&n.value===null));
+assert.ok(walk(diskCard).some(n=>n.text==="Free space unavailable"));
+env.draw({...overview,disk:{pct:null,used_bytes:0,limit_bytes:100}});
+const recovered=walk(root).find(n=>n.text==="Disk Space").parent;
+assert.ok(walk(recovered).some(n=>n.tag==="svg"&&n.value===0));
+assert.ok(walk(recovered).some(n=>n.text==="100 free"));
+
 
 env.draw({...overview,prefetch_ready:{count:2,bytes:500}});
 assert.ok(walk(root).some(n=>n.text==="Cache ready: 2 · 500"));

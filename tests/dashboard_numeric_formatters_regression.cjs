@@ -29,3 +29,44 @@ assert.equal(fmtNum("2.25", "×"), "2.25×");
 assert.equal(fmtTime(0), fmtTime("0"));
 assert.equal(fmtTime("1800000000"), fmtTime(1800000000));
 assert.notEqual(fmtTime("2026-12-24T09:45:00+02:00"), "—");
+
+// The sidebar and overview must render a real zero differently from an
+// unavailable sample, while preserving independently measured free bytes.
+const path = require("node:path");
+const charts = fs.readFileSync(path.join(path.dirname(process.argv[2]), "charts.js"), "utf8");
+const router = fs.readFileSync(path.join(path.dirname(process.argv[2]), "router.js"), "utf8");
+const elements = new Map();
+const node = (tag, attrs = {}) => ({tag, attrs, children: [], append(...args) { this.children.push(...args); }, replaceChildren(...args) { this.children = args; }});
+Object.assign(env, {
+ $: id => {if (!elements.has(id)) elements.set(id, node(id)); return elements.get(id);},
+ el: (tag, cls, text) => Object.assign(node(tag), {className: cls, textContent: text}),
+ svg: node,
+});
+vm.runInContext(source.slice(source.indexOf("const tone = "), source.indexOf("// Pure SVG Charts")) +
+ charts.slice(charts.indexOf("const svgGauge ="),charts.indexOf("const svgSpark =")) +
+ router.slice(router.indexOf("const badges ="),router.indexOf("const syncNav =")) +
+ "\nthis.diskUI={diskDisplayMetrics,svgGauge,updateChrome};",env);
+const {diskDisplayMetrics,svgGauge,updateChrome} = env.diskUI;
+for(const invalid of [null, {}, {pct: null,used_bytes:null,limit_bytes:null,free_bytes:null},
+ {pct:false,used_bytes:false,limit_bytes:100,free_bytes:false}, {pct: "NaN",used_bytes:120,limit_bytes:100}]) {
+ const result=diskDisplayMetrics(invalid);
+ assert.equal(result.pct,null);
+ assert.equal(result.free,null);
+}
+assert.equal(diskDisplayMetrics({used_bytes:0,limit_bytes:100}).pct,0);
+assert.equal(diskDisplayMetrics({used_bytes:0,limit_bytes:100}).free,100);
+assert.equal(diskDisplayMetrics({pct:100,free_bytes:0}).free,0);
+assert.equal(diskDisplayMetrics({free_bytes:45}).pct,null);
+assert.equal(diskDisplayMetrics({free_bytes:45}).free,45);
+assert.equal(svgGauge(null).attrs["aria-label"],"Usage unavailable");
+assert.equal(svgGauge(null).children.length,2);
+assert.equal(svgGauge(0).attrs["aria-label"],"0.0%");
+assert.equal(svgGauge(0).children.length,3);
+updateChrome({disk:{},memory:{pct:25}});
+assert.equal(elements.get("mini-disk-txt").textContent,"— · Free space unavailable");
+assert.equal(elements.get("mini-disk-bar").hidden,true);
+assert.equal(elements.get("sheet-meters").children[1].textContent,"Disk —");
+updateChrome({disk:{pct:100,free_bytes:0},memory:{pct:25}});
+assert.equal(elements.get("mini-disk-txt").textContent,"100% · 0 B free");
+assert.equal(elements.get("mini-disk-bar").hidden,false);
+assert.equal(elements.get("mini-disk-bar").value,100);

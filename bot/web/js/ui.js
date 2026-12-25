@@ -70,6 +70,17 @@ const metricNumber = value => {
  const n = Number(value);
  return Number.isFinite(n) ? n : null;
 };
+// A failed disk sample is not zero capacity or zero utilization. Derive
+// missing values only from two measured, consistent byte counts.
+const diskDisplayMetrics = disk => {
+ const used = metricNumber(disk?.used_bytes), limit = metricNumber(disk?.limit_bytes);
+ const knownPair = used != null && used >= 0 && limit != null && limit > 0 && used <= limit;
+ const measuredPct = metricNumber(disk?.pct), measuredFree = metricNumber(disk?.free_bytes);
+ return {
+  pct: measuredPct != null && measuredPct >= 0 && measuredPct <= 100 ? measuredPct : knownPair ? 100 * used / limit : null,
+  free: measuredFree != null && measuredFree >= 0 ? measuredFree : knownPair ? limit - used : null,
+ };
+};
 const fmtBytes = (b) => {
  const n = metricNumber(b);
  if (n == null) return "—";
@@ -351,4 +362,4 @@ function initUI() {
  $("mb-theme-toggle").addEventListener("click", flipTheme);
 }
 
-export { NS, $, el, svg, btn, makeTable, kpiCard, ICONS, STROKE_ICONS, icon, fmtBytes, fmtDur, fmtTime, fmtNum, titleCase, tone, safePct, toast, modalRes, prevFocus, closeModal, confirmDialog, inspectController, closeInspect, moreTrigger, setMoreOpen, trapMoreFocus, openInspectModal, setTheme, savedTheme, flipTheme, studio, choices, field, setMoreTrigger, initUI };
+export { NS, $, el, svg, btn, makeTable, kpiCard, ICONS, STROKE_ICONS, icon, diskDisplayMetrics, fmtBytes, fmtDur, fmtTime, fmtNum, titleCase, tone, safePct, toast, modalRes, prevFocus, closeModal, confirmDialog, inspectController, closeInspect, moreTrigger, setMoreOpen, trapMoreFocus, openInspectModal, setTheme, savedTheme, flipTheme, studio, choices, field, setMoreTrigger, initUI };

@@ -178,7 +178,12 @@ def _nsfw_scan_summary(encoder, current):
 
 def _dashboard_disk():
     """Show separate media mounts without exposing paths or counting a volume twice."""
-    disk = os_utils.disk_usage_metrics(shutil.disk_usage("."))
+    try:
+        disk = os_utils.disk_usage_metrics(shutil.disk_usage("."))
+    except OSError:
+        # A transient statvfs failure should not hide the active pipeline,
+        # queue or memory telemetry. Keep independently readable mounts.
+        disk = dict.fromkeys(("used_bytes", "limit_bytes", "free_bytes", "pct"))
     disk["volumes"] = os_utils.separate_media_volumes(
         stat_fn=os.stat, disk_usage_fn=shutil.disk_usage
     )

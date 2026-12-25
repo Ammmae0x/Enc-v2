@@ -59,3 +59,38 @@ def test_dashboard_shared_workspace_volume_is_not_duplicated(monkeypatch):
     assert disk["free_bytes"] == 5
     assert disk["volumes"] == []
     assert calls == ["."]
+
+
+def test_failed_app_disk_sample_preserves_overview_and_independent_mount(monkeypatch):
+    """An unavailable disk sample must not masquerade as zero utilization."""
+    devices = {".": 1, "downloads": 2}
+    fail_root = True
+
+    def stat(path):
+        if path not in devices:
+            raise FileNotFoundError(path)
+        return SimpleNamespace(st_dev=devices[path])
+
+    def disk_usage(path):
+        if path == "." and fail_root:
+            raise OSError("temporary filesystem error")
+        return SimpleNamespace(total=100, used=20, free=80)
+
+    monkeypatch.setattr(api, "os", SimpleNamespace(stat=stat))
+    monkeypatch.setattr(api, "shutil", SimpleNamespace(disk_usage=disk_usage))
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: ())
+    monkeypatch.setattr(api.job_control, "active", None)
+
+    snapshot = api.overview()
+    assert "queue_length" in snapshot and "memory" in snapshot
+    disk = snapshot["disk"]
+    assert all(disk[key] is None for key in ("used_bytes", "limit_bytes", "free_bytes", "pct"))
+    assert disk["volumes"] == [
+        {"name": "Downloads", "used_bytes": 20, "limit_bytes": 100,
+         "free_bytes": 80, "pct": 20.0},
+    ]
+
+    fail_root = False
+    recovered = api.overview()["disk"]
+    assert recovered["pct"] == 20.0
+    assert recovered["free_bytes"] == 80

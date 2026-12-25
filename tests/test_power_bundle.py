@@ -159,6 +159,76 @@ async def test_enqueue_bulk_dedup_ssrf_comments_and_force(clean_state, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_enqueue_bulk_mixed_inputs_dont_queue_collection_as_video(clean_state, monkeypatch):
+    direct = "https://cdn.example.org/lecture.mp4"
+    single = "https://video.example.org/watch/lecture"
+    collection = "https://video.example.org/playlist/course"
+    unknown = "https://cdn.example.org/opaque-link"
+    bad = "http://127.0.0.1/private.mp4"
+
+    async def validate(url, *, fail_closed_on_dns_error=True):
+        assert fail_closed_on_dns_error
+        if url == bad:
+            raise ops.APIError("Blocked non-public URL", 400)
+        return url
+
+    async def detect(url, *, probe_network=True):
+        assert probe_network is False
+        return {
+            direct: {"mode": "direct", "yt": False, "reason": "direct_ext"},
+            single: {"mode": "ytdlp", "yt": True, "quality": "best"},
+            collection: {"mode": "collection", "yt": True, "quality": "best"},
+            unknown: {"mode": "direct", "yt": False, "reason": "default_direct"},
+        }[url]
+
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", validate)
+    monkeypatch.setattr(intake, "detect_url_intake_mode", detect)
+    monkeypatch.setattr(intake.bot_utils, "get_v", lambda: "-c:v libx265")
+    monkeypatch.setattr(intake.bot_utils, "get_f", lambda: "720")
+    extract = AsyncMock(side_effect=AssertionError("Bulk must not extract collections"))
+    monkeypatch.setattr(ytdlp_utils, "extract_collection", extract)
+    save = AsyncMock(return_value=True)
+    result = await intake.enqueue_bulk_urls(
+        {"urls": [direct, "# comment", collection, single, unknown, bad, direct], "limit": "all"},
+        identity_fn=str,
+        save_fn=save,
+    )
+    assert result["total_submitted"] == 6
+    assert result["enqueued"] == 2
+    assert result["duplicates_skipped"] == 1
+    assert result["invalid_count"] == 1
+    assert result["review_count"] == 2
+    assert [(r["index"], r["mode"]) for r in result["review"]] == [(1, "collection"), (3, "unknown")]
+    assert result["errors"][0]["index"] == 4
+    assert [item[2][4][1] for item in _bot.queue.values()] == [direct, single]
+    assert [item[2][2][0] for item in _bot.queue.values()] == ["aria2", "yt-dlp"]
+    assert all("yt_limit" not in meta for meta in _bot.queue_meta.values())
+    extract.assert_not_awaited()
+    save.assert_awaited_once()
+
+    result = await intake.enqueue_bulk_urls(
+        {"urls": [collection, unknown], "force": True},
+        identity_fn=str,
+        save_fn=save,
+    )
+    assert result["enqueued"] == 0
+    assert result["review_count"] == 2
+    assert len(_bot.queue) == 2
+    save.assert_awaited_once()
+
+    result = await intake.enqueue_bulk_urls(
+        {"urls": [bad]},
+        identity_fn=str,
+        save_fn=save,
+    )
+    assert result["enqueued"] == 0
+    assert result["invalid_count"] == 1
+    assert result["review_count"] == 0
+    assert result["revision"] == _bot.queue_version
+    save.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_enqueue_bulk_enforces_100_url_cap(clean_state):
     urls = [f"https://cdn.example.org/v{i}.mp4" for i in range(101)]
     with pytest.raises(ops.APIError) as exc:

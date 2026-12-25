@@ -465,6 +465,28 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  hide.click();
  assert.equal(vars.S.qAddOpen,false);
  assert.equal(urlField(),null,"only an explicit hide closes the form");
+ // Mixed bulk outcomes retain only unqueued, original input lines.
+ vars.document.createTextNode = text => el("span", "", text);
+ vars.S.qAddOpen = true;
+ vars.S.qDraft = {url:"", preset:"", rename:"", bulkMode:true, bulkForce:true, bulkText:""};
+ vars.draw(data);
+ const bulkField = () => $( "view-root").querySelector('[data-role="q-bulk-urls"]');
+ const collection = "https://example.invalid/course/playlist?signature=" + "x".repeat(250);
+ const invalid = "not-a-url";
+ bulkField().value = "# comment\nhttps://example.invalid/lesson.mp4\n" + collection + "\n" + invalid;
+ bulkField().events.input();
+ const bulkSubmit = findButton("Enqueue Bulk").click();
+ assert.equal(bulkField().disabled,true);
+ assert.equal(requests.at(-1).path,"/api/queue/enqueue_bulk");
+ assert.equal(requests.at(-1).payload.force,true);
+ complete({total_submitted:3,enqueued:1,duplicates_skipped:0,invalid_count:1,errors:[{index:2,url:invalid,reason:"Invalid URL"}],
+  review_count:1,review:[{index:1,mode:"collection",reason:"Collection requires individual review"}]});
+ await bulkSubmit;
+ assert.equal(vars.S.qAddOpen,true);
+ assert.equal(bulkField().value,collection+"\n"+invalid,"only unresolved lines are retained, without truncation");
+ assert.match(notice,/1 need review/);
+ assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Collection requires individual review")));
+ findButton("Cancel").click();
  // Reusing a form must not keep its initial queue snapshot in Cancel.
  vars.S.qAddOpen=true;
  vars.S.qDraft={url:"https://example.invalid/cancel.mkv",rename:"",preset:""};

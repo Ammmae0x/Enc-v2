@@ -686,7 +686,7 @@ async def enqueue_bulk_urls(
     identity_fn,
     save_fn,
 ) -> dict[str, Any]:
-    """Validate, pre-dedup (queue + history + intra-batch), and enqueue up to 100 URLs atomically."""
+    """Queue independently classified single URLs atomically; report collections for review."""
     from bot.utils import media_registry
     from bot.utils.ytdlp_utils import (
         collect_existing_dedup_keys,
@@ -725,11 +725,13 @@ async def enqueue_bulk_urls(
             "duplicates_skipped": 0,
             "invalid_count": 0,
             "errors": [],
+            "review_count": 0,
+            "review": [],
             "revision": _bot.queue_version,
         }
 
     # Validate optional limit parameter without requiring collection extraction.
-    max_items, _, _, _ = _parse_optional_collection_args(
+    _parse_optional_collection_args(
         {"limit": data.get("limit")} if data.get("limit") is not None else {}
     )
     raw_preset = data.get("preset")
@@ -747,22 +749,38 @@ async def enqueue_bulk_urls(
     allow_duplicate = bool(data.get("force") or data.get("allow_duplicate"))
     explicit_fields = ["preset"] if resolved_preset else []
     owner_id = _primary_owner_id()
-    errors: list[dict[str, str]] = []
+    errors: list[dict[str, Any]] = []
+    review: list[dict[str, Any]] = []
     candidates: list[tuple[str, dict[str, Any], str]] = []
 
-    for raw_url in cleaned_lines:
+    for index, raw_url in enumerate(cleaned_lines):
         try:
             validated = await resolve_and_validate_public_http_url(
                 raw_url, fail_closed_on_dns_error=True
             )
             clean_url = media_registry.normalize_url_scheme(validated)
             detected = await detect_url_intake_mode(clean_url, probe_network=False)
+            mode = detected.get("mode")
+            if mode == "collection" or detected.get("reason") == "default_direct":
+                # A collection is not a single video. Likewise, an unknown URL
+                # cannot be identified from its path alone without a network probe.
+                # Keep both out of the queue until the owner reviews them.
+                review.append({
+                    "index": index,
+                    "mode": "collection" if mode == "collection" else "unknown",
+                    "reason": (
+                        "Collection requires individual review"
+                        if mode == "collection"
+                        else "URL type unverified; inspect individually"
+                    ),
+                })
+                continue
             url_uid = dedup_url_key(clean_url)
             candidates.append((clean_url, detected, url_uid))
         except APIError as exc:
-            errors.append({"url": raw_url[:200], "reason": exc.message[:200]})
+            errors.append({"index": index, "url": raw_url[:200], "reason": exc.message[:200]})
         except Exception as exc:  # noqa: BLE001
-            errors.append({"url": raw_url[:200], "reason": str(exc)[:200] or "Invalid URL"})
+            errors.append({"index": index, "url": raw_url[:200], "reason": str(exc)[:200] or "Invalid URL"})
 
     seen_ids: dict[str, Any] = {}
     hist_records: tuple[dict[str, Any], ...] = ()
@@ -772,6 +790,7 @@ async def enqueue_bulk_urls(
     enqueued = 0
     duplicates_skipped = 0
     added_ids: list[str] = []
+    rev = _bot.queue_version
 
     if candidates:
         v_val = bot_utils.get_v()
@@ -811,7 +830,6 @@ async def enqueue_bulk_urls(
                     batch_seen.update(cand_keys)
 
                 yt_enabled = bool(detected.get("yt"))
-                detected_mode = str(detected.get("mode") or ("ytdlp" if yt_enabled else "direct"))
                 name = (
                     f"video_{secrets.token_hex(5)}.mkv"
                     if yt_enabled
@@ -850,8 +868,6 @@ async def enqueue_bulk_urls(
                 if yt_enabled:
                     meta["yt_height"] = detected.get("quality") or "best"
                     meta["yt_url"] = normalize_media_url(clean_url)
-                    if detected_mode == "collection" and max_items is not None:
-                        meta["yt_limit"] = int(max_items)
                 if resolved_preset:
                     meta["preset"] = resolved_preset
 
@@ -885,6 +901,8 @@ async def enqueue_bulk_urls(
         "duplicates_skipped": duplicates_skipped,
         "invalid_count": len(errors),
         "errors": errors,
+        "review_count": len(review),
+        "review": review,
         "ids": added_ids,
         "revision": rev,
     }

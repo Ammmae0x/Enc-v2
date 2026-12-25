@@ -345,19 +345,14 @@ function renderQueue(d) {
    forceChk.addEventListener("change", () => { S.qDraft.bulkForce = Boolean(forceChk.checked); });
    forceWrap.append(forceChk, document.createTextNode(" Force duplicates (bypass queue & history dedup)"));
    const grBulk = el("div", "form-grid");
-   grBulk.append(f2, field("Item limit (albums/profiles)", limitIn));
+   grBulk.append(f2);
+   fc.append(el("p", "kpi-meta", "Recognized single media URLs are queued individually. Collections and unverified URLs stay in the draft for separate review."));
    const faBulk = el("div", "toolbar");
    const bulkSubmitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue Bulk", async () => {
     if (S.qAddBusy) return;
     const raw = bulkArea.value;
     if (!raw.trim()) { toast("Paste one or more HTTP/HTTPS URLs first.", "err"); return; }
     const payload = { urls: raw, force: Boolean(forceChk.checked) };
-    const rawLim = limitIn.value.trim();
-    if (rawLim) {
-     const lim = parseLimit();
-     if (lim === undefined) { toast("Item limit must be a positive integer or 'all'.", "err"); return; }
-     payload.limit = lim;
-    }
     if (pSel.value) {
      const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
      if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
@@ -370,10 +365,23 @@ function renderQueue(d) {
      const enq = Number(res.enqueued ?? 0);
      const dup = Number(res.duplicates_skipped ?? 0);
      const inv = Number(res.invalid_count ?? 0);
-     const summaryText = `Queued ${enq} · ${dup} duplicates skipped · ${inv} invalid`;
-     S.qDraft.bulkSummary = { text: summaryText, errors: Array.isArray(res.errors) ? res.errors : [], invalid_count: inv };
-     if (inv === 0) S.qDraft.bulkText = "";
-     toast(summaryText, inv > 0 ? "info" : "ok");
+     const review = Array.isArray(res.review) ? res.review : [];
+     const errors = Array.isArray(res.errors) ? res.errors : [];
+     const pending = Number(res.review_count ?? review.length);
+     const summaryText = `Queued ${enq} · ${dup} duplicates skipped · ${inv} invalid · ${pending} need review`;
+     S.qDraft.bulkSummary = { text: summaryText, errors, review, invalid_count: inv };
+     if (inv === 0 && pending === 0) S.qDraft.bulkText = "";
+     else {
+      // Preserve original, untruncated unresolved lines only, even with Force.
+      // Older server responses without indices retain the whole draft.
+      const lines = raw.split(/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+/).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
+      const unresolved = [...errors, ...review];
+      if (Number(res.total_submitted) === lines.length && unresolved.length === inv + pending && unresolved.every(item => Number.isInteger(item.index) && item.index >= 0 && item.index < lines.length)) {
+       const indices = new Set(unresolved.map(item => item.index));
+       S.qDraft.bulkText = lines.filter((_, index) => indices.has(index)).join("\n");
+      }
+     }
+     toast(summaryText, inv + pending > 0 ? "info" : "ok");
      await refresh();
     } finally {
      S.qAddBusy = false;
@@ -382,7 +390,7 @@ function renderQueue(d) {
     }
    }, "btn primary");
    faBulk.append(bulkSubmitBtn, cancelBtn);
-   for (const control of [bulkArea, pSel, limitIn, forceChk, bulkSubmitBtn, cancelBtn]) {
+   for (const control of [bulkArea, pSel, forceChk, bulkSubmitBtn, cancelBtn]) {
     control.disabled = Boolean(S.qAddBusy);
    }
    fc.append(fBulk, grBulk, forceWrap, faBulk);
@@ -400,6 +408,14 @@ function renderQueue(d) {
      if (summary.errors.length > 20) {
       list.append(el("div", "", `…and ${summary.errors.length - 20} more error(s)`));
      }
+     sumBox.append(list);
+    }
+    if (Array.isArray(summary.review) && summary.review.length) {
+     const list = el("div", "kpi-meta");
+     for (const item of summary.review.slice(0, 20)) {
+      list.append(el("div", "", `Input ${Number(item.index) + 1}: ${item.reason || "Needs review"}`));
+     }
+     if (summary.review.length > 20) list.append(el("div", "", `…and ${summary.review.length - 20} more`));
      sumBox.append(list);
     }
     fc.append(sumBox);

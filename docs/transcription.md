@@ -229,6 +229,8 @@ Then, with an existing output directory:
   Use `--stage-memory` for the same sampled JSON without progress messages;
   explicit Low RAM and Ultra Low RAM Auto-Sub runs log bounded numeric phase
   telemetry on successful worker completion. Unavailable headroom is unknown.
+  A worker memory-guard abort additionally reports its stable sampled phase
+  (or transition/unknown); the same reserve and limits still apply.
   100% is only printed after both sidecars are published; without `--progress`
   the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,

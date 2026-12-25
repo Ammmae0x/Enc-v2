@@ -119,3 +119,39 @@ def test_supervisor_releases_worker_on_lost_budget(tmp_path, monkeypatch):
         stt.supervise(args,tmp_path)
     assert stopped == [child]
     assert not list(tmp_path.glob('*.srt'))
+
+
+@pytest.mark.parametrize("enabled,before,after,expected", [
+    (True, "recognition", "recognition", "phase=recognition; "),
+    (True, "model_load", "recognition", "phase=transition; "),
+    (True, None, None, "phase=startup_or_unknown; "),
+    (True, "unexpected", "unexpected", "phase=startup_or_unknown; "),
+    (False, "recognition", "recognition", ""),
+])
+def test_guard_abort_reports_only_observed_phase_and_preserves_reserve(tmp_path, monkeypatch, enabled, before, after, expected):
+    from types import SimpleNamespace
+    import psutil
+
+    args = SimpleNamespace(source=str(tmp_path / "neutral.wav"), model=str(tmp_path / "model"),
+                           audio_track=0, audio_channel="mix", max_duration=60,
+                           profile="accurate", backend="vosk", staged_pcm=False,
+                           progress=False, stage_memory=enabled, quiet_boost=False,
+                           memory_mib=300, timeout=5)
+    process = SimpleNamespace(pid=123, poll=lambda: None)
+    fake_psutil = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=90*MIB),
+                                  children=lambda **_: [])
+    monkeypatch.setattr(stt, "check_headroom", lambda _: 600)
+    monkeypatch.setattr(stt, "probe_audio", lambda *_: (30, 1))
+    monkeypatch.setattr(stt.subprocess, "Popen", lambda *_, **__: process)
+    monkeypatch.setattr(psutil, "Process", lambda _: fake_psutil)
+    monkeypatch.setattr(stt, "cgroup_available_mib", lambda: 127.9)
+    monkeypatch.setattr(stt, "memory_abort_detail", lambda available, rss: f"available={available} rss={rss}")
+    markers = iter([before, after])
+    monkeypatch.setattr(stt, "read_worker_phase", lambda _: next(markers))
+    stopped = []
+    monkeypatch.setattr(stt, "terminate", stopped.append)
+    with pytest.raises(RuntimeError) as exc:
+        stt.supervise(args, tmp_path)
+    assert str(exc.value) == expected + f"Transcription stopped to preserve container memory headroom (available=127.9 rss={90*MIB})"
+    assert stopped == [process]
+    assert not list(tmp_path.glob("*.srt"))

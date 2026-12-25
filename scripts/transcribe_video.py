@@ -641,10 +641,14 @@ def read_worker_phase(output):
     return phase if phase in _WORKER_PHASES else None
 
 
-def record_phase_memory(samples, before, after, rss, available):
+def sampled_phase(before, after):
     """Attribute a sampled observation only to a stable phase label."""
-    phase = (before if before == after and before in _WORKER_PHASES else
-             "transition" if before != after else "startup_or_unknown")
+    return (before if before == after and before in _WORKER_PHASES else
+            "transition" if before != after else "startup_or_unknown")
+
+
+def record_phase_memory(samples, before, after, rss, available):
+    phase = sampled_phase(before, after)
     row = samples.setdefault(phase, {"peak_bytes": 0, "min_available_mib": None, "samples": 0})
     row["peak_bytes"] = max(row["peak_bytes"], rss)
     row["samples"] += 1
@@ -983,8 +987,16 @@ def supervise(args, output):
                 continue
             peak = max(peak, rss)
             available = cgroup_available_mib()
-            _check_worker_memory(available, rss, args.memory_mib,
-                                 had_finite_budget=admitted_headroom is not None)
+            try:
+                _check_worker_memory(available, rss, args.memory_mib,
+                                     had_finite_budget=admitted_headroom is not None)
+            except RuntimeError as exc:
+                # Report the bounded observed phase first, so a log-length
+                # limit cannot hide it after the raw cgroup diagnostics.
+                if stage_memory:
+                    phase = sampled_phase(marker_before, read_worker_phase(output))
+                    raise RuntimeError(f"phase={phase}; {exc}") from exc
+                raise
             if stage_memory:
                 record_phase_memory(stage_samples, marker_before, read_worker_phase(output), rss, available)
             now = time.monotonic()

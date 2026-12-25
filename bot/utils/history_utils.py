@@ -945,11 +945,24 @@ def normalize_stats_window(window: str | None) -> str:
     return "all"
 
 
+def _reported_sizes(record: dict[str, Any]) -> tuple[int, int]:
+    """For read-only reports, treat legacy boolean size flags as unknown."""
+    source, output = record.get("input_bytes"), record.get("output_bytes")
+    return (
+        0 if isinstance(source, bool) else _coerce_nonneg_int(source),
+        0 if isinstance(output, bool) else _coerce_nonneg_int(output),
+    )
+
+
+def _reported_float(value: Any) -> float | None:
+    return None if isinstance(value, bool) else _parse_finite_float(value)
+
+
 def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:
     if record.get("remuxed"):
         return None
-    media = _coerce_nonneg_float(record.get("media_seconds"))
-    elapsed = _coerce_nonneg_float(record.get("encode_seconds"))
+    media = _reported_float(record.get("media_seconds")) or 0.0
+    elapsed = _reported_float(record.get("encode_seconds")) or 0.0
     return (media, elapsed) if media > 0.0 and elapsed > 0.0 else None
 
 
@@ -1004,15 +1017,14 @@ def compute_history_analytics(
         filtered.append(rec)
 
     total_in = total_out = 0
-    total_enc_s = sum(_coerce_nonneg_float(r.get("encode_seconds")) for r in filtered)
+    total_enc_s = sum(max(0.0, _reported_float(r.get("encode_seconds")) or 0.0) for r in filtered)
     measured_in = measured_out = measured_jobs = 0
 
     groups: dict[str, dict[str, Any]] = {}
     best_rec = None
     worst_rec = None
     for r in filtered:
-        in_b = _coerce_nonneg_int(r.get("input_bytes"))
-        out_b = _coerce_nonneg_int(r.get("output_bytes"))
+        in_b, out_b = _reported_sizes(r)
         total_in += in_b
         total_out += out_b
         measured = in_b > 0 and out_b > 0
@@ -1020,7 +1032,7 @@ def compute_history_analytics(
             measured_jobs += 1
             measured_in += in_b
             measured_out += out_b
-        pct = ((in_b - out_b) / in_b) * 100.0 if measured else _parse_finite_float(r.get("saved_pct"))
+        pct = ((in_b - out_b) / in_b) * 100.0 if measured else _reported_float(r.get("saved_pct"))
         if pct is not None and pct <= 100:
             if best_rec is None or pct > best_rec["saved_pct"]:
                 best_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
@@ -1269,11 +1281,19 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
             bars.append((str(g["label"])[:14], g["in_bytes"], g["out_bytes"]))
     else:
         scope = "— Recent Measured Jobs"
-        measured_rows = [r for r in st["records"] if _coerce_nonneg_int(r.get("input_bytes")) > 0 and _coerce_nonneg_int(r.get("output_bytes")) > 0]
-        for idx, r in enumerate(measured_rows[-8:], start=1):
+        # Only the eight most recent measured jobs are drawn. Walk backward
+        # and stop once the chart is full, then restore chronological order.
+        measured_rows = []
+        for r in reversed(st["records"]):
+            in_b, out_b = _reported_sizes(r)
+            if in_b > 0 and out_b > 0:
+                measured_rows.append((r, in_b, out_b))
+                if len(measured_rows) == 8:
+                    break
+        for idx, (r, in_b, out_b) in enumerate(reversed(measured_rows), start=1):
             nm = str(r.get("name") or f"Job {idx}")
             short = (nm[:12] + "…") if len(nm) > 13 else nm
-            bars.append((short, _coerce_nonneg_int(r.get("input_bytes")), _coerce_nonneg_int(r.get("output_bytes"))))
+            bars.append((short, in_b, out_b))
     peak_bytes = max((max(raw, encoded) for _, raw, encoded in bars), default=0)
     unit, divisor = next(
         ((label, scale) for label, scale in (

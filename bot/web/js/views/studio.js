@@ -907,10 +907,13 @@ function openPresetComposer(baseCmd = "") {
  const diffBox = el("p", "kpi-meta");
  const warnBox = el("p", "kpi-meta");
 
- let canCopy = false;
+ let canCopy = false, templateCommand = "";
  const copyButton = btn("Copy Command", () => {
   if (canCopy) return navigator.clipboard?.writeText(preview.textContent);
  }, "btn sm primary", () => !canCopy);
+ const copyTemplateButton = btn("Copy Preset Template", () => {
+  if (canCopy) return navigator.clipboard?.writeText(templateCommand);
+ }, "btn sm", () => !canCopy);
  const retryButton = btn("Retry planner", () => {
   planKey = null;
   updatePreview(true);
@@ -927,8 +930,11 @@ function openPresetComposer(baseCmd = "") {
   // SVT-AV1 takes numeric speed presets, unlike x264/x265. Match the
   // encoder's existing software fallback mapping for these three labels.
   const preset = codec.value === "libsvtav1" ? ({fast:"8", medium:"6", slow:"4"}[speed.value] || "6") : speed.value;
-  const baseParts = ["ffmpeg", "-i", "input.mkv", "-c:v", codec.value, "-preset", preset, "-crf", crf.value, "-pix_fmt", pixFmt];
-  const cmdStr = [...baseParts, ...extra, "output.mkv"].map(quoteArg).join(" ");
+  const options = ["-c:v", codec.value, "-preset", preset, "-crf", crf.value, "-pix_fmt", pixFmt, ...extra].map(quoteArg);
+  const cmdStr = ["ffmpeg", "-i", "input.mkv", ...options, "output.mkv"].join(" ");
+  // The Preset Editor needs explicit input/output placeholders. Construct
+  // them independently instead of replacing filenames inside filter args.
+  templateCommand = ["ffmpeg", "-i", '"{}"', ...options, '"{}"'].join(" ");
   preview.textContent = cmdStr;
   diffBox.textContent = baseCmd ? (cmdStr === baseCmd ? "Identical to base preset." : "Modified vs base preset: " + baseCmd.slice(0, 64)) : "New composed command.";
  };
@@ -956,7 +962,7 @@ function openPresetComposer(baseCmd = "") {
   requestController = null;
   extra = [];
   canCopy = false;
-  copyButton.disabled = true;
+  copyButton.disabled = copyTemplateButton.disabled = true;
   retryButton.hidden = true;
   warnBox.textContent = "Validating Studio options…";
   renderPreview();
@@ -984,7 +990,7 @@ function openPresetComposer(baseCmd = "") {
    } finally {
     if (!closed && generation === revision && !controller.signal.aborted) {
      requestController = null;
-     copyButton.disabled = !canCopy;
+     copyButton.disabled = copyTemplateButton.disabled = !canCopy;
      renderPreview();
     }
    }
@@ -1014,7 +1020,9 @@ function openPresetComposer(baseCmd = "") {
   wrap("Subtitle/ISO-639 Hygiene", hygiene),
  );
  dialog.append(grid, el("div", "card-label", "Live FFmpeg Command"), preview, diffBox, warnBox);
- dialog.append(copyButton, retryButton);
+ const copyActions = el("div", "toolbar");
+ copyActions.append(copyButton, copyTemplateButton, retryButton);
+ dialog.append(copyActions, el("p", "kpi-meta", "Paste the preset template into the Preset Editor, then Validate & Save."));
  updatePreview(true);
  return dialog;
 }

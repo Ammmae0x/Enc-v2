@@ -122,14 +122,18 @@ def test_vad_helper_exits_before_model_and_reuses_exact_ranges(tmp_path):
     with patch.dict(sys.modules, {"faster_whisper": fake_runtime, "faster_whisper.vad": fake_vad,
                                   "faster_whisper.transcribe": fake_transcribe}), patch.object(
         stt, "check_staged_vad_runtime"
-    ), patch.object(stt, "stage_pcm_windows", side_effect=stage), patch.object(stt, "stage_vad_plan", side_effect=vad):
+    ), patch.object(stt, "stage_pcm_windows", side_effect=stage), patch.object(stt, "stage_vad_plan", side_effect=vad), patch.object(
+        stt, "reclaim_staged_vad_heap", return_value=True
+    ) as reclaim:
         output = list(stt.faster_whisper_segments(args, tmp_path / "neutral.wav", 24, stats=stats, output=tmp_path, phase_changed=events.append))
     assert events == ["decoded", "vad_preparation", "vad_child_exited", "model_load", "model_loaded", "recognition"]
     assert output == [(0.2, 0.4, "hello")]
     np.testing.assert_array_equal(model.transcribe.call_args.args[0], np.array([2, 3], dtype=np.float32)/32768)
     assert model.transcribe.call_args.kwargs["vad_filter"] is False
     restore.assert_called_once_with([segment], chunks, 16000)
-    assert stats == {"staged_vad_windows": 1, "staged_vad_chunks": 1}
+    reclaim.assert_called_once_with()
+    assert stats == {"staged_vad_windows": 1, "staged_vad_chunks": 1,
+                     "staged_vad_heap_reclaims": 1, "staged_vad_heap_trims": 1}
     assert not list(tmp_path.glob("staged-pcm-*"))
 
 
@@ -212,3 +216,26 @@ def test_vad_child_advises_clean_private_pcm_after_read_without_changing_result(
         assert json.loads((tmp_path / "vad-result.json").read_text()) == [[0, [{"start": 1, "end": 4}]]]
         assert (tmp_path / "0.pcm").read_bytes() == pcm
         (tmp_path / "vad-result.json").unlink()
+
+
+def test_heap_reclaim_is_best_effort_and_does_not_require_glibc():
+    import gc
+    import ctypes
+    with patch.object(gc, "collect", side_effect=RuntimeError("collection unavailable")), patch.object(
+        ctypes, "CDLL", side_effect=OSError("allocator unavailable")
+    ):
+        assert stt.reclaim_staged_vad_heap() is False
+    with patch.object(gc, "collect"), patch.object(stt.sys, "platform", "darwin"), patch.object(ctypes, "CDLL") as load:
+        assert stt.reclaim_staged_vad_heap() is False
+    load.assert_not_called()
+
+
+def test_heap_reclaim_calls_glibc_trim_with_zero():
+    import gc
+    import ctypes
+    trim = Mock(return_value=1)
+    with patch.object(gc, "collect"), patch.object(stt.sys, "platform", "linux"), patch.object(
+        ctypes, "CDLL", return_value=SimpleNamespace(malloc_trim=trim)
+    ):
+        assert stt.reclaim_staged_vad_heap() is True
+    trim.assert_called_once_with(0)

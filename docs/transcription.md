@@ -730,3 +730,27 @@ it. A local 24 MiB synthetic disk-backed file measured zero resident
 pages before reading, 24 MiB after reading, and zero after the advice
 using Linux `mincore`; the file bytes were unchanged. Dirty pages or
 other cached files may remain, and the kernel can disregard advice.
+
+The opt-in separate-VAD recognizer additionally releases references to
+the finished window's PCM, concatenated samples and chunk views before
+the next core. It requests Python collection and best-effort glibc
+`malloc_trim(0)` on Linux, without changing recognition parameters or
+treating reclaimed bytes as an admission credit. The metrics
+`staged_vad_heap_reclaims` and `staged_vad_heap_trims` count requests and
+successful allocator calls, not reclaimed bytes. Unsupported allocator
+or collection failures are nonfatal; the ordinary recognition path is
+unchanged.
+
+On the 30-minute repeated AMI dialogue stress fixture, the cache-advised
+split path completed at a 384 MiB cap, 339.0 MiB sampled tree peak and
+191.19 seconds. A prior 340 MiB run stopped safely at 340.1 MiB; a repeat
+without between-window reclamation later passed at 339.3 MiB. Two
+temporary prototypes including the same window release and trim passed
+at the 340 MiB cap, with 334.3 and 331.6 MiB peak respectively and
+byte-identical 394-cue SRT/TXT to the successful control. Wall times
+varied (180–195 seconds, other local work overlapped part of the
+measurement); the benefit is modest memory margin, not a speed claim or
+a guarantee that 340 MiB will fit every source. On the actual updated
+CLI, the 247.70-second dialogue retained byte-identical 49-cue SRT/TXT
+and measured 327.7 MiB peak with 11 successful allocator calls. These
+are repeated neutral local tests, not production cgroup validation.

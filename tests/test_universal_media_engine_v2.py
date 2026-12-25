@@ -1201,3 +1201,90 @@ def test_ytdlp_worker_emits_download_mode_in_progress_events(tmp_path, monkeypat
     for key in ("status", "downloaded_bytes", "total_bytes", "speed", "eta", "fragment_index", "fragment_count", "filename"):
         assert key in progress_events[0]
 
+
+def test_pervertium_registry_policy_and_dedup():
+    www_url = "https://www.pervertium.com/videos/8670/sample-clip/"
+    apex_url = "https://pervertium.com/videos/8670/sample-clip"
+    tracking_url = "http://m.pervertium.com/videos/8670/sample-clip/?utm_source=tg&fbclid=abc"
+    other_url = "https://www.pervertium.com/videos/2997/another-clip/"
+
+    assert "pervertium.com" in mr.TIER3_KVS_DOMAINS
+    assert "pervertium.com" in mr.ALL_EXTRACTOR_DOMAINS
+    assert "pervertium.com" not in ea._KVS_FALLBACK_DOMAINS
+    assert mr.classify_host_tier(www_url) == "tier3_kvs"
+    assert mr.classify_host_tier(apex_url) == "tier3_kvs"
+    assert mr.is_known_extractor_url(www_url) is True
+    assert mr.looks_like_collection_url(www_url) is False
+    assert mr.host_matches("evilpervertium.com", mr.TIER3_KVS_DOMAINS) is False
+
+    www_policy = mr.get_host_policy(www_url)
+    assert www_policy == mr.HostPolicy(
+        tier="tier3_kvs",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://www.pervertium.com/",
+        origin="https://www.pervertium.com",
+    )
+    apex_policy = mr.get_host_policy(apex_url)
+    assert apex_policy == mr.HostPolicy(
+        tier="tier3_kvs",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://pervertium.com/",
+        origin="https://pervertium.com",
+    )
+
+    assert mr.canonicalize_dedup_url(www_url) == ("pervertium.com", "/videos/8670/sample-clip", "")
+    assert mr.dedup_url_key(www_url) == mr.dedup_url_key(apex_url) == mr.dedup_url_key(tracking_url)
+    assert mr.dedup_url_key(www_url) != mr.dedup_url_key(other_url)
+
+
+def test_kvs_get_file_height_parsing_and_flashvars_extraction():
+    page_url = "https://www.pervertium.com/videos/8670/sample-clip/"
+    stream_url = "https://www.pervertium.com/get_file/1/546d77e9e8124247e7bc87909ccf6194/8000/8670/8670.mp4/?v-acctoken=tok1"
+    pixel_url = "https://www.pervertium.com/get_file/1/02bcef2b883f84907a3e1cf86d603900/8000/8670/8670.mp4/?v-acctoken=tok2"
+    page_html = (
+        '<meta property="og:title" content="Sample KVS Clip"/>'
+        "<script>var flashvars = {"
+        "license_code: '$624178720592748', "
+        f"event_reporting2: '{pixel_url}', "
+        f"video_url: '{stream_url}', "
+        "preview_url: 'https://www.pervertium.com/contents/videos_screenshots/8000/8670/preview.jpg', "
+        "preview_height1: '720'"
+        "};</script>"
+    )
+
+    parsed = ea.extract_html5_or_kvs_sources(page_html, page_url)
+    assert parsed["title"] == "Sample KVS Clip"
+    assert [f["url"] for f in parsed["formats"]] == [stream_url]
+    # Must not hallucinate height=546 from the MD5 hex segment in /get_file/...
+    assert "height" not in parsed["formats"][0]
+    assert parsed["formats"][0]["format_id"] == "http-0"
+
+    # Bucket/ID digits (2000, 2997) must also not be mistaken for video height; explicit suffixes/labels still work.
+    edge_html = (
+        "<script>var flashvars = {"
+        "video_url: 'https://www.pervertium.com/get_file/1/64e994d550bc24f8b3018e089cc8e71d/2000/2997/2997.mp4/?v-acctoken=a', "
+        "video_alt_url: 'https://www.pervertium.com/get_file/1/64e994d550bc24f8b3018e089cc8e71d/2000/2997/2997_720p.mp4/?v-acctoken=b', "
+        "video_alt_url2: 'https://www.pervertium.com/get_file/1/64e994d550bc24f8b3018e089cc8e71d/2000/2997/2997_1080.mp4/?v-acctoken=c', "
+        "video_alt_url3: 'https://www.pervertium.com/get_file/1/64e994d550bc24f8b3018e089cc8e71d/2000/2997/2997_hq.mp4/?v-acctoken=d', "
+        "video_alt_url3_text: '480p'"
+        "};</script>"
+    )
+    edge = ea.extract_html5_or_kvs_sources(edge_html, "https://www.pervertium.com/videos/2997/edge/")
+    heights_by_suffix = {f["url"].split("?")[0].rsplit("/", 2)[-2]: f.get("height") for f in edge["formats"]}
+    assert heights_by_suffix == {
+        "2997.mp4": None,
+        "2997_hq.mp4": 480,
+        "2997_720p.mp4": 720,
+        "2997_1080.mp4": 1080,
+    }
+
+    ie = ea.KvsHtml5AdapterIE()
+    ie.set_downloader(_dummy_ydl())
+    ie._download_webpage = lambda *a, **kw: page_html.replace("pervertium.com", "porntrex.com")
+    info = ie._real_extract("https://porntrex.com/videos/8670/sample-clip/")
+    assert info["http_headers"]["Referer"] == "https://porntrex.com/"
+    assert "height" not in info["formats"][0]
+
+

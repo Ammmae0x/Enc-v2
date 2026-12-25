@@ -890,39 +890,53 @@ function renderQueue(d) {
    if (fdMax.value.trim() !== "") body.max_size_mb = Number(fdMax.value);
    return body;
   };
-  let fdConfirmBtn;
+  let fdConfirmBtn, previewGeneration = 0;
+  const currentRevision = () => maint?.data?.revision ?? d.revision;
+  const validPreview = p => p && Number.isInteger(p.result?.revision)
+   && p.result.revision === currentRevision()
+   && JSON.stringify(p.payload) === JSON.stringify(buildFilterPayload());
+  const canDelete = () => validPreview(fdState.preview)
+   && Number(fdState.preview.result.matched_count ?? 0) > 0;
   const paintFdPreview = () => {
    const p = fdState.preview;
    fdPreviewBox.replaceChildren();
-   if (!p) {
+   if (!validPreview(p)) {
+    if (p) fdState.preview = null;
     fdConfirmBtn.disabled = true;
     return;
    }
-   const n = Number(p.matched_count ?? 0);
-   fdConfirmBtn.disabled = n <= 0;
+   const n = Number(p.result.matched_count ?? 0);
+   fdConfirmBtn.disabled = !canDelete() || fdConfirmBtn.dataset.queueBusy === "true";
    fdPreviewBox.append(el("strong", "", `Matched ${n} idle job(s)`));
-   if (Array.isArray(p.sample_names) && p.sample_names.length) {
+   if (Array.isArray(p.result.sample_names) && p.result.sample_names.length) {
     const sample = el("div", "kpi-meta");
-    for (const name of p.sample_names.slice(0, 8)) sample.append(el("div", "", String(name)));
+    for (const name of p.result.sample_names.slice(0, 8)) sample.append(el("div", "", String(name)));
     fdPreviewBox.append(sample);
    }
   };
   for (const [inp, key] of [[fdHost, "host"], [fdContains, "contains"], [fdMin, "min_size_mb"], [fdMax, "max_size_mb"]]) {
    inp.addEventListener("input", () => {
     fdState[key] = inp.value;
+    previewGeneration += 1;
     fdState.preview = null;
     paintFdPreview();
    });
   }
   const fdPreviewBtn = btn("Preview", async () => {
-   const res = await req("/api/queue/bulk_remove", { dry_run: true, ...buildFilterPayload() });
-   fdState.preview = res;
+   const generation = ++previewGeneration;
+   const payload = buildFilterPayload();
+   fdState.preview = null;
+   paintFdPreview();
+   const result = await req("/api/queue/bulk_remove", { dry_run: true, ...payload });
+   const next = {result, payload};
+   if (generation !== previewGeneration || !validPreview(next)) return;
+   fdState.preview = next;
    paintFdPreview();
   }, "btn sm", () => false);
   fdConfirmBtn = btn("Delete Matched", async () => {
    const p = fdState.preview;
-   const n = Number(p?.matched_count ?? 0);
-   if (n <= 0) return;
+   if (!canDelete()) return;
+   const n = Number(p.result.matched_count);
    const ok = await confirmDialog({
     title: "Delete matched idle jobs?",
     body: `Remove ${n} matched idle job(s)? Protected, active, and in-flight jobs are excluded.`,
@@ -930,11 +944,17 @@ function renderQueue(d) {
     danger: true,
    });
    if (!ok) return;
-   const res = await mutate("/api/queue/bulk_remove", { dry_run: false, ...buildFilterPayload() });
+   if (fdState.preview !== p || !validPreview(p)) {
+    toast("Queue or filters changed. Preview again before deleting.", "info");
+    return;
+   }
+   // Use the reviewed filter and existing server-side revision guard, not
+   // mutable form fields or a newer queue captured during confirmation.
    fdState.preview = null;
    paintFdPreview();
+   const res = await mutate("/api/queue/bulk_remove", { dry_run: false, ...p.payload, revision: p.result.revision });
    toast(`Removed ${res.removed ?? 0} job(s)`, "ok");
-  }, "btn sm danger", () => !(Number(fdState.preview?.matched_count ?? 0) > 0));
+  }, "btn sm danger", () => !canDelete());
   paintFdPreview();
   const mkField = (lbl, inp) => { const w = el("div", "field"); w.append(el("label", "", lbl), inp); return w; };
   const fdGrid = el("div", "form-grid");

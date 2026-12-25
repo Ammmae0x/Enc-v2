@@ -747,4 +747,54 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  vars.draw({...data,items:pagedCompleted,revision:"paged-restored"});
  pageSize.value="all";pageSize.events.change();
  assert.equal(rows().length,pagedCompleted.length,"All mode keeps the existing full-list behavior");
+
+ // Filter Delete must never reuse an outdated preview or change its filter
+ // while confirmation is pending. All requests are local mocks.
+ vars.draw({...data,items:movable,revision:101});
+ const fdHost= $( "view-root" ).querySelector('[data-role="q-fd-host"]');
+ const filterDelete=walk($("view-root")).find(n=>n.textContent==="Filter Delete");
+ filterDelete.click();
+ const panel=walk($("view-root")).find(n=>n.className==="queue-maint");
+ const preview=walk(panel).find(n=>n.textContent==="Preview");
+ const del=walk(panel).find(n=>n.textContent==="Delete Matched");
+ const setHost=value=>{fdHost.value=value;fdHost.events.input();};
+ let finishPreview;
+ vars.req=()=>new Promise(resolve=>{finishPreview=resolve;});
+ setHost("first.invalid");
+ const firstPreview=preview.click();
+ setHost("second.invalid");
+ finishPreview({matched_count:2,revision:101});
+ await firstPreview;
+ assert.equal(del.disabled,true,"a late preview cannot enable deletion for edited filters");
+
+ vars.req=async()=>({matched_count:1,revision:101});
+ await preview.click();
+ assert.equal(del.disabled,false);
+ let confirmDelete;
+ vars.confirmDialog=()=>new Promise(resolve=>{confirmDelete=resolve;});
+ let deletions=[];
+ vars.mutate=(...args)=>{deletions.push(args);return Promise.resolve({removed:1});};
+ const confirmed=del.click();
+ setHost("third.invalid");
+ confirmDelete(true);await confirmed;
+ assert.equal(deletions.length,0,"edited filters invalidate a pending confirmation");
+
+ vars.req=async()=>({matched_count:1,revision:101});
+ await preview.click();
+ const changed=del.click();
+ vars.draw({...data,items:movable,revision:102});
+ assert.equal(del.disabled,true,"poll cannot re-enable pending confirmation");
+ confirmDelete(true);await changed;
+ assert.equal(deletions.length,0,"changed queue requires a fresh preview");
+
+ vars.req=async()=>({matched_count:1,revision:102});
+ await preview.click();
+ assert.equal(del.disabled,false);
+ const valid=del.click();
+ confirmDelete(true);await valid;
+ assert.equal(deletions.length,1);
+ assert.equal(deletions[0][0],"/api/queue/bulk_remove");
+ assert.equal(deletions[0][1].host,"third.invalid");
+ assert.equal(deletions[0][1].revision,102,"apply is bound to the confirmed preview revision");
+ assert.equal(del.disabled,true,"completed operation clears preview");
 })().catch(error => { console.error(error); process.exitCode = 1; });

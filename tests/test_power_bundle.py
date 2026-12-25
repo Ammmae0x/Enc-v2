@@ -479,6 +479,11 @@ async def test_autosub_defaults_flags_skip_and_mux_args(tmp_path, monkeypatch):
     # Preflight failure skips gracefully and leaves no temp dir behind
     monkeypatch.setenv("AUTOSUB_MODEL", str(tmp_path / "model.bin"))
     monkeypatch.setenv("AUTOSUB_BACKEND", "faster-whisper")
+    cfg = autosub_utils.resolve_stt_config()
+    for preflight in (True, False):
+        argv = autosub_utils._build_transcribe_argv(str(vid), str(tmp_path), cfg, preflight=preflight)
+        assert argv[argv.index("--profile") + 1] == "accurate"
+        assert ("--preflight" in argv) is preflight
     with patch.object(autosub_utils, "run_subprocess_exec", AsyncMock(return_value=(1, "", "low ram"))):
         srt, cleanup_dir = await autosub_utils.generate_auto_sub_srt(
             str(vid), profile={"audio_streams": [{"codec_name": "aac"}]}

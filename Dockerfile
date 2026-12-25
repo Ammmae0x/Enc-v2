@@ -20,6 +20,7 @@ RUN dnf -qq -y update && \
         fontconfig \
         google-noto-sans-arabic-fonts \
         liberation-sans-fonts \
+        libstdc++ \
         mediainfo \
         procps-ng \
         python3 \
@@ -60,11 +61,36 @@ RUN arch=$(uname -m) && \
 COPY requirements.txt .
 RUN dnf -qq -y install --setopt=install_weak_deps=False gcc python3-devel && \
     python3 -m pip install --no-cache-dir --upgrade pip setuptools && \
-    python3 -m pip install --no-cache-dir -r requirements.txt && \
+    python3 -m pip install --no-cache-dir -r requirements.txt \
+        'faster-whisper==1.2.1' 'ctranslate2==4.6.0' && \
     dnf -qq -y remove gcc python3-devel && \
     dnf -qq -y autoremove && \
     dnf clean all && \
     rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /root/.cache /tmp/*
+
+# 4b. Pre-provision the local English-only STT model at build time.
+# Auto-Sub remains opt-in in runtime settings; no model transfer at runtime.
+ARG AUTOSUB_MODEL_REV=b9aa26eecb911386885c475d79736c5e76dd09bd
+RUN set -eu; \
+    mkdir -p /opt/enc-stt/base.en; \
+    cd /opt/enc-stt/base.en; \
+    for f in config.json tokenizer.json vocabulary.txt model.bin; do \
+        curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 \
+            "https://huggingface.co/Systran/faster-whisper-base.en/resolve/${AUTOSUB_MODEL_REV}/${f}" -o "${f}"; \
+    done; \
+    printf '%s\n' \
+        'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb  config.json' \
+        '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df  tokenizer.json' \
+        'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf  vocabulary.txt' \
+        '2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef  model.bin' \
+        | sha256sum -c -; \
+    chmod 0755 /opt/enc-stt /opt/enc-stt/base.en; \
+    chmod 0644 config.json tokenizer.json vocabulary.txt model.bin; \
+    python3 -c "import faster_whisper, ctranslate2"
+
+ENV AUTOSUB_BACKEND=faster-whisper \
+    AUTOSUB_MODEL=/opt/enc-stt/base.en \
+    AUTOSUB_MEMORY_MIB=512
 
 # 5. Copy application source & switch to non-root runtime user with writable workspace dirs
 COPY . .

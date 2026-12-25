@@ -49,6 +49,7 @@ WORKER_STAGE_CODES = {
     ("PCM staging", "insufficient remaining disk headroom"): 27,
     ("PCM staging", "requires verified disk-backed workspace"): 28,
     ("PCM staging", "window data mismatch"): 29,
+    ("local ASR inference", "invalid result"): 30,
 }
 WORKER_STAGE_MESSAGES = {code: f"{stage} {reason}" for (stage, reason), code in WORKER_STAGE_CODES.items()}
 
@@ -461,6 +462,124 @@ def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs:
             finished(right)
 
 
+VOSK_MODEL_FILES = ("am/final.mdl", "conf/model.conf", "conf/mfcc.conf",
+                    "graph/HCLr.fst", "graph/Gr.fst", "graph/disambig_tid.int",
+                    "graph/phones/word_boundary.int", "ivector/final.dubm", "ivector/final.ie",
+                    "ivector/final.mat", "ivector/global_cmvn.stats", "ivector/online_cmvn.conf",
+                    "ivector/splice.conf")
+
+
+def vosk_owned_cues(words, start, end, left, right):
+    """Bounded, validated word times; context words have one owner."""
+    pending = []
+    for word in words:
+        if not isinstance(word, dict) or not isinstance(word.get("word"), str):
+            continue
+        a, b = word.get("start"), word.get("end")
+        if type(a) not in (int, float) or type(b) not in (int, float):
+            continue
+        if not math.isfinite(a) or not math.isfinite(b) or a < 0 or b <= a:
+            continue
+        a, b = start + a, start + b
+        if b > end + .05 or not left <= (a + b) / 2 < right:
+            continue
+        a, b = max(left, a), min(right, b)
+        text = re.sub(r"[\x00-\x1f\x7f]+", " ", word["word"]).strip()
+        if not text or b <= a or (pending and a < pending[-1][1] - .05):
+            continue
+        if pending and (len(pending) >= 12 or b - pending[0][0] > 5 or a - pending[-1][1] > 1.2):
+            yield pending[0][0], pending[-1][1], " ".join(w[2] for w in pending)
+            pending = []
+        pending.append((a, b, text))
+    if pending:
+        yield pending[0][0], pending[-1][1], " ".join(w[2] for w in pending)
+
+
+def vosk_result_words(raw):
+    if not isinstance(raw, str) or len(raw) > 512 * 1024:
+        raise TranscriptionStageError("local ASR inference", "invalid result")
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        raise TranscriptionStageError("local ASR inference", "invalid result") from None
+    if not isinstance(data, dict):
+        raise TranscriptionStageError("local ASR inference", "invalid result")
+    words = data.get("result", [])
+    text = data.get("text", "")
+    if (not isinstance(words, list) or len(words) > 1500 or
+            not isinstance(text, str) or (text.strip() and not words)):
+        raise TranscriptionStageError("local ASR inference", "invalid result")
+    return words
+
+
+def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None):
+    """Explicit local English Vosk candidate; bounded windows and no downloads."""
+    model_path = Path(args.model).resolve()
+    if not model_path.is_dir() or any(not (model_path / f).is_file() or
+                                      (model_path / f).stat().st_size <= 0 for f in VOSK_MODEL_FILES):
+        raise ValueError("A complete local small English Vosk model is required")
+    core = PROFILES[args.profile][0]
+    staged = bool(getattr(args, "staged_pcm", False))
+    if staged and output is None:
+        raise ValueError("Staged PCM requires a private worker output directory")
+    try:
+        workspace = tempfile.TemporaryDirectory(prefix="staged-pcm-", dir=output) if staged else nullcontext(None)
+    except OSError:
+        raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
+    with workspace as directory:
+        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
+        # An entirely silent/empty staged recording requires no recognizer.
+        # All windows have already been decoded, so confirm their source time
+        # without importing the optional runtime or loading the model.
+        if entries is not None and all(path is None for path, _, _ in entries):
+            for (_, _, _, right), (_, _, silent) in zip(windows(duration, core), entries, strict=True):
+                finished(right, silent=silent)
+            return
+        from vosk import KaldiRecognizer, Model, SetLogLevel
+
+        SetLogLevel(-1)
+        model = Model(str(model_path))
+        for index, (start, end, left, right) in enumerate(windows(duration, core)):
+            if entries is not None:
+                path, length, silent = entries[index]
+                if path is None:
+                    finished(right, silent=silent)
+                    continue
+                try:
+                    with path.open("rb") as stream:
+                        pcm = stream.read(length + 1)
+                    if len(pcm) != length:
+                        raise TranscriptionStageError("PCM staging", "window data mismatch")
+                    path.unlink()
+                except OSError:
+                    raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
+            else:
+                pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel,
+                                       stats=stats, quiet_boost=args.quiet_boost)
+            if not pcm:
+                finished(right)
+                continue
+            if len(pcm) % 2:
+                raise TranscriptionStageError("local ASR inference", "invalid result")
+            if pcm.count(0) == len(pcm):
+                finished(right, silent=True)
+                continue
+            recognizer = KaldiRecognizer(model, RATE)
+            recognizer.SetWords(True)
+            words = []
+            for offset in range(0, len(pcm), 8000):
+                if recognizer.AcceptWaveform(pcm[offset:offset + 8000]):
+                    words.extend(vosk_result_words(recognizer.Result()))
+                if len(words) > 1500:
+                    raise TranscriptionStageError("local ASR inference", "invalid result")
+            words.extend(vosk_result_words(recognizer.FinalResult()))
+            if len(words) > 1500:
+                raise TranscriptionStageError("local ASR inference", "invalid result")
+            del recognizer, pcm
+            yield from vosk_owned_cues(words, start, end, left, right)
+            finished(right)
+
+
 def local_progress(output, seconds):
     """Publish only completed source time, never transcript text or estimates."""
     path = output / "progress.tmp"
@@ -495,6 +614,8 @@ def worker(args, output):
             local_progress(output, seconds)
     if args.backend == "whispercpp":
         cues = native_segments(args, source, output, duration, finished, stats=channel_stats)
+    elif args.backend == "vosk":
+        cues = vosk_segments(args, source, duration, finished, stats=channel_stats, output=output)
     else:
         cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats, output=output)
     # Files remain hidden in the temporary workspace until the supervisor
@@ -577,7 +698,7 @@ def preflight(args, source, dest):
     for binary in ("ffmpeg", "ffprobe"):
         if not shutil.which(binary):
             raise RuntimeError(f"Required local executable is missing: {binary}")
-    for module in ("psutil",) + (("faster_whisper", "numpy") if args.backend == "faster-whisper" else ()):
+    for module in ("psutil",) + (("faster_whisper", "numpy") if args.backend == "faster-whisper" else ("vosk",) if args.backend == "vosk" else ()):
         if importlib.util.find_spec(module) is None:
             raise RuntimeError(f"Required local Python module is missing: {module}")
     if args.backend == "whispercpp":
@@ -587,7 +708,8 @@ def preflight(args, source, dest):
             raise ValueError("Provide an executable local whisper-cli")
     else:
         model = Path(args.model)
-        paths = [model / name for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")]
+        required = VOSK_MODEL_FILES if args.backend == "vosk" else ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
+        paths = [model / name for name in required]
     if any(not path.is_file() or path.stat().st_size <= 0 for path in paths):
         raise ValueError("Required local model files are missing or empty")
     if not os.access(dest, os.W_OK):
@@ -597,6 +719,8 @@ def preflight(args, source, dest):
     core, beam = PROFILES[args.profile]
     if args.backend == "whispercpp":
         core = 24
+    if args.backend == "vosk":
+        beam = None  # Vosk's model owns its decoder parameters.
     staged = bool(getattr(args, "staged_pcm", False))
     staging_budget = staged_pcm_budget(duration, core, dest, getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)) if staged else None
     return {"status": "preflight_passed", "staged_pcm": staged, "staging_max_bytes": staging_budget, "model_loaded": False,
@@ -703,7 +827,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="Authorized local audio/video file")
     parser.add_argument("--model", required=True, help="Pre-provisioned local English-only model")
-    parser.add_argument("--backend", choices=("faster-whisper", "whispercpp"), default="faster-whisper")
+    parser.add_argument("--backend", choices=("faster-whisper", "whispercpp", "vosk"), default="faster-whisper")
     parser.add_argument("--whisper-cli", help="Local native whisper-cli executable")
     parser.add_argument("--vad-model", help="Local native GGML VAD model")
     parser.add_argument("--output-dir", type=Path, default=Path("."))
@@ -715,7 +839,7 @@ def main(argv=None):
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
     parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
     parser.add_argument("--quiet-boost", action="store_true", help="Opt-in capped gain for very quiet PCM windows")
-    parser.add_argument("--staged-pcm", action="store_true", help="Stage bounded PCM windows on disk before loading the CT model")
+    parser.add_argument("--staged-pcm", action="store_true", help="Stage bounded PCM windows on disk before loading the local model")
     parser.add_argument("--staging-reserve-mib", type=int, default=STAGING_RESERVE_MIB,
                         help="Minimum disk headroom retained by staged PCM (at least 256 MiB)")
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
@@ -729,8 +853,8 @@ def main(argv=None):
         parser.error("Preflight cannot be combined with worker execution")
     if args.backend != "whispercpp" and args.native_threads != 1:
         parser.error("--native-threads applies only to whispercpp")
-    if args.staged_pcm and args.backend != "faster-whisper":
-        parser.error("--staged-pcm applies only to faster-whisper")
+    if args.staged_pcm and args.backend not in ("faster-whisper", "vosk"):
+        parser.error("--staged-pcm applies only to faster-whisper or vosk")
     if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):
         parser.error("Native backend requires --whisper-cli and --vad-model")
     if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION

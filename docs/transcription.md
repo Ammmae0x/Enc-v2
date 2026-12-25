@@ -502,3 +502,51 @@ profile windows (0–27s and 21–30s). The recovered PCM values and sample
 counts are checked byte-for-byte, including leading silence and overlap.
 The test uses no model, downloaded media or external service, and protects
 the existing timing behavior rather than changing subtitle timing.
+
+### Experimental optional Vosk local backend
+
+Vosk is an explicitly selected alternative for authorized local English
+speech recordings; it does not change the default Whisper backend,
+Docker image, bot settings, or queue. It reads 16 kHz PCM in bounded blocks
+within the existing overlapping windows and emits validated word-timed
+cues. The `--staged-pcm` option completes bounded disk-backed decoding
+before loading the local model, with the same disk and memory guards as
+other supervised backends. No model is downloaded by the script.
+
+For a separate local test environment, install `vosk==0.3.45` and `psutil`
+and obtain the English-only `vosk-model-small-en-us-0.15` model from the
+[official model list](https://alphacephei.com/vosk/models). The tested model
+archive SHA-256 was
+`30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498`.
+Extract it locally after verifying the archive, then select the existing
+model directory. Run the read-only preflight first:
+
+```sh
+python scripts/transcribe_video.py ./authorized-speech.wav --backend vosk \
+  --model ./vosk-model-small-en-us-0.15 --profile accurate --memory-mib 300 \
+  --staged-pcm --output-dir ./existing-output --preflight
+```
+
+Omit `--preflight` for actual inference only after the check passes. Vosk
+uses the local model's decoder parameters (preflight reports a null beam
+size rather than implying that Whisper beam options apply). The profile
+selects window length only. The exact raw container reserve, process-tree
+watchdog, source duration/timeout limits, and atomic SRT/TXT publication
+remain unchanged. A successful local 30-second neutral speech fixture used
+193.5 MiB sampled process-tree peak and 4.07 seconds including staged decode
+and model load, produced three cues, and skipped one digital-silence window.
+It recognized 21 of 22 reference words. This is not a guarantee for other
+recordings, hardware, or Railway. It is not an automatic fallback.
+
+On a 300.87-second repeated natural public-domain speech fixture, staged
+Vosk with the same 300 MiB worker cap completed in 62.68s at 237.3 MiB
+sampled process-tree peak, with 75 ordered cues ending at 05:00.510 and
+39 word edits against 846 reference words (4.61% WER, normalized spelling).
+This repeated fixture is a resource/timing regression, not representative
+of all accents, noise, or spontaneous speech. It is slower than a raw
+single-recognizer streaming benchmark because each bounded window decodes
+and recognizes independently; that is a deliberate memory/isolation tradeoff.
+A 30-second exact-digital-silence staged control completed without importing
+Vosk or loading model weights: zero captions, both windows skipped, zero
+staged PCM bytes, 45.2 MiB sampled process-tree peak (decoder included), and
+0.46s local wall time. Nonzero audio still takes the normal recognition path.

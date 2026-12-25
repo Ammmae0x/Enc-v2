@@ -392,6 +392,28 @@ def cgroup_available_mib(root=Path("/sys/fs/cgroup")):
     return None
 
 
+def memory_abort_detail(available, rss, root=Path("/sys/fs/cgroup")):
+    """Diagnostic only: no cache credit and no change to abort thresholds."""
+    parts = [f"available={available:.1f} MiB", f"worker_tree={rss / 1024**2:.1f} MiB"]
+    for path in (root / "memory.stat", root / "memory" / "memory.stat"):
+        try:
+            stats = {}
+            with path.open(encoding="ascii") as stream:
+                for line in stream:
+                    fields = line.split()
+                    if len(fields) == 2 and fields[0] in {"anon", "file", "inactive_file", "total_rss", "total_cache", "total_inactive_file"}:
+                        stats[fields[0]] = int(fields[1])
+            for label, names in (("anon", ("anon", "total_rss")), ("file", ("file", "total_cache")),
+                                 ("inactive_file", ("inactive_file", "total_inactive_file"))):
+                value = next((stats[name] for name in names if name in stats and stats[name] >= 0), None)
+                if value is not None:
+                    parts.append(f"{label}={value / 1024**2:.1f} MiB")
+            break
+        except (OSError, ValueError, UnicodeError):
+            continue
+    return ", ".join(parts)
+
+
 def check_headroom(memory_mib):
     available = cgroup_available_mib()
     if available is not None and available < memory_mib + 128:
@@ -484,7 +506,10 @@ def supervise(args, output):
             peak = max(peak, rss)
             available = cgroup_available_mib()
             if available is not None and available < 128:
-                raise RuntimeError("Transcription stopped to preserve container memory headroom")
+                raise RuntimeError(
+                    "Transcription stopped to preserve container memory headroom ("
+                    + memory_abort_detail(available, rss) + ")"
+                )
             if rss > args.memory_mib * 1024 ** 2:
                 raise RuntimeError("Transcription stopped at configured memory threshold")
             now = time.monotonic()

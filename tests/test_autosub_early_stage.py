@@ -66,3 +66,69 @@ async def test_changed_profile_does_not_reuse_other_model(tmp_path):
     worker.assert_awaited_once_with(ctx.dl, profile=ctx._src_meta, model_profile='ultra_low_ram')
     assert not old_dir.exists()
     assert '/tmp/native.srt' in result and '/tmp/old.srt' not in result
+
+
+async def test_low_ram_stage_drains_only_background_prefetch(tmp_path, monkeypatch):
+    import asyncio
+    from bot.workers.downloaders import dl_helpers
+
+    ctx = context(tmp_path, profile='ultra_low_ram')
+    ready_qid = (1, 3)
+    background_qid = (1, 2)
+    real_ready = dl_helpers.prefetch_manager.ready
+    monkeypatch.setattr(dl_helpers.prefetch_manager, 'ready', {ready_qid: {'ready_path': str(tmp_path / 'ready.mkv')}})
+    began, stopped = asyncio.Event(), asyncio.Event()
+
+    async def disposable():
+        began.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    task = asyncio.create_task(disposable())
+    await began.wait()
+    monkeypatch.setattr(dl_helpers, '_cache_task', task)
+    monkeypatch.setattr(dl_helpers, '_cache_target_qid', background_qid)
+    monkeypatch.setattr(dl_helpers, '_cache_stage_path', None)
+    monkeypatch.setattr(dl_helpers, '_cache_dl_path', None)
+    monkeypatch.setattr(dl_helpers, '_cache_run_token', None)
+    monkeypatch.setattr(dl_helpers, '_cache_progress_slot', None)
+    monkeypatch.setattr(dl_helpers, '_cache_dashboard_binding', None)
+    monkeypatch.setattr(enc.tc._bot, 'queue_meta', {ctx.queue_id: ctx._qmeta_job})
+
+    async def worker(*_args, **_kwargs):
+        assert stopped.is_set() and task.done()
+        assert dl_helpers.prefetch_manager._suppress_prefetch_reason() == 'foreground_memory_reservation'
+        # Ready cache is not evicted. The foreground is not cancelled.
+        assert ready_qid in dl_helpers.prefetch_manager.ready
+        assert await dl_helpers.download2('neutral.mkv', 'fixture', target_qid=(1, 4)) is None
+        return '/tmp/neutral.srt', None
+
+    monkeypatch.setattr(autosub_utils, 'generate_auto_sub_srt', worker)
+    await enc._prepare_low_ram_autosub(ctx)
+    assert ctx._autosub_srt_path == '/tmp/neutral.srt'
+    assert dl_helpers._prefetch_memory_holds == 0
+    assert ready_qid in dl_helpers.prefetch_manager.ready
+    assert real_ready is not dl_helpers.prefetch_manager.ready
+
+
+async def test_low_ram_hold_never_cancels_foreground_ownership(tmp_path, monkeypatch):
+    import asyncio
+    from bot.workers.downloaders import dl_helpers
+
+    ctx = context(tmp_path, profile='ultra_low_ram')
+    task = asyncio.create_task(asyncio.Event().wait())
+    monkeypatch.setattr(dl_helpers, '_cache_task', task)
+    monkeypatch.setattr(dl_helpers, '_cache_target_qid', ctx.queue_id)
+    monkeypatch.setattr(enc.tc._bot, 'queue_meta', {ctx.queue_id: ctx._qmeta_job})
+    runner = AsyncMock()
+    monkeypatch.setattr(autosub_utils, 'generate_auto_sub_srt', runner)
+    try:
+        await enc._prepare_low_ram_autosub(ctx)
+        runner.assert_not_awaited()
+        assert not task.cancelling()
+        assert dl_helpers._prefetch_memory_holds == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

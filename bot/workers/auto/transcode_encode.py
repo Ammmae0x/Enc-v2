@@ -208,27 +208,35 @@ def _apply_studio_plan_to_command(cmd: list[str], plan, output_path: str) -> tup
     return result, warnings
 
 
-async def _prepare_low_ram_autosub(ctx):
-    """Stage explicitly selected Low RAM Soft subtitles before video probes.
-
-    Keep normal/Hard modes on the existing path; do not generate a second
-    transcript or use an early result for a completed checkpoint.
-    """
+def _early_autosub_profile(ctx):
+    """Resolve only the explicit, not-yet-staged Low RAM Soft profile."""
     from bot.utils import autosub_utils
 
     if (ctx.resume.stage in ctx.post_encode_stages or getattr(ctx, "resume_without_message", False)
             or not ctx.dl or getattr(ctx, "_autosub_early_attempted", False)):
-        return
+        return None
     meta = getattr(tc._bot, "queue_meta", {}).get(ctx.queue_id)
     model_profile = autosub_utils.resolve_auto_sub_profile(meta)
     if (not isinstance(meta, dict) or meta.get("auto_sub_mode") != "soft"
             or model_profile not in ("low_ram", "ultra_low_ram")):
+        return None
+    return model_profile
+
+
+async def _prepare_low_ram_autosub(ctx):
+    """Stage explicit Low RAM Soft subtitles before probes and lookahead."""
+    from bot.utils import autosub_utils
+    from bot.workers.downloaders.dl_helpers import hold_background_prefetch
+
+    model_profile = _early_autosub_profile(ctx)
+    if model_profile is None:
         return
     ctx._autosub_early_attempted = True
     ctx._autosub_early_profile = model_profile
     tc.LOGS.info("[autosub] Preparing explicit %s Soft subtitles before video analysis.", model_profile)
     try:
-        srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile=model_profile)
+        async with hold_background_prefetch(ctx.queue_id):
+            srt, directory = await autosub_utils.generate_auto_sub_srt(ctx.dl, model_profile=model_profile)
         ctx._autosub_srt_path = srt
         ctx._autosub_tmp_dir = directory
     except Exception as exc:  # noqa: BLE001
@@ -563,13 +571,16 @@ async def encode_media(ctx: tc.TranscodeJob):
             tc.dumpdl(ctx.dl, ctx.name, tc.thumb2, ctx.target_chat_id, ctx.message),
             name=f"dumpdl:{ctx.queue_id}",
         )
+    defer_prefetch = False
     if tc.ejob.jobs() > 1:
         await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
         if ctx.download is not None:
             tc.ejob.prev_dl_client = ctx.download
         ctx.self_cached = True
     elif len(ctx.queue) > 1 and tc.conf.CACHE_DL and not tc.einfo.batch:
-        await tc.cache_dl(active_queue_id=ctx.queue_id)
+        defer_prefetch = _early_autosub_profile(ctx) is not None
+        if not defer_prefetch:
+            await tc.cache_dl(active_queue_id=ctx.queue_id)
     ffmpeg_tmpl, _ep_meta, _file_meta = await tc.another(
         ctx.nani, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.dl, keep_placeholders=True
     )
@@ -674,6 +685,8 @@ async def encode_media(ctx: tc.TranscodeJob):
     _skip_encode = False
     ctx._src_meta = None
     await _prepare_low_ram_autosub(ctx)
+    if defer_prefetch:
+        await tc.cache_dl(active_queue_id=ctx.queue_id)
     (
         _ar_applied,
         ctx.autorule_note,

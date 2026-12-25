@@ -400,3 +400,16 @@ class OfflineTranscriptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_memory_abort_breakdown_is_diagnostic_and_does_not_credit_cache(tmp_path):
+    from scripts.transcribe_video import memory_abort_detail
+
+    mib = 1024**2
+    (tmp_path / 'memory.max').write_text(str(1024 * mib))
+    (tmp_path / 'memory.current').write_text(str(940 * mib))
+    (tmp_path / 'memory.stat').write_text(f'anon {300*mib}\nfile {500*mib}\ninactive_file {400*mib}\n')
+    available = cgroup_available_mib(tmp_path)
+    assert available == 84  # Inactive file is still charged to the guard.
+    detail = memory_abort_detail(available, 128*mib, tmp_path)
+    assert detail == 'available=84.0 MiB, worker_tree=128.0 MiB, anon=300.0 MiB, file=500.0 MiB, inactive_file=400.0 MiB'

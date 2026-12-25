@@ -583,3 +583,64 @@ reported 48.2, 211.7 and 356.9 MiB respectively (384 MiB cap). Both produced
 byte-identical SRT/TXT to their corresponding prior local runs without stage
 memory reporting. Raw container headroom was unavailable in this local
 environment, so those fields were null; this is not a Railway memory audit.
+
+### Independent dialogue comparison (local, not deployment)
+
+A 20M English streaming Zipformer candidate initially looked promising on
+one short LibriSpeech read-speech sample. Its
+[upstream documentation](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/zipformer-transducer-models.html#csukuangfj-sherpa-onnx-streaming-zipformer-en-20m-2023-02-17-english)
+identifies LibriSpeech as its training domain, so that result was not used
+to choose a default. An independent comparison on the licensed
+[AMI corpus](https://huggingface.co/datasets/edinburghcstr/ami) used the
+headset (ihm) test split, 32 utterances from four meetings and ten speakers,
+215.70 seconds of speech and 646 reference words. Each candidate received
+the same mono 16 kHz PCM segments, one CPU inference thread, and the same
+case-insensitive word tokenization (letters/digits and internal apostrophes).
+Word errors are the summed per-utterance Levenshtein distances, not an
+average of percentages.
+
+| Local model and profile | Word edits / WER | Peak process RSS |
+| --- | ---: | ---: |
+| Zipformer 20M, greedy | 469 / 72.60% | 114.8 MiB |
+| Zipformer, optional existing quiet-PCM gain | 411 / 63.62% | 116.3 MiB |
+| Whisper Tiny.en CT int8, beam 5 | 134 / 20.74% | 317.8 MiB |
+| Whisper Tiny.en, optional existing quiet-PCM gain | 133 / 20.59% | 320.7 MiB |
+
+The model revisions were `d42f2d9f7ca24806fb667456a18a9f1b60f70d16`
+(`csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17`, int8
+encoder/joiner, FP32 decoder, sherpa-onnx 2.0.4) and
+`7d45cf02c1ed72d240c0dbf99d544d19bef1b5a3`
+(`Systran/faster-whisper-tiny.en`, faster-whisper 1.2.1,
+CTranslate2 4.6.0). The test row indices were:
+
+```text
+28 31 36 37 38 41 43 52
+3002 3005 3010 3013 3017 3023 3025 3034
+6010 6011 6012 6016 6018 6025 6027 6031
+9000 9004 9007 9008 9009 9011 9016 9019
+```
+
+This is a small exploratory dialogue test using the original dataset's
+utterance segmentation, not a general model leaderboard. It measures
+standalone inference process RSS, not the supervised pipeline or
+container-wide memory. Quiet gain changed only one net edit for Whisper
+in this sample, so there is no basis for a default gain change.
+Zipformer is not integrated or selected as a fallback: the memory saving
+did not justify the large accuracy regression on this dialogue sample.
+
+### Exact-silence CTranslate2 staging shortcut
+
+When every staged window contains decoded, exact-zero PCM and the required
+local model artifacts are nonempty, the CTranslate2 worker finishes those
+windows without loading the recognition model. This makes no inference or
+language-validation claim for an unused model. Empty decodes, missing/empty
+artifacts, quiet nonzero audio, and unstaged runs retain ordinary model
+setup. The preflight, raw headroom reserve, and worker cap are unchanged.
+
+A sequential local 30-second digital-silence fixture with the pinned
+Tiny.en model and a 384 MiB worker cap measured 213.1 to 37.2 MiB sampled
+process-tree peak and 1.54 to 0.36 seconds, with zero cues and two confirmed
+silent windows both times. A separate neutral 30-second speech fixture with
+one silent window retained byte-identical SRT/TXT and the same two cues,
+with model recognition still performed. These are local observations, not
+a guarantee of savings for nonzero audio or production jobs.

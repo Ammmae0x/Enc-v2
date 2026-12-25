@@ -211,6 +211,14 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             disp = st.get("disposition") if isinstance(st.get("disposition"), dict) else {}
             lang = str(tags.get("language") or tags.get("LANGUAGE") or "und").strip().lower() or "und"
             title = str(tags.get("title") or tags.get("TITLE") or "").strip()
+            if not title and st.get("codec_type") == "subtitle" and st.get("codec_name") in ("mov_text", "text"):
+                # MP4 text subtitles carry user-visible titles in the handler
+                # name; leave generic muxer defaults and unrelated tracks alone.
+                handler = tags.get("handler_name") or tags.get("HANDLER_NAME")
+                if isinstance(handler, str):
+                    handler = handler.strip()
+                    if handler.casefold().replace(" ", "") not in ("subtitlehandler", "texthandler", "timedtexthandler"):
+                        title = handler
             raw_ch = st.get("channels")
             try:
                 ch_val = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 0

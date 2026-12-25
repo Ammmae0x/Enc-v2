@@ -1,19 +1,35 @@
 """Pure regression coverage; no model, media download, or optional imports."""
-from io import StringIO
 import json
-import sys
 import struct
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import Mock, patch
 from types import SimpleNamespace
-import unittest
+from unittest.mock import Mock, patch
 
 from scripts.transcribe_video import (
-    MAX_DURATION, MAX_TIMEOUT, PROFILES, boost_quiet_pcm, cgroup_available_mib, cpp_cues, decode_pcm_bytes, faster_whisper_segments, local_progress, main, native_segments, preflight, probe_audio,
-    owned_cues, read_local_progress, render_cues,
-    time_budget, windows, write_cues,
+    MAX_DURATION,
+    MAX_TIMEOUT,
+    PROFILES,
+    boost_quiet_pcm,
+    cgroup_available_mib,
+    cpp_cues,
+    decode_pcm_bytes,
+    faster_whisper_segments,
+    local_progress,
+    main,
+    native_segments,
+    owned_cues,
+    preflight,
+    probe_audio,
+    read_local_progress,
+    render_cues,
+    time_budget,
+    windows,
+    write_cues,
 )
 
 
@@ -417,7 +433,12 @@ def test_memory_abort_breakdown_is_diagnostic_and_does_not_credit_cache(tmp_path
 
 def test_native_timeout_reports_only_stage_and_reason(tmp_path):
     import subprocess
-    from scripts.transcribe_video import TranscriptionStageError, run_local_stage, WORKER_STAGE_CODES
+
+    from scripts.transcribe_video import (
+        WORKER_STAGE_CODES,
+        TranscriptionStageError,
+        run_local_stage,
+    )
 
     private_command = ['whisper-cli', '-f', '/private/neutral.wav']
     with patch('scripts.transcribe_video.subprocess.run', side_effect=subprocess.TimeoutExpired(private_command, 180)):
@@ -431,10 +452,79 @@ def test_native_timeout_reports_only_stage_and_reason(tmp_path):
 
 
 def test_worker_stage_exit_is_specific_but_top_level_remains_failure(tmp_path):
-    from scripts.transcribe_video import TranscriptionStageError, WORKER_STAGE_CODES
+    from scripts.transcribe_video import WORKER_STAGE_CODES, TranscriptionStageError
 
     args = ['neutral.wav', '--model', 'local-model', '--worker-output', str(tmp_path)]
     with patch('scripts.transcribe_video.worker', side_effect=TranscriptionStageError('audio decoding', 'nonzero exit')), redirect_stderr(StringIO()) as err:
         code = main(args)
     assert code == WORKER_STAGE_CODES[('audio decoding', 'nonzero exit')]
     assert err.getvalue().strip() == 'Transcription failed: audio decoding nonzero exit'
+
+
+def test_staged_pcm_decodes_every_window_before_loading_model(tmp_path):
+    import numpy as np
+    for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+        (tmp_path / name).touch()
+    args = SimpleNamespace(model=str(tmp_path), profile='accurate', audio_track=0,
+                           audio_channel='mix', quiet_boost=False, staged_pcm=True)
+    actions = []
+    pcm = [b'\x00\x00', b'\x01\x00\x02\x00', b'']
+    model = Mock(supported_languages=['en'])
+    model.transcribe.return_value = ([], None)
+    def decode(*_args, **_kwargs):
+        actions.append('decode')
+        return pcm.pop(0)
+    def load(*_args, **_kwargs):
+        actions.append('load_model')
+        return model
+    fake_runtime = SimpleNamespace(WhisperModel=Mock(side_effect=load))
+    finished = Mock()
+    stats = {}
+    with patch.dict(sys.modules, {'faster_whisper': fake_runtime}), patch('scripts.transcribe_video.decode_pcm_bytes', side_effect=decode), patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'):
+        assert list(faster_whisper_segments(args, tmp_path / 'neutral.wav', 60, finished, stats=stats, output=tmp_path)) == []
+    assert actions == ['decode', 'decode', 'decode', 'load_model']
+    assert stats['staged_pcm_bytes'] == 4 and stats['staged_pcm_windows'] == 1
+    assert stats['staged_pcm_cache_advised_windows'] in (0, 1)
+    np.testing.assert_array_equal(model.transcribe.call_args.args[0], np.array([1, 2], dtype=np.float32)/32768)
+    assert [c.kwargs.get('silent', False) for c in finished.call_args_list] == [True, False, False]
+    assert not list(tmp_path.glob('staged-pcm-*'))
+
+
+def test_staged_pcm_fails_closed_if_disk_reserve_would_be_consumed(tmp_path):
+    from unittest.mock import patch
+
+    from scripts.transcribe_video import staged_pcm_budget
+    with patch('scripts.transcribe_video.shutil.disk_usage', return_value=SimpleNamespace(free=256*1024**2)), patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'):
+        try:
+            staged_pcm_budget(180, 24, tmp_path)
+            assert False, 'expected disk admission failure'
+        except RuntimeError as exc:
+            assert 'disk headroom' in str(exc)
+    assert not list(tmp_path.iterdir())
+
+
+def test_staged_pcm_rejects_memory_filesystem(tmp_path):
+    from scripts.transcribe_video import staging_filesystem_type
+    with patch('scripts.transcribe_video.subprocess.run', return_value=SimpleNamespace(stdout='tmpfs\n')):
+        try:
+            staging_filesystem_type(tmp_path)
+            assert False, 'expected rejection'
+        except RuntimeError as exc:
+            assert 'disk-backed' in str(exc)
+
+
+def test_staged_pcm_rechecks_disk_before_nonzero_write(tmp_path):
+    from scripts.transcribe_video import stage_pcm_windows
+
+    args = SimpleNamespace(audio_track=0, audio_channel='mix', quiet_boost=False, staging_reserve_mib=256)
+    with patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'), patch(
+        'scripts.transcribe_video.shutil.disk_usage', side_effect=[
+            SimpleNamespace(free=1024**3), SimpleNamespace(free=256*1024**2)
+        ]
+    ), patch('scripts.transcribe_video.decode_pcm_bytes', return_value=b'\x01\x00'):
+        try:
+            stage_pcm_windows(args, tmp_path / 'neutral.wav', 1, 24, tmp_path)
+            assert False, 'expected disk headroom failure'
+        except RuntimeError as exc:
+            assert 'remaining disk headroom' in str(exc)
+    assert not list(tmp_path.iterdir())

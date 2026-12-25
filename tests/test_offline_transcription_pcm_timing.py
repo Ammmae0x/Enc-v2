@@ -6,12 +6,20 @@ No model or optional Python runtime is required.
 import shutil
 import struct
 import subprocess
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 import wave
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from scripts.transcribe_video import RATE, decode_pcm_bytes, probe_audio, windows
+from scripts.transcribe_video import (
+    RATE,
+    decode_pcm_bytes,
+    probe_audio,
+    stage_pcm_windows,
+    windows,
+)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools unavailable")
@@ -61,6 +69,19 @@ class OfflineTranscriptionPcmTimingTests(unittest.TestCase):
                     self.assertEqual(len(boosted), len(recovered))
             self.assertEqual(stats["recovered_windows"], 2)
             self.assertEqual(stats["boosted_windows"], 2)
+
+            staging = root / "staged"
+            staging.mkdir()
+            args = SimpleNamespace(audio_track=0, audio_channel="recover", quiet_boost=True)
+            metrics = {}
+            with patch('scripts.transcribe_video.staging_filesystem_type', return_value='ext2/ext3'):
+                entries = stage_pcm_windows(args, media, duration, 24, staging, stats=metrics)
+            for (start, end, _, _), (path, length, silent) in zip(windows(duration, 24), entries):
+                a, b = round(start * RATE) * 2, round(end * RATE) * 2
+                self.assertFalse(silent)
+                self.assertEqual(path.read_bytes(), boosted_expected[a:b])
+                self.assertEqual(length, b - a)
+            self.assertEqual(metrics["staged_pcm_windows"], 2)
 
 
 if __name__ == "__main__":

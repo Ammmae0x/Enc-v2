@@ -132,3 +132,71 @@ async def test_short_balanced_requires_fresh_preflight(tmp_path, monkeypatch):
     assert srt is None
     assert runner.await_count == 2
     assert all('--preflight' in c.args[0] for c in runner.await_args_list)
+
+
+@pytest.mark.parametrize('duration,allow_staging', [(180.0, False), (181.0, True), (10800.0, True)])
+async def test_long_ct_plan_stages_only_after_disk_preflight(tmp_path, monkeypatch, duration, allow_staging):
+    source = tmp_path / 'fixture.mp4'
+    source.touch()
+    dest = tmp_path / 'sidecars'
+    dest.mkdir()
+    monkeypatch.setenv('AUTOSUB_LOW_RAM_MODEL', str(tmp_path / 'tiny'))
+    monkeypatch.setenv('AUTOSUB_MEMORY_MIB', '384')
+    from bot.config import conf
+
+    monkeypatch.setattr(conf, 'DISK_MIN_FREE_GB', 3.5)
+
+    async def run(argv, **kwargs):
+        staged = '--staged-pcm' in argv
+        if '--preflight' in argv:
+            return 0, json.dumps({'status':'preflight_passed','profile':'accurate','duration':duration,
+                                  'staged_pcm':staged,'staging_max_bytes':1000 if staged else None,
+                                  'wall_timeout_seconds':900}), ''
+        (dest / 'fixture.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nHello\n')
+        return 0, '', ''
+
+    runner = AsyncMock(side_effect=run)
+    with patch.object(autosub_utils, 'run_subprocess_exec', runner):
+        srt, _ = await autosub_utils.generate_auto_sub_srt(str(source), model_profile='low_ram', out_dir=str(dest))
+    assert srt
+    stages = [('--staged-pcm' in c.args[0]) for c in runner.await_args_list]
+    assert stages == ([False, True, True] if allow_staging else [False, False])
+    if allow_staging:
+        for c in runner.await_args_list[1:]:
+            assert c.args[0][c.args[0].index('--staging-reserve-mib')+1] == '3584'
+            assert c.args[0][c.args[0].index('--memory-mib')+1] == '384'
+
+@pytest.mark.parametrize('valid', [True, False])
+async def test_long_owned_workspace_rehomed_and_cleaned(tmp_path, monkeypatch, valid):
+    source = tmp_path / 'fixture.mp4'
+    source.touch()
+    monkeypatch.setenv('AUTOSUB_LOW_RAM_MODEL', str(tmp_path / 'tiny'))
+    monkeypatch.setenv('AUTOSUB_MEMORY_MIB', '384')
+    paths = []
+
+    async def run(argv, **kwargs):
+        output = Path(argv[argv.index('--output-dir') + 1])
+        paths.append(output)
+        staged = '--staged-pcm' in argv
+        if '--preflight' in argv:
+            return 0, json.dumps({
+                'status': 'preflight_passed', 'profile': 'accurate', 'duration': 181,
+                'staged_pcm': staged and valid, 'staging_max_bytes': 1000 if staged else None,
+                'wall_timeout_seconds': 900,
+            }), ''
+        (output / 'fixture.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nHello\n')
+        return 0, '', ''
+
+    runner = AsyncMock(side_effect=run)
+    with patch.object(autosub_utils, 'run_subprocess_exec', runner):
+        srt, cleanup = await autosub_utils.generate_auto_sub_srt(str(source), model_profile='low_ram')
+    assert not paths[0].exists()
+    assert paths[1].parent == tmp_path
+    if valid:
+        assert len(paths) == 3 and paths[1] == paths[2]
+        assert Path(srt).is_file() and Path(cleanup) == paths[1]
+        autosub_utils.cleanup_autosub_dir(cleanup)
+    else:
+        assert len(paths) == 2 and srt is None and cleanup is None
+    assert not paths[1].exists()
+    assert source.exists()

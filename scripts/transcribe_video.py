@@ -20,6 +20,7 @@ import tempfile
 import time
 import wave
 from array import array
+from contextlib import nullcontext
 from pathlib import Path
 
 RATE = 16000
@@ -28,6 +29,7 @@ OVERLAP = 3
 MAX_CHARS = 2_000_000
 MAX_DURATION = 4 * 3600
 MAX_TIMEOUT = 12 * 3600
+STAGING_RESERVE_MIB = 256
 PROFILES = {"balanced": (45, 3), "accurate": (24, 5)}
 QUIET_PEAK_GATE = 2048  # about -24 dBFS
 QUIET_PEAK_TARGET = 8192  # about -12 dBFS
@@ -311,37 +313,130 @@ def time_budget(duration, backend="faster-whisper"):
     return min(MAX_TIMEOUT, max(900, math.ceil(duration * factor + 120)))
 
 
-def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None):
+def staging_filesystem_type(output):
+    """Confirm the PCM workspace is not a RAM-backed filesystem."""
+    try:
+        result = subprocess.run(["stat", "-f", "-c", "%T", "--", str(output)],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=5, check=True, text=True)
+        kind = result.stdout.strip().lower()
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError("Unable to verify disk-backed PCM staging workspace") from None
+    if not kind or kind in {"tmpfs", "ramfs", "devtmpfs", "hugetlbfs"}:
+        raise RuntimeError("PCM staging must use a disk-backed workspace")
+    return kind
+
+
+def staged_pcm_budget(duration, core, output, reserve_mib=STAGING_RESERVE_MIB):
+    """Worst-case bounded PCM bytes, including overlap and decoder tolerance."""
+    staging_filesystem_type(output)
+    budget = sum(math.ceil((end - start + 1) * RATE) * 2
+                 for start, end, _, _ in windows(duration, core))
+    if shutil.disk_usage(output).free < budget + reserve_mib * 1024**2:
+        raise RuntimeError("Insufficient disk headroom for staged transcription PCM")
+    return budget
+
+
+def stage_pcm_windows(args, source, duration, core, directory, stats=None):
+    """Decode the same bounded windows before loading the CT model.
+
+    Staging avoids concurrent FFmpeg and model RSS. No whole-media PCM is
+    held in RAM; only nonzero windows are written to the private workspace.
+    """
+    reserve_mib = getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)
+    budget = staged_pcm_budget(duration, core, directory, reserve_mib)
+    entries = []
+    written = 0
+    advised = 0
+    for index, (start, end, _, _) in enumerate(windows(duration, core)):
+        pcm = decode_pcm_bytes(source, args.audio_track, start, end, args.audio_channel,
+                               stats=stats, quiet_boost=args.quiet_boost)
+        if not pcm:
+            entries.append((None, 0, False))
+        elif pcm.count(0) == len(pcm):
+            entries.append((None, 0, True))
+        else:
+            length = len(pcm)
+            if length % 2 or written + length > budget:
+                raise ValueError("Staged PCM exceeded its bounded window budget")
+            if shutil.disk_usage(directory).free < reserve_mib * 1024**2 + length:
+                raise RuntimeError("Insufficient remaining disk headroom for staged transcription PCM")
+            path = directory / f"{index}.pcm"
+            with path.open("xb") as stream:
+                stream.write(pcm)
+                stream.flush()
+                # Clean disk pages can be reclaimed; do not keep a long
+                # staging pass resident in the container page cache.
+                if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+                    try:
+                        os.fsync(stream.fileno())
+                        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                        advised += 1
+                    except OSError:
+                        pass  # advisory only; the original cgroup guard still applies
+            written += length
+            entries.append((path, length, False))
+    if stats is not None:
+        stats["staged_pcm_bytes"] = written
+        stats["staged_pcm_windows"] = sum(path is not None for path, _, _ in entries)
+        stats["staged_pcm_cache_advised_windows"] = advised
+    return entries
+
+
+def faster_whisper_segments(args, source, duration, finished=lambda _, **kwargs: None, stats=None, output=None):
     # Pre-provisioned tokenizer is required: the SDK otherwise can request it.
     required = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
     model_path = Path(args.model).resolve()
     if not model_path.is_dir() or any(not (model_path / name).is_file() for name in required):
         raise ValueError("A complete local CTranslate2 model is required")
-    from faster_whisper import WhisperModel
-
-    model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
-                         cpu_threads=1, num_workers=1, local_files_only=True)
-    if list(model.supported_languages) != ["en"]:
-        raise ValueError("Use an English-only model (base.en recommended)")
     core, beam = PROFILES[args.profile]
-    for start, end, left, right in windows(duration, core):
-        samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats, quiet_boost=args.quiet_boost)
-        if not samples.size:
+    staged = bool(getattr(args, "staged_pcm", False))
+    if staged and output is None:
+        raise ValueError("Staged PCM requires a private worker output directory")
+    workspace = tempfile.TemporaryDirectory(prefix="staged-pcm-", dir=output) if staged else nullcontext(None)
+    with workspace as directory:
+        entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
+        # Import/load the model only after all disposable decoder subprocesses
+        # have exited. That is the point of the staged mode's lower peak.
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
+                             cpu_threads=1, num_workers=1, local_files_only=True)
+        if list(model.supported_languages) != ["en"]:
+            raise ValueError("Use an English-only model (base.en recommended)")
+        for index, (start, end, left, right) in enumerate(windows(duration, core)):
+            if entries is not None:
+                path, length, silent = entries[index]
+                if path is None:
+                    if silent:
+                        finished(right, silent=True)
+                    else:
+                        finished(right)
+                    continue
+                import numpy as np
+                with path.open("rb") as stream:
+                    pcm = stream.read(length + 1)
+                if len(pcm) != length:
+                    raise ValueError("Staged PCM window changed unexpectedly")
+                path.unlink()
+                samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+            else:
+                samples = decode_pcm(source, args.audio_track, start, end, args.audio_channel, stats=stats, quiet_boost=args.quiet_boost)
+            if not samples.size:
+                finished(right)
+                continue
+            # Never drop quiet speech on an amplitude threshold.
+            if not samples.any():
+                finished(right, silent=True)
+                continue
+            segments, _ = model.transcribe(
+                samples, language="en", task="transcribe", beam_size=beam,
+                vad_filter=True, word_timestamps=True, temperature=0,
+                condition_on_previous_text=False, no_speech_threshold=0.6,
+                log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
+            )
+            yield from owned_cues(segments, start, end, left, right)
             finished(right)
-            continue
-        # There is no amplitude/energy threshold: even the smallest nonzero
-        # PCM sample is kept, including quiet speech and overlap context.
-        if not samples.any():
-            finished(right, silent=True)
-            continue
-        segments, _ = model.transcribe(
-            samples, language="en", task="transcribe", beam_size=beam,
-            vad_filter=True, word_timestamps=True, temperature=0,
-            condition_on_previous_text=False, no_speech_threshold=0.6,
-            log_prob_threshold=-1.0, compression_ratio_threshold=2.4,
-        )
-        yield from owned_cues(segments, start, end, left, right)
-        finished(right)
 
 
 def local_progress(output, seconds):
@@ -379,7 +474,7 @@ def worker(args, output):
     if args.backend == "whispercpp":
         cues = native_segments(args, source, output, duration, finished, stats=channel_stats)
     else:
-        cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats)
+        cues = faster_whisper_segments(args, source, duration, finished, stats=channel_stats, output=output)
     # Files remain hidden in the temporary workspace until the supervisor
     # verifies success. A timeout/overflow never publishes partial sidecars.
     with (output / "captions.srt").open("w", encoding="utf-8") as srt, \
@@ -393,6 +488,9 @@ def worker(args, output):
                       "recovered_windows": channel_stats["recovered_windows"],
                       "quiet_boost": args.quiet_boost, "boosted_windows": channel_stats["boosted_windows"],
                       "max_boost_db": channel_stats["max_boost_db"],
+                      "staged_pcm_windows": channel_stats.get("staged_pcm_windows", 0),
+                      "staged_pcm_bytes": channel_stats.get("staged_pcm_bytes", 0),
+                      "staged_pcm_cache_advised_windows": channel_stats.get("staged_pcm_cache_advised_windows", 0),
                       "worker_peak_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "child_peak_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}), encoding="utf-8")
 
@@ -477,7 +575,9 @@ def preflight(args, source, dest):
     core, beam = PROFILES[args.profile]
     if args.backend == "whispercpp":
         core = 24
-    return {"status": "preflight_passed", "model_loaded": False,
+    staged = bool(getattr(args, "staged_pcm", False))
+    staging_budget = staged_pcm_budget(duration, core, dest, getattr(args, "staging_reserve_mib", STAGING_RESERVE_MIB)) if staged else None
+    return {"status": "preflight_passed", "staged_pcm": staged, "staging_max_bytes": staging_budget, "model_loaded": False,
             "backend": args.backend, "profile": args.profile, "audio_track": args.audio_track,
             "audio_channel": args.audio_channel, "input_channels": channels, "quiet_boost": args.quiet_boost,
             "duration": duration, "planned_windows": math.ceil(duration / core),
@@ -497,6 +597,8 @@ def supervise(args, output):
                "--model", str(Path(args.model).resolve()), "--audio-track", str(args.audio_track),
                "--audio-channel", args.audio_channel,
                "--max-duration", str(args.max_duration), "--profile", args.profile, "--backend", args.backend, "--worker-output", str(output)]
+    if getattr(args, "staged_pcm", False):
+        command.extend(["--staged-pcm", "--staging-reserve-mib", str(args.staging_reserve_mib)])
     if args.progress:
         command.append("--progress")
     if args.quiet_boost:
@@ -539,7 +641,7 @@ def supervise(args, output):
                     + memory_abort_detail(available, rss) + ")"
                 )
             if rss > args.memory_mib * 1024 ** 2:
-                raise RuntimeError("Transcription stopped at configured memory threshold")
+                raise RuntimeError(f"Transcription stopped at configured memory threshold (worker_tree={rss / 1024**2:.1f} MiB; cap={args.memory_mib} MiB)")
             now = time.monotonic()
             if args.progress and now >= next_progress_check:
                 next_progress_check = now + .25
@@ -591,6 +693,9 @@ def main(argv=None):
     parser.add_argument("--max-duration", type=int, default=3600, help="Reject inputs exceeding this many seconds (up to 4 hours)")
     parser.add_argument("--timeout", type=int, help="Override the duration-aware wall deadline (seconds; up to 12 hours)")
     parser.add_argument("--quiet-boost", action="store_true", help="Opt-in capped gain for very quiet PCM windows")
+    parser.add_argument("--staged-pcm", action="store_true", help="Stage bounded PCM windows on disk before loading the CT model")
+    parser.add_argument("--staging-reserve-mib", type=int, default=STAGING_RESERVE_MIB,
+                        help="Minimum disk headroom retained by staged PCM (at least 256 MiB)")
     parser.add_argument("--progress", action="store_true", help="Report confirmed completed source time on stderr")
     parser.add_argument("--preflight", action="store_true", help="Check local prerequisites and resource plan without inference")
     parser.add_argument("--memory-mib", type=int, default=512)
@@ -602,10 +707,13 @@ def main(argv=None):
         parser.error("Preflight cannot be combined with worker execution")
     if args.backend != "whispercpp" and args.native_threads != 1:
         parser.error("--native-threads applies only to whispercpp")
+    if args.staged_pcm and args.backend != "faster-whisper":
+        parser.error("--staged-pcm applies only to faster-whisper")
     if args.backend == "whispercpp" and not (args.whisper_cli and args.vad_model):
         parser.error("Native backend requires --whisper-cli and --vad-model")
     if not (0 <= args.audio_track <= 100 and 1 <= args.max_duration <= MAX_DURATION
-            and (args.timeout is None or 1 <= args.timeout <= MAX_TIMEOUT) and 128 <= args.memory_mib <= 2048):
+            and (args.timeout is None or 1 <= args.timeout <= MAX_TIMEOUT) and 128 <= args.memory_mib <= 2048
+            and 256 <= args.staging_reserve_mib <= 65536):
         parser.error("Invalid resource or audio track bounds")
     if sys.platform != "linux":
         parser.error("Experimental memory-supervised transcription currently requires Linux")

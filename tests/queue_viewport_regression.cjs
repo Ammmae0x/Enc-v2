@@ -508,6 +508,32 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(walk(rows()[1]).find(n=>n.textContent==="Top").disabled,true);
  assert.equal(walk(rows()[2]).find(n=>n.textContent==="Top").disabled,false);
  assert.equal(walk(rows().at(-1)).find(n=>n.textContent==="↓").disabled,true);
+ // A large preset catalog is shared by every row. Serializing the whole
+ // catalog in each row key wastes allocations on a metadata-only refresh.
+ const catalog = ["HEVC", ...Array.from({length:25}, (_,i)=>"Preset "+i)];
+ let catalogSerializations = 0;
+ vars.JSON = {
+  parse: JSON.parse,
+  stringify(value,...args) {
+   if (value === catalog || (Array.isArray(value) && value[0] === catalog)) catalogSerializations++;
+   return JSON.stringify(value,...args);
+  },
+ };
+ vars.draw({...data,items:large,presets:catalog,revision:"catalog-start"});
+ const catalogRow=rows()[500], nativePreset=walk(catalogRow).find(n=>n.tag==="select");
+ const catalogRows=createdRows;
+ catalogSerializations=0;
+ const catalogUpdate=large.map((it,i)=>i===501?{...it,cached_bytes:64}:it);
+ vars.draw({...data,items:catalogUpdate,presets:catalog,revision:"catalog-badge"});
+ assert.equal(rows()[500],catalogRow,"metadata updates retain rows with an unchanged preset catalog");
+ assert.equal(walk(rows()[500]).find(n=>n.tag==="select"),nativePreset);
+ assert.equal(createdRows,catalogRows);
+ assert.ok(catalogSerializations <= 3,"catalog must not be serialized once per visible queue row");
+ const changedCatalog=[...catalog,"New preset"];
+ vars.draw({...data,items:catalogUpdate,presets:changedCatalog,revision:"catalog-change"});
+ assert.notEqual(rows()[500],catalogRow,"a changed catalog invalidates old row controls");
+ assert.ok(walk(rows()[500]).find(n=>n.tag==="select").children.some(o=>o.value==="New preset"));
+ delete vars.JSON;
  const missingPreset={id:"old",name:"Old job",preset:"gone"};
  vars.draw({items:[missingPreset],presets:["HEVC"],revision:"missing-preset"});
  const rowPreset=walk(rows()[0]).find(n=>n.tag==="select");

@@ -94,6 +94,49 @@ async def _finish_cancel(job, requeue):
         return True
 
 
+async def _delete_cancelled_progress(job):
+    """Remove only the ephemeral messages owned by this committed cancellation."""
+    from . import transcode as tc
+
+    def message_key(msg):
+        chat_id = tc.extract_chat_id(msg, fallback=None)
+        message_id = tc.extract_message_id(msg, fallback=None)
+        return (chat_id, message_id) if chat_id is not None and message_id is not None else None
+
+    source = getattr(job, "message", None)
+    source_key = message_key(source) if source is not None else None
+    seen = set()
+    messages = []
+    # msg_t aliases msg_p; op is the optional per-job log progress message.
+    # Never use a fallback source message or queue ID as a deletion target.
+    for msg in (getattr(job, "msg_p", None), getattr(job, "op", None)):
+        if msg is None or msg is source or not callable(getattr(msg, "delete", None)):
+            continue
+        key = message_key(msg)
+        if key is not None and key == source_key:
+            continue
+        identity = key if key is not None else id(msg)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        tc.tg_gate.cancel_progress(msg)
+        messages.append(msg)
+
+    async def delete(msg):
+        try:
+            await asyncio.wait_for(
+                tc.tg_gate.execute(msg.delete, max_retries=1, max_wait=3.0,
+                                   raise_on_flood=False),
+                timeout=5.0,
+            )
+        except Exception as exc:
+            # A Telegram failure must not undo the already persisted queue mutation.
+            tc.LOGS.debug("[job_control] Could not delete cancelled progress: %s", type(exc).__name__)
+
+    if messages:
+        await asyncio.gather(*(delete(msg) for msg in messages))
+
+
 async def run(job, name, operation):
     global active
     current = RunningStage(job, name, asyncio.ensure_future(operation(job)))
@@ -117,6 +160,7 @@ async def run(job, name, operation):
 
         committed = await _finish_cancel(job, current.requeue)
         if committed:
+            await _delete_cancelled_progress(job)
             dl_abs = tc.os.path.abspath(job.dl) if getattr(job, "dl", None) else None
             for path in (job.out, job.o_out, job._out):
                 if path and (dl_abs is None or tc.os.path.abspath(path) != dl_abs):

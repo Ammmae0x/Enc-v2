@@ -505,7 +505,9 @@ def vosk_result_words(raw):
     if not isinstance(data, dict):
         raise TranscriptionStageError("local ASR inference", "invalid result")
     words = data.get("result", [])
-    if not isinstance(words, list) or len(words) > 1500:
+    text = data.get("text", "")
+    if (not isinstance(words, list) or len(words) > 1500 or
+            not isinstance(text, str) or (text.strip() and not words)):
         raise TranscriptionStageError("local ASR inference", "invalid result")
     return words
 
@@ -526,6 +528,13 @@ def vosk_segments(args, source, duration, finished=lambda _, **kwargs: None, sta
         raise TranscriptionStageError("PCM staging", "disk I/O failure") from None
     with workspace as directory:
         entries = stage_pcm_windows(args, source, duration, core, Path(directory), stats=stats) if staged else None
+        # An entirely silent/empty staged recording requires no recognizer.
+        # All windows have already been decoded, so confirm their source time
+        # without importing the optional runtime or loading the model.
+        if entries is not None and all(path is None for path, _, _ in entries):
+            for (_, _, _, right), (_, _, silent) in zip(windows(duration, core), entries, strict=True):
+                finished(right, silent=silent)
+            return
         from vosk import KaldiRecognizer, Model, SetLogLevel
 
         SetLogLevel(-1)

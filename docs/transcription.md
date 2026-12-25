@@ -546,3 +546,7 @@ This repeated fixture is a resource/timing regression, not representative
 of all accents, noise, or spontaneous speech. It is slower than a raw
 single-recognizer streaming benchmark because each bounded window decodes
 and recognizes independently; that is a deliberate memory/isolation tradeoff.
+A 30-second exact-digital-silence staged control completed without importing
+Vosk or loading model weights: zero captions, both windows skipped, zero
+staged PCM bytes, 45.2 MiB sampled process-tree peak (decoder included), and
+0.46s local wall time. Nonzero audio still takes the normal recognition path.

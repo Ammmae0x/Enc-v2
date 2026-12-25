@@ -19,6 +19,8 @@ def test_vosk_words_validate_and_deduplicate_overlap():
     assert stt.vosk_result_words('{"text":""}') == []
     with pytest.raises(stt.TranscriptionStageError):
         stt.vosk_result_words('{"result":{}}')
+    with pytest.raises(stt.TranscriptionStageError):
+        stt.vosk_result_words('{"text":"missing word times"}')
 
 
 def test_vosk_cues_split_on_timing_and_length():
@@ -74,3 +76,13 @@ def test_staged_vosk_decodes_before_loading_and_skips_silence(tmp_path):
     assert results==[(.1,.4,'hello')]
     assert finished==[(24,{}),(30,{'silent':True})]
     assert not list(tmp_path.glob('staged-pcm-*'))
+
+
+def test_all_silent_staging_never_imports_vosk(tmp_path):
+    model = _model(tmp_path); source=tmp_path/'neutral.wav';source.touch()
+    args=SimpleNamespace(model=str(model), profile='accurate', staged_pcm=True,
+                         audio_track=0,audio_channel='mix',quiet_boost=False,staging_reserve_mib=256)
+    confirmed=[]
+    with patch.dict(sys.modules, {'vosk':None}), patch.object(stt,'stage_pcm_windows',return_value=[(None,0,True),(None,0,True)]):
+        assert list(stt.vosk_segments(args,source,30,lambda n, **kw: confirmed.append((n,kw)),output=tmp_path))==[]
+    assert confirmed==[(24,{'silent':True}),(30,{'silent':True})]

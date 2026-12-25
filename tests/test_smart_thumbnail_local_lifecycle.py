@@ -99,3 +99,32 @@ async def test_smart_thumbnail_selects_primary_picture(tmp_path):
     with Image.open(output) as image:
         r, g, b = image.convert("RGB").getpixel((image.width // 2, image.height // 2))
         assert r > 200 and g < 40 and b < 40
+
+
+@pytest.mark.parametrize("delay", [0, 8])
+async def test_smart_thumbnail_samples_only_primary_picture_window(tmp_path, monkeypatch, delay):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg unavailable")
+    source, output = tmp_path / "short-primary.mp4", tmp_path / "thumb.jpg"
+    # The secondary visual stream makes the container much longer than the
+    # intended primary picture. No audio or external file is needed.
+    await asyncio.to_thread(
+        subprocess.run,
+        ["ffmpeg", "-v", "error", "-itsoffset", str(delay),
+         "-f", "lavfi", "-i", "testsrc2=s=160x90:r=12:d=1",
+         "-f", "lavfi", "-i", "color=c=blue:s=128x72:r=1:d=20",
+         "-map", "0:v", "-map", "1:v", "-an", "-c:v", "libx264", "-threads", "1",
+         str(source)], check=True, timeout=20,
+    )
+    real_extract = sample_utils.run_subprocess_exec
+    positions = []
+
+    async def extract(argv, **kwargs):
+        positions.append(float(argv[argv.index("-ss") + 1]))
+        return await real_extract(argv, **kwargs)
+
+    monkeypatch.setattr(sample_utils, "run_subprocess_exec", extract)
+    result = await frame_selection.select_smart_thumbnail(str(source), str(output), duration=20)
+    assert positions == [pytest.approx(delay + 0.5, abs=0.01)]
+    assert result == str(output)
+    assert output.stat().st_size > 0

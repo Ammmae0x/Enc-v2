@@ -644,3 +644,51 @@ silent windows both times. A separate neutral 30-second speech fixture with
 one silent window retained byte-identical SRT/TXT and the same two cues,
 with model recognition still performed. These are local observations, not
 a guarantee of savings for nonzero audio or production jobs.
+
+### Experimental separate local VAD stage
+
+For the pinned faster-whisper 1.2.1 runtime, `--staged-vad` is an opt-in
+local experiment with `--staged-pcm` and the faster-whisper backend:
+
+```sh
+python scripts/transcribe_video.py ./authorized-speech.wav \
+  --model ./existing-tiny.en --profile accurate --staged-pcm --staged-vad \
+  --memory-mib 384 --stage-memory --output-dir ./existing-output --preflight
+```
+
+After preflight, remove `--preflight` for inference. The existing default
+path, Bot and Docker configuration are unchanged. The flag rejects other
+backends or runtime versions; recognition still requires a 16 kHz English
+model. It retains the original 128 MiB raw container reserve, watchdog and
+atomic output behavior, with an additional 8 MiB **disk** reserve for bounded
+private VAD metadata (not a separate RAM allocation).
+
+PCM staging finishes first. A disposable VAD child then applies the pinned
+runtime's original `VadOptions` to each nonzero PCM window and exits.
+Bounded, validated integer sample ranges are reused with the same
+`collect_chunks` and `restore_speech_timestamps` methods used by the pinned
+transcriber. Recognition disables its redundant in-process VAD, not the
+VAD filter itself. Missing, malformed, unexpected or obsoleted plans fail
+without publishing captions. Exact-zero silence still takes the earlier
+shortcut. With `--stage-memory`, the VAD child appears as
+`vad_preparation`, measured by the same supervisor and process-tree cap.
+
+In a neutral 30-second fixture, the supervised baseline and split
+candidate produced byte-identical SRT/TXT (two cues), with sampled
+process-tree peak 305.6 and 287.3 MiB respectively; the VAD phase peaked at
+120.8 MiB. Delayed and trimmed MKV fixtures containing two separated neutral
+utterances also produced byte-identical SRT/TXT for the baseline and split
+candidate. Remuxed English default SubRip packet timestamps and durations
+matched the SRT exactly; audio/video byte-stream hashes remained unchanged.
+This establishes preservation of the baseline's approximate subtitle
+timing, not an improvement to its acoustic word-boundary estimates.
+
+The same 247.70-second AMI dialogue sample described above was decoded
+with accurate overlapping windows and a 384 MiB worker cap. In a
+sequential repeat, both runs produced byte-identical 49-cue SRT/TXT,
+matching a preceding paired run as well. Sampled process-tree peaks were
+358.5 MiB (ordinary staged path) and 331.4 MiB (split VAD); the separate
+VAD phase peaked at 129.4 MiB. Wall time was 27.46 versus 27.52 seconds
+on that local fixture. The measured benefit was lower peak RSS, not
+greater accuracy or a general speed gain. Local raw cgroup headroom was
+unavailable; these figures are not Railway memory validation.

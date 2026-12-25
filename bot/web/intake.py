@@ -138,6 +138,10 @@ def validate_public_http_url(raw_url: Any) -> str:
     return url
 
 
+class RetryableHostnameLookup(APIError):
+    """A fail-closed DNS lookup that can succeed on a future poll."""
+
+
 async def resolve_and_validate_public_http_url(
     raw_url: Any,
     *,
@@ -168,7 +172,11 @@ async def resolve_and_validate_public_http_url(
         )
     except (OSError, TimeoutError) as exc:
         if fail_closed_on_dns_error:
-            raise APIError(f"Hostname resolution failed: {host}", 400) from exc
+            terminal = isinstance(exc, socket.gaierror) and exc.errno in (
+                socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)
+            )
+            error = APIError if terminal else RetryableHostnameLookup
+            raise error(f"Hostname resolution failed: {host}", 400) from exc
         return url
 
     if fail_closed_on_dns_error and not infos:

@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 class Node {
  constructor(tag, cls = "", text = "") {
-  Object.assign(this,{tag,cls,textContent:text,children:[],parentNode:null,scrollTop:0,dataset:{},events:{}});
+  Object.assign(this,{tag,cls,textContent:text,children:[],parentNode:null,scrollTop:0,scrollLeft:0,dataset:{},events:{}});
  }
  setAttribute() {}
  addEventListener(name, fn) { this.events[name]=fn; }
@@ -27,14 +27,15 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-let logRowBuilds=0;
-const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;return new Node(...args);};
+let logRowBuilds=0, tableRowBuilds=0;
+const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;if(args[0]==="tr")tableRowBuilds++;return new Node(...args);};
 const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
 const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
  restoreCard:()=>el("div"),fmtDur:String,fmtTime:String,fmtNum:String,
  sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const makeTable ="), app.indexOf(" const kpiCard =")), env);
 vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" const OPS_LOG_SIGNATURES =")>=0?app.indexOf(" const OPS_LOG_SIGNATURES ="):app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
 env.draw({logs:Array.from({length:250},(_,i)=>record(i+1))});
@@ -162,3 +163,26 @@ assert.equal(ring().querySelector(".ops-error-list").children.length,50);
 env.draw({logs:[],error_count:4});
 assert.match(ring().querySelector(".ops-error-summary").textContent,/unavailable/);
 assert.ok(walk(ring()).some(n=>n.textContent==="Error ring details unavailable in this snapshot."));
+
+// The read-only health table must retain its viewport on ordinary polling.
+const health={event_count:80,max_events:200,hosts:Array.from({length:40},(_,i)=>({host:`fixture-${i}`,success_count:2,attempts:2,success_rate_pct:100,avg_speed_mbs:1,max_speed_mbs:2,last_mode:"fixture",last_seen_ts:1}))};
+const healthCard=()=>root.querySelector(".ops-host-health");
+const table=()=>healthCard().querySelector(".table-wrap");
+env.draw({logs:[],host_health:health});
+const firstHealth=healthCard(),firstTable=table();
+firstTable.scrollLeft=138;
+const initialTableBuilds=tableRowBuilds;
+for(let i=0;i<20;i++)env.draw({logs:[],host_health:JSON.parse(JSON.stringify(health))});
+console.log("40 unchanged telemetry rows, twenty polls: table rows constructed="+(tableRowBuilds-initialTableBuilds));
+assert.equal(tableRowBuilds-initialTableBuilds,0);
+assert.equal(healthCard(),firstHealth,"unchanged telemetry must retain the mounted card");
+assert.equal(table(),firstTable,"unchanged telemetry must retain the mounted table");
+assert.equal(table().scrollLeft,138);
+health.hosts[0].avg_speed_mbs=3;
+env.draw({logs:[],host_health:health});
+assert.equal(healthCard(),firstHealth);
+assert.equal(table().scrollLeft,138,"updated telemetry keeps horizontal viewport");
+assert.ok(walk(table()).some(n=>n.textContent==="3.00 MB/s"));
+env.draw({logs:[],host_health:{event_count:0,hosts:[]}});
+assert.equal(table(),null);
+assert.ok(walk(healthCard()).some(n=>n.textContent==="No download telemetry recorded yet."));

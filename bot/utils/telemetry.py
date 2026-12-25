@@ -80,6 +80,30 @@ def _resolve_self_cgroup_dirs(default_v2: str, default_v1: str) -> tuple[str, st
     return v2_dir, v1_dir
 
 
+def require_encode_probe_headroom(memory: dict[str, Any], minimum_mb: int = 128) -> None:
+    """Refuse a disposable encoder when its known memory budget is tight.
+
+    A small decoder/filter/encoder pipeline can need substantially more memory
+    than a frame-only probe. Reserve at least 256 MiB on a one-GiB container.
+    Unknown telemetry is not treated as a measured zero.
+    """
+    mib = 1024**2
+    limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
+    available = memory.get("available_bytes")
+    if available is None:
+        available = memory.get("free_bytes")
+    if type(available) not in (int, float) or not math.isfinite(available):
+        return
+    floor = minimum_mb * mib
+    if type(limit) in (int, float) and 0 < limit <= 1024 * mib:
+        floor = max(floor, 256 * mib)
+    if available < floor:
+        raise RuntimeError(
+            f"Insufficient headroom for temporary encode probe "
+            f"({max(0, available) / mib:.0f} MiB available; {floor / mib:.0f} MiB required)"
+        )
+
+
 def read_container_memory(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",

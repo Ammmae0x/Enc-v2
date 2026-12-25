@@ -292,7 +292,9 @@ async def _run_probe_slices(
     """Encode distributed short slices at `crf_val` and return total video bytes."""
     from bot.config import _bot, conf
     from bot.utils.os_utils import _helper_ffmpeg_threads
-    from bot.utils.telemetry import read_container_memory, read_container_vcpus
+    from bot.utils.telemetry import (
+        read_container_memory, read_container_vcpus, require_encode_probe_headroom,
+    )
     from bot.workers.encoders.encode import apply_cgroup_tune, apply_ffmpeg_nice_args
 
     ht = str(_helper_ffmpeg_threads())
@@ -302,8 +304,9 @@ async def _run_probe_slices(
     # Snapshot the budget once for all slices; honor the opt-out and leave
     # nonlocal inputs and larger/unknown memory budgets unchanged.
     tune_budget = None
+    local_source = await file_io(os.path.isfile, src_path)
     if getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True)):
-        if await file_io(os.path.isfile, src_path):
+        if local_source:
             try:
                 memory = await file_io(read_container_memory)
                 limit = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
@@ -315,6 +318,17 @@ async def _run_probe_slices(
                 pass
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
+        if local_source:
+            # Re-read current usage for every sample, including when the user
+            # opted out of automatic thread tuning.
+            try:
+                require_encode_probe_headroom(
+                    await file_io(read_container_memory),
+                    getattr(_bot, "sampling_min_free_ram_mb", 128),
+                )
+            except RuntimeError as exc:
+                LOGS.warning("[crf_probe] %s", exc)
+                raise
         # Each measured sample is disposable; keep only one on disk at a time.
         async with temporary_directory(dir=work_dir, prefix=f"slice-{idx}-") as slice_dir:
             out_p = os.path.join(slice_dir, "sample.mkv")

@@ -9,14 +9,14 @@ from collections import OrderedDict
 from pathlib import Path
 from statistics import mean
 
-from bot.utils.telemetry import read_container_memory
+from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
 
 _SLOT = asyncio.Semaphore(1)
 _IDET_CACHE: OrderedDict[tuple, bool] = OrderedDict()
 _IDET_CACHE_MAX = 32
 
 
-async def run(*args, timeout=15, probe=False, required=False):
+async def run(*args, timeout=15, probe=False, required=False, encode_sample=False):
     from bot.config import _bot
 
     async with asyncio.timeout(timeout), _SLOT:
@@ -25,7 +25,10 @@ async def run(*args, timeout=15, probe=False, required=False):
             avail_b = mem.get("available_bytes")
             if avail_b is None:
                 avail_b = mem.get("free_bytes", 0)
-            if avail_b < getattr(_bot, "sampling_min_free_ram_mb", 128) * 1024**2:
+            minimum_mb = getattr(_bot, "sampling_min_free_ram_mb", 128)
+            if encode_sample:
+                require_encode_probe_headroom(mem, minimum_mb)
+            elif avail_b < minimum_mb * 1024**2:
                 raise RuntimeError("Insufficient headroom for media sampling")
         base = (
             ["ffprobe", "-v", "error"]
@@ -303,7 +306,7 @@ async def sample(cmd, out, dest, start, length):
             args[args.index("-svtav1-params") + 1] += ":lp=1"
         else:
             args.extend(["-svtav1-params", "lp=1"])
-    await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120)
+    await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120, encode_sample=True)
     return (await file_io(os.stat, dest)).st_size * 8 / length
 
 

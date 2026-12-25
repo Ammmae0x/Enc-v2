@@ -393,21 +393,44 @@ async def select_smart_thumbnail(
         dur = float(duration or 0.0)
     except (TypeError, ValueError, OverflowError):
         dur = 0.0
-    if not math.isfinite(dur) or dur <= 0.0:
+    if not math.isfinite(dur) or dur < 0:
+        dur = 0.0
+
+    from bot.utils.media_profile import (
+        cached_media_profile,
+        probe_media_profile,
+        visual_track_seek_window,
+    )
+    from bot.utils.media_sampling import display_frame_scale
+    from bot.utils.sample_utils import run_subprocess_exec
+
+    # The container duration can include other streams that outlive the
+    # primary picture. Reuse the bounded local probe, and sample the actual
+    # picture interval, including a known delayed video start.
+    video_start, sample_dur = 0.0, dur
+    try:
+        profile = await cached_media_profile(str(video_path))
+        if profile is None:
+            profile = await probe_media_profile(str(video_path), timeout=8.0)
+        if profile:
+            start, length = visual_track_seek_window(profile)
+            if length > 0:
+                video_start, sample_dur = start, length
+    except (OSError, ValueError, RuntimeError, TimeoutError):
+        pass
+
+    if sample_dur <= 0:
         try:
             from bot.utils.os_utils import get_video_metadata
 
             probed_dur, _, _ = await get_video_metadata(str(video_path))
-            dur = float(probed_dur or 0.0)
+            sample_dur = float(probed_dur or 0.0)
         except Exception:
-            dur = 0.0
-    if not math.isfinite(dur) or dur < 0.0:
-        dur = 0.0
+            sample_dur = 0.0
+    if not math.isfinite(sample_dur) or sample_dur < 0:
+        sample_dur = 0.0
 
-    from bot.utils.media_sampling import display_frame_scale
-    from bot.utils.sample_utils import run_subprocess_exec
-
-    timestamps = _smart_thumbnail_timestamps(dur)
+    timestamps = [video_start + ts for ts in _smart_thumbnail_timestamps(sample_dur)]
     try:
         async with temporary_directory(prefix="smart-thumb-") as tmp_dir:
             extracted: list[str] = []

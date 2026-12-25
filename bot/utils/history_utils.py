@@ -982,6 +982,15 @@ def compute_history_analytics(
     filtered: list[dict[str, Any]] = []
     tz = get_display_tz() if cutoff_delta is not None else None
     for rec in records:
+        # Match dashboard analytics and Wrapped: a failed/held/pending
+        # ledger row is not a completed encode. Missing legacy status is
+        # still accepted for older successful history records.
+        if (
+            rec.get("status", "completed") not in ("completed", "success")
+            or rec.get("success") is False
+            or rec.get("quarantined")
+        ):
+            continue
         if cutoff_delta is not None:
             ts = parse_history_timestamp(rec.get("timestamp"), tz=tz)
             if ts is None or not ref_now - cutoff_delta <= ts <= ref_now:

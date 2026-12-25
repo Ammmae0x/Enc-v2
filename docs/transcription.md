@@ -216,7 +216,16 @@ Then, with an existing output directory:
   each window (stdout remains the final machine-readable JSON summary). Staged
   PCM decoding reports `Audio preparation: ... staged` separately, only after
   each completed window including any durable disk write. It never advances the
-  transcription percentage or implies caption publication.
+  transcription percentage or implies caption publication. With `--progress`,
+  the final JSON additionally includes `sampled_stage_memory`: per-phase peak
+  sampled process-tree RSS, minimum raw container headroom (null when not
+  available), and sample count. Staged runs distinguish audio preparation,
+  model import/load, and recognition; non-staged inference may combine
+  recognition and decoding. Samples spanning phase changes are labeled
+  `transition`, and periods with no verified phase are `startup_or_unknown`.
+  These are sampled observations within the **same** container budget, not
+  separate memory allocations or kernel guarantees. Very short phases may
+  have no samples.
   100% is only printed after both sidecars are published; without this option
   the CLI remains quiet until it finishes.
 - A Linux supervisor samples worker and child RSS, enforces a total deadline,
@@ -559,3 +568,13 @@ A 30-second exact-digital-silence staged control completed without importing
 Vosk or loading model weights: zero captions, both windows skipped, zero
 staged PCM bytes, 45.2 MiB sampled process-tree peak (decoder included), and
 0.46s local wall time. Nonzero audio still takes the normal recognition path.
+
+A local paired stage-audit run used 19 read-speech utterances from the
+LibriSpeech dummy validation set (one speaker, three chapters; 128.09s,
+272 reference words). With accurate windows, staged PCM and `--progress`,
+Vosk's sampled peaks were 48.3 MiB for audio preparation, 157.3 MiB for model
+load and 232.8 MiB for recognition (300 MiB worker cap). Whisper Tiny.en CT
+reported 48.2, 211.7 and 356.9 MiB respectively (384 MiB cap). Both produced
+byte-identical SRT/TXT to their corresponding prior local runs without stage
+memory reporting. Raw container headroom was unavailable in this local
+environment, so those fields were null; this is not a Railway memory audit.

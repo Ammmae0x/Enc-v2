@@ -311,6 +311,36 @@ async def test_configure(client, queued):
     assert (await client.post("/api/queue/configure", json=body)).status == 409
 
 
+@pytest.mark.parametrize("mode", ["soft", "hard", "off"])
+async def test_configure_job_autosub_roundtrip(client, queued, mode):
+    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_mode": mode})
+    assert res.status == 200
+    assert _bot.queue_meta[JOB]["auto_sub_mode"] == mode
+    rows = (await (await client.get("/api/queue")).json())["items"]
+    item = next(row for row in rows if row["id"] == queued["id"])
+    assert item["auto_sub_mode"] == mode
+    # Saving other settings must preserve the explicit per-job override.
+    res = await client.post("/api/queue/configure", json=queued | {
+        "revision": _bot.queue_version, "spoiler": False,
+    })
+    assert res.status == 200 and _bot.queue_meta[JOB]["auto_sub_mode"] == mode
+    res = await client.post("/api/queue/configure", json=queued | {
+        "revision": _bot.queue_version, "auto_sub_mode": None,
+    })
+    assert res.status == 200
+    assert "auto_sub_mode" not in _bot.queue_meta[JOB]
+
+
+@pytest.mark.parametrize("mode", [True, 1, "", "unknown", [], {}])
+async def test_configure_job_autosub_rejects_invalid_value(client, queued, mode):
+    before = copy.deepcopy(_bot.queue_meta)
+    res = await client.post("/api/queue/configure", json=queued | {
+        "auto_sub_mode": mode,
+    })
+    assert res.status == 400 and _bot.queue_meta == before
+    api.save2db.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "updates,status",
     [

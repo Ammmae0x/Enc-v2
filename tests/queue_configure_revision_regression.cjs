@@ -56,6 +56,16 @@ const open=async(state)=>{
  assert.equal(sent[0].body.revision,11,"unrelated queue movement must not invalidate the unchanged job draft");
  assert.equal(sent[0].body.rename,"my-title.mkv");
  assert.equal(dialog.closed,true);
+ assert.equal("auto_sub_mode" in sent[0].body,false);
+ form=await open({revision:12,items:[{...item}]});
+ let asMode=walk(dialog).find(n=>n.tag==="field"&&n.text==="Auto-Sub").children[0];
+ assert.deepEqual(Array.from(asMode.options,x=>x[0]),["","off","soft","hard"]);
+ asMode.value="soft";
+ await form.save();
+ assert.equal(sent[0].body.auto_sub_mode,"soft");
+ form=await open({revision:12,items:[{...item,auto_sub_mode:"hard"}]});
+ await assert.rejects(form.save(),/settings changed/i);
+ assert.equal(sent.length,0);
  form=await open({revision:12,items:[{...item,preset:"slow"}]});
  await assert.rejects(form.save(),/settings changed/i);
  assert.equal(sent.length,0,"never overwrite a concurrent edit using a refreshed revision");

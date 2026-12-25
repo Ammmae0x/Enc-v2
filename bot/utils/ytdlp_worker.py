@@ -1531,9 +1531,12 @@ def _run_extract(GuardedDL, config):
     s_idx = (start - 1) if start else 0
     e_idx = end if end is not None else len(entries)
     selected = entries[s_idx:e_idx]
+    if end is not None and len(entries) >= end and order == "as-listed":
+        truncated = False
     if len(selected) > max_items:
         truncated = True
         selected = selected[:max_items]
+    remaining = {"start": s_idx + len(selected) + 1, "end": end} if truncated else None
 
     emit_event(
         "result",
@@ -1544,6 +1547,7 @@ def _run_extract(GuardedDL, config):
             "extractor": fallback_extractor[:80],
             "total_discovered": total_discovered,
             "truncated": truncated,
+            "remaining": remaining,
             "items": selected,
         },
     )

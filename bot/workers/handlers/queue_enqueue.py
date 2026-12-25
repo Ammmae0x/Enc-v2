@@ -270,7 +270,7 @@ async def _enqueue_yt_collection_items(
 ) -> tuple[int, int, bool]:
     """Lazily enqueue yt-dlp collection entries with dedup and rollback-safe persistence."""
     from bot.utils.history_utils import history_records_for_dedup
-    from bot.utils.ytdlp_utils import partition_duplicates, unique_queue_filename
+    from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates, unique_queue_filename
 
     from . import queue as facade
 
@@ -291,7 +291,7 @@ async def _enqueue_yt_collection_items(
     added = 0
     async with facade.queue_lock:
         fresh, skipped = partition_duplicates(
-            items, queue, facade._bot.queue_meta, seen_ids, hist_records
+            items, queue, facade._bot.queue_meta, seen_ids, hist_records, scope=configured_url_dedup_scope()
         )
         if not fresh:
             return 0, len(skipped), True
@@ -1590,6 +1590,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                 except (ValueError, RuntimeError, APIError) as error:
                     return await _fail_reply(str(error))
                 from bot.utils.history_utils import history_records_for_dedup
+                from bot.utils.ytdlp_utils import configured_url_dedup_scope
 
                 hist = getattr(facade._bot, "encode_history", None)
                 seen_ids = hist.get("seen_unique_ids") if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict) else {}
@@ -1601,6 +1602,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                         facade._bot.queue_meta,
                         seen_ids,
                         hist_records,
+                        scope=configured_url_dedup_scope(),
                     )
                 if not fresh:
                     return await facade.reply_message(
@@ -1717,6 +1719,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
         from bot.utils.history_utils import history_records_for_dedup
         from bot.utils.ytdlp_utils import (
             collect_existing_dedup_keys,
+            configured_url_dedup_scope,
             dedup_url_key,
             entry_dedup_keys,
             normalize_media_url,
@@ -1751,7 +1754,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     queue_meta=facade._bot.queue_meta,
                     history_seen=seen_ids,
                     history_records=hist_records,
-                    scope="both",
+                    scope=configured_url_dedup_scope(),
                 )
                 cand_keys = entry_dedup_keys(
                     {"url": uri, "webpage_url": uri, "file_unique_id": url_uid}

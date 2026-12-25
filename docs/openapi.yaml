@@ -753,7 +753,10 @@ paths:
         1) up to 20 collections and 250 total expanded entries per request.
         Unverified URLs always stay in review without blind network probes.
         Review and errors include zero-based indices among submitted nonblank,
-        non-comment lines.
+        non-comment lines. Partial collections include the original zero-based
+        line_index, selected count, remaining range, and whether an explicit
+        limit or the expansion budget stopped selection. Boolean options require
+        JSON true or false.
       requestBody:
         required: false
         content:
@@ -826,6 +829,17 @@ paths:
                     type: array
                     items:
                       type: object
+                      properties:
+                        index: {type: integer}
+                        line_index: {type: integer}
+                        partial: {type: boolean}
+                        selected: {type: integer}
+                        partial_reason: {type: string, enum: [explicit_limit, budget]}
+                        remaining:
+                          type: object
+                          properties:
+                            start: {type: integer}
+                            end: {type: integer, nullable: true}
                   ids:
                     type: array
                     items:

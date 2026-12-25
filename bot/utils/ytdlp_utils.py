@@ -209,6 +209,10 @@ def unique_queue_filename(
     return f"{stem[:120]}_{os.urandom(3).hex()}.mkv"
 
 
+def configured_url_dedup_scope() -> str:
+    return "queue_only" if getattr(_bot, "queue_dedup_scope", None) == "queue_only" else "both"
+
+
 def collect_existing_dedup_keys(
     queue: dict[Any, Any] | None = None,
     queue_meta: dict[Any, Any] | None = None,
@@ -916,6 +920,7 @@ async def extract_collection(
             "total_discovered": int(result_box.get("total_discovered") or len(items)),
             "selected": len(items),
             "truncated": bool(result_box.get("truncated", False)),
+            "remaining": result_box.get("remaining"),
             "items": items,
         }
     finally:

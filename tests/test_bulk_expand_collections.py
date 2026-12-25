@@ -367,10 +367,11 @@ async def test_max_bulk_collections_and_item_caps_route_overflow_to_review(clean
     assert seen_caps == [5, 2]
     assert res["collections_expanded"] == 2
     assert res["enqueued"] == 5
-    assert res["review_count"] == 1
-    assert res["review"][0]["index"] == 2
-    assert res["review"][0]["mode"] == "collection"
-    assert "cap reached" in res["review"][0]["reason"].lower()
+    assert res["review_count"] == 2
+    assert res["review"][0]["index"] == 1 and res["review"][0]["partial"]
+    assert res["review"][1]["index"] == 2
+    assert res["review"][1]["mode"] == "collection"
+    assert "cap reached" in res["review"][1]["reason"].lower()
 
     # Now verify item budget exhaustion routes collection index 2 to review even
     # when MAX_BULK_COLLECTIONS is larger than the submitted list.
@@ -414,3 +415,61 @@ async def test_expand_collections_rejects_invalid_limit_and_rolls_back_on_save_f
         )
     assert len(_bot.queue) == 0
     assert len(_bot.queue_meta) == 0
+
+
+@pytest.mark.parametrize("bulk", [True, False])
+@pytest.mark.parametrize("flag", ["force", "allow_duplicate", "expand_collections"])
+async def test_non_boolean_intake_options_fail_before_resolution(clean_state, monkeypatch, bulk, flag):
+    resolve = AsyncMock(return_value="https://example.org/video.mp4")
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", resolve)
+    fn = intake.enqueue_bulk_urls if bulk else intake.enqueue_direct_url
+    request = {"urls": ["https://example.org/video.mp4"]} if bulk else {"url": "https://example.org/video.mp4", "yt": False}
+    with pytest.raises(ops.APIError) as error:
+        await fn(dict(request, **{flag: "false"}), identity_fn=str, save_fn=AsyncMock())
+    assert error.value.status == 400
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["single", "bulk", "collection"])
+async def test_intake_scope_and_force_are_consistent(clean_state, monkeypatch, mode):
+    _allow_public_urls(monkeypatch)
+    url = "https://cdn.example.org/episode.mp4"
+    album = "https://www.erome.com/a/album"
+    item = _item(url, "ep", "Episode")
+    monkeypatch.setattr(_bot, "queue_dedup_scope", "queue_only")
+    _bot.encode_history["seen_unique_ids"][ytdlp_utils.dedup_url_key(url)] = {}
+    _bot.encode_history["seen_unique_ids"][item["canonical_id"]] = {}
+    monkeypatch.setattr(ytdlp_utils, "extract_collection", AsyncMock(return_value={
+        "kind": "playlist", "title": "Album", "items": [item], "truncated": False, "total_discovered": 1,
+    }))
+    if mode == "collection":
+        monkeypatch.setattr(ytdlp_utils, "validate", AsyncMock(return_value=(album, "best")))
+    fn = intake.enqueue_bulk_urls if mode == "bulk" else intake.enqueue_direct_url
+    request = {
+        "bulk": {"urls": [url]},
+        "single": {"url": url, "yt": False},
+        "collection": {"url": album, "yt": True, "collection": True},
+    }[mode]
+    await fn(request, identity_fn=str, save_fn=AsyncMock(return_value=True))
+    assert len(_bot.queue) == 1
+    await fn(dict(request, force=True), identity_fn=str, save_fn=AsyncMock(return_value=True))
+    assert len(_bot.queue) == 2
+    assert sum(meta.get("force_dup", False) for meta in _bot.queue_meta.values()) == 1
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_truncated_collection_returns_partial_review(clean_state, monkeypatch, explicit):
+    _allow_public_urls(monkeypatch)
+    monkeypatch.setattr(ytdlp_utils, "extract_collection", AsyncMock(return_value={
+        "kind": "playlist", "items": [_item("https://cdn.example.org/1.mp4", "ep", "Episode")],
+        "truncated": True, "total_discovered": 1,
+    }))
+    request = {"urls": "# comment\n\nhttps://www.erome.com/a/album", "expand_collections": True}
+    if explicit:
+        request["limit"] = 1
+    result = await intake.enqueue_bulk_urls(request, identity_fn=str, save_fn=AsyncMock(return_value=True))
+    assert result["enqueued"] == 1 and result["review_count"] == 1
+    row, = result["review"]
+    assert row["index"] == 0 and row["line_index"] == 2
+    assert row["partial"] and row["selected"] == 1 and row["remaining"]["start"] == 2
+    assert row["partial_reason"] == ("explicit_limit" if explicit else "budget")

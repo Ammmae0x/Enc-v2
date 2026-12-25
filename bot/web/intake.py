@@ -377,6 +377,13 @@ async def detect_url_intake_mode(
     return {"mode": "direct", "yt": False, "quality": None, "reason": "probe_fallback"}
 
 
+def _intake_flags(data):
+    for key in ("force", "allow_duplicate", "expand_collections"):
+        if key in data and type(data[key]) is not bool:
+            raise APIError(f"{key} must be a boolean", 400)
+    return data.get("force", False) or data.get("allow_duplicate", False), data.get("expand_collections", False)
+
+
 async def enqueue_direct_url(
     data: dict[str, Any],
     *,
@@ -385,7 +392,10 @@ async def enqueue_direct_url(
 ) -> dict[str, Any]:
     """Validate and enqueue a direct HTTP(S) media URL or lazy yt-dlp collection into `_bot.queue`."""
     from bot.utils import media_registry
+    from bot.utils.ytdlp_utils import configured_url_dedup_scope
 
+    allow_duplicate, expand_collections = _intake_flags(data)
+    scope = configured_url_dedup_scope()
     clean_url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
 
     explicit_yt = "yt" in data
@@ -447,7 +457,8 @@ async def enqueue_direct_url(
         )
         max_items, start, end, order = _parse_optional_collection_args(data)
         want_collection = bool(
-            data.get("collection")
+            expand_collections
+            or data.get("collection")
             or max_items is not None
             or start is not None
             or end is not None
@@ -472,12 +483,8 @@ async def enqueue_direct_url(
             added_ids: list[str] = []
             added_names: list[str] = []
             async with queue_lock:
-                fresh, skipped = partition_duplicates(
-                    extracted["items"],
-                    _bot.queue,
-                    _bot.queue_meta,
-                    seen_ids,
-                    hist_records,
+                fresh, skipped = (extracted["items"], []) if allow_duplicate else partition_duplicates(
+                    extracted["items"], _bot.queue, _bot.queue_meta, seen_ids, hist_records, scope=scope,
                 )
                 if not fresh:
                     return {
@@ -533,6 +540,8 @@ async def enqueue_direct_url(
                         "file_unique_id": item["canonical_id"],
                         "explicit_fields": list(explicit_fields),
                     }
+                    if allow_duplicate:
+                        meta["force_dup"] = True
                     if item.get("id"):
                         meta["yt_id"] = item["id"]
                     if item.get("extractor"):
@@ -610,7 +619,6 @@ async def enqueue_direct_url(
 
     is_http_url = str(clean_url).lower().startswith(("http://", "https://"))
     url_uid = dedup_url_key(clean_url) if is_http_url else ""
-    allow_duplicate = bool(data.get("force") or data.get("allow_duplicate"))
 
     meta = {
         "source": "web",
@@ -644,7 +652,7 @@ async def enqueue_direct_url(
                 queue_meta=_bot.queue_meta,
                 history_seen=seen_ids,
                 history_records=hist_records,
-                scope="both",
+                scope=scope,
             )
             cand_keys = entry_dedup_keys(
                 {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
@@ -704,6 +712,7 @@ async def enqueue_bulk_urls(
         MAX_PLAYLIST_ITEMS_LIMIT,
         canonical_item_id,
         collect_existing_dedup_keys,
+        configured_url_dedup_scope,
         dedup_url_key,
         entry_dedup_keys,
         extract_collection,
@@ -711,6 +720,8 @@ async def enqueue_bulk_urls(
         unique_queue_filename,
     )
 
+    allow_duplicate, expand_collections = _intake_flags(data)
+    scope = configured_url_dedup_scope()
     raw_urls = data.get("urls")
     if isinstance(raw_urls, str):
         raw_lines = raw_urls.splitlines()
@@ -723,12 +734,12 @@ async def enqueue_bulk_urls(
     else:
         raise APIError("urls must be a list of strings or newline-separated text", 400)
 
-    cleaned_lines: list[str] = []
-    for line in raw_lines:
+    cleaned_lines: list[tuple[int, str]] = []
+    for line_index, line in enumerate(raw_lines):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        cleaned_lines.append(stripped)
+        cleaned_lines.append((line_index, stripped))
 
     if len(cleaned_lines) > MAX_BULK_URLS:
         raise APIError(f"Maximum {MAX_BULK_URLS} URLs per bulk request", 400)
@@ -747,7 +758,6 @@ async def enqueue_bulk_urls(
             "revision": _bot.queue_version,
         }
 
-    expand_collections = bool(data.get("expand_collections", False))
     max_items_arg, _start_arg, _end_arg, _order_arg = _parse_optional_collection_args(
         {"limit": data.get("limit")} if data.get("limit") is not None else {}
     )
@@ -778,7 +788,6 @@ async def enqueue_bulk_urls(
             raise APIError(f"Unknown preset {wanted_preset!r}", 400)
         resolved_preset = low
 
-    allow_duplicate = bool(data.get("force") or data.get("allow_duplicate"))
     explicit_fields = ["preset"] if resolved_preset else []
     owner_id = _primary_owner_id()
     errors: list[dict[str, Any]] = []
@@ -788,7 +797,7 @@ async def enqueue_bulk_urls(
     collections_expanded = 0
     expanded_items_used = 0
 
-    for index, raw_url in enumerate(cleaned_lines):
+    for index, (line_index, raw_url) in enumerate(cleaned_lines):
         try:
             validated = await resolve_and_validate_public_http_url(
                 raw_url, fail_closed_on_dns_error=True
@@ -883,6 +892,19 @@ async def enqueue_bulk_urls(
                         "reason": "No playable public video URLs found at this link.",
                     })
                     continue
+                if extracted.get("truncated") or len(extracted.get("items") or ()) > remaining_budget:
+                    selected = len(collection_entries)
+                    explicit = max_items_arg is not None and fetch_cap == max_items_arg
+                    review.append({
+                        "index": index,
+                        "line_index": line_index,
+                        "mode": "collection",
+                        "partial": True,
+                        "selected": selected,
+                        "partial_reason": "explicit_limit" if explicit else "budget",
+                        "remaining": extracted.get("remaining") or {"start": selected + 1, "end": None},
+                        "reason": f"Selected {selected} collection items. Review the remaining range.",
+                    })
                 expanded_items_used += len(collection_entries)
                 collections_expanded += 1
                 candidates.extend(collection_entries)
@@ -921,7 +943,7 @@ async def enqueue_bulk_urls(
                     queue_meta=_bot.queue_meta,
                     history_seen=seen_ids,
                     history_records=hist_records,
-                    scope="both",
+                    scope=scope,
                 )
             )
             batch_seen: set[str] = set()

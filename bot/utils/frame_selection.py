@@ -1,6 +1,5 @@
 """Select a frame before rendering overlays, without touching borrowed files."""
 
-from bot.utils.file_io import file_io
 import asyncio
 import json
 import math
@@ -13,6 +12,7 @@ from typing import Any
 from PIL import Image, ImageStat
 
 from bot.config import _bot
+from bot.utils.file_io import file_io, temporary_directory
 
 _EXCLUDED_CHAPTER_RE = re.compile(
     r"\b(op\d*|opening|ed\d*|ending|ncop\d*|nced\d*|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
@@ -384,9 +384,6 @@ async def select_smart_thumbnail(
 
     Returns `out_thumb` on success, or `None` on any error/timeout so upload falls back cleanly.
     """
-    import shutil
-    import tempfile
-
     if not video_path or not out_thumb:
         return None
     if not await file_io(os.path.isfile, str(video_path)):
@@ -407,46 +404,52 @@ async def select_smart_thumbnail(
     if not math.isfinite(dur) or dur < 0.0:
         dur = 0.0
 
+    from bot.utils.media_sampling import display_frame_scale
     from bot.utils.sample_utils import run_subprocess_exec
 
     timestamps = _smart_thumbnail_timestamps(dur)
-    tmp_dir: str | None = None
     try:
-        tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="smart-thumb-")
-        extracted: list[str] = []
-        for idx, ts in enumerate(timestamps):
-            cand = os.path.join(tmp_dir, f"frame_{idx}.jpg")
-            argv = [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-nostdin",
-                "-y",
-                "-ss",
-                f"{ts:.3f}",
-                "-i",
-                str(video_path),
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale='min(640,iw)':-2",
-                "-q:v",
-                "3",
-                cand,
-            ]
-            try:
-                rc, _, _ = await run_subprocess_exec(argv, timeout=15.0)
-            except (TimeoutError, OSError, ValueError):
-                continue
-            if rc == 0 and await file_io(os.path.isfile, cand):
-                extracted.append(cand)
-        if not extracted:
-            return None
-        return await asyncio.to_thread(_pick_and_save_best_frame, extracted, str(out_thumb))
+        async with temporary_directory(prefix="smart-thumb-") as tmp_dir:
+            extracted: list[str] = []
+            for idx, ts in enumerate(timestamps):
+                cand = os.path.join(tmp_dir, f"frame_{idx}.jpg")
+                argv = [
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-ss",
+                    f"{ts:.3f}",
+                    "-threads",
+                    "1",
+                    "-filter_threads",
+                    "1",
+                    "-i",
+                    str(video_path),
+                    "-map",
+                    "0:V:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    display_frame_scale(640, 640),
+                    "-threads",
+                    "1",
+                    "-q:v",
+                    "3",
+                    cand,
+                ]
+                try:
+                    rc, _, _ = await run_subprocess_exec(argv, timeout=15.0)
+                except (TimeoutError, OSError, ValueError):
+                    continue
+                if rc == 0 and await file_io(os.path.isfile, cand):
+                    extracted.append(cand)
+            if not extracted:
+                return None
+            # The image worker must finish before either the temporary
+            # directory or the upload caller cleans up its output.
+            return await file_io(_pick_and_save_best_frame, extracted, str(out_thumb))
     except Exception:
         return None
-    finally:
-        if tmp_dir is not None:
-            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
-

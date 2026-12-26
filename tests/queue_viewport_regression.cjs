@@ -481,12 +481,12 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(requests.at(-1).payload.force,true);
  assert.equal(requests.at(-1).payload.expand_collections,false);
  complete({total_submitted:3,enqueued:1,duplicates_skipped:0,collections_expanded:0,invalid_count:1,errors:[{index:2,url:invalid,reason:"Invalid URL"}],
-  review_count:1,review:[{index:1,mode:"collection",reason:"Collection requires individual review"}]});
+  review_count:1,review:[{index:1,mode:"collection",partial:true,selected:1,remaining:{start:2,end:null},reason:"Selected 1 collection item"}]});
  await bulkSubmit;
  assert.equal(vars.S.qAddOpen,true);
  assert.equal(bulkField().value,collection+"\n"+invalid,"only unresolved lines are retained, without truncation");
  assert.match(notice,/1 need review/);
- assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Collection requires individual review")));
+ assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Selected 1 collection item")));
  // Opt-in Expand collections sends expand_collections:true, disables while busy, and summarizes expanded collections.
  const expandCheckboxes = () => walk($("view-root")).filter(n=>n.tag==="input" && n.type==="checkbox");
  assert.equal(expandCheckboxes().length,2);

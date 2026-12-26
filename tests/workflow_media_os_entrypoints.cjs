@@ -4,6 +4,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "../bot/web/js");
+const queue = fs.readFileSync(path.join(root, "views/queue.js"), "utf8");
+const settings = fs.readFileSync(path.join(root, "views/settings.js"), "utf8");
+const openapi = fs.readFileSync(path.join(__dirname, "../docs/openapi.yaml"), "utf8");
+for (const [route, source, fields] of [
+ ["/api/queue/bulk_remove", queue, ["preview_token"]],
+ ["/api/queue/enqueue_bulk", queue, ["expand_collections", "partial"]],
+ ["/api/backup/restore", settings, ["confirm_empty"]],
+]) {
+ const start = openapi.indexOf("  " + route + ":");
+ assert.ok(start >= 0 && source.includes(route), route);
+ const end = openapi.indexOf("\n  /api/", start + 2);
+ const contract = openapi.slice(start, end < 0 ? undefined : end);
+ for (const name of fields) {
+  assert.ok(contract.includes(name) && source.includes(name), route + " " + name);
+ }
+}
 const workflows = fs.readFileSync(path.join(root, "views/workflows.js"), "utf8");
 const store = fs.readFileSync(path.join(root, "store.js"), "utf8");
 const fake = (tag, cls, text = "") => ({

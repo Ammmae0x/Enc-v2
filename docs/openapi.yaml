@@ -731,13 +731,20 @@ paths:
   /api/queue/enqueue:
     post:
       tags: [queue]
-      summary: POST /api/queue/enqueue
+      summary: Queue one media URL or an extracted collection
+      description: Force applies to single URLs and extracted collections. Boolean options require JSON true or false.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [url]
+              properties:
+                url: {type: string}
+                force: {type: boolean, default: false}
+                allow_duplicate: {type: boolean, default: false}
+                expand_collections: {type: boolean, default: false}
       responses:
         '200':
           description: OK

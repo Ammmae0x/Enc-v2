@@ -377,7 +377,9 @@ function renderQueue(d) {
      const errors = Array.isArray(res.errors) ? res.errors : [];
      const pending = Number(res.review_count ?? review.length);
      const colSuffix = colExp > 0 ? ` (${colExp} collection${colExp === 1 ? "" : "s"})` : "";
-     const summaryText = `Queued ${enq}${colSuffix} · ${dup} duplicates skipped · ${inv} invalid · ${pending} need review`;
+     const partial = review.filter(item => item.partial === true).length;
+     const partialSuffix = partial ? " · " + partial + " partially expanded" : "";
+     const summaryText = `Queued ${enq}${colSuffix} · ${dup} duplicates skipped · ${inv} invalid · ${pending} need review${partialSuffix}`;
      S.qDraft.bulkSummary = { text: summaryText, errors, review, invalid_count: inv };
      if (inv === 0 && pending === 0) S.qDraft.bulkText = "";
      else {

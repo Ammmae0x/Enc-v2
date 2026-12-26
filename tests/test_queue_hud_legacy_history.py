@@ -38,3 +38,39 @@ def test_queue_hud_stops_after_latest_ten_valid_encode_speeds(monkeypatch):
     assert queue_intel.hud(records) == expected
     # Other iterables continue to work without reverse traversal.
     assert queue_intel.hud(iter(records[1:])) == expected
+
+
+def test_queue_hud_and_fallback_ignore_unfinished_attempts(monkeypatch):
+    from datetime import UTC
+    now = datetime(2026, 12, 26, 2, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(queue_intel, "datetime", Clock)
+    monkeypatch.setattr(queue_intel, "get_display_tz", lambda: UTC)
+    base = {"timestamp": now.timestamp(), "media_seconds": 10, "encode_seconds": 5,
+            "input_bytes": "1000000000", "output_bytes": "500000000"}
+    incomplete = [{"status": status} for status in ("failed", "pending", "cancelled", "held", "quarantined")]
+    incomplete.extend([{"success": False}, {"quarantined": True}])
+    rows = [base, dict(base, status="success"), *[
+        dict(base, **flags, encode_seconds=0.01, output_bytes=1) for flags in incomplete
+    ], None]
+    daily = queue_intel.daily_totals(rows, timestamp=now.timestamp())
+    assert (daily["jobs"], daily["input_bytes"], daily["output_bytes"]) == (2, 2_000_000_000, 1_000_000_000)
+    assert queue_intel.hud(rows) == "Last 10 speed 2.00× · Saved today 1.00 GB (50.0%)"
+
+
+def test_daily_fallback_treats_boolean_size_flags_as_unknown(monkeypatch):
+    from datetime import UTC
+    now = datetime(2026, 12, 26, 2, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(queue_intel, "get_display_tz", lambda: UTC)
+    summary = queue_intel.daily_totals([
+        {"timestamp": now, "input_bytes": True, "output_bytes": False},
+        {"timestamp": now, "input_bytes": "100", "output_bytes": "50"},
+    ], timestamp=now)
+    assert (summary["jobs"], summary["input_bytes"], summary["output_bytes"]) == (2, 100, 50)
+    cached = {**summary, "jobs": 5, "input_bytes": 500, "output_bytes": 200}
+    assert queue_intel.daily_totals([], cached, timestamp=now) == cached

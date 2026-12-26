@@ -194,7 +194,7 @@ def choose(items, state, *, claim=False):
 
 
 def daily_totals(records, daily=None, timestamp=None):
-    from bot.utils.history_utils import _coerce_nonneg_int, parse_history_timestamp
+    from bot.utils.history_utils import _reported_sizes, is_completed_history_record, parse_history_timestamp
 
     tz = get_display_tz()
     now = (
@@ -204,28 +204,33 @@ def daily_totals(records, daily=None, timestamp=None):
     if isinstance(daily, dict) and daily.get("midnight") == midnight:
         return dict(daily)
     end = now.timestamp()
-    today = [
-        r for r in records
-        if isinstance(r, dict)
-        and (stamp := parse_history_timestamp(r.get("timestamp"), tz=tz)) is not None
-        and midnight <= stamp <= end
-    ]
+    jobs = total_in = total_out = 0
+    for record in records:
+        if not is_completed_history_record(record):
+            continue
+        stamp = parse_history_timestamp(record.get("timestamp"), tz=tz)
+        if stamp is None or not midnight <= stamp <= end:
+            continue
+        size_in, size_out = _reported_sizes(record)
+        jobs += 1
+        total_in += size_in
+        total_out += size_out
     return {
         "midnight": midnight,
-        "jobs": len(today),
-        "input_bytes": sum(_coerce_nonneg_int(r.get("input_bytes")) for r in today),
-        "output_bytes": sum(_coerce_nonneg_int(r.get("output_bytes")) for r in today),
+        "jobs": jobs,
+        "input_bytes": total_in,
+        "output_bytes": total_out,
     }
 
 
 def hud(records, daily=None):
-    from bot.utils.history_utils import _coerce_nonneg_int
+    from bot.utils.history_utils import _coerce_nonneg_int, is_completed_history_record
 
     totals = daily_totals(records, daily)
     newest_first = isinstance(records, Sequence)
     recent = deque(maxlen=10)
     for r in reversed(records) if newest_first else records:
-        if not isinstance(r, dict) or r.get("remuxed"):
+        if not is_completed_history_record(r) or r.get("remuxed"):
             continue
         media = _positive(r.get("media_seconds"))
         encoded = _positive(r.get("encode_seconds"))

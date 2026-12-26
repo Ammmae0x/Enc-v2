@@ -161,6 +161,8 @@ def _backfill_daily_history(
     # Skip only rows provably before the local-day window even across DST.
     utc_floor = datetime.combine(oldest, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
     for rec in records:
+        if not is_completed_history_record(rec):
+            continue
         stamp = parse_history_timestamp(rec.get("timestamp"), tz=tz)
         if stamp is None or stamp > end or stamp < utc_floor:
             continue
@@ -175,8 +177,9 @@ def _backfill_daily_history(
             entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
             observed[day] = entry
         entry["jobs"] += 1
-        entry["input_bytes"] += _coerce_nonneg_int(rec.get("input_bytes"))
-        entry["output_bytes"] += _coerce_nonneg_int(rec.get("output_bytes"))
+        size_in, size_out = _reported_sizes(rec)
+        entry["input_bytes"] += size_in
+        entry["output_bytes"] += size_out
 
     # Date keys avoid repeated ISO serialization for every retained row.
     # Preserve the persisted string-keyed format and legacy merging.
@@ -475,19 +478,31 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             lr["lifetime_in_bytes"] = hist["total_input_bytes"]
             lr["lifetime_out_bytes"] = hist["total_output_bytes"]
             lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
+            best_pct_raw = None
             for rec in cleaned_recs:
-                r_in = _coerce_nonneg_int(rec.get("input_bytes"))
-                r_out = _coerce_nonneg_int(rec.get("output_bytes"))
-                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else 0.0
-                r_saved = max(0, r_in - r_out)
+                if not is_completed_history_record(rec):
+                    continue
+                r_in, r_out = _reported_sizes(rec)
+                # Missing/invalid output is not a 100% compression success.
+                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 and r_out > 0 else None
+                r_saved = max(0, r_in - r_out) if r_pct is not None else 0
+                best_pct = r_pct is not None and (best_pct_raw is None or r_pct > best_pct_raw)
+                largest = r_in > 0 and (
+                    not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value"))
+                )
+                best_bytes = r_saved > 0 and (
+                    not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))
+                )
+                if not (best_pct or largest or best_bytes):
+                    continue
                 r_ts = parse_history_timestamp(rec.get("timestamp")) or 0.0
                 r_name = str(rec.get("name") or "output")[:120]
-                if r_in > 0:
-                    if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
-                        lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
-                    if not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value")):
-                        lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
-                if r_saved > 0 and (not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))):
+                if best_pct:
+                    best_pct_raw = r_pct
+                    lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
+                if largest:
+                    lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
+                if best_bytes:
                     lr["best_savings_bytes"] = {"value": r_saved, "name": r_name, "pct": round(r_pct, 2), "ts": r_ts}
         hist["lifetime_records"] = lr
         return hist
@@ -775,38 +790,53 @@ def format_storage_change_html(input_bytes: int, output_bytes: int, *, savings_l
 def compute_speed_averages() -> tuple[float | None, float, float | None]:
     """Read only the recent valid rows and aggregate counters needed for ETA."""
     # Normalization prunes and rebuilds daily, UID and lifetime mappings.
-    # A read-only estimate needs at most 30 retained records, not that work
-    # or those mutations. Walk backwards so corrupt trailing rows do not
-    # displace valid samples, and retain the same history cap as normalization.
+    # A read-only estimate needs at most 30 completed samples, not that work
+    # or those mutations. Skip unfinished attempts without crossing the same
+    # retained-record boundary as normalization.
     with _history_thread_lock:
         hist = getattr(_bot, "encode_history", None)
         hist = hist if isinstance(hist, dict) else {}
         raw_records = hist.get("records")
         records = []
         if isinstance(raw_records, list):
-            limit = min(30, get_max_history_records())
+            retained_limit = get_max_history_records()
+            retained = 0
             for rec in reversed(raw_records):
-                if isinstance(rec, dict):
-                    records.append(dict(rec))
-                    if len(records) >= limit:
-                        break
-        total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
-        total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+                if not isinstance(rec, dict):
+                    continue
+                retained += 1
+                if is_completed_history_record(rec):
+                    # Keep only the ETA fields, not an entire media ledger row.
+                    records.append((
+                        rec.get("encode_seconds"), rec.get("media_seconds"),
+                        rec.get("dl_seconds"), rec.get("up_seconds"),
+                        bool(rec.get("remuxed")),
+                    ))
+                if retained >= retained_limit or len(records) >= 30:
+                    break
+        raw_jobs = hist.get("total_jobs")
+        total_jobs = 0 if isinstance(raw_jobs, bool) else _coerce_nonneg_int(raw_jobs)
+        total_elapsed = max(0.0, _reported_float(hist.get("total_elapsed_s")) or 0.0)
 
     rtf_samples: list[float] = []
     overhead_samples: list[float] = []
-    for rec in reversed(records):
-        enc_s = _coerce_nonneg_float(rec.get("encode_seconds"))
-        med_s = _coerce_nonneg_float(rec.get("media_seconds"))
-        dl_s = _coerce_nonneg_float(rec.get("dl_seconds"))
-        up_s = _coerce_nonneg_float(rec.get("up_seconds"))
-        if med_s > 5.0 and enc_s > 0.5 and not rec.get("remuxed"):
+    for enc, med, dl, up, remuxed in reversed(records):
+        enc_s = max(0.0, _reported_float(enc) or 0.0)
+        med_s = max(0.0, _reported_float(med) or 0.0)
+        dl_s = max(0.0, _reported_float(dl) or 0.0)
+        up_s = max(0.0, _reported_float(up) or 0.0)
+        if med_s > 5.0 and enc_s > 0.5 and not remuxed:
             rtf_samples.append(enc_s / med_s)
-        if dl_s > 0 or up_s > 0:
-            overhead_samples.append(dl_s + up_s)
+        overhead = dl_s + up_s
+        if overhead > 0 and math.isfinite(overhead):
+            overhead_samples.append(overhead)
 
     avg_rtf = (sum(rtf_samples) / len(rtf_samples)) if rtf_samples else None
+    if avg_rtf is not None and not math.isfinite(avg_rtf):
+        avg_rtf = None
     avg_overhead = (sum(overhead_samples) / len(overhead_samples)) if overhead_samples else 30.0
+    if not math.isfinite(avg_overhead):
+        avg_overhead = 30.0
     avg_job = (total_elapsed / total_jobs) if (total_jobs > 0 and total_elapsed > 0) else None
     return avg_rtf, avg_overhead, avg_job
 
@@ -958,6 +988,16 @@ def _reported_float(value: Any) -> float | None:
     return None if isinstance(value, bool) else _parse_finite_float(value)
 
 
+def is_completed_history_record(record: Any) -> bool:
+    """Use only successful, finished job records for completed-job estimates."""
+    return (
+        isinstance(record, dict)
+        and record.get("status", "completed") in ("completed", "success")
+        and record.get("success") is not False
+        and not record.get("quarantined")
+    )
+
+
 def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:
     if record.get("remuxed"):
         return None
@@ -1008,11 +1048,7 @@ def compute_history_analytics(
         # Match dashboard analytics and Wrapped: a failed/held/pending
         # ledger row is not a completed encode. Missing legacy status is
         # still accepted for older successful history records.
-        if (
-            rec.get("status", "completed") not in ("completed", "success")
-            or rec.get("success") is False
-            or rec.get("quarantined")
-        ):
+        if not is_completed_history_record(rec):
             continue
         filtered.append(rec)
 
@@ -1250,9 +1286,12 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
         )
     big = lr.get("largest_input_bytes")
     if isinstance(big, dict):
+        raw_out = big.get("out_bytes")
+        big_out = 0 if isinstance(raw_out, bool) else _coerce_nonneg_int(raw_out)
+        output_label = _hbs0(big_out) if big_out > 0 else "—"
         lines.append(
             f"• <b>📦 Largest Input File:</b> <code>{html_escape(_hbs0(big.get('value')))}</code> "
-            f"→ <code>{html_escape(_hbs0(big.get('out_bytes')))}</code> "
+            f"→ <code>{html_escape(output_label)}</code> "
             f"— <code>{html_escape(str(big.get('name') or 'file')[:36])}</code> "
             f"<i>({html_escape(_fmt_record_date(big.get('ts')))})</i>"
         )
@@ -1462,7 +1501,7 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     all_rates = []
     ratios = []
     for row in history_entries:
-        if not isinstance(row, dict):
+        if not is_completed_history_record(row):
             continue
         timestamp = parse_history_timestamp(row.get("timestamp", now), tz=tz)
         if timestamp is None or not now - 7 * 86400 <= timestamp <= now:
@@ -1586,6 +1625,8 @@ def search_history(query, owner=False, chat_id=None):
     lines = []
     current = 1
     for r in reversed(ensure_history_dict()["records"]):
+        if not is_completed_history_record(r):
+            continue
         if any(
             k in filters and str(r.get(field) or "").casefold() != filters[k]
             for k, field in (("cat", "category"), ("preset", "preset"))
@@ -1593,22 +1634,23 @@ def search_history(query, owner=False, chat_id=None):
             continue
         if "remux" in filters and r.get("remuxed") is not (filters["remux"] == "yes"):
             continue
-        if "min_saved" in filters and not (
-            isinstance(r.get("saved_pct"), (float, int))
-            and r["saved_pct"] >= filters["min_saved"]
-        ):
+        saved = _reported_float(r.get("saved_pct"))
+        if saved is not None and saved > 100:
+            saved = None
+        if "min_saved" in filters and (saved is None or saved < filters["min_saved"]):
             continue
-        if "max_ssim" in filters and not (
-            isinstance(r.get("ssim"), (float, int)) and r["ssim"] <= filters["max_ssim"]
-        ):
-            continue
+        if "max_ssim" in filters:
+            ssim = _reported_float(r.get("ssim"))
+            if ssim is None or not 0 <= ssim <= filters["max_ssim"]:
+                continue
         hay = " ".join(
             str(r.get(k) or "") for k in ("title", "name", "preset", "category")
         ).casefold()
         if not all(term in hay for term in terms):
             continue
         label = html_escape(str(r.get("name", ""))[:90])
-        row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {r.get('saved_pct', 0)}%"
+        saving_label = f"{r.get('saved_pct')}%" if saved is not None else "—"
+        row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {saving_label}"
         for key in ("source", "output"):
             if r.get(key + "_link") and (
                 r.get(key + "_chat") == chat_id or (owner and (chat_id or 0) > 0)

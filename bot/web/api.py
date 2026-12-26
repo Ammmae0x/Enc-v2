@@ -5,9 +5,12 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
+from urllib.parse import urlsplit
 
+import psutil
 from aiohttp import web
 
 from bot import batch_lock, botStartTime, queue_lock
@@ -174,6 +177,18 @@ def _nsfw_scan_summary(encoder, current):
         if status in ("flagged", "unavailable") and type(planned) is int and samples < planned <= maximum:
             result["planned"] = planned
     return result
+
+
+def _dashboard_memory():
+    """Do not turn an unavailable memory observation into a false zero."""
+    try:
+        return read_container_memory()
+    except (OSError, psutil.Error):
+        # This fallback is only for dashboard presentation. Admission and
+        # resource guard code must continue to use their own memory readings.
+        return dict.fromkeys(
+            ("used_bytes", "limit_bytes", "free_bytes", "pct")
+        ) | {"source": "unavailable"}
 
 
 def _dashboard_disk():
@@ -378,7 +393,7 @@ def overview():
         active["can_cancel"] = _can_cancel_displayed_job(displayed_encoder, current)
     ready_sizes = [size for qid, size in dashboard_ready_sizes().items() if qid in _bot.queue]
     return {
-        "memory": read_container_memory(),
+        "memory": _dashboard_memory(),
         "disk": disk,
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
@@ -412,12 +427,55 @@ def current_settings():
     return {key: values[key] for key in sorted(EDITABLE)}
 
 
+def _queue_source_host(uri):
+    """Display a DNS-style site label, not an address, path or credential."""
+    if not isinstance(uri, str) or len(uri) > 16384:
+        return None
+    try:
+        parsed = urlsplit(uri.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    except (ValueError, UnicodeError):
+        return None
+    host = host.removeprefix("www.")
+    labels = host.split(".")
+    if (
+        len(host) > 253 or len(labels) < 2
+        or not any(ch.isalpha() for ch in labels[-1])
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    ):
+        return None
+    return host
+
+
+def _queue_source_view(value, meta):
+    """Identify the persisted queue source without opening or resolving it."""
+    options = value[2] if len(value) > 2 and isinstance(value[2], (list, tuple)) else ()
+    mode = options[2] if len(options) > 2 and isinstance(options[2], (list, tuple)) else ()
+    backend = mode[0].strip().lower() if mode and isinstance(mode[0], str) else ""
+    source = options[4] if len(options) > 4 and isinstance(options[4], (list, tuple)) else ()
+    uri = source[1] if len(source) > 1 and isinstance(source[1], str) else ""
+    if backend in ("tg", "telegram"):
+        return {"source_kind": "telegram", "source_host": None}
+    link = uri.strip().lower()
+    if link.startswith(("https://", "http://")):
+        # A previously recorded canonical website URL can identify the site
+        # rather than an opaque delivery CDN. Never expose that URL itself.
+        canonical = _queue_source_host(meta.get("yt_url")) if backend == "yt-dlp" else None
+        return {"source_kind": "website", "source_host": canonical or _queue_source_host(uri)}
+    if link.startswith("magnet:"):
+        return {"source_kind": "torrent", "source_host": None}
+    return {"source_kind": "unknown", "source_host": None}
+
+
 def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None):
     meta = _bot.queue_meta.get(qid)
     if not isinstance(meta, dict):
         meta = {}
     return {
         "position": position,
+        **_queue_source_view(value, meta),
         **{
             k: meta.get(k)
             for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode", "auto_sub_profile")
@@ -601,7 +659,9 @@ def _queue_conditional_payload(payload, since):
         return _PreEncodedJSON(unchanged, json.dumps(unchanged, separators=(",", ":")).encode("utf-8"))
     if serialized.endswith(b"}") and serialized != b"{}":
         token_suffix = f',"snapshot_token":{json.dumps(token)}}}'.encode()
-        merged_bytes = serialized[:-1] + token_suffix
+        # A bytes slice would copy every row before concatenation copies it
+        # again. Join the buffer view directly into the final response.
+        merged_bytes = b"".join((memoryview(serialized)[:-1], token_suffix))
     elif serialized == b"{}":
         merged_bytes = f'{{"snapshot_token":{json.dumps(token)}}}'.encode()
     else:

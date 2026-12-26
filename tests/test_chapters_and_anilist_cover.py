@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -76,9 +77,13 @@ async def test_extract_video_chapters_and_screenshot_filtering(monkeypatch, tmp_
         }
     ).encode("utf-8")
 
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(probe_json)
+    stdout.feed_eof()
     fake_proc = SimpleNamespace(
         returncode=0,
-        communicate=AsyncMock(return_value=(probe_json, b"")),
+        stdout=stdout,
+        communicate=AsyncMock(return_value=(b"", b"")),
         kill=MagicMock(),
         wait=AsyncMock(),
     )

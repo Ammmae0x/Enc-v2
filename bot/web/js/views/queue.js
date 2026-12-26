@@ -223,7 +223,13 @@ function renderQueue(d) {
  const viewport = queueViewport(previousHost?.querySelector(".queue-table"));
  const host = previousHost || el("div", "queue-table-host");
  const items = d.items || [], presets = d.presets || [];
- const idleN = items.filter((i) => !i.active).length;
+ // Match the API's minimum movable destination after the last protected slot,
+ // including non-adjacent protected jobs. Count idle jobs in the same pass.
+ let idleN = 0, movableStart = 0;
+ for (let idx = 0; idx < items.length; idx++) {
+  if (items[idx].active) movableStart = idx + 1;
+  else idleN++;
+ }
  let header = QUEUE_HEADER_ACTIONS.get(host);
  if (!header) {
   header = { data: d, idleN };
@@ -652,13 +658,24 @@ function renderQueue(d) {
  count.textContent = `${items.length} total`;
  const draw = () => {
   const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
-  const matches = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
-   (stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
-   (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q)));
+  // Most polls show an unfiltered page. Do not allocate a wrapper for
+  // every job just to discard almost all of them at the page boundary.
+  const filtered = Boolean(q || stage !== "all");
+  let matches = null;
+  if (filtered) {
+   matches = [];
+   items.forEach((it, idx) => {
+    if ((stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
+        (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q))) {
+     matches.push({ it, idx });
+    }
+   });
+  }
+  const matchCount = matches ? matches.length : items.length;
   const mode = S.qPageSize || "all";
   const limit = mode === "auto" && items.length > 200 ? 100 :
    (mode === "100" || mode === "250" ? Number(mode) : Infinity);
-  const pages = Math.max(1, Math.ceil(matches.length / limit));
+  const pages = Math.max(1, Math.ceil(matchCount / limit));
   let page = S.qPage || 1;
   // Follow the current reader's visible job through background completion
   // and insertion, including when its new absolute position crosses pages.
@@ -667,23 +684,30 @@ function renderQueue(d) {
    const ids = viewport?.anchor?.ids || toolbar.pageIds;
    const anchor = viewport?.anchor?.id || toolbar.pageIds[0];
    const index = Math.max(0, ids.indexOf(anchor));
-   const byId = new Map(matches.map(({it}, i) => [it.id, i]));
-   let found = byId.get(anchor);
-   for (let i = index + 1; found == null && i < ids.length; i++) found = byId.get(ids[i]);
-   for (let i = index - 1; found == null && i >= 0; i--) found = byId.get(ids[i]);
-   if (found != null) page = Math.floor(found / limit) + 1;
+   // The usual surviving anchor needs only a scan, not a full Map.
+   let found = matches ? matches.findIndex(({ it }) => it.id === anchor) :
+    items.findIndex(it => it.id === anchor);
+   if (found < 0) {
+    const byId = new Map();
+    if (matches) matches.forEach(({ it }, i) => byId.set(it.id, i));
+    else items.forEach((it, i) => byId.set(it.id, i));
+    for (let i = index + 1; found < 0 && i < ids.length; i++) found = byId.get(ids[i]) ?? -1;
+    for (let i = index - 1; found < 0 && i >= 0; i--) found = byId.get(ids[i]) ?? -1;
+   }
+   if (found >= 0) page = Math.floor(found / limit) + 1;
   }
   page = Math.min(pages, Math.max(1, page));
   S.qPage = page; toolbar.explicitPage = false; toolbar.pageCount = pages;
   const first = Number.isFinite(limit) ? (page - 1) * limit : 0;
-  const list = Number.isFinite(limit) ? matches.slice(first, first + limit) : matches;
+  const list = matches ? (Number.isFinite(limit) ? matches.slice(first, first + limit) : matches) :
+   (Number.isFinite(limit) ? items.slice(first, first + limit) : items).map((it, idx) => ({ it, idx: first + idx }));
   toolbar.pageIds = list.map(({it}) => it.id);
   toolbar.pageLabel.textContent = `Page ${page} of ${pages}`;
   toolbar.pageNav.hidden = pages <= 1;
   toolbar.pagePrev.disabled = page <= 1 || toolbar.pagePrev.dataset.queueBusy === "true";
   toolbar.pageNext.disabled = page >= pages || toolbar.pageNext.dataset.queueBusy === "true";
-  count.textContent = pages > 1 ? `${first + 1}–${first + list.length} of ${matches.length}${q || stage !== "all" ? " matches · " + items.length + " total" : " jobs"}` :
-   q || stage !== "all" ? `${matches.length} of ${items.length} jobs` : `${items.length} total`;
+  count.textContent = pages > 1 ? `${first + 1}–${first + list.length} of ${matchCount}${q || stage !== "all" ? " matches · " + items.length + " total" : " jobs"}` :
+   q || stage !== "all" ? `${matchCount} of ${items.length} jobs` : `${items.length} total`;
   const oldTable = host.querySelector(".queue-table");
   if (!list.length) {
    const message = items.length ? "No jobs match your filter." : "Queue is empty.";
@@ -699,10 +723,6 @@ function renderQueue(d) {
    if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
    return;
   }
-  // The pipeline may protect non-adjacent queue slots. Match the API's
-  // minimum movable destination after the last protected slot, not the
-  // first idle row; a retry-delayed item can otherwise expose invalid moves.
-  const movableStart = items.reduce((start, job, index) => job.active ? index + 1 : start, 0);
   const catalogKey = JSON.stringify(presets);
   const key = JSON.stringify([catalogKey, list, movableStart, items.length]);
   applyQueueLayout(oldTable);
@@ -735,11 +755,16 @@ function renderQueue(d) {
    // while a native mobile preset selector is open. Refresh read-only cells,
    // not the row's interactive controls.
    const presentation = JSON.stringify([it.size_bytes, it.cached_bytes, it.media_seconds,
-    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage]);
+    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage, it.source_kind, it.source_host]);
    if (state.presentation === presentation) return;
    state.presentation = presentation;
    const name = el("div", "", it.name);
    const sub = el("div", "cell-sub");
+   const source = it.source_kind;
+   if (source === "telegram") sub.append(el("span", "pill queue-source queue-source-tg", "Telegram"));
+   else if (source === "website") sub.append(el("span", "pill queue-source queue-source-web", it.source_host ? `Website · ${it.source_host}` : "Website"));
+   else if (source === "torrent") sub.append(el("span", "pill queue-source queue-source-other", "Torrent"));
+   else if (source === "unknown") sub.append(el("span", "pill queue-source queue-source-other", "Source unknown"));
    if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
    if (Number.isFinite(it.cached_bytes) && it.cached_bytes > 0) {
     sub.append(el("span", "pill ok num", `Cached · ${fmtBytes(it.cached_bytes)}`));

@@ -10,6 +10,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -510,6 +511,21 @@ def _aligned_compare_crop(image, size, box, resample):
         return aligned.crop(box)
 
 
+def _composite_compare_overlay(canvas, overlay):
+    """Composite in-place in bounded horizontal bands, preserving exact RGBA pixels."""
+    # The rest of the canvas is already opaque and unchanged. A full-frame
+    # composite would allocate another full RGBA canvas before RGB conversion.
+    width, height = canvas.size
+    for top in range(0, height, 128):
+        box = (0, top, width, min(top + 128, height))
+        with closing(overlay.crop(box)) as band:
+            if not band.getbbox():
+                continue
+            with closing(canvas.crop(box)) as background:
+                with closing(Image.alpha_composite(background, band)) as merged:
+                    canvas.paste(merged, (0, top))
+
+
 def render_compare_png(
     frame_pairs: list[tuple[float, int, str, str]],
     out_path: str,
@@ -565,7 +581,6 @@ def render_compare_png(
 
     canvas = Image.new("RGBA", (canvas_w, canvas_h), (16, 18, 24, 255))
     overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    composited = None
     final_img = None
     tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
 
@@ -709,14 +724,18 @@ def render_compare_png(
                     if img_obj is not None:
                         img_obj.close()
 
-        composited = Image.alpha_composite(canvas, overlay)
-        final_img = composited.convert("RGB")
+        _composite_compare_overlay(canvas, overlay)
+        overlay.close()
+        overlay = None
+        final_img = canvas.convert("RGB")
+        canvas.close()
+        canvas = None
         os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
         final_img.save(tmp_out, "PNG", optimize=True)
         os.replace(tmp_out, out_path)
         return out_path
     finally:
-        for img_obj in (final_img, composited, overlay, canvas):
+        for img_obj in (final_img, overlay, canvas):
             if img_obj is not None:
                 try:
                     img_obj.close()

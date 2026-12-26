@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 import os
+import stat
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,8 @@ def source_trim_offset(decisions: Any) -> float:
 def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
     try:
         st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
         return (
             os.path.realpath(path), st.st_dev, st.st_ino,
             st.st_size, st.st_mtime_ns, st.st_ctime_ns, int(probe_tag),
@@ -331,7 +334,7 @@ async def probe_media_profile(
                 raise
             LOGS.debug(f"[media_profile] Blocked probe URL {raw_path}: {exc}")
             return parse_ffprobe_payload({}, raw_path)
-    elif not raw_path or not await file_io(Path(raw_path).is_file):
+    elif not raw_path or (not use_cache and not await file_io(Path(raw_path).is_file)):
         return parse_ffprobe_payload({}, raw_path)
 
     from bot.utils import os_utils as _os_utils
@@ -339,6 +342,10 @@ async def probe_media_profile(
     _enshell = getattr(_os_utils, "enshell", None)
     _probe_tag = 0 if getattr(_enshell, "__module__", None) == _os_utils.__name__ else id(_enshell)
     key = await file_io(_cache_key, raw_path, _probe_tag) if (use_cache and not is_url) else None
+    # In the ordinary local cache path the identity stat already confirms
+    # a regular file. Do not dispatch another is_file stat/thread hop first.
+    if use_cache and not is_url and key is None:
+        return parse_ffprobe_payload({}, raw_path)
     if key is not None and key in _PROFILE_CACHE:
         _PROFILE_CACHE.move_to_end(key)
         return _PROFILE_CACHE[key]
@@ -380,6 +387,13 @@ async def probe_media_profile(
                 (profile["duration"] > 0.0 or profile["streams"])
                 and await file_io(_cache_key, raw_path, _probe_tag) == current_key
             ):
+                # A freshly verified identity supersedes old versions of
+                # this canonical path. They can no longer be cache hits, yet
+                # a growing/replaced file can otherwise displace unrelated
+                # live profiles and retain a full LRU of obsolete metadata.
+                for stale in tuple(_PROFILE_CACHE):
+                    if stale[0] == current_key[0] and stale[1:-1] != current_key[1:-1]:
+                        _PROFILE_CACHE.pop(stale, None)
                 _PROFILE_CACHE[current_key] = profile
                 _PROFILE_CACHE.move_to_end(current_key)
                 while len(_PROFILE_CACHE) > _CACHE_MAX:

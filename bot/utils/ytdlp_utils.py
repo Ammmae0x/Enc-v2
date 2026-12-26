@@ -189,24 +189,13 @@ def unique_queue_filename(
     fallback_prefix: str = "video",
 ) -> str:
     """Sanitize an extracted video title into a unique .mkv filename."""
-    from bot.utils.os_utils import sanitize_filename
+    from bot.utils import media_naming
 
-    raw = re.sub(r"[\r\n\t]+", " ", str(title or "")).strip()
-    raw = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", raw)
-    raw = " ".join(raw.split()).strip()
-    raw = re.sub(r"\.(mkv|mp4|webm|avi|mov|m4v|ts|flv)$", "", raw, flags=re.IGNORECASE).strip()
-    stem = sanitize_filename(raw, default="") if raw else ""
+    stem = media_naming.sanitize_title_stem(title, unquote_url=False, strip_site_suffix=True)
     if not stem:
-        stem = f"{fallback_prefix}_{hashlib.sha256(str(title).encode('utf-8')).hexdigest()[:8]}"
-    stem = stem[:140].strip(" ._-") or fallback_prefix
-    candidate = f"{stem}.mkv"
-    if candidate not in existing_names:
-        return candidate
-    for idx in range(2, 1000):
-        alt = f"{stem[:132]}_{idx}.mkv"
-        if alt not in existing_names:
-            return alt
-    return f"{stem[:120]}_{os.urandom(3).hex()}.mkv"
+        digest = hashlib.sha256(str(title or "").encode("utf-8", errors="ignore")).hexdigest()[:8]
+        stem = f"{fallback_prefix}_{digest}"
+    return media_naming.disambiguate_filename(stem, ".mkv", existing_names)
 
 
 def configured_url_dedup_scope() -> str:
@@ -399,15 +388,23 @@ def effective_http_chunk_size() -> int:
 
 
 def effective_range_connections(requested: Any = None, *, url: str = "") -> int:
-    """Bound parallel HTTP byte-range connections to [1, 6] scaled to RAM headroom and host policy."""
-    raw = os.environ.get("YTDLP_RANGE_CONNECTIONS") if requested is None else requested
+    """Bound parallel HTTP byte-range connections to [1, 8] scaled to RAM headroom and host policy."""
+    policy = media_registry.get_host_policy(url) if url else None
+    env_raw = os.environ.get("YTDLP_RANGE_CONNECTIONS")
+    if requested is not None:
+        raw = requested
+    elif env_raw not in (None, ""):
+        raw = env_raw
+    elif policy is not None:
+        raw = policy.range_connections
+    else:
+        raw = 4
     try:
         target = int(raw) if raw not in (None, "") else 4
     except (TypeError, ValueError):
         target = 4
-    target = max(1, min(6, target))
-    if url:
-        policy = media_registry.get_host_policy(url)
+    target = max(1, min(8, target))
+    if policy is not None:
         target = min(target, policy.range_connections)
     return min(target, effective_concurrent_fragments(target))
 
@@ -1140,6 +1137,7 @@ async def download(
     concurrent_fragments: int | None = None,
     range_connections: int | None = None,
     stall_timeout: float | None = None,
+    on_meta: Callable[[dict[str, Any]], Any] | None = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
     url, quality = await validate(url, height)
@@ -1326,6 +1324,28 @@ async def download(
                 size_mb = stat_size / (1024 * 1024)
                 speed_mbs = size_mb / elapsed
                 dl_mode = str(result_box.get("download_mode") or "yt-dlp")
+                if on_meta is not None:
+                    raw_ext = ""
+                    if files and isinstance(files[0], dict):
+                        raw_ext = str(files[0].get("ext") or "")
+                        if not raw_ext and files[0].get("path"):
+                            raw_ext = os.path.splitext(str(files[0]["path"]))[1]
+                    meta_payload: dict[str, Any] = {
+                        "id": str(result_box.get("id") or "").strip(),
+                        "extractor": str(result_box.get("extractor") or "").strip(),
+                        "title": str(result_box.get("title") or "").strip(),
+                        "uploader": str(result_box.get("uploader") or "").strip(),
+                        "duration": result_box.get("duration"),
+                        "height": int(actual_height),
+                        "ext": raw_ext.lstrip(".").lower(),
+                        "download_mode": dl_mode,
+                    }
+                    try:
+                        cb_res = on_meta(meta_payload)
+                        if asyncio.iscoroutine(cb_res):
+                            await cb_res
+                    except Exception as meta_exc:  # noqa: BLE001
+                        LOGS.debug("[ytdlp] on_meta callback failed (non-fatal): %s", meta_exc)
                 from bot.utils.host_telemetry import record_download_event
 
                 record_download_event(

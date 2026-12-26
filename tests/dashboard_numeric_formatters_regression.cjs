@@ -70,3 +70,18 @@ updateChrome({disk:{pct:100,free_bytes:0},memory:{pct:25}});
 assert.equal(elements.get("mini-disk-txt").textContent,"100% · 0 B free");
 assert.equal(elements.get("mini-disk-bar").hidden,false);
 assert.equal(elements.get("mini-disk-bar").value,100);
+
+// RAM usage is not zero when the sample is absent or invalid, and recovers.
+for (const pct of [null, undefined, "", false, true, -1, 101, Infinity, "NaN"]) {
+ updateChrome({disk:{pct:30,free_bytes:70},memory:{pct}});
+ assert.equal(elements.get("mini-ram-txt").textContent,"— · —");
+ assert.equal(elements.get("mini-ram-bar").hidden,true);
+ assert.equal(elements.get("sheet-meters").children[0].textContent,"RAM —");
+}
+updateChrome({disk:{pct:30,free_bytes:70},memory:{pct:0,used_bytes:0}});
+assert.equal(elements.get("mini-ram-txt").textContent,"0% · 0 B");
+assert.equal(elements.get("mini-ram-bar").hidden,false);
+assert.equal(elements.get("mini-ram-bar").value,0);
+updateChrome({disk:{pct:30,free_bytes:70},memory:{pct:97,used_bytes:97}});
+assert.equal(elements.get("mini-ram-bar").value,97);
+assert.ok(elements.get("mini-ram-bar").className.includes("tone-crit"));

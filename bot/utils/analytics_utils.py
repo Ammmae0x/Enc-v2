@@ -38,11 +38,17 @@ def _measured_sizes(record):
     return size_in, size_out
 
 
+def is_completed_record(record):
+    """Legacy records without status are complete; explicit failure/hold is not."""
+    return (isinstance(record, dict)
+            and record.get("status", "completed") in ("completed", "success")
+            and record.get("success") is not False and not record.get("quarantined"))
+
+
 def _measure_row(record):
     """One finite projection shared by preset, codec, category and trend summaries."""
     held = bool(record.get("quarantined") or record.get("status") == "quarantined")
-    good = (record.get("status", "completed") in ("completed", "success")
-            and record.get("success") is not False and not record.get("quarantined"))
+    good = is_completed_record(record)
     if not good:
         return False, held, None, None, None, None
     elapsed = number(record.get("encode_seconds", record.get("encode_sec")))

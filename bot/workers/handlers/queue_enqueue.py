@@ -270,7 +270,7 @@ async def _enqueue_yt_collection_items(
 ) -> tuple[int, int, bool]:
     """Lazily enqueue yt-dlp collection entries with dedup and rollback-safe persistence."""
     from bot.utils.history_utils import history_records_for_dedup
-    from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates, unique_queue_filename
+    from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates
 
     from . import queue as facade
 
@@ -301,11 +301,19 @@ async def _enqueue_yt_collection_items(
         before = QueueSnapshot()
         staged_by_pri: dict[int, list[tuple[Any, list[Any]]]] = {2: [], 1: [], 0: []}
         for idx, item in enumerate(fresh):
-            item_name = (
-                force_name
-                if (force_name and len(fresh) == 1)
-                else unique_queue_filename(item.get("title") or "video", existing_names)
-            )
+            from bot.utils import media_naming
+
+            if force_name and len(fresh) == 1:
+                item_name = force_name
+                item_provisional = False
+            else:
+                item_name, item_provisional = media_naming.derive_provisional_filename(
+                    item["url"],
+                    known_title=item.get("title"),
+                    ext=".mkv",
+                    existing_names=existing_names,
+                    prefer_direct_leaf=False,
+                )
             existing_names.add(item_name)
             seed = f"yt_{base_msg_id}_{idx}_{facade.secrets.token_hex(4)}"
             _l_qid = (chat_id, seed)
@@ -368,6 +376,8 @@ async def _enqueue_yt_collection_items(
             meta = facade._bot.queue_meta.setdefault(_l_qid, {})
             meta["yt_height"] = yt_height
             meta["yt_url"] = item["canonical_url"]
+            if item_provisional:
+                meta["name_provisional"] = True
             if item.get("id"):
                 meta["yt_id"] = item["id"]
             if item.get("extractor"):
@@ -1367,7 +1377,12 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
             cust_fil = facade.str_esc(flag.f)
         anilist = flag.da
         cust_v = flag.v
-        force_name = flag.n
+        if flag.n:
+            from bot.utils import media_naming
+
+            force_name = media_naming.sanitize_explicit_rename(flag.n, default_ext="") or flag.n
+        else:
+            force_name = None
         preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
         if pre_err:
             return await _fail_reply(pre_err)
@@ -1709,9 +1724,36 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     buttons=btns,
                     parse_mode="html",
                 )
-            file = SimpleNamespace(name=f"video_{event.id}.mkv", error=None)
+            from bot.utils import media_naming
+
+            rss_title = getattr(event, "_rss_entry_title", None)
+            prov_name, name_is_provisional = media_naming.derive_provisional_filename(
+                uri,
+                known_title=str(rss_title).strip() if rss_title else None,
+                ext=".mkv",
+                prefer_direct_leaf=False,
+            )
+            file = SimpleNamespace(name=prov_name, error=None)
         else:
             file = await facade.get_leech_name(uri)
+            name_is_provisional = False
+            rss_title = getattr(event, "_rss_entry_title", None)
+            if not getattr(file, "error", None) and rss_title:
+                from bot.utils import media_naming
+
+                if media_naming.is_provisional_name(getattr(file, "name", "")):
+                    upgraded, prov_flag = media_naming.derive_provisional_filename(
+                        uri,
+                        known_title=str(rss_title).strip(),
+                        ext=".mkv",
+                        prefer_direct_leaf=False,
+                    )
+                    file.name = upgraded
+                    name_is_provisional = prov_flag
+            elif not getattr(file, "error", None):
+                from bot.utils import media_naming
+
+                name_is_provisional = media_naming.is_provisional_name(getattr(file, "name", ""))
         if file.error:
             return await _fail_reply(f"`{file.error}`")
         if not facade.is_video_file(file.name):
@@ -1744,11 +1786,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
             report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
             facade.queue_lock,
         ):
-            for q_k, item in queue.items():
-                if file.name in item:
-                    already_in_queue = True
-                    break
-            if not already_in_queue and not force_dup and url_uid:
+            if not force_dup and url_uid:
                 existing_keys = collect_existing_dedup_keys(
                     queue=queue,
                     queue_meta=facade._bot.queue_meta,
@@ -1761,6 +1799,16 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                 )
                 if cand_keys & existing_keys:
                     already_duplicate_url = True
+            existing_names = {
+                str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
+            }
+            if not already_duplicate_url and not yt_requested and file.name in existing_names:
+                already_in_queue = True
+            elif not already_duplicate_url and yt_requested and file.name in existing_names:
+                from bot.utils import media_naming
+
+                stem_p, ext_p = facade.os.path.splitext(file.name)
+                file.name = media_naming.disambiguate_filename(stem_p, ext_p or ".mkv", existing_names)
             if not already_in_queue and not already_duplicate_url:
                 _l_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
                 _l_entry = [
@@ -1825,6 +1873,12 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     _qm["yt_height"] = yt_height
                     if yt_norm_url:
                         _qm["yt_url"] = yt_norm_url
+                if name_is_provisional and not force_name:
+                    _qm = facade._bot.queue_meta.setdefault(_l_qid, {})
+                    _qm["name_provisional"] = True
+                if rss_title:
+                    _qm = facade._bot.queue_meta.setdefault(_l_qid, {})
+                    _qm.setdefault("yt_title", str(rss_title).strip()[:200])
                 l_pos = facade._insert_queue_item_with_priority(
                     queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
                 )

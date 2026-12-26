@@ -84,6 +84,7 @@ class FFmpegProgressState:
         self._last_stdout_time: float | None = None
         self._last_stderr_time: float = 0.0
         self._media_clock_source: str | None = None
+        self._clock_packet_started = False
         self._size_packet_source: str | None = None
         self._size_packet_bytes: int | None = None
         self._size_packet_seconds: float | None = None
@@ -120,11 +121,13 @@ class FFmpegProgressState:
         return max(self.total_size, size, round(size / fraction))
 
     def _accept_clock_source(self, source: str) -> None:
-        # Clock representations from the old producer must not outrank
-        # fresh timestamps from the new producer.
-        if self._media_clock_source is not None and self._media_clock_source != source:
+        # The first valid clock in a new report supersedes every old
+        # representation, even when the producer is unchanged. An invalid
+        # or clockless report must leave the last valid display time intact.
+        if not self._clock_packet_started or self._media_clock_source != source:
             self.out_time_us = self.out_time_ms = self.out_time = None
         self._media_clock_source = source
+        self._clock_packet_started = True
 
     def update(self, key: str, val: str, source: str = "stdout"):
         key = key.strip()
@@ -143,6 +146,7 @@ class FFmpegProgressState:
             "frame", "fps", "total_size", "out_time_us", "out_time_ms", "out_time", "progress", "speed", "bitrate",
         }:
             self._size_packet_source = source
+            self._clock_packet_started = False
             self._size_packet_bytes = self._size_packet_seconds = None
             self._size_baseline = self._size_anchor = None
             self.total_size = None
@@ -178,7 +182,6 @@ class FFmpegProgressState:
                 if math.isfinite(stamp / 1_000_000.0):
                     self._accept_clock_source(source)
                     setattr(self, key, stamp)
-                    self._size_packet_seconds = max(0.0, stamp / 1_000_000.0)
                     valid_clock = True
             except (ValueError, OverflowError):
                 pass
@@ -188,7 +191,6 @@ class FFmpegProgressState:
             if valid_clock:
                 self._accept_clock_source(source)
                 self.out_time = val
-                self._size_packet_seconds = seconds
         elif key == "speed":
             self.speed_str = "N/A"
             self.speed_factor = None
@@ -206,9 +208,14 @@ class FFmpegProgressState:
             self.progress = val
             if val in ("continue", "end"):
                 self._finish_size_packet()
+                self._clock_packet_started = False
 
-        if source == "stdout" and valid_clock:
-            self._last_stdout_time = now
+        if valid_clock:
+            # Same priority as the visible media clock: explicit microseconds
+            # first, then legacy numeric and text representations.
+            self._size_packet_seconds = self.get_processed_seconds()
+            if source == "stdout":
+                self._last_stdout_time = now
 
     def get_processed_seconds(self) -> float:
         """Return processed media time in seconds."""

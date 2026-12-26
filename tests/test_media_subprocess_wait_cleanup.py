@@ -55,3 +55,28 @@ async def test_bounded_shell_output_keeps_prefix_of_the_chunk_that_crosses_the_l
     assert proc.returncode == 0
     assert output == "abcdefghijkl"
     assert error == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runner", ["sample", "shell"])
+@pytest.mark.parametrize("stdout_limit,stderr_limit", [(0, 1), (8193, 8193), (32768, 0)])
+async def test_captured_output_preserves_byte_bounds_and_decoding(runner, stdout_limit, stderr_limit):
+    from bot.utils.os_utils import enshell
+
+    # Exercise a split UTF-8 character at either retained-byte boundary,
+    # chunks beyond the retained cap, and the existing unbounded stderr mode.
+    raw_stdout = b"a" * 8192 + "雪".encode() + b"b" * 20000
+    raw_stderr = b"x" * 8192 + "界".encode() + b"y" * 8192
+    command = [
+        sys.executable, "-c",
+        "import sys; sys.stdout.buffer.write(b'a'*8192 + bytes.fromhex('e99baa') + b'b'*20000); "
+        "sys.stderr.buffer.write(b'x'*8192 + bytes.fromhex('e7958c') + b'y'*8192); sys.exit(7)",
+    ]
+    invoke = sample_utils.run_subprocess_exec if runner == "sample" else enshell
+    status, stdout, stderr = await invoke(
+        command, max_stdout=stdout_limit, max_stderr=stderr_limit,
+    )
+    assert (status if runner == "sample" else status.returncode) == 7
+    expected_stderr = raw_stderr[-stderr_limit:] if stderr_limit > 0 else raw_stderr
+    assert stdout == raw_stdout[:stdout_limit].decode("utf-8", errors="replace")
+    assert stderr == expected_stderr.decode("utf-8", errors="replace")

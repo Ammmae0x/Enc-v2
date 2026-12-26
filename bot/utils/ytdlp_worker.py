@@ -989,7 +989,7 @@ def _download_ranged_http(
                             with state_lock:
                                 bytes_written[0] += w_off
                                 done_now = bytes_written[0]
-                                need_disk_check = (done_now - last_disk_check[0]) >= (1 << 20)
+                                need_disk_check = (done_now - last_disk_check[0]) >= (4 << 20)
                                 if need_disk_check:
                                     last_disk_check[0] = done_now
                             if need_disk_check:
@@ -1193,8 +1193,12 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                 if proto in ("", "http", "https") and ext not in ("m3u8", "m3u8_native", "mpd"):
                     info_copy = self._copy_infodict(info) if hasattr(self, "_copy_infodict") else dict(info)
                     step_conns = [self._range_connections]
-                    if self._range_connections > 2:
-                        step_conns.append(2)
+                    cur_c = self._range_connections
+                    while cur_c > 2:
+                        nxt_c = max(2, cur_c // 2)
+                        if nxt_c not in step_conns:
+                            step_conns.append(nxt_c)
+                        cur_c = nxt_c
                     for conns in step_conns:
                         self._last_ranged_throttled = False
                         res = _download_ranged_http(
@@ -1408,7 +1412,41 @@ class _ErrorCaptureLogger:
                 sys.stderr.flush()
 
 
+def _try_generic_kvs_fallback(ydl, target_url, *, trigger_exc=None, last_error=""):
+    """Run safe post-failure generic KVS/HTML5 fallback after built-in extractors and GenericIE miss."""
+    from yt_dlp.utils import DownloadError, ExtractorError
+
+    adapters_mod = _load_engine_adapters()
+    if adapters_mod is None or not hasattr(adapters_mod, "extract_generic_kvs_html5"):
+        return None
+    if trigger_exc is not None:
+        if not adapters_mod.is_generic_fallback_eligible(trigger_exc):
+            return None
+    else:
+        probe_msg = last_error or "no playable videos found"
+        if not adapters_mod.is_generic_fallback_eligible(probe_msg):
+            return None
+    try:
+        return adapters_mod.extract_generic_kvs_html5(ydl, target_url)
+    except PermissionError:
+        raise
+    except ExtractorError as fb_exc:
+        fb_low = str(fb_exc).lower()
+        if any(
+            k in fb_low
+            for k in (
+                "cloudflare/js challenge",
+                "maximum allowed html size",
+                "did not return an html page",
+            )
+        ):
+            raise DownloadError(str(fb_exc)) from fb_exc
+        return None
+
+
 def _run_extract(GuardedDL, config):
+    from yt_dlp.utils import DownloadError, UnsupportedError
+
     max_cap = 2000
     raw_max = config.get("max_items")
     if isinstance(raw_max, str) and raw_max.strip().lower() == "all":
@@ -1443,7 +1481,14 @@ def _run_extract(GuardedDL, config):
     )
     target_url = _normalize_url_scheme(config["url"])
     with GuardedDL(opts) as ydl:
-        info = ydl.extract_info(target_url, download=False)
+        try:
+            info = ydl.extract_info(target_url, download=False)
+        except (UnsupportedError, DownloadError) as ext_exc:
+            info = _try_generic_kvs_fallback(ydl, target_url, trigger_exc=ext_exc)
+            if info is None:
+                raise
+        if not isinstance(info, dict):
+            info = _try_generic_kvs_fallback(ydl, target_url, last_error=err_logger.last_error)
     if not isinstance(info, dict):
         payload = {"code": "failed", "message": "No metadata returned for URL"}
         if err_logger.last_error:
@@ -1569,6 +1614,8 @@ def _run_download(GuardedDL, config):
     stream_exact_totals = {}
     finished_files = []
     last_emit = [0.0]
+    last_disk_check = [-1]
+    last_disk_total = [0]
     active_ydl = [None]
 
     def _record_file(path, info_dict):
@@ -1608,10 +1655,23 @@ def _run_download(GuardedDL, config):
         )
         total = exact_total or est_total
 
-        disk = os.statvfs(".")
-        remaining = max(0, total - downloaded)
-        if disk.f_bavail * disk.f_frsize <= reserve + max(1 << 20, remaining):
-            raise OSError("Insufficient disk headroom")
+        with state_lock:
+            need_disk_check = (
+                last_disk_check[0] < 0
+                or status == "finished"
+                or (downloaded - last_disk_check[0]) >= (4 << 20)
+                or downloaded < last_disk_check[0]
+                or total > last_disk_total[0] + (4 << 20)
+            )
+            if need_disk_check:
+                last_disk_check[0] = downloaded
+                last_disk_total[0] = max(last_disk_total[0], total)
+
+        if need_disk_check:
+            disk = os.statvfs(".")
+            remaining = max(0, total - downloaded)
+            if disk.f_bavail * disk.f_frsize <= reserve + max(1 << 20, remaining):
+                raise OSError("Insufficient disk headroom")
 
         with state_lock:
             if filename:
@@ -1683,7 +1743,7 @@ def _run_download(GuardedDL, config):
         range_conns = int(raw_range_conns) if raw_range_conns not in (None, "") else min(4, concurrent)
     except (TypeError, ValueError):
         range_conns = min(4, concurrent)
-    range_conns = max(1, min(6, range_conns))
+    range_conns = max(1, min(8, range_conns))
 
     raw_thresh = config.get("range_threshold_bytes")
     try:
@@ -1718,6 +1778,8 @@ def _run_download(GuardedDL, config):
         if hdrs:
             opts["http_headers"] = hdrs
     with GuardedDL(opts) as ydl:
+        from yt_dlp.utils import DownloadError, UnsupportedError
+
         active_ydl[0] = ydl
         ydl._range_connections = range_conns
         ydl._range_threshold_bytes = range_thresh
@@ -1725,7 +1787,7 @@ def _run_download(GuardedDL, config):
         ydl._range_buffer_size = opts["buffersize"]
         try:
             code = ydl.download([target_url])
-        except Exception as dl_exc:
+        except (UnsupportedError, DownloadError) as dl_exc:
             if height_cap is not None and "requested format is not available" in str(dl_exc).lower():
                 # Retry once with width cap so portrait videos (e.g. 720x1280 under 720) succeed.
                 portrait_opts = dict(opts)
@@ -1739,7 +1801,11 @@ def _run_download(GuardedDL, config):
                     code = ydl_p.download([target_url])
                     ydl = ydl_p
             else:
-                raise
+                fallback_info = _try_generic_kvs_fallback(ydl, target_url, trigger_exc=dl_exc)
+                if fallback_info is None:
+                    raise
+                ydl.process_ie_result(fallback_info, download=True)
+                code = 0
         if code:
             emit_event(
                 "error",

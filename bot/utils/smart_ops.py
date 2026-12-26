@@ -2,11 +2,12 @@
 
 import math
 import time
-from statistics import mean
+from array import array
+from statistics import fmean, mean
 
 from bot import LOGS, pyro, pyro_errors
 from bot.config import _bot, conf
-from bot.utils.analytics_utils import number
+from bot.utils.analytics_utils import _measure_row, is_completed_record, number
 from bot.utils.bot_utils import track_background_task
 from bot.utils.tg_gate import tg_gate
 
@@ -15,6 +16,8 @@ _failures = 0
 
 
 def speed(row):
+    if not is_completed_record(row):
+        return None
     media = number(row.get("media_seconds"))
     elapsed = number(row.get("encode_seconds"))
     if not row.get("remuxed") and elapsed > 0 and media > 0:
@@ -77,32 +80,40 @@ def outcome(failed):
 def benchmarks(records):
     groups = {}
     for row in records:
-        if isinstance(row, dict):
-            groups.setdefault(str(row.get("preset") or "default"), []).append(row)
+        if not isinstance(row, dict):
+            continue
+        good, _held, rate, score, pct, saved = _measure_row(row)
+        if not good:
+            continue
+        name = str(row.get("preset") or "default")
+        group = groups.get(name)
+        if group is None:
+            group = groups[name] = {"jobs": 0, **{metric: array("d") for metric in ("speeds", "savings", "scores", "sizes")}}
+        group["jobs"] += 1
+        if rate is not None:
+            group["speeds"].append(rate)
+        if score is not None:
+            group["scores"].append(score)
+        # Preserve valid legacy percentage-only samples if they have a
+        # measured input; do not infer bytes saved without a positive pair.
+        if pct is not None and (saved is not None or number(row.get("input_bytes")) > 0):
+            group["savings"].append(pct)
+        if saved is not None:
+            group["sizes"].append(saved)
 
     def average(values):
-        valid = [n for v in values if (n := number(v, None)) is not None]
-        return mean(valid) if valid else None
-
-    def measured_savings(row):
-        size_in = number(row.get("input_bytes"), None)
-        size_out = number(row.get("output_bytes"), None)
-        if size_in is None or size_out is None or size_in < 0 or size_out < 0:
-            return 0.0
-        return size_in - size_out
+        return fmean(values) if values else None
 
     return [
         {
             "preset": name,
-            "jobs": len(rows),
-            "speed": average(speed(r) for r in rows),
-            "savings": average(
-                r.get("saved_pct") for r in rows if number(r.get("input_bytes")) > 0
-            ),
-            "ssim": average(r.get("ssim") for r in rows),
-            "saved_gb": sum(map(measured_savings, rows)) / 1e9,
+            "jobs": group["jobs"],
+            "speed": average(group["speeds"]),
+            "savings": average(group["savings"]),
+            "ssim": average(group["scores"]),
+            "saved_gb": sum(group["sizes"]) / 1e9,
         }
-        for name, rows in sorted(groups.items())
+        for name, group in sorted(groups.items())
     ]
 
 

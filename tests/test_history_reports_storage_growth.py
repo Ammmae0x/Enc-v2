@@ -1,4 +1,5 @@
 """Larger encode outputs should be reported as growth rather than zero savings."""
+from bot.config import _bot
 from bot.utils import history_utils, telemetry
 from bot.workers.auto import schedule
 
@@ -6,7 +7,7 @@ from bot.workers.auto import schedule
 def test_reports_show_storage_growth_for_larger_outputs(monkeypatch):
     now = 1_800_000_000.0
     row = {"timestamp": now, "name": "sample.mp4", "input_bytes": 16384, "output_bytes": 24576}
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {
+    monkeypatch.setattr(_bot, "encode_history", {
         "records": [row], "total_jobs": 1,
         "total_input_bytes": 16384, "total_output_bytes": 24576,
     })

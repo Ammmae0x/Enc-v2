@@ -236,7 +236,7 @@ def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
     return snap
 
 
-def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
+def _retained_history_records_snapshot() -> tuple[dict[str, Any], ...]:
     """Read the same retained history window without normalizing unrelated state."""
     with _history_thread_lock:
         hist = getattr(_bot, "encode_history", None)
@@ -253,6 +253,11 @@ def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
         # History rows are append-only records; the outer tuple is stable if
         # the ledger is pruned concurrently. Match the normalized tail order.
         return tuple(reversed(selected))
+
+
+def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
+    """Preserve the retained history view used by duplicate checks."""
+    return _retained_history_records_snapshot()
 
 
 def history_records_snapshot() -> list[Any]:
@@ -1037,8 +1042,9 @@ def compute_history_analytics(
 ) -> dict[str, Any]:
     """Aggregate compression, throughput, per-preset breakdown, and best/worst records."""
     win = normalize_stats_window(window)
-    hist = ensure_history_dict()
-    records = list(hist.get("records") or [])
+    # This report only reads retained detail rows. Avoid normalizing or
+    # copying unrelated lifetime, daily and receipt mappings.
+    records = _retained_history_records_snapshot()
     cutoff_delta = _WINDOW_SECONDS[win]
     ref_now = time.time() if now_ts is None else float(now_ts)
 

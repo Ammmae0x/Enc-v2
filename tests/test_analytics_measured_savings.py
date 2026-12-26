@@ -99,7 +99,7 @@ def test_history_chart_selects_scale_for_small_files(monkeypatch, tmp_path):
         {"name": "Small sample", "preset": "fast", "input_bytes": 20 * 1024,
          "output_bytes": 5 * 1024, "timestamp": 1_800_000_000},
     ]
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     labels = []
     bars = []
     original_text = ImageDraw.ImageDraw.text

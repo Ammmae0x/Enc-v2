@@ -2,6 +2,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from bot.config import _bot
 from bot.utils import history_utils, queue_intel
 from bot.web import ops
 
@@ -48,7 +49,7 @@ def test_history_iso_dates_sort_and_share_daily_window(monkeypatch):
     assert rollup["2026-12-22"] == {"jobs": 4, "input_bytes": 400, "output_bytes": 300}
     assert rollup["2026-12-21"]["jobs"] == 1
 
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": rows})
+    monkeypatch.setattr(_bot, "encode_history", {"records": rows})
     analytics = history_utils.compute_history_analytics("7d", now_ts=NOW.timestamp())
     assert [r["name"] for r in analytics["records"]] == [
         "epoch", "local ISO", "UTC ISO", "naive ISO", "yesterday",

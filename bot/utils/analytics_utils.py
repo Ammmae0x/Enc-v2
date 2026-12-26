@@ -14,8 +14,8 @@ CATEGORIES = ("anime", "movie", "series", "general")
 
 
 def number(value, default=0.0):
-    # A legacy flag is not a measured duration, byte count, percentage or SSIM.
-    if isinstance(value, bool):
+    # Missing values and legacy flags are not numeric measurements.
+    if value is None or isinstance(value, bool):
         return default
     try:
         result = float(value)

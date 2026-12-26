@@ -82,10 +82,21 @@ function analyticsCard(data) {
  return card;
 }
 
+const QUARANTINE_RENDER_SIGNATURES = new WeakMap();
 function renderQuarantine(d) {
- const root = $("view-root");
- const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
+ const root = $("view-root"), actions = $("view-actions");
  const items = d.items || [];
+ // Include the revision used by every mutation handler even if the visible
+ // rows match. Keep native controls (including busy/focus state) mounted
+ // only when both the projected data and the actual current view match.
+ const signature = JSON.stringify([d.revision, items.map(it => [
+  it.id, it.name, it.timestamp, it.error_group, it.reason, it.count, it.error_message
+ ])]);
+ const previous = QUARANTINE_RENDER_SIGNATURES.get(root.children[0]);
+ if (previous?.signature === signature && root.children.length === 1 &&
+     actions.children.length === 2 && actions.children[0] === previous.replay &&
+     actions.children[1] === previous.clear) return;
+ const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
  const rAll = btn(`Replay All (${items.length})`, async () => {
   if (!(await confirmDialog({ title: "Replay all quarantined jobs?", body: `Requeue all ${items.length} held job(s)?`, confirmText: "Replay All" }))) return;
   const res = await mutate("/api/quarantine/replay_all", { revision: d.revision, confirm: true });
@@ -97,8 +108,13 @@ function renderQuarantine(d) {
   toast(res.message || "Cleared quarantine", "ok");
  }, "btn sm danger");
  rAll.disabled = !items.length; cAll.disabled = !items.length;
- $("view-actions").replaceChildren(rAll, cAll);
- if (!items.length) { root.replaceChildren(el("div", "empty-state", "Quarantine is empty — no permanently held jobs.")); return; }
+ actions.replaceChildren(rAll, cAll);
+ if (!items.length) {
+  const empty = el("div", "empty-state", "Quarantine is empty — no permanently held jobs.");
+  root.replaceChildren(empty);
+  QUARANTINE_RENDER_SIGNATURES.set(empty, {signature, replay:rAll, clear:cAll});
+  return;
+ }
  root.replaceChildren(makeTable(["Job", "Error Group", "Count", "Last Error", "Actions"], items.map((it) => {
   const tr = el("tr"), nm = el("td", "cell-name"), gp = el("td"), act = el("td"), bx = el("div", "cell-actions");
   nm.append(el("div", "", it.name));
@@ -119,7 +135,10 @@ function renderQuarantine(d) {
   return tr;
  })));
  const table = root.querySelector(":scope > .table-wrap");
- if (table) table.scrollLeft = tableScrollLeft;
+ if (table) {
+  table.scrollLeft = tableScrollLeft;
+  QUARANTINE_RENDER_SIGNATURES.set(table, {signature, replay:rAll, clear:cAll});
+ }
 }
 async function downloadBackup() {
  const res = await fetch("/api/backup/download");

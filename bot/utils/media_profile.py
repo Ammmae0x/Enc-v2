@@ -423,7 +423,11 @@ async def _probe_media_uncached(
     profile = parse_ffprobe_payload(payload, raw_path)
     fmt = profile["format"]
     if "matroska" in str(fmt.get("format_name", "")) and "://" not in raw_path:
-        await _probe_delayed_matroska_pictures(profile, probe_arg)
+        try:
+            async with asyncio.timeout(4 if timeout is None else min(4, timeout)):
+                await _probe_delayed_matroska_pictures(profile, probe_arg)
+        except TimeoutError:
+            pass
     return profile
 
 
@@ -457,10 +461,12 @@ async def _probe_delayed_matroska_pictures(profile, path):
         head = [float(p["pts_time"]) for p in first if p.get("pts_time") not in (None, "N/A")]
         if head:
             first_pts = min(head)
-        for end_hint in sorted({hint, first_pts + hint}):
-            if end_hint <= first_pts:
-                continue
-            tail = await packets(track["index"], f"{max(first_pts, end_hint - 3):.3f}%+#1024")
+        seek_points = sorted({max(first_pts, end_hint - 3)
+                              for end_hint in (hint, first_pts + hint) if end_hint > first_pts})
+        if first_pts not in seek_points:
+            seek_points.append(first_pts)
+        for seek in seek_points:
+            tail = await packets(track["index"], f"{seek:.3f}%+#1024")
             if not tail or len(tail) >= 1024:
                 continue
             track_end = max((

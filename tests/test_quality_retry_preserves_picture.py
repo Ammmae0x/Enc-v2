@@ -77,3 +77,15 @@ async def test_first_validation_checks_selected_picture_span(tmp_path, case):
     span = expected_picture_duration(profile, ["ffmpeg", "-i", source, "-map", "0:v:0", out], offset, expected)
     valid, error = await validate_output_file(out, source, expected, picture_duration=span)
     assert valid == (case != "truncated"), error
+
+
+def test_picture_contract_uses_alternate_stream_and_trim_window():
+    from bot.utils.media_timing import expected_picture_duration
+
+    profile = {"format": {"start_time": 0}, "video_streams": [
+        {"index": 1, "duration": 8, "start_time": 0},
+        {"index": 3, "duration": 4, "start_time": 2},
+    ]}
+    args = ["ffmpeg", "-i", "source.mp4", "-map", "0:3", "output.mp4"]
+    assert expected_picture_duration(profile, args, 3, 2) == 2
+    assert expected_picture_duration(profile, args, 0, 8) == 4

@@ -34,7 +34,7 @@ def test_boolean_duration_not_promoted_to_one_second():
     assert media_timing.visual_track_seek_window(meta) == (5.0, 4.0)
 
 
-@pytest.mark.parametrize("suffix,vfr", [("mkv", False), ("mp4", False), ("mkv", True)])
+@pytest.mark.parametrize("suffix,vfr", [("mkv", False), ("mp4", False), ("mkv", True), ("mkv", None)])
 async def test_delayed_picture_packet_timing_and_gallery(tmp_path, suffix, vfr):
     import hashlib
     import shutil
@@ -48,9 +48,12 @@ async def test_delayed_picture_packet_timing_and_gallery(tmp_path, suffix, vfr):
     await media_sampling.run(
         "-f", "lavfi", "-i", "sine=duration=8", "-itsoffset", 4,
         "-f", "lavfi", "-i", "testsrc2=s=288x208:r=25:d=3",
-        "-map", "1:v", "-map", "0:a", "-c:v", "libx264", "-c:a", "aac", *options, path,
+        "-map", "1:v", "-map", "0:a", "-c:v", "libx264", "-c:a", "aac", *options,
+        *(["-live", "1"] if vfr is None else []), path,
     )
     profile = await media_profile.probe_media_profile(path)
+    if vfr is None:
+        assert not profile["video_streams"][0].get("tags", {}).get("DURATION")
     start, duration = media_timing.visual_track_seek_window(profile)
     assert start == pytest.approx(4, abs=.06)
     assert duration == pytest.approx(3, abs=.15)

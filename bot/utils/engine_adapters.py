@@ -82,6 +82,19 @@ _KVS_FALLBACK_DOMAINS = (
     "shemalestube.com",
     "strip2.co",
     "zbporn.tv",
+    # Live-verified Wave 3 expansion (KVS/HTML5 unlocked or upgraded over built-in/GenericIE)
+    "camshows.tv",
+    "fau.tv",
+    "furbooru.org",
+    "hentaiworld.me",
+    "jizzonme.org",
+    "manebooru.art",
+    "nudez.com",
+    "pornway.com",
+    "pornwex.tv",
+    "rule34.us",
+    "tantabus.ai",
+    "xxxvogue.net",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024

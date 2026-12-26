@@ -1387,7 +1387,7 @@ def test_expanded_registry_policies_mirrors_and_bunkr_sx():
     # Bunkr audit: bunkr.sx added and synced between media_registry and filehost_extractors.
     assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
     assert "bunkr.sx" in mr.BUNKR_DOMAINS
-    assert len(mr.BUNKR_DOMAINS) == 19
+    assert len(mr.BUNKR_DOMAINS) == 25
     assert fe.BunkrAlbumIE.suitable("https://bunkr.sx/a/LPrahwbu")
     assert fe.BunkrIE.suitable("https://bunkr.sx/f/bJ4urNailtbua")
     assert mr.looks_like_collection_url("https://bunkr.sx/a/LPrahwbu") is True

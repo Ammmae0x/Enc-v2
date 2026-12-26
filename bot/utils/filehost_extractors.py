@@ -53,6 +53,13 @@ BUNKR_DOMAINS = (
     "bunkr.ax",
     "bunkr.ru",
     "bunkr.sx",
+    # Live-verified Wave 3 official Bunkr mirrors (bunkr.info + SHA match)
+    "bunkr.at",
+    "bunkr.bi",
+    "bunkr.by",
+    "bunkr.cm",
+    "bunkr.cx",
+    "bunkr.lv",
 )
 _BUNKR_DOMAINS_RE = "|".join(re.escape(d) for d in BUNKR_DOMAINS)
 

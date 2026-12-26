@@ -68,6 +68,21 @@ def _parse_video_chapters(raw_chapters: Any) -> list[dict[str, Any]]:
     return chapters
 
 
+# Chapter-only fallback occasionally sees large chapter/tag payloads.
+# Keep its JSON budget bounded independently of video duration and file size.
+_CHAPTER_JSON_MAX = 2 * 1024 * 1024
+
+
+async def _read_chapter_json(proc):
+    buf = bytearray()
+    while chunk := await proc.stdout.read(64 * 1024):
+        if len(buf) + len(chunk) > _CHAPTER_JSON_MAX:
+            raise ValueError("Chapter metadata exceeds the local probe budget")
+        buf.extend(chunk)
+    await proc.wait()
+    return buf
+
+
 async def extract_video_chapters(
     filepath: str,
     *,
@@ -102,17 +117,32 @@ async def extract_video_chapters(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        stdout, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=max(1.0, float(timeout))
+        stdout = await asyncio.wait_for(
+            _read_chapter_json(proc), timeout=max(1.0, float(timeout))
         )
         if proc.returncode != 0 or not stdout:
             return []
         payload = json.loads(stdout.decode("utf-8", errors="replace"))
     except BaseException as exc:
-        if proc is not None and proc.returncode is None:
+        if proc is not None:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            # Drain only after stopping an oversized/cancelled probe. Do
+            # not return while its pipe or child process is still active.
+            cleanup = asyncio.create_task(proc.communicate())
             try:
-                proc.kill()
-                await proc.communicate()
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                completion = asyncio.gather(cleanup, return_exceptions=True)
+                while not completion.done():
+                    try:
+                        await asyncio.shield(completion)
+                    except asyncio.CancelledError:
+                        continue
+                raise
             except Exception:
                 await proc.wait()
         if not isinstance(exc, Exception):

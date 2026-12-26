@@ -233,6 +233,22 @@ _SITE_BRANDING_SUFFIX_RE = re.compile(
     r"vikiporn(?:\.com)?|"
     r"vporno(?:\.tv)?|"
     r"youtube|"
+    r"facebook(?:\.com)?|"
+    r"instagram(?:\.com)?|"
+    r"instagr\.am|"
+    r"threads(?:\.(?:net|com))?|"
+    r"pinterest(?:\.com)?|"
+    r"twitter(?:\.com)?|"
+    r"bluesky|bsky(?:\.app)?|"
+    r"snapchat(?:\.com)?|"
+    r"9gag(?:\.com)?|"
+    r"streamable(?:\.com)?|"
+    r"imgur(?:\.com)?|"
+    r"tumblr(?:\.com)?|"
+    r"flickr(?:\.com)?|"
+    r"niconico(?:\s+video)?|"
+    r"ok\.ru|"
+    r"kick(?:\.com)?|"
     r"vk(?:\.com|\.ru|video\.ru)?|"
     r"reddit|"
     r"dailymotion|"
@@ -240,7 +256,19 @@ _SITE_BRANDING_SUFFIX_RE = re.compile(
     r"rumble|"
     r"tiktok|"
     r"twitch|"
-    r"bilibili|"
+    r"bilibili(?:\.(?:com|tv))?|"
+    r"daftsex(?:\.app)?|"
+    r"fullxcinema(?:\.com)?|"
+    r"gaytube(?:\.com)?|"
+    r"megatube(?:\.xxx)?|"
+    r"nuvid(?:\.(?:com|tv|org))?|"
+    r"pornlib(?:\.com)?|"
+    r"proporn(?:\.com)?|"
+    r"shemale6(?:\.com)?|"
+    r"shemalestube(?:\.com)?|"
+    r"trannytube(?:\.(?:tv|net))?|"
+    r"zbporn(?:\.(?:com|tv))?|"
+    r"derpibooru(?:\.org)?|"
     r"bunkr(?:\.[a-z0-9]+)?|"
     r"gofile(?:\.io)?|"
     r"filester(?:\.(?:si|me))?|"
@@ -254,6 +282,13 @@ _SITE_BRANDING_SUFFIX_RE = re.compile(
     r"porn movies?|"
     r"hd porn(?: video)?"
     r")(?:\s*\(\d+\))?\s*$",
+    re.IGNORECASE,
+)
+
+# Trailing social attribution phrases without dash/pipe separators (e.g. ` on TikTok`, ` / X`).
+_SOCIAL_TRAILING_BRAND_RE = re.compile(
+    r"(?:\s+on\s+(?:tiktok|x|twitter|instagram|facebook|threads|pinterest|reddit|youtube|bluesky|twitch|kick|snapchat|bilibili|dailymotion|vimeo)"
+    r"|\s+/\s+x)(?:\s*\(\d+\))?\s*$",
     re.IGNORECASE,
 )
 
@@ -347,6 +382,21 @@ _KNOWN_SITE_PREFIXES: tuple[str, ...] = (
     "twitch",
     "kick",
     "bilibili",
+    "nicovideo",
+    "facebook",
+    "instagram",
+    "pinterest",
+    "bluesky",
+    "threads",
+    "daftsex",
+    "fullxcinema",
+    "gaytube",
+    "pornlib",
+    "proporn",
+    "shemale6",
+    "shemalestube",
+    "trannytube",
+    "derpibooru",
     "ok",
     "vk",
     "coub",
@@ -389,6 +439,8 @@ def strip_site_branding_suffix(text: str) -> str:
     cur = str(text or "").strip()
     for _ in range(2):
         updated = _SITE_BRANDING_SUFFIX_RE.sub("", cur).strip(" -–—|")
+        if updated == cur:
+            updated = _SOCIAL_TRAILING_BRAND_RE.sub("", cur).strip(" -–—|")
         if updated == cur or len(updated) < 3:
             break
         cur = updated

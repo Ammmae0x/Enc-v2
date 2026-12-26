@@ -113,6 +113,23 @@ TIER1_TUBE_DOMAINS = (
     "spankbang.com",
     "spankbang.party",
     "eporner.com",
+    # Live-verified Wave 2 expansion & mirrors
+    "redtube.net",
+    "xhamster18.desi",
+    "xhamster20.desi",
+    "xhamster43.desi",
+    "xhamster44.desi",
+    "xhamster7.desi",
+    "xhamster8.desi",
+    "xhchannel.com",
+    "xhofficial.com",
+    "xhopen.com",
+    "xhspot.com",
+    "xhtotal.com",
+    "xhwebsite.com",
+    "xhwide.com",
+    "xv-ru.com",
+    "xvideos-ar.com",
 )
 
 # Tier 2: Extended public tube, amateur, high-bitrate & booru/anime ecosystems.
@@ -229,6 +246,44 @@ TIER2_TUBE_DOMAINS = (
     "yespornplease.sexy",
     "zbporn.com",
     "zenporn.com",
+    # Live-verified Wave 2 expansion
+    "bdsmstreak.com",
+    "beeg.tv",
+    "daftsex.app",
+    "derpibooru.org",
+    "ebony8.com",
+    "eroprofile.com",
+    "fetishshrine.com",
+    "freepornvideos.xxx",
+    "fullxcinema.com",
+    "gaytube.com",
+    "hd-easyporn.com",
+    "hdporn.net",
+    "hentaihaven.red",
+    "icegay.tv",
+    "justthegays.com",
+    "kaotic.com",
+    "leakgallery.com",
+    "littv.com",
+    "machotube.tv",
+    "megatube.xxx",
+    "nuvid.org",
+    "porngem.com",
+    "pornhd.xxx",
+    "pornlib.com",
+    "pornrewind.com",
+    "pornv.org",
+    "proporn.com",
+    "rule34.paheal.net",
+    "sfmcompile.club",
+    "shemale6.com",
+    "shemalestube.com",
+    "thothub.vip",
+    "trannytube.net",
+    "xrares.com",
+    "xshemale.tv",
+    "xxxfiles.com",
+    "zbporn.tv",
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -273,6 +328,54 @@ TIER3_KVS_DOMAINS = (
     "javtiful.com",
     "theclassicporn.com",
     "xozilla.xxx",
+    # Live-verified Wave 2 expansion & CamWhores mirrors
+    "camwhores.art",
+    "camwhores.bar",
+    "camwhores.best",
+    "camwhores.cc",
+    "camwhores.click",
+    "camwhores.cloud",
+    "camwhores.cool",
+    "camwhores.day",
+    "camwhores.dev",
+    "camwhores.digital",
+    "camwhores.fans",
+    "camwhores.fit",
+    "camwhores.guru",
+    "camwhores.help",
+    "camwhores.in",
+    "camwhores.info",
+    "camwhores.io",
+    "camwhores.love",
+    "camwhores.one",
+    "camwhores.online",
+    "camwhores.pink",
+    "camwhores.porn",
+    "camwhores.red",
+    "camwhores.rest",
+    "camwhores.rocks",
+    "camwhores.run",
+    "camwhores.sex",
+    "camwhores.social",
+    "camwhores.store",
+    "camwhores.stream",
+    "camwhores.studio",
+    "camwhores.tech",
+    "camwhores.today",
+    "camwhores.top",
+    "camwhores.tube",
+    "camwhores.vc",
+    "camwhores.vip",
+    "camwhores.website",
+    "camwhores.wiki",
+    "camwhores.work",
+    "camwhores.wtf",
+    "camwhores.zone",
+    "camwhoresbay.net",
+    "camwhoresbay.tv",
+    "fapbase.com",
+    "privatehomeclips.com",
+    "strip2.co",
 )
 
 # Tier 4: Short-form clip, GIF-to-video, mainstream, open-video & social video hosts.
@@ -445,6 +548,374 @@ TIER4_SOCIAL_DOMAINS = (
     "wistia.com",
     "zdf.de",
     "zen.yandex.ru",
+    # Live-verified Wave 2 expansion (social aliases, yt-dlp extractors & PeerTube)
+    "17.live",
+    "3sat.de",
+    "7sur7.be",
+    "abc.net.au",
+    "abcnews.go.com",
+    "aitv.hulo.site",
+    "amica.it",
+    "angeltales.angellive.ru",
+    "ant1news.gr",
+    "aperi.tube",
+    "api.nexx.cloud",
+    "archive.hitness.club",
+    "autonomy.tube",
+    "b23.tv",
+    "bahry.com",
+    "bfmtv.com",
+    "bideoak.argia.eus",
+    "bilibili.tv",
+    "blurt.media",
+    "bundestag.de",
+    "canard.tube",
+    "cctv.cntv.cn",
+    "chzzk.naver.com",
+    "classe.iro.umontreal.ca",
+    "cuddly.tube",
+    "dai.ly",
+    "digitalcourage.video",
+    "diler.tube",
+    "diode.zone",
+    "dr.dk",
+    "ebay.com",
+    "embed.cloudflarestream.com",
+    "embed.cloudycdn.services",
+    "embed.crooksandliars.com",
+    "espertubo.eu",
+    "exode.me",
+    "exquisite.tube",
+    "fair.tube",
+    "fathom.video",
+    "fb.com",
+    "fedimovie.com",
+    "fediverse.tv",
+    "film.node9.org",
+    "francetube.infojournal.fr",
+    "friprogramvarusyndikatet.tv",
+    "ge.globo.com",
+    "gelderlander.nl",
+    "globalplayer.com",
+    "grypstube.uni-greifswald.de",
+    "huya.com",
+    "hyperreal.tube",
+    "ici.radio-canada.ca",
+    "iframe.dacast.com",
+    "indymotion.fr",
+    "instagr.am",
+    "joeltube.com",
+    "k-pop.22x22.ru",
+    "kino.schuerz.at",
+    "kolektiva.media",
+    "koreus.tv",
+    "kyiv.tube",
+    "lasteekraan.err.ee",
+    "live.zawiya.one",
+    "logo.de",
+    "lokalmedial.de",
+    "lone.earth",
+    "lostpod.space",
+    "lrt.lt",
+    "makertube.net",
+    "media.apc.org",
+    "media.fade-to-black.eu",
+    "media.krashboyz.org",
+    "mediathek.fs1.tv",
+    "mixch.tv",
+    "mlb.com",
+    "mlssoccer.com",
+    "music.163.com",
+    "n1info.rs",
+    "n1info.si",
+    "nbcboston.com",
+    "nbcnews.com",
+    "nebula.tv",
+    "news.cgtn.com",
+    "nfhsnetwork.com",
+    "nfl.com",
+    "nico.ms",
+    "nicovideo.jp",
+    "nobelprize.org",
+    "nova.rs",
+    "nowness.com",
+    "nrl.com",
+    "ntv.ru",
+    "nytimes.com",
+    "nzherald.co.nz",
+    "on.orf.at",
+    "onefootball.com",
+    "oplay.radiomercure.fr",
+    "outsidetv.com",
+    "p.eertu.be",
+    "p.lu",
+    "p2b.drjpdns.com",
+    "pallenberg.video",
+    "parliamentlive.tv",
+    "partners.eqtube.org",
+    "patreon.com",
+    "pbs.org",
+    "peer.madiator.cloud",
+    "peertube-ktgou-u11537.vm.elestio.app",
+    "peertube.arch-linux.cz",
+    "peertube.art3mis.de",
+    "peertube.astral0pitek.synology.me",
+    "peertube.be",
+    "peertube.beeldengeluid.nl",
+    "peertube.casually.cat",
+    "peertube.cirkau.art",
+    "peertube.dngr.us",
+    "peertube.doesstuff.social",
+    "peertube.dsmouse.net",
+    "peertube.eqver.se",
+    "peertube.eus",
+    "peertube.fenarinarsa.com",
+    "peertube.galasmayren.com",
+    "peertube.gegeweb.eu",
+    "peertube.great-service.de",
+    "peertube.heise.de",
+    "peertube.hlpnet.dk",
+    "peertube.in.ua",
+    "peertube.kinob.be",
+    "peertube.laas.fr",
+    "peertube.lagbag.com",
+    "peertube.local.tilera.xyz",
+    "peertube.lyceeconnecte.fr",
+    "peertube.lyclpg.itereva.pf",
+    "peertube.martiabernathey.com",
+    "peertube.mgtow.pl",
+    "peertube.netzbegruenung.de",
+    "peertube.opencloud.lu",
+    "peertube.openstreetmap.fr",
+    "peertube.org",
+    "peertube.parenti.net",
+    "peertube.pcservice46.fr",
+    "peertube.pueseso.club",
+    "peertube.r2.enst.fr",
+    "peertube.slat.org",
+    "peertube.stream",
+    "peertube.tv",
+    "peertube.uno",
+    "peertube.vlaki.cz",
+    "peertube.watch",
+    "peertube.we-keys.fr",
+    "peertube.world",
+    "peertube2.cpy.re",
+    "peervideo.ru",
+    "pgatour.com",
+    "phijkchu.com",
+    "philharmoniedeparis.fr",
+    "phpc.tv",
+    "picarto.tv",
+    "pin.it",
+    "play.kth.se",
+    "player.cnevids.com",
+    "player.maariv.co.il",
+    "player.mux.com",
+    "player.ojamajo.moe",
+    "player.piksel.tech",
+    "player.zype.com",
+    "players.brightcove.net",
+    "playout.3qsdn.com",
+    "po0.online",
+    "pony.tube",
+    "pt.mezzo.moe",
+    "pt.thishorsie.rocks",
+    "rai.it",
+    "raicultura.it",
+    "rankett.net",
+    "rctiplus.com",
+    "redeglobo.globo.com",
+    "rokfin.com",
+    "rottentomatoes.com",
+    "rts.ch",
+    "rtvs.sk",
+    "sat7plus.org",
+    "screen9.tv",
+    "screencast.com",
+    "sen.com",
+    "servustv.com",
+    "share.tube",
+    "sovietscloset.com",
+    "spectra.video",
+    "spiegel.de",
+    "spook.tube",
+    "srf.ch",
+    "stream.cz",
+    "stream.ilc.upd.edu.ph",
+    "stream.udk-berlin.de",
+    "streams.bitmovin.com",
+    "studio.lrnz.it",
+    "studyflix.de",
+    "svtplay.se",
+    "t.me",
+    "taptap.cn",
+    "taptap.io",
+    "tarchivist.drjpdns.com",
+    "tbh.co-shaoghal.net",
+    "teamcoco.com",
+    "teamtreehouse.com",
+    "techlore.tv",
+    "telemundoarizona.com",
+    "theepochtimes.com",
+    "thehighwire.com",
+    "tilvids.com",
+    "tmz.com",
+    "toobnix.org",
+    "toutiao.com",
+    "trailers.ddigest.com",
+    "trtcocuk.net.tr",
+    "tube-cycle-2.apps.education.fr",
+    "tube-cycle-3.apps.education.fr",
+    "tube-enseignement-professionnel.apps.education.fr",
+    "tube-langues-vivantes.apps.education.fr",
+    "tube-numerique-educatif.apps.education.fr",
+    "tube-sciences-technologies.apps.education.fr",
+    "tube.4e6a.ru",
+    "tube.aquilenet.fr",
+    "tube.ar.hn",
+    "tube.beit.hinrichs.cc",
+    "tube.blueben.net",
+    "tube.doortofreedom.org",
+    "tube.fede.re",
+    "tube.futuretic.fr",
+    "tube.kh-berlin.de",
+    "tube.kher.nl",
+    "tube.kockatoo.org",
+    "tube.linkse.media",
+    "tube.loping.net",
+    "tube.moment.at",
+    "tube.numerique.gouv.fr",
+    "tube.p2p.legal",
+    "tube.p3x.de",
+    "tube.rebellion.global",
+    "tube.reseau-canope.fr",
+    "tube.rsi.cnr.it",
+    "tube.sasek.tv",
+    "tube.shela.nu",
+    "tube.sp-codes.de",
+    "tube.taz.de",
+    "tube.tchncs.de",
+    "tube.thechangebook.org",
+    "tube.tinfoil-hat.net",
+    "tube.undernet.uy",
+    "tube.virtuelle-ph.at",
+    "tube.waag.org",
+    "tubefree.org",
+    "tv.cctv.com",
+    "tv.jtbc.co.kr",
+    "tv.nate.com",
+    "tv.nrksuper.no",
+    "tv.pirati.cz",
+    "tv.santic-zombie.ru",
+    "tvanouvelles.ca",
+    "tvo.org",
+    "tvopen.gr",
+    "tvp.pl",
+    "u2be.ovh",
+    "ufasofilmebi.net",
+    "ultimedia.com",
+    "universal-music.de",
+    "urbanists.video",
+    "urplay.se",
+    "urskola.se",
+    "uvp.apa.at",
+    "v.basspistol.org",
+    "v.qq.com",
+    "vbox7.com",
+    "vhsky.cz",
+    "vid.amat.us",
+    "vid.freedif.org",
+    "vid.ly",
+    "vid.northbound.online",
+    "video.anartist.org",
+    "video.antopie.org",
+    "video.asgardius.company",
+    "video.audiovisuel-participatif.org",
+    "video.blast-info.fr",
+    "video.canadiancivil.com",
+    "video.davduf.net",
+    "video.dragoncat.org",
+    "video.dresden.network",
+    "video.dronegeneration.xyz",
+    "video.echelon.pl",
+    "video.edu.nl",
+    "video.europalestine.com",
+    "video.expiredpopsicle.com",
+    "video.fraxoweb.com",
+    "video.gamerstavern.online",
+    "video.hoou.de",
+    "video.igem.org",
+    "video.irem.univ-paris-diderot.fr",
+    "video.kenh14.vn",
+    "video.lemediatv.fr",
+    "video.lern.link",
+    "video.liberta.vip",
+    "video.linux.it",
+    "video.lqdn.fr",
+    "video.lundi.am",
+    "video.marcorennmaus.de",
+    "video.medienzentrum-harburg.de",
+    "video.megaphone.news",
+    "video.mondoweiss.net",
+    "video.nest.com",
+    "video.nyc",
+    "video.omniatv.com",
+    "video.osgeo.org",
+    "video.pavel-english.ru",
+    "video.pcf.fr",
+    "video.qlub.social",
+    "video.rijnijssel.nl",
+    "video.riquy.dev",
+    "video.sadrarin.com",
+    "video.tedomum.net",
+    "video.telemillevaches.net",
+    "video.triplea.fr",
+    "video.ut0pia.org",
+    "videoarchive.wawax.info",
+    "videocampus.sachsen.de",
+    "videos-libr.es",
+    "videos.capitoledulibre.org",
+    "videos.cemea.org",
+    "videos.domainepublic.net",
+    "videos.draculo.net",
+    "videos.erg.be",
+    "videos.globenet.org",
+    "videos.irrelevant.me.uk",
+    "videos.kuoushi.com",
+    "videos.lescommuns.org",
+    "videos.pair2jeux.tube",
+    "videos.scanlines.xyz",
+    "videos.shmalls.pw",
+    "videos.trom.tf",
+    "videos.yeswiki.net",
+    "videotheque.uness.fr",
+    "vidyard.com",
+    "virtual-girls-are.definitely-for.me",
+    "visir.is",
+    "vod.newellijay.tv",
+    "vod.sooplive.com",
+    "vods.moonbunny.cafe",
+    "volej.tv",
+    "washingtonpost.com",
+    "watch.makearmy.io",
+    "watch.monerotalk.live",
+    "watch.thechosen.tv",
+    "wdrmaus.de",
+    "weather.com",
+    "webofstories.com",
+    "weibo.cn",
+    "weverse.io",
+    "wiwi.video",
+    "www3.nhk.or.jp",
+    "xxivproduction.video",
+    "yaktube.yakhub.com.tr",
+    "yfanefa.com",
+    "youreporter.it",
+    "youtube-nocookie.com",
+    "zapiks.com",
+    "zappiens.br",
+    "zdfheute.de",
 )
 
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
@@ -462,17 +933,60 @@ TIER5_FILEHOST_DOMAINS = (
     *CYBERFILE_DOMAINS,
     *DROPBOX_DOMAINS,
     *CHIBISAFE_DOMAINS,
+    # Live-verified Wave 2 expansion
+    "drive.google.com",
 )
+
+BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
+GOFILE_DOMAINS_SET = frozenset(GOFILE_DOMAINS)
+FILESTER_DOMAINS_SET = frozenset(FILESTER_DOMAINS)
+PIXELDRAIN_DOMAINS_SET = frozenset(PIXELDRAIN_DOMAINS)
+COOMER_DOMAINS_SET = frozenset(COOMER_DOMAINS)
+KEMONO_DOMAINS_SET = frozenset(KEMONO_DOMAINS)
+CATBOX_DIRECT_DOMAINS_SET = frozenset(CATBOX_DIRECT_DOMAINS)
+PMVHAVEN_DOMAINS_SET = frozenset(PMVHAVEN_DOMAINS)
+CHIBISAFE_DOMAINS_SET = frozenset(CHIBISAFE_DOMAINS)
+_EROME_DOMAINS_SET = frozenset(("erome.com",))
+_ARCHIVE_DOMAINS_SET = frozenset(("archive.org",))
+_IMGUR_DOMAINS_SET = frozenset(("imgur.com",))
+_MOTHERLESS_DOMAINS_SET = frozenset(("motherless.com",))
+_THISVID_DOMAINS_SET = frozenset(("thisvid.com",))
+_XNXX_DOMAINS_SET = frozenset(("xnxx.com", "xnxx2.com", "xnxx3.com", "xnxx.tv"))
+_XBABE_DOMAINS_SET = frozenset(("xbabe.com",))
+_FULLPORN_DOMAINS_SET = frozenset(("fullporn.to",))
+_TUBEDUPE_DOMAINS_SET = frozenset(("tubedupe.com",))
+_JOSPORN_DOMAINS_SET = frozenset(("josporn.net",))
+
+TIER1_TUBE_DOMAINS_SET = frozenset(TIER1_TUBE_DOMAINS)
+TIER2_TUBE_DOMAINS_SET = frozenset(TIER2_TUBE_DOMAINS)
+TIER3_KVS_DOMAINS_SET = frozenset(TIER3_KVS_DOMAINS)
+TIER4_SOCIAL_DOMAINS_SET = frozenset(TIER4_SOCIAL_DOMAINS)
+TIER5_FILEHOST_DOMAINS_SET = frozenset(TIER5_FILEHOST_DOMAINS)
 
 ALL_EXTRACTOR_DOMAINS = frozenset(
     {
-        *TIER1_TUBE_DOMAINS,
-        *TIER2_TUBE_DOMAINS,
-        *TIER3_KVS_DOMAINS,
-        *TIER4_SOCIAL_DOMAINS,
-        *TIER5_FILEHOST_DOMAINS,
+        *TIER1_TUBE_DOMAINS_SET,
+        *TIER2_TUBE_DOMAINS_SET,
+        *TIER3_KVS_DOMAINS_SET,
+        *TIER4_SOCIAL_DOMAINS_SET,
+        *TIER5_FILEHOST_DOMAINS_SET,
     }
 )
+
+# Precomputed host -> tier lookup matching classify_host_tier() precedence in O(labels).
+_HOST_TIER_MAP: dict[str, str] = {}
+for _d in TIER2_TUBE_DOMAINS:
+    _HOST_TIER_MAP[_d] = "tier2_tube"
+for _d in TIER4_SOCIAL_DOMAINS:
+    _HOST_TIER_MAP[_d] = "tier4_social"
+for _d in TIER3_KVS_DOMAINS:
+    _HOST_TIER_MAP[_d] = "tier3_kvs"
+for _d in TIER1_TUBE_DOMAINS:
+    _HOST_TIER_MAP[_d] = "tier1_tube"
+for _d in TIER5_FILEHOST_DOMAINS:
+    _HOST_TIER_MAP[_d] = "tier5_filehost"
+for _d in CATBOX_DIRECT_DOMAINS:
+    _HOST_TIER_MAP[_d] = "direct_filehost"
 
 # Mirror-host canonicalization table for cross-mirror deduplication.
 _MIRROR_MAP: dict[str, str] = {
@@ -543,7 +1057,101 @@ _MIRROR_MAP: dict[str, str] = {
     "bbc.co.uk": "bbc.com",
     "gem.cbc.ca": "cbc.ca",
     "video.foxnews.com": "foxnews.com",
+    # Wave 2 live-verified mirror & official short-link aliases
+    "b23.tv": "bilibili.com",
+    "beeg.tv": "beeg.com",
+    "camwhores.art": "camwhores.tv",
+    "camwhores.bar": "camwhores.tv",
+    "camwhores.best": "camwhores.tv",
+    "camwhores.cc": "camwhores.tv",
+    "camwhores.click": "camwhores.tv",
+    "camwhores.cloud": "camwhores.tv",
+    "camwhores.cool": "camwhores.tv",
+    "camwhores.day": "camwhores.tv",
+    "camwhores.dev": "camwhores.tv",
+    "camwhores.digital": "camwhores.tv",
+    "camwhores.fans": "camwhores.tv",
+    "camwhores.fit": "camwhores.tv",
+    "camwhores.guru": "camwhores.tv",
+    "camwhores.help": "camwhores.tv",
+    "camwhores.in": "camwhores.tv",
+    "camwhores.info": "camwhores.tv",
+    "camwhores.io": "camwhores.tv",
+    "camwhores.love": "camwhores.tv",
+    "camwhores.one": "camwhores.tv",
+    "camwhores.online": "camwhores.tv",
+    "camwhores.pink": "camwhores.tv",
+    "camwhores.porn": "camwhores.tv",
+    "camwhores.red": "camwhores.tv",
+    "camwhores.rest": "camwhores.tv",
+    "camwhores.rocks": "camwhores.tv",
+    "camwhores.run": "camwhores.tv",
+    "camwhores.sex": "camwhores.tv",
+    "camwhores.social": "camwhores.tv",
+    "camwhores.store": "camwhores.tv",
+    "camwhores.stream": "camwhores.tv",
+    "camwhores.studio": "camwhores.tv",
+    "camwhores.tech": "camwhores.tv",
+    "camwhores.today": "camwhores.tv",
+    "camwhores.top": "camwhores.tv",
+    "camwhores.tube": "camwhores.tv",
+    "camwhores.vc": "camwhores.tv",
+    "camwhores.vip": "camwhores.tv",
+    "camwhores.website": "camwhores.tv",
+    "camwhores.wiki": "camwhores.tv",
+    "camwhores.work": "camwhores.tv",
+    "camwhores.wtf": "camwhores.tv",
+    "camwhores.zone": "camwhores.tv",
+    "camwhoresbay.net": "camwhores.tv",
+    "camwhoresbay.tv": "camwhores.tv",
+    "dai.ly": "dailymotion.com",
+    "fb.com": "facebook.com",
+    "ge.globo.com": "globoplay.globo.com",
+    "instagr.am": "instagram.com",
+    "logo.de": "zdf.de",
+    "nico.ms": "nicovideo.jp",
+    "nuvid.org": "nuvid.com",
+    "pin.it": "pinterest.com",
+    "pornv.org": "pornv.xxx",
+    "redd.it": "reddit.com",
+    "redeglobo.globo.com": "globoplay.globo.com",
+    "redtube.net": "redtube.com",
+    "tv.nrksuper.no": "nrk.no",
+    "v.redd.it": "reddit.com",
+    "weibo.cn": "weibo.com",
+    "xhamster18.desi": "xhamster.com",
+    "xhamster20.desi": "xhamster.com",
+    "xhamster43.desi": "xhamster.com",
+    "xhamster44.desi": "xhamster.com",
+    "xhamster7.desi": "xhamster.com",
+    "xhamster8.desi": "xhamster.com",
+    "xhchannel.com": "xhamster.com",
+    "xhofficial.com": "xhamster.com",
+    "xhopen.com": "xhamster.com",
+    "xhspot.com": "xhamster.com",
+    "xhtotal.com": "xhamster.com",
+    "xhwebsite.com": "xhamster.com",
+    "xhwide.com": "xhamster.com",
+    "xv-ru.com": "xvideos.com",
+    "xvideos-ar.com": "xvideos.com",
+    "youtube-nocookie.com": "youtube.com",
+    "zbporn.tv": "zbporn.com",
+    "zdfheute.de": "zdf.de",
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
+}
+
+# Official subdomains of registered social apexes mapped to canonical dedup hosts
+# without duplicating apex entries inside ALL_EXTRACTOR_DOMAINS.
+_SOCIAL_SUBDOMAIN_CANONICAL_MAP: dict[str, str] = {
+    "vm.tiktok.com": "tiktok.com",
+    "vt.tiktok.com": "tiktok.com",
+    "web.facebook.com": "facebook.com",
+    "old.reddit.com": "reddit.com",
+    "np.reddit.com": "reddit.com",
+    "music.youtube.com": "youtube.com",
+    "clips.twitch.tv": "twitch.tv",
+    "player.vimeo.com": "vimeo.com",
+    "sp.nicovideo.jp": "nicovideo.jp",
 }
 
 _MIRROR_BASE_HOSTS = (
@@ -558,6 +1166,7 @@ _MIRROR_BASE_HOSTS = (
     "spankbang.com",
     "eporner.com",
 )
+_MIRROR_BASE_HOSTS_SET = frozenset(_MIRROR_BASE_HOSTS)
 
 _REGIONAL_SUBDOMAIN_RE = re.compile(
     r"^(?:www|m|mobile|ar|de|fr|es|it|pt|jp|rt|cn|pl|nl|cz|ru|tr|en|uk|br|mx)\.",
@@ -658,6 +1267,11 @@ _XNXX_SEARCH_RE = re.compile(r"^/search-video/", re.IGNORECASE)
 _CHIBISAFE_ALBUM_RE = re.compile(r"^/a/[A-Za-z0-9_-]+/?$")
 _PORNHUB_ALT_VIDEO_RE = re.compile(r"^/(?:embed|shorties)/([A-Za-z0-9]{4,40})/?$", re.IGNORECASE)
 _YOUTU_BE_RE = re.compile(r"^/([A-Za-z0-9_-]{6,20})/?$")
+_YOUTUBE_EMBED_RE = re.compile(r"^/embed/([A-Za-z0-9_-]{6,20})/?$", re.IGNORECASE)
+_DAI_LY_RE = re.compile(r"^/([A-Za-z0-9]+)/?$")
+_B23_BV_RE = re.compile(r"^/(BV[A-Za-z0-9]+)/?$", re.IGNORECASE)
+_NICO_MS_RE = re.compile(r"^/((?:sm|nm|so)\d+)/?$", re.IGNORECASE)
+_VIMEO_PLAYER_RE = re.compile(r"^/video/(\d+)/?$", re.IGNORECASE)
 _PORNHUB_VK_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
 _PMVHAVEN_VIDEO_RE = re.compile(
     r"^/(?:video/(?:[^/?#]*_)?|videos/)(?P<id>[0-9a-fA-F]{24})/?$",
@@ -697,18 +1311,52 @@ _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("charlierose.com", "tier4_social", "https://charlierose.com"),
     ("iframe.mediadelivery.net", "tier4_social", "https://iframe.mediadelivery.net"),
     ("weibo.com", "tier4_social", "https://weibo.com"),
+    ("sovietscloset.com", "tier4_social", "https://sovietscloset.com"),
+    ("video.igem.org", "tier4_social", "https://video.igem.org"),
+    ("vidyard.com", "tier4_social", "https://embed.vidyard.com"),
+    ("weibo.cn", "tier4_social", "https://m.weibo.cn"),
 )
+_REQUIRED_REFERER_MAP: dict[str, tuple[str, str]] = {
+    _d: (_t, _o) for _d, _t, _o in _REQUIRED_REFERER_POLICIES
+}
 
 
 def _strip_host(raw_host: str) -> str:
     return (raw_host or "").strip().lower().rstrip(".")
 
 
-def host_matches(host: str, domains: tuple[str, ...] | frozenset[str]) -> bool:
+def _suffix_lookup(host: str, mapping: dict[str, object]):
+    """Walk dot-separated suffixes of normalized `host` against `mapping` in O(labels)."""
+    val = mapping.get(host)
+    if val is not None:
+        return val
+    dot = host.find(".")
+    while dot != -1:
+        val = mapping.get(host[dot + 1 :])
+        if val is not None:
+            return val
+        dot = host.find(".", dot + 1)
+    return None
+
+
+def _suffix_in_set(host: str, domains: frozenset[str] | set[str]) -> bool:
+    if host in domains:
+        return True
+    dot = host.find(".")
+    while dot != -1:
+        if host[dot + 1 :] in domains:
+            return True
+        dot = host.find(".", dot + 1)
+    return False
+
+
+def host_matches(host: str, domains: tuple[str, ...] | frozenset[str] | set[str]) -> bool:
     """Return True iff `host` exactly matches or is a subdomain of an entry in `domains`."""
     h = _strip_host(host)
     if not h:
         return False
+    if isinstance(domains, (frozenset, set)):
+        return _suffix_in_set(h, domains)
     for d in domains:
         if h == d or h.endswith("." + d):
             return True
@@ -730,7 +1378,7 @@ def strip_common_subdomains(host: str) -> str:
 
 
 def canonicalize_mirror_host(raw_host: str) -> str:
-    """Map regional, mobile, and mirror hostnames to a single canonical dedup host."""
+    """Map regional, mobile, and mirror hostnames to a single canonical dedup host in O(labels)."""
     h = _strip_host(raw_host)
     if not h:
         return ""
@@ -738,17 +1386,32 @@ def canonicalize_mirror_host(raw_host: str) -> str:
         if h.startswith(prefix) and len(h) > len(prefix) + 3:
             h = h[len(prefix) :]
             break
-    if h in _MIRROR_MAP:
-        return _MIRROR_MAP[h]
+    social_target = _SOCIAL_SUBDOMAIN_CANONICAL_MAP.get(h)
+    if social_target is not None:
+        return social_target
+    direct_mirror = _MIRROR_MAP.get(h)
+    if direct_mirror is not None:
+        return direct_mirror
     stripped = strip_common_subdomains(h)
-    if stripped in _MIRROR_MAP:
-        return _MIRROR_MAP[stripped]
-    for base in _MIRROR_BASE_HOSTS:
-        if h == base or h.endswith("." + base):
-            return _MIRROR_MAP.get(base, base)
-    for bunkr in BUNKR_DOMAINS:
-        if h == bunkr or h.endswith("." + bunkr):
-            return "bunkr.cr"
+    social_stripped = _SOCIAL_SUBDOMAIN_CANONICAL_MAP.get(stripped)
+    if social_stripped is not None:
+        return social_stripped
+    mirror_stripped = _MIRROR_MAP.get(stripped)
+    if mirror_stripped is not None:
+        return mirror_stripped
+    # O(labels) suffix walk covers subdomains of mirrors (e.g. cdn.bunkr.si) and base networks.
+    dot = h.find(".")
+    while dot != -1:
+        suffix = h[dot + 1 :]
+        s_social = _SOCIAL_SUBDOMAIN_CANONICAL_MAP.get(suffix)
+        if s_social is not None:
+            return s_social
+        s_mirror = _MIRROR_MAP.get(suffix)
+        if s_mirror is not None:
+            return s_mirror
+        if suffix in _MIRROR_BASE_HOSTS_SET:
+            return _MIRROR_MAP.get(suffix, suffix)
+        dot = h.find(".", dot + 1)
     if stripped in ALL_EXTRACTOR_DOMAINS:
         return stripped
     return h
@@ -820,7 +1483,33 @@ def canonicalize_dedup_url(raw_url: str) -> tuple[str, str, str]:
         if m_yt:
             return "youtube.com", "/watch", f"v={m_yt.group(1)}"
 
-    if host_matches(host, PMVHAVEN_DOMAINS):
+    if host == "youtube.com":
+        m_ye = _YOUTUBE_EMBED_RE.match(path)
+        if m_ye:
+            return "youtube.com", "/watch", f"v={m_ye.group(1)}"
+
+    raw_host_norm = _strip_host(parsed.hostname or "")
+    if raw_host_norm in ("dai.ly", "www.dai.ly"):
+        m_dl = _DAI_LY_RE.match(path)
+        if m_dl:
+            return "dailymotion.com", f"/video/{m_dl.group(1)}", ""
+
+    if raw_host_norm in ("b23.tv", "www.b23.tv"):
+        m_b23 = _B23_BV_RE.match(path)
+        if m_b23:
+            return "bilibili.com", f"/video/{m_b23.group(1)}", ""
+
+    if raw_host_norm in ("nico.ms", "www.nico.ms"):
+        m_nm = _NICO_MS_RE.match(path)
+        if m_nm:
+            return "nicovideo.jp", f"/watch/{m_nm.group(1)}", ""
+
+    if host == "vimeo.com":
+        m_vp = _VIMEO_PLAYER_RE.match(path)
+        if m_vp:
+            return "vimeo.com", f"/{m_vp.group(1)}", ""
+
+    if host_matches(host, PMVHAVEN_DOMAINS_SET):
         m_pmv = _PMVHAVEN_VIDEO_RE.match(path)
         if m_pmv:
             return "pmvhaven.com", f"/videos/{m_pmv.group('id').lower()}", ""
@@ -891,14 +1580,14 @@ def looks_like_collection_url(raw_url: str) -> bool:
     path = parsed.path or ""
     host = strip_common_subdomains(parsed.hostname or "")
 
-    if host_matches(host, PMVHAVEN_DOMAINS):
+    if host_matches(host, PMVHAVEN_DOMAINS_SET):
         if _PMVHAVEN_VIDEO_RE.match(path):
             return False
         if _PMVHAVEN_COLLECTION_RE.match(path):
             return True
 
     # Expand Coomer/Kemono multi-attachment posts unless a specific ?att=<idx> is selected.
-    if host_matches(host, COOMER_DOMAINS) or host_matches(host, KEMONO_DOMAINS):
+    if host_matches(host, COOMER_DOMAINS_SET) or host_matches(host, KEMONO_DOMAINS_SET):
         if _COOMER_KEMONO_POST_RE.search(path):
             has_att_selector = any(
                 k.lower() == "att" and v.strip().isdigit()
@@ -911,21 +1600,21 @@ def looks_like_collection_url(raw_url: str) -> bool:
     if _COLLECTION_PATH_RE.search(path):
         return True
 
-    if host_matches(host, BUNKR_DOMAINS) and _BUNKR_ALBUM_PATH_RE.match(path):
+    if host_matches(host, BUNKR_DOMAINS_SET) and _BUNKR_ALBUM_PATH_RE.match(path):
         return True
-    if host_matches(host, PIXELDRAIN_DOMAINS) and _PIXELDRAIN_LIST_PATH_RE.match(path):
+    if host_matches(host, PIXELDRAIN_DOMAINS_SET) and _PIXELDRAIN_LIST_PATH_RE.match(path):
         return True
-    if host_matches(host, ("erome.com",)) and _EROME_ALBUM_RE.match(path):
+    if host_matches(host, _EROME_DOMAINS_SET) and _EROME_ALBUM_RE.match(path):
         return True
-    if host_matches(host, ("imgur.com",)) and _IMGUR_ALBUM_RE.match(path):
+    if host_matches(host, _IMGUR_DOMAINS_SET) and _IMGUR_ALBUM_RE.match(path):
         return True
-    if host_matches(host, ("motherless.com",)) and _MOTHERLESS_COLLECTION_RE.match(path):
+    if host_matches(host, _MOTHERLESS_DOMAINS_SET) and _MOTHERLESS_COLLECTION_RE.match(path):
         return True
-    if host_matches(host, ("thisvid.com",)) and _THISVID_COLLECTION_RE.match(path):
+    if host_matches(host, _THISVID_DOMAINS_SET) and _THISVID_COLLECTION_RE.match(path):
         return True
-    if host_matches(host, ("xnxx.com", "xnxx2.com", "xnxx3.com", "xnxx.tv")) and _XNXX_SEARCH_RE.match(path):
+    if host_matches(host, _XNXX_DOMAINS_SET) and _XNXX_SEARCH_RE.match(path):
         return True
-    if host_matches(host, CHIBISAFE_DOMAINS) and _CHIBISAFE_ALBUM_RE.match(path):
+    if host_matches(host, CHIBISAFE_DOMAINS_SET) and _CHIBISAFE_ALBUM_RE.match(path):
         return True
 
     return False
@@ -955,7 +1644,7 @@ def is_known_extractor_url(raw_url: str) -> bool:
     host = _strip_host(parsed.hostname or "")
     if not host:
         return False
-    if host_matches(host, CATBOX_DIRECT_DOMAINS) and is_direct_video_url(raw_url):
+    if host_matches(host, CATBOX_DIRECT_DOMAINS_SET) and is_direct_video_url(raw_url):
         return False
     return host_matches(host, ALL_EXTRACTOR_DOMAINS) or looks_like_collection_url(raw_url)
 
@@ -964,165 +1653,171 @@ def classify_host_tier(raw_url: str) -> str:
     host = _strip_host(urlsplit(str(raw_url or "").strip()).hostname or "")
     if not host:
         return "unknown"
-    if host_matches(host, CATBOX_DIRECT_DOMAINS):
-        return "direct_filehost"
-    if host_matches(host, TIER5_FILEHOST_DOMAINS):
-        return "tier5_filehost"
-    if host_matches(host, TIER1_TUBE_DOMAINS):
-        return "tier1_tube"
-    if host_matches(host, TIER3_KVS_DOMAINS):
-        return "tier3_kvs"
-    if host_matches(host, TIER4_SOCIAL_DOMAINS):
-        return "tier4_social"
-    if host_matches(host, TIER2_TUBE_DOMAINS):
-        return "tier2_tube"
-    return "unknown"
+    tier = _suffix_lookup(host, _HOST_TIER_MAP)
+    return tier if isinstance(tier, str) else "unknown"
+
+
+_BUNKR_POLICY = HostPolicy(
+    tier="tier5_bunkr",
+    range_connections=2,
+    concurrent_fragments=3,
+    referer="https://bunkr.cr/",
+    origin="https://bunkr.cr",
+    throttle_backoff_s=2.0,
+    stall_timeout_s=50.0,
+)
+_GOFILE_POLICY = HostPolicy(
+    tier="tier5_gofile",
+    range_connections=4,
+    concurrent_fragments=4,
+    referer="https://gofile.io/",
+    origin="https://gofile.io",
+)
+_PIXELDRAIN_POLICY = HostPolicy(
+    tier="tier5_pixeldrain",
+    range_connections=4,
+    concurrent_fragments=4,
+    referer="https://pixeldrain.com/",
+    origin="https://pixeldrain.com",
+)
+_COOMER_POLICY = HostPolicy(
+    tier="tier5_coomer",
+    range_connections=4,
+    concurrent_fragments=4,
+    referer="https://coomer.st/",
+    origin="https://coomer.st",
+)
+_KEMONO_POLICY = HostPolicy(
+    tier="tier5_kemono",
+    range_connections=4,
+    concurrent_fragments=4,
+    referer="https://kemono.cr/",
+    origin="https://kemono.cr",
+)
+_CATBOX_POLICY = HostPolicy(tier="direct_catbox", range_connections=4, concurrent_fragments=4)
+_PMVHAVEN_POLICY = HostPolicy(
+    tier="tier2_pmvhaven",
+    range_connections=4,
+    concurrent_fragments=6,
+    referer="https://pmvhaven.com/",
+    origin="https://pmvhaven.com",
+    stall_timeout_s=50.0,
+)
+# Erome video CDNs return 403 when Referer is missing or apex https://erome.com/.
+# Sustained live benchmarks show flat ~0.58 MB/s cap across rc=1..8; rc=1 cuts TTFB & RSS.
+_EROME_POLICY = HostPolicy(
+    tier="tier2_tube",
+    range_connections=1,
+    concurrent_fragments=4,
+    referer="https://www.erome.com/",
+    origin="https://www.erome.com",
+)
+# Live benchmark: single stream (11.18 MB/s) beats rc=4 (7.78 MB/s) and rc=6 (3.96 MB/s).
+_ARCHIVE_POLICY = HostPolicy(
+    tier="direct_archive",
+    range_connections=1,
+    concurrent_fragments=2,
+    referer="https://archive.org/",
+    origin="https://archive.org",
+)
+# XBabe serves a short ~3 MB trailer instead of the full video when Referer is omitted.
+# Sustained 12s benchmark: rc=8 lifts 1.90 -> 3.59 MB/s (1.89x), 0 429s, +2.6 MiB RSS.
+_XBABE_POLICY = HostPolicy(
+    tier="tier2_tube",
+    range_connections=8,
+    concurrent_fragments=6,
+    referer="https://xbabe.com/",
+    origin="https://xbabe.com",
+)
+_TIER1_DEFAULT_POLICY = HostPolicy(tier="tier1_tube", range_connections=4, concurrent_fragments=6)
+_TIER4_DEFAULT_POLICY = HostPolicy(tier="tier4_social", range_connections=4, concurrent_fragments=6)
+_TIER5_DEFAULT_POLICY = HostPolicy(tier="tier5_filehost", range_connections=4, concurrent_fragments=6)
+_UNKNOWN_DEFAULT_POLICY = HostPolicy(tier="unknown", range_connections=4, concurrent_fragments=6)
+
+# Unified O(labels) policy dispatch table (exact precedence order preserved).
+_POLICY_MAP: dict[str, HostPolicy | str] = {}
+# Live-verified hosts that serve short trailers or HTTP 403 when Referer/Origin is omitted:
+# alphaporno.com (3.8 MB vs 21.2 MB), hellmoms.com (2.9 MB vs 110.6 MB),
+# hellporno.net (3.4 MB vs 59.1 MB), porn00.tv / charlierose.com / weibo.com / weibo.cn /
+# sovietscloset.com / video.igem.org / vidyard.com (HTTP 403),
+# iframe.mediadelivery.net (BunnyCDN stream embed requires Referer).
+for _req_domain, _req_tier, _req_origin in _REQUIRED_REFERER_POLICIES:
+    _POLICY_MAP[_req_domain] = HostPolicy(
+        tier=_req_tier,
+        range_connections=4,
+        concurrent_fragments=6,
+        referer=f"{_req_origin}/",
+        origin=_req_origin,
+    )
+# Sustained benchmarks for dynamic-origin hosts:
+# fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
+# josporn.net (rc=6: 5.98 -> 7.19 MB/s; rc=8 regressed TTFB).
+_POLICY_MAP["josporn.net"] = "josporn"
+_POLICY_MAP["tubedupe.com"] = "tubedupe"
+_POLICY_MAP["fullporn.to"] = "fullporn"
+_POLICY_MAP["xbabe.com"] = _XBABE_POLICY
+_POLICY_MAP["archive.org"] = _ARCHIVE_POLICY
+_POLICY_MAP["erome.com"] = _EROME_POLICY
+for _d in PMVHAVEN_DOMAINS:
+    _POLICY_MAP[_d] = _PMVHAVEN_POLICY
+for _d in CATBOX_DIRECT_DOMAINS:
+    _POLICY_MAP[_d] = _CATBOX_POLICY
+for _d in KEMONO_DOMAINS:
+    _POLICY_MAP[_d] = _KEMONO_POLICY
+for _d in COOMER_DOMAINS:
+    _POLICY_MAP[_d] = _COOMER_POLICY
+for _d in PIXELDRAIN_DOMAINS:
+    _POLICY_MAP[_d] = _PIXELDRAIN_POLICY
+for _d in FILESTER_DOMAINS:
+    _POLICY_MAP[_d] = "filester"
+for _d in GOFILE_DOMAINS:
+    _POLICY_MAP[_d] = _GOFILE_POLICY
+for _d in BUNKR_DOMAINS:
+    _POLICY_MAP[_d] = _BUNKR_POLICY
 
 
 def get_host_policy(raw_url: str) -> HostPolicy:
-    """Return adaptive concurrency, stall watchdog, and header policy for `raw_url`."""
+    """Return adaptive concurrency, stall watchdog, and header policy for `raw_url` in O(labels)."""
     parsed = urlsplit(str(raw_url or "").strip())
     host = _strip_host(parsed.hostname or "")
-    scheme = (parsed.scheme or "https").lower()
-    base_origin = f"{scheme}://{parsed.netloc}" if parsed.netloc else None
+    if not host:
+        return _UNKNOWN_DEFAULT_POLICY
 
-    # Bunkr & CDN mirrors throttle hard at >2 parallel ranged streams.
+    # Bunkr CDN mirrors throttle hard at >2 parallel ranged streams.
     if (
-        host_matches(host, BUNKR_DOMAINS)
-        or any(host.endswith(sfx) for sfx in _BUNKR_CDN_SUFFIXES)
-        or host.startswith("dl.bunkr")
+        host.startswith("dl.bunkr")
         or "cdn.cr" in host
+        or host.endswith(_BUNKR_CDN_SUFFIXES)
     ):
-        return HostPolicy(
-            tier="tier5_bunkr",
-            range_connections=2,
-            concurrent_fragments=3,
-            referer="https://bunkr.cr/",
-            origin="https://bunkr.cr",
-            throttle_backoff_s=2.0,
-            stall_timeout_s=50.0,
-        )
-    if host_matches(host, GOFILE_DOMAINS):
-        return HostPolicy(
-            tier="tier5_gofile",
-            range_connections=4,
-            concurrent_fragments=4,
-            referer="https://gofile.io/",
-            origin="https://gofile.io",
-        )
-    if host_matches(host, FILESTER_DOMAINS):
+        return _BUNKR_POLICY
+
+    entry = _suffix_lookup(host, _POLICY_MAP)
+    if isinstance(entry, HostPolicy):
+        return entry
+    if entry == "filester":
+        origin = f"https://{host}" if host in FILESTER_DOMAINS_SET else "https://filester.si"
         return HostPolicy(
             tier="tier5_filester",
             range_connections=4,
             concurrent_fragments=4,
-            referer=f"https://{host}/" if host in FILESTER_DOMAINS else "https://filester.si/",
-            origin=f"https://{host}" if host in FILESTER_DOMAINS else "https://filester.si",
+            referer=f"{origin}/",
+            origin=origin,
         )
-    if host_matches(host, PIXELDRAIN_DOMAINS):
-        return HostPolicy(
-            tier="tier5_pixeldrain",
-            range_connections=4,
-            concurrent_fragments=4,
-            referer="https://pixeldrain.com/",
-            origin="https://pixeldrain.com",
-        )
-    if host_matches(host, COOMER_DOMAINS):
-        return HostPolicy(
-            tier="tier5_coomer",
-            range_connections=4,
-            concurrent_fragments=4,
-            referer="https://coomer.st/",
-            origin="https://coomer.st",
-        )
-    if host_matches(host, KEMONO_DOMAINS):
-        return HostPolicy(
-            tier="tier5_kemono",
-            range_connections=4,
-            concurrent_fragments=4,
-            referer="https://kemono.cr/",
-            origin="https://kemono.cr",
-        )
-    if host_matches(host, CATBOX_DIRECT_DOMAINS):
-        return HostPolicy(tier="direct_catbox", range_connections=4, concurrent_fragments=4)
-    if host_matches(host, PMVHAVEN_DOMAINS):
-        return HostPolicy(
-            tier="tier2_pmvhaven",
-            range_connections=4,
-            concurrent_fragments=6,
-            referer="https://pmvhaven.com/",
-            origin="https://pmvhaven.com",
-            stall_timeout_s=50.0,
-        )
-    if host_matches(host, ("erome.com",)):
-        # Erome video CDNs return 403 when Referer is missing or apex https://erome.com/.
-        # Sustained live benchmarks show flat ~0.58 MB/s cap across rc=1..8; rc=1 cuts TTFB & RSS.
-        return HostPolicy(
-            tier="tier2_tube",
-            range_connections=1,
-            concurrent_fragments=4,
-            referer="https://www.erome.com/",
-            origin="https://www.erome.com",
-        )
-    if host_matches(host, ("archive.org",)):
-        # Live benchmark: single stream (11.18 MB/s) beats rc=4 (7.78 MB/s) and rc=6 (3.96 MB/s).
-        return HostPolicy(
-            tier="direct_archive",
-            range_connections=1,
-            concurrent_fragments=2,
-            referer="https://archive.org/",
-            origin="https://archive.org",
-        )
-    if host_matches(host, ("xbabe.com",)):
-        # XBabe serves a short ~3 MB trailer instead of the full video when Referer is omitted.
-        # Sustained 12s benchmark: rc=8 lifts 1.90 -> 3.59 MB/s (1.89x), 0 429s, +2.6 MiB RSS.
-        return HostPolicy(
-            tier="tier2_tube",
-            range_connections=8,
-            concurrent_fragments=6,
-            referer="https://xbabe.com/",
-            origin="https://xbabe.com",
-        )
-    if host_matches(host, ("fullporn.to",)):
-        # Sustained 12s benchmark: rc=8 lifts 2.02 -> 3.97 MB/s (1.97x), 0 429s, +2.5 MiB RSS.
-        return HostPolicy(
-            tier="tier2_tube",
-            range_connections=8,
-            concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin else "https://www.fullporn.to/",
-            origin=base_origin or "https://www.fullporn.to",
-        )
-    if host_matches(host, ("tubedupe.com",)):
-        # Sustained 12s benchmark: rc=8 lifts 1.80 -> 3.60 MB/s (2.00x), 0 429s, +2.5 MiB RSS.
-        return HostPolicy(
-            tier="tier3_kvs",
-            range_connections=8,
-            concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin else "https://tubedupe.com/",
-            origin=base_origin or "https://tubedupe.com",
-        )
-    if host_matches(host, ("josporn.net",)):
-        # Sustained 50 MiB benchmark: rc=6 lifts 5.98 -> 7.19 MB/s (1.20x), 0 429s; rc=8 regressed TTFB.
-        return HostPolicy(
-            tier="tier3_kvs",
-            range_connections=6,
-            concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin else "https://josporn.net/",
-            origin=base_origin or "https://josporn.net",
-        )
-    # Live-verified hosts that serve short trailers or HTTP 403 when Referer/Origin is omitted:
-    # alphaporno.com (3.8 MB vs 21.2 MB), hellmoms.com (2.9 MB vs 110.6 MB),
-    # hellporno.net (3.4 MB vs 59.1 MB), porn00.tv / charlierose.com / weibo.com (HTTP 403),
-    # iframe.mediadelivery.net (BunnyCDN stream embed requires Referer).
-    for req_domain, req_tier, req_origin in _REQUIRED_REFERER_POLICIES:
-        if host_matches(host, (req_domain,)):
-            return HostPolicy(
-                tier=req_tier,
-                range_connections=4,
-                concurrent_fragments=6,
-                referer=f"{req_origin}/",
-                origin=req_origin,
-            )
-    if host_matches(host, TIER3_KVS_DOMAINS):
+
+    scheme = (parsed.scheme or "https").lower()
+    base_origin = f"{scheme}://{parsed.netloc}" if parsed.netloc else None
+    if entry == "fullporn":
+        origin = base_origin or "https://www.fullporn.to"
+        return HostPolicy(tier="tier2_tube", range_connections=8, concurrent_fragments=6, referer=f"{origin}/", origin=origin)
+    if entry == "tubedupe":
+        origin = base_origin or "https://tubedupe.com"
+        return HostPolicy(tier="tier3_kvs", range_connections=8, concurrent_fragments=6, referer=f"{origin}/", origin=origin)
+    if entry == "josporn":
+        origin = base_origin or "https://josporn.net"
+        return HostPolicy(tier="tier3_kvs", range_connections=6, concurrent_fragments=6, referer=f"{origin}/", origin=origin)
+
+    tier = _suffix_lookup(host, _HOST_TIER_MAP)
+    if tier == "tier3_kvs":
         return HostPolicy(
             tier="tier3_kvs",
             range_connections=4,
@@ -1130,15 +1825,20 @@ def get_host_policy(raw_url: str) -> HostPolicy:
             referer=f"{base_origin}/" if base_origin else None,
             origin=base_origin,
         )
-    tier = classify_host_tier(raw_url)
-    if tier in ("tier1_tube", "tier2_tube", "tier4_social"):
+    if tier == "tier1_tube":
+        return _TIER1_DEFAULT_POLICY
+    if tier == "tier4_social":
+        return _TIER4_DEFAULT_POLICY
+    if tier == "tier2_tube":
         return HostPolicy(
-            tier=tier,
+            tier="tier2_tube",
             range_connections=4,
             concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin and tier == "tier2_tube" else None,
+            referer=f"{base_origin}/" if base_origin else None,
         )
-    return HostPolicy(tier=tier, range_connections=4, concurrent_fragments=6)
+    if tier == "tier5_filehost":
+        return _TIER5_DEFAULT_POLICY
+    return _UNKNOWN_DEFAULT_POLICY if not isinstance(tier, str) else HostPolicy(tier=tier, range_connections=4, concurrent_fragments=6)
 
 
 # ---------------------------------------------------------------------------

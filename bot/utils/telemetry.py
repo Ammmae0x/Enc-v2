@@ -26,7 +26,7 @@ from bot.utils.ui_utils import (
 # Sentinel threshold above which cgroup memory limits represent "unlimited" (~1 PiB)
 _UNLIMITED_MEM_THRESHOLD = 1 << 50
 _cpu_sample_lock = threading.Lock()
-_prev_cpu_samples: dict[tuple[str, str], tuple[int, float]] = {}
+_prev_cpu_samples: dict[tuple[str, str], tuple[int, float, float | None]] = {}
 _mem_cache_lock = threading.Lock()
 _mem_cache: dict[tuple[str, str, bool], tuple[float, dict[str, Any]]] = {}
 _mem_ewma_pressure: dict[tuple[str, str, bool], float] = {}
@@ -746,23 +746,27 @@ def read_container_cpu_percent(
     eff_vcpus = float(vcpus) if vcpus is not None else read_container_vcpus(cgroup_v2_dir=cgroup_v2_dir)
     if not math.isfinite(eff_vcpus) or eff_vcpus <= 0:
         eff_vcpus = 1.0
-    usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
-    if usage_usec is not None:
-        now = time.monotonic()
-        key = (cgroup_v2_dir, cgroup_v1_dir)
-        with _cpu_sample_lock:
+    key = (cgroup_v2_dir, cgroup_v1_dir)
+    # Serialize counter reads with baseline updates: two concurrent callers
+    # must not install samples in reverse order.
+    with _cpu_sample_lock:
+        usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
+        if usage_usec is not None:
+            now = time.monotonic()
             prev = _prev_cpu_samples.get(key)
-            _prev_cpu_samples[key] = (usage_usec, now)
-        if prev is not None:
-            prev_usec, prev_ts = prev
-            dt = now - prev_ts
-            if dt >= 0.001 and usage_usec >= prev_usec:
-                pct = ((usage_usec - prev_usec) / (dt * 1_000_000.0 * eff_vcpus)) * 100.0
-                return round(min(100.0, max(0.0, pct)), 1)
-            if usage_usec < prev_usec:
+            if prev is None or usage_usec < prev[0] or now < prev[1]:
+                _prev_cpu_samples[key] = (usage_usec, now, None)
                 return 0.0
-        if cgroup_v2_dir != "/sys/fs/cgroup":
-            return 0.0
+            prev_usec, prev_ts, cores = prev
+            dt = now - prev_ts
+            if dt >= 0.001:
+                cores = (usage_usec - prev_usec) / (dt * 1_000_000.0)
+                _prev_cpu_samples[key] = (usage_usec, now, cores)
+            # Keep the baseline on closely spaced reads. Reuse only the
+            # last measured cgroup rate, not an unrelated host CPU reading.
+            if cores is None:
+                return 0.0
+            return round(min(100.0, max(0.0, cores / eff_vcpus * 100.0)), 1)
 
     try:
         return round(min(100.0, max(0.0, float(psutil.cpu_percent(interval=None)))), 1)
@@ -783,6 +787,7 @@ def _prime_cpu_counters() -> None:
                 _prev_cpu_samples[("/sys/fs/cgroup", "/sys/fs/cgroup/cpuacct")] = (
                     usage_usec,
                     time.monotonic(),
+                    None,
                 )
     except Exception:
         pass

@@ -1480,6 +1480,16 @@ def _run_extract(GuardedDL, config):
         }
     )
     target_url = _normalize_url_scheme(config["url"])
+    registry_mod = _load_media_registry()
+    if registry_mod is not None:
+        policy = registry_mod.get_host_policy(target_url)
+        hdrs = dict(opts.get("http_headers") or {})
+        if policy.referer and "Referer" not in hdrs:
+            hdrs["Referer"] = policy.referer
+        if policy.origin and "Origin" not in hdrs:
+            hdrs["Origin"] = policy.origin
+        if hdrs:
+            opts["http_headers"] = hdrs
     with GuardedDL(opts) as ydl:
         try:
             info = ydl.extract_info(target_url, download=False)
@@ -1775,6 +1785,8 @@ def _run_download(GuardedDL, config):
         hdrs = dict(opts.get("http_headers") or {})
         if policy.referer and "Referer" not in hdrs:
             hdrs["Referer"] = policy.referer
+        if policy.origin and "Origin" not in hdrs:
+            hdrs["Origin"] = policy.origin
         if hdrs:
             opts["http_headers"] = hdrs
     with GuardedDL(opts) as ydl:

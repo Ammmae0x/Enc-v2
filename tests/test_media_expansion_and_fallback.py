@@ -91,16 +91,26 @@ def test_registry_tiers_disjoint_unique_and_counts():
             seen_all[d] = tier_name
 
     assert set(seen_all) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 864
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 839
     assert len(mr.TIER1_TUBE_DOMAINS) == 58
-    assert len(mr.TIER2_TUBE_DOMAINS) == 148
-    assert len(mr.TIER3_KVS_DOMAINS) == 84
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 534
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 40
+    assert len(mr.TIER2_TUBE_DOMAINS) == 136
+    assert len(mr.TIER3_KVS_DOMAINS) == 83
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 523
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 39
     assert "archive.org" in mr.TIER4_SOCIAL_DOMAINS
     assert "dropbox.com" in mr.TIER5_FILEHOST_DOMAINS
     assert "drive.google.com" in mr.TIER5_FILEHOST_DOMAINS
     assert "bunkr.sx" in mr.BUNKR_DOMAINS
+    # Pruned dead/DRM/preview-only/CF/piracy domains must stay excluded
+    for pruned in (
+        "iceporn.com", "iceporn.club", "nuvid.tv", "nuvid.org", "pornlib.com", "proporn.com",
+        "javtiful.com", "trannytube.tv", "trannytube.net", "hentaihaven.red", "porndig.com",
+        "sex.com", "365.rtvslo.si", "gaia.com", "medici.tv", "c.brightcove.com",
+        "video.antopie.org", "peertube-ktgou-u11537.vm.elestio.app", "peertube.martiabernathey.com",
+        "tube.ar.hn", "videos.kuoushi.com", "peertube.gegeweb.eu", "player.ojamajo.moe",
+        "sxyprn.com", "yourupload.com",
+    ):
+        assert pruned not in mr.ALL_EXTRACTOR_DOMAINS, f"Pruned domain {pruned} unexpectedly present"
 
 
 def test_mirror_map_integrity_and_dedup():
@@ -182,15 +192,20 @@ def test_mirror_map_integrity_and_dedup():
     assert mr.canonicalize_mirror_host("bbc.co.uk") == "bbc.com"
     assert mr.canonicalize_mirror_host("gem.cbc.ca") == "cbc.ca"
     assert mr.canonicalize_mirror_host("video.foxnews.com") == "foxnews.com"
-    assert mr.canonicalize_mirror_host("iceporn.club") == "iceporn.com"
     assert mr.canonicalize_mirror_host("xmegadrive.tv") == "xmegadrive.com"
     assert mr.canonicalize_mirror_host("xozilla.xxx") == "xozilla.com"
     assert mr.canonicalize_mirror_host("hellporno.net") == "hellporno.com"
-    assert mr.canonicalize_mirror_host("nuvid.org") == "nuvid.com"
     assert mr.canonicalize_mirror_host("pornv.org") == "pornv.xxx"
     assert mr.canonicalize_mirror_host("zbporn.tv") == "zbporn.com"
     assert mr.canonicalize_mirror_host("beeg.tv") == "beeg.com"
     assert mr.canonicalize_mirror_host("weibo.cn") == "weibo.com"
+
+    # Zero chained mirrors (A -> B -> C)
+    for alias, target in mr._MIRROR_MAP.items():
+        if alias != target:
+            assert target not in mr._MIRROR_MAP or mr._MIRROR_MAP[target] == target, (
+                f"Chained mirror {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
+            )
 
     # erome.tv is an independent video tube, NOT an alias of erome.com album host.
     assert mr.canonicalize_mirror_host("erome.tv") == "erome.tv"
@@ -267,12 +282,18 @@ def test_social_aliases_shortlinks_canonical_dedup_and_o1_host_matches():
     assert mr.host_matches("", mr.ALL_EXTRACTOR_DOMAINS) is False
     assert mr.host_matches("sub.drive.google.com", mr.TIER5_FILEHOST_DOMAINS_SET) is True
     assert mr.host_matches("google.com", mr.TIER5_FILEHOST_DOMAINS_SET) is False
+    # Bunkr CDN anti-spoof checks
+    assert mr.get_host_policy("https://evilcdn.cr.example.com/v.mp4").tier == "unknown"
+    assert mr.get_host_policy("https://dl.bunkr-evil.com/v.mp4").tier == "unknown"
+    assert mr.get_host_policy("https://fsc2.cdn.cr/v.mp4").tier == "tier5_bunkr"
+    assert mr.get_host_policy("https://dl.bunkr.cr/v.mp4").tier == "tier5_bunkr"
 
 
 def test_required_referer_host_policies_and_archive_preservation():
     expected = {
         "alphaporno.com": ("tier2_tube", "https://www.alphaporno.com"),
         "hellmoms.com": ("tier2_tube", "https://hellmoms.com"),
+        "hellporno.com": ("tier3_kvs", "https://hellporno.com"),
         "hellporno.net": ("tier3_kvs", "https://hellporno.net"),
         "porn00.tv": ("tier2_tube", "https://porn00.tv"),
         "charlierose.com": ("tier4_social", "https://charlierose.com"),
@@ -297,6 +318,13 @@ def test_required_referer_host_policies_and_archive_preservation():
         assert sub_pol.referer == f"{origin}/"
         assert sub_pol.origin == origin
 
+    # yespornplease.sexy stepped down to rc=2 after reproducible HTTP 503 at rc=4
+    ypp = mr.get_host_policy("https://www.yespornplease.sexy/video/12345.html")
+    assert ypp.tier == "tier2_tube"
+    assert ypp.range_connections == 2
+    assert ypp.concurrent_fragments == 4
+    assert ypp.throttle_backoff_s == 2.0
+
     # archive.org stays direct_archive with rc=1 even though registered in TIER4_SOCIAL_DOMAINS.
     arch = mr.get_host_policy("https://archive.org/details/sample")
     assert arch.tier == "direct_archive"
@@ -310,17 +338,14 @@ def test_required_referer_host_policies_and_archive_preservation():
 def test_kvs_fallback_domains_list_integrity():
     expected_new = (
         "alphaporno.com",
+        "alotporn.com",
         "hdporn.video",
-        "iceporn.com",
-        "iceporn.club",
-        "javtiful.com",
+        "hdsex.org",
         "lovehomeporn.com",
-        "nuvid.tv",
         "peekvids.com",
         "playvids.com",
         "tabootube.xxx",
         "theclassicporn.com",
-        "trannytube.tv",
         "zbporn.com",
         "livestreamfails.com",
         "loom.com",
@@ -335,13 +360,9 @@ def test_kvs_fallback_domains_list_integrity():
         "fullxcinema.com",
         "gaytube.com",
         "megatube.xxx",
-        "nuvid.org",
-        "pornlib.com",
-        "proporn.com",
         "shemale6.com",
         "shemalestube.com",
         "strip2.co",
-        "trannytube.net",
         "zbporn.tv",
     )
     for host in expected_new:
@@ -360,6 +381,13 @@ def test_kvs_fallback_domains_list_integrity():
         "bravoporn.com",
         "camwhores.art",
         "drive.google.com",
+        "iceporn.com",
+        "nuvid.tv",
+        "javtiful.com",
+        "pornlib.com",
+        "proporn.com",
+        "trannytube.tv",
+        "trannytube.net",
     ):
         assert protected not in ea._KVS_FALLBACK_DOMAINS
 
@@ -400,6 +428,15 @@ def test_kvs_fallback_domains_list_integrity():
         ("Funny Dog Gif - 9GAG", "Funny Dog Gif"),
         ("Indie Game Devlog - Niconico Video", "Indie Game Devlog"),
         ("Anime Clip - bilibili.tv", "Anime Clip"),
+        # Forensic audit leftover branding cleanups
+        ("Stunning 4K Sex Videos - Ultra HD Porn at Anysex.com", "Stunning 4K Sex Videos"),
+        ("Sample Clip - Ebony 8", "Sample Clip"),
+        ("Sample Compilation - fetishshrine.com - Fetish Shrine", "Sample Compilation"),
+        ("A Few of My Favorite [Python] Things - InfoQ", "A Few of My Favorite [Python] Things"),
+        ("How To Give a Tutorial - LitTV", "How To Give a Tutorial"),
+        ("Delightful Clip | PornGem", "Delightful Clip"),
+        ("POV Selfie | Thothub.", "POV Selfie"),
+        ("TS Scene | xShemale.tv", "TS Scene"),
     ],
 )
 def test_newly_observed_site_branding_suffix_stripping(raw_title: str, expected: str):
@@ -743,3 +780,140 @@ def test_generic_fallback_run_download_invokes_process_ie_result(tmp_path, monke
     assert events and events[0][0] == "result"
     assert events[0][1]["title"] == "DL Fallback Hit"
 
+
+# ---------------------------------------------------------------------------
+# 5. Forensic QA regression tests (preview loops, path heights, SSRF, headers)
+# ---------------------------------------------------------------------------
+
+
+def test_extract_html5_filters_preview_loops_and_ignores_fake_path_heights():
+    page_html = (
+        '<title>Full HD Video</title>'
+        '<video src="https://g0.cdn.example/media/videos/tmb/4602973/4602973.mp4"></video>'
+        '<script>'
+        'var p1 = "https://cdn.example/25789/preview/3812a2a3934537f23395996dba1e5063.mp4";'
+        'var p2 = "https://image-cdn.example/previewclips/2025/04/547715/clips/547715_1.mp4";'
+        'var p3 = "https://thumb.example/xc/AB/heat-preview/fh_heatmap_preview_v6.mp4";'
+        'var p4 = "https://preview.example/543000/543810/543810_pr640.mp4";'
+        'var p5 = "https://cdn.example/storage/2026/12/10/item/preview.mp4";'
+        'var p6 = "https://cdn.example/254470/preview_240p.mp4";'
+        'var real1 = "https://cdn.example/censored/2026/338599_REBD-788.mp4";'
+        'var real2 = {video_url: "https://cdn.example/get_file/28/tok/606000/606293/606293_720.mp4/?v-acctoken=1"};'
+        'var hls = "https://cdn.example/stream/1080p/index.m3u8";'
+        '</script>'
+    )
+    parsed = ea.extract_html5_or_kvs_sources(page_html, "https://example.org/videos/1")
+    urls = [f["url"] for f in parsed["formats"]]
+    # All hover/preview/tmb/heat-preview loops must be dropped.
+    assert not any(
+        bad in u
+        for u in urls
+        for bad in ("/tmb/", "/preview/", "/previewclips/", "heat-preview", "preview.example", "preview.mp4", "preview_240p")
+    )
+    by_url = {f["url"]: f for f in parsed["formats"]}
+    # Year `2026` and JAV code `788` must NOT become fake video height.
+    assert "height" not in by_url["https://cdn.example/censored/2026/338599_REBD-788.mp4"]
+    # Explicit leaf height `_720.mp4` and `1080p` HLS token still parse accurately.
+    assert by_url["https://cdn.example/get_file/28/tok/606000/606293/606293_720.mp4/?v-acctoken=1"]["height"] == 720
+    assert by_url["https://cdn.example/stream/1080p/index.m3u8"]["height"] == 1080
+    assert parsed["formats"][-1]["height"] == 1080
+
+
+def test_adapter_ssrf_and_scheme_hardening():
+    # ChibisafeAlbumIE._parse_api_album must reject non-HTTP(S) and private/loopback URLs.
+    ie = ea.ChibisafeAlbumIE.__new__(ea.ChibisafeAlbumIE)
+    ie._downloader = None
+    payload = {
+        "name": "Mixed",
+        "files": [
+            {"url": "javascript:alert(1).mp4", "name": "evil.mp4"},
+            {"url": "file:///etc/passwd.mp4", "name": "file.mp4"},
+            {"url": "http://127.0.0.1:8080/internal.mp4", "name": "local.mp4"},
+            {"url": "https://cdn.safe.moe/ok_clip.mp4", "name": "ok_clip.mp4"},
+        ],
+    }
+    res = ie._parse_api_album(payload, "safe.moe", "ALB1")
+    assert res is not None
+    assert [e["url"] for e in res["entries"]] == ["https://cdn.safe.moe/ok_clip.mp4"]
+
+    # _archive_video_attachments must reject protocol-relative // and private IPs, allow uppercase HTTPS.
+    post = {
+        "file": {"path": "//evil.example/a.mp4", "name": "bad1.mp4"},
+        "attachments": [
+            {"path": "http://169.254.169.254/latest.mp4", "name": "bad2.mp4"},
+            {"server": "HTTPS://n1.coomer.st", "path": "/data/ab/cd/ok.mp4", "name": "ok.mp4"},
+        ],
+    }
+    atts = ea._archive_video_attachments(post, "coomer.st")
+    assert [a["url"] for a in atts] == ["HTTPS://n1.coomer.st/data/ab/cd/ok.mp4"]
+
+    # MediaFireIE must raise PermissionError if page injects a private download link.
+    mf = ea.MediaFireIE.__new__(ea.MediaFireIE)
+    mf._downloader = None
+    mf.get_param = lambda k, default=None: {}
+    mf._download_webpage = lambda *a, **kw: '<a id="downloadButton" href="http://127.0.0.1/secret.mp4">Download</a>'
+    with pytest.raises(PermissionError, match="Destination blocked"):
+        mf._real_extract("https://www.mediafire.com/file/abc123def/secret.mp4/file")
+
+
+def test_worker_forwards_host_policy_referer_and_origin_in_extract_and_download(tmp_path, monkeypatch):
+    # Built-in extractor short-video-ID failure is eligible for safe KVS/HTML5 fallback.
+    assert ea.is_generic_fallback_eligible(
+        DownloadError("ERROR: [PeekVids] BSyLMbN0YCd: Unable to extract short video ID")
+    ) is True
+
+    # _run_extract must forward BOTH Referer and Origin from HostPolicy (e.g. hellporno.com).
+    seen_extract_opts = []
+
+    class _ExtractDL:
+        def __init__(self, opts):
+            seen_extract_opts.append(opts)
+            self.params = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            return {
+                "id": "hp1",
+                "title": "Sample",
+                "extractor": "HellPorno",
+                "webpage_url": url,
+                "formats": [{"url": "https://cdn.example/hp.mp4", "ext": "mp4"}],
+            }
+
+    with patch.object(yw, "emit_event"):
+        yw._run_extract(_ExtractDL, {"url": "https://hellporno.com/videos/sample-1/"})
+    assert seen_extract_opts[0]["http_headers"]["Referer"] == "https://hellporno.com/"
+    assert seen_extract_opts[0]["http_headers"]["Origin"] == "https://hellporno.com"
+
+    # _run_download must also forward Origin alongside Referer.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "media.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    seen_dl_opts = []
+
+    class _DlOptsSpy:
+        def __init__(self, opts):
+            seen_dl_opts.append(opts)
+            self.params = opts
+            self.recorded_meta = {"id": "hp1", "extractor": "HellPorno", "title": "Sample", "uploader": "", "duration": None, "height": 720}
+            self.recorded_formats = [{"format_id": "http-720", "ext": "mp4", "vcodec": "h264", "acodec": "aac", "protocol": "https", "height": 720}]
+            self.deferred_merge_files = []
+            self._download_mode = "http-stream"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            return 0
+
+    with patch.object(yw, "emit_event"):
+        yw._run_download(_DlOptsSpy, {"url": "https://hellporno.com/videos/sample-1/", "height": "best"})
+    assert seen_dl_opts[0]["http_headers"]["Referer"] == "https://hellporno.com/"
+    assert seen_dl_opts[0]["http_headers"]["Origin"] == "https://hellporno.com"

@@ -387,6 +387,13 @@ async def probe_media_profile(
                 (profile["duration"] > 0.0 or profile["streams"])
                 and await file_io(_cache_key, raw_path, _probe_tag) == current_key
             ):
+                # A freshly verified identity supersedes old versions of
+                # this canonical path. They can no longer be cache hits, yet
+                # a growing/replaced file can otherwise displace unrelated
+                # live profiles and retain a full LRU of obsolete metadata.
+                for stale in tuple(_PROFILE_CACHE):
+                    if stale[0] == current_key[0] and stale[1:-1] != current_key[1:-1]:
+                        _PROFILE_CACHE.pop(stale, None)
                 _PROFILE_CACHE[current_key] = profile
                 _PROFILE_CACHE.move_to_end(current_key)
                 while len(_PROFILE_CACHE) > _CACHE_MAX:

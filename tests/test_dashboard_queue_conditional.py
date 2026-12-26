@@ -1,5 +1,6 @@
 """Large queue polling avoids resending or rendering unchanged queue snapshots."""
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -11,6 +12,27 @@ from aiohttp.test_utils import TestClient, TestServer
 from bot.config import _bot
 from bot.web import api
 from bot.web.server import create_app
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"revision": 1, "items": []},
+    {"revision": 2, "items": [{"name": "Fixture \"雪\".mkv", "ladder": [720, 480]}]},
+])
+def test_queue_preencoded_response_preserves_exact_serialization(payload):
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    token = hashlib.sha256(encoded).hexdigest()
+    result = api._queue_conditional_payload(payload, None)
+    expected = {**payload, "snapshot_token": token}
+    assert result == expected
+    assert type(result.serialized_bytes) is bytes
+    assert result.serialized_bytes == json.dumps(
+        expected, separators=(",", ":")
+    ).encode("utf-8")
+    unchanged = api._queue_conditional_payload(payload, token)
+    assert unchanged.serialized_bytes == json.dumps(
+        {"unchanged": True, "snapshot_token": token}, separators=(",", ":")
+    ).encode("utf-8")
 
 
 @pytest.mark.asyncio

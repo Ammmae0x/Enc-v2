@@ -659,7 +659,9 @@ def _queue_conditional_payload(payload, since):
         return _PreEncodedJSON(unchanged, json.dumps(unchanged, separators=(",", ":")).encode("utf-8"))
     if serialized.endswith(b"}") and serialized != b"{}":
         token_suffix = f',"snapshot_token":{json.dumps(token)}}}'.encode()
-        merged_bytes = serialized[:-1] + token_suffix
+        # A bytes slice would copy every row before concatenation copies it
+        # again. Join the buffer view directly into the final response.
+        merged_bytes = b"".join((memoryview(serialized)[:-1], token_suffix))
     elif serialized == b"{}":
         merged_bytes = f'{{"snapshot_token":{json.dumps(token)}}}'.encode()
     else:

@@ -145,8 +145,7 @@ def load_historical_priors(
 ) -> dict[str, dict[str, Any]]:
     """Build empirical priors; a single-decision lookup aggregates only its own bucket."""
     if records is None:
-        snap = history_utils.dashboard_history_snapshot()
-        records = snap.get("records") or []
+        records = history_utils.history_records_snapshot()
     buckets: dict[str, dict[str, Any]] = {}
     target = only_key.split("|") if only_key is not None else None
     if target is not None and len(target) != 5:

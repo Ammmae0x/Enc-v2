@@ -53,11 +53,12 @@ async def report_cancelled_queue_save(notify):
     """Place outside the queue locks so a slow Telegram reply cannot stall writers."""
     try:
         yield
-    except asyncio.CancelledError:
-        try:
-            await notify()
-        except Exception:
-            LOGS.warning("Could not report cancelled queue save", exc_info=True)
+    except asyncio.CancelledError as exc:
+        if getattr(exc, "outcome", "failed") == "failed":
+            try:
+                await notify()
+            except Exception:
+                LOGS.warning("Could not report cancelled queue save", exc_info=True)
         raise
 
 
@@ -111,10 +112,16 @@ class QueueSnapshot:
     async def persist(self, save, *, finalize_removals=True):
         try:
             saved = await save() is not False
-        except asyncio.CancelledError:
-            self.restore()
+        except asyncio.CancelledError as exc:
+            outcome = getattr(exc, "outcome", "failed")
+            if outcome == "failed":
+                self.restore()
+            elif outcome == "committed" and finalize_removals:
+                await self.publish_removals()
             raise
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "outcome", None) == "unknown":
+                raise
             LOGS.exception("Queue persistence failed")
             saved = False
         if saved:

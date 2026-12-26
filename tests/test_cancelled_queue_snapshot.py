@@ -95,3 +95,101 @@ async def test_cancelled_mutation_is_not_committed_by_older_writer(
         assert not fresh.read("batches")
     finally:
         fresh.close()
+
+
+@pytest.mark.parametrize("case", ["before", "once", "twice", "failure", "unknown"])
+@pytest.mark.parametrize("paired", [False, True])
+async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
+    import threading
+    import pickle
+
+    started, release = threading.Event(), threading.Event()
+    primary = {}
+    writes = []
+
+    def update(query, doc, upsert):
+        writes.append(doc)
+        started.set()
+        assert release.wait(3)
+        if case == "failure":
+            raise ValueError("rejected")
+        if case == "unknown" and len(writes) == 1:
+            raise TimeoutError()
+        primary.update(doc["$set"])
+
+    monkeypatch.setattr(db_utils, "database", True)
+    monkeypatch.setattr(db_utils, "_unsettled", {}, raising=False)
+    monkeypatch.setattr(db_utils, "queuedb", SimpleNamespace(
+        update_one=update, find_one=lambda *_: primary))
+    _bot.queue.clear()
+    save = db_utils.save2db_queue_and_batches if paired else db_utils.save2db
+
+    async def insert():
+        async with queue_lock, batch_lock:
+            before = QueueSnapshot(batches=True)
+            _bot.queue[ADDED] = job("new")
+            _bot.queue_meta[ADDED] = {"priority": 1}
+            return await before.persist(save)
+
+    lock = db_utils._get_db_write_lock("queue")
+    if case == "before":
+        await lock.acquire()
+    task = asyncio.create_task(insert())
+    if case == "before":
+        await wait_for_queue_snapshot(1)
+    else:
+        assert await asyncio.to_thread(started.wait, 2)
+    task.cancel()
+    await asyncio.sleep(0)
+    if case == "twice":
+        task.cancel()
+        await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    if case == "before":
+        lock.release()
+    if case == "unknown":
+        assert ADDED in _bot.queue
+        assert await save() is False
+        assert len(writes) == 1
+        primary.update(writes[0]["$set"])
+        assert await save()
+    expected = int(case not in ("failure", "before"))
+    assert len(_bot.queue) == len(_bot.queue_meta) == expected
+    assert len(pickle.loads(primary["queue"]) if primary else {}) == expected
+    for store in (["queue", "batches"] if paired else ["queue"]):
+        assert bool(db_utils._db_written_seq.get(store)) == bool(expected)
+
+
+async def test_failed_mirror_retries_latest_after_task_exit(monkeypatch, tmp_path):
+    monkeypatch.setattr(db_utils, "database", True)
+    monkeypatch.setattr(db_utils, "_mirror_states", {}, raising=False)
+    old, release = asyncio.Event(), asyncio.Event()
+    path = tmp_path / "presets.json"
+    available = False
+
+    async def write(value, db):
+        if value == "old":
+            old.set()
+            await release.wait()
+        elif not available:
+            return False
+        path.write_text(value)
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", write)
+    db_utils.schedule_mongo_mirror("old", "presets")
+    await old.wait()
+    db_utils.schedule_mongo_mirror("latest", "presets")
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(*db_utils._PENDING_MIRRORS)
+    await asyncio.sleep(0)
+    assert not db_utils._PENDING_MIRRORS
+    assert not await db_utils.flush_mongo_mirrors()
+    assert db_utils.mongo_mirror_status("presets") == "pending"
+    available = True
+    assert await db_utils.flush_mongo_mirrors()
+    assert path.read_text() == "latest"
+    assert db_utils.mongo_mirror_status("presets") == "acknowledged"

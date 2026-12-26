@@ -10,6 +10,7 @@ async def deliver(ctx: tc.TranscodeJob):
     remember_pair(ctx)
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
+        run_post_tasks,
         UploadJobContext,
         is_pipeline_overlap_enabled,
         isolate_thumb_for_upload,
@@ -1014,20 +1015,14 @@ async def deliver(ctx: tc.TranscodeJob):
                     if _shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
                         await _run_auto_sheet()
 
-                # Keep factories, not live coroutines: cancellation of a
-                # serialized step must not leave later steps unawaited.
-                post_steps = [_gated_gallery]
+                post_tasks = [_gated_gallery]
                 if want_sample:
-                    post_steps.append(_gated_sample)
+                    post_tasks.append(_gated_sample)
                 if want_sheet:
-                    post_steps.append(_gated_sheet)
+                    post_tasks.append(_gated_sheet)
                 if _want_dl_mi and not _mi_fetched:
-                    post_steps.append(_fetch_dl_mi)
-                if len(post_steps) == 1 or _serialize_s3:
-                    for step in post_steps:
-                        await step()
-                else:
-                    await tc.asyncio.gather(*(step() for step in post_steps))
+                    post_tasks.append(_fetch_dl_mi)
+                await run_post_tasks(post_tasks, _serialize_s3)
                 # Other optional work may have released memory while the
                 # output is still owned by this job. Recheck once, without
                 # relaxing the safety gate or waiting another 20 seconds.

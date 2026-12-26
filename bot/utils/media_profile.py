@@ -434,7 +434,62 @@ async def _probe_media_uncached(
             raise
         LOGS.debug(f"[media_profile] ffprobe failed for {raw_path}: {exc}")
         return parse_ffprobe_payload({}, raw_path)
-    return parse_ffprobe_payload(payload, raw_path)
+    profile = parse_ffprobe_payload(payload, raw_path)
+    fmt = profile["format"]
+    if "matroska" in str(fmt.get("format_name", "")) and "://" not in raw_path:
+        try:
+            async with asyncio.timeout(4 if timeout is None else min(4, timeout)):
+                await _probe_delayed_matroska_pictures(profile, probe_arg)
+        except TimeoutError:
+            pass
+    return profile
+
+
+async def _probe_delayed_matroska_pictures(profile, path):
+    """Bound packet reads around delayed tracks without decoding the video."""
+    from bot.utils.media_sampling import run
+    from bot.utils.media_timing import measured_picture_span
+
+    async def packets(index, interval):
+        try:
+            output = await run(
+                "-protocol_whitelist", "file", "-select_streams", str(index),
+                "-read_intervals", interval, "-show_packets",
+                "-show_entries", "packet=pts_time,duration_time", "-of", "json", path,
+                probe=True, required=True, timeout=2,
+            )
+            return json.loads(output).get("packets", [])
+        except (OSError, ValueError, RuntimeError, TimeoutError):
+            return []
+
+    for track in profile["video_streams"][:8]:
+        start, length = measured_picture_span(profile, track)
+        if not start or length or type(track.get("index")) is not int:
+            continue
+        origin = float(profile["format"]["start_time"])
+        first_pts = origin + start
+        hint = _tagged_duration(track.get("tags")) or profile["duration"]
+        # A Matroska tag can be an absolute end or a relative duration.
+        # Try the earliest plausible ending first, then the alternate.
+        first = await packets(track["index"], "%+#64")
+        head = [float(p["pts_time"]) for p in first if p.get("pts_time") not in (None, "N/A")]
+        if head:
+            first_pts = min(head)
+        seek_points = sorted({max(first_pts, end_hint - 3)
+                              for end_hint in (hint, first_pts + hint) if end_hint > first_pts})
+        if first_pts not in seek_points:
+            seek_points.append(first_pts)
+        for seek in seek_points:
+            tail = await packets(track["index"], f"{seek:.3f}%+#1024")
+            if not tail or len(tail) >= 1024:
+                continue
+            track_end = max((
+                float(p["pts_time"]) + _parse_pos_float(p.get("duration_time"))
+                for p in tail if p.get("pts_time") not in (None, "N/A")
+            ), default=0)
+            if track_end > first_pts:
+                track["picture_duration"] = track_end - first_pts
+                break
 
 
 def _recommend_preset_for_inspection(

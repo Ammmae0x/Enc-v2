@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import math
+import secrets
 import threading
 import time
 from array import array
@@ -702,7 +703,7 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             )
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
-        return {"ok": True, "preset": entry, "validation": detail}
+        return {"ok": True, "preset": entry, "validation": detail, "durability": db_utils.mongo_mirror_status("presets")}
 
     if action == "delete":
         if data.get("confirm") is not True:
@@ -719,7 +720,7 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
                 raise APIError(f"Preset {norm_name!r} not found", 404)
 
         await backup_utils.change_config("presets", delete)
-        return {"ok": True, "name": norm_name}
+        return {"ok": True, "name": norm_name, "durability": db_utils.mongo_mirror_status("presets")}
 
     raise web.HTTPNotFound()
 
@@ -963,10 +964,25 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
                 allow_nan=False,
             )
             with tempfile.SpooledTemporaryFile(max_size=512 * 1024) as spooled:
+                expanded_bytes = 1  # Final newline.
                 with gzip.GzipFile(fileobj=spooled, mode="wb", compresslevel=5) as gz:
                     for chunk in encoder.iterencode(data):
-                        gz.write(chunk.encode("utf-8"))
+                        encoded = chunk.encode("utf-8")
+                        expanded_bytes += len(encoded)
+                        gz.write(encoded)
                     gz.write(b"\n")
+                compressed_bytes = spooled.tell()
+                if expanded_bytes > _MAX_BACKUP:
+                    raise APIError(
+                        f"Backup expands to {expanded_bytes} bytes, above the dashboard restore limit of "
+                        f"{_MAX_BACKUP}. Use /qexport for Telegram recovery.", 413
+                    )
+                if compressed_bytes > _MAX_BACKUP - _RESTORE_MULTIPART_RESERVE:
+                    raise APIError(
+                        f"Compressed backup is {compressed_bytes} bytes and exceeds the dashboard multipart "
+                        f"budget of {_MAX_BACKUP - _RESTORE_MULTIPART_RESERVE}. Use /qexport for Telegram recovery.",
+                        413,
+                    )
                 spooled.seek(0)
                 return spooled.read()
 
@@ -997,6 +1013,7 @@ async def build_gzip_backup() -> tuple[bytes, str]:
 
 
 _MAX_BACKUP = 8 << 20
+_RESTORE_MULTIPART_RESERVE = 4096
 _RESTORE_CHUNK_BYTES = 65536
 
 
@@ -1048,7 +1065,7 @@ async def restore_upload(request):
     while part := await reader.next():
         if not hasattr(part, "filename"):
             raise APIError("Nested multipart uploads are not supported", 400)
-        if part.name not in ("file", "mode", "dry_run", "confirm") or part.name in fields:
+        if part.name not in ("file", "mode", "dry_run", "confirm", "confirm_empty") or part.name in fields:
             raise APIError("Unexpected upload field")
         if part.name == "file":
             filename = (part.filename or "").lower()
@@ -1066,6 +1083,11 @@ async def restore_upload(request):
     if dry_run == "false" and fields.get("confirm") != "true":
         raise APIError("Confirm the restore first")
     bundle = fields["file"]
+    if mode == "replace" and not bundle["queue_present"]:
+        raise APIError("A backup without a queue list supports merge only.", 400)
+    empty = mode == "replace" and not bundle["queue"]
+    if empty and dry_run == "false" and fields.get("confirm_empty") != "true":
+        raise APIError("Explicitly confirm removal of all idle jobs.", 400)
     from .intake import resolve_and_validate_public_http_url
 
     async def _check_entry_url(entry_obj):
@@ -1094,8 +1116,8 @@ async def restore_upload(request):
                 await _check_entry_url(rec["job_entry"])
         if dry_run == "true":
             preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
-            return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}
-        summary = await backup_utils.restore_portable_backup(bundle, mode=mode)
+            return {"ok": True, "dry_run": True, "mode": mode, "preview": preview, "empty_replace": empty}
+        summary = await backup_utils.restore_portable_backup(bundle, mode=mode, confirm_empty=empty)
         return {"ok": True, "dry_run": False, "summary": summary}
     finally:
         fields.clear()
@@ -1204,6 +1226,10 @@ def _parse_optional_mb_bound(data: dict[str, Any], key: str) -> int | None:
     return int(num * 1048576)
 
 
+_delete_reviews: dict[str, tuple[float, tuple]] = {}
+_preview_clock = time.monotonic
+
+
 async def bulk_remove_queue(data: dict[str, Any], *, save_fn=None) -> dict[str, Any]:
     """Preview or atomically delete pending jobs matching host/contains/size filters."""
     from bot import batch_lock, queue_lock
@@ -1261,35 +1287,43 @@ async def bulk_remove_queue(data: dict[str, Any], *, save_fn=None) -> dict[str, 
                 return False
         return True
 
-    if dry_run:
-        async with queue_lock:
-            protected = get_protected_qids(_bot.queue, include_slot_zero=not _bot.paused)
-            matched_names = [
-                str(entry[0]) if isinstance(entry, (list, tuple)) and entry else str(qid)
-                for qid, entry in _bot.queue.items()
-                if qid not in protected and _matches(entry, _bot.queue_meta.get(qid))
-            ]
-            rev = _bot.queue_version
-        return {
-            "ok": True,
-            "dry_run": True,
-            "matched_count": len(matched_names),
-            "sample_names": matched_names[:10],
-            "revision": rev,
-        }
-
+    filters = target_host, target_contains, min_bytes, max_bytes
     saver = save_fn if save_fn is not None else db_utils.save2db_queue_and_batches
     async with queue_lock, batch_lock:
-        if "revision" in data:
-            rev_req = data.get("revision")
-            if type(rev_req) is not int or rev_req != _bot.queue_version:
-                raise web.HTTPConflict()
         protected = get_protected_qids(_bot.queue, include_slot_zero=not _bot.paused)
-        matched_keys = [
-            qid
-            for qid, entry in list(_bot.queue.items())
+        matched_keys = tuple(
+            qid for qid, entry in _bot.queue.items()
             if qid not in protected and _matches(entry, _bot.queue_meta.get(qid))
-        ]
+        )
+        rev = _bot.queue_version
+        review = (filters, rev, matched_keys)
+        now = _preview_clock()
+        while _delete_reviews:
+            oldest = next(iter(_delete_reviews))
+            if _delete_reviews[oldest][0] > now:
+                break
+            del _delete_reviews[oldest]
+        if dry_run:
+            token = secrets.token_urlsafe(24)
+            if len(_delete_reviews) >= 64:
+                del _delete_reviews[next(iter(_delete_reviews))]
+            _delete_reviews[token] = (now + 300, review)
+            return {
+                "ok": True,
+                "dry_run": True,
+                "matched_count": len(matched_keys),
+                "sample_names": [
+                    str(entry[0]) if isinstance(entry := _bot.queue[qid], (list, tuple)) and entry else str(qid)
+                    for qid in matched_keys[:10]
+                ],
+                "revision": rev,
+                "preview_token": token,
+            }
+        token = data.get("preview_token")
+        record = _delete_reviews.pop(token, None) if isinstance(token, str) else None
+        if (not record or record[1] != review or type(data.get("revision")) is not int
+                or data["revision"] != rev):
+            raise web.HTTPConflict()
         if not matched_keys:
             return {
                 "ok": True,

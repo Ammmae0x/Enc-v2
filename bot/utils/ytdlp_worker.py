@@ -1576,9 +1576,12 @@ def _run_extract(GuardedDL, config):
     s_idx = (start - 1) if start else 0
     e_idx = end if end is not None else len(entries)
     selected = entries[s_idx:e_idx]
+    if end is not None and len(entries) >= end and order == "as-listed":
+        truncated = False
     if len(selected) > max_items:
         truncated = True
         selected = selected[:max_items]
+    remaining = {"start": s_idx + len(selected) + 1, "end": end} if truncated else None
 
     emit_event(
         "result",
@@ -1589,6 +1592,7 @@ def _run_extract(GuardedDL, config):
             "extractor": fallback_extractor[:80],
             "total_discovered": total_discovered,
             "truncated": truncated,
+            "remaining": remaining,
             "items": selected,
         },
     )
@@ -1956,6 +1960,11 @@ def main():
                 "failed": "yt-dlp failed to fetch media",
             }[code]
             payload = {"code": code, "message": safe_msg}
+            info = getattr(exc, "exc_info", None)
+            cause = (info[1] if isinstance(info, tuple) and len(info) > 1 else None) or exc.__cause__
+            status = getattr(cause, "status", None) or getattr(cause, "code", None)
+            if type(status) is int and 100 <= status <= 599:
+                payload["http_status"] = status
             detail = _sanitize_detail(msg, max_len=300)
             if detail:
                 payload["detail"] = detail

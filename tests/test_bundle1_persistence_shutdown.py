@@ -318,7 +318,7 @@ async def test_f10_schedule_mongo_mirror_logs_error_and_on_termination_flushes_m
         await db_utils.flush_mongo_mirrors(timeout=1.0)
 
     assert len(db_utils._PENDING_MIRRORS) == 0
-    assert any("Mongo mirror failed for 'settings'" in m and "mongo down" in m for m in warn_msgs)
+    assert any("Mongo mirror failed for 'settings'" in m and "RuntimeError" in m for m in warn_msgs)
 
     # Part B: on_termination awaits flush_mongo_mirrors so in-flight mirror completes before shutdown finishes
     mirror_gate = asyncio.Event()

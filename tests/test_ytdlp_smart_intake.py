@@ -314,14 +314,16 @@ async def test_extract_collection_cancel_cleans_temp_dir_and_kills(monkeypatch, 
     monkeypatch.setattr(yt, "resolve_and_validate_public_http_url", AsyncMock(return_value=PLAYLIST_URL))
     monkeypatch.setattr(yt.importlib.util, "find_spec", lambda _: object())
     created = []
-    real_mkdtemp = yt.tempfile.mkdtemp
+    import tempfile
+
+    real_mkdtemp = tempfile.mkdtemp
 
     def track_mkdtemp(*args, **kwargs):
         d = real_mkdtemp(dir=str(tmp_path), prefix=".yt-ext-")
         created.append(Path(d))
         return d
 
-    monkeypatch.setattr(yt.tempfile, "mkdtemp", track_mkdtemp)
+    monkeypatch.setattr(tempfile, "mkdtemp", track_mkdtemp)
     proc = SimpleNamespace(
         returncode=None,
         stdin=Mock(write=Mock(), drain=AsyncMock(), close=Mock()),

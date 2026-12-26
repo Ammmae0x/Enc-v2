@@ -107,7 +107,7 @@ async def test_config_and_restore_mongo_mirrors(monkeypatch):
         "version": 1,
         "settings": {"quiet_mode": True},
     }
-    await backup.restore_backup_payload(payload, mode="replace")
+    await backup.restore_backup_payload(payload, mode="merge")
     await db.flush_mongo_mirrors()
     assert [call.args[1] for call in mirror.await_args_list] == ["settings", "settings"]
 

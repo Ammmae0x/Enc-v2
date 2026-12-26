@@ -484,12 +484,12 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(requests.at(-1).payload.force,true);
  assert.equal(requests.at(-1).payload.expand_collections,false);
  complete({total_submitted:3,enqueued:1,duplicates_skipped:0,collections_expanded:0,invalid_count:1,errors:[{index:2,url:invalid,reason:"Invalid URL"}],
-  review_count:1,review:[{index:1,mode:"collection",reason:"Collection requires individual review"}]});
+  review_count:1,review:[{index:1,mode:"collection",partial:true,selected:1,remaining:{start:2,end:null},reason:"Selected 1 collection item"}]});
  await bulkSubmit;
  assert.equal(vars.S.qAddOpen,true);
  assert.equal(bulkField().value,collection+"\n"+invalid,"only unresolved lines are retained, without truncation");
  assert.match(notice,/1 need review/);
- assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Collection requires individual review")));
+ assert.ok(walk($( "view-root")).some(n=>n.textContent.includes("Selected 1 collection item")));
  // Opt-in Expand collections sends expand_collections:true, disables while busy, and summarizes expanded collections.
  const expandCheckboxes = () => walk($("view-root")).filter(n=>n.tag==="input" && n.type==="checkbox");
  assert.equal(expandCheckboxes().length,2);
@@ -846,7 +846,7 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  await firstPreview;
  assert.equal(del.disabled,true,"a late preview cannot enable deletion for edited filters");
 
- vars.req=async()=>({matched_count:1,revision:101});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:101});
  await preview.click();
  assert.equal(del.disabled,false);
  let confirmDelete;
@@ -858,7 +858,7 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  confirmDelete(true);await confirmed;
  assert.equal(deletions.length,0,"edited filters invalidate a pending confirmation");
 
- vars.req=async()=>({matched_count:1,revision:101});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:101});
  await preview.click();
  const changed=del.click();
  vars.draw({...data,items:movable,revision:102});
@@ -866,13 +866,17 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  confirmDelete(true);await changed;
  assert.equal(deletions.length,0,"changed queue requires a fresh preview");
 
- vars.req=async()=>({matched_count:1,revision:102});
+ vars.req=async()=>({preview_token:"token",matched_count:1,revision:102});
  await preview.click();
  assert.equal(del.disabled,false);
+ vars.draw({...data,items:movable,revision:102,paused:true});
+ assert.equal(del.disabled,true);
+ await preview.click();
  const valid=del.click();
  confirmDelete(true);await valid;
  assert.equal(deletions.length,1);
  assert.equal(deletions[0][0],"/api/queue/bulk_remove");
+ assert.equal(deletions[0][1].preview_token,"token");
  assert.equal(deletions[0][1].host,"third.invalid");
  assert.equal(deletions[0][1].revision,102,"apply is bound to the confirmed preview revision");
  assert.equal(del.disabled,true,"completed operation clears preview");

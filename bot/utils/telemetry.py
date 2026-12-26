@@ -532,6 +532,33 @@ def reclaim_memory(reason: str = "") -> dict[str, Any]:
     }
 
 
+def read_process_counts(proc_self="/proc/self") -> tuple[int | None, int | None]:
+    """Count direct children across Linux threads and this process's open descriptors."""
+    from pathlib import Path
+
+    root = Path(proc_self)
+    try:
+        children = set()
+        with os.scandir(root / "task") as threads:
+            for thread in threads:
+                try:
+                    with open(Path(thread.path) / "children", encoding="ascii") as stream:
+                        children.update(stream.read().split())
+                except FileNotFoundError:
+                    continue
+        child_count = len(children)
+    except OSError:
+        child_count = None
+    try:
+        with os.scandir(root / "fd") as descriptors:
+            fd_count = sum(1 for _ in descriptors)
+        if str(root) == "/proc/self":
+            fd_count = max(0, fd_count - 1)  # Exclude the directory iterator itself.
+    except OSError:
+        fd_count = None
+    return child_count, fd_count
+
+
 def is_low_ram_container() -> bool:
     """Return True on Railway or when an explicit cgroup memory limit is <= 1 GiB."""
     if getattr(conf, "IS_RAILWAY", False):

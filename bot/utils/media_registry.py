@@ -1923,7 +1923,7 @@ def looks_like_image_magic(head: bytes) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def classify_media_error(message: str = "", detail: str = "", code: str = "") -> dict[str, str]:
+def classify_media_error(message: str = "", detail: str = "", code: str = "", *, http_status: int | None = None) -> dict[str, str]:
     """Map raw extractor/HTTP errors to clean actionable categories for Dashboard & Telegram."""
     low = f"{code} {message} {detail}".lower()
 
@@ -1947,7 +1947,10 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "") ->
             "category": "height_cap",
             "summary": "Video resolution exceeds the requested quality cap.",
         }
-    if any(k in low for k in ("geo", "not available in your country", "region", "country block", "blocked in your")):
+    geo = re.search(r"\b(?:geo[- ]?(?:blocked|restricted|restriction)|"
+                    r"(?:unavailable|not available|blocked) in (?:your|this) (?:country|region)|"
+                    r"country block(?:ed|ing)?)\b", low)
+    if geo:
         return {
             "category": "geo_blocked",
             "summary": "Geo-blocked — this video is unavailable from the server's region.",
@@ -1962,17 +1965,26 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "") ->
             "category": "cookie_required",
             "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
         }
-    if any(k in low for k in ("429", "too many requests", "rate limit", "quota", "bandwidth limit", "503", "service unavailable")):
+    status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
+    if status in (429, 503) or (status is None and (
+        re.search(r"\b(?:429|503)\b", low) or any(k in low for k in (
+            "too many requests", "rate limit", "quota", "bandwidth limit", "service unavailable",
+        ))
+    )):
         return {
             "category": "rate_limited",
             "summary": "Rate-limited or quota exceeded by host — retry shortly.",
         }
-    if any(k in low for k in ("404", "not found", "expired", "410", "removed", "deleted", "gone", "does not exist")):
+    if status in (404, 410) or (status is None and (
+        re.search(r"\b(?:404|410)\b", low) or any(k in low for k in (
+            "not found", "expired", "removed", "deleted", "gone", "does not exist",
+        ))
+    )):
         return {
             "category": "expired_or_404",
             "summary": "Link expired, deleted, or not found (404/410).",
         }
-    if re.search(r"\b403\b", low) or "forbidden" in low:
+    if status == 403 or (status is None and (re.search(r"\b403\b", low) or "forbidden" in low)):
         return {
             "category": "forbidden",
             "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",

@@ -200,6 +200,14 @@ async def test_anilist_hd_poster_strict_anime_guard_and_fallback(monkeypatch, tm
         async def __aexit__(self, *args):
             return False
 
+    import asyncio
+    import socket
+
+    async def poster_dns(host, port, **kwargs):
+        assert host == "s4.anilist.co"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", poster_dns)
     fake_session = SimpleNamespace(get=lambda url, **kw: _FakeResp(poster_bytes))
     monkeypatch.setattr(ani_utils, "get_http_session", AsyncMock(return_value=fake_session))
 

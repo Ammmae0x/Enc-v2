@@ -217,7 +217,8 @@ def test_ladder_bitmap_and_escaped_filtergraph(bitmap):
         144,
     )
     assert run(cmd)[0]["height"] == 144
-    escaped = r"[0:v]drawtext=text=\[demo\][v]"
+    font = Path(__file__).resolve().parents[1] / "fonts" / "Imprima_Love.ttf"
+    escaped = rf"[0:v]drawtext=fontfile='{font.as_posix()}':text=\[demo\][v]"
     cmd = apply_ladder_height_to_cmd(
         FF + ["-i", "src.mkv", "-filter_complex", escaped, "-map", "[v]", "out.mkv"],
         144,

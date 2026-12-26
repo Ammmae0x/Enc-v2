@@ -69,7 +69,7 @@ class TestAutoruleV2PostProbe:
         ar.clear_autorules(path=store)
         assert ar.load_autorules(path=store) == []
         res = await backup_utils.restore_backup_payload(
-            payload, mode="replace", autorules_path=store, persist_db=False
+            payload, mode="replace", confirm_empty=True, autorules_path=store, persist_db=False
         )
         assert res["autorules_restored"] == 1
         assert ar.load_autorules(path=store)[0]["actions"]["skip"] == "compact"
@@ -429,7 +429,7 @@ class TestSettingsAndPipelineIntegration:
         _bot.smart_audio_policy = "off"
         _bot.adaptive_crf_mode = "off"
         await backup_utils.restore_backup_payload(
-            payload, mode="replace", settings_path=sfile, persist_db=False
+            payload, mode="replace", confirm_empty=True, settings_path=sfile, persist_db=False
         )
         assert _bot.smart_audio_policy == "copy_and_surround"
         assert _bot.adaptive_crf_mode == "nudge_or_skip"

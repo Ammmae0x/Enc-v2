@@ -270,7 +270,7 @@ async def _enqueue_yt_collection_items(
 ) -> tuple[int, int, bool]:
     """Lazily enqueue yt-dlp collection entries with dedup and rollback-safe persistence."""
     from bot.utils.history_utils import history_records_for_dedup
-    from bot.utils.ytdlp_utils import partition_duplicates
+    from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates
 
     from . import queue as facade
 
@@ -291,7 +291,7 @@ async def _enqueue_yt_collection_items(
     added = 0
     async with facade.queue_lock:
         fresh, skipped = partition_duplicates(
-            items, queue, facade._bot.queue_meta, seen_ids, hist_records
+            items, queue, facade._bot.queue_meta, seen_ids, hist_records, scope=configured_url_dedup_scope()
         )
         if not fresh:
             return 0, len(skipped), True
@@ -585,6 +585,55 @@ def _batch_insert_queue_items(
     rebuilt = [*prefix, *ex_high, *high_items, *ex_norm, *normal_items, *ex_low, *low_items]
     queue.clear()
     queue.update(rebuilt)
+
+
+def insert_restore_rows(queue, rows, meta_map):
+    """Batch sequential insertion while preserving manually ordered existing rows."""
+    from bisect import bisect_right
+
+    from . import queue as facade
+
+    protected = set(facade._get_in_flight_upload_qids())
+    protected.add(getattr(facade.einfo, "queue_id", None))
+
+    def insert_run(run):
+        if not run:
+            return
+        existing = list(queue.items())
+        prefix_end = 1 + max((i for i, (qid, _) in enumerate(existing) if qid in protected), default=0)
+        # Store where each new prefix minimum appears. This locates the first
+        # existing row below a new row's priority without sorting the old rows.
+        minima, offsets = [], []
+        for i in range(prefix_end, len(existing)):
+            rank = -facade._get_item_priority(meta_map, existing[i][0])
+            if not minima or rank > minima[-1]:
+                minima.append(rank)
+                offsets.append(i)
+        at = {}
+        for qid, entry in run:
+            priority = facade._get_item_priority(meta_map, qid)
+            slot = bisect_right(minima, -priority) if priority > 0 else len(offsets)
+            offset = offsets[slot] if slot < len(offsets) else len(existing)
+            at.setdefault(offset, []).append((max(0, priority), qid, entry))
+        queue.clear()
+        for i in range(len(existing) + 1):
+            for _, qid, entry in sorted(at.get(i, ()), key=lambda row: -row[0]):
+                queue[qid] = entry
+            if i < len(existing):
+                qid, entry = existing[i]
+                queue[qid] = entry
+
+    run = []
+    for qid, entry in rows:
+        if qid in protected or (not queue and not run):
+            insert_run(run)
+            run.clear()
+            facade._insert_queue_item_with_priority(
+                queue, qid, entry, facade._get_item_priority(meta_map, qid), meta_map
+            )
+        else:
+            run.append((qid, entry))
+    insert_run(run)
 
 
 def _insert_queue_item_with_priority(
@@ -1556,6 +1605,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                 except (ValueError, RuntimeError, APIError) as error:
                     return await _fail_reply(str(error))
                 from bot.utils.history_utils import history_records_for_dedup
+                from bot.utils.ytdlp_utils import configured_url_dedup_scope
 
                 hist = getattr(facade._bot, "encode_history", None)
                 seen_ids = hist.get("seen_unique_ids") if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict) else {}
@@ -1567,6 +1617,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                         facade._bot.queue_meta,
                         seen_ids,
                         hist_records,
+                        scope=configured_url_dedup_scope(),
                     )
                 if not fresh:
                     return await facade.reply_message(
@@ -1710,6 +1761,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
         from bot.utils.history_utils import history_records_for_dedup
         from bot.utils.ytdlp_utils import (
             collect_existing_dedup_keys,
+            configured_url_dedup_scope,
             dedup_url_key,
             entry_dedup_keys,
             normalize_media_url,
@@ -1740,7 +1792,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     queue_meta=facade._bot.queue_meta,
                     history_seen=seen_ids,
                     history_records=hist_records,
-                    scope="both",
+                    scope=configured_url_dedup_scope(),
                 )
                 cand_keys = entry_dedup_keys(
                     {"url": uri, "webpage_url": uri, "file_unique_id": url_uid}

@@ -5,9 +5,11 @@ import pickle
 import threading
 import time
 from contextvars import ContextVar
+from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 from typing import Any
 
-from pymongo.errors import ServerSelectionTimeoutError
+from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, WriteConcernError
 
 from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
@@ -147,6 +149,8 @@ async def save2db(db="queue", retries=3) -> bool:
             snapshot = capture()
 
     async with _get_db_write_lock(store):
+        if not await _reconciled(store):
+            return False
         pending = snapshot if owned else _pending_write_data.get(snap_key, snapshot)
         actual_seq, (latest_snap, latest_meta) = pending
         if _db_written_seq.get(store, 0) >= actual_seq:
@@ -167,7 +171,8 @@ async def save2db(db="queue", retries=3) -> bool:
             update = {db: latest_snap}
             if latest_meta is not None:
                 update["queue_meta"] = latest_meta
-            await _write_queue_mongo(update, retries)
+            await _write_mongo_shielded(queuedb, update, retries, seqs={store: actual_seq})
+            return True
         _ack_snapshot(store, actual_seq)
         return True
 
@@ -180,29 +185,83 @@ def _ack_snapshot(store, actual_seq):
         _pending_write_data.pop(key)
 
 
-async def _write_mongo_shielded(coll, fields, retries=1):
+# Store locks protect settlement, including read-back after an ambiguous reply.
+# Queue and batch generations share a receipt for a paired atomic update.
+_unsettled: dict[str, tuple[dict, dict]] = {}
+
+
+class QueueWriteUnknown(RuntimeError):
+    outcome = "unknown"
+
+
+class SettledCancellation(asyncio.CancelledError):
+    def __init__(self, outcome):
+        super().__init__()
+        self.outcome = outcome
+
+
+async def _reconciled(*stores):
+    for store in stores:
+        receipt = _unsettled.get(store)
+        if receipt is None:
+            continue
+        seqs, update = receipt
+        try:
+            doc = await sync_to_async(queuedb.find_one, _filter, dict.fromkeys(update, 1))
+        except Exception:
+            return False
+        # Never overwrite a divergent or unreadable primary. Keep the latch
+        # until the full atomic snapshot is visible or the bot rehydrates.
+        if not doc or any(doc.get(k) != value for k, value in update.items()):
+            return False
+        for key, seq in seqs.items():
+            _ack_snapshot(key, seq)
+            _unsettled.pop(key, None)
+    return True
+
+
+async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
     update = await asyncio.to_thread(_pickle_fields, fields)
     for remaining in range(max(1, retries), 0, -1):
-        try:
-            # Cancelling the await cannot stop a Mongo worker already in flight.
-            # Keep the store lock until it settles so it cannot overwrite a retry.
-            worker = asyncio.create_task(
-                sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
-            )
+        worker = asyncio.create_task(
+            sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
+        )
+        cancelled = False
+        completion = asyncio.gather(worker, return_exceptions=True)
+        while not completion.done():
             try:
-                await asyncio.shield(worker)
+                await asyncio.shield(completion)
             except asyncio.CancelledError:
-                await asyncio.gather(worker, return_exceptions=True)
-                raise
-            return
-        except ServerSelectionTimeoutError:
-            if remaining == 1:
-                raise
-            await asyncio.sleep(0.5)
+                cancelled = True
+        result, = completion.result()
+        outcome = "committed"
+        if isinstance(result, ServerSelectionTimeoutError):
+            if remaining > 1 and not cancelled:
+                await asyncio.sleep(0.5)
+                continue
+            outcome = "failed"
+        elif (isinstance(result, (ConnectionFailure, WriteConcernError, OSError, asyncio.CancelledError))
+              or getattr(result, "timeout", False) is True
+              or getattr(result, "acknowledged", True) is False):
+            outcome = "unknown"
+        elif isinstance(result, BaseException) or result is False:
+            outcome = "failed"
 
-
-async def _write_queue_mongo(fields, retries):
-    await _write_mongo_shielded(queuedb, fields, retries)
+        if seqs:
+            for key, seq in seqs.items():
+                if outcome == "committed":
+                    _ack_snapshot(key, seq)
+                elif outcome == "unknown":
+                    _unsettled[key] = (seqs, update)
+        if cancelled:
+            raise SettledCancellation(outcome)
+        if outcome == "unknown" and seqs:
+            raise QueueWriteUnknown("Queue write pending primary reconciliation")
+        if isinstance(result, BaseException):
+            raise result
+        if outcome != "committed":
+            raise RuntimeError("MongoDB write was not acknowledged")
+        return
 
 
 async def save2db_queue_and_batches(retries=3) -> bool:
@@ -243,6 +302,8 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             q_snapshot, b_snapshot = capture()
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
+        if not await _reconciled("queue", "batches"):
+            return False
         actual_q, (queue, meta) = (
             q_snapshot if q_owned else _pending_write_data.get("save2db:queue", q_snapshot)
         )
@@ -268,7 +329,11 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             fields = {"queue": queue, "queue_meta": meta} if write_q else {}
             if write_b:
                 fields["batches"] = batches
-            await _write_queue_mongo(fields, retries)
+            seqs = {"queue": actual_q} if write_q else {}
+            if write_b:
+                seqs["batches"] = actual_b
+            await _write_mongo_shielded(queuedb, fields, retries, seqs=seqs)
+            return True
         elif write_q and write_b:
             if not await _save_local(save_queue_and_batches_lcl, queue, meta, batches):
                 return False
@@ -515,6 +580,7 @@ _mongo_store_seq: dict[str, int] = {}
 _mongo_store_latest: dict[str, tuple[int, bytes]] = {}
 _mongo_store_written_seq: dict[str, int] = {}
 _mongo_store_io_locks: dict[str, threading.Lock] = {}
+_scheduled_builtin_mirrors = WeakKeyDictionary()
 
 
 def _get_mongo_store_io_lock(store_name: str) -> threading.Lock:
@@ -594,6 +660,7 @@ def _flush_single_mongo_store(
 
 def _schedule_state_store_mirror_task(store_name: str, seq: int) -> None:
     """Schedule a non-blocking monotonic MongoDB mirror on the running event loop."""
+    _scheduled_builtin_mirrors.setdefault(asyncio.get_running_loop(), set()).add(store_name)
 
     async def _run() -> bool:
         try:
@@ -707,20 +774,62 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
         _schedule_state_store_mirror_task(db, seqs[db])
         return
 
-    async def _run() -> bool:
-        try:
-            return (await save2db2(data, db)) is not False
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            LOGS.warning(f"[db_utils] Mongo mirror failed for '{db}': {exc}")
-            return False
+    states = _mirror_states.setdefault(asyncio.get_running_loop(), {})
+    state = states.setdefault(db, _MirrorState())
+    state.generation += 1
+    state.payload = copy.deepcopy(data)
+    if state.task is None or state.task.done():
+        _start_mirror(db, state)
+
+
+@dataclass
+class _MirrorState:
+    generation: int = 0
+    acknowledged: int = 0
+    payload: Any = None
+    task: Any = None
+
+
+_mirror_states = WeakKeyDictionary()
+
+
+def _start_mirror(db, state):
+    async def write_latest():
+        while state.acknowledged < state.generation:
+            target, payload = state.generation, state.payload
+            try:
+                ok = await save2db2(payload, db) is not False
+            except Exception as exc:
+                LOGS.warning(f"Mongo mirror failed for '{db}': {type(exc).__name__}")
+                ok = False
+            if ok:
+                state.acknowledged = target
+            elif target == state.generation:
+                return False
+        state.payload = None
+        return True
 
     from bot.utils.bot_utils import track_background_task
 
-    task = track_background_task(_run(), name=f"mongo_mirror:{db}")
+    task = track_background_task(write_latest(), name=f"mongo_mirror:{db}")
+    state.task = task
     _PENDING_MIRRORS.add(task)
-    task.add_done_callback(_PENDING_MIRRORS.discard)
+
+    def done(finished):
+        _PENDING_MIRRORS.discard(finished)
+        if state.task is finished:
+            state.task = None
+
+    task.add_done_callback(done)
+
+
+def mongo_mirror_status(db):
+    if not database:
+        return "local"
+    if _has_unhydrated_mongo_keys(db):
+        return "pending"
+    state = _mirror_states.get(asyncio.get_running_loop(), {}).get(db)
+    return "pending" if state and state.acknowledged < state.generation else "acknowledged"
 
 
 async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
@@ -728,12 +837,22 @@ async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
 
     Returns True only when all pending mirror tasks completed cleanly without failure or timeout.
     """
-    if not _PENDING_MIRRORS:
-        return True
-    try:
-        cur_loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return True
+    cur_loop = asyncio.get_running_loop()
+    states = _mirror_states.get(cur_loop, {})
+    # Retry failures already present when the flush started.
+    if timeout > 0:
+        for db, state in states.items():
+            if state.acknowledged < state.generation and (state.task is None or state.task.done()):
+                _start_mirror(db, state)
+        with _mongo_store_seq_lock:
+            outstanding = {key: seq for key, (seq, _) in _mongo_store_latest.items()
+                           if key in _scheduled_builtin_mirrors.get(cur_loop, ())
+                           and _mongo_store_written_seq.get(key, 0) < seq}
+        if is_mongo_store_active():
+            for key, seq in outstanding.items():
+                if not any(t.get_loop() is cur_loop and not t.done() and
+                           t.get_name() == f"mongo_mirror:{key}" for t in _PENDING_MIRRORS):
+                    _schedule_state_store_mirror_task(key, seq)
 
     all_ok = True
     deadline = time.monotonic() + max(0.0, float(timeout))
@@ -769,7 +888,15 @@ async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:
             )
             all_ok = False
             break
-    return all_ok
+    with _mongo_store_seq_lock:
+        builtin_dirty = is_mongo_store_active() and any(
+            key in _scheduled_builtin_mirrors.get(cur_loop, ())
+            and _mongo_store_written_seq.get(key, 0) < seq
+            for key, (seq, _) in _mongo_store_latest.items()
+        )
+    return all_ok and not builtin_dirty and all(
+        state.acknowledged >= state.generation for state in states.values()
+    )
 
 
 def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
@@ -829,8 +956,8 @@ async def export_portable_backup() -> dict[str, Any]:
         )
 
 
-async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge") -> dict[str, Any]:
+async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge", confirm_empty=False) -> dict[str, Any]:
     """Validate and restore a portable backup payload under `queue_lock` with a single `save2db()` persist."""
     from bot.utils.backup_utils import restore_backup_payload
 
-    return await restore_backup_payload(raw_payload, mode=mode, persist_db=True)
+    return await restore_backup_payload(raw_payload, mode=mode, persist_db=True, confirm_empty=confirm_empty)

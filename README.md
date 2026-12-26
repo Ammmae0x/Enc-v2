@@ -84,7 +84,7 @@ See [Deployment and operations](./docs/operations.md#local--vps-deployment) for 
 | Inspect or compare | `/probe`, `/tracks`, `/compare`, and `/diff`. |
 | Edit without leaving Telegram | `/trim 01:24 03:50 -enc`, `/split -ch`, `/norm -i -16 -stereo`, and `/hardsub`. |
 | Tune or automate | Use `/preset` for templates, `/autorule` and `/rss` for routing, and `/capfmt`, `/cleanname`, or `/settings` for output preferences. |
-| Diagnose or recover | `/health`, `/logs -err`, and `/failed`; back up with `/qexport dm` and restore with `/qimport`. |
+| Diagnose or recover | `/health`, `/logs -err`, and `/failed`; back up with `/qexport dm` and restore with `/qimport`. Partial backups require merge. Use `/qimport replace --confirm-empty` only to clear idle jobs with an empty queue. Dashboard Filter Delete requires a fresh preview within five minutes. |
 
 [Browse all commands and flags →](./docs/commands.md)
 

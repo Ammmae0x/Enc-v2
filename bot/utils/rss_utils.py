@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import time
 
 from bot import pyro, rss_dict_lock
 from bot.config import _bot, conf
@@ -26,6 +27,8 @@ def feedparse(*args, **kwargs):
 
 RSS_JOB_ID = "0"
 _rss_poll_slot = asyncio.Lock()
+_lookup_retries: dict[str, tuple[dict, float, int]] = {}
+_retry_clock = time.monotonic
 
 
 def pause_rss_job() -> None:
@@ -130,7 +133,10 @@ async def rss_monitor():
 
 async def _rss_monitor_once():
     """Fetch RSS feeds and deliver new entries in cursor order."""
-    from bot.web.intake import APIError, resolve_and_validate_public_http_url, validate_public_http_url
+    from bot.web.intake import (
+        APIError, RetryableHostnameLookup, resolve_and_validate_public_http_url,
+        validate_public_http_url,
+    )
 
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
         log(e="RSS_CHAT not added! Removing RSS monitor job (keeping shared scheduler alive)...")
@@ -138,6 +144,10 @@ async def _rss_monitor_once():
         return
     async with rss_dict_lock:
         feed_items = [(title, entry, copy.deepcopy(entry)) for title, entry in _bot.rss_dict.items()]
+    current_feeds = {title: expected for title, expected, _ in feed_items}
+    for title, (entry, _, _) in list(_lookup_retries.items()):
+        if current_feeds.get(title) is not entry:
+            del _lookup_retries[title]
     if len(feed_items) == 0:
         pause_rss_job()
         return
@@ -149,6 +159,9 @@ async def _rss_monitor_once():
                 if data.get("paused"):
                     continue
                 all_paused = False
+                _, retry_at, attempts = _lookup_retries.get(title, (expected, 0, 0))
+                if _retry_clock() < retry_at:
+                    continue
                 feed_url = validate_public_http_url(data.get("link"))
                 html = await get_html(feed_url)
                 if not html:
@@ -185,6 +198,7 @@ async def _rss_monitor_once():
                 allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
                 feed_count = 0
                 feed_list = []
+                lookup_failed = False
                 while True:
                     try:
                         entry = rss_d.entries[feed_count]
@@ -209,6 +223,11 @@ async def _rss_monitor_once():
                             safe_url = await resolve_and_validate_public_http_url(
                                 safe_url, fail_closed_on_dns_error=True
                             )
+                        except RetryableHostnameLookup:
+                            count = min(attempts + 1, 7)
+                            _lookup_retries[title] = (expected, _retry_clock() + min(300, 5 * 2 ** (count - 1)), count)
+                            lookup_failed = True
+                            break
                         except (ValueError, APIError):
                             safe_url = None
                     if not safe_url:
@@ -237,6 +256,9 @@ async def _rss_monitor_once():
                     feed_list.append((safe_url, item_title, feed_msg))
                     feed_count += 1
 
+                if lookup_failed:
+                    continue
+                _lookup_retries.pop(title, None)
                 for entry_link, entry_title, feed_msg in reversed(feed_list):
                     async with rss_dict_lock:
                         if _bot.rss_dict.get(title) is not expected or expected.get("paused"):

@@ -576,6 +576,18 @@ async def test_p1_2_public_http_strips_headers_and_turbo_ani_bot_block_ssrf(tmp_
     assert res_redir.success is False and res_redir.retryable is False and res_redir.http_status == 302
     assert post_kwargs and post_kwargs[0]["allow_redirects"] is False
 
+    # Resolve the mocked public origins deterministically. The real URL
+    # validator still rejects each redirect destination before any request.
+    from urllib.parse import urlsplit
+
+    origins = {"s4.anilist.co", urlsplit(bot_utils.tgp_client.telegraph_api_url).hostname}
+
+    async def origin_dns(host, port, **kwargs):
+        assert host in origins
+        return [(2, 1, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", origin_dns)
+
     # 3. ani_utils.fetch_anilist_hd_poster validates redirect hops with allow_redirects=False.
     ani_calls: list[tuple[str, bool]] = []
 

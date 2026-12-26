@@ -191,6 +191,8 @@ def record_blackbox_sample(
     min_interval_s: float = BLACKBOX_SAMPLE_INTERVAL_S,
     persist_cooldown_s: float = BLACKBOX_PERSIST_COOLDOWN_S,
     now_mono: float | None = None,
+    active_stages: tuple[str, ...] = (),
+    loop_lag_ms: float | None = None,
 ) -> dict[str, Any] | None:
     """Append a compact sample to the 60-slot ring and persist atomically on OOM danger."""
     global _last_sample_mono, _last_persist_mono, _last_oom_kill, _persisted_snapshot
@@ -213,7 +215,16 @@ def record_blackbox_sample(
         oom_kill_inc = _last_oom_kill is not None and oom_kill > _last_oom_kill
         _last_oom_kill = oom_kill
 
+        from bot.utils.telemetry import read_process_counts
+
+        child_count, fd_count = read_process_counts()
+        headroom = mem.get("available_bytes") if mem.get("explicit_limit") else None
         sample = {
+            "active_stages": list(active_stages),
+            "event_loop_lag_ms": round(loop_lag_ms, 1) if loop_lag_ms is not None else None,
+            "child_process_count": child_count,
+            "cgroup_headroom_mb": round(headroom / 1048576, 1) if isinstance(headroom, (int, float)) else None,
+            "open_fd_count": fd_count,
             "ts": round(time.time(), 1),
             "used_mb": round(float(mem.get("used_bytes", 0) or 0) / 1048576.0, 1),
             "anon_mb": round(float(stat.get("anon", 0) or 0) / 1048576.0, 1),

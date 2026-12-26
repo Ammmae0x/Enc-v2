@@ -8,6 +8,7 @@ import copy
 import json
 import math
 import os
+import re
 import secrets
 import time
 from datetime import UTC, datetime
@@ -611,10 +612,13 @@ def get_latest_pre_clear_backup(
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
-            if isinstance(data, dict):
+            valid, _, bundle = validate_backup_payload(data)
+            if valid and bundle is not None and bundle["queue_present"]:
+                LOGS.info("[backup] Selected pre-clear snapshot %s", os.path.basename(path))
                 return path, data
-        except Exception as exc:
-            LOGS.debug(f"[backup] Skipping unreadable pre-clear snapshot {path}: {exc}")
+            LOGS.warning("[backup] Skipping invalid pre-clear snapshot %s", os.path.basename(path))
+        except (OSError, ValueError, RecursionError):
+            LOGS.warning("[backup] Skipping unreadable pre-clear snapshot %s", os.path.basename(path))
     return None
 
 
@@ -852,6 +856,7 @@ def validate_backup_payload(
     return True, None, _ValidatedBackup({
         "_validated": True,
         "version": ver,
+        "queue_present": isinstance(raw.get("queue"), list),
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
         "web_subtitles": subtitles,
@@ -979,6 +984,7 @@ async def restore_backup_payload(
     settings_path: str | None = None,
     persist_db: bool = True,
     dry_run: bool = False,
+    confirm_empty: bool = False,
 ) -> dict[str, Any]:
     """Validate (if raw) and restore a backup into live bot state under `queue_lock` with single `save2db()`."""
     eff_mode = str(mode or "merge").strip().lower()
@@ -993,10 +999,17 @@ async def restore_backup_payload(
     else:
         bundle = raw_or_bundle
 
+    if eff_mode == "replace":
+        if not bundle["queue_present"]:
+            raise ValueError("A backup without a queue list supports merge only.")
+        if not bundle["queue"] and not dry_run and confirm_empty is not True:
+            raise ValueError("Empty queue would clear idle jobs. Use replace --confirm-empty to confirm.")
+
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.utils.queue_utils import bump_queue_version
     from bot.workers.auto.transcode import _MAX_FAILED_JOBS, persist_failed_jobs
-    from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority, sync_active_queue_uids
+    from bot.workers.handlers.queue import sync_active_queue_uids
+    from bot.workers.handlers.queue_enqueue import insert_restore_rows
     from bot.workers.handlers.settings import apply_settings_dict, save_settings_store
 
     queue_added = 0
@@ -1117,20 +1130,21 @@ async def restore_backup_payload(
         reserved = {m["web_subtitle"] for m in meta_map.values()
                     if isinstance(m, dict) and isinstance(m.get("web_subtitle"), str)}
         skipped_uid_qids: set[Any] = set()
+        staged_rows = []
         for qid, entry, meta in (bundle.get("queue") or []):
             if qid in seen_qids:
                 queue_skipped_qid += 1
                 continue
             uid = str((meta or {}).get("file_unique_id") or "").strip() if isinstance(meta, dict) else ""
-            is_force_dup = bool(
-                (isinstance(meta, dict) and meta.get("force_dup"))
-                or (
-                    isinstance(qid, tuple)
-                    and len(qid) == 2
-                    and isinstance(qid[1], str)
-                    and "_" in qid[1]
+            metadata = meta or {}
+            is_force_dup = metadata.get("force_dup") is True
+            if "force_dup" not in metadata and isinstance(qid, tuple) and len(qid) == 2:
+                source = metadata.get("source")
+                is_force_dup = bool(
+                    type(qid[0]) is int and isinstance(qid[1], str)
+                    and re.fullmatch(r"[0-9]+_[0-9a-fA-F]{4}", qid[1])
+                    and source in (None, "telegram", "tg") and not entry[2][4][0]
                 )
-            )
             if uid and uid in seen_uids and not is_force_dup:
                 queue_skipped_uid += 1
                 skipped_uid_qids.add(qid)
@@ -1139,13 +1153,13 @@ async def restore_backup_payload(
                 meta_map[qid] = copy.deepcopy(meta)
                 if "web_subtitle" in meta:
                     subtitle_jobs[qid] = dict(meta_map[qid])
-            _insert_queue_item_with_priority(
-                queue, qid, copy.deepcopy(entry), _get_item_priority(meta_map, qid), meta_map
-            )
+            staged_rows.append((qid, copy.deepcopy(entry)))
             seen_qids.add(qid)
             if uid:
                 seen_uids.add(uid)
             queue_added += 1
+
+        insert_restore_rows(queue, staged_rows, meta_map)
 
         # Restore batch_queue entries (skipping malformed or UID-dedup-rejected entries)
         inc_batches = bundle.get("batch_queue")
@@ -1259,10 +1273,13 @@ async def restore_backup_payload(
                     if batches_modified
                     else await save2db()
                 )
-            except asyncio.CancelledError:
-                await _rollback_queue_state_locked()
+            except asyncio.CancelledError as exc:
+                if getattr(exc, "outcome", "failed") == "failed":
+                    await _rollback_queue_state_locked()
                 raise
             except Exception as exc:
+                if getattr(exc, "outcome", None) == "unknown":
+                    raise
                 await _rollback_queue_state_locked()
                 label = "queue and batch queue" if batches_modified else "queue"
                 raise RuntimeError(
@@ -1593,5 +1610,5 @@ async def preview_portable_backup(bundle, *, mode="merge"):
     return await restore_backup_payload(bundle, mode=mode, dry_run=True)
 
 
-async def restore_portable_backup(bundle, *, mode="merge"):
-    return await restore_backup_payload(bundle, mode=mode)
+async def restore_portable_backup(bundle, *, mode="merge", confirm_empty=False):
+    return await restore_backup_payload(bundle, mode=mode, confirm_empty=confirm_empty)

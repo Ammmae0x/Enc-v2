@@ -339,15 +339,16 @@ async def test_bulk_remove_dry_run_apply_and_rollback(clean_state, monkeypatch):
     # Persist failure rolls back cleanly
     with pytest.raises(web.HTTPServiceUnavailable):
         await ops.bulk_remove_queue(
-            {"dry_run": False, "host": "bad.example.com", "min_size_mb": 100},
+            {"dry_run": False, "preview_token": preview["preview_token"], "revision": preview["revision"], "host": "bad.example.com", "min_size_mb": 100},
             save_fn=AsyncMock(return_value=False),
         )
     assert set(_bot.queue) == {(1, "active"), (1, "m1"), (1, "m2")}
 
     # Successful delete removes only matching idle item and reconciles prefetch
     with patch.object(dl_helpers, "reconcile_prefetch_with_queue") as rec_mock:
+        preview = await ops.bulk_remove_queue({"dry_run": True, "contains": "alpha"})
         res = await ops.bulk_remove_queue(
-            {"dry_run": False, "contains": "alpha"},
+            {"dry_run": False, "contains": "alpha", "revision": preview["revision"], "preview_token": preview["preview_token"]},
             save_fn=AsyncMock(return_value=True),
         )
     assert res["removed"] == 1
@@ -735,3 +736,32 @@ async def test_rbac_new_routes_fail_closed(clean_state, monkeypatch):
                 )
             ).status == 200
     rbac.reset_memory()
+
+
+@pytest.mark.parametrize("change", ["pause", "swap", "expire", "missing", "replay", "filter"])
+async def test_removal_review_membership(clean_state, monkeypatch, change):
+    for i in range(2):
+        _bot.queue[(1, i)] = _entry("alpha.mp4", f"https://example.org/{i}")
+    args = {"contains": "alpha"}
+    preview = await ops.bulk_remove_queue(dict(args, dry_run=True))
+    assert preview["matched_count"] == 1
+    args.update(dry_run=False, revision=preview["revision"], preview_token=preview.get("preview_token"))
+    save = AsyncMock(return_value=True)
+    if change == "pause":
+        _bot.paused.append(1)
+    elif change == "swap":
+        _bot.queue[(1, 2)] = _bot.queue.pop((1, 1))
+    elif change == "expire":
+        monkeypatch.setattr(ops, "_preview_clock", lambda: float("inf"), raising=False)
+    elif change == "missing":
+        args.pop("preview_token")
+    elif change == "filter":
+        args["contains"] = "alp"
+    else:
+        assert (await ops.bulk_remove_queue(args, save_fn=save))["removed"] == 1
+        save.reset_mock()
+    before = _bot.queue.copy()
+    with pytest.raises(web.HTTPConflict):
+        await ops.bulk_remove_queue(args, save_fn=save)
+    assert _bot.queue == before
+    save.assert_not_called()

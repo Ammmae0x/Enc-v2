@@ -2132,7 +2132,7 @@ async def validate_input_file(file, *, upload_contract=None, checkpoint=False):
         return False, f"Error validating input file {file}: {e}"
 
 
-async def validate_output_file(file, input_file=None, input_duration=0, *, contract=None, checkpoint=False):
+async def validate_output_file(file, input_file=None, input_duration=0, *, contract=None, checkpoint=False, picture_duration=None):
     """Validate output file after encoding. Returns (is_valid, error_msg)."""
     if checkpoint:
         from .journal_utils import probe_checkpoint_media
@@ -2154,6 +2154,9 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
                 source = await probe_media_profile(input_file, raise_on_error=True)
                 need_audio = source["has_audio"]
                 contract["need_audio"] = need_audio
+            picture = contract.get("picture_duration", picture_duration)
+            if picture is not None:
+                return await sanity(file, input_duration, need_audio, picture_duration=picture)
             return await sanity(file, input_duration, need_audio)
         if fsize < 1024:
             return False, f"Output file suspiciously small ({fsize} bytes): {file}"
@@ -2166,6 +2169,12 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
                 return False, f"Output has no streams (corrupt output?): {file}"
             if not profile.get("has_video") and not profile.get("has_audio"):
                 return False, f"Output has no video/audio streams: {file}"
+            if picture_duration is not None:
+                from bot.utils.media_timing import check_picture_duration
+
+                tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
+                if reason := check_picture_duration(profile, picture_duration, tolerance):
+                    return False, reason
             out_dur = float(profile.get("duration") or 0.0)
             if input_duration > 0 and out_dur > 0:
                 diff_pct = abs(out_dur - input_duration) / input_duration * 100

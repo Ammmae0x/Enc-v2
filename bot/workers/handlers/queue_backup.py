@@ -27,6 +27,7 @@ async def qexport_cmd(event, args, client=None):
 
     from bot import LOGS
     from bot.utils.backup_utils import format_backup_export_caption, write_backup_file
+    from bot.utils.file_io import file_io
     from bot.utils.db_utils import export_portable_backup
     from bot.utils.tg_gate import normalize_parse_mode
 
@@ -64,7 +65,7 @@ async def qexport_cmd(event, args, client=None):
             )
         stamp = _dt.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
         out_path = facade.os.path.join(work_dir, f"enc_backup_{stamp}.json")
-        await facade.asyncio.to_thread(write_backup_file, out_path, payload=payload)
+        await file_io(write_backup_file, out_path, payload=payload)
 
         cap_html = format_backup_export_caption(payload)
         cli = client or facade.pyro

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import json
+from collections.abc import Iterator
 import math
 import os
 import re
@@ -18,7 +19,7 @@ from typing import Any
 from bot import LOGS, batch_lock, config_lock, queue_lock
 from bot.config import _bot
 from bot.utils import web_subs
-from bot.utils.bot_utils import atomic_write_text, get_queue
+from bot.utils.bot_utils import atomic_write_chunks, atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
 
@@ -565,17 +566,42 @@ def serialize_backup_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
+def iter_backup_bytes(payload: dict[str, Any], *, allow_nan: bool = True) -> Iterator[bytes]:
+    """Emit the same indented JSON without widening the whole document for one emoji.
+
+    Use the fast stdlib encoder on batches of records. Other sections (notably
+    embedded subtitles) can contain large strings, so stream those by token.
+    """
+    encoder = json.JSONEncoder(indent=2, ensure_ascii=False, allow_nan=allow_nan)
+    if not payload:
+        yield b"{}\n"
+        return
+    yield b"{"
+    for index, (key, value) in enumerate(payload.items()):
+        yield (b",\n  " if index else b"\n  ") + encoder.encode(key).encode() + b": "
+        if isinstance(value, list) and value:
+            yield b"["
+            for start in range(0, len(value), 128):
+                # Drop the array delimiters and closing newline. Literal newlines inside
+                # strings are escaped by JSON, so only indentation changes.
+                rows = encoder.encode(value[start:start + 128]).removeprefix("[").removesuffix("\n]")
+                if start:
+                    yield b","
+                yield rows.replace("\n", "\n  ").encode()
+            yield b"\n  ]"
+        else:
+            for token in encoder.iterencode(value):
+                yield token.replace("\n", "\n  ").encode()
+    yield b"\n}\n"
+
+
 def write_backup_file(
     path: str,
     payload: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Atomically write a UTF-8 JSON backup file and return `(path, payload)`."""
     data = build_backup_payload() if payload is None else payload
-    text = serialize_backup_json(data)
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    atomic_write_text(path, text)
+    atomic_write_chunks(path, iter_backup_bytes(data))
     return path, data
 
 

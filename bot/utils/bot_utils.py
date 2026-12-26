@@ -385,14 +385,17 @@ def safe_read_text(filepath: str, default: str | None = "", *, strip: bool = Fal
         return default
 
 
-def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: str | None) -> None:
+def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: str | None, *, chunks=False) -> None:
     parent = os.path.dirname(os.path.abspath(filepath)) or "."
     os.makedirs(parent, exist_ok=True)
     tmp_path = os.path.join(parent, f".{os.path.basename(filepath)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     kwargs = {"encoding": encoding} if encoding is not None else {}
     try:
         with open(tmp_path, mode, **kwargs) as fh:
-            fh.write(payload)
+            if chunks:
+                fh.writelines(payload)
+            else:
+                fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, filepath)
@@ -408,6 +411,11 @@ def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: str | N
 def atomic_write_text(filepath: str, content: str) -> None:
     """Atomically write text file using a temp file in the same directory and os.replace()."""
     _atomic_write_impl(filepath, "w", content, "utf-8")
+
+
+def atomic_write_chunks(filepath: str, chunks) -> None:
+    """Publish only after the entire byte stream has been written and synced."""
+    _atomic_write_impl(filepath, "wb", chunks, None, chunks=True)
 
 
 def atomic_write_bytes(filepath: str, content: bytes) -> None:

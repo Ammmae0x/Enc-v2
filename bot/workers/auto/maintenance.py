@@ -2,7 +2,8 @@
 
 import asyncio
 import gzip
-from bot.utils.file_io import temporary_directory
+import io
+from bot.utils.file_io import file_io, temporary_directory
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,12 +22,17 @@ def last_delivery():
 
 
 def _compress(payload):
-    from bot.utils.backup_utils import serialize_backup_json
+    from bot.utils.backup_utils import iter_backup_bytes
 
-    raw = serialize_backup_json(payload).encode()
-    if len(raw) > 25 * 1024 * 1024:
-        raise ValueError("Backup exceeds the 25 MiB restore limit")
-    return gzip.compress(raw, compresslevel=5)
+    expanded = 0
+    with io.BytesIO() as output:
+        with gzip.GzipFile(fileobj=output, mode="wb", compresslevel=5) as stream:
+            for chunk in iter_backup_bytes(payload):
+                expanded += len(chunk)
+                if expanded > 25 * 1024 * 1024:
+                    raise ValueError("Backup exceeds the 25 MiB restore limit")
+                stream.write(chunk)
+        return output.getvalue()
 
 
 async def send_backup(owner, client=None):
@@ -56,7 +62,7 @@ async def send_backup(owner, client=None):
         )
         async with temporary_directory(prefix="owner_backup_") as folder:
             target = Path(folder) / f"enc_backup_{stamp:%Y%m%d_%H%M%S}.json.gz"
-            await asyncio.to_thread(target.write_bytes, data)
+            await file_io(target.write_bytes, data)
             async with tg_gate.media_upload_slot():
                 await (client or pyro).send_document(
                     chat_id=int(owner),

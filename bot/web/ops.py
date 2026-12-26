@@ -951,7 +951,6 @@ def _parse_finite_json_float(token: str) -> float:
 
 
 async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
-    import json
     import tempfile
 
     global _last_backup_at
@@ -961,19 +960,12 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
         payload = await db_utils.export_portable_backup()
 
         def _pack(data: dict[str, Any]) -> bytes:
-            encoder = json.JSONEncoder(
-                indent=2,
-                ensure_ascii=False,
-                allow_nan=False,
-            )
             with tempfile.SpooledTemporaryFile(max_size=512 * 1024) as spooled:
-                expanded_bytes = 1  # Final newline.
+                expanded_bytes = 0
                 with gzip.GzipFile(fileobj=spooled, mode="wb", compresslevel=5) as gz:
-                    for chunk in encoder.iterencode(data):
-                        encoded = chunk.encode("utf-8")
+                    for encoded in backup_utils.iter_backup_bytes(data, allow_nan=False):
                         expanded_bytes += len(encoded)
                         gz.write(encoded)
-                    gz.write(b"\n")
                 compressed_bytes = spooled.tell()
                 if expanded_bytes > _MAX_BACKUP:
                     raise APIError(

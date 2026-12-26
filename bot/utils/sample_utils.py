@@ -621,6 +621,28 @@ def build_auto_sample_options(
     return opts, plan
 
 
+def skip_known_short_auto_sample(profile: dict | None, args_str: str | None) -> bool:
+    """Skip a RAM wait only when existing output metadata proves no sample is planned."""
+    if not isinstance(profile, dict):
+        return False
+    try:
+        reported_duration = float(profile.get("duration") or 0.0)
+        if not math.isfinite(reported_duration) or reported_duration <= 0.0:
+            return False
+        duration = _visual_sampling_interval(profile)[1]
+        minimum = get_effective_auto_sample_min_duration()
+        if not math.isfinite(duration) or not (0.0 < duration < minimum):
+            return False
+        # Keep invalid options on the ordinary validation/error path.
+        opts, plan = build_auto_sample_options(duration, args_str, min_duration=minimum)
+        if opts is not None or plan is not None:
+            return False
+    except Exception:
+        return False
+    LOGS.info("[AutoSample] Skipped: duration %.1fs < min %ss", duration, minimum)
+    return True
+
+
 def format_auto_sample_caption(
     display_name: str | None,
     source_duration: float | None,

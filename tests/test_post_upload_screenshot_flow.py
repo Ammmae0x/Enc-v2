@@ -11,6 +11,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gallery_gate_state", ["ready", "recover", "tight", "cancelled"])
+@pytest.mark.parametrize("known_short_sample", [False, True])
 @pytest.mark.parametrize("original_present,screenshot_source,contact_sheet_source", [
     (True, "original", "encoded"),
     (True, "encoded", "original"),
@@ -18,7 +19,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 ])
 async def test_thing_post_upload_screenshot_pipeline_success(
     tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source, healthy_pipeline_disk,
-    gallery_gate_state, recwarn,
+    gallery_gate_state, recwarn, known_short_sample,
 ):
     """
     Regression & Integration Test for the production failure:
@@ -48,6 +49,11 @@ async def test_thing_post_upload_screenshot_pipeline_success(
     monkeypatch.setattr(_bot, "screenshot_source", screenshot_source)
     monkeypatch.setattr(_bot, "contact_sheet_source", contact_sheet_source)
     monkeypatch.setattr(_bot, "auto_sheet", original_present)
+    if known_short_sample:
+        monkeypatch.setattr(_bot, "auto_sample", True)
+        monkeypatch.setattr(_bot, "auto_sample_min_duration", 90)
+        monkeypatch.setattr("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={"duration": 30.0}))
+
     mock_sheet = AsyncMock(return_value=(str(tmp_path / "sheet.jpg"), {}))
     q_key = (12345, 101)
     mock_msg = MagicMock()
@@ -149,6 +155,9 @@ async def test_thing_post_upload_screenshot_pipeline_success(
         gallery_kwargs = mock_upload_gallery.call_args[1]
         assert gallery_kwargs["reply_to_message_id"] == 9999
         assert len(gallery_kwargs["screenshot_items"]) == 2
+
+    if known_short_sample:
+        assert any(call.args[0] == "auto_sample" for call in gate_mock.await_args_list) == (gallery_gate_state != "ready" or original_present)
 
     # All positive waits for this delivered job share one advisory state.
     states = [call.kwargs["cache_advice"] for call in gate_mock.await_args_list

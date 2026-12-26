@@ -1589,6 +1589,14 @@ class UploadPipelineManager:
                                 gallery_deferred = True
 
                         async def _gated_sample() -> None:
+                            # Preserve recovery opportunities for a deferred gallery or later sheet.
+                            if serialize_s3 and not gallery_deferred and not want_sheet:
+                                from bot.utils.sample_utils import skip_known_short_auto_sample
+                                if skip_known_short_auto_sample(
+                                    out_profile,
+                                    getattr(conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
+                                ):
+                                    return
                             if await wait_for_stage3_ram_gate("auto_sample", cache_advice=cache_advice):
                                 await _run_auto_sample()
 

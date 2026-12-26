@@ -60,7 +60,8 @@ def _make_owner_event(sender_id: int = 123456789, chat_id: int = -1001):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gallery_recovers", [False, True])
-async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_path, monkeypatch, gallery_recovers):
+@pytest.mark.parametrize("want_sheet", [False, True])
+async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_path, monkeypatch, gallery_recovers, want_sheet):
     """Job N uploads in Stage 3 concurrently while Stage 2 encodes Job N+1 (strictly 1 FFmpeg at a time)."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "downloads").mkdir()
@@ -71,7 +72,9 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
     settings_mod.update_runtime_setting("pipeline_overlap", True, persist=False)
     monkeypatch.setattr(_bot, "screenshot_source", "original")
     monkeypatch.setattr(_bot, "contact_sheet_source", "encoded")
-    monkeypatch.setattr(_bot, "auto_sheet", True)
+    monkeypatch.setattr(_bot, "auto_sheet", want_sheet)
+    monkeypatch.setattr(_bot, "auto_sample", True)
+    monkeypatch.setattr(_bot, "auto_sample_min_duration", 90)
     mock_screens = AsyncMock(return_value=[])
     mock_sheet = AsyncMock(return_value=(str(tmp_path / "sheet.jpg"), {}))
     async def gate(label, **kwargs):
@@ -202,7 +205,7 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         patch("bot.utils.sheet_utils.generate_contact_sheet", mock_sheet),
         patch("bot.utils.sheet_utils.upload_contact_sheet", AsyncMock()),
         patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", AsyncMock(return_value=[])),
-        patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value=None)),
+        patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={"duration": 30.0})),
     ]
 
     with contextlib.ExitStack() as stack:
@@ -231,7 +234,7 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
 
     assert uploaded_order == ["ep1.mkv", "ep2.mkv"]
     assert [os.path.basename(call.kwargs["video_path"]) for call in mock_screens.await_args_list] == ["ep1.mkv", "ep2.mkv"]
-    assert [os.path.basename(call.args[0]) for call in mock_sheet.await_args_list] == ["ep1_out.mkv", "ep2_out.mkv"]
+    assert [os.path.basename(call.args[0]) for call in mock_sheet.await_args_list] == (["ep1_out.mkv", "ep2_out.mkv"] if want_sheet else [])
     assert all(call.kwargs["prefetched_frames"] is None for call in mock_sheet.await_args_list)
     cache_states = {}
     for call in gate_mock.await_args_list:
@@ -242,6 +245,8 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         assert cache_states.setdefault(path, state) is state
     assert set(cache_states) == {"ep1_out.mkv", "ep2_out.mkv"}
     assert cache_states["ep1_out.mkv"] is not cache_states["ep2_out.mkv"]
+    samples = [call for call in gate_mock.await_args_list if call.args[0] == "auto_sample"]
+    assert len(samples) == (2 if gallery_recovers or want_sheet else 0)
     retries = [call for call in gate_mock.await_args_list if call.args[0] == "gallery_retry"]
     assert len(retries) == (2 if gallery_recovers else 0)
     assert all(call.kwargs["max_wait_s"] == 0.0 for call in retries)

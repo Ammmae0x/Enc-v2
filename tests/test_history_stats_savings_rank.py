@@ -1,5 +1,6 @@
 """History analytics rank compression results before rounding for display."""
 
+from bot.config import _bot
 from bot.utils import history_utils
 
 
@@ -10,7 +11,7 @@ def test_history_stats_rank_by_unrounded_savings(monkeypatch):
         {"name": "worst.mkv", "input_bytes": 10000, "output_bytes": 5004},
         {"name": "second_worst.mkv", "input_bytes": 10000, "output_bytes": 5003},
     ]
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     analytics = history_utils.compute_history_analytics()
     assert analytics["best"]["saved_pct"] == analytics["worst"]["saved_pct"] == 50.0
     assert analytics["best"]["name"] == "best.mkv"
@@ -23,7 +24,7 @@ def test_history_stats_sizes_normalized_once_per_row(monkeypatch):
         {"name": "legacy", "preset": "slow", "input_bytes": "invalid", "saved_pct": 10},
         {"name": "growth", "preset": "fast", "input_bytes": 20, "output_bytes": 40},
     ]
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     original = history_utils._coerce_nonneg_int
     calls = []
 

@@ -2,6 +2,7 @@
 
 import pytest
 
+from bot.config import _bot
 from bot.utils import history_utils, telemetry
 from bot.workers.auto import schedule
 
@@ -19,7 +20,7 @@ def test_speed_reports_ignore_remuxes_and_unpaired_timings(monkeypatch, has_enco
             {"timestamp": now, "media_seconds": "120", "encode_seconds": "60"},
             {"timestamp": now, "media_seconds": 90, "encode_seconds": 60},
         ])
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     monkeypatch.setattr(telemetry, "collect_health_snapshot", lambda: {
         "memory": {"pct": 0.0, "used_bytes": 0, "limit_bytes": 100},
         "disk": {"free_bytes": 100},

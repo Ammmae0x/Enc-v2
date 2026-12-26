@@ -857,15 +857,18 @@ def ops_snapshot() -> dict[str, Any]:
     maint_iso = maint_delivery.isoformat() if maint_delivery is not None else None
     candidates = [ts for ts in (maint_iso, _last_backup_at) if ts]
     last_backup = max(candidates) if candidates else None
-    live_logs = log_utils.get_recent_live_logs(limit=250)
+    # Derive both the cursor and counts from the actual retained snapshots.
+    # A logging thread may append or clear the ring between independent reads.
+    live_logs, log_seq = live_logs_since(0, limit=250)
+    error_logs = log_utils.get_recent_error_logs(limit=100)
     from bot.utils.host_telemetry import get_host_health_snapshot
 
     return {
-        "errors": list(reversed(log_utils.get_recent_error_logs(limit=50))),
-        "error_count": len(log_utils.get_recent_error_logs(limit=100)),
+        "errors": list(reversed(error_logs[-50:])),
+        "error_count": len(error_logs),
         "logs": live_logs,
         "log_count": len(live_logs),
-        "log_seq": log_utils.get_live_log_seq(),
+        "log_seq": log_seq,
         "quarantine_count": len(quarantine_utils.held_rows()),
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "active_preset": active_preset_info(),

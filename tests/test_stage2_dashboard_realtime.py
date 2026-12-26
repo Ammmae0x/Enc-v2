@@ -236,6 +236,7 @@ async def test_live_log_ring_bounds_scrubbing_filtering_and_clear(client, monkey
     ).status == 200
     after = await (await client.get("/api/ops", headers=AUTH)).json()
     assert after["log_count"] == 0 and after["logs"] == []
+    assert after["log_seq"] == 0
 
 
 async def test_pwa_manifest_icon_and_html_meta(client):
@@ -323,3 +324,53 @@ def test_live_logs_cursor_does_not_advance_past_the_snapshot(monkeypatch):
     assert seq == 101
     snapshot.clear()
     assert ops.live_logs_since(101) == ([], 101)
+
+
+def test_ops_log_snapshot_cursor_matches_included_entries(monkeypatch):
+    from bot.web import ops
+
+    # Simulate a concurrent append between the tail read and cursor read.
+    snapshot = [{"seq": 101, "message": "fixture message"}]
+    monkeypatch.setattr(log_utils, "get_recent_live_logs", lambda **_kwargs: snapshot)
+    monkeypatch.setattr(log_utils, "get_live_log_seq", lambda: 102)
+    result = ops.ops_snapshot()
+    assert result["logs"] == snapshot
+    assert result["log_seq"] == 101
+
+
+def test_ops_empty_log_snapshot_does_not_skip_concurrent_append(monkeypatch):
+    from bot.web import ops
+
+    seq = 101
+
+    def read_empty(**_kwargs):
+        nonlocal seq
+        seq = 102  # Append immediately after taking the empty snapshot.
+        return []
+
+    monkeypatch.setattr(log_utils, "get_recent_live_logs", read_empty)
+    monkeypatch.setattr(log_utils, "get_live_log_seq", lambda: seq)
+    result = ops.ops_snapshot()
+    assert result["logs"] == []
+    assert result["log_seq"] == 0  # No included sequence, as with an SSE reset.
+    next_entry = {"seq": seq, "message": "new fixture message"}
+    monkeypatch.setattr(log_utils, "get_recent_live_logs", lambda **kwargs: [next_entry] if kwargs["since_seq"] < seq else [])
+    assert ops.live_logs_since(result["log_seq"]) == ([next_entry], seq)
+
+
+def test_ops_error_count_and_rows_use_one_ring_snapshot(monkeypatch):
+    from bot.web import ops
+
+    reads = []
+    snapshot = [{"message": f"fixture {i}"} for i in range(60)]
+
+    def read_errors(limit):
+        reads.append(limit)
+        # A clear between independent reads otherwise produces an impossible count.
+        return snapshot[-limit:] if len(reads) == 1 else []
+
+    monkeypatch.setattr(log_utils, "get_recent_error_logs", read_errors)
+    result = ops.ops_snapshot()
+    assert result["error_count"] == 60
+    assert result["errors"] == list(reversed(snapshot[-50:]))
+    assert reads == [100]

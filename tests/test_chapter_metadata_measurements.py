@@ -1,5 +1,6 @@
 """Ignore unusable chapter clocks without spoiling valid timeline metadata."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -17,9 +18,14 @@ async def test_chapter_probe_keeps_valid_intervals(monkeypatch, tmp_path):
         {"start_time": "0", "end_time": "10", "title": "Intro"},
         {"start_time": "10", "end_time": "100", "title": "Main"},
     ]
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(json.dumps({"chapters": rows}).encode())
+    stdout.feed_eof()
     process = SimpleNamespace(
         returncode=0,
-        communicate=AsyncMock(return_value=(json.dumps({"chapters": rows}).encode(), b"")),
+        stdout=stdout,
+        wait=AsyncMock(return_value=0),
+        communicate=AsyncMock(return_value=(b"", b"")),
     )
     monkeypatch.setattr(frame_selection.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
     assert await frame_selection.extract_video_chapters(str(path)) == [

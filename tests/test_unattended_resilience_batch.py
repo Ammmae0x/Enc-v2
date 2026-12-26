@@ -76,7 +76,7 @@ class TestDayNightAndQueueETA:
         _bot.night_preset_name = ""
         _bot.night_window = "01:00-08:00"
         await backup_utils.restore_backup_payload(
-            payload, mode="replace", settings_path=sfile, persist_db=False
+            payload, mode="replace", confirm_empty=True, settings_path=sfile, persist_db=False
         )
         assert _bot.night_preset_name == "hevc720_10bit"
         assert _bot.night_window == "23:00-07:00"

@@ -854,26 +854,55 @@ def _pending_queue_snapshot(items: list[tuple[Any, Any]] | None = None) -> list[
     return pending
 
 
+def _pending_queue_page(page, items=None):
+    """Count pending jobs but retain only the requested/clamped last page."""
+    from bot.utils.bot_utils import encode_info as einfo
+
+    src = items if items is not None else list((_bot.queue or {}).items())
+    active_id = getattr(einfo, "queue_id", None)
+    in_flight = _in_flight_upload_qids()
+    count = 0
+    selected = []
+    last = []
+    requested = 1
+    start = 0
+    stop = _QM_PAGE_SIZE
+    for idx, (key, entry) in enumerate(src):
+        if idx == 0 or (active_id is not None and key == active_id) or key in in_flight:
+            continue
+        if count == 0:
+            requested = max(1, int(page))
+            start = (requested - 1) * _QM_PAGE_SIZE
+            stop = start + _QM_PAGE_SIZE
+        if count < start:
+            # If the requested page is out of range, the latest whole/partial
+            # page is the correct clamped result.
+            if count % _QM_PAGE_SIZE == 0:
+                last.clear()
+            last.append((idx, key, entry))
+        elif count < stop:
+            selected.append((idx, key, entry))
+        count += 1
+    pages = max(1, (count + _QM_PAGE_SIZE - 1) // _QM_PAGE_SIZE)
+    return count, min(requested, pages), pages, selected or last
+
+
 def render_queue_manager_page(
     page: int = 1,
     *,
     items: list[tuple[Any, Any]] | None = None,
 ) -> tuple[str, list[list[Any]]]:
     """Render compact interactive page of pending jobs with immutable token buttons."""
-    pending = _pending_queue_snapshot(items=items)
-    if not pending:
+    pending_count, cur_page, total_pages, slice_items = _pending_queue_page(page, items)
+    if not pending_count:
         return (
             "<b>🛠 Queue Manager</b>\n\n<i>No pending jobs available to manage.</i>",
             [[ui_button("⬅️ Back to Queue", data="qm_back", style="primary")]],
         )
 
-    total_pages = max(1, (len(pending) + _QM_PAGE_SIZE - 1) // _QM_PAGE_SIZE)
-    cur_page = max(1, min(total_pages, int(page)))
-    start = (cur_page - 1) * _QM_PAGE_SIZE
-    slice_items = pending[start : start + _QM_PAGE_SIZE]
     meta_map = getattr(_bot, "queue_meta", None) or {}
 
-    lines = [f"<b>🛠 Queue Manager</b> (Page <code>{cur_page}/{total_pages}</code> · <code>{len(pending)}</code> pending)\n"]
+    lines = [f"<b>🛠 Queue Manager</b> (Page <code>{cur_page}/{total_pages}</code> · <code>{pending_count}</code> pending)\n"]
     pick_row = []
     for actual_idx, key, entry in slice_items:
         fname = str(entry[0])

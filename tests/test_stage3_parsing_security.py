@@ -123,10 +123,15 @@ async def test_rem07_na_duration_strings_fall_back_safely(tmp_path):
     assert valid_in is True and err_in is None
     assert valid_out is True and err_out is None
 
+    # This is a distinct FFprobe result, not a changed duration for an unchanged
+    # local file. Give it its own file identity so the shared profile cache
+    # cannot return the first fixture when Python reuses a mock object's id.
+    na_file = tmp_path / "unknown-duration.mkv"
+    na_file.write_bytes(b"\x00" * 2048)
     na_only = '{"format": {"duration": "N/A"}, "streams": [{"codec_type": "video", "duration": "N/A"}]}'
     with patch("bot.utils.os_utils.enshell", AsyncMock(return_value=(None, na_only, ""))):
-        assert await os_utils.get_stream_duration(str(media_file)) == 0
-        assert await os_utils.get_file_duration(str(media_file)) == 0
+        assert await os_utils.get_stream_duration(str(na_file)) == 0
+        assert await os_utils.get_file_duration(str(na_file)) == 0
 
 
 @pytest.mark.asyncio

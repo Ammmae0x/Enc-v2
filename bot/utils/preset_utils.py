@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shlex
+import stat
 import threading
 import time
 from functools import lru_cache
@@ -23,6 +24,11 @@ from bot.utils.ui_utils import html_escape, ui_button
 PRESETS_FILE = ".presets.json"
 _PRESET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _presets_lock = threading.Lock()
+# Only the read-only dashboard selector/matching projection is cached.
+# One bounded file identity, never used for command execution or writes.
+_PROJECTION_CACHE_MAX_BYTES = 256 * 1024
+_PROJECTION_CACHE_MAX_NAMES = 1024
+_projection_cache = None
 
 BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
     "hevc720_railway": {
@@ -136,7 +142,7 @@ def _preset_timestamp(value: Any) -> float:
     return stamp if math.isfinite(stamp) and stamp >= 0 else 0.0
 
 
-def _read_raw_store(path: str | None = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
+def _read_raw_store(path: str | None = None, *, read_ok: list[bool] | None = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
     store_path = PRESETS_FILE if path is None else path
     custom: dict[str, dict[str, Any]] = {}
     deleted_builtins: set[str] = set()
@@ -173,6 +179,8 @@ def _read_raw_store(path: str | None = None) -> tuple[dict[str, dict[str, Any]],
                 "updated_at": _preset_timestamp(v.get("updated_at")),
                 "custom": True,
             }
+    if read_ok is not None:
+        read_ok.append(True)
     return custom, deleted_builtins
 
 
@@ -219,12 +227,44 @@ def _catalog_names(custom, deleted_builtins) -> list[str]:
     return sorted((BUILTIN_PRESETS.keys() - deleted_builtins) | custom.keys())
 
 
+def _projection_identity(path: str):
+    try:
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _PROJECTION_CACHE_MAX_BYTES:
+            return None
+        return (os.path.abspath(path), info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _dashboard_projection_locked(store_path):
+    """Read only label metadata; cache only a successful stable file read."""
+    global _projection_cache
+    identity = _projection_identity(store_path)
+    if identity is not None and _projection_cache is not None and _projection_cache[0] == identity:
+        return _projection_cache[1], _projection_cache[2]
+    _projection_cache = None
+    read_ok = []
+    custom, deleted_builtins = _read_raw_store(store_path, read_ok=read_ok)
+    names = tuple(_catalog_names(custom, deleted_builtins))
+    command_names = {}
+    for name in names:
+        info = custom[name] if name in custom else BUILTIN_PRESETS[name]
+        # Preserve the first alphabetical match for duplicate commands.
+        command_names.setdefault(info["command"].strip(), name)
+    if (read_ok and len(names) <= _PROJECTION_CACHE_MAX_NAMES
+            and identity is not None and identity == _projection_identity(store_path)):
+        _projection_cache = (identity, names, command_names)
+    return names, command_names
+
+
 def list_preset_names(path: str | None = None) -> list[str]:
     """Read the current selector names without parsing encoding commands."""
     store_path = PRESETS_FILE if path is None else path
     with _presets_lock:
-        custom, deleted_builtins = _read_raw_store(store_path)
-    return _catalog_names(custom, deleted_builtins)
+        names, _ = _dashboard_projection_locked(store_path)
+        return list(names)
 
 
 def find_matching_preset_name(command: str, path: str | None = None) -> str | None:
@@ -234,12 +274,8 @@ def find_matching_preset_name(command: str, path: str | None = None) -> str | No
         return None
     store_path = PRESETS_FILE if path is None else path
     with _presets_lock:
-        custom, deleted_builtins = _read_raw_store(store_path)
-    for name in _catalog_names(custom, deleted_builtins):
-        info = custom[name] if name in custom else BUILTIN_PRESETS[name]
-        if info["command"].strip() == command:
-            return name
-    return None
+        _, command_names = _dashboard_projection_locked(store_path)
+        return command_names.get(command)
 
 
 def load_presets(path: str | None = None) -> dict[str, dict[str, Any]]:

@@ -913,4 +913,33 @@ assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Telegram")));
 assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Website · example.com")));
 assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Website")));
 assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Source unknown")));
+
+{
+// Polling changes the revision even when the subtitle choices do not change.
+// Avoid allocating and serializing the entire pending-job projection again.
+vm.runInContext("this.updateUpload = updateUploadJobs;", vars);
+const uploadState = {jobs:el("select"), revision:0};
+const large = Array.from({length:1331}, (_, i) => ({id:"job"+i, name:"Neutral clip "+i}));
+vars.updateUpload(uploadState, {items:large, revision:1});
+uploadState.jobs.value = "job20";
+const originalChoices = uploadState.jobs.children;
+const unchanged = large.map(row=>({...row}));
+unchanged.filter = () => {throw new Error("unchanged options should not rebuild the projection");};
+vars.updateUpload(uploadState, {items:unchanged, revision:2});
+assert.equal(uploadState.jobs.children, originalChoices);
+assert.equal(uploadState.jobs.value, "job20");
+assert.equal(uploadState.revision, 2);
+const renamed = large.map((row,i)=>i===20?{...row,name:"Renamed clip"}:row);
+vars.updateUpload(uploadState, {items:renamed, revision:3});
+assert.equal(uploadState.jobs.value, "job20");
+assert.equal(uploadState.jobs.children[21].textContent, "Renamed clip");
+const reordered = [renamed[20], ...renamed.slice(0,20), ...renamed.slice(21)];
+vars.updateUpload(uploadState, {items:reordered, revision:4});
+assert.equal(uploadState.jobs.children[1].value,"job20");
+assert.equal(uploadState.jobs.value,"job20");
+vars.updateUpload(uploadState, {items:reordered.map(row=>row.id==="job20"?{...row,active:true}:row),revision:5});
+assert.equal(uploadState.jobs.value,"");
+assert.equal(uploadState.jobs.children.length,large.length);
+assert.equal(uploadState.revision,5);
+}
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -89,14 +89,36 @@ let selectedJob = "", selectedMode = "softsub";
 const QUEUE_UPLOAD_STATE = new WeakMap();
 function updateUploadJobs(state, d) {
  state.revision = d.revision;
- const pending = [["", "Select subtitle job"], ...(d.items || []).filter(i => !i.active).map(i => [i.id, i.name])];
- const key = JSON.stringify(pending);
- if (state.optionsKey === key) return;
+ const items = d.items || [];
+ const previous = state.pendingOptions;
+ if (previous) {
+  // Compare the two displayed fields directly on ordinary polls. The
+  // revision still advances, and names/order/active state still invalidate
+  // the options, without a temporary pair array and serialized JSON key.
+  let offset = 0, unchanged = true;
+  for (const item of items) {
+   if (item.active) continue;
+   if (offset >= previous.length || previous[offset] !== item.id || previous[offset + 1] !== item.name) {
+    unchanged = false; break;
+   }
+   offset += 2;
+  }
+  if (unchanged && offset === previous.length) return;
+ }
  const old = state.jobs.value || selectedJob;
- selectedJob = pending.some(([id]) => String(id) === old) ? old : "";
- state.jobs.replaceChildren(...pending.map(([id, name]) => new Option(name, id)));
+ const pending = [], options = [new Option("Select subtitle job", "")];
+ let found = false;
+ for (const item of items) {
+  if (item.active) continue;
+  const id = item.id, name = item.name;
+  pending.push(id, name);
+  options.push(new Option(name, id));
+  if (String(id) === old) found = true;
+ }
+ selectedJob = found ? old : "";
+ state.jobs.replaceChildren(...options);
  state.jobs.value = selectedJob;
- state.optionsKey = key;
+ state.pendingOptions = pending;
 }
 function uploadZone(d, previous) {
  const existing = previous && QUEUE_UPLOAD_STATE.get(previous);
@@ -107,7 +129,7 @@ function uploadZone(d, previous) {
  const zone = el("section", "drop-zone spacer-bot queue-upload-zone");
  const jobs = el("select");
  jobs.setAttribute("aria-label", "Pending job for subtitles");
- const state = { jobs, revision: d.revision, optionsKey: null };
+ const state = { jobs, revision: d.revision, pendingOptions: null };
  QUEUE_UPLOAD_STATE.set(zone, state);
  updateUploadJobs(state, d);
  const mode = choices([["softsub", "Soft subtitles"], ["hardsub", "Burn in"]], selectedMode);

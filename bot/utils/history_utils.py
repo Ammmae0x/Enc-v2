@@ -1610,6 +1610,8 @@ def search_history(query, owner=False, chat_id=None):
     lines = []
     current = 1
     for r in reversed(ensure_history_dict()["records"]):
+        if not is_completed_history_record(r):
+            continue
         if any(
             k in filters and str(r.get(field) or "").casefold() != filters[k]
             for k, field in (("cat", "category"), ("preset", "preset"))
@@ -1617,22 +1619,23 @@ def search_history(query, owner=False, chat_id=None):
             continue
         if "remux" in filters and r.get("remuxed") is not (filters["remux"] == "yes"):
             continue
-        if "min_saved" in filters and not (
-            isinstance(r.get("saved_pct"), (float, int))
-            and r["saved_pct"] >= filters["min_saved"]
-        ):
+        saved = _reported_float(r.get("saved_pct"))
+        if saved is not None and saved > 100:
+            saved = None
+        if "min_saved" in filters and (saved is None or saved < filters["min_saved"]):
             continue
-        if "max_ssim" in filters and not (
-            isinstance(r.get("ssim"), (float, int)) and r["ssim"] <= filters["max_ssim"]
-        ):
-            continue
+        if "max_ssim" in filters:
+            ssim = _reported_float(r.get("ssim"))
+            if ssim is None or not 0 <= ssim <= filters["max_ssim"]:
+                continue
         hay = " ".join(
             str(r.get(k) or "") for k in ("title", "name", "preset", "category")
         ).casefold()
         if not all(term in hay for term in terms):
             continue
         label = html_escape(str(r.get("name", ""))[:90])
-        row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {r.get('saved_pct', 0)}%"
+        saving_label = f"{r.get('saved_pct')}%" if saved is not None else "—"
+        row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {saving_label}"
         for key in ("source", "output"):
             if r.get(key + "_link") and (
                 r.get(key + "_chat") == chat_id or (owner and (chat_id or 0) > 0)

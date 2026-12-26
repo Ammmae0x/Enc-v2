@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from bot.utils.file_io import await_worker_completion, file_io
 import asyncio
 import math
 import os
@@ -488,7 +488,9 @@ async def generate_contact_sheet(
     async def render(items):
         audio_streams = meta.get("audio_streams") or []
         acodec = (audio_streams[0].get("codec_name") or "").lower() if audio_streams else None
-        return await sync_to_async(
+        # Keep the existing shared render executor, but wait for Pillow to
+        # finish reading/writing before cancellation releases the frame pool.
+        return await await_worker_completion(sync_to_async(
             render_contact_sheet,
             items,
             out_path,
@@ -503,7 +505,7 @@ async def generate_contact_sheet(
             bitrate_bps=_parse_positive_float(meta.get("bitrate_bps")),
             file_size=int(meta.get("size_bytes") or 0),
             as_png=effective_as_doc,
-        )
+        ))
 
     try:
         total_slots = opts.rows * opts.cols

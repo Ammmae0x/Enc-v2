@@ -406,16 +406,16 @@ async def persist_override(path, value, store, save):
         suffix = "" if store in ("filter", "autoname") else "\n"
         return atomic_write_text(path, str(value) + suffix)
 
-    writer = asyncio.create_task(asyncio.to_thread(write))
     try:
-        if await asyncio.shield(writer) is False or await save(value, store) is False:
+        if await file_io(write) is False or await save(value, store) is False:
             raise RuntimeError("Override persistence failed")
     except (Exception, asyncio.CancelledError) as exc:
-        await asyncio.gather(writer, return_exceptions=True)
+        # The same lock must cover the lifetime of BOTH write and rollback.
+        # Repeated cancellation cannot release it while a thread still owns the file.
         if previous is None:
-            await asyncio.to_thread(target.unlink, missing_ok=True)
+            await file_io(target.unlink, missing_ok=True)
         else:
-            await asyncio.to_thread(atomic_write_bytes, path, previous)
+            await file_io(atomic_write_bytes, path, previous)
         if isinstance(exc, asyncio.CancelledError):
             raise
         return False

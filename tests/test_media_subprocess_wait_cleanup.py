@@ -9,8 +9,9 @@ from bot.utils import sample_utils
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interruption", [TimeoutError, asyncio.CancelledError])
+@pytest.mark.parametrize("runner", ["sample", "subtitle_cwd"])
 async def test_interrupted_subprocess_wait_observes_reader_group_and_reaps_child(
-    monkeypatch, interruption
+    monkeypatch, interruption, runner, tmp_path
 ):
     loop = asyncio.get_running_loop()
     reports = []
@@ -34,9 +35,13 @@ async def test_interrupted_subprocess_wait_observes_reader_group_and_reaps_child
             patch.setattr(asyncio, "create_subprocess_exec", tracked_spawn)
             patch.setattr(asyncio, "wait_for", interrupted_wait)
             with pytest.raises(interruption):
-                await sample_utils.run_subprocess_exec(
-                    [sys.executable, "-c", "import time; time.sleep(10)"], timeout=1
-                )
+                argv = [sys.executable, "-c", "import time; time.sleep(10)"]
+                if runner == "subtitle_cwd":
+                    from bot.utils.sub_utils import _run_subprocess_in_cwd
+
+                    await _run_subprocess_in_cwd(argv, cwd=str(tmp_path), timeout=1)
+                else:
+                    await sample_utils.run_subprocess_exec(argv, timeout=1)
         assert len(children) == 1 and children[0].returncode is not None
         gc.collect()
         await asyncio.sleep(0)

@@ -170,6 +170,7 @@ async def run_subprocess_exec(
     max_stdout: int = 2_097_152,
     max_stderr: int = 65_536,
     graceful_stop_s: float = 0.0,
+    cwd: str | None = None,
 ) -> tuple[int, str, str]:
     """Execute argv cleanly without a shell, returning (returncode, stdout, stderr)."""
     proc = await asyncio.create_subprocess_exec(
@@ -178,6 +179,7 @@ async def run_subprocess_exec(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         **_subprocess_kwargs(),
+        **({"cwd": cwd} if cwd is not None else {}),
     )
     # Decode the retained byte buffers directly; joining chunks would create
     # a second full copy while both the chunks and decoded text are alive.

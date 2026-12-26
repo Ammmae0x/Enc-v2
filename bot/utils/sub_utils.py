@@ -9,7 +9,6 @@ soft subtitle maps (`-map 0:s`).
 from __future__ import annotations
 
 from bot.utils.file_io import file_io
-import asyncio
 import codecs
 import os
 import re
@@ -29,8 +28,6 @@ from bot import LOGS
 from bot.utils.bot_utils import hbs
 from bot.utils.os_utils import sanitize_filename
 from bot.utils.sample_utils import (
-    _kill_proc_tree,
-    _subprocess_kwargs,
     get_media_tool_semaphore,
     is_http_url,
     probe_media_details,
@@ -337,24 +334,10 @@ async def _run_subprocess_in_cwd(
     timeout: float = 60.0,
 ) -> tuple[int, str, str]:
     """Run argv without a shell inside a specific working directory (for `-dump_attachment:t`)."""
-    proc = await asyncio.create_subprocess_exec(
-        *[str(a) for a in argv],
-        cwd=cwd,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        **_subprocess_kwargs(),
-    )
-    try:
-        out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except (TimeoutError, asyncio.CancelledError):
-        _kill_proc_tree(proc)
-        await proc.wait()
-        raise
-    return (
-        int(proc.returncode if proc.returncode is not None else -1),
-        (out_b or b"")[:65_536].decode("utf-8", errors="replace"),
-        (err_b or b"")[-65_536:].decode("utf-8", errors="replace"),
+    # Limit retention while reading both pipes, not after the entire
+    # subprocess output has already accumulated in memory.
+    return await run_subprocess_exec(
+        argv, cwd=cwd, timeout=timeout, max_stdout=65_536, max_stderr=65_536,
     )
 
 

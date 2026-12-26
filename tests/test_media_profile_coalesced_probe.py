@@ -288,3 +288,49 @@ async def test_regular_symlink_preserves_exact_profile_identity(monkeypatch, loc
     assert await media_profile.probe_media_profile(str(link)) is profile
     assert await media_profile.cached_media_profile(str(link)) is profile
     assert len(calls) == 1
+
+
+async def test_rewritten_path_keeps_only_current_identity_without_evicting_unrelated_profile(
+    monkeypatch, local_source, tmp_path,
+):
+    stable = tmp_path / "stable.mkv"
+    stable.write_bytes(b"stable")
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd[-1])
+        return payload(os.stat(cmd[-1]).st_size)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    stable_profile = await media_profile.probe_media_profile(str(stable))
+    for version in range(media_profile._CACHE_MAX + 5):
+        # Change the same file's size each time, ensuring a new cache identity
+        # even on filesystems with coarse timestamp precision.
+        local_source.write_bytes(b"x" * (version + 1))
+        current = await media_profile.probe_media_profile(str(local_source))
+        assert current["duration"] == version + 1
+        assert await media_profile.cached_media_profile(str(local_source)) is current
+
+    assert len(media_profile._PROFILE_CACHE) == 2
+    assert await media_profile.probe_media_profile(str(stable)) is stable_profile
+    assert calls.count(str(stable)) == 1
+    assert await media_profile.probe_media_profile(str(local_source)) is current
+
+
+async def test_distinct_file_profile_cache_stays_lru_bounded(monkeypatch, local_source, tmp_path):
+    monkeypatch.setattr(media_profile, "_CACHE_MAX", 2)
+    async def probe(cmd):
+        return payload(os.stat(cmd[-1]).st_size)
+    monkeypatch.setattr(os_utils, "enshell", probe)
+
+    second = tmp_path / "second.mkv"
+    third = tmp_path / "third.mkv"
+    second.write_bytes(b"22")
+    third.write_bytes(b"333")
+    first = await media_profile.probe_media_profile(str(local_source))
+    await media_profile.probe_media_profile(str(second))
+    assert await media_profile.probe_media_profile(str(local_source)) is first
+    await media_profile.probe_media_profile(str(third))
+    assert len(media_profile._PROFILE_CACHE) == 2
+    assert await media_profile.cached_media_profile(str(second)) is None
+    assert await media_profile.cached_media_profile(str(local_source)) is first

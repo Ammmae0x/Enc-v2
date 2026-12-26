@@ -51,6 +51,8 @@ _KVS_FALLBACK_DOMAINS = (
     "porntrex.com",
     "hqporner.com",
     "fapello.com",
+    "josporn.net",
+    "tubedupe.com",
 )
 
 _ARCHIVE_MAX_ITEMS = 1000
@@ -62,7 +64,8 @@ _PMVHAVEN_MAX_PAGES = 50
 _PMVHAVEN_PAGE_SIZE = 50
 
 _CF_WALL_RE = re.compile(
-    r"(?:just a moment\.\.\.|cf-browser-verification|challenge-platform|attention required!\s*\|\s*cloudflare)",
+    r"(?:just a moment\.\.\.|cf-browser-verification|challenge-platform|attention required!\s*\|\s*cloudflare"
+    r"|shield-challenge\.js|bunnyshield|cdn-challenge|establishing a secure connection)",
     re.IGNORECASE,
 )
 _SECRET_SCRUB_RE = re.compile(
@@ -153,9 +156,20 @@ def _http_status(exc: BaseException) -> int | None:
 # ---------------------------------------------------------------------------
 
 
+_HTML_ENTITY_RE = re.compile(r"&(?:#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);")
+
+
+def _unescape_html_url(raw_url: str) -> str:
+    """Decode only semicolon-terminated HTML entities so params like `&timestamp=` are never corrupted."""
+    text = str(raw_url or "")
+    if "&" not in text:
+        return text
+    return _HTML_ENTITY_RE.sub(lambda m: html.unescape(m.group(0)), text)
+
+
 def decode_kvs_url(raw_url: str, license_code: str = "") -> str:
     """Decode obfuscated KVS `function/0/...` stream URLs using `yt-dlp`'s verified KVS helper."""
-    url = html.unescape(str(raw_url or "")).strip()
+    url = _unescape_html_url(str(raw_url or "")).strip()
     if not url.startswith("function/0/"):
         return url
     lc = str(license_code or "").strip()
@@ -231,11 +245,17 @@ class _Html5MediaParser(HTMLParser):
 
 
 def _extract_height_from_label(label: str) -> int:
-    m = re.search(r"(\d{3,4})p?", str(label or ""))
-    if not m:
-        return 0
-    val = int(m.group(1))
-    return val if 144 <= val <= 4320 else 0
+    text = str(label or "")
+    m = re.search(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", text, re.IGNORECASE)
+    if m:
+        val = int(m.group(1))
+        if 144 <= val <= 4320:
+            return val
+    for m2 in re.finditer(r"(?<!\d)(\d{3,4})(?!\d)", text):
+        val = int(m2.group(1))
+        if 144 <= val <= 4320:
+            return val
+    return 0
 
 
 def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any]:
@@ -252,7 +272,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     duration: float | None = None
 
     def _add(raw_url: str, *, label: str = "", mime: str = "", height: int = 0, source_rank: int = 2) -> None:
-        u = html.unescape(str(raw_url or "")).strip().replace(r"\/", "/")
+        u = _unescape_html_url(str(raw_url or "")).strip().replace(r"\/", "/")
         if not u or u.startswith(("data:", "blob:", "javascript:")):
             return
         full_u = urllib.parse.urljoin(page_url, u)
@@ -296,7 +316,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         formats.append(fmt)
         rank_by_url[full_u] = source_rank
 
-    # 1. KVS kt_player flashvars
+    # 1. KVS kt_player flashvars (ranked above JSON-LD/HTML5 so tokenized video_url wins ties)
     m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
     license_code = m_lc.group(1) if m_lc else ""
     for m in re.finditer(
@@ -309,7 +329,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         decoded = decode_kvs_url(raw_val, license_code) if raw_val.startswith("function/0/") else raw_val
         text_m = re.search(rf"""{re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
         lbl = text_m.group(1) if text_m else ""
-        _add(decoded, label=lbl, source_rank=2)
+        _add(decoded, label=lbl, source_rank=3)
 
     # 2. JSON-LD VideoObject
     for block in parser.json_ld_blocks:
@@ -852,7 +872,7 @@ class MediaFireIE(InfoExtractor):
         if not m_dl:
             raise ExtractorError("Could not locate public download link on MediaFire page", expected=True)
 
-        dl_url = html.unescape(m_dl.group(1)).strip()
+        dl_url = _unescape_html_url(m_dl.group(1)).strip()
         raw_title = self._html_search_regex(
             (r"""<div[^>]+class=['"][^'"]*dl-btn-label[^'"]*['"][^>]*title=['"]([^'"]+)['"]""", r"<title[^>]*>(.*?)</title>"),
             page_html,
@@ -1051,7 +1071,7 @@ class SendvidIE(InfoExtractor):
         ]
         m_src = re.search(r"""var\s+video_source\s*=\s*['"]([^'"]+)['"]""", page_html)
         if m_src:
-            vs_url = urllib.parse.urljoin(page_url, html.unescape(m_src.group(1).strip()))
+            vs_url = urllib.parse.urljoin(page_url, _unescape_html_url(m_src.group(1).strip()))
             if vs_url.lower().startswith(("http://", "https://")) and not wrapper_re.match(vs_url):
                 matching = [f for f in formats if f.get("url") == vs_url]
                 if matching:
@@ -1543,6 +1563,113 @@ class PmvHavenCollectionIE(InfoExtractor):
         return res
 
 
+# ---------------------------------------------------------------------------
+# Tier 2: RexPorn public HTML player adapter
+# ---------------------------------------------------------------------------
+
+
+class RexPornIE(InfoExtractor):
+    IE_NAME = "rexporn"
+    _VALID_URL = r"https?://(?:www\.)?rexporn\.pro/watch/(?P<id>\d+)"
+    _SYNC_TAG_RE = re.compile(r"<div\b[^>]*\bid=['\"]sync['\"][^>]*>", re.IGNORECASE)
+    _ATTR_RE = re.compile(r"\b(data-[a-z]+)=['\"]([^'\"]*)['\"]", re.IGNORECASE)
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        vid = self._match_id(url)
+        ua = self._effective_ua()
+        page_url = f"https://rexporn.pro/watch/{vid}"
+        headers = {"User-Agent": ua, "Referer": "https://rexporn.pro/"}
+
+        try:
+            page_html = self._download_webpage(
+                page_url,
+                vid,
+                note="Downloading RexPorn page",
+                headers=headers,
+            )
+        except ExtractorError as exc:
+            status = _http_status(exc)
+            if status in (404, 410):
+                raise ExtractorError("RexPorn video not found or removed", expected=True) from exc
+            if status == 403:
+                raise ExtractorError("RexPorn access forbidden (HTTP 403)", expected=True) from exc
+            raise
+
+        _check_js_wall(page_html, "RexPorn")
+        m_sync = self._SYNC_TAG_RE.search(page_html)
+        if not m_sync:
+            raise ExtractorError("Could not locate public video metadata on RexPorn page", expected=True)
+
+        attrs = {k.lower(): html.unescape(v).strip() for k, v in self._ATTR_RE.findall(m_sync.group(0))}
+        data_id = attrs.get("data-id", "")
+        server_node = attrs.get("data-n", "")
+        raw_qualities = attrs.get("data-q", "")
+        if not data_id.isdigit() or not re.fullmatch(r"[A-Za-z0-9-]+", server_node) or not raw_qualities:
+            raise ExtractorError("RexPorn player metadata is incomplete or invalid", expected=True)
+
+        v_id_num = int(data_id)
+        v_folder = 1000 * (v_id_num // 1000)
+        formats: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        media_headers = {"User-Agent": ua, "Referer": page_url}
+
+        for entry in raw_qualities.split(","):
+            parts = [p.strip() for p in entry.split(";")]
+            if len(parts) < 6:
+                continue
+            res, _hash, _label, _br, exp, sig = parts[:6]
+            res_low = res.lower()
+            if not re.fullmatch(r"\d{3,4}p", res_low):
+                continue
+            if not exp.isdigit() or not re.fullmatch(r"[A-Za-z0-9_-]+", sig):
+                continue
+            height = int(res_low[:-1])
+            if not (144 <= height <= 4320):
+                continue
+            prefix = "" if res_low == "720p" else "_4k" if res_low == "2160p" else f"_{res_low}"
+            media_url = f"https://{server_node}.vstor.top/whpvid/{exp}/{sig}/{v_folder}/{v_id_num}/{v_id_num}{prefix}.mp4"
+            if media_url in seen_urls:
+                continue
+            seen_urls.add(media_url)
+            formats.append(
+                {
+                    "url": media_url,
+                    "format_id": f"http-{height}",
+                    "ext": "mp4",
+                    "height": height,
+                    "http_headers": dict(media_headers),
+                }
+            )
+
+        if not formats:
+            raise ExtractorError("No playable public video formats found on RexPorn", expected=True)
+        formats.sort(key=lambda f: int(f.get("height") or 0))
+
+        raw_title = self._html_search_regex(
+            (r"<h1[^>]*>(.*?)</h1>", r"<title[^>]*>(.*?)</title>"),
+            page_html,
+            "title",
+            default=vid,
+        )
+        title = html.unescape(str(raw_title or vid)).strip() or vid
+        thumb = self._og_search_thumbnail(page_html, default=None)
+        if not (isinstance(thumb, str) and thumb.startswith(("http://", "https://"))):
+            thumb = None
+
+        return {
+            "id": vid,
+            "title": title[:200],
+            "formats": formats,
+            "thumbnail": thumb,
+            "webpage_url": page_url,
+            "http_headers": media_headers,
+        }
+
+
 def register_engine_adapters(ydl: Any) -> list[InfoExtractor]:
     """Register native Tier 5 adapters ahead of GenericIE without shadowing built-in extractors."""
     high_priority = [
@@ -1556,6 +1683,7 @@ def register_engine_adapters(ydl: Any) -> list[InfoExtractor]:
         ChibisafeAlbumIE(ydl),
         SendvidIE(ydl),
         TurboCrIE(ydl),
+        RexPornIE(ydl),
     ]
     fallback_before_generic = [KvsHtml5AdapterIE(ydl)]
     ies = getattr(ydl, "_ies", None)

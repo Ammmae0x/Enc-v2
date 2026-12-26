@@ -39,6 +39,7 @@ BUNKR_DOMAINS = (
     "bunkr.ci",
     "bunkr.ax",
     "bunkr.ru",
+    "bunkr.sx",
 )
 
 GOFILE_DOMAINS = ("gofile.io",)
@@ -148,6 +149,11 @@ TIER2_TUBE_DOMAINS = (
     "danbooru.donmai.us",
     "e621.net",
     "pmvhaven.com",
+    "rexporn.pro",
+    "fullporn.to",
+    "youjizz.com",
+    "xbabe.com",
+    "noodlemagazine.com",
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -169,6 +175,11 @@ TIER3_KVS_DOMAINS = (
     "uiporn.com",
     "pervertium.com",
     "squirting.world",
+    "josporn.net",
+    "camstreams.tv",
+    "hdzog.com",
+    "tubedupe.com",
+    "vxxx.com",
 )
 
 # Tier 4: Short-form clip, GIF-to-video & social video hosts.
@@ -192,6 +203,7 @@ TIER4_SOCIAL_DOMAINS = (
     "bilibili.com",
     "ok.ru",
     "vk.com",
+    "vk.ru",
     "vkvideo.ru",
     "coub.com",
     "giphy.com",
@@ -249,6 +261,7 @@ _MIRROR_MAP: dict[str, str] = {
     "kemono.su": "kemono.cr",
     "kemono.party": "kemono.cr",
     "twitter.com": "x.com",
+    "vk.ru": "vk.com",
     "vkvideo.ru": "vk.com",
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
@@ -758,6 +771,15 @@ def get_host_policy(raw_url: str) -> HostPolicy:
             referer="https://www.erome.com/",
             origin="https://www.erome.com",
         )
+    if host_matches(host, ("xbabe.com",)):
+        # XBabe serves a short ~3 MB trailer instead of the full video when Referer is omitted.
+        return HostPolicy(
+            tier="tier2_tube",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer="https://xbabe.com/",
+            origin="https://xbabe.com",
+        )
     if host_matches(host, TIER3_KVS_DOMAINS):
         return HostPolicy(
             tier="tier3_kvs",
@@ -888,7 +910,7 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "") ->
             "category": "geo_blocked",
             "summary": "Geo-blocked — this video is unavailable from the server's region.",
         }
-    if any(k in low for k in ("just a moment", "cf-mitigated", "cloudflare", "js challenge", "turnstile", "captcha", "ddos-guard")):
+    if any(k in low for k in ("just a moment", "cf-mitigated", "cloudflare", "js challenge", "turnstile", "captcha", "ddos-guard", "cdn-challenge", "bunnyshield", "shield-challenge", "establishing a secure connection")):
         return {
             "category": "js_wall",
             "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",

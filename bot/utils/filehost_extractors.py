@@ -52,6 +52,7 @@ BUNKR_DOMAINS = (
     "bunkr.ci",
     "bunkr.ax",
     "bunkr.ru",
+    "bunkr.sx",
 )
 _BUNKR_DOMAINS_RE = "|".join(re.escape(d) for d in BUNKR_DOMAINS)
 

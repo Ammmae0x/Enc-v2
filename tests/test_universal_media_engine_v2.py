@@ -1376,3 +1376,205 @@ def test_squirting_world_registry_policy_dedup_and_hls_extraction():
     assert parsed["formats"][-1]["url"] == gv_url
     assert parsed["formats"][-1]["protocol"] == "m3u8_native"
     assert "height" not in parsed["formats"][-1]
+
+
+# ---------------------------------------------------------------------------
+# 6. 24-Site Compatibility Expansion, Bunkr Audit, vk.ru Alias, RexPornIE & KVS Fixes
+# ---------------------------------------------------------------------------
+
+
+def test_expanded_registry_policies_mirrors_and_bunkr_sx():
+    # Bunkr audit: bunkr.sx added and synced between media_registry and filehost_extractors.
+    assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
+    assert "bunkr.sx" in mr.BUNKR_DOMAINS
+    assert len(mr.BUNKR_DOMAINS) == 19
+    assert fe.BunkrAlbumIE.suitable("https://bunkr.sx/a/LPrahwbu")
+    assert fe.BunkrIE.suitable("https://bunkr.sx/f/bJ4urNailtbua")
+    assert mr.looks_like_collection_url("https://bunkr.sx/a/LPrahwbu") is True
+    assert mr.looks_like_collection_url("https://bunkr.sx/f/bJ4urNailtbua") is False
+    assert mr.canonicalize_mirror_host("bunkr.sx") == "bunkr.cr"
+    assert mr.dedup_url_key("https://bunkr.sx/f/bJ4urNailtbua") == mr.dedup_url_key("https://bunkr.cr/f/bJ4urNailtbua")
+    assert mr.get_host_policy("https://bunkr.sx/f/bJ4urNailtbua").range_connections == 2
+    assert mr.get_host_policy("https://bunkr.sx/f/bJ4urNailtbua").referer == "https://bunkr.cr/"
+
+    # vk.ru alias unified cleanly with vk.com and vkvideo.ru.
+    assert "vk.ru" in mr.TIER4_SOCIAL_DOMAINS
+    assert "vk.ru" in mr.ALL_EXTRACTOR_DOMAINS
+    assert mr.classify_host_tier("https://vk.ru/video-22822305_456241864") == "tier4_social"
+    assert mr.is_known_extractor_url("https://vk.ru/video-22822305_456241864") is True
+    assert mr.canonicalize_mirror_host("m.vk.ru") == "vk.com"
+    vk_keys = {
+        mr.dedup_url_key("https://vk.com/video-22822305_456241864"),
+        mr.dedup_url_key("https://vk.ru/video-22822305_456241864"),
+        mr.dedup_url_key("https://m.vk.ru/video-22822305_456241864?utm_source=tg"),
+        mr.dedup_url_key("https://vkvideo.ru/video-22822305_456241864"),
+    }
+    assert len(vk_keys) == 1
+
+    # Newly added Tier 2 tube hosts.
+    for host in ("rexporn.pro", "fullporn.to", "youjizz.com", "xbabe.com", "noodlemagazine.com"):
+        assert host in mr.TIER2_TUBE_DOMAINS
+        assert host in mr.ALL_EXTRACTOR_DOMAINS
+        assert mr.classify_host_tier(f"https://{host}/sample") == "tier2_tube"
+        assert mr.is_known_extractor_url(f"https://{host}/sample") is True
+        assert mr.host_matches(f"evil{host}", mr.TIER2_TUBE_DOMAINS) is False
+
+    # xbabe.com requires canonical Referer/Origin (otherwise CDN serves a ~3 MB trailer clip).
+    xbabe_policy = mr.HostPolicy(
+        tier="tier2_tube",
+        range_connections=4,
+        concurrent_fragments=6,
+        referer="https://xbabe.com/",
+        origin="https://xbabe.com",
+    )
+    assert mr.get_host_policy("https://xbabe.com/videos/sample/") == xbabe_policy
+    assert mr.get_host_policy("https://www.xbabe.com/videos/sample/") == xbabe_policy
+
+    # Newly added Tier 3 KVS hosts.
+    for host in ("josporn.net", "camstreams.tv", "hdzog.com", "tubedupe.com", "vxxx.com"):
+        assert host in mr.TIER3_KVS_DOMAINS
+        assert host in mr.ALL_EXTRACTOR_DOMAINS
+        assert mr.classify_host_tier(f"https://{host}/video/1/demo") == "tier3_kvs"
+        policy = mr.get_host_policy(f"https://{host}/video/1/demo")
+        assert policy.referer == f"https://{host}/"
+        assert policy.origin == f"https://{host}"
+        assert mr.host_matches(f"evil{host}", mr.TIER3_KVS_DOMAINS) is False
+
+    # Only josporn.net and tubedupe.com need KvsHtml5AdapterIE; the others use built-in yt-dlp extractors.
+    assert "josporn.net" in ea._KVS_FALLBACK_DOMAINS
+    assert "tubedupe.com" in ea._KVS_FALLBACK_DOMAINS
+    for host in ("camstreams.tv", "hdzog.com", "vxxx.com"):
+        assert host not in ea._KVS_FALLBACK_DOMAINS
+
+    # BunnyShield JS challenge markers classify cleanly as js_wall.
+    assert mr.classify_media_error("HTTP 403 CDN-Challenge: true BunnyShield")["category"] == "js_wall"
+    assert mr.classify_media_error("shield-challenge.js")["category"] == "js_wall"
+    assert mr.classify_media_error("Establishing a secure connection ...")["category"] == "js_wall"
+
+    bunny_html = "<html><head><title>Establishing a secure connection ...</title><script src='/shield-challenge.js'></script></head></html>"
+    with pytest.raises(ea.ExtractorError, match="Cloudflare/JS challenge"):
+        ea._check_js_wall(bunny_html, "pimpbunny.com")
+
+    # Footer Cloudflare precursor beacon (>16 KiB offset) must NOT false-positive as a JS wall.
+    clean_html = ("<html><body>" + ("x" * 20000) + "<script>var u='/cdn-cgi/challenge-platform/scripts/precursor/main.js';</script></body></html>")
+    ea._check_js_wall(clean_html, "RexPorn")
+
+
+def test_rexporn_adapter_extraction_and_error_handling():
+    page_html = (
+        '<meta property="og:image" content="https://rexporn.pro/static/sample.jpg"/>'
+        "<h1>Sample RexPorn Scene</h1>"
+        '<div id="sync" data-id="21174" data-s="194" '
+        'data-q="2160p;h4k;UHD&nbsp;4K;9000000;1798253950;SIG4K,'
+        "1080p;h1080;FHD&nbsp;1080p;4758750;1798253950;SIG1080,"
+        "720p;h720;HD&nbsp;720p;550625;1798253950;SIG720,"
+        "480p;h480;HQ&nbsp;480p;338125;1798253950;SIG480,"
+        '240p;h240;LQ&nbsp;240p;175625;1798253950;SIG240" '
+        'data-t="157" data-n="d6" data-r="1"></div>'
+    )
+    ie = ea.RexPornIE()
+    ie.set_downloader(_dummy_ydl())
+    ie._download_webpage = lambda *a, **kw: page_html
+
+    info = ie._real_extract("https://www.rexporn.pro/watch/13109")
+    assert info["id"] == "13109"
+    assert info["title"] == "Sample RexPorn Scene"
+    assert info["thumbnail"] == "https://rexporn.pro/static/sample.jpg"
+    assert info["webpage_url"] == "https://rexporn.pro/watch/13109"
+    assert info["http_headers"]["Referer"] == "https://rexporn.pro/watch/13109"
+    assert [f["height"] for f in info["formats"]] == [240, 480, 720, 1080, 2160]
+    assert info["formats"][2]["url"] == "https://d6.vstor.top/whpvid/1798253950/SIG720/21000/21174/21174.mp4"
+    assert info["formats"][3]["url"] == "https://d6.vstor.top/whpvid/1798253950/SIG1080/21000/21174/21174_1080p.mp4"
+    assert info["formats"][4]["url"] == "https://d6.vstor.top/whpvid/1798253950/SIG4K/21000/21174/21174_4k.mp4"
+
+    # Registration order places RexPorn ahead of KvsHtml5Adapter and Generic.
+    fake_ydl = _dummy_ydl()
+    fake_ydl._ies = {"Generic": SimpleNamespace(ie_key=lambda: "Generic")}
+    ea.register_engine_adapters(fake_ydl)
+    keys = list(fake_ydl._ies.keys())
+    assert keys.index("RexPorn") < keys.index("KvsHtml5Adapter") < keys.index("Generic")
+
+    # Reject invalid server node (prevents host injection out of *.vstor.top).
+    ie._download_webpage = lambda *a, **kw: page_html.replace('data-n="d6"', 'data-n="evil.com/x"')
+    with pytest.raises(ea.ExtractorError, match="incomplete or invalid"):
+        ie._real_extract("https://rexporn.pro/watch/13109")
+
+    # Missing #sync container fails cleanly.
+    ie._download_webpage = lambda *a, **kw: "<html><title>Empty</title></html>"
+    with pytest.raises(ea.ExtractorError, match="Could not locate public video metadata"):
+        ie._real_extract("https://rexporn.pro/watch/13109")
+
+    # HTTP 404, HTTP 403, and JS challenge raise clean expected ExtractorErrors.
+    class _HttpErr(Exception):
+        def __init__(self, status):
+            self.status = status
+
+    def _raise_404(*a, **kw):
+        raise ea.ExtractorError("HTTP 404", cause=_HttpErr(404))
+
+    def _raise_403(*a, **kw):
+        raise ea.ExtractorError("HTTP 403", cause=_HttpErr(403))
+
+    ie._download_webpage = _raise_404
+    with pytest.raises(ea.ExtractorError, match="not found or removed"):
+        ie._real_extract("https://rexporn.pro/watch/99999999")
+
+    ie._download_webpage = _raise_403
+    with pytest.raises(ea.ExtractorError, match="access forbidden"):
+        ie._real_extract("https://rexporn.pro/watch/13109")
+
+    ie._download_webpage = lambda *a, **kw: "<html><title>Just a moment...</title></html>"
+    with pytest.raises(ea.ExtractorError, match="Cloudflare/JS challenge"):
+        ie._real_extract("https://rexporn.pro/watch/13109")
+
+
+def test_kvs_url_unescape_height_boundary_and_token_rank_fixes():
+    # Semicolon-less HTML5 legacy entity `&times` inside `&timestamp=` must not become `×tamp=`.
+    raw_q_url = "https://www.example.com/get_stream/11966-720.mp4?md5=abc&timestamp=1798248605&label=a&amp;b"
+    assert ea._unescape_html_url(raw_q_url) == "https://www.example.com/get_stream/11966-720.mp4?md5=abc&timestamp=1798248605&label=a&b"
+    assert ea.decode_kvs_url("https://www.example.com/v.mp4?a=1&timestamp=99") == "https://www.example.com/v.mp4?a=1&timestamp=99"
+
+    # Digit-boundary height extraction must skip 5-digit video IDs (11966) and pick 720.
+    assert ea._extract_height_from_label("/get_stream/11966-720.mp4") == 720
+    assert ea._extract_height_from_label("/228703_embed_360p.mp4") == 360
+    assert ea._extract_height_from_label("/video/999999/clip.mp4") == 0
+
+    # Mocked josporn.net page: tokenized KVS video_url must beat untokenized JSON-LD contentUrl at 720p.
+    tok_url = "https://josporn.net/get_file/5/77253160eb26b3834b1fb1a0d504f021/468000/468396/468396_720p.mp4/?v-acctoken=TOK123"
+    bare_url = "https://josporn.net/get_file/5/77253160eb26b3834b1fb1a0d504f021/468000/468396/468396_720p.mp4/"
+    josporn_html = (
+        '<meta property="og:title" content="JosPorn Sample"/>'
+        "<script>var flashvars = {"
+        "license_code: '$488487716116064', "
+        f"video_url: '{tok_url}'"
+        "};</script>"
+        '<script type="application/ld+json">'
+        f'{{"@type":"VideoObject","name":"JosPorn Sample","contentUrl":"{bare_url}"}}'
+        "</script>"
+    )
+    ie = ea.KvsHtml5AdapterIE()
+    ie.set_downloader(_dummy_ydl())
+    ie._download_webpage = lambda *a, **kw: josporn_html
+    info_jp = ie._real_extract("https://josporn.net/sex-video-online/sample-clip-2026")
+    assert info_jp["title"] == "JosPorn Sample"
+    assert info_jp["formats"][-1]["url"] == tok_url
+    assert info_jp["formats"][-1]["height"] == 720
+    assert info_jp["http_headers"]["Referer"] == "https://josporn.net/"
+
+    # Mocked tubedupe.com page: KvsHtml5AdapterIE captures video_alt_url (720p) alongside 360p embed.
+    td_360 = "https://tubedupe.com/get_file/1/aaa/228000/228703/228703_embed_360p.mp4/?br=300"
+    td_hd = "https://tubedupe.com/get_file/1/bbb/228000/228703/228703.mp4/?br=1292&timestamp=123"
+    tubedupe_html = (
+        "<title>Urgent Affairs</title>"
+        "<script>var flashvars = {"
+        "license_code: '$520290317165287', "
+        f"video_url: '{td_360}', video_url_text: '360p', "
+        f"video_alt_url: '{td_hd}', video_alt_url_text: '720p'"
+        "};</script>"
+    )
+    ie._download_webpage = lambda *a, **kw: tubedupe_html
+    info_td = ie._real_extract("https://tubedupe.com/video/228703/urgent-affairs2/")
+    assert info_td["title"] == "Urgent Affairs"
+    assert info_td["formats"][-1]["url"] == td_hd
+    assert info_td["formats"][-1]["height"] == 720
+    assert info_td["http_headers"]["Referer"] == "https://tubedupe.com/"

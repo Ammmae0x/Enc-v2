@@ -68,36 +68,25 @@ def stream_timeline_extent(stream: dict[str, Any], fmt: dict[str, Any]) -> float
     return end if math.isfinite(offset) and offset > 0 and math.isfinite(end) else duration
 
 
+def _primary_picture(meta):
+    return next((track for track in meta.get("video_streams") or ()
+                 if isinstance(track, dict) and not (track.get("disposition") or {}).get("attached_pic")), {})
+
+
 def visual_track_duration(meta: dict[str, Any]) -> float:
-    """Prefer the primary video stream length to a longer audio-only tail."""
-    container = _parse_duration_any(meta.get("duration"))
-    for stream in meta.get("video_streams") or []:
-        if not isinstance(stream, dict) or (stream.get("disposition") or {}).get("attached_pic"):
-            continue
-        duration = _parse_duration_any(stream.get("duration")) or _tagged_duration(stream.get("tags"))
-        if duration:
-            return min(duration, container) if container else duration
-        break
-    return container
+    """Prefer the primary picture length to a longer audio-only tail."""
+    track = _primary_picture(meta)
+    start, duration = measured_picture_span(meta, track)
+    if duration:
+        return duration
+    # On metadata-only profiles the track tag is an end-time hint.
+    extent = _tagged_duration(track.get("tags")) or _parse_duration_any(meta.get("duration"))
+    return max(0.0, extent - start)
 
 
 def visual_track_start_offset(meta: dict[str, Any]) -> float:
-    """FFmpeg input-seek offset of a primary video with explicit start and duration."""
-    fmt = meta.get("format")
-    if not isinstance(fmt, dict):
-        return 0.0
-    for track in meta.get("video_streams") or ():
-        if not isinstance(track, dict) or (track.get("disposition") or {}).get("attached_pic"):
-            continue
-        # A duration tag alone may contain a track ending timestamp rather than a length.
-        if not _parse_duration_any(track.get("duration")):
-            break
-        try:
-            delta = float(track.get("start_time")) - float(fmt.get("start_time"))
-        except (TypeError, ValueError, OverflowError):
-            break
-        return delta if math.isfinite(delta) and delta > 0 else 0.0
-    return 0.0
+    """FFmpeg seek offset of the primary picture, independent of its length."""
+    return measured_picture_span(meta, _primary_picture(meta))[0]
 
 
 def visual_track_seek_window(meta: dict[str, Any]) -> tuple[float, float]:
@@ -125,7 +114,7 @@ def measured_picture_span(meta: dict, track: dict) -> tuple[float, float]:
         start = _parse_pos_float(float(track["start_time"]) - float(fmt["start_time"]))
     except (KeyError, TypeError, ValueError, OverflowError):
         start = 0.0
-    duration = _parse_duration_any(track.get("duration"))
+    duration = _parse_duration_any(track.get("duration")) or _parse_duration_any(track.get("picture_duration"))
     if not duration and not start:
         duration = _tagged_duration(track.get("tags"))
     return start, duration

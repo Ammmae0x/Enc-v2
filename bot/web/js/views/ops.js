@@ -431,7 +431,10 @@ function renderOps(d) {
   }
  };
  S.opsLogDraw = draw;
- const nodes = [kpi, hostHealthCard(d.host_health, root), restoreCard(), hd, insights, bar, host, errorRingPanel(d, root),
+ // Keep the backup picker and busy preview button mounted across polling.
+ // A native file input cannot be repopulated after replacing its DOM node.
+ const restore = root.querySelector(".ops-restore-card") || restoreCard();
+ const nodes = [kpi, hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

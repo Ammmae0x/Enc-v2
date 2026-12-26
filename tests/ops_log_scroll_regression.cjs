@@ -27,12 +27,17 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-let logRowBuilds=0, tableRowBuilds=0;
+let logRowBuilds=0, tableRowBuilds=0, restoreBuilds=0;
 const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;if(args[0]==="tr")tableRowBuilds++;return new Node(...args);};
 const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
 const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
- restoreCard:()=>el("div"),fmtDur:String,fmtTime:String,fmtNum:String,
+ restoreCard:()=>{
+  restoreBuilds++;
+  const card=el("section","ops-restore-card"), picker=el("input"), mode=el("select"), preview=el("button");
+  picker.type="file"; picker.files=[]; mode.value="merge";
+  card.append(picker,mode,preview); return card;
+ },fmtDur:String,fmtTime:String,fmtNum:String,
  sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
 vm.runInContext(app.slice(app.indexOf(" const makeTable ="), app.indexOf(" const kpiCard =")), env);
@@ -41,11 +46,23 @@ vm.runInContext(app.slice(app.indexOf(" const OPS_LOG_SIGNATURES =")>=0?app.inde
 env.draw({logs:Array.from({length:250},(_,i)=>record(i+1))});
 const list=()=>root.querySelector(".log-list");
 const initialList=list(), initialBuilds=logRowBuilds;
+const retainedRestore=root.querySelector(".ops-restore-card");
+assert.ok(retainedRestore);
+const [picker,mode,preview]=retainedRestore.children;
+const fixtureFile={name:"synthetic-backup.json"};
+picker.files=[fixtureFile]; mode.value="replace"; preview.disabled=true;
+const firstRestoreBuilds=restoreBuilds;
 list().scrollTop=413;
 for(let i=0;i<10;i++)env.draw({logs:S.liveLogs.map(r=>({...r}))});
 console.log("250 unchanged records, ten polls: log rows constructed="+(logRowBuilds-initialBuilds));
 assert.equal(logRowBuilds-initialBuilds,0,"identical projected log snapshots do not require row rebuilds");
 assert.equal(list(),initialList);
+console.log("Ten Ops polls: backup forms constructed="+(restoreBuilds-firstRestoreBuilds));
+assert.equal(restoreBuilds-firstRestoreBuilds,0,"polling must not recreate the backup form");
+assert.equal(root.querySelector(".ops-restore-card"),retainedRestore);
+assert.equal(picker.files[0],fixtureFile);
+assert.equal(mode.value,"replace");
+assert.equal(preview.disabled,true,"in-flight preview button remains busy on refresh");
 assert.equal(list().scrollTop,413);
 // Same sequence with corrected visible content must still redraw.
 S.liveLogs[0]={...S.liveLogs[0],message:"corrected text"};
@@ -63,7 +80,7 @@ S.opsLogDraw();
 assert.equal(list().scrollTop,333,"appending entries must not move a paused viewport");
 const pausedHost=list().parentNode;
 const filter=walk(root).find(n=>n.tag==="input" && n.type==="search");
-const level=walk(root).find(n=>n.tag==="select");
+const level=root.querySelector(".ops-level-select");
 assert.ok(filter && level);
 filter.value="line ";filter.events.input();
 filter.selectionStart=2;filter.selectionEnd=4;
@@ -75,7 +92,7 @@ env.draw({logs:nextRing});
 assert.equal(list().parentNode,pausedHost,"full polling must keep the mounted log host");
 assert.equal(list().scrollTop,213,"full polling keeps the same visible message after three rows leave");
 assert.equal(walk(root).find(n=>n.tag==="input" && n.type==="search"),filter,"full polling must keep the native search control");
-assert.equal(walk(root).find(n=>n.tag==="select"),level,"full polling must keep the native level selector");
+assert.equal(root.querySelector(".ops-level-select"),level,"full polling must keep the native level selector");
 assert.equal(filter.value,"line ");
 assert.deepEqual([filter.selectionStart,filter.selectionEnd],[2,4]);
 filter.value='"line 2"';filter.events.input();
@@ -186,3 +203,57 @@ assert.ok(walk(table()).some(n=>n.textContent==="3.00 MB/s"));
 env.draw({logs:[],host_health:{event_count:0,hosts:[]}});
 assert.equal(table(),null);
 assert.ok(walk(healthCard()).some(n=>n.textContent==="No download telemetry recorded yet."));
+
+// A genuine navigation removes the form and returns to a fresh one.
+root.replaceChildren();
+env.draw({logs:[]});
+assert.notEqual(root.querySelector(".ops-restore-card"),retainedRestore);
+assert.equal(root.querySelector(".ops-restore-card").children[0].files.length,0);
+
+// Exercise the actual restore form with mocked requests and confirmations.
+// A successful restore clears the completed selection, but neither a
+// declined preview nor a newer selection made in-flight should be cleared.
+(async()=>{
+ const calls=[];
+ const fixture={name:"fixture.json"}, later={name:"newer.json"};
+ let selectedFile=fixture, confirmed=false, selectionChanged=false;
+ const restoreEnv={
+  el:(tag,cls,text)=>{
+   const n=new Node(tag,cls,text);
+   if(tag==="input"){
+    Object.defineProperties(n,{
+     files:{get:()=>selectedFile?[selectedFile]:[]},
+     value:{set:v=>{if(v==="")selectedFile=null;}}
+    });
+   }
+   if(tag==="select")n.value="merge";
+   return n;
+  },
+  field:(name,node)=>{const n=new Node("label","",name);n.append(node);return n;},
+  btn:(label,fn)=>Object.assign(new Node("button","",label),{fn}),
+  Option:function(){return new Node("option");},
+  FormData:class{ constructor(){this.fields=new Map();} set(k,v){this.fields.set(k,v);} },
+  req:async(path,form)=>{
+   calls.push([path,form.fields.get("dry_run"),form.fields.get("file"),form.fields.get("mode")]);
+   if(form.fields.get("dry_run")==="true")return {preview:{queue:{added:1,replaced:0,skipped:0,removed:0}},empty_replace:false};
+   if(selectionChanged)selectedFile=later;
+   return {summary:{queue_total:1}};
+  },
+  titleCase:String,confirmDialog:async()=>confirmed,toast:()=>{},refresh:async()=>{}
+ };
+ vm.createContext(restoreEnv);
+ vm.runInContext(app.slice(app.indexOf(" function restoreCard("),app.indexOf(" let latestSettingsData;"))+"\nthis.drawRestore=restoreCard;",restoreEnv);
+ const card=restoreEnv.drawRestore(), mode=walk(card).find(n=>n.tag==="select");
+ const preview=walk(card).find(n=>n.tag==="button");
+ assert.ok(card.cls.includes("ops-restore-card"));
+ mode.value="replace";
+ await preview.fn();
+ assert.equal(calls.length,1); assert.equal(selectedFile,fixture);assert.equal(mode.value,"replace");
+ confirmed=true;
+ await preview.fn();
+ assert.deepEqual(calls.at(-1),["/api/backup/restore","false",fixture,"replace"]);
+ assert.equal(selectedFile,null);assert.equal(mode.value,"merge");
+ selectedFile=fixture;mode.value="replace";selectionChanged=true;
+ await preview.fn();
+ assert.equal(selectedFile,later);assert.equal(mode.value,"replace");
+})().catch(e=>{console.error(e);process.exitCode=1;});

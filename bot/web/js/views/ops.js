@@ -376,10 +376,13 @@ function renderOps(d) {
    insightState.sources.replaceChildren(...digest.sources.map(([logger, count]) =>
     el("span", "pill warn", `${logger} · ${count} issue${count === 1 ? "" : "s"}`)));
   }
-  const rows = src.filter((r) => {
+  // No search means no searchable-text allocation. The ALL view can
+  // project the existing read-only tail directly instead of copying it.
+  const rows = lv === "ALL" && !terms.length ? src : src.filter((r) => {
    const rl = String(r.level || "INFO").toUpperCase(), severity = opsSeverity(rl);
    if (lv === "ISSUES" && severity !== "WARN" && severity !== "ERROR") return false;
    if (lv !== "ALL" && lv !== "ISSUES" && severity !== lv) return false;
+   if (!terms.length) return true;
    const searchable = `${rl} ${r.logger} ${r.message}`.toLowerCase();
    return terms.every(term => searchable.includes(term));
   });

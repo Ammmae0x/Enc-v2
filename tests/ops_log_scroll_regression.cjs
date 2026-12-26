@@ -153,6 +153,22 @@ S.liveLogs.push({seq:13,level:"ERROR",logger:"worker.fixture",message:"Task fail
 S.opsLogDraw();
 assert.equal(root.querySelector(".ops-log-match-count").textContent,"Showing 3 of 4 entries");
 
+// A blank search should not stringify every message for a search that
+// accepts every severity-matching row. The visible projection still reads
+// each matching log message exactly once.
+let messageReads=0;
+S.liveLogs=Array.from({length:250},(_,i)=>({
+ seq:i+1000,level:i%5===0?"WARNING":"INFO",logger:"neutral.fixture",ts:i,
+ get message(){messageReads++;return "Synthetic log "+i;},
+}));
+S.opsSearch="";S.opsLevel="ALL";S.opsLogDraw();
+assert.equal(list().children.length,250);
+assert.equal(messageReads,250,"blank search must skip building searchable text");
+messageReads=0;S.opsSearch="   ";S.opsLevel="WARN";S.opsLogDraw();
+assert.equal(list().children.length,50);
+assert.equal(messageReads,50,"severity-only filter must skip searchable text");
+S.opsSearch="";S.opsLevel="ALL";
+
 // The server already supplies a separate warning/error ring (newest first),
 // so an older issue that fell out of the INFO-heavy live tail remains visible.
 const ringErrors=[

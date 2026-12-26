@@ -17,7 +17,6 @@ import shutil
 import signal
 import site
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -27,6 +26,7 @@ from urllib.parse import urlsplit
 from bot import LOGS
 from bot.config import _bot, conf
 from bot.utils import media_registry
+from bot.utils.file_io import temporary_directory
 from bot.utils.log_utils import scrub_log_secrets
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
@@ -759,7 +759,6 @@ def _terminate_proc_group(proc) -> None:
 async def _cleanup_worker(
     proc,
     reader,
-    folder: str,
     stderr_task: asyncio.Task[bytes] | None = None,
 ) -> None:
     if proc is not None:
@@ -777,22 +776,27 @@ async def _cleanup_worker(
         if not stderr_task.done():
             stderr_task.cancel()
         await asyncio.gather(stderr_task, return_exceptions=True)
-    await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
 async def _shielded_cleanup_worker(
     proc,
     reader,
-    folder: str,
     stderr_task: asyncio.Task[bytes] | None = None,
 ) -> None:
     """Shield cleanup against task cancellation so child process groups are always reaped."""
-    cleanup_task = asyncio.create_task(_cleanup_worker(proc, reader, folder, stderr_task))
-    try:
-        await asyncio.shield(cleanup_task)
-    except asyncio.CancelledError:
-        await asyncio.gather(cleanup_task, return_exceptions=True)
-        raise
+    cleanup_task = asyncio.create_task(_cleanup_worker(proc, reader, stderr_task))
+    result = asyncio.gather(cleanup_task, return_exceptions=True)
+    cancelled = False
+    while not result.done():
+        try:
+            await asyncio.shield(result)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    error, = result.result()
+    if isinstance(error, BaseException):
+        raise error
 
 
 async def extract_collection(
@@ -848,83 +852,84 @@ async def extract_collection(
         raise ValueError("Order must be one of: as-listed, newest, oldest")
 
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
-    folder = await asyncio.to_thread(tempfile.mkdtemp, prefix=".yt-ext-")
-    cookies_file, headers = _resolve_cookies_and_headers()
-    result_box: dict[str, Any] = {}
-    error_box: dict[str, Any] = {}
-    proc = reader = stderr_task = None
-    try:
-        payload: dict[str, Any] = {
-            "mode": "extract",
-            "url": clean_url,
-            "max_items": max_items,
-            "start": start,
-            "end": end,
-            "order": norm_order,
-            "reserve": reserve,
-        }
-        if cookies_file:
-            payload["cookies_file"] = cookies_file
-        if headers:
-            payload["headers"] = headers
-        proc = await _spawn_worker(folder, payload)
-        stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
-        reader = asyncio.create_task(
-            _authorize(
-                proc,
-                on_result=lambda m: result_box.update(m),
-                on_error=lambda m: error_box.update(m),
+    async with temporary_directory(prefix=".yt-ext-") as folder:
+        cookies_file, headers = _resolve_cookies_and_headers()
+        result_box: dict[str, Any] = {}
+        error_box: dict[str, Any] = {}
+        proc = reader = stderr_task = None
+        try:
+            payload: dict[str, Any] = {
+                "mode": "extract",
+                "url": clean_url,
+                "max_items": max_items,
+                "start": start,
+                "end": end,
+                "order": norm_order,
+                "reserve": reserve,
+            }
+            if cookies_file:
+                payload["cookies_file"] = cookies_file
+            if headers:
+                payload["headers"] = headers
+            proc = await _spawn_worker(folder, payload)
+            stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
+            reader = asyncio.create_task(
+                _authorize(
+                    proc,
+                    on_result=lambda m: result_box.update(m),
+                    on_error=lambda m: error_box.update(m),
+                )
             )
-        )
-        async with asyncio.timeout(timeout):
-            while not reader.done():
-                if cancelled():
-                    raise asyncio.CancelledError
-                await asyncio.wait({reader}, timeout=0.25)
-            rc = await reader
-        if rc:
-            err_code = error_box.get("code")
-            if err_code == "unsupported" and _fallback_extractor is not None and has_gallery_dl():
+            async with asyncio.timeout(timeout):
+                while not reader.done():
+                    if cancelled():
+                        raise asyncio.CancelledError
+                    await asyncio.wait({reader}, timeout=0.25)
+                rc = await reader
+            if rc:
+                err_code = error_box.get("code")
+                if err_code == "unsupported" and _fallback_extractor is not None and has_gallery_dl():
+                    stderr_tail = await _read_stderr_tail(stderr_task)
+                    _log_worker_failure("extract", rc, error_box, stderr_tail)
+                    return await _fallback_extractor(
+                        clean_url,
+                        max_items=max_items,
+                        start=start,
+                        end=end,
+                        order=norm_order,
+                        cancelled=cancelled,
+                    )
                 stderr_tail = await _read_stderr_tail(stderr_task)
                 _log_worker_failure("extract", rc, error_box, stderr_tail)
-                return await _fallback_extractor(
-                    clean_url,
-                    max_items=max_items,
-                    start=start,
-                    end=end,
-                    order=norm_order,
-                    cancelled=cancelled,
+                raw_msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
+                classified = media_registry.classify_media_error(
+                    raw_msg,
+                    str(error_box.get("detail") or ""),
+                    str(error_box.get("code") or ""),
+                    http_status=error_box.get("http_status"),
                 )
-            stderr_tail = await _read_stderr_tail(stderr_task)
-            _log_worker_failure("extract", rc, error_box, stderr_tail)
-            raw_msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
-            classified = media_registry.classify_media_error(
-                raw_msg,
-                str(error_box.get("detail") or ""),
-                str(error_box.get("code") or ""),
-            )
-            msg = classified["summary"] if classified["category"] != "failed" else raw_msg
-            raise RuntimeError(msg)
-        items = _sanitize_extracted_items(list(result_box.get("items") or ()))
-        if not items:
-            raise RuntimeError("No playable public video URLs found at this link.")
-        kind = str(result_box.get("kind") or ("playlist" if len(items) > 1 else "single"))
-        if kind not in ("single", "playlist", "profile"):
-            kind = "playlist" if len(items) > 1 else "single"
-        return {
-            "kind": kind,
-            "title": str(result_box.get("title") or "").strip()[:200],
-            "uploader": str(result_box.get("uploader") or "").strip()[:120],
-            "extractor": str(result_box.get("extractor") or "").strip()[:80],
-            "url": normalize_media_url(clean_url),
-            "total_discovered": int(result_box.get("total_discovered") or len(items)),
-            "selected": len(items),
-            "truncated": bool(result_box.get("truncated", False)),
-            "remaining": result_box.get("remaining"),
-            "items": items,
-        }
-    finally:
-        await _shielded_cleanup_worker(proc, reader, folder, stderr_task)
+                msg = classified["summary"] if classified["category"] != "failed" else raw_msg
+                raise RuntimeError(msg)
+            items = _sanitize_extracted_items(list(result_box.get("items") or ()))
+            if not items:
+                raise RuntimeError("No playable public video URLs found at this link.")
+            kind = str(result_box.get("kind") or ("playlist" if len(items) > 1 else "single"))
+            if kind not in ("single", "playlist", "profile"):
+                kind = "playlist" if len(items) > 1 else "single"
+            return {
+                "kind": kind,
+                "title": str(result_box.get("title") or "").strip()[:200],
+                "uploader": str(result_box.get("uploader") or "").strip()[:120],
+                "extractor": str(result_box.get("extractor") or "").strip()[:80],
+                "url": normalize_media_url(clean_url),
+                "total_discovered": int(result_box.get("total_discovered") or len(items)),
+                "selected": len(items),
+                "truncated": bool(result_box.get("truncated", False)),
+                "remaining": result_box.get("remaining"),
+                "items": items,
+            }
+        finally:
+            await _shielded_cleanup_worker(proc, reader, stderr_task)
 
 
 def _safe_child_path(folder: Path, rel_path: str) -> Path:
@@ -1122,6 +1127,9 @@ def _file_starts_with_image(path: Path) -> bool:
     return media_registry.looks_like_image_magic(head)
 
 
+_progress_clock = time.monotonic
+
+
 async def download(
     url: str,
     target: str | Path,
@@ -1154,188 +1162,189 @@ async def download(
     host = (urlsplit(url).hostname or "").lower()
 
     for attempt in range(2):
-        folder = await asyncio.to_thread(tempfile.mkdtemp, dir=target.parent, prefix=".yt-")
-        result_box: dict[str, Any] = {}
-        error_box: dict[str, Any] = {}
-        proc = reader = stderr_task = None
-        t0 = time.monotonic()
-        attempt_started = t0
-        last_byte_ts = [t0]
-        max_bytes = [0]
-        saw_progress = [False]
+        async with temporary_directory(dir=target.parent, prefix=".yt-") as folder:
+            result_box: dict[str, Any] = {}
+            error_box: dict[str, Any] = {}
+            proc = reader = stderr_task = None
+            t0 = _progress_clock()
+            attempt_started = t0
+            last_byte_ts = [t0]
+            max_bytes = [0]
+            saw_progress = [False]
 
-        def _wrapped_progress(msg: dict[str, Any]) -> Any:
-            saw_progress[0] = True
-            cur_b = msg.get("downloaded_bytes")
-            if isinstance(cur_b, (int, float)) and not isinstance(cur_b, bool) and cur_b > max_bytes[0]:
-                max_bytes[0] = int(cur_b)
-                last_byte_ts[0] = time.monotonic()
-            if on_progress is not None:
-                return on_progress(msg)
-            return None
+            def _wrapped_progress(msg: dict[str, Any]) -> Any:
+                cur_b = msg.get("downloaded_bytes")
+                if isinstance(cur_b, (int, float)) and not isinstance(cur_b, bool) and cur_b > max_bytes[0]:
+                    saw_progress[0] = True
+                    max_bytes[0] = cur_b
+                    last_byte_ts[0] = _progress_clock()
+                if on_progress is not None:
+                    return on_progress(msg)
+                return None
 
-        try:
-            payload: dict[str, Any] = {
-                "mode": "download",
-                "url": url,
-                "height": quality,
-                "reserve": reserve,
-                "concurrent_fragments": fragments,
-                "buffer_size": effective_buffer_size(),
-                "http_chunk_size": effective_http_chunk_size(),
-                "range_connections": range_conns,
-                "range_threshold_bytes": effective_range_threshold_bytes(),
-                "stall_timeout_s": eff_stall,
-            }
-            if cookies_file:
-                payload["cookies_file"] = cookies_file
-            if headers:
-                payload["headers"] = headers
-            proc = await _spawn_worker(folder, payload)
-            stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
-            reader = asyncio.create_task(
-                _authorize(
-                    proc,
-                    on_progress=_wrapped_progress,
-                    on_result=lambda m: result_box.update(m),
-                    on_error=lambda m: error_box.update(m),
+            try:
+                payload: dict[str, Any] = {
+                    "mode": "download",
+                    "url": url,
+                    "height": quality,
+                    "reserve": reserve,
+                    "concurrent_fragments": fragments,
+                    "buffer_size": effective_buffer_size(),
+                    "http_chunk_size": effective_http_chunk_size(),
+                    "range_connections": range_conns,
+                    "range_threshold_bytes": effective_range_threshold_bytes(),
+                    "stall_timeout_s": eff_stall,
+                }
+                if cookies_file:
+                    payload["cookies_file"] = cookies_file
+                if headers:
+                    payload["headers"] = headers
+                proc = await _spawn_worker(folder, payload)
+                stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
+                reader = asyncio.create_task(
+                    _authorize(
+                        proc,
+                        on_progress=_wrapped_progress,
+                        on_result=lambda m: result_box.update(m),
+                        on_error=lambda m: error_box.update(m),
+                    )
                 )
-            )
-            stalled = False
-            stall_reason = ""
-            first_byte_timeout = (
-                max(eff_stall, _MIN_FIRST_BYTE_STALL_TIMEOUT_S) if eff_stall > 0 else 0.0
-            )
-            async with asyncio.timeout(3600):
-                while not reader.done():
-                    if cancelled():
-                        raise asyncio.CancelledError
-                    await _guard(folder, reserve)
-                    if eff_stall > 0:
-                        now = time.monotonic()
-                        if saw_progress[0] and (now - last_byte_ts[0]) >= eff_stall:
-                            stalled = True
-                            stall_reason = f"no new data for {eff_stall:.0f}s"
-                            break
-                        if not saw_progress[0] and (now - attempt_started) >= first_byte_timeout:
-                            stalled = True
-                            stall_reason = f"no data received within {first_byte_timeout:.0f}s"
-                            break
-                    await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
-                if stalled:
-                    if attempt == 0:
-                        LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
-                        continue
+                stalled = False
+                stall_reason = ""
+                first_byte_timeout = (
+                    max(eff_stall, _MIN_FIRST_BYTE_STALL_TIMEOUT_S) if eff_stall > 0 else 0.0
+                )
+                async with asyncio.timeout(3600):
+                    while not reader.done():
+                        if cancelled():
+                            raise asyncio.CancelledError
+                        await _guard(folder, reserve)
+                        if eff_stall > 0:
+                            now = _progress_clock()
+                            if saw_progress[0] and (now - last_byte_ts[0]) >= eff_stall:
+                                stalled = True
+                                stall_reason = f"no new data for {eff_stall:.0f}s"
+                                break
+                            if not saw_progress[0] and (now - attempt_started) >= first_byte_timeout:
+                                stalled = True
+                                stall_reason = f"no data received within {first_byte_timeout:.0f}s"
+                                break
+                        await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
+                    if stalled:
+                        if attempt == 0:
+                            LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
+                            continue
+                        from bot.utils.host_telemetry import record_download_event
+
+                        record_download_event(
+                            host, ok=False, mode="yt-dlp", error_category="timeout"
+                        )
+                        raise RuntimeError(f"Download stalled ({stall_reason})")
+                    rc = await reader
+                    if rc:
+                        stderr_tail = await _read_stderr_tail(stderr_task)
+                        _log_worker_failure("download", rc, error_box, stderr_tail)
+                        if attempt == 0 and _is_retryable_token_error(error_box):
+                            LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
+                            continue
+                        raw_msg = str(
+                            error_box.get("message")
+                            or "yt-dlp failed. Check the URL, height cap and available space."
+                        )
+                        classified = media_registry.classify_media_error(
+                            raw_msg,
+                            str(error_box.get("detail") or ""),
+                            str(error_box.get("code") or ""),
+                            http_status=error_box.get("http_status"),
+                        )
+                        from bot.utils.host_telemetry import record_download_event
+
+                        record_download_event(
+                            host, ok=False, mode="yt-dlp", error_category=classified["category"]
+                        )
+                        raise RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
+                await _guard(folder, reserve)
+                folder_path = Path(folder)
+                files = list(result_box.get("files") or ())
+                if len(files) >= 2:
+                    source = await _merge_streams(
+                        files, folder_path, reserve=reserve, cancelled=cancelled
+                    )
+                elif len(files) == 1:
+                    source = _safe_child_path(folder_path, str(files[0].get("path") or ""))
+                else:
+                    source = folder_path / "media"
+                    if not await asyncio.to_thread(source.is_file):
+                        # Fallback for media.<ext> when worker exited without result event.
+                        candidates = [
+                            p
+                            for p in await asyncio.to_thread(lambda: sorted(folder_path.glob("media*")))
+                            if p.is_file() and not p.name.endswith((".part", ".ytdl"))
+                        ]
+                        if len(candidates) == 1:
+                            source = candidates[0]
+                stat_size = (await asyncio.to_thread(source.stat)).st_size
+                if not stat_size:
                     from bot.utils.host_telemetry import record_download_event
 
-                    record_download_event(
-                        host, ok=False, mode="yt-dlp", error_category="timeout"
-                    )
-                    raise RuntimeError(f"Download stalled ({stall_reason})")
-                rc = await reader
-                if rc:
-                    stderr_tail = await _read_stderr_tail(stderr_task)
-                    _log_worker_failure("download", rc, error_box, stderr_tail)
-                    if attempt == 0 and _is_retryable_token_error(error_box):
-                        LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
-                        continue
-                    raw_msg = str(
-                        error_box.get("message")
-                        or "yt-dlp failed. Check the URL, height cap and available space."
-                    )
-                    classified = media_registry.classify_media_error(
-                        raw_msg,
-                        str(error_box.get("detail") or ""),
-                        str(error_box.get("code") or ""),
-                    )
+                    record_download_event(host, ok=False, mode="yt-dlp", error_category="empty_body")
+                    raise RuntimeError("Empty video from yt-dlp")
+                if await asyncio.to_thread(_file_starts_with_html, source):
+                    from bot.utils.host_telemetry import record_download_event
+
+                    record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
+                    raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
+                if await asyncio.to_thread(_file_starts_with_image, source):
+                    from bot.utils.host_telemetry import record_download_event
+
+                    record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
+                    raise RuntimeError("Server returned an image or non-video payload instead of a playable video")
+                try:
+                    profile = await inspect_local_media(source)
+                except ValueError as exc:
+                    classified = media_registry.classify_media_error(str(exc), "non-video")
                     from bot.utils.host_telemetry import record_download_event
 
                     record_download_event(
                         host, ok=False, mode="yt-dlp", error_category=classified["category"]
                     )
-                    raise RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
-            await _guard(folder, reserve)
-            folder_path = Path(folder)
-            files = list(result_box.get("files") or ())
-            if len(files) >= 2:
-                source = await _merge_streams(
-                    files, folder_path, reserve=reserve, cancelled=cancelled
-                )
-            elif len(files) == 1:
-                source = _safe_child_path(folder_path, str(files[0].get("path") or ""))
-            else:
-                source = folder_path / "media"
-                if not await asyncio.to_thread(source.is_file):
-                    # Fallback for media.<ext> when worker exited without result event.
-                    candidates = [
-                        p
-                        for p in await asyncio.to_thread(lambda: sorted(folder_path.glob("media*")))
-                        if p.is_file() and not p.name.endswith((".part", ".ytdl"))
-                    ]
-                    if len(candidates) == 1:
-                        source = candidates[0]
-            stat_size = (await asyncio.to_thread(source.stat)).st_size
-            if not stat_size:
-                from bot.utils.host_telemetry import record_download_event
+                    raise RuntimeError(classified["summary"]) from exc
+                actual_height = profile.get("height", 0) or 0
+                effective_edge = effective_video_short_edge(profile)
+                if quality == "best":
+                    if actual_height <= 0:
+                        raise RuntimeError("Cannot verify video stream dimensions")
+                elif not 0 < effective_edge <= int(quality):
+                    from bot.utils.host_telemetry import record_download_event
 
-                record_download_event(host, ok=False, mode="yt-dlp", error_category="empty_body")
-                raise RuntimeError("Empty video from yt-dlp")
-            if await asyncio.to_thread(_file_starts_with_html, source):
-                from bot.utils.host_telemetry import record_download_event
-
-                record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
-                raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
-            if await asyncio.to_thread(_file_starts_with_image, source):
-                from bot.utils.host_telemetry import record_download_event
-
-                record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
-                raise RuntimeError("Server returned an image or non-video payload instead of a playable video")
-            try:
-                profile = await inspect_local_media(source)
-            except ValueError as exc:
-                classified = media_registry.classify_media_error(str(exc), "non-video")
+                    record_download_event(host, ok=False, mode="yt-dlp", error_category="height_cap")
+                    raise RuntimeError("Cannot verify video within the requested height cap")
+                if cancelled():
+                    raise asyncio.CancelledError
+                await asyncio.to_thread(os.replace, source, target)
+                elapsed = max(0.001, _progress_clock() - t0)
+                size_mb = stat_size / (1024 * 1024)
+                speed_mbs = size_mb / elapsed
+                dl_mode = str(result_box.get("download_mode") or "yt-dlp")
                 from bot.utils.host_telemetry import record_download_event
 
                 record_download_event(
-                    host, ok=False, mode="yt-dlp", error_category=classified["category"]
+                    host,
+                    ok=True,
+                    speed_mbs=speed_mbs,
+                    size_mb=size_mb,
+                    mode=dl_mode,
                 )
-                raise RuntimeError(classified["summary"]) from exc
-            actual_height = profile.get("height", 0) or 0
-            effective_edge = effective_video_short_edge(profile)
-            if quality == "best":
-                if actual_height <= 0:
-                    raise RuntimeError("Cannot verify video stream dimensions")
-            elif not 0 < effective_edge <= int(quality):
-                from bot.utils.host_telemetry import record_download_event
-
-                record_download_event(host, ok=False, mode="yt-dlp", error_category="height_cap")
-                raise RuntimeError("Cannot verify video within the requested height cap")
-            if cancelled():
-                raise asyncio.CancelledError
-            await asyncio.to_thread(os.replace, source, target)
-            elapsed = max(0.001, time.monotonic() - t0)
-            size_mb = stat_size / (1024 * 1024)
-            speed_mbs = size_mb / elapsed
-            dl_mode = str(result_box.get("download_mode") or "yt-dlp")
-            from bot.utils.host_telemetry import record_download_event
-
-            record_download_event(
-                host,
-                ok=True,
-                speed_mbs=speed_mbs,
-                size_mb=size_mb,
-                mode=dl_mode,
-            )
-            LOGS.info(
-                "[ytdlp] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f height=%d",
-                host,
-                dl_mode,
-                size_mb,
-                speed_mbs,
-                elapsed,
-                int(actual_height),
-            )
-            return str(target)
-        finally:
-            await _shielded_cleanup_worker(proc, reader, folder, stderr_task)
+                LOGS.info(
+                    "[ytdlp] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f height=%d",
+                    host,
+                    dl_mode,
+                    size_mb,
+                    speed_mbs,
+                    elapsed,
+                    int(actual_height),
+                )
+                return str(target)
+            finally:
+                await _shielded_cleanup_worker(proc, reader, stderr_task)
     raise RuntimeError("yt-dlp download failed after retry")

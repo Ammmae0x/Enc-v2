@@ -1894,6 +1894,11 @@ def main():
                 "failed": "yt-dlp failed to fetch media",
             }[code]
             payload = {"code": code, "message": safe_msg}
+            info = getattr(exc, "exc_info", None)
+            cause = (info[1] if isinstance(info, tuple) and len(info) > 1 else None) or exc.__cause__
+            status = getattr(cause, "status", None) or getattr(cause, "code", None)
+            if type(status) is int and 100 <= status <= 599:
+                payload["http_status"] = status
             detail = _sanitize_detail(msg, max_len=300)
             if detail:
                 payload["detail"] = detail

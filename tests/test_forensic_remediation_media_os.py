@@ -721,17 +721,17 @@ async def test_high09_ytdlp_large_json_line_stderr_drain_and_shielded_cleanup(tm
         "import time; time.sleep(30)",
         start_new_session=True,
     )
-    work_dir = tmp_path / "worker_tmp"
-    work_dir.mkdir()
-    cleanup = asyncio.create_task(ytdlp_utils._shielded_cleanup_worker(proc, None, str(work_dir)))
-    await asyncio.sleep(0)
-    cleanup.cancel()
-    try:
-        await cleanup
-    except asyncio.CancelledError:
-        pass
-    assert proc.returncode is not None
-    assert not work_dir.exists()
+    from bot.utils.file_io import temporary_directory
+
+    async with temporary_directory(dir=tmp_path) as work_dir:
+        cleanup = asyncio.create_task(ytdlp_utils._shielded_cleanup_worker(proc, None))
+        await asyncio.sleep(0)
+        cleanup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+        assert proc.returncode is not None
+        assert Path(work_dir).is_dir()
+    assert not Path(work_dir).exists()
 
 
 # ---------------------------------------------------------------------------

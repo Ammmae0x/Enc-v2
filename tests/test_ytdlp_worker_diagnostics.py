@@ -297,7 +297,7 @@ async def test_spawn_worker_pipes_stderr_and_drains_cleanly(tmp_path):
     try:
         assert proc.stderr is not None
         stderr_task = asyncio.create_task(yt._drain_stderr(proc.stderr))
-        await yt._shielded_cleanup_worker(proc, None, str(tmp_path), stderr_task)
+        await yt._shielded_cleanup_worker(proc, None, stderr_task)
         assert stderr_task.done()
     finally:
         if proc.returncode is None:
@@ -743,3 +743,74 @@ def test_worker_isolated_imports_only_from_extra_sys_path_and_blocks_cwd(tmp_pat
     assert "ModuleNotFoundError" in err_event["detail"]
 
 
+
+
+@pytest.mark.parametrize("download", [False, True])
+async def test_cancel_during_scratch_creation_reclaims_directory(tmp_path, monkeypatch, download):
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    entered, release = threading.Event(), threading.Event()
+    original = tempfile.mkdtemp
+    created = []
+
+    def allocate(*args, **kwargs):
+        directory = Path(original(dir=tmp_path, prefix="owned-"))
+        created.append(directory)
+        entered.set()
+        assert release.wait(3)
+        return str(directory)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", allocate)
+    monkeypatch.setattr(yt, "resolve_and_validate_public_http_url", AsyncMock(return_value=TEST_URL))
+    monkeypatch.setattr(yt.importlib.util, "find_spec", lambda _: object())
+    fn = yt.download(TEST_URL, str(tmp_path / "video.mp4")) if download else yt.extract_collection(TEST_URL)
+    task = asyncio.create_task(fn)
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert created and not created[0].exists()
+
+
+@pytest.mark.parametrize("message,status,category", [
+    ("HTTP Error 429: /george.mp4", None, "rate_limited"),
+    ("HTTP Error 403: clip 4291.mp4", None, "forbidden"),
+    ("not available in your country", None, "geo_blocked"),
+    ("too many requests", 403, "forbidden"),
+])
+def test_media_error_status_and_geo_boundaries(message, status, category):
+    from bot.utils.media_registry import classify_media_error
+
+    kwargs = {} if status is None else {"http_status": status}
+    assert classify_media_error(message, **kwargs)["category"] == category
+
+
+async def test_zero_byte_update_preserves_first_byte_grace(tmp_path, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(yt, "_progress_clock", lambda: clock[0], raising=False)
+    monkeypatch.setattr(yt, "validate", AsyncMock(return_value=(TEST_URL, "best")))
+    monkeypatch.setattr(yt, "_guard", AsyncMock())
+    monkeypatch.setattr(yt, "_spawn_worker", AsyncMock(return_value=None))
+    progress = []
+    reached_first_byte = []
+
+    async def authorize(proc, *, on_progress, on_result, on_error):
+        on_progress({"downloaded_bytes": 0})
+        clock[0] += 15
+        await asyncio.sleep(.1)
+        reached_first_byte.append(True)
+        on_progress({"downloaded_bytes": 500})
+        on_error({"message": "synthetic end of test"})
+        return 1
+
+    monkeypatch.setattr(yt, "_authorize", authorize)
+    with pytest.raises(RuntimeError, match="synthetic end of test"):
+        await yt.download(TEST_URL, tmp_path / "out.mp4", stall_timeout=.1, on_progress=progress.append)
+    assert reached_first_byte == [True]
+    assert [row["downloaded_bytes"] for row in progress] == [0, 500]

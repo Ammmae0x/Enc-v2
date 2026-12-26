@@ -1,8 +1,34 @@
 """Run local filesystem operations away from Telegram's event loop."""
 
 import asyncio
+import os
+import stat
 import tempfile
 from contextlib import asynccontextmanager
+
+
+def advise_clean_file_cache(path: str) -> bool:
+    """Request eviction of clean pages only; never read, write or remove file data."""
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+        return False
+    fd = None
+    try:
+        # The transient admission retry may see a just-changed path. Do not
+        # follow a symlink or block opening a FIFO/device in that case.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 async def file_io(operation, /, *args, **kwargs):

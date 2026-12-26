@@ -233,6 +233,15 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
     assert [os.path.basename(call.kwargs["video_path"]) for call in mock_screens.await_args_list] == ["ep1.mkv", "ep2.mkv"]
     assert [os.path.basename(call.args[0]) for call in mock_sheet.await_args_list] == ["ep1_out.mkv", "ep2_out.mkv"]
     assert all(call.kwargs["prefetched_frames"] is None for call in mock_sheet.await_args_list)
+    cache_states = {}
+    for call in gate_mock.await_args_list:
+        if call.args[0] == "gallery_retry":
+            continue
+        state = call.kwargs["cache_advice"]
+        path = os.path.basename(state.output_path)
+        assert cache_states.setdefault(path, state) is state
+    assert set(cache_states) == {"ep1_out.mkv", "ep2_out.mkv"}
+    assert cache_states["ep1_out.mkv"] is not cache_states["ep2_out.mkv"]
     retries = [call for call in gate_mock.await_args_list if call.args[0] == "gallery_retry"]
     assert len(retries) == (2 if gallery_recovers else 0)
     assert all(call.kwargs["max_wait_s"] == 0.0 for call in retries)

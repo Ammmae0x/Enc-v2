@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import psutil
@@ -576,11 +577,32 @@ def should_serialize_stage3() -> bool:
     return is_low_ram_container()
 
 
+@dataclass
+class Stage3CacheAdvice:
+    """A one-shot advisory hint for a completed job's local output file."""
+
+    output_path: str
+    attempted: bool = False
+
+
+def _stage3_file_cache_dominates(mem: dict[str, Any]) -> bool:
+    # Only request reclamation when measured file pages, excluding shared
+    # memory, dominate anonymous RAM. Size here is NOT an admission credit.
+    stat = mem.get("stat")
+    if mem.get("source") != "cgroup_v2" or not isinstance(stat, dict):
+        return False
+    file_bytes, anon, shmem = (stat.get(key) for key in ("file", "anon", "shmem"))
+    if not all(type(v) is int and v >= 0 for v in (file_bytes, anon, shmem)):
+        return False
+    return file_bytes - shmem >= max(128 << 20, anon)
+
+
 async def wait_for_stage3_ram_gate(
     label: str,
     *,
     max_wait_s: float = 20.0,
     poll_s: float = 2.0,
+    cache_advice: Stage3CacheAdvice | None = None,
 ) -> bool:
     """On constrained containers, check fresh memory before optional Stage 3 work."""
     if not should_serialize_stage3():
@@ -593,6 +615,7 @@ async def wait_for_stage3_ram_gate(
     waited = False
     trim_attempted = False
     trim_before = None
+    cache_before = None
     while True:
         # Lack of an encoder is not proof of free RAM: an STT worker, a
         # prior file cache burst, or another stage may still own the budget.
@@ -610,6 +633,12 @@ async def wait_for_stage3_ram_gate(
                 label, trim_before, pct,
             )
             trim_before = None
+        if cache_before is not None:
+            log.info(
+                "[Stage3Gate] %s output cache advice recheck: RAM %.1f%% -> %.1f%%",
+                label, cache_before, pct,
+            )
+            cache_before = None
         if not tight:
             return True
         remaining = deadline - time.monotonic()
@@ -642,6 +671,20 @@ async def wait_for_stage3_ram_gate(
             trim_before = pct
             try:
                 await asyncio.to_thread(_try_malloc_trim)
+            except Exception:
+                pass
+            continue
+        if cache_advice is not None and not cache_advice.attempted and _stage3_file_cache_dominates(mem):
+            # The completed output has already been delivered. Request only
+            # clean cache eviction for this file (no sync, no data changes).
+            # Share this one-shot state across all serial post-processing
+            # gates so we never repeatedly evict pages read by later tasks.
+            from bot.utils.file_io import advise_clean_file_cache, file_io
+
+            cache_advice.attempted = True
+            cache_before = pct
+            try:
+                await file_io(advise_clean_file_cache, cache_advice.output_path)
             except Exception:
                 pass
             continue

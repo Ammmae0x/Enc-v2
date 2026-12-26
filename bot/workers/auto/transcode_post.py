@@ -970,13 +970,15 @@ async def deliver(ctx: tc.TranscodeJob):
             )
             try:
                 from bot.utils.telemetry import (
+                    Stage3CacheAdvice,
                     should_serialize_stage3,
                     wait_for_stage3_ram_gate,
                 )
 
                 _serialize_s3 = should_serialize_stage3()
+                cache_advice = Stage3CacheAdvice(ctx.out)
                 if want_sheet and preview_sources.can_share_frames:
-                    if await wait_for_stage3_ram_gate("shared_frame_pool"):
+                    if await wait_for_stage3_ram_gate("shared_frame_pool", cache_advice=cache_advice):
                         # The gallery and sheet can only reuse frames from the same source.
                         try:
                             from bot.utils.screenshot_utils import generate_screenshots
@@ -1002,17 +1004,17 @@ async def deliver(ctx: tc.TranscodeJob):
                 gallery_deferred = False
                 async def _gated_gallery():
                     nonlocal gallery_deferred
-                    if _shared_pool_frames or await wait_for_stage3_ram_gate("gallery"):
+                    if _shared_pool_frames or await wait_for_stage3_ram_gate("gallery", cache_advice=cache_advice):
                         await _run_gallery()
                     else:
                         gallery_deferred = True
 
                 async def _gated_sample():
-                    if await wait_for_stage3_ram_gate("auto_sample"):
+                    if await wait_for_stage3_ram_gate("auto_sample", cache_advice=cache_advice):
                         await _run_auto_sample()
 
                 async def _gated_sheet():
-                    if _shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
+                    if _shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet", cache_advice=cache_advice):
                         await _run_auto_sheet()
 
                 post_tasks = [_gated_gallery]

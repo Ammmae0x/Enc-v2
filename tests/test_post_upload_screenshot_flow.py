@@ -150,6 +150,12 @@ async def test_thing_post_upload_screenshot_pipeline_success(
         assert gallery_kwargs["reply_to_message_id"] == 9999
         assert len(gallery_kwargs["screenshot_items"]) == 2
 
+    # All positive waits for this delivered job share one advisory state.
+    states = [call.kwargs["cache_advice"] for call in gate_mock.await_args_list
+              if call.args[0] != "gallery_retry"]
+    assert states and all(state is states[0] for state in states)
+    assert states[0].output_path
+
     # 5. Verify the job was popped from queue and completed
     assert q_key not in _bot.queue
     if gallery_gate_state != "ready":

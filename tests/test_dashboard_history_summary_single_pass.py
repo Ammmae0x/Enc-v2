@@ -134,3 +134,39 @@ def test_history_saved_percent_matches_measured_sizes_and_analytics(monkeypatch)
     assert count == len(rows)
     assert [(row["name"], float(row["saved_pct"]) if row["saved_pct"] else None)
             for row in exported] == expected
+
+
+def test_history_compact_samples_preserve_full_summary_and_lifetime(monkeypatch):
+    from statistics import mean
+    rows = [
+        {"name": f"clip-{i}", "preset": "standard", "timestamp": i + 1,
+         "input_bytes": 1000 + i, "output_bytes": 501 + i // 3,
+         "ssim": str(0.8 + i / 10000)}
+        for i in range(250)
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot",
+                        lambda: {"records": [None, *rows, "invalid"]})
+    query = {"page": 4, "sort": "saved_pct"}
+    result = ops.history_snapshot(query, ("name",))
+    assert result["page"] == 4 and len(result["items"]) == 50
+    assert result["total"] == result["lifetime"]["retained_records"] == len(rows)
+    assert result["lifetime"]["total_input_bytes"] == sum(row["input_bytes"] for row in rows)
+    assert result["lifetime"]["total_output_bytes"] == sum(row["output_bytes"] for row in rows)
+    expected_pct = mean(100 * (r["input_bytes"] - r["output_bytes"]) / r["input_bytes"] for r in rows)
+    assert result["summary"]["avg_savings_pct"] == round(expected_pct, 1)
+    assert result["summary"]["avg_ssim"] == round(mean(float(r["ssim"]) for r in rows), 4)
+
+
+@pytest.mark.parametrize("sort", ["saved_pct", "ssim"])
+def test_history_scalar_sort_keeps_extreme_finite_values_ahead_of_missing(sort):
+    rows = [
+        {"name": "missing-old", sort: None},
+        {"name": "negative-old", sort: -1e300},
+        {"name": "invalid", sort: "-inf"},
+        {"name": "negative-new", sort: -1e300},
+        {"name": "positive", sort: 0},
+        {"name": "missing-new", sort: None},
+    ]
+    assert [r["name"] for r in ops._filter_sort_history(rows, {"sort": sort})] == [
+        "positive", "negative-new", "negative-old", "missing-new", "invalid", "missing-old",
+    ]

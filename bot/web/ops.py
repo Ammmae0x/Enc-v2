@@ -11,6 +11,7 @@ import json
 import math
 import threading
 import time
+from array import array
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from statistics import mean
@@ -190,7 +191,10 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
     if sort_by == "saved_pct":
         def _saved_key(r):
             value = _saved_pct(r)
-            return (value is not None, value if value is not None else 0.0)
+            # All measured/reported percentages are finite; a scalar
+            # sentinel preserves missing-last and stable ties without one
+            # tuple allocation for every retained history row.
+            return value if value is not None else -math.inf
 
         matches.sort(key=_saved_key, reverse=True)
     elif sort_by == "size":
@@ -198,7 +202,7 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
     elif sort_by == "ssim":
         def _ssim_key(r):
             sv = _finite_float(r.get("ssim"))
-            return (sv is not None, sv if sv is not None else -1.0)
+            return sv if sv is not None else -math.inf
 
         matches.sort(key=_ssim_key, reverse=True)
     else:
@@ -213,9 +217,9 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
 def _build_lifetime_summary(
     history: dict[str, Any], records: list[dict[str, Any]]
 ) -> dict[str, int]:
-    dict_records = [r for r in records if isinstance(r, dict)]
+    # history_snapshot has already removed malformed rows.
     lr = history.get("lifetime_records") if isinstance(history.get("lifetime_records"), dict) else {}
-    retained_count = len(dict_records)
+    retained_count = len(records)
     raw_total_jobs = history.get("total_jobs")
     raw_total_in = history.get("total_input_bytes")
     raw_total_out = history.get("total_output_bytes")
@@ -249,8 +253,9 @@ def _build_lifetime_summary(
         life_in = 0
         life_out = 0
     if life_in == 0 and life_out == 0 and retained_count > 0:
-        life_in = sum(_nonneg_int(r.get("input_bytes")) for r in dict_records)
-        life_out = sum(_nonneg_int(r.get("output_bytes")) for r in dict_records)
+        for row in records:
+            life_in += _nonneg_int(row.get("input_bytes"))
+            life_out += _nonneg_int(row.get("output_bytes"))
     return {
         "total_jobs": life_jobs,
         "total_input_bytes": life_in,
@@ -565,7 +570,9 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     # numeric semantics and list order for statistics.mean, including legacy rows.
     total_in = total_out = remux_count = fallback_count = 0
     measured_in = measured_out = measured_jobs = 0
-    pct_vals, ssim_vals = [], []
+    # Store numeric samples compactly while retaining statistics.mean's
+    # original precision and rounding behavior for legacy reports.
+    pct_vals, ssim_vals = array("d"), array("d")
     for row in matches:
         in_b = _nonneg_int(row.get("input_bytes"))
         out_b = _nonneg_int(row.get("output_bytes"))

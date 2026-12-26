@@ -31,9 +31,9 @@ def advise_clean_file_cache(path: str) -> bool:
                 pass
 
 
-async def file_io(operation, /, *args, **kwargs):
-    """Finish an in-flight operation before cancellation can start file cleanup."""
-    task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+async def await_worker_completion(operation):
+    """Keep an owned worker coroutine alive until its effects have stopped."""
+    task = asyncio.create_task(operation)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -46,6 +46,11 @@ async def file_io(operation, /, *args, **kwargs):
             except asyncio.CancelledError:
                 continue
         raise
+
+
+async def file_io(operation, /, *args, **kwargs):
+    """Finish an in-flight operation before cancellation can start file cleanup."""
+    return await await_worker_completion(asyncio.to_thread(operation, *args, **kwargs))
 
 
 @asynccontextmanager

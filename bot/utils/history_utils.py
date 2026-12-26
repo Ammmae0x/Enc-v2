@@ -958,6 +958,16 @@ def _reported_float(value: Any) -> float | None:
     return None if isinstance(value, bool) else _parse_finite_float(value)
 
 
+def is_completed_history_record(record: Any) -> bool:
+    """Use only successful, finished job records for completed-job estimates."""
+    return (
+        isinstance(record, dict)
+        and record.get("status", "completed") in ("completed", "success")
+        and record.get("success") is not False
+        and not record.get("quarantined")
+    )
+
+
 def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:
     if record.get("remuxed"):
         return None
@@ -1008,11 +1018,7 @@ def compute_history_analytics(
         # Match dashboard analytics and Wrapped: a failed/held/pending
         # ledger row is not a completed encode. Missing legacy status is
         # still accepted for older successful history records.
-        if (
-            rec.get("status", "completed") not in ("completed", "success")
-            or rec.get("success") is False
-            or rec.get("quarantined")
-        ):
+        if not is_completed_history_record(rec):
             continue
         filtered.append(rec)
 
@@ -1462,7 +1468,7 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     all_rates = []
     ratios = []
     for row in history_entries:
-        if not isinstance(row, dict):
+        if not is_completed_history_record(row):
             continue
         timestamp = parse_history_timestamp(row.get("timestamp", now), tz=tz)
         if timestamp is None or not now - 7 * 86400 <= timestamp <= now:

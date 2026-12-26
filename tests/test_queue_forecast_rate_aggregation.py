@@ -53,3 +53,24 @@ def test_one_pass_parses_shared_metrics_only_once(monkeypatch):
     assert qi._forecast_rates(history) == (10.0, 2.0, 20.0, 0.3, 10.0, True)
     assert len(calls) == 6 * len(history) + 5
     assert qi._forecast_rates([]) == (1e6, 1.0, 5e6, 0.5, 3e6, False)
+
+
+def test_forecast_excludes_incomplete_job_measurements_but_accepts_legacy_successes():
+    measured = {
+        "input_bytes": 1000, "media_seconds": 10, "encode_seconds": 20,
+        "dl_seconds": 5, "output_bytes": 300, "up_seconds": 3,
+    }
+    discarded = [
+        {**measured, "status": status, "output_bytes": 990, "encode_seconds": 1}
+        for status in ("failed", "held", "pending", "cancelled")
+    ] + [
+        {**measured, "success": False, "output_bytes": 990},
+        {**measured, "quarantined": True, "output_bytes": 990},
+    ]
+    completed = [measured, {**measured, "status": "completed"}, {**measured, "status": "success"}]
+    expected = qi._forecast_rates(completed)
+    assert expected == (100.0, 2.0, 200.0, 0.3, 100.0, True)
+    assert qi._forecast_rates(completed + discarded * 10) == expected
+    assert qi._forecast_rates(discarded) == (1e6, 1.0, 5e6, 0.5, 3e6, False)
+    rows = [{"name": "Neutral example", "size_bytes": 10_000_000, "media_seconds": 100}]
+    assert qi.forecast(rows, completed + discarded * 10, detail=True).splitlines()[:2] == qi.forecast(rows, completed, detail=True).splitlines()[:2]

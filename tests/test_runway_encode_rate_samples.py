@@ -144,3 +144,25 @@ def test_runway_does_not_claim_coverage_from_invalid_legacy_transfer_totals():
     assert compute_queue_runway(
         jobs, throughput_stats={k: str(v) for k, v in measured.items()}, **common,
     ) == compute_queue_runway(jobs, throughput_stats=measured, **common)
+
+
+def test_runway_ignores_failed_held_or_cancelled_job_samples():
+    now = 1_800_000_000.0
+    jobs = [{"size_bytes": 1024**2, "media_seconds": 3600, "preset": "HD"}] * 100
+    real = {
+        "timestamp": now, "media_seconds": 3600, "encode_seconds": 3600,
+        "preset": "HD", "input_bytes": 1000000, "output_bytes": 500000,
+    }
+    discarded = [
+        {**real, "status": status, "encode_seconds": 2, "output_bytes": 1000}
+        for status in ("failed", "pending", "held", "cancelled")
+    ] + [
+        {**real, "success": False, "encode_seconds": 1},
+        {**real, "quarantined": True, "encode_seconds": 1},
+    ]
+    completed = [real, {**real, "status": "completed"}, {**real, "status": "success"}]
+    common = {"throughput_stats": {}, "window_cfg": None, "now": now}
+    expected = compute_queue_runway(jobs, history_entries=completed, **common)
+    assert expected["typical_12h"] == 11
+    assert compute_queue_runway(jobs, history_entries=completed + discarded * 10, **common) == expected
+    assert compute_queue_runway(jobs, history_entries=discarded, **common) == compute_queue_runway(jobs, history_entries=[], **common)

@@ -249,13 +249,15 @@ def _forecast_rates(records):
     Each pair still admits exactly the same valid rows and preserves the
     chronological summation order. Shared values are parsed only once.
     """
+    from bot.utils.history_utils import is_completed_history_record
+
     source_bytes = source_seconds = 0.0
     encode_seconds = encode_media = 0.0
     download_bytes = download_seconds = 0.0
     output_bytes = output_input = 0.0
     upload_bytes = upload_seconds = 0.0
     for record in records or ():
-        if not isinstance(record, dict):
+        if not is_completed_history_record(record):
             continue
         source = _positive(record.get("input_bytes"))
         media = _positive(record.get("media_seconds"))

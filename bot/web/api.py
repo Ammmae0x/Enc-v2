@@ -30,6 +30,7 @@ from bot.utils.history_utils import (
     _coerce_nonneg_float,
     _coerce_nonneg_int,
     dashboard_history_snapshot,
+    history_records_snapshot,
 )
 from bot.utils.preset_utils import list_preset_names, load_presets
 from bot.utils.queue_query import queue_item_size_bytes
@@ -761,9 +762,7 @@ async def snapshot(path, query):
     if path == "/api/history/tags":
         from bot.utils import storyboard
         counts = await asyncio.to_thread(
-            lambda: storyboard.tag_summary(
-                list(dashboard_history_snapshot().get("records") or [])
-            )
+            lambda: storyboard.tag_summary(history_records_snapshot())
         )
         return {"ok": True, "counts": counts}
     if path == "/api/settings":

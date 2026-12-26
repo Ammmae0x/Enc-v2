@@ -166,3 +166,52 @@ def test_runway_ignores_failed_held_or_cancelled_job_samples():
     assert expected["typical_12h"] == 11
     assert compute_queue_runway(jobs, history_entries=completed + discarded * 10, **common) == expected
     assert compute_queue_runway(jobs, history_entries=discarded, **common) == compute_queue_runway(jobs, history_entries=[], **common)
+
+
+def test_current_runway_projects_only_forecast_fields(monkeypatch):
+    from types import SimpleNamespace
+
+    from bot.utils import history_utils, telemetry
+    from bot.workers.auto import transcode
+
+    pending = [None, None, [None, None, None, None, [None, False]]]
+    done = [None, None, [None, None, None, None, [None, True]]]
+    meta = {
+        1: {"size_bytes": "1000", "media_seconds": 30, "preset": "HD", "eligible_at": 1,
+            "unrelated": [0] * 100},
+        2: None,
+        3: {"size_bytes": 9000, "preset": "SKIP"},
+        4: [("preset", "legacy"), ("unrelated", True)],
+    }
+    monkeypatch.setattr(telemetry, "_bot", SimpleNamespace(
+        queue={1: pending, 2: pending, 3: done, 4: pending}, queue_meta=meta,
+        encode_history={"records": []}, encode_window=None, pipeline_overlap=False,
+    ))
+    now = 1_800_000_000.0
+    deadlines = {1: now + 30}
+    monkeypatch.setattr(transcode, "retry_deadlines", lambda: deadlines)
+    seen = []
+
+    def eligible(qid, supplied):
+        assert supplied is deadlines
+        seen.append(qid)
+        return supplied.get(qid)
+
+    monkeypatch.setattr(transcode, "retry_eligible_at", eligible)
+    actual_compute = history_utils.compute_queue_runway
+    expected_rows = [dict(meta.get(qid) or {}, eligible_at=deadlines.get(qid)) for qid in (1, 2, 4)]
+    expected = actual_compute(expected_rows, throughput_stats={}, history_entries=[],
+                              window_cfg=None, now=now, overlap=False)
+
+    def compute(rows, **kwargs):
+        assert rows == [
+            {"eligible_at": now + 30, "size_bytes": "1000", "media_seconds": 30, "preset": "HD"},
+            {"eligible_at": None, "size_bytes": None, "media_seconds": None, "preset": None},
+            {"eligible_at": None, "size_bytes": None, "media_seconds": None, "preset": "legacy"},
+        ]
+        return actual_compute(rows, **kwargs)
+
+    monkeypatch.setattr(history_utils, "compute_queue_runway", compute)
+    assert telemetry.current_queue_runway({}, now=now) == expected
+    assert seen == [1, 2, 4]
+    assert meta[1]["eligible_at"] == 1 and len(meta[1]["unrelated"]) == 100

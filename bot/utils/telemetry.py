@@ -1168,10 +1168,19 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
     from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
 
     deadlines = retry_deadlines()
-    rows = [
-        dict(_bot.queue_meta.get(qid) or {}, eligible_at=retry_eligible_at(qid, deadlines))
-        for qid, job in _bot.queue.copy().items() if not job[2][4][1]
-    ]
+    rows = []
+    for qid, job in _bot.queue.copy().items():
+        if job[2][4][1]:
+            continue
+        # Snapshot each row as before (the digest can run in a worker thread),
+        # but retain only the four fields used by the runway forecast.
+        meta = dict(_bot.queue_meta.get(qid) or {}, eligible_at=retry_eligible_at(qid, deadlines))
+        rows.append({
+            "eligible_at": meta.get("eligible_at"),
+            "size_bytes": meta.get("size_bytes"),
+            "media_seconds": meta.get("media_seconds"),
+            "preset": meta.get("preset"),
+        })
     if throughput_stats is None:
         throughput_stats = tg_gate.media_gate.get_status().get("throughput", {})
     return compute_queue_runway(

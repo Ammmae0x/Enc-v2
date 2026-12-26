@@ -8,6 +8,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("gallery_gate_state", ["ready", "recover", "tight"])
 @pytest.mark.parametrize("original_present,screenshot_source,contact_sheet_source", [
     (True, "original", "encoded"),
     (True, "encoded", "original"),
@@ -15,6 +16,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 ])
 async def test_thing_post_upload_screenshot_pipeline_success(
     tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source, healthy_pipeline_disk,
+    gallery_gate_state,
 ):
     """
     Regression & Integration Test for the production failure:
@@ -24,6 +26,18 @@ async def test_thing_post_upload_screenshot_pipeline_success(
     - Invokes upload_screenshot_gallery with the generated screenshots
     - Completes the job cleanly and removes it from the queue without re-processing
     """
+    from bot.utils import telemetry
+
+    async def gate(label, **kwargs):
+        if label == "gallery":
+            return gallery_gate_state == "ready"
+        if label == "gallery_retry":
+            return gallery_gate_state != "tight"
+        return True
+
+    gate_mock = AsyncMock(side_effect=gate)
+    monkeypatch.setattr(telemetry, "wait_for_stage3_ram_gate", gate_mock)
+    monkeypatch.setattr(telemetry, "should_serialize_stage3", lambda: True)
     raw_path = tmp_path / "raw_downloaded_video.mkv"
     if original_present:
         raw_path.touch()
@@ -92,11 +106,14 @@ async def test_thing_post_upload_screenshot_pipeline_success(
     mock_upload.assert_called_once()
 
     # 2. Verify screenshot generation was called
-    mock_gen_screenshots.assert_called_once()
-    passed_video_path = mock_gen_screenshots.call_args[1]["video_path"]
     output_path = mock_upload.await_args.kwargs["filepath"]
-    expected_screens = str(raw_path) if original_present and screenshot_source == "original" else output_path
-    assert passed_video_path == expected_screens
+    if gallery_gate_state == "tight":
+        mock_gen_screenshots.assert_not_awaited()
+    else:
+        mock_gen_screenshots.assert_called_once()
+        passed_video_path = mock_gen_screenshots.call_args[1]["video_path"]
+        expected_screens = str(raw_path) if original_present and screenshot_source == "original" else output_path
+        assert passed_video_path == expected_screens
     if original_present:
         expected_sheet = str(raw_path) if contact_sheet_source == "original" else output_path
         assert mock_sheet.await_args.args[0] == expected_sheet
@@ -105,13 +122,20 @@ async def test_thing_post_upload_screenshot_pipeline_success(
         mock_sheet.assert_not_awaited()
 
     # 4. Verify gallery upload was invoked with the screenshots and replied to the video message
-    mock_upload_gallery.assert_called_once()
-    gallery_kwargs = mock_upload_gallery.call_args[1]
-    assert gallery_kwargs["reply_to_message_id"] == 9999
-    assert len(gallery_kwargs["screenshot_items"]) == 2
+    if gallery_gate_state == "tight":
+        mock_upload_gallery.assert_not_awaited()
+    else:
+        mock_upload_gallery.assert_called_once()
+        gallery_kwargs = mock_upload_gallery.call_args[1]
+        assert gallery_kwargs["reply_to_message_id"] == 9999
+        assert len(gallery_kwargs["screenshot_items"]) == 2
 
     # 5. Verify the job was popped from queue and completed
     assert q_key not in _bot.queue
+    if gallery_gate_state != "ready":
+        gate_mock.assert_any_await("gallery_retry", max_wait_s=0.0)
+    else:
+        assert all(call.args[0] != "gallery_retry" for call in gate_mock.await_args_list)
 
 
 @pytest.mark.asyncio

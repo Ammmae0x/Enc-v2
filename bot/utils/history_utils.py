@@ -478,19 +478,31 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             lr["lifetime_in_bytes"] = hist["total_input_bytes"]
             lr["lifetime_out_bytes"] = hist["total_output_bytes"]
             lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
+            best_pct_raw = None
             for rec in cleaned_recs:
-                r_in = _coerce_nonneg_int(rec.get("input_bytes"))
-                r_out = _coerce_nonneg_int(rec.get("output_bytes"))
-                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else 0.0
-                r_saved = max(0, r_in - r_out)
+                if not is_completed_history_record(rec):
+                    continue
+                r_in, r_out = _reported_sizes(rec)
+                # Missing/invalid output is not a 100% compression success.
+                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 and r_out > 0 else None
+                r_saved = max(0, r_in - r_out) if r_pct is not None else 0
+                best_pct = r_pct is not None and (best_pct_raw is None or r_pct > best_pct_raw)
+                largest = r_in > 0 and (
+                    not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value"))
+                )
+                best_bytes = r_saved > 0 and (
+                    not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))
+                )
+                if not (best_pct or largest or best_bytes):
+                    continue
                 r_ts = parse_history_timestamp(rec.get("timestamp")) or 0.0
                 r_name = str(rec.get("name") or "output")[:120]
-                if r_in > 0:
-                    if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
-                        lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
-                    if not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value")):
-                        lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
-                if r_saved > 0 and (not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))):
+                if best_pct:
+                    best_pct_raw = r_pct
+                    lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
+                if largest:
+                    lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
+                if best_bytes:
                     lr["best_savings_bytes"] = {"value": r_saved, "name": r_name, "pct": round(r_pct, 2), "ts": r_ts}
         hist["lifetime_records"] = lr
         return hist
@@ -1274,9 +1286,12 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
         )
     big = lr.get("largest_input_bytes")
     if isinstance(big, dict):
+        raw_out = big.get("out_bytes")
+        big_out = 0 if isinstance(raw_out, bool) else _coerce_nonneg_int(raw_out)
+        output_label = _hbs0(big_out) if big_out > 0 else "—"
         lines.append(
             f"• <b>📦 Largest Input File:</b> <code>{html_escape(_hbs0(big.get('value')))}</code> "
-            f"→ <code>{html_escape(_hbs0(big.get('out_bytes')))}</code> "
+            f"→ <code>{html_escape(output_label)}</code> "
             f"— <code>{html_escape(str(big.get('name') or 'file')[:36])}</code> "
             f"<i>({html_escape(_fmt_record_date(big.get('ts')))})</i>"
         )

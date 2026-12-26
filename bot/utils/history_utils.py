@@ -328,6 +328,8 @@ def _coerce_nonneg_int(val: Any) -> int:
 
 
 def _parse_finite_float(val: Any) -> float | None:
+    if val is None:
+        return None
     try:
         value = float(val)
     except (ValueError, TypeError, OverflowError):

@@ -76,6 +76,19 @@ _KVS_FALLBACK_DOMAINS = (
     "video.sky.it",
     "videolectures.net",
     "winsports.co",
+    # Live-verified Wave 2 expansion (KVS/HTML5 required over broken/missing built-in IE)
+    "daftsex.app",
+    "fullxcinema.com",
+    "gaytube.com",
+    "megatube.xxx",
+    "nuvid.org",
+    "pornlib.com",
+    "proporn.com",
+    "shemale6.com",
+    "shemalestube.com",
+    "strip2.co",
+    "trannytube.net",
+    "zbporn.tv",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
@@ -1239,16 +1252,27 @@ _NON_FALLBACK_ERROR_MARKERS = (
     "paywall",
     "drm",
     "widevine",
-    "geo",
     "not available in your country",
-    "region",
-    "429",
+    "not available in your region",
+    "blocked in your country",
+    "blocked in your region",
+    "restricted in your country",
+    "restricted in your region",
+    "region-locked",
+    "region locked",
+    "region block",
     "too many requests",
-    "404",
-    "410",
     "not found",
     "removed",
     "deleted",
+)
+_NON_FALLBACK_STATUS_RE = re.compile(
+    r"\b(?:http\s+error\s+|http\s+|status\s+)?(?:404|410|429)\b",
+    re.IGNORECASE,
+)
+_NON_FALLBACK_GEO_RE = re.compile(
+    r"\bgeo[-_ ]?(?:block|restrict|lock|fenc|location)",
+    re.IGNORECASE,
 )
 _FALLBACK_ELIGIBLE_MARKERS = (
     "unsupported url",
@@ -1305,6 +1329,8 @@ def is_generic_fallback_eligible(exc_or_msg: Any) -> bool:
     exc_type = type(exc_or_msg).__name__
     low = str(exc_or_msg or "").lower()
     if any(marker in low for marker in _NON_FALLBACK_ERROR_MARKERS):
+        return False
+    if _NON_FALLBACK_STATUS_RE.search(low) or _NON_FALLBACK_GEO_RE.search(low):
         return False
     if exc_type == "UnsupportedError":
         return True

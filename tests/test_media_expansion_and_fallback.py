@@ -91,14 +91,15 @@ def test_registry_tiers_disjoint_unique_and_counts():
             seen_all[d] = tier_name
 
     assert set(seen_all) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 396
-    assert len(mr.TIER1_TUBE_DOMAINS) == 42
-    assert len(mr.TIER2_TUBE_DOMAINS) == 111
-    assert len(mr.TIER3_KVS_DOMAINS) == 37
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 167
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 39
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 864
+    assert len(mr.TIER1_TUBE_DOMAINS) == 58
+    assert len(mr.TIER2_TUBE_DOMAINS) == 148
+    assert len(mr.TIER3_KVS_DOMAINS) == 84
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 534
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 40
     assert "archive.org" in mr.TIER4_SOCIAL_DOMAINS
     assert "dropbox.com" in mr.TIER5_FILEHOST_DOMAINS
+    assert "drive.google.com" in mr.TIER5_FILEHOST_DOMAINS
     assert "bunkr.sx" in mr.BUNKR_DOMAINS
 
 
@@ -113,8 +114,14 @@ def test_mirror_map_integrity_and_dedup():
         "xhamster2.desi",
         "xhamster3.desi",
         "xhamster4.desi",
+        "xhamster7.desi",
+        "xhamster8.desi",
+        "xhamster18.desi",
         "xhamster19.desi",
+        "xhamster20.desi",
         "xhamster42.desi",
+        "xhamster43.desi",
+        "xhamster44.desi",
         "xhamster5.com",
         "xhamster8.com",
         "xhamster12.com",
@@ -123,12 +130,22 @@ def test_mirror_map_integrity_and_dedup():
         "xhamster18.com",
         "xhms.pro",
         "xhvid.com",
+        "xhchannel.com",
+        "xhofficial.com",
+        "xhopen.com",
+        "xhspot.com",
+        "xhtotal.com",
+        "xhwebsite.com",
+        "xhwide.com",
     ):
         assert mr.canonicalize_mirror_host(host) == "xhamster.com"
         assert mr.classify_host_tier(f"https://{host}/videos/sample-123") == "tier1_tube"
 
-    # WGCZ, CamWhores, Thothub, TXXX .tube, Mainstream aliases
+    # WGCZ, Aylo, CamWhores, Thothub, TXXX .tube, Mainstream aliases
     assert mr.canonicalize_mirror_host("xvideos9.com") == "xvideos.com"
+    assert mr.canonicalize_mirror_host("xv-ru.com") == "xvideos.com"
+    assert mr.canonicalize_mirror_host("xvideos-ar.com") == "xvideos.com"
+    assert mr.canonicalize_mirror_host("redtube.net") == "redtube.com"
     for host in (
         "camwhores.biz",
         "camwhores.film",
@@ -137,6 +154,14 @@ def test_mirror_map_integrity_and_dedup():
         "camwhores.video",
         "camwhores.ws",
         "camwhoresbay.org",
+        "camwhores.art",
+        "camwhores.cc",
+        "camwhores.cloud",
+        "camwhores.dev",
+        "camwhores.io",
+        "camwhores.vip",
+        "camwhoresbay.net",
+        "camwhoresbay.tv",
     ):
         assert mr.canonicalize_mirror_host(host) == "camwhores.tv"
         assert mr.dedup_url_key(f"https://{host}/videos/17542451/sample/") == mr.dedup_url_key(
@@ -161,12 +186,87 @@ def test_mirror_map_integrity_and_dedup():
     assert mr.canonicalize_mirror_host("xmegadrive.tv") == "xmegadrive.com"
     assert mr.canonicalize_mirror_host("xozilla.xxx") == "xozilla.com"
     assert mr.canonicalize_mirror_host("hellporno.net") == "hellporno.com"
+    assert mr.canonicalize_mirror_host("nuvid.org") == "nuvid.com"
+    assert mr.canonicalize_mirror_host("pornv.org") == "pornv.xxx"
+    assert mr.canonicalize_mirror_host("zbporn.tv") == "zbporn.com"
+    assert mr.canonicalize_mirror_host("beeg.tv") == "beeg.com"
+    assert mr.canonicalize_mirror_host("weibo.cn") == "weibo.com"
 
     # erome.tv is an independent video tube, NOT an alias of erome.com album host.
     assert mr.canonicalize_mirror_host("erome.tv") == "erome.tv"
     assert mr.dedup_url_key("https://erome.tv/video/581846/clip") != mr.dedup_url_key(
         "https://erome.com/video/581846/clip"
     )
+
+
+def test_social_aliases_shortlinks_canonical_dedup_and_o1_host_matches():
+    social_cases = {
+        "vm.tiktok.com": "tiktok.com",
+        "vt.tiktok.com": "tiktok.com",
+        "m.tiktok.com": "tiktok.com",
+        "m.facebook.com": "facebook.com",
+        "web.facebook.com": "facebook.com",
+        "fb.com": "facebook.com",
+        "instagr.am": "instagram.com",
+        "pin.it": "pinterest.com",
+        "old.reddit.com": "reddit.com",
+        "np.reddit.com": "reddit.com",
+        "v.redd.it": "reddit.com",
+        "redd.it": "reddit.com",
+        "m.youtube.com": "youtube.com",
+        "music.youtube.com": "youtube.com",
+        "youtube-nocookie.com": "youtube.com",
+        "b23.tv": "bilibili.com",
+        "dai.ly": "dailymotion.com",
+        "clips.twitch.tv": "twitch.tv",
+        "m.twitch.tv": "twitch.tv",
+        "player.vimeo.com": "vimeo.com",
+        "sp.nicovideo.jp": "nicovideo.jp",
+        "nico.ms": "nicovideo.jp",
+        "m.vk.com": "vk.com",
+        "m.ok.ru": "ok.ru",
+        "mobile.twitter.com": "x.com",
+        "mobile.x.com": "x.com",
+    }
+    for alias, expected in social_cases.items():
+        assert mr.canonicalize_mirror_host(alias) == expected, f"{alias} -> {expected}"
+
+    # Short-link and embed path unification for canonical deduplication
+    assert mr.dedup_url_key("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ") == mr.dedup_url_key(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    )
+    assert mr.dedup_url_key("https://youtu.be/dQw4w9WgXcQ") == mr.dedup_url_key(
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
+    )
+    assert mr.dedup_url_key("https://dai.ly/x2jvvep") == mr.dedup_url_key(
+        "https://www.dailymotion.com/video/x2jvvep"
+    )
+    assert mr.dedup_url_key("https://b23.tv/BV13x41117TL") == mr.dedup_url_key(
+        "https://www.bilibili.com/video/BV13x41117TL/"
+    )
+    assert mr.dedup_url_key("https://nico.ms/sm9") == mr.dedup_url_key(
+        "https://sp.nicovideo.jp/watch/sm9"
+    )
+    assert mr.dedup_url_key("https://player.vimeo.com/video/76979871") == mr.dedup_url_key(
+        "https://vimeo.com/76979871"
+    )
+    assert mr.dedup_url_key("https://instagr.am/reel/C0abc123/") == mr.dedup_url_key(
+        "https://www.instagram.com/reel/C0abc123/"
+    )
+    assert mr.dedup_url_key("https://old.reddit.com/r/videos/comments/abc123/test/") == mr.dedup_url_key(
+        "https://np.reddit.com/r/videos/comments/abc123/test/"
+    )
+
+    # O(1) frozenset suffix-walking correctness and anti-spoof checks
+    assert mr.host_matches("xvideos.com", mr.ALL_EXTRACTOR_DOMAINS) is True
+    assert mr.host_matches("www.fr.sub.xvideos.com", mr.ALL_EXTRACTOR_DOMAINS) is True
+    assert mr.host_matches("evilxvideos.com", mr.ALL_EXTRACTOR_DOMAINS) is False
+    assert mr.host_matches("faketiktok.com", mr.ALL_EXTRACTOR_DOMAINS) is False
+    assert mr.host_matches("evilvideo.igem.org", mr.ALL_EXTRACTOR_DOMAINS) is False
+    assert mr.host_matches("sub.video.igem.org", mr.ALL_EXTRACTOR_DOMAINS) is True
+    assert mr.host_matches("", mr.ALL_EXTRACTOR_DOMAINS) is False
+    assert mr.host_matches("sub.drive.google.com", mr.TIER5_FILEHOST_DOMAINS_SET) is True
+    assert mr.host_matches("google.com", mr.TIER5_FILEHOST_DOMAINS_SET) is False
 
 
 def test_required_referer_host_policies_and_archive_preservation():
@@ -178,6 +278,10 @@ def test_required_referer_host_policies_and_archive_preservation():
         "charlierose.com": ("tier4_social", "https://charlierose.com"),
         "iframe.mediadelivery.net": ("tier4_social", "https://iframe.mediadelivery.net"),
         "weibo.com": ("tier4_social", "https://weibo.com"),
+        "sovietscloset.com": ("tier4_social", "https://sovietscloset.com"),
+        "video.igem.org": ("tier4_social", "https://video.igem.org"),
+        "vidyard.com": ("tier4_social", "https://embed.vidyard.com"),
+        "weibo.cn": ("tier4_social", "https://m.weibo.cn"),
     }
     for domain, (tier, origin) in expected.items():
         pol = mr.get_host_policy(f"https://{domain}/sample")
@@ -226,6 +330,19 @@ def test_kvs_fallback_domains_list_integrity():
         "video.sky.it",
         "videolectures.net",
         "winsports.co",
+        # Wave 2 additions
+        "daftsex.app",
+        "fullxcinema.com",
+        "gaytube.com",
+        "megatube.xxx",
+        "nuvid.org",
+        "pornlib.com",
+        "proporn.com",
+        "shemale6.com",
+        "shemalestube.com",
+        "strip2.co",
+        "trannytube.net",
+        "zbporn.tv",
     )
     for host in expected_new:
         assert host in ea._KVS_FALLBACK_DOMAINS
@@ -241,6 +358,8 @@ def test_kvs_fallback_domains_list_integrity():
         "txxx.tube",
         "xhamster1.desi",
         "bravoporn.com",
+        "camwhores.art",
+        "drive.google.com",
     ):
         assert protected not in ea._KVS_FALLBACK_DOMAINS
 
@@ -270,6 +389,17 @@ def test_kvs_fallback_domains_list_integrity():
         ("French Brunette 36666 - vikiporn.com", "French Brunette 36666"),
         ("Cette Milf - Vporno.tv (1)", "Cette Milf"),
         ("Small Tits Blonde | Free HD Porn (1)", "Small Tits Blonde"),
+        # Wave 2 social & short-form branding suffixes
+        ("Viral Dance Clip | Facebook", "Viral Dance Clip"),
+        ("Cool Cat Video on TikTok", "Cool Cat Video"),
+        ("Launch Highlight on X", "Launch Highlight"),
+        ("Breaking Thread / X", "Breaking Thread"),
+        ("Morning Coffee | Instagram", "Morning Coffee"),
+        ("Weekend Recap | Threads", "Weekend Recap"),
+        ("DIY Origami | Pinterest", "DIY Origami"),
+        ("Funny Dog Gif - 9GAG", "Funny Dog Gif"),
+        ("Indie Game Devlog - Niconico Video", "Indie Game Devlog"),
+        ("Anime Clip - bilibili.tv", "Anime Clip"),
     ],
 )
 def test_newly_observed_site_branding_suffix_stripping(raw_title: str, expected: str):
@@ -467,6 +597,11 @@ def test_generic_fallback_enforces_html_size_caps_and_content_type():
 
 def test_generic_fallback_eligibility_and_worker_no_override():
     assert ea.is_generic_fallback_eligible(UnsupportedError("https://unlisted.example/v/1")) is True
+    assert ea.is_generic_fallback_eligible(UnsupportedError("https://unlisted.example/george/video-4040")) is True
+    assert ea.is_generic_fallback_eligible(UnsupportedError("https://unlisted.example/regional/clip-4291")) is True
+    assert ea.is_generic_fallback_eligible(
+        DownloadError("ERROR: [generic] Unable to extract flashvars from https://unlisted.example/item-4100/george/")
+    ) is True
     assert ea.is_generic_fallback_eligible(DownloadError("ERROR: No video formats found!")) is True
     assert ea.is_generic_fallback_eligible(DownloadError("ERROR: [generic] Unable to extract flashvars")) is True
 
@@ -477,8 +612,13 @@ def test_generic_fallback_eligibility_and_worker_no_override():
         DownloadError("ERROR: Requested format is not available"),
         DownloadError("ERROR: Sign in to confirm you're not a bot"),
         DownloadError("ERROR: HTTP Error 404: Not Found"),
+        DownloadError("ERROR: HTTP 404"),
+        DownloadError("ERROR: HTTP Error 410: Gone"),
         DownloadError("ERROR: HTTP Error 429: Too Many Requests"),
+        DownloadError("ERROR: status 429"),
         DownloadError("ERROR: This video is geo-restricted in your country"),
+        DownloadError("ERROR: Video is geoblocked"),
+        DownloadError("ERROR: not available in your region"),
         DownloadError("ERROR: Protected by Cloudflare challenge"),
         DownloadError("ERROR: DRM-protected stream"),
     ):

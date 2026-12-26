@@ -755,22 +755,21 @@ def lookup_speed_ewma_rtf(
     if not ewma:
         return None
     bucket = res_bucket_for_height(height)
-    candidates: list[str] = []
     p_lbl = str(preset or "").strip().lower()
     c_lbl = str(codec or "").strip().lower()
+    # Probe in the existing priority order without building candidates for
+    # later labels after a hit or raising float(None) on ordinary misses.
     for lbl in (p_lbl, c_lbl, "default"):
         if not lbl:
             continue
-        if bucket != "any":
-            candidates.append(f"{lbl}:{bucket}")
-        candidates.append(f"{lbl}:any")
-    for key in candidates:
-        raw = ewma.get(key)
-        if isinstance(raw, bool):
-            continue
-        val = _parse_finite_float(raw)
-        if val is not None and val > 0.0:
-            return val
+        keys = (f"{lbl}:{bucket}", f"{lbl}:any") if bucket != "any" else (f"{lbl}:any",)
+        for key in keys:
+            raw = ewma.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            val = _parse_finite_float(raw)
+            if val is not None and val > 0.0:
+                return val
     return None
 
 

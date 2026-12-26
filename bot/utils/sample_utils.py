@@ -179,20 +179,19 @@ async def run_subprocess_exec(
         stderr=asyncio.subprocess.PIPE,
         **_subprocess_kwargs(),
     )
-    stdout_chunks: list[bytes] = []
-    stdout_len = 0
+    # Decode the retained byte buffers directly; joining chunks would create
+    # a second full copy while both the chunks and decoded text are alive.
+    stdout_buf = bytearray()
     stderr_buf = bytearray()
 
     async def _read_stdout():
-        nonlocal stdout_len
         while True:
             chunk = await proc.stdout.read(8192)
             if not chunk:
                 break
-            if stdout_len < max_stdout:
-                take = min(len(chunk), max_stdout - stdout_len)
-                stdout_chunks.append(chunk[:take])
-                stdout_len += take
+            if len(stdout_buf) < max_stdout:
+                take = min(len(chunk), max_stdout - len(stdout_buf))
+                stdout_buf.extend(chunk[:take])
 
     async def _read_stderr():
         while True:
@@ -239,8 +238,8 @@ async def run_subprocess_exec(
 
     return (
         int(proc.returncode if proc.returncode is not None else -1),
-        b"".join(stdout_chunks).decode("utf-8", errors="replace"),
-        bytes(stderr_buf).decode("utf-8", errors="replace"),
+        stdout_buf.decode("utf-8", errors="replace"),
+        stderr_buf.decode("utf-8", errors="replace"),
     )
 
 

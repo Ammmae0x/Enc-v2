@@ -86,21 +86,20 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
             stderr=asyncio.subprocess.PIPE,
             **popen_kw,
         )
-    stdout_chunks = []
-    stdout_kept = 0
+    # Decode the retained byte buffers directly; joining chunks would create
+    # a second full copy while both the chunks and decoded text are alive.
+    stdout_buf = bytearray()
     stderr_buf = bytearray()
 
     async def _read_stdout():
-        nonlocal stdout_kept
         try:
             while True:
                 chunk = await process.stdout.read(8192)
                 if not chunk:
                     break
-                if stdout_kept < max_stdout:
-                    take = min(len(chunk), max_stdout - stdout_kept)
-                    stdout_chunks.append(chunk[:take])
-                    stdout_kept += take
+                if len(stdout_buf) < max_stdout:
+                    take = min(len(chunk), max_stdout - len(stdout_buf))
+                    stdout_buf.extend(chunk[:take])
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -163,7 +162,7 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
         except Exception:
             pass
         raise
-    return (process, b"".join(stdout_chunks).decode(errors="replace"), bytes(stderr_buf).decode(errors="replace"))
+    return (process, stdout_buf.decode(errors="replace"), stderr_buf.decode(errors="replace"))
 
 
 async def is_running(proc):

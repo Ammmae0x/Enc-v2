@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from bot.utils.file_io import file_io
 import asyncio
+import codecs
 import os
 import re
 import shlex
 import shutil
+import stat
 import threading
 import time
 import uuid
@@ -74,9 +76,51 @@ def _canon_lang(code: str | None) -> str:
     return _LANG_CANONICAL.get(canonical, canonical)
 
 
+def _bomless_utf16_codec(prefix: bytes, size: int) -> str | None:
+    if size % 2:
+        return None
+    even_nuls = prefix[::2].count(0)
+    odd_nuls = prefix[1::2].count(0)
+    threshold = max(4, len(prefix) // 8)
+    if max(even_nuls, odd_nuls) >= threshold and max(even_nuls, odd_nuls) > 4 * min(even_nuls, odd_nuls):
+        return "utf-16-be" if even_nuls > odd_nuls else "utf-16-le"
+    return None
+
+
+def _is_large_plain_utf8(reader) -> bool:
+    """Validate large regular UTF-8 files without allocating an entire decoded string."""
+    info = os.fstat(reader.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_size < 1024 * 1024:
+        return False
+    try:
+        prefix = reader.read(2048)
+        if prefix.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xef\xbb\xbf")):
+            return False
+        if _bomless_utf16_codec(prefix, info.st_size):
+            return False
+        reader.seek(0)
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        total = 0
+        while chunk := reader.read(64 * 1024):
+            decoder.decode(chunk)
+            total += len(chunk)
+        decoder.decode(b"", final=True)
+        return total == info.st_size
+    except UnicodeDecodeError:
+        return False
+    finally:
+        reader.seek(0)
+
+
 def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
     """Copy `src_path` to `dst_path`, normalizing non-UTF-8 encodings (UTF-16, CP1256, etc.) to UTF-8."""
-    raw = Path(src_path).read_bytes()
+    with Path(src_path).open("rb") as reader:
+        plain_utf8 = _is_large_plain_utf8(reader)
+        raw = b"" if plain_utf8 else reader.read()
+    if plain_utf8:
+        if os.path.abspath(src_path) != os.path.abspath(dst_path):
+            shutil.copy2(src_path, dst_path)
+        return
     decoded: str | None = None
 
     if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
@@ -97,19 +141,14 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
     else:
         # BOM-less ASCII-heavy UTF-16 also decodes as UTF-8, but with NUL
         # padding. Recognize consistent byte alignment before that fast path.
-        if len(raw) % 2 == 0:
-            prefix = raw[:2048]
-            even_nuls = prefix[::2].count(0)
-            odd_nuls = prefix[1::2].count(0)
-            threshold = max(4, len(prefix) // 8)
-            if max(even_nuls, odd_nuls) >= threshold and max(even_nuls, odd_nuls) > 4 * min(even_nuls, odd_nuls):
-                codec = "utf-16-be" if even_nuls > odd_nuls else "utf-16-le"
-                try:
-                    candidate = raw.decode(codec)
-                    if "\n" in candidate and "\x00" not in candidate:
-                        decoded = candidate
-                except UnicodeDecodeError:
-                    pass
+        codec = _bomless_utf16_codec(raw[:2048], len(raw))
+        if codec:
+            try:
+                candidate = raw.decode(codec)
+                if "\n" in candidate and "\x00" not in candidate:
+                    decoded = candidate
+            except UnicodeDecodeError:
+                pass
         if decoded is None:
             try:
                 raw.decode("utf-8")

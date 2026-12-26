@@ -655,39 +655,47 @@ async def upload_contact_sheet(
             pass
     upload_path = sheet_path
     temp_prepared = None
-    if not send_as_doc:
-        try:
-            norm = await sync_to_async(prepare_hd_photo, sheet_path, mode=photo_mode)
-            if norm and await file_io(os.path.isfile, norm):
-                upload_path = norm
-                if os.path.abspath(norm) != os.path.abspath(sheet_path):
-                    temp_prepared = norm
-        except Exception:
-            upload_path = sheet_path
-    reply_params = None
-    use_reply_id = None
-    mid = getattr(reply_to_msg, "id", None)
-    if isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
-        if ReplyParameters is not None:
-            reply_params = ReplyParameters(message_id=mid)
-        else:
-            use_reply_id = mid
+    async def prepare_owned_photo():
+        nonlocal temp_prepared
+        norm = await sync_to_async(prepare_hd_photo, sheet_path, mode=photo_mode)
+        # Record the actual output before yielding to async validation. The
+        # shielded owner can then remove it even if cancellation was requested
+        # while the normalizer was still writing.
+        if norm and os.path.abspath(norm) != os.path.abspath(sheet_path):
+            temp_prepared = norm
+        return norm
 
-    thread_id = getattr(reply_to_msg, "message_thread_id", None) if reply_to_msg is not None else None
-    common_kw: dict[str, Any] = {
-        "caption": caption_html,
-        "parse_mode": normalize_parse_mode("html", is_pyrogram=True),
-    }
-    if reply_params is not None:
-        common_kw["reply_parameters"] = reply_params
-    elif use_reply_id is not None:
-        common_kw["reply_to_message_id"] = use_reply_id
-    if isinstance(thread_id, int) and not isinstance(thread_id, bool):
-        common_kw["message_thread_id"] = thread_id
-
-    curr_attempt = 1
-    max_retries = 3
     try:
+        if not send_as_doc:
+            try:
+                norm = await await_worker_completion(prepare_owned_photo())
+                if norm and await file_io(os.path.isfile, norm):
+                    upload_path = norm
+            except Exception:
+                upload_path = sheet_path
+        reply_params = None
+        use_reply_id = None
+        mid = getattr(reply_to_msg, "id", None)
+        if isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
+            if ReplyParameters is not None:
+                reply_params = ReplyParameters(message_id=mid)
+            else:
+                use_reply_id = mid
+
+        thread_id = getattr(reply_to_msg, "message_thread_id", None) if reply_to_msg is not None else None
+        common_kw: dict[str, Any] = {
+            "caption": caption_html,
+            "parse_mode": normalize_parse_mode("html", is_pyrogram=True),
+        }
+        if reply_params is not None:
+            common_kw["reply_parameters"] = reply_params
+        elif use_reply_id is not None:
+            common_kw["reply_to_message_id"] = use_reply_id
+        if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+            common_kw["message_thread_id"] = thread_id
+
+        curr_attempt = 1
+        max_retries = 3
         while curr_attempt <= max_retries:
             try:
                 async with tg_gate.media_upload_slot():
@@ -709,7 +717,7 @@ async def upload_contact_sheet(
                 LOGS.error(f"[sheet_utils] Upload rejected: {exc}")
                 raise
     finally:
-        if temp_prepared and await file_io(os.path.exists, temp_prepared):
+        if temp_prepared:
             try:
                 await file_io(os.remove, temp_prepared)
             except OSError:

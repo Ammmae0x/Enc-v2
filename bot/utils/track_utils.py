@@ -115,13 +115,17 @@ def prune_track_sessions(now: float | None = None) -> None:
             _schedule_clean_download(sess.get("download_obj"))
             if sess.get("work_dir"):
                 shutil.rmtree(sess["work_dir"], ignore_errors=True)
+    _trim_track_sessions()
+    _cancel_reaper_if_idle()
+
+
+def _trim_track_sessions() -> None:
     while len(_TRACK_SESSIONS) > MAX_TRACK_SESSIONS:
         _, sess = _TRACK_SESSIONS.popitem(last=False)
         if sess:
             _schedule_clean_download(sess.get("download_obj"))
             if sess.get("work_dir"):
                 shutil.rmtree(sess["work_dir"], ignore_errors=True)
-    _cancel_reaper_if_idle()
 
 
 def extract_picker_streams(meta: dict[str, Any]) -> list[dict[str, Any]]:
@@ -207,6 +211,7 @@ def create_track_session(
         "created_at": time.monotonic(),
     }
     _TRACK_SESSIONS.move_to_end(token)
+    _trim_track_sessions()
     _ensure_reaper_running()
     return token
 

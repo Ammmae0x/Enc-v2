@@ -110,3 +110,33 @@ def test_speed_average_does_not_return_infinite_legacy_totals(monkeypatch):
     ]}
     monkeypatch.setattr(_bot, "encode_history", history)
     assert history_utils.compute_speed_averages() == (None, 30.0, None)
+
+
+@pytest.mark.parametrize("entries, expected, probes", [
+    ({"named:720p": 0.5, "named:any": 0.6, "x265:720p": 0.7}, 0.5, ["named:720p"]),
+    ({"named:any": 0.6, "x265:720p": 0.7}, 0.6, ["named:720p", "named:any"]),
+    ({"named:any": True, "x265:720p": 0.7}, 0.7, ["named:720p", "named:any", "x265:720p"]),
+    ({"x265:any": "0.8"}, 0.8, ["named:720p", "named:any", "x265:720p", "x265:any"]),
+    ({"default:720p": 0.9}, 0.9, ["named:720p", "named:any", "x265:720p", "x265:any", "default:720p"]),
+    ({"default:any": 0.0, "named:any": "nan", "x265:any": -1}, None,
+     ["named:720p", "named:any", "x265:720p", "x265:any", "default:720p", "default:any"]),
+])
+def test_speed_lookup_short_circuits_with_same_priority(monkeypatch, entries, expected, probes):
+    calls, parsed = [], []
+
+    class ObservedMapping(dict):
+        def get(self, key, *args):
+            calls.append(key)
+            return super().get(key, *args)
+
+    parse = history_utils._parse_finite_float
+
+    def observe_parse(value):
+        parsed.append(value)
+        return parse(value)
+
+    monkeypatch.setattr(_bot, "encode_history", {"speed_ewma": ObservedMapping(entries)})
+    monkeypatch.setattr(history_utils, "_parse_finite_float", observe_parse)
+    assert history_utils.lookup_speed_ewma_rtf(preset=" Named ", codec=" X265 ", height=720) == expected
+    assert calls == probes
+    assert parsed == [entries[key] for key in probes if entries.get(key) is not None and not isinstance(entries[key], bool)]

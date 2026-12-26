@@ -769,7 +769,16 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  vars.S.qPageSize="auto"; vars.S.qPage=1; vars.S.qSearch=""; vars.S.qStage="all";
  vars.S.qAddOpen=false;
  const pagedBefore=createdRows;
- vars.draw({...data,items:large,revision:"paged0"});
+ const measuredLarge = large.slice();
+ let wholeQueueMapItems = 0;
+ measuredLarge.map = function(callback, thisArg) {
+  return Array.prototype.map.call(this, (item, idx, source) => {
+   wholeQueueMapItems++;
+   return callback.call(thisArg, item, idx, source);
+  });
+ };
+ vars.draw({...data,items:measuredLarge,revision:"paged0"});
+ assert.equal(wholeQueueMapItems, 0, "unfiltered paginated rendering must not wrap every queued job");
  assert.equal(rows().length,100,"auto layout bounds the DOM for a large queue");
  assert.equal(createdRows-pagedBefore,100);
  const pageSize=walk($("view-root")).find(n=>n["aria-label"]==="Queue page size");

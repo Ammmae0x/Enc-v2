@@ -86,6 +86,19 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
    assert.equal(await page.locator("#sidebar-nav .nav-group-title").count(),4);
    assert.equal(await page.locator("#sidebar-nav .nav-item").count(),10);
    assert.equal(await page.locator("#bottom-nav .bnav-btn").count(),6);
+   const gear=page.locator((width>=900?"#sidebar-nav":"#bottom-nav")+' [data-nav="settings"] svg');
+   assert.equal(await gear.isVisible(),true,"Settings has a visible navigation icon");
+   const geometry=await gear.evaluate(svg=>{
+    const path=svg.querySelector("path"), box=path.getBBox(), stroke=parseFloat(getComputedStyle(path).strokeWidth);
+    return {x:box.x,y:box.y,w:box.width,h:box.height,stroke,view:svg.getAttribute("viewBox"),hidden:svg.getAttribute("aria-hidden")};
+   });
+   assert.equal(geometry.view,"0 0 24 24");
+   assert.equal(geometry.hidden,"true");
+   assert.ok(Math.abs(geometry.x+geometry.w/2-12)<.25&&Math.abs(geometry.y+geometry.h/2-12)<.25,
+    `Settings gear centered: ${JSON.stringify(geometry)}`);
+   assert.ok(geometry.w>=17&&geometry.h>=17&&Math.abs(geometry.w-geometry.h)<=1.5,"Gear fills the icon without distortion");
+   assert.ok(geometry.x-geometry.stroke/2>=1&&geometry.y-geometry.stroke/2>=1&&
+    geometry.x+geometry.w+geometry.stroke/2<=23&&geometry.y+geometry.h+geometry.stroke/2<=23,"Gear stroke fits inside SVG");
    for(const [id,label,primary] of sections){
     await go(id,label,primary);
     const dimensions=await page.evaluate(()=>{

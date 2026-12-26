@@ -14,8 +14,9 @@ from bot.workers.auto import job_control
 @pytest.mark.parametrize(
     "page,start,stop", [(1, 2, 11), (46, 452, 461), (93, 922, 925)]
 )
+@pytest.mark.parametrize("active_id", [(1, 0), None])
 async def test_only_visible_row_finish_clocks_are_projected(
-    monkeypatch, page, start, stop
+    monkeypatch, page, start, stop, active_id
 ):
     def entry(i):
         return [
@@ -30,7 +31,7 @@ async def test_only_visible_row_finish_clocks_are_projected(
         _bot, "queue_meta", {key: {"media_seconds": 100} for key in jobs}
     )
     monkeypatch.setattr(_bot, "paused", [])
-    monkeypatch.setattr(encode_info, "queue_id", (1, 0))
+    monkeypatch.setattr(encode_info, "queue_id", active_id)
     monkeypatch.setattr(job_control, "active", None)
     monkeypatch.setattr(queue_utils, "_in_flight_upload_qids", set)
     speed_reads = []
@@ -52,6 +53,15 @@ async def test_only_visible_row_finish_clocks_are_projected(
         AsyncMock(return_value=SimpleNamespace(first_name="Fixture")),
     )
     projected = []
+    retained_counts = []
+    original_totals = queue_utils.estimate_queue_totals
+
+    def capture_totals(*args, **kwargs):
+        result = original_totals(*args, **kwargs)
+        retained_counts.append(len(kwargs["_estimated_jobs"]))
+        return result
+
+    monkeypatch.setattr(queue_utils, "estimate_queue_totals", capture_totals)
 
     def clock(seconds, **_):
         projected.append(seconds)
@@ -65,6 +75,8 @@ async def test_only_visible_row_finish_clocks_are_projected(
     # cumulative times should reuse them rather than estimate a second time.
     assert len(estimated) == len(jobs)
     assert len(speed_reads) == 1
+    expected_retained = stop if stop < len(jobs) // 2 else len(jobs)
+    assert retained_counts == [expected_retained]
     assert "clock-92500" in message
     for eta in expected:
         assert f"clock-{eta}" in message

@@ -414,6 +414,7 @@ def _estimate_queue_job(meta_map, qid, precomputed):
 
 def estimate_queue_totals(
     queue: dict, active_encoder: Any = None, *, _precomputed=None, _estimated_jobs=None,
+    _retain_estimate_ids=None,
 ) -> dict:
     """Estimate remaining ETA and optionally retain per-job estimates for this render."""
     from bot.utils.bot_utils import encode_info as einfo
@@ -454,7 +455,7 @@ def estimate_queue_totals(
                 total_s += rem_s
                 continue
         est_s, is_approx = _estimate_queue_job(meta_map, k, precomputed)
-        if _estimated_jobs is not None:
+        if _estimated_jobs is not None and (_retain_estimate_ids is None or k in _retain_estimate_ids):
             _estimated_jobs[k] = (est_s, is_approx)
         total_s += est_s
         if is_approx:
@@ -594,8 +595,22 @@ async def get_queue_msg(page: int | None = None):
         # snapshot. Reuse job estimates instead of looking them up twice.
         _precomp = compute_speed_averages()
         estimated_jobs = {}
+        page_end = slice_start + len(page_pairs)
+        retain_estimate_ids = None
+        # Early pages need only their cumulative prefix and the active fallback.
+        # Do not build a near-full extra set for later pages.
+        if page_end + 1 < len(queue_snap) // 2:
+            from bot.utils.bot_utils import encode_info as einfo
+
+            retain_estimate_ids = {pending_items[index][1] for index in range(page_end)}
+            active_fallback = getattr(einfo, "queue_id", None)
+            if active_fallback not in queue_snap and queue_items:
+                active_fallback = queue_items[0][0]
+            if active_fallback in queue_snap:
+                retain_estimate_ids.add(active_fallback)
         q_totals = estimate_queue_totals(
             queue_snap, _precomputed=_precomp, _estimated_jobs=estimated_jobs,
+            _retain_estimate_ids=retain_estimate_ids,
         )
         prefix_approx = "~" if q_totals["approx"] else ""
         upload_line = (
@@ -644,7 +659,6 @@ async def get_queue_msg(page: int | None = None):
             # Only the displayed page needs finish clocks. Earlier rows still
             # contribute to its cumulative ETA; later rows contribute only
             # to the separate whole-queue summary.
-            page_end = slice_start + len(page_pairs)
             for index, (_, pk, _) in enumerate(pending_items[:page_end]):
                 p_est, p_appx = page_estimate(pk)
                 _running_s += p_est

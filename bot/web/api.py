@@ -5,8 +5,10 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -412,12 +414,55 @@ def current_settings():
     return {key: values[key] for key in sorted(EDITABLE)}
 
 
+def _queue_source_host(uri):
+    """Display a DNS-style site label, not an address, path or credential."""
+    if not isinstance(uri, str) or len(uri) > 16384:
+        return None
+    try:
+        parsed = urlsplit(uri.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    except (ValueError, UnicodeError):
+        return None
+    host = host.removeprefix("www.")
+    labels = host.split(".")
+    if (
+        len(host) > 253 or len(labels) < 2
+        or not any(ch.isalpha() for ch in labels[-1])
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    ):
+        return None
+    return host
+
+
+def _queue_source_view(value, meta):
+    """Identify the persisted queue source without opening or resolving it."""
+    options = value[2] if len(value) > 2 and isinstance(value[2], (list, tuple)) else ()
+    mode = options[2] if len(options) > 2 and isinstance(options[2], (list, tuple)) else ()
+    backend = mode[0].strip().lower() if mode and isinstance(mode[0], str) else ""
+    source = options[4] if len(options) > 4 and isinstance(options[4], (list, tuple)) else ()
+    uri = source[1] if len(source) > 1 and isinstance(source[1], str) else ""
+    if backend in ("tg", "telegram"):
+        return {"source_kind": "telegram", "source_host": None}
+    link = uri.strip().lower()
+    if link.startswith(("https://", "http://")):
+        # A previously recorded canonical website URL can identify the site
+        # rather than an opaque delivery CDN. Never expose that URL itself.
+        canonical = _queue_source_host(meta.get("yt_url")) if backend == "yt-dlp" else None
+        return {"source_kind": "website", "source_host": canonical or _queue_source_host(uri)}
+    if link.startswith("magnet:"):
+        return {"source_kind": "torrent", "source_host": None}
+    return {"source_kind": "unknown", "source_host": None}
+
+
 def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None):
     meta = _bot.queue_meta.get(qid)
     if not isinstance(meta, dict):
         meta = {}
     return {
         "position": position,
+        **_queue_source_view(value, meta),
         **{
             k: meta.get(k)
             for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode", "auto_sub_profile")

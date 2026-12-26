@@ -73,6 +73,9 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
    if ("name" in item) result.name = masked(item.name);
    if ("display_name" in item) result.display_name = masked(item.display_name);
   }
+  // A specific site can disclose sensitive context even without a filename.
+  // Retain the generic Website/Telegram distinction in privacy modes.
+  if (queue && (hideNames || hideNsfw) && "source_host" in item) result.source_host = null;
   if (hideNsfw) {
    if (item.category === "nsfw") {
     if (queue) result._search_category = item.category;

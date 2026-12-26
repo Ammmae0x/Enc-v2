@@ -438,7 +438,7 @@ async def extract_subtitle_and_fonts(
             f"Failed to extract subtitle track s:{rel_idx} ({codec}): {(err_txt or '').strip()[-240:]}"
         )
     try:
-        await asyncio.to_thread(_stage_utf8_subtitle_file, sub_out, sub_out)
+        await file_io(_stage_utf8_subtitle_file, sub_out, sub_out)
     except Exception:
         pass
     return sub_out, fonts_dir
@@ -833,7 +833,7 @@ async def run_standalone_hardsub(
             # Copy into sub_tmp as UTF-8 with a clean ASCII filename to avoid encoding/path edge cases
             ext_sub_ext = Path(external_sub_path).suffix.lower() or ".srt"
             sub_path = os.path.join(sub_tmp, f"external_sub{ext_sub_ext}")
-            _stage_utf8_subtitle_file(external_sub_path, sub_path)
+            await file_io(_stage_utf8_subtitle_file, external_sub_path, sub_path)
             await dump_mkv_font_attachments(video_path, fonts_dir)
             sub_meta = {
                 "source": "external",

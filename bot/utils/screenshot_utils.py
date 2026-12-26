@@ -491,6 +491,13 @@ def _is_protected_directory(path: str | Path) -> bool:
     return False
 
 
+def _forget_owned_album(canon_dir: str) -> None:
+    """Retire both indexes even if another cleanup already removed the files."""
+    for path in _OWNED_ALBUMS.pop(canon_dir, ()):
+        if _OWNED_FILE_TO_DIR.get(path) == canon_dir:
+            _OWNED_FILE_TO_DIR.pop(path, None)
+
+
 def _register_owned_album(folder: str) -> str | None:
     """Register a dedicated screenshot directory created by this process for safe scoped cleanup."""
     if _is_protected_directory(folder):
@@ -498,9 +505,7 @@ def _register_owned_album(folder: str) -> str | None:
     canon_dir = _canon_path(folder)
     if len(_OWNED_ALBUMS) >= _MAX_OWNED_ALBUMS:
         oldest = next(iter(_OWNED_ALBUMS))
-        old_files = _OWNED_ALBUMS.pop(oldest, set())
-        for f in old_files:
-            _OWNED_FILE_TO_DIR.pop(f, None)
+        _forget_owned_album(oldest)
     _OWNED_ALBUMS.setdefault(canon_dir, set())
     return canon_dir
 
@@ -791,10 +796,10 @@ def cleanup_screenshots(
             continue
         owned_files = _OWNED_ALBUMS.get(canon_dir, set())
         if _is_protected_directory(canon_dir):
-            _OWNED_ALBUMS.pop(canon_dir, None)
+            _forget_owned_album(canon_dir)
             continue
         if not os.path.exists(canon_dir) or not os.path.isdir(canon_dir) or os.path.islink(canon_dir):
-            _OWNED_ALBUMS.pop(canon_dir, None)
+            _forget_owned_album(canon_dir)
             continue
         try:
             entries = os.listdir(canon_dir)
@@ -815,9 +820,7 @@ def cleanup_screenshots(
             else:
                 has_foreign = True
 
-        for f in owned_files:
-            _OWNED_FILE_TO_DIR.pop(f, None)
-        _OWNED_ALBUMS.pop(canon_dir, None)
+        _forget_owned_album(canon_dir)
 
         if not has_foreign:
             try:

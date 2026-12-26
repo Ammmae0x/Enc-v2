@@ -58,3 +58,27 @@ async def test_post_failure_settles_sibling_before_shared_files_are_removed():
         for task in workers:
             task.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+
+
+def test_missing_album_releases_reverse_index_without_touching_active_album(tmp_path, monkeypatch):
+    from bot.utils import screenshot_utils as shots
+
+    monkeypatch.setattr(shots, "_OWNED_ALBUMS", {})
+    monkeypatch.setattr(shots, "_OWNED_FILE_TO_DIR", {})
+    active = tmp_path / "active"
+    active.mkdir()
+    frame = active / "frame.jpg"
+    frame.write_bytes(b"active")
+    owner = shots._register_owned_album(str(active))
+    shots._register_owned_file(owner, str(frame))
+    for i in range(300):
+        folder = tmp_path / f"pool_{i}"
+        folder.mkdir()
+        key = shots._register_owned_album(str(folder))
+        shots._register_owned_file(key, str(folder / "a.jpg"))
+        shots._register_owned_file(key, str(folder / "b.jpg"))
+        folder.rmdir()
+        shots.cleanup_screenshots([], owned_dir=str(folder))
+    assert shots._OWNED_ALBUMS == {owner: {shots._canon_path(frame)}}
+    assert shots._OWNED_FILE_TO_DIR == {shots._canon_path(frame): owner}
+    assert frame.read_bytes() == b"active"

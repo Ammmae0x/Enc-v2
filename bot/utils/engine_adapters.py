@@ -8,6 +8,7 @@ Never implements DRM circumvention, login/paywall bypasses, or JS/Cloudflare cha
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import re
 import urllib.parse
@@ -41,7 +42,7 @@ _SENDVID_DOMAINS = ("sendvid.com",)
 _TURBO_DOMAINS = ("turbo.cr",)
 _CHIBISAFE_DOMAINS = ("safe.moe", "k.koyu.space", "chibisafe.app")
 
-# Tier 2/3 KVS & HTML5 ecosystems lacking a built-in yt-dlp extractor in yt-dlp 2026.12.
+# Tier 2/3/4 KVS & HTML5 ecosystems lacking a working built-in yt-dlp extractor in yt-dlp 2026.12.
 _KVS_FALLBACK_DOMAINS = (
     "shemalez.com",
     "thegay.com",
@@ -53,7 +54,36 @@ _KVS_FALLBACK_DOMAINS = (
     "fapello.com",
     "josporn.net",
     "tubedupe.com",
+    # Live-verified Wave 1-4 expansion (KVS/HTML5 required over broken/missing built-in IE)
+    "alphaporno.com",
+    "hdporn.video",
+    "iceporn.com",
+    "iceporn.club",
+    "javtiful.com",
+    "lovehomeporn.com",
+    "nuvid.tv",
+    "peekvids.com",
+    "playvids.com",
+    "tabootube.xxx",
+    "theclassicporn.com",
+    "trannytube.tv",
+    "zbporn.com",
+    "livestreamfails.com",
+    "loom.com",
+    "megatv.com",
+    "teachertube.com",
+    "video.lastampa.it",
+    "video.sky.it",
+    "videolectures.net",
+    "winsports.co",
 )
+
+MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
+GENERIC_FALLBACK_TIMEOUT_S = 15.0
+_GENERIC_ERROR_READ_BYTES = 32 * 1024
+_GENERIC_READ_CHUNK_BYTES = 64 * 1024
+_FORBIDDEN_HOST_SUFFIXES = (".localhost", ".local", ".internal")
+_FORBIDDEN_HOSTNAMES = frozenset({"localhost", "metadata.google.internal", "metadata"})
 
 _ARCHIVE_MAX_ITEMS = 1000
 _ARCHIVE_MAX_PAGES = 40
@@ -77,7 +107,19 @@ def _scrub(text: Any) -> str:
     return " ".join(_SECRET_SCRUB_RE.sub(r"\1[REDACTED]", str(text or "")).split())[:240]
 
 
-def _check_js_wall(page_html: str, host: str) -> None:
+def _check_js_wall(
+    page_html: str,
+    host: str,
+    *,
+    headers: dict[str, Any] | None = None,
+) -> None:
+    if headers:
+        hdr_low = {str(k).lower(): str(v).strip().lower() for k, v in headers.items()}
+        if hdr_low.get("cdn-challenge") == "true" or hdr_low.get("cf-mitigated") == "challenge":
+            raise ExtractorError(
+                f"{host} is protected by a Cloudflare/JS challenge (public non-JS links only)",
+                expected=True,
+            )
     if page_html and len(page_html) < 60000 and _CF_WALL_RE.search(page_html[:16384]):
         raise ExtractorError(
             f"{host} is protected by a Cloudflare/JS challenge (public non-JS links only)",
@@ -366,8 +408,8 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     for ogv in parser.og_videos:
         _add(ogv, source_rank=0)
 
-    # 5. Embedded direct .m3u8 / .mp4 fallback regex (skip JS template fragments)
-    for m in re.finditer(r"""['"](https?://[^'"\s<>\\]+\.(?:m3u8|mp4)(?:\?[^'"\s<>\\]*)?)['"]""", page_html, re.IGNORECASE):
+    # 5. Embedded direct .m3u8 / .mpd / .mp4 fallback regex (skip JS template fragments)
+    for m in re.finditer(r"""['"](https?://[^'"\s<>\\]+\.(?:m3u8|mpd|mp4)(?:\?[^'"\s<>\\]*)?)['"]""", page_html, re.IGNORECASE):
         cand = m.group(1)
         if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
             _add(cand, source_rank=1)
@@ -1169,6 +1211,270 @@ class KvsHtml5AdapterIE(InfoExtractor):
             "webpage_url": url,
             "http_headers": headers,
         }
+
+
+_NON_FALLBACK_ERROR_MARKERS = (
+    "destination blocked",
+    "private, loopback",
+    "ssrf",
+    "live stream",
+    "intake limits",
+    "disk headroom",
+    "no space left",
+    "js challenge",
+    "cloudflare",
+    "bunnyshield",
+    "cdn-challenge",
+    "shield-challenge",
+    "just a moment",
+    "sign in",
+    "login",
+    "log in",
+    "cookies",
+    "cookie required",
+    "private video",
+    "password-protected",
+    "account required",
+    "members only",
+    "paywall",
+    "drm",
+    "widevine",
+    "geo",
+    "not available in your country",
+    "region",
+    "429",
+    "too many requests",
+    "404",
+    "410",
+    "not found",
+    "removed",
+    "deleted",
+)
+_FALLBACK_ELIGIBLE_MARKERS = (
+    "unsupported url",
+    "no video formats found",
+    "no formats found",
+    "unable to extract flashvars",
+    "unable to extract video",
+    "no playable videos found",
+)
+
+
+def _validate_public_http_url(url: str) -> tuple[str, str]:
+    """Validate that `url` is a public HTTP(S) URL with no embedded creds or local/private IP literals."""
+    text = str(url or "").strip()
+    if not text:
+        raise PermissionError("Destination blocked: empty URL")
+    try:
+        parsed = urllib.parse.urlsplit(text)
+    except ValueError as exc:
+        raise PermissionError("Destination blocked: malformed URL") from exc
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise PermissionError("Destination blocked: unsupported scheme")
+    if parsed.username or parsed.password:
+        raise PermissionError("Destination blocked: embedded credentials not allowed")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise PermissionError("Destination blocked: missing hostname")
+    if host in _FORBIDDEN_HOSTNAMES or any(host.endswith(sfx) for sfx in _FORBIDDEN_HOST_SUFFIXES):
+        raise PermissionError("Destination blocked: internal or local hostname")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        check_ip = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
+        if (
+            not check_ip.is_global
+            or check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_multicast
+            or check_ip.is_reserved
+            or check_ip.is_unspecified
+        ):
+            raise PermissionError("Destination blocked: private, loopback, or reserved IP")
+    return text, host
+
+
+def is_generic_fallback_eligible(exc_or_msg: Any) -> bool:
+    """Return True only when built-in extractors and GenericIE failed due to missing format extraction."""
+    if isinstance(exc_or_msg, PermissionError):
+        return False
+    exc_type = type(exc_or_msg).__name__
+    low = str(exc_or_msg or "").lower()
+    if any(marker in low for marker in _NON_FALLBACK_ERROR_MARKERS):
+        return False
+    if exc_type == "UnsupportedError":
+        return True
+    return any(marker in low for marker in _FALLBACK_ELIGIBLE_MARKERS)
+
+
+def _read_bounded_response(resp: Any, max_bytes: int) -> tuple[bytes, bool]:
+    """Read up to `max_bytes` from `resp`, returning `(data, exceeded_cap)` without unbounded buffering."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        want = min(_GENERIC_READ_CHUNK_BYTES, max_bytes - total + 1)
+        chunk = resp.read(want)
+        if not chunk:
+            return b"".join(chunks), False
+        total += len(chunk)
+        if total > max_bytes:
+            return b"", True
+        chunks.append(chunk)
+
+
+def _decode_html_bytes(data: bytes, content_type: str) -> str:
+    m = re.search(r"charset\s*=\s*['\"]?([A-Za-z0-9._-]+)", content_type or "", re.IGNORECASE)
+    if m:
+        charset = m.group(1).strip()
+        try:
+            return data.decode(charset, errors="replace")
+        except LookupError:
+            pass
+    return data.decode("utf-8", errors="replace")
+
+
+def extract_generic_kvs_html5(
+    ydl: Any,
+    url: str,
+    *,
+    max_html_bytes: int = MAX_GENERIC_HTML_BYTES,
+    timeout_s: float = GENERIC_FALLBACK_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Fallback-only, SSRF-guarded KVS/HTML5/JSON-LD extraction for unlisted public HTTP(S) pages.
+
+    Must only be invoked after all built-in yt-dlp extractors and GenericIE fail to produce
+    playable video formats. Never bypasses JS walls, DRM, logins, or SSRF guards.
+    """
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
+
+    clean_url, host = _validate_public_http_url(url)
+    parsed = urllib.parse.urlsplit(clean_url)
+    origin = f"{parsed.scheme.lower()}://{parsed.netloc}"
+    ydl_hdrs = (ydl.params.get("http_headers") if hasattr(ydl, "params") and isinstance(ydl.params, dict) else None) or {}
+    ua = str(ydl_hdrs.get("User-Agent") or _DEFAULT_UA)
+    req_headers = {"User-Agent": ua, "Referer": f"{origin}/", "Origin": origin}
+    eff_timeout = max(1.0, min(GENERIC_FALLBACK_TIMEOUT_S, float(timeout_s or GENERIC_FALLBACK_TIMEOUT_S)))
+
+    cap = max(1024, min(MAX_GENERIC_HTML_BYTES, int(max_html_bytes)))
+    req = Request(clean_url, headers=req_headers, extensions={"timeout": eff_timeout})
+    resp = None
+    try:
+        try:
+            resp = ydl.urlopen(req)
+        except YdlHTTPError as err:
+            err_resp = getattr(err, "response", None)
+            err_hdrs: dict[str, Any] = {}
+            err_body = ""
+            if err_resp is not None:
+                try:
+                    err_hdrs = dict(getattr(err_resp, "headers", None) or {})
+                    raw_err, _ = _read_bounded_response(err_resp, _GENERIC_ERROR_READ_BYTES)
+                    err_body = raw_err.decode("utf-8", errors="replace")
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    close_fn = getattr(err_resp, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except (OSError, ValueError):
+                            pass
+            _check_js_wall(err_body, host, headers=err_hdrs)
+            status = getattr(err, "status", None)
+            raise ExtractorError(
+                f"{host} fallback fetch failed (HTTP {status})" if status else f"{host} fallback fetch failed",
+                expected=True,
+            ) from err
+
+        final_url = str(getattr(resp, "url", None) or clean_url)
+        if final_url != clean_url:
+            final_url, host = _validate_public_http_url(final_url)
+        resp_hdrs = dict(getattr(resp, "headers", None) or {})
+        hdr_low = {str(k).lower(): str(v) for k, v in resp_hdrs.items()}
+        ctype = hdr_low.get("content-type", "").lower()
+        # Catch header-only BunnyShield / Cloudflare challenges before inspecting body.
+        _check_js_wall("", host, headers=hdr_low)
+        if ctype and not ctype.split(";", 1)[0].strip().startswith(("text/html", "application/xhtml+xml", "text/")):
+            raise ExtractorError(f"{host} did not return an HTML page", expected=True)
+
+        cl_raw = hdr_low.get("content-length", "").strip()
+        if cl_raw.isdigit() and int(cl_raw) > cap:
+            raise ExtractorError(
+                f"{host} page exceeded maximum allowed HTML size ({cap} bytes)",
+                expected=True,
+            )
+        raw_bytes, exceeded = _read_bounded_response(resp, cap)
+        if exceeded:
+            raise ExtractorError(
+                f"{host} page exceeded maximum allowed HTML size ({cap} bytes)",
+                expected=True,
+            )
+    finally:
+        if resp is not None:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except (OSError, ValueError):
+                    pass
+
+    page_html = _decode_html_bytes(raw_bytes, ctype)
+    _check_js_wall(page_html, host, headers=hdr_low)
+
+    f_parsed = urllib.parse.urlsplit(final_url)
+    final_origin = f"{f_parsed.scheme.lower()}://{f_parsed.netloc}"
+    media_headers = {"User-Agent": ua, "Referer": f"{final_origin}/", "Origin": final_origin}
+
+    extracted = extract_html5_or_kvs_sources(page_html, final_url)
+    raw_formats = extracted.get("formats") or []
+    if not raw_formats:
+        raise ExtractorError(f"No playable public video source found on {host}", expected=True)
+
+    path_slug = f_parsed.path.strip("/").replace("/", "_")[:80] or host
+    expanded = raw_formats
+    if any(
+        fmt.get("protocol") == "http_dash_segments"
+        or urllib.parse.urlsplit(str(fmt.get("url") or "")).path.lower().endswith(".mpd")
+        for fmt in raw_formats
+    ) and hasattr(ydl, "_ies_instances"):
+        helper_ie = KvsHtml5AdapterIE(ydl)
+        expanded = _expand_manifest_formats(helper_ie, raw_formats, path_slug, headers=media_headers)
+    if not expanded:
+        raise ExtractorError(f"No playable public video source found on {host}", expected=True)
+
+    formats: list[dict[str, Any]] = []
+    for fmt in expanded:
+        if not isinstance(fmt, dict):
+            continue
+        f_url = str(fmt.get("url") or "")
+        if not f_url:
+            continue
+        _validate_public_http_url(f_url)
+        fmt_headers = dict(media_headers)
+        if isinstance(fmt.get("http_headers"), dict):
+            fmt_headers.update({k: v for k, v in fmt["http_headers"].items() if k and v})
+        formats.append({**fmt, "http_headers": fmt_headers})
+
+    if not formats:
+        raise ExtractorError(f"No playable public video source found on {host}", expected=True)
+
+    return {
+        "id": path_slug,
+        "title": extracted["title"] or path_slug,
+        "formats": formats,
+        "thumbnail": extracted["thumbnail"] or None,
+        "duration": extracted["duration"],
+        "webpage_url": final_url,
+        "original_url": clean_url,
+        "extractor": "generic:kvs_html5",
+        "extractor_key": "GenericKvsHtml5",
+        "http_headers": media_headers,
+    }
 
 
 def _safe_pos_int(value: Any) -> int | None:

@@ -40,8 +40,7 @@ def build_wrapped_stats(
     now = float(time.time() if now_ts is None else now_ts)
     cutoff = now - span
     if records is None:
-        snap = history_utils.dashboard_history_snapshot()
-        records = list(snap.get("records") or [])
+        records = history_utils.history_records_snapshot()
 
     jobs_count = 0
     total_in = 0

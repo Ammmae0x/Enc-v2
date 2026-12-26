@@ -255,6 +255,14 @@ def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
         return tuple(reversed(selected))
 
 
+def history_records_snapshot() -> list[Any]:
+    """Copy only the append-only history rows for readers that need no rollups."""
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        records = hist.get("records") if isinstance(hist, dict) else None
+        return list(records) if isinstance(records, (list, tuple)) else []
+
+
 def dashboard_history_snapshot() -> dict[str, Any]:
     """Read a coherent metrics snapshot without copying unrelated history caches."""
     with _history_thread_lock:

@@ -56,17 +56,14 @@ _KVS_FALLBACK_DOMAINS = (
     "tubedupe.com",
     # Live-verified Wave 1-4 expansion (KVS/HTML5 required over broken/missing built-in IE)
     "alphaporno.com",
+    "alotporn.com",
     "hdporn.video",
-    "iceporn.com",
-    "iceporn.club",
-    "javtiful.com",
+    "hdsex.org",
     "lovehomeporn.com",
-    "nuvid.tv",
     "peekvids.com",
     "playvids.com",
     "tabootube.xxx",
     "theclassicporn.com",
-    "trannytube.tv",
     "zbporn.com",
     "livestreamfails.com",
     "loom.com",
@@ -81,13 +78,9 @@ _KVS_FALLBACK_DOMAINS = (
     "fullxcinema.com",
     "gaytube.com",
     "megatube.xxx",
-    "nuvid.org",
-    "pornlib.com",
-    "proporn.com",
     "shemale6.com",
     "shemalestube.com",
     "strip2.co",
-    "trannytube.net",
     "zbporn.tv",
 )
 
@@ -299,9 +292,40 @@ class _Html5MediaParser(HTMLParser):
             self._cur_ld.append(data)
 
 
+_PREVIEW_MEDIA_URL_RE = re.compile(
+    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview)/|heatmap_preview|"
+    r"/preview[_-]?\d*p?\.(?:mp4|webm)|_preview\.(?:mp4|webm)|_pr\d+\.(?:mp4|webm)|^https?://preview\.)",
+    re.IGNORECASE,
+)
+_EXPLICIT_RES_P_RE = re.compile(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", re.IGNORECASE)
+_LEAF_KNOWN_HEIGHT_RE = re.compile(
+    r"[._-](240|360|480|540|720|1080|1440|2160)(?=\.[a-z0-9]+$)",
+    re.IGNORECASE,
+)
+
+
+def _is_preview_media_url(url: str) -> bool:
+    """Return True if `url` matches obvious hover-thumbnail or preview-clip paths/subdomains."""
+    return bool(_PREVIEW_MEDIA_URL_RE.search(str(url or "")))
+
+
+def _extract_height_from_url_path(path_low: str) -> int:
+    """Extract height strictly from explicit `<H>p` tokens or known leaf suffixes, never folder IDs/years/hashes."""
+    m = _EXPLICIT_RES_P_RE.search(str(path_low or ""))
+    if m:
+        val = int(m.group(1))
+        if 144 <= val <= 4320:
+            return val
+    leaf = str(path_low or "").rstrip("/").rsplit("/", 1)[-1]
+    m2 = _LEAF_KNOWN_HEIGHT_RE.search(leaf)
+    if m2:
+        return int(m2.group(1))
+    return 0
+
+
 def _extract_height_from_label(label: str) -> int:
     text = str(label or "")
-    m = re.search(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", text, re.IGNORECASE)
+    m = _EXPLICIT_RES_P_RE.search(text)
     if m:
         val = int(m.group(1))
         if 144 <= val <= 4320:
@@ -333,6 +357,9 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         full_u = urllib.parse.urljoin(page_url, u)
         if not full_u.lower().startswith(("http://", "https://")):
             return
+        # Never treat thumbnail hover loops or preview clips as the full video source.
+        if source_rank < 3 and _is_preview_media_url(full_u):
+            return
         if full_u in seen_urls:
             if source_rank > rank_by_url.get(full_u, -1):
                 rank_by_url[full_u] = source_rank
@@ -344,19 +371,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         is_vid = is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low
         if not is_vid:
             return
-        if "/get_file/" in path_low or "/get_video/" in path_low:
-            leaf = path_low.rstrip("/").rsplit("/", 1)[-1]
-            m_res = re.search(
-                r"(?:^|[._-])(\d{3,4})p(?=\.[a-z0-9]+$)|[._-](\d{3,4})(?=\.[a-z0-9]+$)",
-                leaf,
-            )
-            if m_res:
-                cand_h = int(m_res.group(1) or m_res.group(2))
-                path_height = cand_h if 144 <= cand_h <= 4320 else 0
-            else:
-                path_height = 0
-        else:
-            path_height = _extract_height_from_label(path_low)
+        path_height = _extract_height_from_url_path(path_low)
         h = height or _extract_height_from_label(label) or path_height
         fmt: dict[str, Any] = {
             "url": full_u,
@@ -431,7 +446,7 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
         key=lambda f: (
             int(f.get("height") or 0),
             rank_by_url.get(str(f.get("url") or ""), 1),
-            0 if f.get("protocol") == "m3u8_native" else 1,
+            1 if (int(f.get("height") or 0) == 0 and f.get("protocol") == "m3u8_native") else (0 if f.get("protocol") == "m3u8_native" else 1),
         )
     )
     return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}
@@ -640,16 +655,22 @@ def _archive_video_attachments(post: dict[str, Any], api_host: str) -> list[dict
             continue
         seen_paths.add(rel)
         server = str(obj.get("server") or f"https://{api_host}").strip().rstrip("/")
-        if not server.startswith(("http://", "https://")):
+        if not server.lower().startswith(("http://", "https://")):
             server = f"https://{api_host}"
-        if rel.startswith(("http://", "https://")):
+        if rel.lower().startswith(("http://", "https://")):
             media_url = rel
+        elif rel.startswith("//"):
+            continue
         elif rel.startswith("/data/"):
             media_url = f"{server}{rel}"
         elif rel.startswith("/"):
             media_url = f"{server}/data{rel}"
         else:
             media_url = f"{server}/data/{rel}"
+        try:
+            media_url, _ = _validate_public_http_url(media_url)
+        except PermissionError:
+            continue
         out.append({"url": media_url, "name": name[:200], "path": rel})
     return out
 
@@ -928,6 +949,7 @@ class MediaFireIE(InfoExtractor):
             raise ExtractorError("Could not locate public download link on MediaFire page", expected=True)
 
         dl_url = _unescape_html_url(m_dl.group(1)).strip()
+        dl_url, _ = _validate_public_http_url(dl_url)
         raw_title = self._html_search_regex(
             (r"""<div[^>]+class=['"][^'"]*dl-btn-label[^'"]*['"][^>]*title=['"]([^'"]+)['"]""", r"<title[^>]*>(.*?)</title>"),
             page_html,
@@ -1013,7 +1035,11 @@ class ChibisafeAlbumIE(InfoExtractor):
             if not raw_u or not _is_video_name(name or raw_u, mime):
                 continue
             full_u = urllib.parse.urljoin(f"https://{host}/", raw_u)
-            if full_u in seen:
+            if not full_u.lower().startswith(("http://", "https://")) or full_u in seen:
+                continue
+            try:
+                full_u, _ = _validate_public_http_url(full_u)
+            except PermissionError:
                 continue
             seen.add(full_u)
             fid = str(fobj.get("uuid") or fobj.get("id") or f"{album_id}_{len(entries)}")
@@ -1280,6 +1306,7 @@ _FALLBACK_ELIGIBLE_MARKERS = (
     "no formats found",
     "unable to extract flashvars",
     "unable to extract video",
+    "unable to extract short video id",
     "no playable videos found",
 )
 

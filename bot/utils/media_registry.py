@@ -54,7 +54,7 @@ CATBOX_DOMAINS = ("catbox.moe", "files.catbox.moe", "litter.catbox.moe")
 # Audited public embed hosts (pure HTTP/HTML/JSON without hard JS walls or DRM).
 SENDVID_DOMAINS = ("sendvid.com",)
 TURBO_DOMAINS = ("turbo.cr",)
-YOURUPLOAD_DOMAINS = ("yourupload.com",)
+YOURUPLOAD_DOMAINS: tuple[str, ...] = ()
 CYBERFILE_DOMAINS = ("cyberfile.me",)
 DROPBOX_DOMAINS = ("dropbox.com",)
 
@@ -149,7 +149,6 @@ TIER2_TUBE_DOMAINS = (
     "tnaflix.com",
     "empflix.com",
     "heavy-r.com",
-    "sxyprn.com",
     "thisvid.com",
     "camwhores.tv",
     "gotporn.com",
@@ -158,7 +157,6 @@ TIER2_TUBE_DOMAINS = (
     "pornhd.com",
     "porn00.org",
     "porn300.com",
-    "porndig.com",
     "pornhat.com",
     "porngo.com",
     "vporn.com",
@@ -203,13 +201,10 @@ TIER2_TUBE_DOMAINS = (
     "hentaicity.com",
     "hentaiworld.tv",
     "homemoviestube.com",
-    "iceporn.com",
-    "iceporn.club",
     "lovehomeporn.com",
     "mature.nl",
     "moviefap.com",
     "nudevista.com",
-    "nuvid.tv",
     "peekvids.com",
     "playvids.com",
     "porn00.tv",
@@ -220,7 +215,6 @@ TIER2_TUBE_DOMAINS = (
     "pornv.xxx",
     "pornwhite.com",
     "realbooru.com",
-    "sex.com",
     "sextvx.com",
     "shameless.com",
     "superporn.com",
@@ -232,7 +226,6 @@ TIER2_TUBE_DOMAINS = (
     "thothub.mx",
     "thothub.org",
     "thothub.ru",
-    "trannytube.tv",
     "tubev.sex",
     "vikiporn.com",
     "vporno.tv",
@@ -259,7 +252,6 @@ TIER2_TUBE_DOMAINS = (
     "gaytube.com",
     "hd-easyporn.com",
     "hdporn.net",
-    "hentaihaven.red",
     "icegay.tv",
     "justthegays.com",
     "kaotic.com",
@@ -267,19 +259,15 @@ TIER2_TUBE_DOMAINS = (
     "littv.com",
     "machotube.tv",
     "megatube.xxx",
-    "nuvid.org",
     "porngem.com",
     "pornhd.xxx",
-    "pornlib.com",
     "pornrewind.com",
     "pornv.org",
-    "proporn.com",
     "rule34.paheal.net",
     "sfmcompile.club",
     "shemale6.com",
     "shemalestube.com",
     "thothub.vip",
-    "trannytube.net",
     "xrares.com",
     "xshemale.tv",
     "xxxfiles.com",
@@ -325,7 +313,6 @@ TIER3_KVS_DOMAINS = (
     "camwhores.ws",
     "camwhoresbay.org",
     "hellporno.net",
-    "javtiful.com",
     "theclassicporn.com",
     "xozilla.xxx",
     # Live-verified Wave 2 expansion & CamWhores mirrors
@@ -407,7 +394,6 @@ TIER4_SOCIAL_DOMAINS = (
     # Live-verified Wave 1-4 expansion (mainstream, social, open-video, broadcast & clips)
     "1news.co.nz",
     "24tv.ua",
-    "365.rtvslo.si",
     "3cat.cat",
     "abc7news.com",
     "aeon.co",
@@ -434,7 +420,6 @@ TIER4_SOCIAL_DOMAINS = (
     "bsky.app",
     "buffalobills.com",
     "bundesliga.com",
-    "c.brightcove.com",
     "canalalpha.ch",
     "canalsurmas.es",
     "cbc.ca",
@@ -471,7 +456,6 @@ TIER4_SOCIAL_DOMAINS = (
     "framatube.org",
     "francetvinfo.fr",
     "g1.globo.com",
-    "gaia.com",
     "gamejolt.com",
     "gaskrank.tv",
     "gem.cbc.ca",
@@ -506,7 +490,6 @@ TIER4_SOCIAL_DOMAINS = (
     "media.ccc.de",
     "media.cms.nova.cz",
     "media.joj.sk",
-    "medici.tv",
     "megatv.com",
     "mgtv.com",
     "mojevideo.sk",
@@ -656,7 +639,6 @@ TIER4_SOCIAL_DOMAINS = (
     "patreon.com",
     "pbs.org",
     "peer.madiator.cloud",
-    "peertube-ktgou-u11537.vm.elestio.app",
     "peertube.arch-linux.cz",
     "peertube.art3mis.de",
     "peertube.astral0pitek.synology.me",
@@ -671,7 +653,6 @@ TIER4_SOCIAL_DOMAINS = (
     "peertube.eus",
     "peertube.fenarinarsa.com",
     "peertube.galasmayren.com",
-    "peertube.gegeweb.eu",
     "peertube.great-service.de",
     "peertube.heise.de",
     "peertube.hlpnet.dk",
@@ -682,7 +663,6 @@ TIER4_SOCIAL_DOMAINS = (
     "peertube.local.tilera.xyz",
     "peertube.lyceeconnecte.fr",
     "peertube.lyclpg.itereva.pf",
-    "peertube.martiabernathey.com",
     "peertube.mgtow.pl",
     "peertube.netzbegruenung.de",
     "peertube.opencloud.lu",
@@ -712,7 +692,6 @@ TIER4_SOCIAL_DOMAINS = (
     "player.cnevids.com",
     "player.maariv.co.il",
     "player.mux.com",
-    "player.ojamajo.moe",
     "player.piksel.tech",
     "player.zype.com",
     "players.brightcove.net",
@@ -773,7 +752,6 @@ TIER4_SOCIAL_DOMAINS = (
     "tube-sciences-technologies.apps.education.fr",
     "tube.4e6a.ru",
     "tube.aquilenet.fr",
-    "tube.ar.hn",
     "tube.beit.hinrichs.cc",
     "tube.blueben.net",
     "tube.doortofreedom.org",
@@ -829,7 +807,6 @@ TIER4_SOCIAL_DOMAINS = (
     "vid.ly",
     "vid.northbound.online",
     "video.anartist.org",
-    "video.antopie.org",
     "video.asgardius.company",
     "video.audiovisuel-participatif.org",
     "video.blast-info.fr",
@@ -882,7 +859,6 @@ TIER4_SOCIAL_DOMAINS = (
     "videos.erg.be",
     "videos.globenet.org",
     "videos.irrelevant.me.uk",
-    "videos.kuoushi.com",
     "videos.lescommuns.org",
     "videos.pair2jeux.tube",
     "videos.scanlines.xyz",
@@ -1033,7 +1009,6 @@ _MIRROR_MAP: dict[str, str] = {
     "thothub.mx": "thothub.to",
     "thothub.org": "thothub.to",
     "thothub.ru": "thothub.to",
-    "iceporn.club": "iceporn.com",
     "xmegadrive.tv": "xmegadrive.com",
     "xozilla.xxx": "xozilla.com",
     "hellporno.net": "hellporno.com",
@@ -1110,7 +1085,6 @@ _MIRROR_MAP: dict[str, str] = {
     "instagr.am": "instagram.com",
     "logo.de": "zdf.de",
     "nico.ms": "nicovideo.jp",
-    "nuvid.org": "nuvid.com",
     "pin.it": "pinterest.com",
     "pornv.org": "pornv.xxx",
     "redd.it": "reddit.com",
@@ -1301,11 +1275,13 @@ class HostPolicy:
 
 
 _BUNKR_CDN_SUFFIXES = (".cdn.cr", ".scdn.st", ".bunkr.ru", ".bunkr.ac", ".bunkrr.su")
+_BUNKR_DL_HOST_RE = re.compile(r"^dl\.bunkr\d*\.[a-z]{2,}$")
 
 # Live-verified hosts requiring canonical Referer + Origin to avoid trailer truncation or HTTP 403.
 _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("alphaporno.com", "tier2_tube", "https://www.alphaporno.com"),
     ("hellmoms.com", "tier2_tube", "https://hellmoms.com"),
+    ("hellporno.com", "tier3_kvs", "https://hellporno.com"),
     ("hellporno.net", "tier3_kvs", "https://hellporno.net"),
     ("porn00.tv", "tier2_tube", "https://porn00.tv"),
     ("charlierose.com", "tier4_social", "https://charlierose.com"),
@@ -1755,6 +1731,13 @@ for _req_domain, _req_tier, _req_origin in _REQUIRED_REFERER_POLICIES:
 _POLICY_MAP["josporn.net"] = "josporn"
 _POLICY_MAP["tubedupe.com"] = "tubedupe"
 _POLICY_MAP["fullporn.to"] = "fullporn"
+# Forensic audit: rc=4 hit HTTP 503 [503, 206, 503, 206] twice; rc=2 passed [206, 206].
+_POLICY_MAP["yespornplease.sexy"] = HostPolicy(
+    tier="tier2_tube",
+    range_connections=2,
+    concurrent_fragments=4,
+    throttle_backoff_s=2.0,
+)
 _POLICY_MAP["xbabe.com"] = _XBABE_POLICY
 _POLICY_MAP["archive.org"] = _ARCHIVE_POLICY
 _POLICY_MAP["erome.com"] = _EROME_POLICY
@@ -1785,9 +1768,9 @@ def get_host_policy(raw_url: str) -> HostPolicy:
 
     # Bunkr CDN mirrors throttle hard at >2 parallel ranged streams.
     if (
-        host.startswith("dl.bunkr")
-        or "cdn.cr" in host
+        host == "cdn.cr"
         or host.endswith(_BUNKR_CDN_SUFFIXES)
+        or _BUNKR_DL_HOST_RE.match(host) is not None
     ):
         return _BUNKR_POLICY
 

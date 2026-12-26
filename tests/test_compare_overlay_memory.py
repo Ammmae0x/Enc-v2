@@ -49,3 +49,47 @@ def test_compare_png_byte_identical_to_full_overlay(tmp_path, monkeypatch, zoom,
         compare_utils.render_compare_png(pairs, str(ref), metrics={"ssim": 0.962}, zoom_factor=zoom, crop_size=crop)
     compare_utils.render_compare_png(pairs, str(actual), metrics={"ssim": 0.962}, zoom_factor=zoom, crop_size=crop)
     assert actual.read_bytes() == ref.read_bytes()
+
+
+@pytest.mark.parametrize("paste_fails", [False, True])
+def test_overlay_closes_every_owned_band(monkeypatch, paste_fails):
+    canvas = Image.new("RGBA", (310, 397), (50, 60, 70, 255))
+    overlay = Image.new("RGBA", canvas.size, (90, 110, 80, 17))
+    try:
+        owned = []
+        closed = []
+        orig_crop, orig_alpha = Image.Image.crop, Image.alpha_composite
+        orig_close = Image.Image.close
+
+        def crop(im, box):
+            result = orig_crop(im, box)
+            owned.append(result)
+            return result
+
+        def composite(background, band):
+            result = orig_alpha(background, band)
+            owned.append(result)
+            return result
+
+        def close(im):
+            closed.append(im)
+            return orig_close(im)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Image.Image, "crop", crop)
+            patch.setattr(Image, "alpha_composite", composite)
+            patch.setattr(Image.Image, "close", close)
+            if paste_fails:
+                def fail(*args, **kwargs):
+                    raise OSError("synthetic paste failure")
+
+                patch.setattr(Image.Image, "paste", fail)
+                with pytest.raises(OSError, match="synthetic paste failure"):
+                    compare_utils._composite_compare_overlay(canvas, overlay)
+            else:
+                compare_utils._composite_compare_overlay(canvas, overlay)
+        assert len(owned) == (3 if paste_fails else 12)
+        assert all(any(candidate is im for candidate in closed) for im in owned)
+    finally:
+        canvas.close()
+        overlay.close()

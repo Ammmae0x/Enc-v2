@@ -10,6 +10,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -517,11 +518,11 @@ def _composite_compare_overlay(canvas, overlay):
     width, height = canvas.size
     for top in range(0, height, 128):
         box = (0, top, width, min(top + 128, height))
-        with overlay.crop(box) as band:
+        with closing(overlay.crop(box)) as band:
             if not band.getbbox():
                 continue
-            with canvas.crop(box) as background:
-                with Image.alpha_composite(background, band) as merged:
+            with closing(canvas.crop(box)) as background:
+                with closing(Image.alpha_composite(background, band)) as merged:
                     canvas.paste(merged, (0, top))
 
 

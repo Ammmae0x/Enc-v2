@@ -147,3 +147,85 @@ def test_history_and_overview_share_daily_chart_without_changing_filtered_metric
     included = ops.history_snapshot({"sort": "size"}, ("name",))
     assert included["daily"][-1]["jobs"] == changed["daily"][-1]["jobs"] + 1
     assert len(builds) == 3
+
+
+def test_overview_cache_skips_sizes_of_definitely_old_numeric_rows(monkeypatch):
+    now = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, zone):
+            return now.astimezone(zone)
+
+    monkeypatch.setattr(ops, "datetime", Clock)
+    monkeypatch.setattr(ops, "get_display_tz", lambda: UTC)
+    monkeypatch.setattr(ops, "_overview_daily_cache", None)
+    rows = [
+        {"timestamp": (now - timedelta(days=30, minutes=i)).timestamp(),
+         "input_bytes": 100, "output_bytes": 50}
+        for i in range(9990)
+    ] + [
+        {"timestamp": (now - timedelta(minutes=i)).timestamp(),
+         "input_bytes": 100, "output_bytes": 25}
+        for i in range(10)
+    ]
+    conversions = 0
+    builds = 0
+    real_int = ops._nonneg_int
+    real_daily = ops.daily_series
+
+    def counted_int(raw):
+        nonlocal conversions
+        conversions += 1
+        return real_int(raw)
+
+    def counted_daily(*args, **kwargs):
+        nonlocal builds
+        builds += 1
+        return real_daily(*args, **kwargs)
+
+    monkeypatch.setattr(ops, "_nonneg_int", counted_int)
+    monkeypatch.setattr(ops, "daily_series", counted_daily)
+    initial = ops.overview_daily_series(rows)
+    assert initial == real_daily(rows, _now=now)
+    assert builds == 1
+    conversions = 0
+    assert ops.overview_daily_series(rows) == initial
+    assert conversions == 20, "Only the 10 potentially visible rows need size normalization"
+    rows[0]["output_bytes"] = 12
+    assert ops.overview_daily_series(rows) == initial
+    assert builds == 1, "Changing a definitely old row cannot affect a 14-day chart"
+    rows[0]["timestamp"] = now.timestamp() - 1
+    refreshed = ops.overview_daily_series(rows)
+    assert refreshed[-1]["saved_bytes"] == initial[-1]["saved_bytes"] + 88
+    assert refreshed == real_daily(rows, _now=now)
+    assert builds == 2
+
+
+def test_overview_cache_keeps_legacy_timestamp_and_conservative_boundary(monkeypatch):
+    tz = ZoneInfo("Pacific/Kiritimati")
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=tz)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, zone):
+            return now.astimezone(zone)
+
+    monkeypatch.setattr(ops, "datetime", Clock)
+    monkeypatch.setattr(ops, "get_display_tz", lambda: tz)
+    monkeypatch.setattr(ops, "_overview_daily_cache", None)
+    first_day = now.date() - timedelta(days=13)
+    first_instant = datetime.combine(first_day, datetime.min.time(), tzinfo=tz)
+    rows = [
+        {"timestamp": first_instant.timestamp(), "input_bytes": 100, "output_bytes": 70},
+        {"timestamp": (first_instant - timedelta(seconds=1)).timestamp(),
+         "input_bytes": 100, "output_bytes": 30},
+        {"timestamp": first_instant.isoformat(), "input_bytes": 100, "output_bytes": 20},
+        {"timestamp": True, "input_bytes": 100, "output_bytes": 10},
+    ]
+    chart = ops.overview_daily_series(rows)
+    assert chart[0]["jobs"] == 2
+    assert chart[0]["saved_bytes"] == 110
+    assert chart == ops.daily_series(rows, _now=now)
+    rows[2]["output_bytes"] = 30
+    assert ops.overview_daily_series(rows)[0]["saved_bytes"] == 100

@@ -323,7 +323,14 @@ def _daily_completed(row: Any) -> bool:
     )
 
 
-def _overview_daily_signature(records, daily_meta, daily_history):
+def _daily_utc_floor(oldest_day):
+    # Every supported timezone offset is strictly less than 24 hours.
+    # Values earlier than this conservative UTC floor cannot contribute
+    # to the oldest displayed local day, even around a DST transition.
+    return datetime.combine(oldest_day, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
+
+
+def _overview_daily_signature(records, daily_meta, daily_history, *, utc_floor):
     """Identify only the fields that contribute to daily charts.
 
     Include the timestamp type (bool and int compare equal in Python).
@@ -336,10 +343,16 @@ def _overview_daily_signature(records, daily_meta, daily_history):
         if not _daily_completed(row):
             continue
         timestamp = row.get("timestamp")
-        if timestamp is not None and type(timestamp) not in (str, int, float, bool):
+        kind = type(timestamp)
+        # Old numeric epochs need neither size normalization nor a cache-key
+        # tuple. Keep all ambiguous/legacy timestamps and future-dated rows.
+        if kind is int or kind is float:
+            if timestamp < utc_floor:
+                continue
+        elif timestamp is not None and kind not in (str, bool):
             return None
         rows.append((
-            type(timestamp), timestamp,
+            kind, timestamp,
             _nonneg_int(row.get("input_bytes")), _nonneg_int(row.get("output_bytes")),
         ))
     try:
@@ -359,7 +372,10 @@ def overview_daily_series(records, daily_meta=None, *, daily_history=None):
     global _overview_daily_cache
     now = datetime.now(get_display_tz())
     now_ts = now.timestamp()
-    signature = _overview_daily_signature(records, daily_meta, daily_history)
+    signature = _overview_daily_signature(
+        records, daily_meta, daily_history,
+        utc_floor=_daily_utc_floor(now.date() - timedelta(days=13)),
+    )
     if signature is None:
         return daily_series(records, daily_meta, daily_history=daily_history, days=14, _now=now)
     key = (now.tzinfo, now.date(), signature)
@@ -400,7 +416,7 @@ def daily_series(
     # earlier than this conservative UTC floor cannot be on any displayed
     # local day, including during a DST transition or a skipped local date.
     # Avoid doing a timezone conversion for every old retained history row.
-    utc_floor = datetime.combine(oldest_day, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
+    utc_floor = _daily_utc_floor(oldest_day)
     buckets: dict[str, dict[str, Any]] = {}
     for offset in range(days - 1, -1, -1):
         d_str = (today - timedelta(days=offset)).isoformat()

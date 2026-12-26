@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import time
 from typing import Any
 
@@ -42,8 +43,16 @@ def build_wrapped_stats(
         snap = history_utils.dashboard_history_snapshot()
         records = list(snap.get("records") or [])
 
-    selected: list[dict[str, Any]] = []
+    jobs_count = 0
+    total_in = 0
+    total_out = 0
+    measured_jobs = 0
+    codec_counts: dict[str, int] = {}
+    preset_savings: dict[str, list[float]] = {}
+    top_saving: dict[str, Any] | None = None
+    media_total = encode_total = 0.0
     tz = history_utils.get_display_tz()
+
     for rec in records:
         if not isinstance(rec, dict):
             continue
@@ -51,18 +60,9 @@ def build_wrapped_stats(
                 or rec.get("success") is False or rec.get("quarantined")):
             continue
         ts = history_utils.parse_history_timestamp(rec.get("timestamp"), tz=tz)
-        if ts is not None and cutoff <= ts <= now:
-            selected.append(rec)
-
-    total_in = 0
-    total_out = 0
-    measured_jobs = 0
-    codec_counts: dict[str, int] = {}
-    preset_savings: dict[str, list[float]] = {}
-    top_saving: dict[str, Any] | None = None
-    speed_ratios: list[float] = []
-
-    for rec in selected:
+        if ts is None or not cutoff <= ts <= now:
+            continue
+        jobs_count += 1
         in_b = history_utils._coerce_nonneg_int(rec.get("input_bytes")) if not isinstance(rec.get("input_bytes"), bool) else 0
         out_b = history_utils._coerce_nonneg_int(rec.get("output_bytes")) if not isinstance(rec.get("output_bytes"), bool) else 0
         if in_b > 0 and out_b > 0:
@@ -86,9 +86,14 @@ def build_wrapped_stats(
         codec_counts[codec] = codec_counts.get(codec, 0) + 1
         timing = history_utils._encode_timing(rec)
         if timing:
-            ratio = history_utils._parse_finite_float(timing[0] / timing[1])
-            if ratio is not None:
-                speed_ratios.append(ratio)
+            media_total += timing[0]
+            encode_total += timing[1]
+
+    # Same throughput definition as History analytics: media seconds per
+    # encode second, excluding remux and failed/unmeasured jobs.
+    avg_speed = None
+    if encode_total and math.isfinite(media_total) and math.isfinite(encode_total):
+        avg_speed = history_utils._parse_finite_float(media_total / encode_total)
 
     saved_bytes = total_in - total_out
     best_preset = None
@@ -111,7 +116,7 @@ def build_wrapped_stats(
         "enabled": is_enabled(),
         "period": label,
         "generated_at": round(now, 1),
-        "jobs_count": len(selected),
+        "jobs_count": jobs_count,
         "measured_size_jobs": measured_jobs,
         "input_gib": input_gib,
         "output_gib": output_gib,
@@ -121,7 +126,7 @@ def build_wrapped_stats(
         "saved_gib": saved_gib_total,
         "saved_gb": saved_gib_total,
         "saved_pct": round((saved_bytes / total_in) * 100.0, 1) if total_in > 0 else None,
-        "avg_speed_x": round(sum(speed_ratios) / len(speed_ratios), 2) if speed_ratios else None,
+        "avg_speed_x": round(avg_speed, 2) if avg_speed is not None else None,
         "top_saving": top_saving,
         "best_preset": best_preset,
         "codec_breakdown": dict(sorted(codec_counts.items(), key=lambda kv: (-kv[1], kv[0]))),

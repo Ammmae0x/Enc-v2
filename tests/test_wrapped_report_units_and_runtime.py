@@ -60,3 +60,25 @@ async def test_wrapped_command_honors_live_setting_and_offloads_render(monkeypat
     assert calls[0][2] == "monthly"
     client.send_photo.assert_awaited_once()
     assert "1.00 GiB" in client.send_photo.await_args.kwargs["caption"]
+
+
+def test_wrapped_speed_matches_history_throughput_for_unequal_jobs():
+    """Short fast clips must not dominate the displayed aggregate speed."""
+    ts = 1_700_000_000
+    rows = [
+        {"timestamp": ts, "media_seconds": 10, "encode_seconds": 1},
+        {"timestamp": ts, "media_seconds": 1000, "encode_seconds": 1000},
+        {"timestamp": ts, "media_seconds": 1000, "encode_seconds": 1, "remuxed": True},
+        {"timestamp": ts, "media_seconds": 1000, "encode_seconds": 1, "status": "failed"},
+        {"timestamp": ts, "media_seconds": True, "encode_seconds": 1},
+        {"timestamp": ts + 2, "media_seconds": 1000, "encode_seconds": 1},
+    ]
+    stats = wrapped_report.build_wrapped_stats(records=rows, now_ts=ts + 1)
+    assert stats["jobs_count"] == 4
+    assert stats["avg_speed_x"] == 1.01
+
+
+def test_wrapped_speed_not_measured_when_aggregate_timing_overflows():
+    ts = 1_700_000_000
+    rows = [{"timestamp": ts, "media_seconds": 1e308, "encode_seconds": 1e308}] * 2
+    assert wrapped_report.build_wrapped_stats(records=rows, now_ts=ts)["avg_speed_x"] is None

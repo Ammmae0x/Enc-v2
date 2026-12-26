@@ -188,6 +188,8 @@ async def test_failed_mirror_retries_latest_after_task_exit(monkeypatch, tmp_pat
     await asyncio.sleep(0)
     assert not db_utils._PENDING_MIRRORS
     assert not await db_utils.flush_mongo_mirrors()
+    assert db_utils.mongo_mirror_status("presets") == "pending"
     available = True
     assert await db_utils.flush_mongo_mirrors()
     assert path.read_text() == "latest"
+    assert db_utils.mongo_mirror_status("presets") == "acknowledged"

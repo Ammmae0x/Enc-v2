@@ -408,6 +408,14 @@ async def version2(event, args, client):
     else:
         return await event.reply(f"Unknown argument: `{args}`")
 
+def _preset_durability_note():
+    from bot.utils.db_utils import mongo_mirror_status
+
+    if mongo_mirror_status("presets") == "pending":
+        return "\nSaved locally. MongoDB acknowledgement pending."
+    return ""
+
+
 async def preset_cmd(event, args, client):
     """
     Manage named encoding presets and switch active `ffmpeg.txt`.
@@ -490,7 +498,7 @@ async def preset_cmd(event, args, client):
             )
         text, buttons = facade.build_presets_view(
             selected=saved["name"],
-            note=f"💾 Saved preset <code>{facade.html_escape(saved['name'])}</code>.",
+            note=f"💾 Saved preset <code>{facade.html_escape(saved['name'])}</code>." + _preset_durability_note(),
         )
         return await facade.reply_message(
             event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
@@ -542,7 +550,7 @@ async def preset_cmd(event, args, client):
             if deleted
             else f"❓ Preset <code>{facade.html_escape(parts[1])}</code> was not found."
         )
-        text, buttons = facade.build_presets_view(note=note)
+        text, buttons = facade.build_presets_view(note=note + (_preset_durability_note() if deleted else ""))
         return await facade.reply_message(
             event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
         )
@@ -608,7 +616,7 @@ async def preset_callback(client, query):
             deleted = False
         if not deleted:
             return await facade.safe_callback_answer(query, "Preset not found.", show_alert=True)
-        note = f"🗑 Deleted <code>{facade.html_escape(target)}</code>."
+        note = f"🗑 Deleted <code>{facade.html_escape(target)}</code>." + _preset_durability_note()
         await facade.safe_callback_answer(query, f"Deleted {target}.")
     else:
         return await facade.safe_callback_answer(query, "Unknown preset action.", show_alert=True)

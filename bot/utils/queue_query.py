@@ -279,7 +279,7 @@ def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
 def queue_item_size_bytes(meta: dict[str, Any]) -> int:
     """Return a known positive byte count, or zero for unavailable metadata."""
     value = meta.get("size_bytes")
-    if isinstance(value, bool):
+    if value is None or isinstance(value, bool):
         return 0
     try:
         return max(0, int(value))

@@ -476,10 +476,13 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
     return {
         "position": position,
         **_queue_source_view(value, meta),
-        **{
-            k: meta.get(k)
-            for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode", "auto_sub_mode", "auto_sub_profile")
-        },
+        "target_size": meta.get("target_size"),
+        "spoiler": meta.get("spoiler"),
+        "audio_map": meta.get("audio_map"),
+        "sub_map": meta.get("sub_map"),
+        "subtitle_mode": meta.get("subtitle_mode"),
+        "auto_sub_mode": meta.get("auto_sub_mode"),
+        "auto_sub_profile": meta.get("auto_sub_profile"),
         "rename": value[2][3]
         if len(value) > 2 and isinstance(value[2], (list, tuple)) and len(value[2]) > 3
         else meta.get("rename"),

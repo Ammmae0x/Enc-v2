@@ -564,6 +564,8 @@ async def wait_for_stage3_ram_gate(
     log = logging.getLogger(__name__)
     deadline = time.monotonic() + max(0.0, float(max_wait_s))
     waited = False
+    trim_attempted = False
+    trim_before = None
     while True:
         # Lack of an encoder is not proof of free RAM: an STT worker, a
         # prior file cache burst, or another stage may still own the budget.
@@ -573,17 +575,49 @@ async def wait_for_stage3_ram_gate(
         if avail is None:
             avail = mem.get("free_bytes")
         tight = pct >= 70.0 or (avail is not None and int(avail) < (256 << 20))
+        if trim_before is not None:
+            # This is an observation, not attribution to malloc_trim:
+            # other workers may release memory during the same interval.
+            log.info(
+                "[Stage3Gate] %s allocator trim recheck: RAM %.1f%% -> %.1f%%",
+                label, trim_before, pct,
+            )
+            trim_before = None
         if not tight:
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            stat = mem.get("stat") or {}
+            # Already measured by the strict cgroup read; don't traverse
+            # processes or log media paths. Omit missing/unusable breakdown.
+            breakdown = ""
+            if isinstance(stat, dict) and (stat.get("anon") or stat.get("file")):
+                breakdown = " " + " ".join(
+                    f"{key}={stat[key] / (1024**2):.1f}MiB"
+                    for key in ("anon", "file", "inactive_file", "shmem")
+                    if type(stat.get(key)) in (int, float) and stat[key] >= 0
+                )
             log.warning(
-                "[Stage3Gate] Deferring %s: high RAM (%.1f%%, avail=%s MiB)",
+                "[Stage3Gate] Deferring %s: high RAM (%.1f%%, avail=%s MiB)%s",
                 label,
                 pct,
                 round(int(avail) / (1024 * 1024), 1) if avail is not None else "?",
+                breakdown,
             )
             return False
+        if not trim_attempted:
+            # Uploaded/processed data can leave unused glibc heap pages in
+            # the parent. Ask the allocator to return only free pages before
+            # passively waiting; never clear application caches or credit
+            # an estimated amount of RAM. The next iteration reads the same
+            # strict cgroup headroom again, even if malloc_trim reports success.
+            trim_attempted = True
+            trim_before = pct
+            try:
+                await asyncio.to_thread(_try_malloc_trim)
+            except Exception:
+                pass
+            continue
         if not waited:
             log.info(
                 "[Stage3Gate] Waiting briefly before %s (%.1f%% RAM)",

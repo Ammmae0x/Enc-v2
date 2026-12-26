@@ -725,7 +725,7 @@ async def snapshot(path, query):
         return await asyncio.to_thread(ops.history_snapshot, query, HISTORY_KEYS)
     if path == "/api/presets":
         return await asyncio.to_thread(
-            lambda: ops.presets_snapshot(dashboard_history_snapshot()["records"])
+            lambda: ops.presets_snapshot(history_records_snapshot())
         )
     if path == "/api/autorules":
         return await asyncio.to_thread(ops.autorules_snapshot)

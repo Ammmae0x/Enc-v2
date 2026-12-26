@@ -183,6 +183,26 @@ async def listqueuep(event, args, client):
     return await event.reply(rply or "`Nothing to display.`")
 
 
+# Read-only preview fields used by the filter, size/ETA and display.
+# Bulk actions still resolve and validate against the live queue.
+_FILTER_PREVIEW_FIELDS = (
+    "preset", "target_size_label", "target_size_bytes", "spoiler", "priority",
+    "size_bytes", "media_seconds", "codec", "height",
+)
+
+
+def _snapshot_filter_metadata(items, meta_map):
+    """Copy only metadata consumed by the preview, while the queue lock is held."""
+    from copy import deepcopy
+
+    meta_map = meta_map if isinstance(meta_map, dict) else dict(meta_map)
+    return {
+        key: deepcopy({field: row[field] for field in _FILTER_PREVIEW_FIELDS if field in row})
+        for key, _ in items
+        if isinstance(row := meta_map.get(key), dict)
+    }
+
+
 async def qfilter_cmd(event, args, client=None):
     """Filter pending queue items with rich expressions and 1-tap bulk actions (`/qfilter <expr>`)."""
     from bot.utils.history_utils import compute_speed_averages, estimate_job_seconds
@@ -218,8 +238,8 @@ async def qfilter_cmd(event, args, client=None):
 
     async with facade.queue_lock:
         items = list(facade.get_queue().items())
-        meta_snap = facade.copy.deepcopy(
-            dict(getattr(facade._bot, "queue_meta", None) or {})
+        meta_snap = _snapshot_filter_metadata(
+            items, getattr(facade._bot, "queue_meta", None) or {}
         )
 
     active_id = getattr(facade.einfo, "queue_id", None)

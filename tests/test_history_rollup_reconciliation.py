@@ -145,3 +145,19 @@ def test_dated_legacy_rollup_survives_normalization_without_any_detail(monkeypat
     assert hist["daily_history"][TODAY] == {"jobs": 4, "input_bytes": 4000, "output_bytes": 1500}
     for day, entry in existing.items():
         assert hist["daily_history"][day] == entry
+
+
+def test_rollup_backfill_never_persists_unfinished_attempts(monkeypatch):
+    monkeypatch.setattr(history_utils, "get_display_tz", lambda: TZ)
+    monkeypatch.setattr(history_utils, "MAX_HISTORY_RECORDS", 1)
+    complete = record(NOW.timestamp() - 10)
+    incomplete = [
+        dict(record(NOW.timestamp() - 5, size=99999, out=1), status="failed"),
+        dict(record(NOW.timestamp() - 4, size=99999, out=1), status="held"),
+        dict(record(NOW.timestamp() - 3, size=99999, out=1), success=False),
+        dict(record(NOW.timestamp() - 2, size=99999, out=1), quarantined=True),
+    ]
+    monkeypatch.setattr(_bot, "encode_history", {"records": [complete, *incomplete]})
+    result = history_utils.ensure_history_dict(now_ts=NOW.timestamp())
+    assert len(result["records"]) == 1
+    assert result["daily_history"][TODAY] == {"jobs": 1, "input_bytes": 1000, "output_bytes": 400}

@@ -161,6 +161,8 @@ def _backfill_daily_history(
     # Skip only rows provably before the local-day window even across DST.
     utc_floor = datetime.combine(oldest, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
     for rec in records:
+        if not is_completed_history_record(rec):
+            continue
         stamp = parse_history_timestamp(rec.get("timestamp"), tz=tz)
         if stamp is None or stamp > end or stamp < utc_floor:
             continue
@@ -175,8 +177,9 @@ def _backfill_daily_history(
             entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
             observed[day] = entry
         entry["jobs"] += 1
-        entry["input_bytes"] += _coerce_nonneg_int(rec.get("input_bytes"))
-        entry["output_bytes"] += _coerce_nonneg_int(rec.get("output_bytes"))
+        size_in, size_out = _reported_sizes(rec)
+        entry["input_bytes"] += size_in
+        entry["output_bytes"] += size_out
 
     # Date keys avoid repeated ISO serialization for every retained row.
     # Preserve the persisted string-keyed format and legacy merging.

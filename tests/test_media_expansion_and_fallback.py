@@ -91,12 +91,12 @@ def test_registry_tiers_disjoint_unique_and_counts():
             seen_all[d] = tier_name
 
     assert set(seen_all) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 839
-    assert len(mr.TIER1_TUBE_DOMAINS) == 58
-    assert len(mr.TIER2_TUBE_DOMAINS) == 136
-    assert len(mr.TIER3_KVS_DOMAINS) == 83
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 523
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 39
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 1891
+    assert len(mr.TIER1_TUBE_DOMAINS) == 67
+    assert len(mr.TIER2_TUBE_DOMAINS) == 168
+    assert len(mr.TIER3_KVS_DOMAINS) == 108
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 1503
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 45
     assert "archive.org" in mr.TIER4_SOCIAL_DOMAINS
     assert "dropbox.com" in mr.TIER5_FILEHOST_DOMAINS
     assert "drive.google.com" in mr.TIER5_FILEHOST_DOMAINS

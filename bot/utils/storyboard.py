@@ -240,16 +240,21 @@ def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        hid = str(rec.get("history_id") or "").strip()
-        if not hid:
-            hid = str(_compute_history_id(rec) or "")
         if manual_snapshot is None:
             # Hydrate once and count against one coherent set of manual tags.
             # Do not hold the storage lock during record parsing and counting.
             with _lock:
                 _ensure_loaded_locked()
                 manual_snapshot = {key: tuple(tags) for key, tags in _manual_tags.items()}
+        # Automatic tags use only the record's measurements. Synthesize a
+        # legacy history ID only if there are manual tags to look up.
+        manual = ()
+        if manual_snapshot:
+            hid = str(rec.get("history_id") or "").strip()
+            if not hid:
+                hid = str(_compute_history_id(rec) or "")
+            manual = manual_snapshot.get(hid, ())
         auto = compute_auto_tags(rec)
-        for tag in dict.fromkeys([*auto, *manual_snapshot.get(hid, ())]):
+        for tag in dict.fromkeys([*auto, *manual]):
             counts[tag] = counts.get(tag, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

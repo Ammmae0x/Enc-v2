@@ -1012,6 +1012,14 @@ async def deliver(ctx: tc.TranscodeJob):
                         gallery_deferred = True
 
                 async def _gated_sample():
+                    # Preserve recovery opportunities for a deferred gallery or later sheet.
+                    if _serialize_s3 and not gallery_deferred and not want_sheet:
+                        from bot.utils.sample_utils import skip_known_short_auto_sample
+                        if skip_known_short_auto_sample(
+                            _out_profile,
+                            getattr(tc.conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
+                        ):
+                            return
                     if await wait_for_stage3_ram_gate("auto_sample", cache_advice=cache_advice):
                         await _run_auto_sample()
 

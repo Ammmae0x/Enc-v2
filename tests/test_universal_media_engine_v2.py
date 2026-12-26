@@ -1304,8 +1304,8 @@ def test_erome_album_policy_dedup_and_reserved_paths():
 
     expected_policy = mr.HostPolicy(
         tier="tier2_tube",
-        range_connections=4,
-        concurrent_fragments=6,
+        range_connections=1,
+        concurrent_fragments=4,
         referer="https://www.erome.com/",
         origin="https://www.erome.com",
     )
@@ -1422,7 +1422,7 @@ def test_expanded_registry_policies_mirrors_and_bunkr_sx():
     # xbabe.com requires canonical Referer/Origin (otherwise CDN serves a ~3 MB trailer clip).
     xbabe_policy = mr.HostPolicy(
         tier="tier2_tube",
-        range_connections=4,
+        range_connections=8,
         concurrent_fragments=6,
         referer="https://xbabe.com/",
         origin="https://xbabe.com",

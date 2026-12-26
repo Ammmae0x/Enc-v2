@@ -989,7 +989,7 @@ def _download_ranged_http(
                             with state_lock:
                                 bytes_written[0] += w_off
                                 done_now = bytes_written[0]
-                                need_disk_check = (done_now - last_disk_check[0]) >= (1 << 20)
+                                need_disk_check = (done_now - last_disk_check[0]) >= (4 << 20)
                                 if need_disk_check:
                                     last_disk_check[0] = done_now
                             if need_disk_check:
@@ -1193,8 +1193,12 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                 if proto in ("", "http", "https") and ext not in ("m3u8", "m3u8_native", "mpd"):
                     info_copy = self._copy_infodict(info) if hasattr(self, "_copy_infodict") else dict(info)
                     step_conns = [self._range_connections]
-                    if self._range_connections > 2:
-                        step_conns.append(2)
+                    cur_c = self._range_connections
+                    while cur_c > 2:
+                        nxt_c = max(2, cur_c // 2)
+                        if nxt_c not in step_conns:
+                            step_conns.append(nxt_c)
+                        cur_c = nxt_c
                     for conns in step_conns:
                         self._last_ranged_throttled = False
                         res = _download_ranged_http(
@@ -1565,6 +1569,8 @@ def _run_download(GuardedDL, config):
     stream_exact_totals = {}
     finished_files = []
     last_emit = [0.0]
+    last_disk_check = [-1]
+    last_disk_total = [0]
     active_ydl = [None]
 
     def _record_file(path, info_dict):
@@ -1604,10 +1610,23 @@ def _run_download(GuardedDL, config):
         )
         total = exact_total or est_total
 
-        disk = os.statvfs(".")
-        remaining = max(0, total - downloaded)
-        if disk.f_bavail * disk.f_frsize <= reserve + max(1 << 20, remaining):
-            raise OSError("Insufficient disk headroom")
+        with state_lock:
+            need_disk_check = (
+                last_disk_check[0] < 0
+                or status == "finished"
+                or (downloaded - last_disk_check[0]) >= (4 << 20)
+                or downloaded < last_disk_check[0]
+                or total > last_disk_total[0] + (4 << 20)
+            )
+            if need_disk_check:
+                last_disk_check[0] = downloaded
+                last_disk_total[0] = max(last_disk_total[0], total)
+
+        if need_disk_check:
+            disk = os.statvfs(".")
+            remaining = max(0, total - downloaded)
+            if disk.f_bavail * disk.f_frsize <= reserve + max(1 << 20, remaining):
+                raise OSError("Insufficient disk headroom")
 
         with state_lock:
             if filename:
@@ -1679,7 +1698,7 @@ def _run_download(GuardedDL, config):
         range_conns = int(raw_range_conns) if raw_range_conns not in (None, "") else min(4, concurrent)
     except (TypeError, ValueError):
         range_conns = min(4, concurrent)
-    range_conns = max(1, min(6, range_conns))
+    range_conns = max(1, min(8, range_conns))
 
     raw_thresh = config.get("range_threshold_bytes")
     try:

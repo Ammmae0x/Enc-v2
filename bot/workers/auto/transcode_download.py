@@ -612,6 +612,7 @@ async def acquire(ctx: tc.TranscodeJob):
                 await tc.asyncio.sleep(2)
                 return
             ctx.dl = ctx.download.path
+            await _hydrate_job_name_if_provisional(ctx)
             ctx.download_ready = True
             if ctx.msg_p:
                 try:
@@ -697,3 +698,133 @@ async def acquire(ctx: tc.TranscodeJob):
             pass
 
     return True
+
+
+async def _hydrate_job_name_if_provisional(ctx: tc.TranscodeJob) -> str | None:
+    """Promote provisional/synthetic job names to real extracted titles without changing qid or dedup keys."""
+    from bot.utils import media_naming
+    from bot.utils.queue_utils import QueueSnapshot, bump_queue_version
+
+    if not ctx.download or not ctx.dl:
+        return None
+    resolved = getattr(ctx.download, "resolved_meta", None)
+    resolved_meta = dict(resolved) if isinstance(resolved, dict) else {}
+    cd_header = getattr(ctx.download, "content_disposition", None) or resolved_meta.get("content_disposition")
+    aria_name = getattr(ctx.download, "file_name", None)
+    extracted_title = resolved_meta.get("title")
+    if not extracted_title and not cd_header and aria_name and aria_name != ctx.name:
+        if not media_naming.is_provisional_name(aria_name):
+            extracted_title = aria_name
+    if not extracted_title and not cd_header and not resolved_meta:
+        return None
+
+    meta_updates: dict[str, object] = {}
+    if resolved_meta.get("id"):
+        meta_updates["yt_id"] = str(resolved_meta["id"]).strip()[:120]
+    if resolved_meta.get("extractor"):
+        meta_updates["yt_extractor"] = str(resolved_meta["extractor"]).strip()[:80]
+    if resolved_meta.get("title"):
+        meta_updates["yt_title"] = str(resolved_meta["title"]).strip()[:200]
+    if resolved_meta.get("uploader"):
+        meta_updates["yt_uploader"] = str(resolved_meta["uploader"]).strip()[:120]
+    dur = resolved_meta.get("duration")
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0:
+        meta_updates["media_seconds"] = float(dur)
+
+    existing_meta = dict((getattr(tc._bot, "queue_meta", None) or {}).get(ctx.queue_id) or {})
+    dl_dir = os.path.dirname(str(ctx.dl)) or "downloads"
+    disk_ext = os.path.splitext(str(ctx.dl))[1].lower()
+    raw_meta_ext = str(resolved_meta.get("ext") or "").strip().lower()
+    media_ext = (
+        disk_ext
+        if disk_ext in media_naming.VIDEO_EXTENSIONS
+        else (f".{raw_meta_ext.lstrip('.')}" if raw_meta_ext else None)
+    )
+
+    def _disk_names() -> set[str]:
+        try:
+            cur_base = os.path.basename(str(ctx.dl))
+            return {n for n in os.listdir(dl_dir) if n != cur_base}
+        except OSError:
+            return set()
+
+    existing_names = await tc.asyncio.to_thread(_disk_names)
+    async with tc.queue_lock:
+        for qid_other, entry_other in (getattr(tc._bot, "queue", None) or {}).items():
+            if qid_other != ctx.queue_id and isinstance(entry_other, (list, tuple)) and entry_other:
+                existing_names.add(str(entry_other[0]))
+        cur_meta = (getattr(tc._bot, "queue_meta", None) or {}).get(ctx.queue_id)
+        if isinstance(cur_meta, dict):
+            existing_meta = dict(cur_meta)
+
+    hydrated = media_naming.resolve_hydrated_filename(
+        ctx.name,
+        force_name=ctx.n,
+        meta=existing_meta,
+        extracted_title=str(extracted_title) if extracted_title else None,
+        content_disposition=str(cd_header) if cd_header else None,
+        extractor=str(resolved_meta.get("extractor") or "") or None,
+        video_id=str(resolved_meta.get("id") or existing_meta.get("yt_id") or "") or None,
+        media_ext=media_ext,
+        existing_names=existing_names,
+    )
+
+    renamed_dl = ctx.dl
+    if hydrated:
+        new_dl = await tc.asyncio.to_thread(tc.safe_join_under, dl_dir, hydrated)
+        old_abs = os.path.abspath(str(ctx.dl))
+        new_abs = os.path.abspath(str(new_dl))
+        if old_abs != new_abs:
+            def _move_file() -> bool:
+                if os.path.exists(new_dl):
+                    return False
+                if os.path.exists(ctx.dl):
+                    os.replace(ctx.dl, new_dl)
+                    return True
+                return False
+
+            try:
+                moved = await tc.asyncio.to_thread(_move_file)
+                if moved:
+                    renamed_dl = new_dl
+                elif os.path.exists(new_dl):
+                    # Collision appeared on disk; keep existing path safely rather than clobbering.
+                    hydrated = None
+            except OSError as exc:
+                tc.LOGS.debug("[naming] Could not rename downloaded file to %r: %s", hydrated, exc)
+                hydrated = None
+
+    if hydrated:
+        old_name = ctx.name
+        ctx.name = hydrated
+        ctx.dl = renamed_dl
+        ctx.download.file_name = hydrated
+        ctx.download.path = renamed_dl
+        slot = getattr(ctx.download, "dashboard_progress", None)
+        if slot is not None:
+            slot.display_name = hydrated
+        if isinstance(ctx.job_val, list) and ctx.job_val:
+            ctx.job_val[0] = hydrated
+        elif isinstance(ctx.job_val, tuple) and ctx.job_val:
+            ctx.job_val = (hydrated, *ctx.job_val[1:])
+        meta_updates["name_provisional"] = False
+        tc.LOGS.info("[naming] Hydrated job title qid=%s: %r -> %r", ctx.queue_id, old_name, hydrated)
+
+    if hydrated or meta_updates:
+        async with tc.queue_lock:
+            q_map = getattr(tc._bot, "queue", None)
+            qm_map = getattr(tc._bot, "queue_meta", None)
+            if isinstance(q_map, dict) and ctx.queue_id in q_map:
+                before = QueueSnapshot()
+                if hydrated and isinstance(q_map[ctx.queue_id], list) and q_map[ctx.queue_id]:
+                    q_map[ctx.queue_id][0] = hydrated
+                if isinstance(qm_map, dict):
+                    merged = dict(qm_map.get(ctx.queue_id) or {})
+                    for k, v in meta_updates.items():
+                        if k == "name_provisional" or not merged.get(k):
+                            merged[k] = v
+                    qm_map[ctx.queue_id] = merged
+                bump_queue_version()
+                if not await before.persist(tc.save2db):
+                    tc.LOGS.warning("[naming] Failed to persist hydrated metadata for qid=%s", ctx.queue_id)
+    return hydrated

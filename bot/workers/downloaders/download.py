@@ -158,6 +158,8 @@ class Downloader:
         self.dl_info = dl_info
         self.download_error = None
         self.file_name = None
+        self.resolved_meta: dict[str, Any] = {}
+        self.content_disposition: str | None = None
         self.dashboard_progress = TransferSlot()
         self.message = None
         self.dl_folder = folder
@@ -506,6 +508,7 @@ class Downloader:
 
         from bot.utils import media_registry
         from bot.utils.http_pool import get_http_session
+        from bot.utils.ytdlp_utils import effective_range_connections
         from bot.web.intake import resolve_and_validate_public_http_url
 
         if not self.uri or not str(self.uri).lower().startswith(("http://", "https://")):
@@ -529,6 +532,10 @@ class Downloader:
             return shutil.disk_usage(base_folder).free - reserve
 
         req_headers = {"User-Agent": media_registry.DEFAULT_BROWSER_UA}
+        if policy.referer:
+            req_headers["Referer"] = policy.referer
+        if policy.origin:
+            req_headers["Origin"] = policy.origin
 
         def _reject_non_video_ctype(ctype_val: str) -> None:
             ct = str(ctype_val or "").lower().split(";", 1)[0].strip()
@@ -556,9 +563,9 @@ class Downloader:
             total: int,
             max_conns: int,
             initial_remaining: int | None = None,
-        ) -> bool:
+        ) -> tuple[bool, bool, float | None]:
             if total < (8 << 20) or max_conns <= 1:
-                return False
+                return False, False, None
             num_workers = min(max_conns, max(2, (total + (4 << 20) - 1) // (4 << 20)))
             slice_size = max(4 << 20, (total + num_workers - 1) // num_workers)
             slices: list[tuple[int, int]] = []
@@ -572,6 +579,7 @@ class Downloader:
             bytes_done = [0]
             first_bytes = [b""]
             throttled = [False]
+            retry_after: list[float | None] = [None]
             abort = asyncio.Event()
             rem_bytes = [
                 await file_io(available_bytes) if initial_remaining is None else initial_remaining
@@ -614,6 +622,18 @@ class Downloader:
                             ) as r_resp:
                                 if r_resp.status in (429, 503):
                                     throttled[0] = True
+                                    r_hdrs_t = getattr(r_resp, "headers", None) or {}
+                                    ra_raw = str(r_hdrs_t.get("Retry-After") or "").strip()
+                                    if ra_raw:
+                                        try:
+                                            ra_val = float(ra_raw)
+                                            retry_after[0] = (
+                                                ra_val
+                                                if retry_after[0] is None
+                                                else max(retry_after[0], ra_val)
+                                            )
+                                        except ValueError:
+                                            pass
                                     abort.set()
                                     return False
                                 if r_resp.status != 206:
@@ -675,10 +695,8 @@ class Downloader:
             try:
                 results = await asyncio.gather(*tasks)
                 if all(results) and bytes_done[0] == total:
-                    return True
-                if throttled[0]:
-                    return False
-                return False
+                    return True, False, None
+                return False, throttled[0], retry_after[0]
             except BaseException:
                 abort.set()
                 raise
@@ -743,6 +761,10 @@ class Downloader:
                                 raise RuntimeError(f"HTTP download returned status {resp.status}")
                             headers = getattr(resp, "headers", None) or {}
                             _reject_non_video_ctype(str(headers.get("Content-Type") or ""))
+                            cd_val = str(headers.get("Content-Disposition") or "").strip()
+                            if cd_val:
+                                self.content_disposition = cd_val
+                                self.resolved_meta["content_disposition"] = cd_val
                             total = int(resp.content_length or 0)
                             remaining = await file_io(available_bytes)
                             if total > remaining:
@@ -751,16 +773,53 @@ class Downloader:
                             accept_ranges = str(headers.get("Accept-Ranges") or "").lower()
                             dl_mode = "direct-stream"
                             used_ranged = False
-                            if "bytes" in accept_ranges and total >= (8 << 20) and policy.range_connections > 1:
+                            eff_range_conns = effective_range_connections(
+                                policy.range_connections, url=current_url
+                            )
+                            if "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1:
                                 resp.close()
-                                for conns in ([policy.range_connections, 2] if policy.range_connections > 2 else [policy.range_connections]):
-                                    if await _try_ranged_direct(current_url, total, conns, initial_remaining=remaining):
+                                step_conns = [eff_range_conns]
+                                cur_c = eff_range_conns
+                                while cur_c > 2:
+                                    nxt_c = max(2, cur_c // 2)
+                                    if nxt_c not in step_conns:
+                                        step_conns.append(nxt_c)
+                                    cur_c = nxt_c
+                                last_throttled = False
+                                for conns in step_conns:
+                                    ok, was_throttled, ra_s = await _try_ranged_direct(
+                                        current_url, total, conns, initial_remaining=remaining
+                                    )
+                                    if ok:
                                         used_ranged = True
                                         dl_mode = f"direct-ranged-{conns}"
                                         done = total
                                         break
+                                    last_throttled = was_throttled
+                                    if not was_throttled:
+                                        break
+                                    wait_s = max(
+                                        0.1,
+                                        min(
+                                            5.0,
+                                            float(
+                                                ra_s
+                                                if ra_s is not None
+                                                else (policy.throttle_backoff_s or 1.5)
+                                            ),
+                                        ),
+                                    )
+                                    if self.is_cancelled:
+                                        raise asyncio.CancelledError()
+                                    LOGS.warning(
+                                        "[http] ranged throttle host=%s conns=%d; backing off %.1fs",
+                                        (urlsplit(current_url).hostname or "").lower(),
+                                        conns,
+                                        wait_s,
+                                    )
+                                    await asyncio.sleep(wait_s)
                                 if not used_ranged:
-                                    dl_mode = "direct-fallback"
+                                    dl_mode = "direct-single-throttled" if last_throttled else "direct-fallback"
                                     # Fall back cleanly to single-stream download on this URL.
                                     for fb_attempt in range(2):
                                         if self.is_cancelled:
@@ -780,6 +839,10 @@ class Downloader:
                                                 retry_resp.raise_for_status()
                                                 fb_hdrs = getattr(retry_resp, "headers", None) or {}
                                                 _reject_non_video_ctype(str(fb_hdrs.get("Content-Type") or ""))
+                                                fb_cd = str(fb_hdrs.get("Content-Disposition") or "").strip()
+                                                if fb_cd and not self.content_disposition:
+                                                    self.content_disposition = fb_cd
+                                                    self.resolved_meta["content_disposition"] = fb_cd
                                                 fb_remaining = await file_io(available_bytes)
                                                 done = await _stream_response_to_tmp(retry_resp, fb_remaining)
                                                 break
@@ -875,12 +938,17 @@ class Downloader:
                 async def _on_yt_progress(ev):
                     await self.progress_for_ytdlp(ev, ttt, e, display_name=display_name)
 
+                def _on_yt_meta(meta_info):
+                    if isinstance(meta_info, dict):
+                        self.resolved_meta.update(meta_info)
+
                 self.path = await download(
                     self.uri,
                     target,
                     self.yt_height,
                     cancelled=lambda: self.is_cancelled,
                     on_progress=_on_yt_progress,
+                    on_meta=_on_yt_meta,
                 )
                 self.un_register()
                 return self.path

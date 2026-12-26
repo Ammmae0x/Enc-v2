@@ -11,7 +11,7 @@ import shlex
 import socket
 import time
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -211,6 +211,8 @@ def _primary_owner_id() -> int:
 
 
 def _sanitize_optional_rename(raw_rename: Any) -> str | None:
+    from bot.utils import media_naming
+
     if raw_rename is None:
         return None
     if not isinstance(raw_rename, str):
@@ -223,24 +225,54 @@ def _sanitize_optional_rename(raw_rename: Any) -> str | None:
         or "\\" in trimmed
         or ".." in trimmed
         or "\x00" in trimmed
-        or any(ord(ch) < 32 for ch in trimmed)
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in trimmed)
     ):
         raise APIError("Invalid filename: path separators and traversal are not allowed", 400)
-    clean = os_utils.sanitize_filename(trimmed, default="")
-    if not clean or len(clean) > 200:
+    clean = media_naming.sanitize_explicit_rename(trimmed, default_ext="")
+    if not clean or len(clean.encode("utf-8")) > 200:
         raise APIError("Invalid filename", 400)
     return clean
 
 
-def _derive_url_filename(url: str) -> str:
-    path = unquote(urlsplit(url).path or "")
-    leaf = posixpath.basename(path).strip()
-    clean = os_utils.sanitize_filename(leaf, default="")
-    if clean and "." in clean and len(clean) <= 200:
-        return clean
-    if clean and len(clean) <= 180:
-        return f"{clean}.mkv"
-    return f"direct_{secrets.token_hex(4)}.mkv"
+def _derive_url_filename_with_flag(
+    url: str,
+    *,
+    known_title: str | None = None,
+    content_disposition: str | None = None,
+    ext: str = ".mkv",
+    existing_names: set[str] | None = None,
+    prefer_direct_leaf: bool = True,
+) -> tuple[str, bool]:
+    from bot.utils import media_naming
+
+    return media_naming.derive_provisional_filename(
+        url,
+        known_title=known_title,
+        content_disposition=content_disposition,
+        ext=ext,
+        existing_names=existing_names,
+        prefer_direct_leaf=prefer_direct_leaf,
+    )
+
+
+def _derive_url_filename(
+    url: str,
+    *,
+    known_title: str | None = None,
+    content_disposition: str | None = None,
+    ext: str = ".mkv",
+    existing_names: set[str] | None = None,
+    prefer_direct_leaf: bool = True,
+) -> str:
+    name, _is_prov = _derive_url_filename_with_flag(
+        url,
+        known_title=known_title,
+        content_disposition=content_disposition,
+        ext=ext,
+        existing_names=existing_names,
+        prefer_direct_leaf=prefer_direct_leaf,
+    )
+    return name
 
 
 def _insert_normal_job(key, entry, meta):
@@ -317,12 +349,14 @@ async def detect_url_intake_mode(
 
         url = await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
         ctype = ""
+        content_disposition = ""
         head_bytes = b""
         need_range_get = True
         try:
             async with public_request("HEAD", url, timeout=5) as resp:
                 if resp.status < 400:
                     ctype = str(resp.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
+                    content_disposition = str(resp.headers.get("Content-Disposition") or "").strip()
                     if ctype and ctype != "application/octet-stream":
                         need_range_get = False
         except (TimeoutError, aiohttp.ClientError, ValueError, OSError):
@@ -339,6 +373,8 @@ async def detect_url_intake_mode(
                     if resp.status in (200, 206):
                         if not ctype:
                             ctype = str(resp.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
+                        if not content_disposition:
+                            content_disposition = str(resp.headers.get("Content-Disposition") or "").strip()
                         async for chunk in resp.content.iter_chunked(512):
                             head_bytes += chunk[: 512 - len(head_bytes)]
                             if len(head_bytes) >= 512:
@@ -346,6 +382,7 @@ async def detect_url_intake_mode(
             except (TimeoutError, aiohttp.ClientError, ValueError, OSError):
                 pass
 
+        extra_cd = {"content_disposition": content_disposition} if content_disposition else {}
         if ctype in (
             "text/html",
             "application/xhtml+xml",
@@ -353,14 +390,14 @@ async def detect_url_intake_mode(
             "application/x-mpegurl",
             "application/dash+xml",
         ):
-            return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_or_manifest"}
+            return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_or_manifest", **extra_cd}
         if ctype.startswith("video/"):
-            return {"mode": "direct", "yt": False, "quality": None, "reason": "video_content_type"}
+            return {"mode": "direct", "yt": False, "quality": None, "reason": "video_content_type", **extra_cd}
         if head_bytes:
             if media_registry.looks_like_html_or_error_page(head_bytes):
-                return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_magic"}
+                return {"mode": "ytdlp", "yt": True, "quality": "best", "reason": "html_magic", **extra_cd}
             if media_registry.looks_like_media_magic(head_bytes):
-                return {"mode": "direct", "yt": False, "quality": None, "reason": "video_magic"}
+                return {"mode": "direct", "yt": False, "quality": None, "reason": "video_magic", **extra_cd}
     except APIError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -384,6 +421,7 @@ async def enqueue_direct_url(
     if explicit_yt and type(data.get("yt")) is not bool:
         raise APIError("Invalid extractor option")
     yt_quality: str | int | None = None
+    detected_cd: str | None = None
     if explicit_yt:
         yt_enabled = bool(data.get("yt"))
         detected_mode = "ytdlp" if yt_enabled else "direct"
@@ -391,6 +429,7 @@ async def enqueue_direct_url(
         detected = await detect_url_intake_mode(clean_url)
         yt_enabled = bool(detected["yt"])
         detected_mode = str(detected["mode"])
+        detected_cd = detected.get("content_disposition") or None
     if yt_enabled:
         from bot.utils.ytdlp_utils import validate
 
@@ -435,7 +474,6 @@ async def enqueue_direct_url(
             extract_collection,
             looks_like_collection_url,
             partition_duplicates,
-            unique_queue_filename,
         )
         max_items, start, end, order = _parse_optional_collection_args(data)
         want_collection = bool(
@@ -496,11 +534,17 @@ async def enqueue_direct_url(
                 stamp = int(time.time() * 1000)
                 staged_normal: list[tuple[Any, list[Any]]] = []
                 for idx, item in enumerate(fresh):
-                    item_name = (
-                        force_name
-                        if (force_name and len(fresh) == 1)
-                        else unique_queue_filename(item.get("title") or "video", existing_names)
-                    )
+                    if force_name and len(fresh) == 1:
+                        item_name = force_name
+                        item_provisional = False
+                    else:
+                        item_name, item_provisional = _derive_url_filename_with_flag(
+                            item["url"],
+                            known_title=item.get("title"),
+                            ext=".mkv",
+                            existing_names=existing_names,
+                            prefer_direct_leaf=False,
+                        )
                     existing_names.add(item_name)
                     qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
                     while qid in _bot.queue or qid in _bot.queue_meta:
@@ -525,6 +569,8 @@ async def enqueue_direct_url(
                         "file_unique_id": item["canonical_id"],
                         "explicit_fields": list(explicit_fields),
                     }
+                    if item_provisional:
+                        meta["name_provisional"] = True
                     if item.get("id"):
                         meta["yt_id"] = item["id"]
                     if item.get("extractor"):
@@ -576,9 +622,16 @@ async def enqueue_direct_url(
             }
 
     force_name = _sanitize_optional_rename(data.get("rename"))
-    name = force_name or _derive_url_filename(clean_url)
-    if yt_quality is not None and not force_name:
-        name = f"video_{secrets.token_hex(5)}.mkv"
+    if force_name:
+        name = force_name
+        name_is_provisional = False
+    else:
+        name, name_is_provisional = _derive_url_filename_with_flag(
+            clean_url,
+            content_disposition=detected_cd,
+            ext=".mkv",
+            prefer_direct_leaf=(yt_quality is None),
+        )
     qid = (owner_id, f"web_{int(time.time() * 1000)}_{secrets.token_hex(3)}")
 
     entry = [
@@ -613,6 +666,8 @@ async def enqueue_direct_url(
         meta["file_unique_id"] = url_uid
     if allow_duplicate:
         meta["force_dup"] = True
+    if name_is_provisional and not force_name:
+        meta["name_provisional"] = True
     if yt_quality is not None:
         meta["yt_height"] = yt_quality
         meta["yt_url"] = normalize_media_url(clean_url)
@@ -657,8 +712,10 @@ async def enqueue_direct_url(
                 item[0] for item in _bot.queue.values() if isinstance(item, (list, tuple)) and item
             }
             if name in existing_names:
+                from bot.utils import media_naming
+
                 stem, ext = posixpath.splitext(name)
-                name = f"{stem}_{secrets.token_hex(2)}{ext}"
+                name = media_naming.disambiguate_filename(stem, ext or ".mkv", existing_names)
                 entry[0] = name
         before = QueueSnapshot()
         _insert_normal_job(qid, entry, meta)
@@ -700,7 +757,6 @@ async def enqueue_bulk_urls(
         entry_dedup_keys,
         extract_collection,
         normalize_media_url,
-        unique_queue_filename,
     )
 
     raw_urls = data.get("urls")
@@ -949,7 +1005,13 @@ async def enqueue_bulk_urls(
                     if cand_keys:
                         batch_seen.update(cand_keys)
 
-                    name = unique_queue_filename(item.get("title") or "video", existing_names)
+                    name, item_provisional = _derive_url_filename_with_flag(
+                        item_url,
+                        known_title=item.get("title"),
+                        ext=".mkv",
+                        existing_names=existing_names,
+                        prefer_direct_leaf=False,
+                    )
                     existing_names.add(name)
 
                     qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
@@ -976,6 +1038,8 @@ async def enqueue_bulk_urls(
                         "file_unique_id": cid,
                         "explicit_fields": list(explicit_fields),
                     }
+                    if item_provisional:
+                        meta["name_provisional"] = True
                     if allow_duplicate:
                         meta["force_dup"] = True
                     if item.get("id"):
@@ -1014,14 +1078,12 @@ async def enqueue_bulk_urls(
                         batch_seen.update(cand_keys)
 
                     yt_enabled = bool(detected.get("yt"))
-                    name = (
-                        f"video_{secrets.token_hex(5)}.mkv"
-                        if yt_enabled
-                        else _derive_url_filename(clean_url)
+                    name, name_is_provisional = _derive_url_filename_with_flag(
+                        clean_url,
+                        ext=".mkv",
+                        existing_names=existing_names,
+                        prefer_direct_leaf=not yt_enabled,
                     )
-                    if name in existing_names:
-                        stem, ext = posixpath.splitext(name)
-                        name = f"{stem}_{secrets.token_hex(2)}{ext}"
                     existing_names.add(name)
 
                     qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(4)}")
@@ -1045,6 +1107,8 @@ async def enqueue_bulk_urls(
                         "source_chat_id": owner_id,
                         "explicit_fields": list(explicit_fields),
                     }
+                    if name_is_provisional:
+                        meta["name_provisional"] = True
                     if url_uid:
                         meta["file_unique_id"] = url_uid
                     if allow_duplicate:
@@ -1412,6 +1476,7 @@ async def probe_url(data):
         # await finishes. Keep ownership through the creation and cleanup.
         await file_io(create_owned_directory)
         path = posixpath.join(directory, "probe.media")
+        probe_cd = ""
         async with asyncio.timeout(30), aiofiles.open(path, "wb") as file:
             start = 0
             for _ in range(2):
@@ -1419,6 +1484,8 @@ async def probe_url(data):
                 async with request("GET", url, headers=headers) as response:
                     if response.status not in (200, 206) or (start and response.status != 206):
                         raise APIError("Media range unavailable")
+                    if not probe_cd:
+                        probe_cd = str(response.headers.get("Content-Disposition") or "").strip()
                     # Content-Range offsets are remote only. Append at most two bounded chunks.
                     left = limit
                     async for chunk in response.content.iter_chunked(131072):
@@ -1431,7 +1498,11 @@ async def probe_url(data):
                         break
                     start = max(limit, int(total) - limit)
         profile = await inspect_local_media(path)
-        report = await build_media_inspection(path, filename=_derive_url_filename(url), profile=profile)
+        report = await build_media_inspection(
+            path,
+            filename=_derive_url_filename(url, content_disposition=probe_cd or None),
+            profile=profile,
+        )
         return {"ok": True, "detected_mode": "direct", "inspection": report}
     except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
         raise APIError("Media probe failed") from exc

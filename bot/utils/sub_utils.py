@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -954,15 +955,17 @@ def format_hardsub_caption_html(
 _PENDING_EXTERNAL_SUBS: OrderedDict[tuple[Any, Any], dict[str, Any]] = OrderedDict()
 _PENDING_SUB_CAP = 16
 _PENDING_SUB_TTL = 900.0
+_PENDING_SUB_LOCK = threading.Lock()
 
 
 def reset_pending_hardsub_files() -> None:
     """Clean up and clear all pending external subtitle sessions (used on shutdown/tests)."""
-    while _PENDING_EXTERNAL_SUBS:
-        _, entry = _PENDING_EXTERNAL_SUBS.popitem(last=False)
-        d = entry.get("dir")
-        if d:
-            shutil.rmtree(d, ignore_errors=True)
+    with _PENDING_SUB_LOCK:
+        while _PENDING_EXTERNAL_SUBS:
+            _, entry = _PENDING_EXTERNAL_SUBS.popitem(last=False)
+            d = entry.get("dir")
+            if d:
+                shutil.rmtree(d, ignore_errors=True)
 
 
 def _prune_pending_hardsub_files() -> None:
@@ -972,6 +975,10 @@ def _prune_pending_hardsub_files() -> None:
             ent = _PENDING_EXTERNAL_SUBS.pop(k, None)
             if ent and ent.get("dir"):
                 shutil.rmtree(ent["dir"], ignore_errors=True)
+    _trim_pending_hardsub_files()
+
+
+def _trim_pending_hardsub_files() -> None:
     while len(_PENDING_EXTERNAL_SUBS) > _PENDING_SUB_CAP:
         _, ent = _PENDING_EXTERNAL_SUBS.popitem(last=False)
         if ent and ent.get("dir"):
@@ -987,28 +994,33 @@ def set_pending_hardsub_file(
     owned_dir: str | None = None,
 ) -> None:
     """Stage an external `.srt`/`.ass` subtitle for the user's next `/hardsub` video reply."""
-    _prune_pending_hardsub_files()
-    key = (user_id, chat_id)
-    old = _PENDING_EXTERNAL_SUBS.pop(key, None)
-    if old and old.get("dir") and old.get("dir") != owned_dir:
-        shutil.rmtree(old["dir"], ignore_errors=True)
-    _PENDING_EXTERNAL_SUBS[key] = {
-        "path": str(sub_path),
-        "name": str(display_name or os.path.basename(sub_path)),
-        "dir": str(owned_dir) if owned_dir else None,
-        "ts": time.time(),
-    }
-    _PENDING_EXTERNAL_SUBS.move_to_end(key)
+    # Handlers stage and pop files in worker threads; keep the full
+    # ownership transfer and cleanup serialized.
+    with _PENDING_SUB_LOCK:
+        _prune_pending_hardsub_files()
+        key = (user_id, chat_id)
+        old = _PENDING_EXTERNAL_SUBS.pop(key, None)
+        if old and old.get("dir") and old.get("dir") != owned_dir:
+            shutil.rmtree(old["dir"], ignore_errors=True)
+        _PENDING_EXTERNAL_SUBS[key] = {
+            "path": str(sub_path),
+            "name": str(display_name or os.path.basename(sub_path)),
+            "dir": str(owned_dir) if owned_dir else None,
+            "ts": time.time(),
+        }
+        _PENDING_EXTERNAL_SUBS.move_to_end(key)
+        _trim_pending_hardsub_files()
 
 
 def pop_pending_hardsub_file(user_id: Any, chat_id: Any) -> dict[str, Any] | None:
     """Pop unexpired staged external subtitle file for `(user_id, chat_id)`, or None."""
-    _prune_pending_hardsub_files()
-    ent = _PENDING_EXTERNAL_SUBS.pop((user_id, chat_id), None)
-    if not ent:
-        return None
-    if not os.path.isfile(str(ent.get("path") or "")):
-        if ent.get("dir"):
-            shutil.rmtree(ent["dir"], ignore_errors=True)
-        return None
-    return ent
+    with _PENDING_SUB_LOCK:
+        _prune_pending_hardsub_files()
+        ent = _PENDING_EXTERNAL_SUBS.pop((user_id, chat_id), None)
+        if not ent:
+            return None
+        if not os.path.isfile(str(ent.get("path") or "")):
+            if ent.get("dir"):
+                shutil.rmtree(ent["dir"], ignore_errors=True)
+            return None
+        return ent

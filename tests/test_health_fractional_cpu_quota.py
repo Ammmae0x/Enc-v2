@@ -93,3 +93,67 @@ def test_nested_v2_uses_parent_quota_and_own_cpu_usage(monkeypatch):
     assert telemetry.read_container_cpu_percent() == 50.0
     quotas[leaf + "/cpu.max"] = "50000 100000"
     assert telemetry.read_container_vcpus() == 0.5
+
+
+def test_rapid_cgroup_reads_do_not_starve_cpu_sampling(tmp_path, monkeypatch):
+    stats = tmp_path / "cpu.stat"
+    monkeypatch.setattr(telemetry, "_prev_cpu_samples", {})
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    settings = {"cgroup_v2_dir": str(tmp_path), "cgroup_v1_dir": str(tmp_path / "missing")}
+
+    # One busy core, divided by a two-vCPU quota. Every individual poll is
+    # too close to its predecessor to be a reliable measurement.
+    values = []
+    for us in (0, 400, 800, 1200, 1600, 2000, 2400):
+        clock.now = us / 1_000_000
+        stats.write_text(f"usage_usec {us}\n")
+        values.append(telemetry.read_container_cpu_percent(2.0, **settings))
+    assert values == [0.0, 0.0, 0.0, 50.0, 50.0, 50.0, 50.0]
+
+
+def test_rapid_read_after_valid_cpu_sample_keeps_last_measurement(tmp_path, monkeypatch):
+    stats = tmp_path / "cpu.stat"
+    monkeypatch.setattr(telemetry, "_prev_cpu_samples", {})
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    settings = {"cgroup_v2_dir": str(tmp_path), "cgroup_v1_dir": str(tmp_path / "missing")}
+
+    def poll(at, usage):
+        clock.now = at
+        stats.write_text(f"usage_usec {usage}\n")
+        return telemetry.read_container_cpu_percent(2.0, **settings)
+
+    assert poll(0.0, 0) == 0.0
+    assert poll(1.0, 1_000_000) == 50.0
+    # An instantaneous burst isn't representative; use the last valid delta.
+    assert poll(1.0004, 1_000_800) == 50.0
+    # Full delta since the valid measurement includes the short poll's bytes.
+    assert poll(1.0015, 1_001_500) == 50.0
+    # A counter reset must invalidate the old result.
+    assert poll(1.0016, 0) == 0.0
+    assert poll(1.0019, 600) == 0.0
+    assert poll(1.0036, 4000) == 100.0
+
+
+def test_cgroup_cpu_only_uses_host_fallback_when_counter_missing(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(telemetry, "_prev_cpu_samples", {})
+    clock = SimpleNamespace(now=0.0)
+    usage = SimpleNamespace(value=0)
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(telemetry, "_read_cgroup_cpu_usage_usec", lambda **_: usage.value)
+    host = Mock(return_value=7.0)
+    monkeypatch.setattr(telemetry.psutil, "cpu_percent", host)
+
+    assert telemetry.read_container_cpu_percent(2.0) == 0.0
+    clock.now, usage.value = 1.0, 1_000_000
+    assert telemetry.read_container_cpu_percent(2.0) == 50.0
+    clock.now, usage.value = 1.0004, 1_000_400
+    assert telemetry.read_container_cpu_percent(0.5) == 100.0
+    host.assert_not_called()
+    # A failed counter read still takes the existing fallback path.
+    usage.value = None
+    assert telemetry.read_container_cpu_percent(2.0) == 7.0
+    host.assert_called_once_with(interval=None)

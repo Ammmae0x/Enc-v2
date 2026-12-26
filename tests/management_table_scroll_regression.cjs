@@ -28,14 +28,20 @@ class Node {
  get childElementCount() {return this.children.length;}
 }
 const root=new Node("div"), actions=new Node("div");
+let buttonBuilds=0, rowBuilds=0;
+const mutations=[];
 const ctx=vm.createContext({
  S:{rssAddOpen:false,view:"rss"}, $:id=>id==="view-root"?root:actions,
- el:(...args)=>new Node(...args), btn:(label,click)=>Object.assign(new Node("button","",label),{click}),
+ el:(...args)=>{if(args[0]==="tr")rowBuilds++;return new Node(...args);}, btn:(label,click)=>{buttonBuilds++;return Object.assign(new Node("button","",label),{click});},
+ mutate:async(path,body)=>{mutations.push({path,body});return {};},toast:()=>{},confirmDialog:async()=>true,
  refresh:async()=>{},fmtTime:x=>String(x),makeTable:(_headers,rows)=>Object.assign(new Node("div","panel table-wrap"),{children:rows}),
 });
 const slice=(start,end,tail)=>vm.runInContext(app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)))+tail,ctx);
 slice(" const AUTORULE_EDITORS ="," let latestRssSnapshot;","\nthis.rules=renderAutorules;");
 slice(" let latestRssSnapshot;"," async function exportHistoryCsv(","\nthis.rss=renderRss;");
+const quarantineStateStart=app.indexOf(" const QUARANTINE_RENDER_SIGNATURES =");
+assert.ok(quarantineStateStart>=0);
+vm.runInContext(app.slice(quarantineStateStart,app.indexOf("\n",quarantineStateStart)),ctx);
 slice(" function renderQuarantine("," async function downloadBackup(","\nthis.quarantine=renderQuarantine;");
 const samples={
  rss:{running:false,rss_chat_configured:true,presets:[],items:[{title:"Feed",link:"https://example.com/rss",paused:false}]},
@@ -63,3 +69,60 @@ for(const view of cases) {
  ctx[view](samples[view]);
  assert.equal(root.querySelector(":scope > .table-wrap").scrollLeft,0,view+" on fresh navigation starts at left");
 }
+
+(async()=>{
+ if(process.argv[3] && process.argv[3]!=="quarantine")return;
+ root.replaceChildren();actions.replaceChildren();ctx.S.view="quarantine";
+ const snapshot={revision:"r1",items:Array.from({length:80},(_,i)=>({id:"fixture-"+i,name:"Fixture "+i,count:1,error_group:"Other",error_message:"Example problem"}))};
+ ctx.quarantine(snapshot);
+ const table=root.children[0],replayAll=actions.children[0],clearAll=actions.children[1];
+ table.scrollLeft=184;
+ // A pending action must stay disabled on identical polling snapshots.
+ replayAll.disabled=true;
+ const firstRow=table.children[0], oldRows=rowBuilds, oldButtons=buttonBuilds;
+ for(let i=0;i<15;i++)ctx.quarantine(JSON.parse(JSON.stringify(snapshot)));
+ console.log("80 unchanged quarantine rows, 15 polls: rows="+(rowBuilds-oldRows)+", buttons="+(buttonBuilds-oldButtons));
+ assert.equal(rowBuilds-oldRows,0,"unchanged snapshots must not rebuild the rows");
+ assert.equal(buttonBuilds-oldButtons,0,"unchanged snapshots must not rebuild the controls");
+ assert.equal(root.children[0],table);assert.equal(table.children[0],firstRow);
+ assert.equal(actions.children[0],replayAll);assert.equal(actions.children[1],clearAll);
+ assert.equal(replayAll.disabled,true);assert.equal(table.scrollLeft,184);
+
+ // A different revision must rebuild even when the visible rows match:
+ // mutation controls may never retain an earlier revision.
+ const newer={...snapshot,revision:"r2"};
+ ctx.quarantine(newer);
+ assert.notEqual(root.children[0],table);assert.equal(root.children[0].scrollLeft,184);
+ const nextReplay=actions.children[0];assert.notEqual(nextReplay,replayAll);
+ await nextReplay.click();
+ assert.equal(mutations.at(-1).path,"/api/quarantine/replay_all");
+ assert.equal(mutations.at(-1).body.revision,"r2");
+ assert.equal(mutations.at(-1).body.confirm,true);
+ const rowReplay=root.children[0].children[0].children[4].children[0].children[0];
+ await rowReplay.click();
+ assert.equal(mutations.at(-1).path,"/api/quarantine/replay");
+ assert.equal(mutations.at(-1).body.id,"fixture-0");
+ assert.equal(mutations.at(-1).body.revision,"r2");
+
+ const displayed=root.children[0];
+ // Visible metadata may change without changing a server revision.
+ const changed={...newer,items:newer.items.map((r,i)=>i===0?{...r,name:"File name hidden"}:r)};
+ ctx.quarantine(changed);
+ assert.notEqual(root.children[0],displayed);
+ assert.equal(root.children[0].children[0].children[0].children[0].text,"File name hidden");
+ assert.equal(root.children[0].scrollLeft,184);
+
+ // Navigation detaches old DOM/control nodes. Returning with the same data
+ // must render fresh nodes instead of treating the detached view as current.
+ const previous=root.children[0];
+ root.replaceChildren(new Node("div","loading"));actions.replaceChildren();
+ ctx.quarantine(changed);
+ assert.notEqual(root.children[0],previous);
+ assert.equal(root.children[0].scrollLeft,0);
+ ctx.quarantine({revision:"empty",items:[]});
+ const empty=root.children[0], emptyActions=actions.children.slice();
+ ctx.quarantine({revision:"empty",items:[]});
+ assert.equal(root.children[0],empty);
+ assert.deepEqual(actions.children,emptyActions);
+ assert.ok(actions.children.every(n=>n.disabled));
+})().catch(err=>{console.error(err);process.exitCode=1;});

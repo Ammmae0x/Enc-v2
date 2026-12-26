@@ -2,6 +2,33 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),vm=require("node:vm");
 const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
+// Exercise the shared SVG builder used by both desktop and mobile navigation.
+{
+ const ui=fs.readFileSync(require("node:path").join(__dirname,"../bot/web/js/ui.js"),"utf8");
+ const start=ui.indexOf("const ICONS ="),end=ui.indexOf("// Formatters",start);
+ assert.ok(start>=0&&end>start);
+ const ctx=vm.createContext({svg:(tag,attrs)=>({tag,attrs,children:[],append(child){this.children.push(child);}})});
+ vm.runInContext(ui.slice(start,end)+"\nthis.settingsIcon=icon('settings');",ctx);
+ const gear=ctx.settingsIcon, path=gear.children[0].attrs;
+ assert.equal(gear.attrs.viewBox,"0 0 24 24");
+ assert.equal(gear.attrs["aria-hidden"],"true");
+ assert.equal(path.fill,"none");
+ assert.equal(path.stroke,"currentColor");
+ assert.equal(path["stroke-linejoin"],"round");
+ // The closed outline has pairs of coordinates reflected across both axes.
+ // Verify its centered bounds and the stroke margin independently of CSS.
+ const outline=path.d.split("Z")[0];
+ assert.match(outline,/^M[\d. L]+$/,"Gear outline is a single closed polygon");
+ const points=[...outline.matchAll(/([\d.]+) ([\d.]+)/g)].map(m=>[Number(m[1]),Number(m[2])]);
+ assert.equal(points.length,24,"Six evenly spaced teeth");
+ for(const [x,y] of points){
+  assert.ok(points.some(([a,b])=>Math.abs(a-(24-x))<.03&&Math.abs(b-y)<.03),"Horizontal symmetry");
+  assert.ok(points.some(([a,b])=>Math.abs(a-x)<.03&&Math.abs(b-(24-y))<.03),"Vertical symmetry");
+  const half=Number(path["stroke-width"])/2;
+  assert.ok(x-half>=1&&x+half<=23&&y-half>=1&&y+half<=23,"Stroke stays within the SVG");
+ }
+ assert.match(path.d,/ZM12 8\.7a3\.3 3\.3 0 1 0 0 6\.6 3\.3 3\.3 0 0 0 0-6\.6Z$/,"Centered open hub");
+}
 // The mobile More modal must own keyboard focus while visible, then restore
 // the opener. Short viewports can scroll inside the sheet, not behind it.
 {

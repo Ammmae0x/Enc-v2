@@ -580,3 +580,28 @@ async def test_restore_upload_chunked_and_overview_sampler_bundle(monkeypatch):
     assert b1[2] == b2[2]
     assert b1[2].startswith(b"event: overview\ndata: ")
 
+
+
+def test_blackbox_records_bounded_operational_fields(monkeypatch, tmp_path):
+    from collections import deque
+    from bot.utils import telemetry
+
+    task = tmp_path / "task" / "42"
+    task.mkdir(parents=True)
+    (task / "children").write_text("1 2")
+    (tmp_path / "fd").mkdir()
+    (tmp_path / "fd" / "5").touch()
+    monkeypatch.setattr(memory_forensics, "_blackbox", deque(maxlen=60))
+    monkeypatch.setattr(memory_forensics, "_last_sample_mono", 0.0)
+    monkeypatch.setattr(memory_forensics, "_last_oom_kill", None)
+    original = telemetry.read_process_counts
+    monkeypatch.setattr(telemetry, "read_process_counts", lambda: original(tmp_path))
+    mem = {"source": "cgroup_v2", "explicit_limit": True, "available_bytes": 124 * MIB}
+    for sample in range(65):
+        memory_forensics.record_blackbox_sample(mem, force=True, active_stages=("encode", "upload"), loop_lag_ms=12.123)
+    assert len(memory_forensics._blackbox) == 60
+    row = memory_forensics._blackbox[-1]
+    assert row["active_stages"] == ["encode", "upload"]
+    assert row["event_loop_lag_ms"] == 12.1 and row["cgroup_headroom_mb"] == 124
+    assert row["child_process_count"] == 2 and row["open_fd_count"] == 1
+    assert original(tmp_path / "missing") == (None, None)

@@ -1655,7 +1655,7 @@ async def encode_media(ctx: tc.TranscodeJob):
 
                 base_oom: int | None = None
 
-                def _tick() -> None:
+                def _tick(stages, lag_ms) -> None:
                     nonlocal base_oom
                     mem = read_container_memory()
                     used_mb = round(float(mem.get("used_bytes", 0) or 0) / 1048576.0, 1)
@@ -1684,14 +1684,26 @@ async def encode_media(ctx: tc.TranscodeJob):
                         _ram_stats["peak_ffmpeg_rss_mb"] = max(_ram_stats["peak_ffmpeg_rss_mb"], ff_mb)
                     except Exception:
                         pass
-                    record_blackbox_sample(mem)
+                    record_blackbox_sample(mem, active_stages=stages, loop_lag_ms=lag_ms)
 
+                from bot.workers.auto.pipeline import upload_pipeline
+                from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+                loop = tc.asyncio.get_running_loop()
+                expected_wake = None
                 while not _stop_ram_sample.is_set():
+                    lag_ms = None if expected_wake is None else max(0.0, (loop.time() - expected_wake) * 1000)
+                    stages = ("encode",)
+                    if prefetch_manager.in_flight:
+                        stages += ("prefetch",)
+                    if upload_pipeline.active_context is not None:
+                        stages += ("upload",)
                     try:
-                        await tc.asyncio.to_thread(_tick)
+                        await tc.asyncio.to_thread(_tick, stages, lag_ms)
                     except Exception:
                         pass
                     try:
+                        expected_wake = loop.time() + 2.0
                         await tc.asyncio.wait_for(_stop_ram_sample.wait(), timeout=2.0)
                     except TimeoutError:
                         continue

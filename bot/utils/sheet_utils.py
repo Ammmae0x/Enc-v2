@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -216,7 +216,9 @@ def _open_sheet_frame(path, tile_size=None):
         image = Image.open(path)
     except OSError as exc:
         raise _UnreadableSheetFrame("Could not open a contact sheet frame.") from exc
-    with image:
+    # Pillow Image.__exit__ handles file ownership but may keep the
+    # decoded raster alive. Release it before the next tile is decoded.
+    with closing(image):
         try:
             if tile_size and image.format == "JPEG" and image.mode in ("RGB", "L"):
                 # A sheet only displays a small tile. Let libjpeg decode a reduced
@@ -270,7 +272,7 @@ def render_contact_sheet(
     # Determine source aspect ratio from first frame (or probed dimensions)
     src_w, src_h = width, height
     try:
-        with Image.open(valid_items[0][1]) as probe_im:
+        with closing(Image.open(valid_items[0][1])) as probe_im:
             # Image dimensions and EXIF orientation are available from metadata.
             # Do not decode/copy the first full-resolution frame just to size tiles.
             src_w, src_h = probe_im.size
@@ -347,11 +349,14 @@ def render_contact_sheet(
                 # Pillow normally returns a full-pixel copy even for an unrotated image.
                 # These frames are read-only and discarded after fitting the tile.
                 needs_transpose = ImageOps and im.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
-                work_im = ImageOps.exif_transpose(im) if needs_transpose else im
-                rgb_im = work_im if work_im.mode == "RGB" else work_im.convert("RGB")
+                work_im = im
+                rgb_im = None
                 fitted = None
                 cell_bg = None
                 try:
+                    if needs_transpose:
+                        work_im = ImageOps.exif_transpose(im)
+                    rgb_im = work_im if work_im.mode == "RGB" else work_im.convert("RGB")
                     if ImageOps:
                         fitted = ImageOps.contain(rgb_im, (tile_w, tile_h))
                     else:
@@ -370,7 +375,7 @@ def render_contact_sheet(
                         cell_bg.close()
                     if fitted is not None and fitted is not rgb_im:
                         fitted.close()
-                    if rgb_im is not work_im:
+                    if rgb_im is not None and rgb_im is not work_im:
                         rgb_im.close()
                     if work_im is not im:
                         work_im.close()

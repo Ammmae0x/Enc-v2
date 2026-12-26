@@ -10,6 +10,7 @@ import shutil
 import time
 from urllib.parse import urlsplit
 
+import psutil
 from aiohttp import web
 
 from bot import batch_lock, botStartTime, queue_lock
@@ -176,6 +177,18 @@ def _nsfw_scan_summary(encoder, current):
         if status in ("flagged", "unavailable") and type(planned) is int and samples < planned <= maximum:
             result["planned"] = planned
     return result
+
+
+def _dashboard_memory():
+    """Do not turn an unavailable memory observation into a false zero."""
+    try:
+        return read_container_memory()
+    except (OSError, psutil.Error):
+        # This fallback is only for dashboard presentation. Admission and
+        # resource guard code must continue to use their own memory readings.
+        return dict.fromkeys(
+            ("used_bytes", "limit_bytes", "free_bytes", "pct")
+        ) | {"source": "unavailable"}
 
 
 def _dashboard_disk():
@@ -380,7 +393,7 @@ def overview():
         active["can_cancel"] = _can_cancel_displayed_job(displayed_encoder, current)
     ready_sizes = [size for qid, size in dashboard_ready_sizes().items() if qid in _bot.queue]
     return {
-        "memory": read_container_memory(),
+        "memory": _dashboard_memory(),
         "disk": disk,
         "paused": bool(_bot.paused),
         "draining": _bot.draining,

@@ -764,21 +764,59 @@ def get_host_policy(raw_url: str) -> HostPolicy:
         )
     if host_matches(host, ("erome.com",)):
         # Erome video CDNs return 403 when Referer is missing or apex https://erome.com/.
+        # Sustained live benchmarks show flat ~0.58 MB/s cap across rc=1..8; rc=1 cuts TTFB & RSS.
         return HostPolicy(
             tier="tier2_tube",
-            range_connections=4,
-            concurrent_fragments=6,
+            range_connections=1,
+            concurrent_fragments=4,
             referer="https://www.erome.com/",
             origin="https://www.erome.com",
         )
+    if host_matches(host, ("archive.org",)):
+        # Live benchmark: single stream (11.18 MB/s) beats rc=4 (7.78 MB/s) and rc=6 (3.96 MB/s).
+        return HostPolicy(
+            tier="direct_archive",
+            range_connections=1,
+            concurrent_fragments=2,
+            referer="https://archive.org/",
+            origin="https://archive.org",
+        )
     if host_matches(host, ("xbabe.com",)):
         # XBabe serves a short ~3 MB trailer instead of the full video when Referer is omitted.
+        # Sustained 12s benchmark: rc=8 lifts 1.90 -> 3.59 MB/s (1.89x), 0 429s, +2.6 MiB RSS.
         return HostPolicy(
             tier="tier2_tube",
-            range_connections=4,
+            range_connections=8,
             concurrent_fragments=6,
             referer="https://xbabe.com/",
             origin="https://xbabe.com",
+        )
+    if host_matches(host, ("fullporn.to",)):
+        # Sustained 12s benchmark: rc=8 lifts 2.02 -> 3.97 MB/s (1.97x), 0 429s, +2.5 MiB RSS.
+        return HostPolicy(
+            tier="tier2_tube",
+            range_connections=8,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else "https://www.fullporn.to/",
+            origin=base_origin or "https://www.fullporn.to",
+        )
+    if host_matches(host, ("tubedupe.com",)):
+        # Sustained 12s benchmark: rc=8 lifts 1.80 -> 3.60 MB/s (2.00x), 0 429s, +2.5 MiB RSS.
+        return HostPolicy(
+            tier="tier3_kvs",
+            range_connections=8,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else "https://tubedupe.com/",
+            origin=base_origin or "https://tubedupe.com",
+        )
+    if host_matches(host, ("josporn.net",)):
+        # Sustained 50 MiB benchmark: rc=6 lifts 5.98 -> 7.19 MB/s (1.20x), 0 429s; rc=8 regressed TTFB.
+        return HostPolicy(
+            tier="tier3_kvs",
+            range_connections=6,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else "https://josporn.net/",
+            origin=base_origin or "https://josporn.net",
         )
     if host_matches(host, TIER3_KVS_DOMAINS):
         return HostPolicy(

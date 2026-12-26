@@ -245,6 +245,11 @@ async def _rss_monitor_once():
                     if not event:
                         raise RuntimeError("RSS delivery failed, retaining previous cursor")
                     if data.get("direct", True):
+                        if entry_title:
+                            try:
+                                event._rss_entry_title = str(entry_title).strip()
+                            except (AttributeError, TypeError):
+                                pass
                         enqueued = await fake_event_handler(event)
                         if enqueued is False:
                             raise RuntimeError("RSS enqueue failed, retaining previous cursor")

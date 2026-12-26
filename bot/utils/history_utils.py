@@ -778,38 +778,53 @@ def format_storage_change_html(input_bytes: int, output_bytes: int, *, savings_l
 def compute_speed_averages() -> tuple[float | None, float, float | None]:
     """Read only the recent valid rows and aggregate counters needed for ETA."""
     # Normalization prunes and rebuilds daily, UID and lifetime mappings.
-    # A read-only estimate needs at most 30 retained records, not that work
-    # or those mutations. Walk backwards so corrupt trailing rows do not
-    # displace valid samples, and retain the same history cap as normalization.
+    # A read-only estimate needs at most 30 completed samples, not that work
+    # or those mutations. Skip unfinished attempts without crossing the same
+    # retained-record boundary as normalization.
     with _history_thread_lock:
         hist = getattr(_bot, "encode_history", None)
         hist = hist if isinstance(hist, dict) else {}
         raw_records = hist.get("records")
         records = []
         if isinstance(raw_records, list):
-            limit = min(30, get_max_history_records())
+            retained_limit = get_max_history_records()
+            retained = 0
             for rec in reversed(raw_records):
-                if isinstance(rec, dict):
-                    records.append(dict(rec))
-                    if len(records) >= limit:
-                        break
-        total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
-        total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+                if not isinstance(rec, dict):
+                    continue
+                retained += 1
+                if is_completed_history_record(rec):
+                    # Keep only the ETA fields, not an entire media ledger row.
+                    records.append((
+                        rec.get("encode_seconds"), rec.get("media_seconds"),
+                        rec.get("dl_seconds"), rec.get("up_seconds"),
+                        bool(rec.get("remuxed")),
+                    ))
+                if retained >= retained_limit or len(records) >= 30:
+                    break
+        raw_jobs = hist.get("total_jobs")
+        total_jobs = 0 if isinstance(raw_jobs, bool) else _coerce_nonneg_int(raw_jobs)
+        total_elapsed = max(0.0, _reported_float(hist.get("total_elapsed_s")) or 0.0)
 
     rtf_samples: list[float] = []
     overhead_samples: list[float] = []
-    for rec in reversed(records):
-        enc_s = _coerce_nonneg_float(rec.get("encode_seconds"))
-        med_s = _coerce_nonneg_float(rec.get("media_seconds"))
-        dl_s = _coerce_nonneg_float(rec.get("dl_seconds"))
-        up_s = _coerce_nonneg_float(rec.get("up_seconds"))
-        if med_s > 5.0 and enc_s > 0.5 and not rec.get("remuxed"):
+    for enc, med, dl, up, remuxed in reversed(records):
+        enc_s = max(0.0, _reported_float(enc) or 0.0)
+        med_s = max(0.0, _reported_float(med) or 0.0)
+        dl_s = max(0.0, _reported_float(dl) or 0.0)
+        up_s = max(0.0, _reported_float(up) or 0.0)
+        if med_s > 5.0 and enc_s > 0.5 and not remuxed:
             rtf_samples.append(enc_s / med_s)
-        if dl_s > 0 or up_s > 0:
-            overhead_samples.append(dl_s + up_s)
+        overhead = dl_s + up_s
+        if overhead > 0 and math.isfinite(overhead):
+            overhead_samples.append(overhead)
 
     avg_rtf = (sum(rtf_samples) / len(rtf_samples)) if rtf_samples else None
+    if avg_rtf is not None and not math.isfinite(avg_rtf):
+        avg_rtf = None
     avg_overhead = (sum(overhead_samples) / len(overhead_samples)) if overhead_samples else 30.0
+    if not math.isfinite(avg_overhead):
+        avg_overhead = 30.0
     avg_job = (total_elapsed / total_jobs) if (total_jobs > 0 and total_elapsed > 0) else None
     return avg_rtf, avg_overhead, avg_job
 

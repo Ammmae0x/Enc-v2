@@ -1014,20 +1014,20 @@ async def deliver(ctx: tc.TranscodeJob):
                     if _shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet"):
                         await _run_auto_sheet()
 
-                post_tasks = [_gated_gallery()]
+                # Keep factories, not live coroutines: cancellation of a
+                # serialized step must not leave later steps unawaited.
+                post_steps = [_gated_gallery]
                 if want_sample:
-                    post_tasks.append(_gated_sample())
+                    post_steps.append(_gated_sample)
                 if want_sheet:
-                    post_tasks.append(_gated_sheet())
+                    post_steps.append(_gated_sheet)
                 if _want_dl_mi and not _mi_fetched:
-                    post_tasks.append(_fetch_dl_mi())
-                if len(post_tasks) == 1:
-                    await post_tasks[0]
-                elif _serialize_s3:
-                    for _pt in post_tasks:
-                        await _pt
+                    post_steps.append(_fetch_dl_mi)
+                if len(post_steps) == 1 or _serialize_s3:
+                    for step in post_steps:
+                        await step()
                 else:
-                    await tc.asyncio.gather(*post_tasks)
+                    await tc.asyncio.gather(*(step() for step in post_steps))
                 # Other optional work may have released memory while the
                 # output is still owned by this job. Recheck once, without
                 # relaxing the safety gate or waiting another 20 seconds.

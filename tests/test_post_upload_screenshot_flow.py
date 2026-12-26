@@ -1,3 +1,5 @@
+import asyncio
+import gc
 from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 import pytest
@@ -8,7 +10,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("gallery_gate_state", ["ready", "recover", "tight"])
+@pytest.mark.parametrize("gallery_gate_state", ["ready", "recover", "tight", "cancelled"])
 @pytest.mark.parametrize("original_present,screenshot_source,contact_sheet_source", [
     (True, "original", "encoded"),
     (True, "encoded", "original"),
@@ -16,7 +18,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 ])
 async def test_thing_post_upload_screenshot_pipeline_success(
     tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source, healthy_pipeline_disk,
-    gallery_gate_state,
+    gallery_gate_state, recwarn,
 ):
     """
     Regression & Integration Test for the production failure:
@@ -30,6 +32,8 @@ async def test_thing_post_upload_screenshot_pipeline_success(
 
     async def gate(label, **kwargs):
         if label == "gallery":
+            if gallery_gate_state == "cancelled":
+                raise asyncio.CancelledError
             return gallery_gate_state == "ready"
         if label == "gallery_retry":
             return gallery_gate_state != "tight"
@@ -89,6 +93,13 @@ async def test_thing_post_upload_screenshot_pipeline_success(
             return False
         return True
 
+    async def run_thing():
+        if gallery_gate_state == "cancelled":
+            with pytest.raises(asyncio.CancelledError):
+                await thing()
+        else:
+            await thing()
+
     with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage) as mock_upload,          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"),          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.size_of", return_value=1000000),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_gen_screenshots),          patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", mock_upload_gallery), patch("bot.utils.sheet_utils.generate_contact_sheet", mock_sheet), patch("bot.utils.sheet_utils.upload_contact_sheet", AsyncMock()):
 
         mock_dl_inst = MagicMock()
@@ -100,7 +111,16 @@ async def test_thing_post_upload_screenshot_pipeline_success(
         mock_dl_cls.return_value = mock_dl_inst
 
         # Execute thing()
-        await thing()
+        await run_thing()
+
+    if gallery_gate_state == "cancelled":
+        mock_upload.assert_called_once()
+        assert gate_mock.await_args_list[-1].args == ("gallery",)
+        gc.collect()
+        assert not [w for w in recwarn if "was never awaited" in str(w.message)]
+        mock_sheet.assert_not_awaited()
+        mock_upload_gallery.assert_not_awaited()
+        return
 
     # 1. Verify video upload was called once
     mock_upload.assert_called_once()

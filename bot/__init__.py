@@ -204,13 +204,19 @@ if not isinstance(_resolved_log_level, int):
 if getattr(conf, "LOG_VERBOSE", False):
     _resolved_log_level = logging.DEBUG
 
+from bot.utils.log_console import make_console_handler
+
+_log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+_log_date_format = "%d-%b-%y %H:%M:%S"
 logging.basicConfig(
     level=_resolved_log_level,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    datefmt="%d-%b-%y %H:%M:%S",
+    format=_log_format,
+    datefmt=_log_date_format,
     handlers=[
         RotatingFileHandler(log_file_name, maxBytes=20971520, backupCount=3),
-        logging.StreamHandler(),
+        make_console_handler(
+            railway=conf.IS_RAILWAY, fmt=_log_format, datefmt=_log_date_format,
+        ),
     ],
 )
 logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)

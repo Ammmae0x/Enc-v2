@@ -166,7 +166,7 @@ assert.equal(mutation[1].revision,"revision-only","an open native preset selecto
 
 // Cache availability and media classification can change on the very row
 // whose native mobile picker is open. Update the badges without replacing it.
-const sameRowUpdate = items.map((it,index)=>index===13?{...it,cached_bytes:256,category:"animation",media_seconds:27,rename:"new target",target_size:"400M"}:it);
+const sameRowUpdate = items.map((it,index)=>index===13?{...it,cached_bytes:256,category:"animation",media_seconds:27,rename:"new target",target_size:"400M",source_kind:"website",source_host:"example.com"}:it);
 const beforeSameUpdate = createdRows;
 vars.draw({...data,items:sameRowUpdate,revision:"same-row-badges"});
 assert.equal(rows()[13],anchor,"same-job cache/metadata refresh must not remount the row");
@@ -176,6 +176,9 @@ assert.equal(createdRows,beforeSameUpdate);
 assert.ok(walk(anchor).some(n=>n.textContent==="Cached · 256"));
 assert.ok(walk(anchor).some(n=>n.textContent==="animation"));
 assert.ok(walk(anchor).some(n=>n.textContent==="27"));
+assert.ok(walk(anchor).some(n=>n.textContent==="Website · example.com"));
+assert.ok(walk(anchor).some(n=>n.className.includes("queue-source-web")));
+
 await originalPreset.events.change();
 assert.equal(mutation[1].revision,"same-row-badges");
 const configureBefore = vars.configureJob;
@@ -883,4 +886,18 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  await pauseAfter.click();
  assert.deepEqual(pauseCalls.map(v=>v.payload.enabled),[true,true],
   "a stale action response must not reverse the next visible pause toggle");
+
+const sourceExamples = [
+ {id:"source-tg",name:"Message media",source_kind:"telegram"},
+ {id:"source-web",name:"Web media",source_kind:"website",source_host:"example.com"},
+ {id:"source-hidden",name:"Hidden media",source_kind:"website",source_host:null},
+ {id:"source-unknown",name:"Legacy media",source_kind:"unknown"},
+];
+vars.S.qSearch=""; vars.S.qStage="all"; vars.S.qPage=1;
+vars.draw({items:sourceExamples,presets:["HEVC"],revision:"source-badges"});
+const sourceRows=walk($("view-root")).filter(n=>n.tag==="tr");
+assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Telegram")));
+assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Website · example.com")));
+assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Website")));
+assert.ok(sourceRows.some(n=>walk(n).some(el=>el.textContent==="Source unknown")));
 })().catch(error => { console.error(error); process.exitCode = 1; });

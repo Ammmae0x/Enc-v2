@@ -732,11 +732,16 @@ function renderQueue(d) {
    // while a native mobile preset selector is open. Refresh read-only cells,
    // not the row's interactive controls.
    const presentation = JSON.stringify([it.size_bytes, it.cached_bytes, it.media_seconds,
-    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage]);
+    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage, it.source_kind, it.source_host]);
    if (state.presentation === presentation) return;
    state.presentation = presentation;
    const name = el("div", "", it.name);
    const sub = el("div", "cell-sub");
+   const source = it.source_kind;
+   if (source === "telegram") sub.append(el("span", "pill queue-source queue-source-tg", "Telegram"));
+   else if (source === "website") sub.append(el("span", "pill queue-source queue-source-web", it.source_host ? `Website · ${it.source_host}` : "Website"));
+   else if (source === "torrent") sub.append(el("span", "pill queue-source queue-source-other", "Torrent"));
+   else if (source === "unknown") sub.append(el("span", "pill queue-source queue-source-other", "Source unknown"));
    if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
    if (Number.isFinite(it.cached_bytes) && it.cached_bytes > 0) {
     sub.append(el("span", "pill ok num", `Cached · ${fmtBytes(it.cached_bytes)}`));

@@ -73,6 +73,12 @@ textarea{width:100%;min-height:90px;resize:vertical;font-family:var(--mono);font
 .status-pill.crit,.pill.crit{background:var(--crit-dim);color:var(--crit);border-color:rgba(251,113,133,.3)}
 .status-pill.crit .dot{background:var(--crit)}
 .pill.info{background:var(--info-dim);color:var(--info);border-color:rgba(56,189,248,.3)}
+/* Queue origin labels are informational, never external links. */
+.pill.queue-source{font-weight:650;overflow-wrap:anywhere}
+.pill.queue-source::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.pill.queue-source-web{color:var(--info);background:var(--info-dim);border-color:color-mix(in srgb,var(--info) 32%,transparent)}
+.pill.queue-source-tg{color:var(--accent);background:var(--accent-dim);border-color:color-mix(in srgb,var(--accent) 32%,transparent)}
+.pill.queue-source-other{color:var(--muted)}
 .pill-btn{cursor:pointer;font:inherit;font-size:12px;font-weight:600}
 .pill-btn:hover{border-color:var(--accent)}
 

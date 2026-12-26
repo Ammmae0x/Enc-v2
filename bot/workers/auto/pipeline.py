@@ -32,7 +32,6 @@ from bot.config import _bot, conf
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import (
     hbs,
-    sync_to_async,
     track_background_task,
     u_cancelled,
 )
@@ -313,12 +312,33 @@ def cleanup_video_cover(cover: str | None) -> None:
         LOGS.warning(f"[pipeline] Could not clean video cover: {exc}")
 
 
+async def gather_post_work(*operations):
+    """Keep shared job files owned until every user has finished cleanup."""
+    tasks = [asyncio.ensure_future(op) for op in operations]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        # gather propagates the first error while siblings may still use frames.
+        for task in tasks:
+            task.cancel()
+        completion = asyncio.gather(*tasks, return_exceptions=True)
+        while not completion.done():
+            try:
+                await asyncio.shield(completion)
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
 async def run_post_tasks(factories: list[Callable[[], Awaitable[Any]]], serial: bool):
     if serial or len(factories) == 1:
         for create in factories:
             await create()
     else:
-        await asyncio.gather(*(create() for create in factories))
+        async def invoke(create):
+            return await create()
+
+        await gather_post_work(*(invoke(create) for create in factories))
 
 
 class UploadPipelineManager:
@@ -778,6 +798,8 @@ class UploadPipelineManager:
                         still_queued = any(item.queue_id == ctx.queue_id for item in self._queued_ctxs)
                         if not still_queued:
                             self._in_flight_qids.discard(ctx.queue_id)
+                    # The next queue.get() can block indefinitely, even after idle trim.
+                    del ctx
                     self._queue.task_done()
                     if (
                         not self._shutting_down
@@ -1323,13 +1345,13 @@ class UploadPipelineManager:
                             async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
                                 async with gal_sem:
                                     dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
-                                    await sync_to_async(shutil.copy2, src_p, dst_p)
+                                    await file_io(shutil.copy2, src_p, dst_p)
                                     ts_str = format_timestamp(ts_v, dur_ref or ts_v)
-                                    await sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
+                                    await file_io(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
                                     return (ts_v, dst_p)
 
                             ss_items = list(
-                                await asyncio.gather(
+                                await gather_post_work(
                                     *(_prep_gal_frame(i, t, p) for i, (t, p) in enumerate(chosen, start=1))
                                 )
                             )

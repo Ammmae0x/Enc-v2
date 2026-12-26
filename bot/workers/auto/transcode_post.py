@@ -6,10 +6,12 @@ from . import transcode as tc
 
 async def deliver(ctx: tc.TranscodeJob):
     """Route ready artifacts to overlapped or inline delivery and record outcomes."""
+    from bot.utils.file_io import file_io
     from bot.web.media import remember_pair
     remember_pair(ctx)
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
+        gather_post_work,
         run_post_tasks,
         UploadJobContext,
         is_pipeline_overlap_enabled,
@@ -759,20 +761,20 @@ async def deliver(ctx: tc.TranscodeJob):
                             for i in range(pick_count)
                         ]
                     gal_owned_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"gal_{tc.uuid.uuid4().hex[:10]}")
-                    await tc.asyncio.to_thread(tc.os.makedirs, gal_owned_dir, exist_ok=True)
+                    await file_io(tc.os.makedirs, gal_owned_dir, exist_ok=True)
                     dur_ref = preview_sources.screenshot_duration(_out_profile, ctx.input_duration)
                     _gal_sem = tc.asyncio.Semaphore(2)
 
                     async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
                         async with _gal_sem:
                             dst_p = tc.os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
-                            await tc.sync_to_async(_shutil.copy2, src_p, dst_p)
+                            await file_io(_shutil.copy2, src_p, dst_p)
                             ts_str = format_timestamp(ts_v, dur_ref or ts_v)
-                            await tc.sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
+                            await file_io(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
                             return (ts_v, dst_p)
 
                     ss_items = list(
-                        await tc.asyncio.gather(
+                        await gather_post_work(
                             *(_prep_gal_frame(i, t, p) for i, (t, p) in enumerate(chosen, start=1))
                         )
                     )

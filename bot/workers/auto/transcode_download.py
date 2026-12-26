@@ -787,7 +787,7 @@ async def _hydrate_job_name_if_provisional(ctx: tc.TranscodeJob) -> str | None:
                 moved = await tc.asyncio.to_thread(_move_file)
                 if moved:
                     renamed_dl = new_dl
-                elif os.path.exists(new_dl):
+                elif await tc.asyncio.to_thread(os.path.exists, new_dl):
                     # Collision appeared on disk; keep existing path safely rather than clobbering.
                     hydrated = None
             except OSError as exc:

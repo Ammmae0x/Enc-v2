@@ -1519,9 +1519,13 @@ class UploadPipelineManager:
                                     LOGS.debug(f"[pipeline] Shared frame pool skipped: {pool_exc}")
                                     shared_pool_frames = []
 
+                        gallery_deferred = False
                         async def _gated_gallery() -> None:
+                            nonlocal gallery_deferred
                             if shared_pool_frames or await wait_for_stage3_ram_gate("gallery"):
                                 await _run_gallery()
+                            else:
+                                gallery_deferred = True
 
                         async def _gated_sample() -> None:
                             if await wait_for_stage3_ram_gate("auto_sample"):
@@ -1545,6 +1549,12 @@ class UploadPipelineManager:
                                 await _pt
                         else:
                             await asyncio.gather(*post_tasks)
+                        # Other optional work may have released memory while the
+                        # output is still owned by this job. Recheck once, without
+                        # relaxing the safety gate or waiting another 20 seconds.
+                        if gallery_deferred and await wait_for_stage3_ram_gate("gallery_retry", max_wait_s=0.0):
+                            LOGS.info("[Stage3Gate] RAM recovered; running previously deferred gallery")
+                            await _run_gallery()
                     finally:
                         if shared_pool_dir:
                             await file_io(_tc.s_remove, shared_pool_dir, folders=True)

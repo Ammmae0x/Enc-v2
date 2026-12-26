@@ -549,26 +549,38 @@ async def get_queue_msg(page: int | None = None):
     button = None
     cmd_s = conf.CMD_SUFFIX.strip()
     try:
+        from bot.utils.bot_utils import encode_info as einfo
+
         async with queue_lock:
-            queue_items = list(_bot.queue.items())
+            queue_snap = dict(_bot.queue)
+            first_key = next(iter(queue_snap), None)
+            snapshot_active = getattr(einfo, "queue_id", None)
             in_flight = _in_flight_upload_qids()
-            uploading_count = sum(1 for k, _ in queue_items if k in in_flight)
             delivering = _delivery_eta_qids()
-            pending_items = [row for row in _pending_queue_snapshot(items=queue_items) if row[1] not in delivering]
-            i = len(queue_items)
-            total_pending = len(pending_items)
+            excluded = in_flight | delivering
+            requested = max(1, int(page if page is not None else PAGE_NO))
+            prefix_limit = requested * STATUS_LIMIT
+            # Count all jobs; only the cumulative prefix through this page
+            # is needed after releasing the lock.
+            pending_prefix = []
+            total_pending = uploading_count = 0
+            for idx, (key, entry) in enumerate(queue_snap.items()):
+                if key in in_flight:
+                    uploading_count += 1
+                if idx == 0 or (snapshot_active is not None and key == snapshot_active) or key in excluded:
+                    continue
+                if total_pending < prefix_limit:
+                    pending_prefix.append((idx, key, entry))
+                total_pending += 1
+            i = len(queue_snap)
             pages = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
-            if page is not None:
-                cur_page = max(1, min(pages, int(page)))
-            else:
-                cur_page = max(1, min(pages, int(PAGE_NO)))
+            cur_page = min(pages, requested)
             slice_start = (cur_page - 1) * STATUS_LIMIT
             start_idx = slice_start + 1
             globals()["PAGES"] = pages
             globals()["PAGE_NO"] = cur_page
             globals()["STATUS_START"] = start_idx
-            page_pairs = pending_items[slice_start : STATUS_LIMIT + slice_start]
-            queue_snap = dict(queue_items)
+            page_pairs = pending_prefix[slice_start : STATUS_LIMIT + slice_start]
 
         user_ids = set()
         for _, _, file in page_pairs:
@@ -600,12 +612,10 @@ async def get_queue_msg(page: int | None = None):
         # Early pages need only their cumulative prefix and the active fallback.
         # Do not build a near-full extra set for later pages.
         if page_end + 1 < len(queue_snap) // 2:
-            from bot.utils.bot_utils import encode_info as einfo
-
-            retain_estimate_ids = {pending_items[index][1] for index in range(page_end)}
+            retain_estimate_ids = {pending_prefix[index][1] for index in range(page_end)}
             active_fallback = getattr(einfo, "queue_id", None)
-            if active_fallback not in queue_snap and queue_items:
-                active_fallback = queue_items[0][0]
+            if active_fallback not in queue_snap:
+                active_fallback = first_key
             if active_fallback in queue_snap:
                 retain_estimate_ids.add(active_fallback)
         q_totals = estimate_queue_totals(
@@ -635,8 +645,6 @@ async def get_queue_msg(page: int | None = None):
         meta_map_q = getattr(_bot, "queue_meta", None) or {}
         cum_eta_by_qid: dict[Any, tuple[int, str, bool]] = {}
         try:
-            from bot.utils.bot_utils import encode_info as einfo
-
             def page_estimate(qid):
                 if qid not in estimated_jobs:
                     estimated_jobs[qid] = _estimate_queue_job(meta_map_q, qid, _precomp)
@@ -644,12 +652,16 @@ async def get_queue_msg(page: int | None = None):
 
             _win_cfg = getattr(_bot, "encode_window", None)
             _active_k = getattr(einfo, "queue_id", None)
-            if _active_k not in queue_snap and queue_items:
-                _active_k = queue_items[0][0]
-            _pending_set = {k for _, k, _ in pending_items}
+            if _active_k not in queue_snap:
+                _active_k = first_key
+            # The active owner may have changed during user lookups. Check
+            # membership against the original exclusions, not the retained prefix.
+            _was_excluded = (
+                _active_k == first_key or _active_k == snapshot_active or _active_k in excluded
+            )
             _running_s = 0.0
             if (_active_k is not None and _active_k in queue_snap
-                    and _active_k not in _pending_set and _active_k not in delivering):
+                    and _was_excluded and _active_k not in delivering):
                 _rem_s = _queue_encoder_remaining(_queue_eta_encoder(_active_k))
                 if _rem_s is not None:
                     _running_s += _rem_s
@@ -659,7 +671,7 @@ async def get_queue_msg(page: int | None = None):
             # Only the displayed page needs finish clocks. Earlier rows still
             # contribute to its cumulative ETA; later rows contribute only
             # to the separate whole-queue summary.
-            for index, (_, pk, _) in enumerate(pending_items[:page_end]):
+            for index, (_, pk, _) in enumerate(pending_prefix[:page_end]):
                 p_est, p_appx = page_estimate(pk)
                 _running_s += p_est
                 if index < slice_start:

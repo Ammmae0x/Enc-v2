@@ -22,7 +22,7 @@ async function sessions() {
 }
 // --- Renderers ---
 function restoreCard() {
- const card = el("section", "card spacer-bot"), picker = el("input"), mode = el("select");
+ const card = el("section", "card spacer-bot ops-restore-card"), picker = el("input"), mode = el("select");
  picker.type = "file"; picker.accept = ".json,.json.gz";
  mode.add(new Option("Merge", "merge")); mode.add(new Option("Replace", "replace"));
  const grid = el("div", "form-grid");
@@ -52,6 +52,12 @@ function restoreCard() {
    const count = summary.warnings?.length || 0;
    toast("Restore complete · " + summary.queue_total + " queued" +
      (count ? " · " + count + " missing or unsafe subtitles removed" : ""), count ? "warn" : "ok");
+   // Ordinary polls retain the native file input. Reset after a successful
+   // restore only if the user has not selected a different file or mode.
+   if (picker.files[0] === file && mode.value === selected) {
+    picker.value = "";
+    mode.value = "merge";
+   }
    await refresh();
   }
  }, "btn primary"));

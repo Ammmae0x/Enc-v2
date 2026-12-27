@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -296,7 +297,54 @@ class State:
             row = rows.fetchone()
             return unpack(json.loads(row[1])) if row else default
 
+    def _previous_rows(self, name, keys):
+        if not keys:
+            return {}
+        placeholders = ",".join("?" for _ in keys)
+        return {
+            k: (pos, v)
+            for k, pos, v in self.db.execute(
+                f"SELECT key,pos,value FROM records WHERE store=? AND key IN ({placeholders})",
+                (name, *keys),
+            )
+        }
+
+    def _replace_mapping(self, name, data):
+        # Keep all existing identities, not all their serialized values.
+        # Under the same transaction compare 64 rows at a time and retain
+        # old values only for rows actually changed/deleted in the receipt.
+        old = dict.fromkeys(
+            k for k, in self.db.execute("SELECT key FROM records WHERE store=?", (name,))
+        )
+        receipt = _receipt.get()
+        items = iter(enumerate(data.items()))
+        while batch := list(islice(items, 64)):
+            encoded = [(pos, encode(key), value) for pos, (key, value) in batch]
+            previous_rows = self._previous_rows(name, [k for _, k, _ in encoded if k in old])
+            for pos, k, value in encoded:
+                v = encode(value)
+                previous = None
+                if k in old:
+                    del old[k]
+                    previous = previous_rows.pop(k, None)
+                if previous != (pos, v):
+                    if receipt is not None:
+                        receipt.changes.append((self, name, k, previous))
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (name, k, pos, v)
+                    )
+        if receipt is not None:
+            keys = iter(old)
+            while batch := list(islice(keys, 64)):
+                previous_rows = self._previous_rows(name, batch)
+                receipt.changes.extend((self, name, k, previous_rows[k]) for k in batch)
+        self.db.executemany(
+            "DELETE FROM records WHERE store=? AND key=?", ((name, k) for k in old)
+        )
+
     def _replace(self, name, data):
+        if name in NORMALIZE:
+            return self._replace_mapping(name, data)
         old = {
             k: (pos, v)
             for k, pos, v in self.db.execute(
@@ -304,8 +352,7 @@ class State:
             )
         }
         receipt = _receipt.get()
-        values = data.items() if name in NORMALIZE else [(None, data)]
-        for pos, (key, value) in enumerate(values):
+        for pos, (key, value) in enumerate([(None, data)]):
             k, v = encode(key), encode(value)
             previous = old.pop(k, None)
             if previous != (pos, v):

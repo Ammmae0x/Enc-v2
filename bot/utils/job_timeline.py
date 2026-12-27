@@ -20,6 +20,7 @@ STAGES: tuple[str, ...] = (
     "encoded",
     "qa_checked",
     "delivered",
+    "gallery",
     "failed",
 )
 
@@ -244,7 +245,8 @@ def record_event(
         else:
             _jobs.move_to_end(jid)
         entry["updated_at"] = ev["ts"]
-        entry["status"] = stage_norm
+        if not (stage_norm == "gallery" and entry.get("status") == "delivered"):
+            entry["status"] = stage_norm
         if isinstance(meta, dict) and meta:
             if not isinstance(entry.get("meta"), dict):
                 entry["meta"] = {}
@@ -270,6 +272,7 @@ def record_event(
                 "source_chat",
                 "source_msg",
                 "adaptive_mode",
+                "gallery_outcome",
             ):
                 if key in meta and meta[key] is not None:
                     val = meta[key]

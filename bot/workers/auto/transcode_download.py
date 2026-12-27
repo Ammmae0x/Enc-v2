@@ -8,6 +8,25 @@ from . import transcode as tc
 
 
 _GIB = 1024 ** 3
+_LARGE_DOWNLOAD_CACHE_ADVISE_BYTES = 64 * 1024 * 1024  # 64 MiB
+
+
+async def _advise_downloaded_file_cache(path: str | None, *, file_size: int | None = None) -> bool:
+    """Best-effort clean page-cache eviction for large downloaded inputs so they don't pin cgroup RAM."""
+    if not path:
+        return False
+    try:
+        from bot.utils.file_io import advise_clean_file_cache, file_io
+
+        if file_size is None:
+            if not await file_io(os.path.isfile, path):
+                return False
+            file_size = int(await file_io(os.path.getsize, path) or 0)
+        if int(file_size or 0) < _LARGE_DOWNLOAD_CACHE_ADVISE_BYTES:
+            return False
+        return bool(await file_io(advise_clean_file_cache, path))
+    except Exception:
+        return False
 
 
 @dataclass
@@ -696,6 +715,8 @@ async def acquire(ctx: tc.TranscodeJob):
             )
         except Exception:
             pass
+    if ctx.dl and not ctx.resume.stage:
+        await _advise_downloaded_file_cache(ctx.dl)
 
     return True
 

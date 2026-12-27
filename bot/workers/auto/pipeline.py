@@ -1305,322 +1305,34 @@ class UploadPipelineManager:
                     except Exception:
                         mi = None
 
-                from bot.utils.preview_sources import resolve_preview_sources
+                from bot.workers.auto.stage3_previews import run_stage3_post_previews
 
-                shared_pool_dir = None
-                shared_pool_frames: list[tuple[float, str]] = []
-
-                async def _run_gallery() -> None:
-                    ss_items = []
-                    gal_owned_dir = None
-                    try:
-                        from bot.utils.screenshot_utils import (
-                            cleanup_screenshots,
-                            format_timestamp,
-                            generate_screenshots,
-                            overlay_timestamp_badge,
-                        )
-                        from bot.workers.uploaders.gallery import (
-                            copy_gallery_to_log,
-                            upload_screenshot_gallery,
-                        )
-
-                        if shared_pool_frames:
-                            n_pool = len(shared_pool_frames)
-                            pick_count = min(10, n_pool)
-                            if pick_count == n_pool:
-                                chosen = list(shared_pool_frames)
-                            else:
-                                chosen = [
-                                    shared_pool_frames[int(round(i * (n_pool - 1) / max(1, pick_count - 1)))]
-                                    for i in range(pick_count)
-                                ]
-                            gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
-                            await file_io(os.makedirs, gal_owned_dir, exist_ok=True)
-                            dur_ref = preview_sources.screenshot_duration(out_profile, ctx.input_duration)
-                            from bot.utils.telemetry import should_serialize_stage3
-
-                            gal_sem = asyncio.Semaphore(1 if should_serialize_stage3() else 2)
-
-                            async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
-                                async with gal_sem:
-                                    dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
-                                    await file_io(shutil.copy2, src_p, dst_p)
-                                    ts_str = format_timestamp(ts_v, dur_ref or ts_v)
-                                    await file_io(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
-                                    return (ts_v, dst_p)
-
-                            ss_items = list(
-                                await gather_post_work(
-                                    *(_prep_gal_frame(i, t, p) for i, (t, p) in enumerate(chosen, start=1))
-                                )
-                            )
-                        else:
-                            LOGS.info(f"[pipeline] Generating 10 screenshots from: {preview_sources.screenshot_path}")
-                            ss_items = await generate_screenshots(
-                                video_path=preview_sources.screenshot_path,
-                                title=ctx.name,
-                                count=10,
-                            )
-                        if ss_items:
-                            gallery_reply_id = up.id if hasattr(up, "id") else None
-                            gallery_res = await upload_screenshot_gallery(
-                                chat_id=ctx.target_chat_id,
-                                screenshot_items=ss_items,
-                                reply_to_message_id=gallery_reply_id,
-                                title=ctx.name,
-                                screenshot_dir=gal_owned_dir,
-                                has_spoiler=ctx.spoiler,
-                                **({"content_category": "nsfw"} if ctx.content_category == "nsfw" else {}),
-                            )
-                            if gallery_res and ctx.log_channel and ctx.op:
-                                await copy_gallery_to_log(gallery_res, ctx.log_channel, source_chat_id=ctx.target_chat_id)
-                    except Exception as exc:
-                        LOGS.error(f"[pipeline] Screenshot gallery stage failed: {exc}")
-                    finally:
-                        if gal_owned_dir:
-                            await file_io(_tc.s_remove, gal_owned_dir, folders=True)
-                        elif ss_items:
-                            try:
-                                from bot.utils.screenshot_utils import (
-                                    cleanup_screenshots,
-                                )
-
-                                cleanup_screenshots(ss_items)
-                            except Exception:
-                                pass
-
-                async def _run_auto_sample() -> None:
-                    sample_dir = None
-                    try:
-                        from bot.utils.sample_utils import (
-                            _visual_sampling_interval,
-                            build_auto_sample_options,
-                            format_auto_sample_caption,
-                            generate_sample_montage,
-                            get_effective_auto_sample_min_duration,
-                        )
-                        from bot.workers.uploaders.upload import (
-                            Uploader as _SampleUploader,
-                        )
-
-                        valid_out_profile = (
-                            out_profile
-                            if isinstance(out_profile, dict) and float(out_profile.get("duration") or 0.0) > 0.0
-                            else None
-                        )
-                        meta_d = valid_out_profile or await asyncio.wait_for(
-                            _tc.probe_media_details(ctx.out, timeout=20.0), timeout=25.0
-                        )
-                        dur = _visual_sampling_interval(meta_d)[1] if isinstance(meta_d, dict) else None
-                        min_dur = get_effective_auto_sample_min_duration()
-                        s_opts, plan = build_auto_sample_options(
-                            dur,
-                            getattr(conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
-                            min_duration=min_dur,
-                        )
-                        if s_opts is None or plan is None:
-                            return
-                        sample_dir = safe_join_under("temp", f"sample_{uuid.uuid4().hex[:10]}")
-                        sample_path, s_segs, _ = await asyncio.wait_for(
-                            generate_sample_montage(
-                                ctx.out,
-                                sample_dir,
-                                s_opts,
-                                output_name=ctx.fname,
-                                prefetched_meta=meta_d,
-                            ),
-                            timeout=180.0,
-                        )
-                        num_c, clip_s = plan
-                        s_cap = format_auto_sample_caption(
-                            ctx.fname,
-                            dur,
-                            len(s_segs) or num_c,
-                            clip_s,
-                            segments=s_segs,
-                        )
-                        s_up = _SampleUploader(ctx.sender_id_num, f"as:{ctx.target_c_id}:{getattr(up, 'id', 0)}")
-                        s_msg = await asyncio.wait_for(
-                            s_up.start(
-                                ctx.target_chat_id,
-                                sample_path,
-                                None,
-                                None,
-                                s_cap,
-                                up,
-                                force_video=True,
-                                has_spoiler=ctx.spoiler,
-                            ),
-                            timeout=180.0,
-                        )
-                        if s_msg and ctx.log_channel and ctx.op and hasattr(s_msg, "copy"):
-                            await tg_gate.execute(
-                                s_msg.copy,
-                                chat_id=ctx.log_channel,
-                                priority=tg_gate.PRIORITY_NORMAL,
-                                max_retries=2,
-                            )
-                    except TimeoutError:
-                        LOGS.warning("[AutoSample] Timed out generating/uploading highlights (non-fatal)")
-                    except asyncio.CancelledError:
-                        cur = asyncio.current_task()
-                        if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
-                            raise
-                    except Exception as as_exc:
-                        LOGS.error(f"[AutoSample] Stage failed (non-fatal): {as_exc}")
-                    finally:
-                        if sample_dir:
-                            await file_io(_tc.s_remove, sample_dir, folders=True)
-
-                async def _run_auto_sheet() -> None:
-                    sheet_dir = None
-                    try:
-                        from bot.utils.sheet_utils import (
-                            SheetOptions,
-                            format_sheet_caption,
-                            generate_contact_sheet,
-                            upload_contact_sheet,
-                        )
-
-                        sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
-                        sheet_dir = safe_join_under("temp", f"sheet_{uuid.uuid4().hex[:10]}")
-                        valid_sheet_meta = preview_sources.sheet_metadata(out_profile)
-                        sheet_path, smeta = await asyncio.wait_for(
-                            generate_contact_sheet(
-                                preview_sources.sheet_path,
-                                sheet_dir,
-                                sheet_opts,
-                                display_name=ctx.fname,
-                                prefetched_meta=valid_sheet_meta,
-                                prefetched_frames=shared_pool_frames or None,
-                            ),
-                            timeout=120.0,
-                        )
-                        sh_cap = format_sheet_caption(
-                            ctx.fname, sheet_opts, smeta,
-                            **({"content_category": "nsfw"} if ctx.content_category == "nsfw" else {}),
-                        )
-                        sh_msg = await asyncio.wait_for(
-                            upload_contact_sheet(
-                                ctx.target_chat_id,
-                                sheet_path,
-                                sh_cap,
-                                reply_to_msg=up,
-                                as_doc=False,
-                                has_spoiler=ctx.spoiler,
-                            ),
-                            timeout=60.0,
-                        )
-                        if sh_msg and ctx.log_channel and ctx.op and hasattr(sh_msg, "copy"):
-                            await tg_gate.execute(
-                                sh_msg.copy,
-                                chat_id=ctx.log_channel,
-                                priority=tg_gate.PRIORITY_NORMAL,
-                                max_retries=2,
-                            )
-                    except TimeoutError:
-                        LOGS.warning("[AutoSheet] Timed out generating/uploading contact sheet (non-fatal)")
-                    except asyncio.CancelledError:
-                        cur = asyncio.current_task()
-                        if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
-                            raise
-                    except Exception as sh_exc:
-                        LOGS.error(f"[AutoSheet] Stage failed (non-fatal): {sh_exc}")
-                    finally:
-                        if sheet_dir:
-                            await file_io(_tc.s_remove, sheet_dir, folders=True)
-
-                if await file_io(file_exists, ctx.out) and not ctx.quiet_mode:
-                    want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
-                    want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
-                    if out_profile is None:
-                        try:
-                            from bot.utils.media_profile import probe_media_profile
-
-                            out_profile = await asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
-                        except Exception:
-                            out_profile = None
-                    preview_sources = await resolve_preview_sources(
-                        _bot, ctx.dl_to_clean, ctx.out, want_sheet=want_sheet
-                    )
-                    try:
-                        from bot.utils.telemetry import (
-                            Stage3CacheAdvice,
-                            should_serialize_stage3,
-                            wait_for_stage3_ram_gate,
-                        )
-
-                        serialize_s3 = should_serialize_stage3()
-                        cache_advice = Stage3CacheAdvice(ctx.out)
-                        if want_sheet and preview_sources.can_share_frames:
-                            if await wait_for_stage3_ram_gate("shared_frame_pool", cache_advice=cache_advice):
-                                try:
-                                    from bot.utils.screenshot_utils import (
-                                        generate_screenshots,
-                                    )
-                                    from bot.utils.sheet_utils import (
-                                        get_sheet_frame_semaphore,
-                                    )
-
-                                    shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
-                                    await file_io(os.makedirs, shared_pool_dir, exist_ok=True)
-                                    async with get_sheet_frame_semaphore():
-                                        shared_pool_frames = await asyncio.wait_for(
-                                            generate_screenshots(
-                                                video_path=preview_sources.screenshot_path,
-                                                title=ctx.name,
-                                                count=16,
-                                                work_dir=shared_pool_dir,
-                                                overlay_timestamps=False,
-                                            ),
-                                            timeout=90.0,
-                                        )
-                                except Exception as pool_exc:
-                                    LOGS.debug(f"[pipeline] Shared frame pool skipped: {pool_exc}")
-                                    shared_pool_frames = []
-
-                        gallery_deferred = False
-                        async def _gated_gallery() -> None:
-                            nonlocal gallery_deferred
-                            if shared_pool_frames or await wait_for_stage3_ram_gate("gallery", cache_advice=cache_advice):
-                                await _run_gallery()
-                            else:
-                                gallery_deferred = True
-
-                        async def _gated_sample() -> None:
-                            # Preserve recovery opportunities for a deferred gallery or later sheet.
-                            if serialize_s3 and not gallery_deferred and not want_sheet:
-                                from bot.utils.sample_utils import skip_known_short_auto_sample
-                                if skip_known_short_auto_sample(
-                                    out_profile,
-                                    getattr(conf, "AUTO_SAMPLE_ARGS", "-res 480 -q 32 -preset superfast -fps 24"),
-                                ):
-                                    return
-                            if await wait_for_stage3_ram_gate("auto_sample", cache_advice=cache_advice):
-                                await _run_auto_sample()
-
-                        async def _gated_sheet() -> None:
-                            if shared_pool_frames or await wait_for_stage3_ram_gate("auto_sheet", cache_advice=cache_advice):
-                                await _run_auto_sheet()
-
-                        post_tasks = [_gated_gallery]
-                        if want_sample:
-                            post_tasks.append(_gated_sample)
-                        if want_sheet:
-                            post_tasks.append(_gated_sheet)
-                        if want_dl_mi and not mi_fetched:
-                            post_tasks.append(_fetch_dl_mi)
-                        await run_post_tasks(post_tasks, serialize_s3)
-                        # Other optional work may have released memory while the
-                        # output is still owned by this job. Recheck once, without
-                        # relaxing the safety gate or waiting another 20 seconds.
-                        if gallery_deferred and await wait_for_stage3_ram_gate("gallery_retry", max_wait_s=0.0):
-                            LOGS.info("[Stage3Gate] RAM recovered; running previously deferred gallery")
-                            await _run_gallery()
-                    finally:
-                        if shared_pool_dir:
-                            await file_io(_tc.s_remove, shared_pool_dir, folders=True)
+                out_profile = await run_stage3_post_previews(
+                    tag="pipeline",
+                    out_path=ctx.out,
+                    dl_path=ctx.dl_to_clean,
+                    name=ctx.name,
+                    fname=ctx.fname,
+                    target_chat_id=ctx.target_chat_id,
+                    target_c_id=ctx.target_c_id,
+                    sender_id_num=ctx.sender_id_num,
+                    up=up,
+                    op=ctx.op,
+                    log_channel=ctx.log_channel,
+                    quiet_mode=bool(ctx.quiet_mode),
+                    has_spoiler=bool(ctx.spoiler),
+                    content_category=ctx.content_category,
+                    input_duration=float(ctx.input_duration or 0.0),
+                    out_profile=out_profile,
+                    timeline_job_id=str(ctx.enc_id or ctx.queue_id or ""),
+                    file_exists_fn=file_exists,
+                    s_remove_fn=_tc.s_remove,
+                    probe_media_details_fn=_tc.probe_media_details,
+                    tg_gate_obj=tg_gate,
+                    gather_post_work_fn=gather_post_work,
+                    run_post_tasks_fn=run_post_tasks,
+                    fetch_dl_mi=_fetch_dl_mi if (want_dl_mi and not mi_fetched) else None,
+                )
 
                 if want_dl_mi and not mi_fetched:
                     await _fetch_dl_mi()

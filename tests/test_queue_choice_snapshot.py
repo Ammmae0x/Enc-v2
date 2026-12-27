@@ -37,3 +37,24 @@ def test_queue_choice_single_pass_for_large_queue(monkeypatch, quick):
     measured = sum(row.size_reads for row in meta.values())
     assert measured == (920 if quick else 0)
     assert all(row.size_reads <= 1 for row in meta.values())
+
+
+@pytest.mark.parametrize("claim", [False, True])
+def test_priority_only_selection_keeps_first_tie_without_retaining_lane(claim):
+    import tracemalloc
+
+    items = [(i, [f"Fixture {i}.mkv"]) for i in range(10_000)]
+    meta = {i: {"priority": 0 if i < 10 else 1, "quick_streak": 2} for i, _ in items}
+    state = SimpleNamespace(queue_meta=meta, quick_streak=2)
+    # Warm lazy imports before measuring only the selection's allocations.
+    queue_intel.choose(items[:20], state, claim=claim)
+    tracemalloc.start()
+    try:
+        selected = queue_intel.choose(items, state, claim=claim)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert selected is items[10]
+    assert peak < 32 * 1024, "priority-only selection should not allocate an entire lane"
+    assert state.quick_streak == 2
+    assert all(row["quick_streak"] == 2 for row in meta.values())

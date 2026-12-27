@@ -1559,10 +1559,18 @@ async def select_best_video_thumbnail(
             if chosen and await file_io(file_exists, chosen):
                 if out_dir:
                     await file_io(os.makedirs, out_dir, exist_ok=True)
+                # Repair the winning image inside this job's owned workspace.
+                # The default resize destination is shared (thumb2.jpg), not
+                # necessarily the requested output; never overwrite another job.
+                chosen_size = await file_io(os.path.getsize, chosen)
+                if chosen_size > 200 * 1024:
+                    smaller = os.path.join(tmp_dir, "resized_winner.jpg")
+                    repaired = await resize_thumbnail_file(chosen, output_path=smaller)
+                    if repaired == smaller and await file_io(file_exists, smaller):
+                        if 0 < await file_io(os.path.getsize, smaller) < chosen_size:
+                            chosen = smaller
                 await file_io(shutil.copyfile, chosen, output)
                 if await file_io(file_exists, output):
-                    if await file_io(os.path.getsize, output) > 200 * 1024:
-                        await resize_thumbnail_file(output)
                     _record_thumb_timestamp(output, winning_ts)
                     if with_dur and with_timestamp:
                         return (output, dur, winning_ts)
@@ -1785,13 +1793,12 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
         Image = _lazy_pil("Image")
         if Image is not None:
             def _pil_resize():
-                with Image.open(input_path) as img:
-                    img = img.convert("RGB")
+                with Image.open(input_path) as raw, raw.convert("RGB") as img:
                     img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
                     img.save(output_path, "JPEG", quality=90, optimize=True)
                 return output_path
 
-            return await sync_to_async(_pil_resize)
+            return await file_io(_pil_resize)
     except Exception:
         pass
 

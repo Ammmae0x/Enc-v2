@@ -292,3 +292,80 @@ async def test_unsupported_advice_and_missing_samples(monkeypatch):
     assert g.state == "LOW_USAGE"
     await g.tick({"source": "host"})
     assert g.state == "MODERATE"
+
+
+@pytest.mark.parametrize(
+    "used,available,anon,shmem,expected",
+    [
+        (70, 307, 50, 17, "PRESSURE"),
+        (35, 220, 25, 0, "PRESSURE"),
+        (52, 491, 35, 12, "MODERATE"),
+        (50, 512, 35, 5, "LOW_USAGE"),
+        (60, 409, 35, 0, "MODERATE"),
+    ],
+)
+def test_pressure_counts_tmpfs_and_absolute_headroom(
+    used, available, anon, shmem, expected
+):
+    mem = memory(used=used)
+    limit = mem["effective_limit_bytes"]
+    mem["available_bytes"] = available * ram.MIB
+    mem["stat"] = {
+        "anon": limit * anon // 100,
+        "shmem": limit * shmem // 100,
+        "file": limit * max(10, shmem) // 100,
+    }
+    sample = ram.normalize(mem)
+    assert sample is not None
+    governor = ram.EncodeRamGovernor(1)
+    governor.transition(sample)
+    governor.transition(sample)
+    assert governor.state == expected
+    if expected == "PRESSURE":
+        assert ram.plan_launch(mem, 4, "libx264", 1280, 720).tier == "CONSERVATIVE"
+
+
+async def test_low_absolute_headroom_holds_prefetch_until_recovered(monkeypatch):
+    calls = []
+
+    @asynccontextmanager
+    async def hold():
+        calls.append("pause")
+        try:
+            yield
+        finally:
+            calls.append("release")
+
+    async def resume():
+        calls.append("resume")
+
+    monkeypatch.setattr(telemetry, "reclaim_memory", lambda **_: None)
+    hooks = ram.RuntimeHooks({}, hold, lambda *_: None, "", "", resume)
+    governor = ram.EncodeRamGovernor(1, hooks)
+    low_headroom = dict(memory(), available_bytes=220 * ram.MIB)
+    try:
+        await governor.tick(low_headroom)
+        await governor.tick(low_headroom)
+        assert governor.state == "PRESSURE"
+        assert calls == ["pause"]
+        await governor.tick(memory())
+        assert calls == ["pause"]
+        await governor.tick(memory())
+        assert governor.state == "LOW_USAGE"
+        assert calls == ["pause", "release", "resume"]
+    finally:
+        await governor.release()
+
+
+@pytest.mark.parametrize("available,pressure", [(299, True), (300, False)])
+def test_active_headroom_boundary(available, pressure):
+    sample = ram.normalize(dict(memory(), available_bytes=available * ram.MIB))
+    assert sample.pressure is pressure
+    assert sample.low is not pressure
+
+
+@pytest.mark.parametrize("shmem", [-1, float("nan"), float("inf")])
+def test_malformed_shared_memory_sample(shmem):
+    mem = memory()
+    mem["stat"]["shmem"] = shmem
+    assert ram.normalize(mem) is None

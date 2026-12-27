@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from typing import Any
 
 from bot import batch_lock
+from bot.utils.file_io import await_worker_completion
 from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, report_cancelled_queue_save
 
 
@@ -907,7 +908,9 @@ async def sort_pending(mode, revision=None, *, descending: bool = False):
                     selected[qid] = [info, {idx: flags[idx] for idx in indices}]
             return order, selected
 
-        order, selected = await facade.asyncio.to_thread(sorted_items)
+        # The worker reads live maps owned by both locks. Cancellation must
+        # not release those locks until the read has actually finished.
+        order, selected = await await_worker_completion(facade.asyncio.to_thread(sorted_items))
         before = QueueSnapshot(batches=True)
         it = iter(order)
         keys = [k if k in pinned else next(it) for k in queue]

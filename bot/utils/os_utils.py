@@ -234,12 +234,15 @@ def s_remove(*filenames, folders=False):
 
 
 async def async_rmtree(*paths):
-    """Remove directories off the asyncio event loop so large trees never stall heartbeats."""
+    """Remove directories off-loop and settle an admitted removal before release."""
     for path in paths:
         if not path:
             continue
         try:
-            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+            # Callers may release a workspace lease or start a retry as soon
+            # as cleanup returns. A cancelled executor future does not stop
+            # its running rmtree; keep ownership until that operation settles.
+            await file_io(shutil.rmtree, path, ignore_errors=True)
         except Exception as e:
             log(e=f"async_rmtree: Failed to remove {path}: {e}")
 

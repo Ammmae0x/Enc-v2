@@ -604,3 +604,55 @@ def test_expanded_surface_estimate_preserves_source_decoder_budget():
         128 * ram.MIB + 12 * 1280 * 720 * 3 // 2 + 36 * 1920 * 1080 * 6
     )
     assert plan.frame_threads == 1
+
+
+@pytest.mark.parametrize("size_option", ["-s", "-s:v", "-s:v:0"])
+@pytest.mark.parametrize("chain", [[], ["-vf", "scale=640:360"]])
+def test_explicit_output_size_uses_final_encoder_surfaces(size_option, chain):
+    mem = dict(memory(), available_bytes=420 * ram.MIB)
+    decisions = {}
+    cmd = [
+        "ffmpeg", "-i", "in", *chain, "-c:v", "libx265",
+        size_option, "3840x2160", "out",
+    ]
+    output, _ = apply_cgroup_tune(
+        cmd, src_width=1280, src_height=720, pix_fmt="yuv420p",
+        cgroup_vcpus=4, memory=mem, decisions=decisions,
+    )
+    assert decisions["ram_launch_tier"] == "CONSERVATIVE"
+    assert output[output.index(size_option) + 1] == "3840x2160"
+
+
+def test_input_size_not_treated_as_encoder_output_size():
+    mem = dict(memory(), available_bytes=420 * ram.MIB)
+    decisions = {}
+    apply_cgroup_tune(
+        ["ffmpeg", "-s", "3840x2160", "-i", "in", "-c:v", "libx265", "out"],
+        src_width=1280, src_height=720, pix_fmt="yuv420p",
+        cgroup_vcpus=4, memory=mem, decisions=decisions,
+    )
+    assert decisions["ram_launch_tier"] == "BOOST"
+
+
+def test_last_output_size_option_wins():
+    mem = dict(memory(), available_bytes=420 * ram.MIB)
+    decisions = {}
+    apply_cgroup_tune(
+        ["ffmpeg", "-i", "in", "-c:v", "libx265", "-s", "3840x2160",
+         "-s:v:0", "1280x720", "out"],
+        src_width=1280, src_height=720, pix_fmt="yuv420p",
+        cgroup_vcpus=4, memory=mem, decisions=decisions,
+    )
+    assert decisions["ram_launch_tier"] == "BOOST"
+
+
+def test_explicit_downscale_does_not_hide_known_larger_intermediate():
+    mem = dict(memory(), available_bytes=420 * ram.MIB)
+    decisions = {}
+    apply_cgroup_tune(
+        ["ffmpeg", "-i", "in", "-vf", "scale=3840:2160", "-s", "1280x720",
+         "-c:v", "libx265", "out"],
+        src_width=1280, src_height=720, pix_fmt="yuv420p",
+        cgroup_vcpus=4, memory=mem, decisions=decisions,
+    )
+    assert decisions["ram_launch_tier"] == "CONSERVATIVE"

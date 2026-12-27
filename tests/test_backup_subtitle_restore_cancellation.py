@@ -129,3 +129,84 @@ async def test_failed_writer_rolls_back_staged_queue_and_subtitle(monkeypatch, s
     assert _bot.queue_meta == {OLD: {"preset": "old"}}
     assert not Path(SUBTITLE).exists()
     save.assert_not_awaited()
+
+
+@pytest.mark.parametrize("cancellations", [0, 1, 2, 3])
+async def test_committed_replace_finishes_obsolete_subtitle_cleanup(
+    monkeypatch, staged_restore, cancellations,
+):
+    from bot.utils import web_subs
+    from bot.workers.auto import transcode
+    from bot.workers.downloaders import dl_helpers
+
+    _, payload = staged_restore
+    stale_paths = ["temp/web_subs/" + c * 32 + ".srt" for c in ("b", "c")]
+    kept = "temp/web_subs/" + "d" * 32 + ".srt"
+    for path in (*stale_paths, kept):
+        web_subs.store(path, DATA)
+    active = (1, 4)
+    second = (1, 3)
+    monkeypatch.setattr(transcode.einfo, "queue_id", active)
+    _bot.queue.update({second: _entry("second.mkv"), active: _entry("active.mkv")})
+    _bot.queue_meta.update({
+        OLD: {"web_subtitle": stale_paths[0]},
+        second: {"web_subtitle": stale_paths[1]},
+        active: {"web_subtitle": kept, "subtitle_mode": "softsub"},
+    })
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", save)
+    prefetch_calls = []
+    monkeypatch.setattr(dl_helpers, "cancel_prefetch", lambda **kwargs: prefetch_calls.append(kwargs))
+    entered = threading.Event()
+    released = threading.Event()
+    discard_finished = threading.Event()
+    removed = []
+    real_discard = web_subs.discard
+
+    def gated_discard(meta):
+        entered.set()
+        if not released.wait(5):
+            raise AssertionError("discard was not released")
+        try:
+            real_discard(meta)
+            removed.append(meta["web_subtitle"])
+        finally:
+            discard_finished.set()
+
+    monkeypatch.setattr(web_subs, "discard", gated_discard)
+    observed = []
+
+    async def competitor():
+        async with queue_lock, batch_lock:
+            observed.append(([Path(p).exists() for p in stale_paths], list(removed)))
+
+    restore = asyncio.create_task(backup_utils.restore_backup_payload(payload, mode="replace"))
+    other = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        for _ in range(cancellations):
+            restore.cancel()
+            await asyncio.sleep(0)
+        other = asyncio.create_task(competitor())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        early = bool(observed)
+        released.set()
+        if cancellations:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(restore, 3)
+        else:
+            await asyncio.wait_for(restore, 3)
+        await asyncio.wait_for(other, 3)
+        assert not early
+        assert observed == [([False, False], stale_paths)]
+        assert list(_bot.queue) == [active, NEW]
+        assert Path(kept).read_bytes() == DATA
+        assert Path(SUBTITLE).read_bytes() == DATA
+        assert any(call.get("target_qid") == OLD for call in prefetch_calls)
+        assert not any(call.get("target_qid") == active for call in prefetch_calls)
+        save.assert_awaited_once()
+    finally:
+        released.set()
+        await asyncio.gather(restore, *([other] if other is not None else []), return_exceptions=True)
+        assert await asyncio.to_thread(discard_finished.wait, 3)

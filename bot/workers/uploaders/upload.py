@@ -1,3 +1,4 @@
+from bot.utils import transfer_watchdog
 from bot.utils.file_io import file_io
 import inspect
 import json
@@ -268,7 +269,7 @@ class Uploader:
                             except Exception:
                                 pass
                         self.time = u_start = time.time()
-                        async with tg_gate.media_upload_slot():
+                        async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
                             if message is not None and hasattr(message, "reply_document"):
                                 s = await message.reply_document(
                                     document=filepath,
@@ -319,7 +320,7 @@ class Uploader:
                                 f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_document."
                             )
                             try:
-                                async with tg_gate.media_upload_slot():
+                                async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
                                     s = await pyro.send_document(
                                         chat_id=from_user_id,
                                         document=filepath,
@@ -350,6 +351,17 @@ class Uploader:
                         decode(self.id, pop=True)
                         return None
 
+                    except transfer_watchdog.MissingReceipt:
+                        self.upload_error = "Telegram upload receipt unavailable"
+                        self.upload_retryable = False
+                        return None
+                    except transfer_watchdog.TransferStalled:
+                        if curr_attempt < max_retries and not self.is_cancelled:
+                            curr_attempt += 1
+                            continue
+                        self.upload_error = "Telegram upload stalled"
+                        self.upload_retryable = True
+                        return None
                     except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
                         if self.is_cancelled:
                             self.upload_error = "Upload was cancelled"
@@ -482,7 +494,7 @@ class Uploader:
                         except Exception:
                             pass
                     self.time = u_start = time.time()
-                    async with tg_gate.media_upload_slot():
+                    async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
                         if message is not None and hasattr(message, "reply_video"):
                             s = await _call_send_video(
                                 message.reply_video,
@@ -547,7 +559,7 @@ class Uploader:
                             f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_video."
                         )
                         try:
-                            async with tg_gate.media_upload_slot():
+                            async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
                                 s = await _call_send_video(
                                     pyro.send_video,
                                     video_cover_path=hd_cover,
@@ -590,6 +602,17 @@ class Uploader:
                     )
                     LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
                     decode(self.id, pop=True)
+                    return None
+                except transfer_watchdog.MissingReceipt:
+                    self.upload_error = "Telegram upload receipt unavailable"
+                    self.upload_retryable = False
+                    return None
+                except transfer_watchdog.TransferStalled:
+                    if curr_attempt < max_retries and not self.is_cancelled:
+                        curr_attempt += 1
+                        continue
+                    self.upload_error = "Telegram upload stalled"
+                    self.upload_retryable = True
                     return None
                 except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
                     if self.is_cancelled:
@@ -649,6 +672,7 @@ class Uploader:
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info, slot=None
     ):
+        transfer_watchdog.advance(current, total)
         if slot is None:
             slot = self.dashboard_progress
             # Direct callers retain the cancellation contract even after the

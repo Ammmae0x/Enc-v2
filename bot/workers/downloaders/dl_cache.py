@@ -211,7 +211,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         return
     from bot.utils.encode_ram_state import overlap_state
 
-    if overlap_state() == "PRESSURE" or facade._prefetch_memory_holds or facade._cache_spawning or (facade._cache_task is not None and not facade._cache_task.done()):
+    if facade.tg_gate.is_flooded() or overlap_state() == "PRESSURE" or facade._prefetch_memory_holds or facade._cache_spawning or (facade._cache_task is not None and not facade._cache_task.done()):
         return
     if len(facade.prefetch_manager.ready) >= facade.prefetch_manager.max_items():
         return

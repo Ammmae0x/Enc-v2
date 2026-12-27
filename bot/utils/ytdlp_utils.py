@@ -1118,6 +1118,7 @@ async def download(
     concurrent_fragments: int | None = None,
     range_connections: int | None = None,
     stall_timeout: float | None = None,
+    public_mirror: bool = False,
     on_meta: Callable[[dict[str, Any]], Any] | None = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
@@ -1126,10 +1127,12 @@ async def download(
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
     await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
     await _guard(target.parent, reserve)
-    cookies_file, headers = _resolve_cookies_and_headers()
+    cookies_file, headers = (None, {}) if public_mirror else _resolve_cookies_and_headers()
     policy = media_registry.get_host_policy(url)
     fragments = effective_concurrent_fragments(concurrent_fragments, url=url)
     range_conns = effective_range_connections(range_connections, url=url)
+    from bot.utils.transfer_watchdog import transfer_limit
+    fragments, range_conns = transfer_limit(fragments), transfer_limit(range_conns)
     if stall_timeout is None:
         raw_stall = os.environ.get("YTDLP_STALL_TIMEOUT_S")
         try:
@@ -1241,7 +1244,9 @@ async def download(
                         record_download_event(
                             host, ok=False, mode="yt-dlp", error_category=classified["category"]
                         )
-                        raise RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
+                        error = RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
+                        error.status = error_box.get("http_status")
+                        raise error
                 await _guard(folder, reserve)
                 folder_path = Path(folder)
                 files = list(result_box.get("files") or ())

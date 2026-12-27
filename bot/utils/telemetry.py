@@ -1225,6 +1225,9 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"• <b>⏱ Uptime:</b> <code>{html_escape(uptime_txt)}</code> | <b>🗄 DB:</b> <code>{html_escape(snap['db_mode'])}</code>",
     ]
 
+    from bot.utils.host_circuit_breaker import breaker
+    for circuit in breaker.snapshot()[:5]:
+        lines.append(f"• {html_escape(circuit['host'])} · {circuit['state']} · {circuit['cooldown_s']}s")
     ram = snap.get("encode_ram") or {}
     if ram.get("ram_launch_tier"):
         lines.append("• Encode RAM " + html_escape(

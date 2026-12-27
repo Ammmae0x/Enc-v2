@@ -1,10 +1,12 @@
 """Implementation for download progress."""
 
+from bot.utils import transfer_watchdog
 from . import download as facade
 
 
 class TransferProgress:
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start, slot=None):
+        transfer_watchdog.advance(current, total)
         slot = slot if slot is not None else self.dashboard_progress
         if slot.closed:
             return

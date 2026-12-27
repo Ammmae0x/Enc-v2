@@ -1,5 +1,6 @@
 """Implementation for dl transfer."""
 
+from bot.utils import transfer_watchdog
 from . import dl_helpers as facade
 
 
@@ -32,6 +33,7 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
 async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None, slot=None, display_name=None):
     if slot is not None and slot.closed:
         return
+    transfer_watchdog.advance(current, total)
     facade.prefetch_manager.record_progress(target_qid, current, total)
     facade.transfer("prefetch", stage_path or facade._cache_dl_path, current, total,
              **({"slot": slot} if slot is not None else {}),
@@ -92,7 +94,7 @@ async def download2(
                         async with facade.tg_gate.media_download_slot(
                             is_prefetch=True,
                             cancel_prefetch_cb=lambda qid=target_qid: facade.cancel_prefetch(target_qid=qid, preserve_ready=True),
-                        ):
+                        ), transfer_watchdog.watch():
                             try:
                                 dl_t0 = facade.time.monotonic()
                                 dl_snap = facade.tg_gate.media_gate.snapshot_aimd_counters()
@@ -128,6 +130,12 @@ async def download2(
                                     facade._bot.cached = False
                                 raise
                         break
+                    except transfer_watchdog.TransferStalled:
+                        if curr_attempt >= max_attempts:
+                            raise
+                        curr_attempt += 1
+                        await facade.file_io(facade.s_remove, my_stage, f"{my_stage}.temp")
+                        continue
                     except facade.pyro_errors.FloodWait as fw_err:
                         wait_sec = float(getattr(fw_err, "value", 1) or 1)
                         await facade.tg_gate.record_flood_wait(wait_sec, method="download_media")
@@ -287,6 +295,7 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start,
         return
     if slot is None:
         target_qid, stage_path = facade._cache_target_qid, facade._cache_stage_path
+    transfer_watchdog.advance(current, total)
     facade.prefetch_manager.record_progress(target_qid, current, total)
     facade.transfer("prefetch", stage_path or facade._cache_dl_path, current, total, start=start,
              **({"slot": slot} if slot is not None else {}),

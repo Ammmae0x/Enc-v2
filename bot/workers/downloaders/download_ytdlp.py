@@ -25,14 +25,16 @@ class YtDlp:
                     if isinstance(meta_info, dict):
                         self.resolved_meta.update(meta_info)
 
-                self.path = await download(
-                    self.uri,
-                    target,
-                    self.yt_height,
-                    cancelled=lambda: self.is_cancelled,
-                    on_progress=_on_yt_progress,
-                    on_meta=_on_yt_meta,
-                )
+                from bot.utils.host_circuit_breaker import with_mirrors
+
+                async def fetch(url):
+                    return await download(
+                        url, target, self.yt_height, cancelled=lambda: self.is_cancelled,
+                        on_progress=_on_yt_progress, on_meta=_on_yt_meta,
+                        **({"public_mirror": True} if url != self.uri else {}),
+                    )
+
+                self.path = await with_mirrors(self.uri, fetch)
                 self.un_register()
                 return self.path
             await facade.asyncio.sleep(3)

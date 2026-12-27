@@ -309,7 +309,17 @@ async def upload_to_all(
                     **({"dashboard_slot_sink": dashboard_slot_sink} if dashboard_slot_sink is not None else {}),
                 )
             )
-            turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
+            async def background_upload():
+                from bot.utils.transfer_watchdog import transfer_limit
+
+                if transfer_limit(2) >= 2:
+                    return await _upload_turbo(filepath, title, eff_cancel_id)
+                while not tg_task.done() and transfer_limit(2) < 2:
+                    await asyncio.wait({tg_task}, timeout=1)
+                if tg_task.done() and (tg_task.cancelled() or tg_task.result().state == "CANCELLED"):
+                    return UploadResult(destination="turbo",success=False,state="CANCELLED",retryable=False)
+                return await _upload_turbo(filepath, title, eff_cancel_id)
+            turbo_task = asyncio.create_task(background_upload())
             try:
                 done, pending = await asyncio.wait(
                     {tg_task, turbo_task}, return_when=asyncio.FIRST_COMPLETED

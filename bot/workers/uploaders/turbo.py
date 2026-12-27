@@ -328,20 +328,23 @@ async def upload_to_turbo_direct(
         # Stream local file asynchronously via aiofiles without blocking the event loop
         try:
             timeout = aiohttp.ClientTimeout(
-                total=_READ_TIMEOUT_S,
+                total=None,
                 connect=_CONNECT_TIMEOUT_S,
                 sock_connect=_CONNECT_TIMEOUT_S,
                 sock_read=_SOCK_READ_TIMEOUT_S,
             )
-            async with aiofiles.open(filepath, "rb") as af:
+            from bot.utils.transfer_watchdog import MissingReceipt, watch
+            async with aiofiles.open(filepath, "rb") as af, watch(90, uploading=True) as progress:
                 async def _iter_file_chunks(chunk_size: int = _CHUNK_SIZE):
                     while True:
                         if _is_cancelled():
                             raise _TurboUploadCancelled("Turbo upload cancelled")
                         chunk = await af.read(chunk_size)
                         if not chunk:
+                            progress.sent = True
                             break
                         yield chunk
+                        progress.update(progress.current + len(chunk))
 
                 session = await get_http_session()
                 form = aiohttp.FormData()
@@ -463,6 +466,8 @@ async def upload_to_turbo_direct(
                                 raw_response=body if isinstance(body, dict) else None,
                             )
 
+        except MissingReceipt:
+            return TurboUploadResult(success=False, state="FAILED", error="Upload receipt unavailable", retryable=False)
         except _TurboUploadCancelled:
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             return TurboUploadResult(
@@ -475,8 +480,8 @@ async def upload_to_turbo_direct(
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             raise
         except (TimeoutError, aiohttp.ClientError) as exc:
-            last_exc = exc
-            LOGS.warning(f"[turbo] Network error during direct upload (attempt {attempt}/{_MAX_RETRIES}): {exc}")
+            last_exc = type(exc).__name__
+            LOGS.warning("[turbo] Network error on attempt %s (%s)", attempt, last_exc)
 
         if _is_cancelled():
             return TurboUploadResult(

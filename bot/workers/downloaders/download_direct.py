@@ -5,18 +5,33 @@ from . import download as facade
 
 class DirectHTTP:
     async def _download_http_direct(self, dl, e):
+        from bot.utils.host_circuit_breaker import with_mirrors
+        from bot.utils.transfer_watchdog import watch
+
+        async def fetch(url):
+            for attempt in range(2):
+                try:
+                    async with watch(90):
+                        return await DirectHTTP._fetch_http(self, url, dl, e)
+                except TimeoutError:
+                    if self.is_cancelled or attempt:
+                        raise
+
+        return await with_mirrors(self.uri, fetch)
+
+    async def _fetch_http(self, source, dl, e):
         """SSRF-safe high-speed streaming/ranged HTTP(S) downloader (with keep-alive pool)."""
         from types import SimpleNamespace
         from urllib.parse import urljoin, urlsplit
 
         import aiohttp
 
-        from bot.utils import media_registry
+        from bot.utils import media_registry, transfer_watchdog
         from bot.utils.http_pool import get_http_session
         from bot.utils.ytdlp_utils import effective_range_connections
         from bot.web.intake import resolve_and_validate_public_http_url
 
-        if not self.uri or not str(self.uri).lower().startswith(("http://", "https://")):
+        if not source or not str(source).lower().startswith(("http://", "https://")):
             self.download_error = "E404: Aria2 is currently not available."
             raise Exception(self.download_error)
 
@@ -26,10 +41,10 @@ class DirectHTTP:
         tmp_path = f"{target_path}.part"
         self.path = target_path
         session = await get_http_session()
-        policy = media_registry.get_host_policy(str(self.uri))
+        policy = media_registry.get_host_policy(str(source))
         stall_s = max(45.0, min(60.0, float(policy.stall_timeout_s)))
-        timeout = aiohttp.ClientTimeout(total=3600, connect=15, sock_read=stall_s)
-        current_url = str(self.uri)
+        timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=stall_s)
+        current_url = str(source)
         reserve = int(float(facade.conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
         t0 = facade.time.monotonic()
 
@@ -176,6 +191,7 @@ class DirectHTTP:
                                             return False
                                         pos += written
                                         bytes_done[0] += written
+                                        transfer_watchdog.advance(bytes_done[0])
                                         if pos > end_b:
                                             break
                                     break
@@ -238,6 +254,7 @@ class DirectHTTP:
                     rem -= len(chunk)
                     since_check += len(chunk)
                     stream_done += len(chunk)
+                    transfer_watchdog.advance(stream_done)
                     await out_fh.write(chunk)
             return stream_done
 
@@ -281,6 +298,7 @@ class DirectHTTP:
                             eff_range_conns = effective_range_connections(
                                 policy.range_connections, url=current_url
                             )
+                            eff_range_conns = transfer_watchdog.transfer_limit(eff_range_conns)
                             if "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1:
                                 resp.close()
                                 step_conns = [eff_range_conns]

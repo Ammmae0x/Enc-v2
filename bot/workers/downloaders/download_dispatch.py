@@ -1,5 +1,6 @@
 """Implementation for download dispatch."""
 
+from bot.utils import transfer_watchdog
 from . import download as facade
 
 
@@ -225,7 +226,7 @@ class Dispatch:
                         except Exception:
                             pass
                     facade.LOGS.info(f"[download] Starting Telegram media download | file={facade.os.path.basename(dl)} | type={media_type}")
-                    async with facade.tg_gate.media_download_slot():
+                    async with facade.tg_gate.media_download_slot(), transfer_watchdog.watch():
                         dl_t0 = facade.time.monotonic()
                         dl_snap = facade.tg_gate.media_gate.snapshot_aimd_counters()
                         download_task = await facade.pyro.download_media(
@@ -236,7 +237,7 @@ class Dispatch:
                         )
                 else:
                     facade.LOGS.info(f"[download] Starting Telegram media download from file object | file={facade.os.path.basename(dl)} | type={media_type}")
-                    async with facade.tg_gate.media_download_slot():
+                    async with facade.tg_gate.media_download_slot(), transfer_watchdog.watch():
                         dl_t0 = facade.time.monotonic()
                         dl_snap = facade.tg_gate.media_gate.snapshot_aimd_counters()
                         download_task = await facade.pyro.download_media(

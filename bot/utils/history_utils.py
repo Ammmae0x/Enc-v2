@@ -1663,7 +1663,7 @@ def search_history(query, owner=False, chat_id=None):
         return "Usage: /history search &lt;query&gt;"
     lines = []
     current = 1
-    for r in reversed(ensure_history_dict()["records"]):
+    for r in reversed(_retained_history_records_snapshot()):
         if not is_completed_history_record(r):
             continue
         if any(
@@ -1682,11 +1682,12 @@ def search_history(query, owner=False, chat_id=None):
             ssim = _reported_float(r.get("ssim"))
             if ssim is None or not 0 <= ssim <= filters["max_ssim"]:
                 continue
-        hay = " ".join(
-            str(r.get(k) or "") for k in ("title", "name", "preset", "category")
-        ).casefold()
-        if not all(term in hay for term in terms):
-            continue
+        if terms:
+            hay = " ".join(
+                str(r.get(k) or "") for k in ("title", "name", "preset", "category")
+            ).casefold()
+            if not all(term in hay for term in terms):
+                continue
         label = html_escape(str(r.get("name", ""))[:90])
         saving_label = f"{r.get('saved_pct')}%" if saved is not None else "—"
         row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {saving_label}"

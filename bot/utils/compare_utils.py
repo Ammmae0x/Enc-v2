@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from bot.utils.file_io import await_worker_completion, file_io
 import math
 import os
 import re
@@ -777,9 +777,8 @@ async def run_quality_comparison(
 
     await file_io(os.makedirs, work_dir, exist_ok=True)
     clips_dir = os.path.join(work_dir, f"cmp_clips_{uuid.uuid4().hex[:8]}")
-    await file_io(os.makedirs, clips_dir, exist_ok=True)
-
     try:
+        await file_io(os.makedirs, clips_dir, exist_ok=True)
         src_meta = await probe_media_details(src_path)
         enc_meta = await probe_media_details(enc_path)
 
@@ -933,7 +932,7 @@ async def run_quality_comparison(
         out_png = os.path.join(work_dir, f"{Path(disp_enc).stem[:48]}_compare.png")
 
         if frame_pairs:
-            await sync_to_async(
+            await await_worker_completion(sync_to_async(
                 render_compare_png,
                 frame_pairs,
                 out_png,
@@ -942,7 +941,7 @@ async def run_quality_comparison(
                 enc_name=disp_enc,
                 src_meta=src_meta,
                 enc_meta=enc_meta,
-            )
+            ))
         else:
             out_png = None
 
@@ -957,7 +956,7 @@ async def run_quality_comparison(
     finally:
         from .os_utils import async_rmtree
 
-        await async_rmtree(clips_dir)
+        await await_worker_completion(async_rmtree(clips_dir))
 
 
 def format_compare_caption_html(result: dict[str, Any]) -> str:

@@ -71,6 +71,50 @@ for(const view of cases) {
 }
 
 (async()=>{
+ if(!process.argv[3] || process.argv[3]==="rules"){
+ root.replaceChildren();actions.replaceChildren();ctx.S.view="autorules";
+ const data={total:80,revision:"r1",items:Array.from({length:80},(_,i)=>({index:i+1,summary:"height>=720 -> preset=balanced "+i,needs_probe:true}))};
+ ctx.rules(data);
+ const table=root.querySelector(":scope > .table-wrap"), simulator=actions.children[0], pill=actions.children[1];
+ const first=table.children[0], remove=first.children[3].children[0];
+ table.scrollLeft=180;
+ remove.disabled=true;
+ const oldRows=rowBuilds, oldButtons=buttonBuilds;
+ for(let i=0;i<15;i++)ctx.rules(JSON.parse(JSON.stringify(data)));
+ console.log("80 unchanged autorules, 15 polls: rows="+(rowBuilds-oldRows)+", buttons="+(buttonBuilds-oldButtons));
+ assert.equal(rowBuilds-oldRows,0,"unchanged rules must not rebuild rows");
+ assert.equal(buttonBuilds-oldButtons,0,"unchanged rules must not rebuild controls");
+ assert.equal(root.querySelector(":scope > .table-wrap"),table);
+ assert.equal(table.children[0],first);
+ assert.equal(remove.disabled,true);
+ assert.equal(actions.children[0],simulator);
+ assert.equal(actions.children[1],pill);
+ assert.equal(table.scrollLeft,180);
+
+ const revised={...data,revision:"r2"};
+ ctx.rules(revised);
+ const next=root.querySelector(":scope > .table-wrap");
+ assert.notEqual(next,table,"revision changes must replace old deletion closures");
+ assert.equal(next.scrollLeft,180);
+ assert.equal(actions.children[0],simulator);
+ await next.children[0].children[3].children[0].click();
+ assert.equal(mutations.at(-1).path,"/api/autorules/delete");
+ assert.equal(mutations.at(-1).body.revision,"r2");
+ const changed={...revised,items:revised.items.map((r,i)=>i===0?{...r,summary:"different"}:r)};
+ ctx.rules(changed);
+ assert.notEqual(root.querySelector(":scope > .table-wrap"),next);
+ assert.equal(root.querySelector(":scope > .table-wrap").scrollLeft,180);
+ root.replaceChildren();actions.replaceChildren();
+ ctx.rules(changed);
+ assert.notEqual(root.querySelector(":scope > .table-wrap"),next);
+ assert.equal(root.querySelector(":scope > .table-wrap").scrollLeft,0);
+ const empty={total:0,revision:"empty",items:[]};
+ ctx.rules(empty);
+ const emptyNode=root.children[1], header=actions.children.slice();
+ ctx.rules(empty);
+ assert.equal(root.children[1],emptyNode);
+ assert.deepEqual(actions.children,header);
+ }
  if(process.argv[3] && process.argv[3]!=="quarantine")return;
  root.replaceChildren();actions.replaceChildren();ctx.S.view="quarantine";
  const snapshot={revision:"r1",items:Array.from({length:80},(_,i)=>({id:"fixture-"+i,name:"Fixture "+i,count:1,error_group:"Other",error_message:"Example problem"}))};

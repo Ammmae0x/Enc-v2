@@ -167,6 +167,8 @@ function renderPresets(d) {
  }
 }
 const AUTORULE_EDITORS = new WeakMap();
+const AUTORULE_TABLES = new WeakMap();
+const AUTORULE_HEADERS = new WeakMap();
 function syncAutoruleEditor(editor) {
  const state = editor && AUTORULE_EDITORS.get(editor);
  if (!state) return;
@@ -176,14 +178,23 @@ function syncAutoruleEditor(editor) {
 }
 function renderAutorules(d) {
  const root = $("view-root");
- const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
- $("view-actions").replaceChildren(
-  btn("Workflow Simulator", async () => {
+ const oldTable = root.querySelector(":scope > .table-wrap");
+ const tableScrollLeft = oldTable?.scrollLeft || 0;
+ const viewActions = $("view-actions");
+ let header = AUTORULE_HEADERS.get(viewActions);
+ if (!header || header.button.parentNode !== viewActions || header.pill.parentNode !== viewActions) {
+  const button = btn("Workflow Simulator", async () => {
    const dlg = studio("DAG Workflow Simulator");
    dlg.append(await openWorkflowSimulator(dlg));
-  }, "btn sm ghost"),
-  el("span", "pill num", `${d.total || 0} rules`)
- );
+  }, "btn sm ghost");
+  const pill = el("span", "pill num", `${d.total || 0} rules`);
+  header = {button, pill};
+  AUTORULE_HEADERS.set(viewActions, header);
+  viewActions.replaceChildren(button, pill);
+ } else {
+  const label = `${d.total || 0} rules`;
+  if (header.pill.textContent !== label) header.pill.textContent = label;
+ }
  let editor = root.querySelector(":scope > .autorule-editor");
  if (!editor) {
   editor = el("div", "autorule-editor");
@@ -238,6 +249,11 @@ function renderAutorules(d) {
  }
  syncAutoruleEditor(editor);
  const items = d.items || [];
+ // Delete closures must retain the exact revision displayed when clicked.
+ // Only reuse the mounted table if both the revision and visible rows match.
+ const signature = JSON.stringify([d.revision, items.map(r => [r.index, r.summary, !!r.needs_probe])]);
+ const cached = AUTORULE_TABLES.get(root);
+ if (cached?.signature === signature && cached.node.parentNode === root && editor.parentNode === root) return;
  const list = items.length ? makeTable(["#", "Rule Specification", "Stage", "Actions"], items.map((r) => {
   const tr = el("tr"), st = el("td"), act = el("td");
   st.append(el("span", "pill " + (r.needs_probe ? "info" : "ok"), r.needs_probe ? "Post-probe" : "Pre-probe"));
@@ -256,6 +272,7 @@ function renderAutorules(d) {
   root.append(list);
  } else root.replaceChildren(editor, list);
  if (items.length) list.scrollLeft = tableScrollLeft;
+ AUTORULE_TABLES.set(root, {signature, node:list});
 }
 
 async function openWorkflowSimulator(dialog = null) {

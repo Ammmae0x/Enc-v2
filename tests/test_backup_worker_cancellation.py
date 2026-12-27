@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,6 +70,8 @@ async def test_cancelled_compression_keeps_backup_admission(monkeypatch, entry, 
         finally:
             finished.set()
 
+    target_paths = []
+    worker_observed = []
     if entry == "dashboard":
         def chunks(*args, **kwargs):
             blocked()
@@ -77,9 +80,11 @@ async def test_cancelled_compression_keeps_backup_admission(monkeypatch, entry, 
         task = asyncio.create_task(ops.build_gzip_backup_with_warnings())
     else:
         monkeypatch.setattr(conf, "OWNER", "123456789")
-        def compress(_payload):
+        def compress(_payload, target):
+            target_paths.append(Path(target))
+            Path(target).write_bytes(b"partial")
             blocked()
-            return b"not uploaded"
+            worker_observed.append(Path(target).is_file())
         monkeypatch.setattr(maintenance, "_compress", compress)
         task = asyncio.create_task(maintenance.send_backup(123456789))
 
@@ -92,9 +97,12 @@ async def test_cancelled_compression_keeps_backup_admission(monkeypatch, entry, 
             await asyncio.sleep(0)
         assert lock.locked(), "cancelled compression released shared backup admission"
         assert not task.done()
+        assert all(path.is_file() for path in target_paths)
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
         assert await asyncio.to_thread(finished.wait, 2)
     assert task.cancelled()
     assert not lock.locked()
+    assert worker_observed == ([True] if entry == "scheduled" else [])
+    assert all(not path.parent.exists() for path in target_paths)

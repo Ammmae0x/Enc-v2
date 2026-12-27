@@ -21,18 +21,20 @@ def last_delivery():
     return _last_delivery
 
 
-def _compress(payload):
+def _compress(payload, target: Path | None = None):
     from bot.utils.backup_utils import iter_backup_bytes
 
     expanded = 0
-    with io.BytesIO() as output:
-        with gzip.GzipFile(fileobj=output, mode="wb", compresslevel=5) as stream:
+    with (target.open("wb") if target is not None else io.BytesIO()) as output:
+        with gzip.GzipFile(filename="", fileobj=output, mode="wb", compresslevel=5) as stream:
             for chunk in iter_backup_bytes(payload):
                 expanded += len(chunk)
                 if expanded > 25 * 1024 * 1024:
                     raise ValueError("Backup exceeds the 25 MiB restore limit")
                 stream.write(chunk)
-        return output.getvalue()
+        if target is None:
+            return output.getvalue()
+    return None
 
 
 async def send_backup(owner, client=None):
@@ -54,17 +56,20 @@ async def send_backup(owner, client=None):
                 len(export_warnings),
                 "; ".join(export_warnings[:3]),
             )
-        # Do not admit a second backup while a cancelled compression
-        # thread still owns the first payload.
-        data = await file_io(_compress, payload)
-        stamp = datetime.now(UTC)
-        caption = (
-            format_backup_export_caption(payload)
-            + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {len(payload.get('batch_queue') or [])}"
-        )
         async with temporary_directory(prefix="owner_backup_") as folder:
+            # Stream directly to the private output file. Keep the lock and
+            # workspace until the admitted compressor has finished, even on
+            # cancellation or timeout.
+            pending = Path(folder) / "backup.json.gz"
+            await file_io(_compress, payload, pending)
+            stamp = datetime.now(UTC)
+            caption = (
+                format_backup_export_caption(payload)
+                + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {len(payload.get('batch_queue') or [])}"
+            )
+            del payload  # Upload only needs the completed file and caption.
             target = Path(folder) / f"enc_backup_{stamp:%Y%m%d_%H%M%S}.json.gz"
-            await file_io(target.write_bytes, data)
+            await file_io(pending.replace, target)
             async with tg_gate.media_upload_slot():
                 await (client or pyro).send_document(
                     chat_id=int(owner),

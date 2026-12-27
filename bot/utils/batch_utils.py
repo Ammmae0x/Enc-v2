@@ -1,5 +1,4 @@
 import copy
-from collections import Counter
 
 from bot import (
     Button,
@@ -89,11 +88,21 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
             globals()["PAGE_NO"] = PAGES
 
         # /select expects the torrent file ID, not the visible row's position.
-        basenames = Counter(os.path.basename(name).casefold() for name in file_list)
-        for index_no in valid_ids[STATUS_START : STATUS_LIMIT + STATUS_START]:
+        visible_ids = valid_ids[STATUS_START : STATUS_LIMIT + STATUS_START]
+        # Count matches across the entire file list, but retain only names
+        # that can affect this page. Large batches need no full basename index.
+        basenames = dict.fromkeys(
+            (os.path.basename(file_list[file_id]).casefold() for file_id in visible_ids),
+            0,
+        )
+        for name in file_list:
+            folded = os.path.basename(name).casefold()
+            if folded in basenames:
+                basenames[folded] += 1
+        for index_no in visible_ids:
             status = batch_queue.get(index_no)
             folder, file_name = os.path.split(file_list[index_no])
-            needs_folder = basenames[file_name.casefold()] > 1
+            needs_folder = basenames.get(file_name.casefold(), 0) > 1
             if PARSE_STATUS and status != 3:
                 file_name = await qparse(file_name, ver=ver, fil=fil)
             if needs_folder and folder:

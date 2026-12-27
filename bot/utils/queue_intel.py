@@ -1,5 +1,6 @@
 """Queue ordering, duplicate matching and read-only forecasts."""
 
+import heapq
 import math
 import re
 from collections import deque
@@ -322,6 +323,7 @@ def forecast(rows, records, state=None, detail=False):
     total = duration = 0
     tiers = [0, 0, 0]
     top = []
+    unordered_top = False
     quick = getattr(state, "quick_wins_max_mb", 150)
     heavy = getattr(state, "day_night_heavy_mb", 1024)
     transfer = 1 / download_rate + output_ratio / upload_rate
@@ -335,8 +337,19 @@ def forecast(rows, records, state=None, detail=False):
         tiers[0 if mb <= quick else 2 if mb >= heavy else 1] += 1
         if detail:
             cost = (d or size / source_rate) * encode + size * transfer
-            top.append((cost, mb, str(row.get("name") or "Unknown")[:65]))
-            top = sorted(top, reverse=True)[:5]
+            item = (cost, mb, str(row.get("name") or "Unknown")[:65])
+            # Keep only five candidates in a min-heap, sorting once for display.
+            # A non-orderable legacy NaN cost needs the original sort semantics.
+            if not unordered_top and math.isnan(cost):
+                top.sort(reverse=True)
+                unordered_top = True
+            if unordered_top:
+                top.append(item)
+                top = sorted(top, reverse=True)[:5]
+            elif len(top) < 5:
+                heapq.heappush(top, item)
+            elif item > top[0]:
+                heapq.heapreplace(top, item)
         total += size
         duration += d or size / source_rate
     out = total * output_ratio
@@ -370,6 +383,6 @@ def forecast(rows, records, state=None, detail=False):
     if top:
         text += "\nLongest estimates\n" + "\n".join(
             f"{n}. {name} · {mb:.0f} MB · {cost / 60:.1f} min"
-            for n, (cost, mb, name) in enumerate(top, 1)
+            for n, (cost, mb, name) in enumerate(top if unordered_top else sorted(top, reverse=True), 1)
         )
     return text

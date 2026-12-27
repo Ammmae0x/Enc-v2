@@ -1238,7 +1238,6 @@ async def handle_queue_manage_callback(client, query):
                 denied = True
                 snap = items
             else:
-                before = QueueSnapshot()
                 meta = dict((_bot.queue_meta or {}).get(key) or {})
                 explicit = [
                     str(x).strip().lower()
@@ -1254,14 +1253,12 @@ async def handle_queue_manage_callback(client, query):
                 else:
                     meta["preset"] = chosen
                     toast = f"Job #{idx} preset → {chosen}"
-                if meta:
-                    _bot.queue_meta[key] = meta
-                else:
-                    _bot.queue_meta.pop(key, None)
                 bump_queue_version()
-                saved = await before.persist(save2db)
+                # Only this metadata row changes. Reuse the same locked
+                # queue-order snapshot for rendering after persistence.
+                saved = await persist_queue_metadata_locked(key, meta, save2db)
                 target_tok = register_qm_key(key)
-                snap = list(_bot.queue.items())
+                snap = items
         if denied:
             return await safe_callback_answer(query, "Only the owner or submitter can modify this job.", show_alert=True)
         if target_tok is None:

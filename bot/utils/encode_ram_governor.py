@@ -1,0 +1,390 @@
+"""Launch decisions and advisory runtime controls. Never reconfigure a running codec."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import os
+import stat
+import time
+from collections.abc import Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
+
+from bot.utils import telemetry
+from bot.utils.encode_ram_state import (
+    _active,
+    cooldown,
+    overlap_state,
+)
+from bot.utils.file_io import file_io
+
+MIB = 1024**2
+LOG = logging.getLogger(__name__)
+_last_reclaim = -math.inf
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    available: int
+    used: float
+    anon: float
+    file: int
+    some: float
+    full: float
+
+    @property
+    def pressure(self):
+        return self.used >= 72 or self.anon >= 65 or self.some >= 5 or self.full >= 1
+
+    @property
+    def low(self):
+        return self.used < 55 and self.anon < 45 and self.some < 1 and self.full < 0.2
+
+
+def normalize(mem):
+    try:
+        if (
+            mem.get("source") != "cgroup_v2"
+            or not mem.get("explicit_limit")
+            or not mem.get("stat_complete", True)
+        ):
+            return None
+        limit = mem.get("effective_limit_bytes") or mem["limit_bytes"]
+        pct = mem["pct"]
+        sample = Sample(
+            min(limit, mem["available_bytes"]),
+            max(pct, mem.get("pressure_pct", pct)),
+            100 * mem["stat"]["anon"] / limit,
+            mem["stat"]["file"],
+            mem["psi"]["some"]["avg10"],
+            mem["psi"]["full"]["avg10"],
+        )
+        if limit > 0 and all(
+            math.isfinite(v) and v >= 0
+            for v in (
+                sample.available,
+                sample.used,
+                sample.anon,
+                sample.file,
+                sample.some,
+                sample.full,
+            )
+        ):
+            return sample
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+        pass
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchPlan:
+    tier: str
+    reason: str
+    threads: int
+    filters: int
+    lookahead: int
+    strict: bool
+    minimum_bytes: int = 0
+
+
+def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
+    """Budget unpacked frames plus 128 MiB reserved for the bot and muxer."""
+    sample = normalize(mem)
+    cpu = max(1, math.floor(cpus or 1))
+    x264 = codec in ("libx264", "libx264rgb")
+    hevc = codec == "libx265"
+    svt = codec == "libsvtav1"
+    strict = LaunchPlan(
+        "CONSERVATIVE",
+        "pressure",
+        min(cpu, 2),
+        1,
+        8 if svt or "libaom" in codec else 12,
+        True,
+    )
+    if cooldown():
+        return LaunchPlan(
+            "CONSERVATIVE", "oom_cooldown", strict.threads, 1, strict.lookahead, True
+        )
+    if sample is None:
+        return None  # Legacy static policy for unmetered hosts.
+    if sample.pressure or sample.available < 300 * MIB:
+        return strict
+    if not (x264 or hevc or svt) or not (0 < width < 3840 and 0 < height < 2160):
+        return LaunchPlan(
+            "CONSERVATIVE",
+            "codec_or_resolution",
+            strict.threads,
+            1,
+            strict.lookahead,
+            True,
+        )
+    fmt = str(pix_fmt or "").lower()
+    planes = (
+        1.5 if "420" in fmt or fmt in ("nv12", "p010le") else 2 if "422" in fmt else 3
+    )
+    try:
+        deep = int(bit_depth or 0) > 8 or any(
+            n in fmt for n in ("10", "12", "14", "16")
+        )
+    except (TypeError, ValueError, OverflowError):
+        deep = True
+    frame = width * height * planes * (2 if deep or not fmt else 1)
+    reserve = 128 * MIB
+    # available_bytes already discounts inactive cache. Do not add file bytes again.
+    balanced_minimum = max(300 * MIB, math.ceil(frame * (32 if x264 else 48)) + reserve)
+    boost_minimum = max(480 * MIB, math.ceil(frame * (56 if x264 else 72)) + reserve)
+    if balanced_minimum > sample.available:
+        return LaunchPlan(
+            "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True
+        )
+    sd = height <= 720 and width <= 1280
+    fits = sd or (x264 and height <= 1080 and width <= 1920)
+    boost = sample.low and sample.available >= boost_minimum and fits
+    large = (mem.get("effective_limit_bytes") or mem["limit_bytes"]) > 1024 * MIB
+    if large:
+        return LaunchPlan(
+            "BOOST" if boost else "BALANCED",
+            "larger_container",
+            cpu,
+            min(cpu, 2),
+            0,
+            False,
+            boost_minimum if boost else balanced_minimum,
+        )
+    if boost:
+        threads = min(cpu, 4 if x264 else 3 if hevc else 2)
+        lookahead = (30 if sd else 24) if x264 else 20 if hevc else 16
+        return LaunchPlan(
+            "BOOST",
+            "headroom",
+            threads,
+            min(2, threads),
+            lookahead,
+            True,
+            boost_minimum,
+        )
+    return LaunchPlan(
+        "BALANCED",
+        "moderate_headroom" if fits else "resolution",
+        min(cpu, 2),
+        1,
+        18 if sd and x264 else strict.lookahead,
+        True,
+        balanced_minimum,
+    )
+
+
+@dataclass(slots=True)
+class RuntimeHooks:
+    decisions: dict
+    hold: Callable
+    sample: Callable
+    source: str
+    output: str
+    resume: Callable | None = None
+
+
+runtime_hooks = ContextVar("encode_ram_hooks", default=None)
+
+
+def _position(pid, info):
+    """Read an offset only for an FD that still names the same local file."""
+    root = f"/proc/{pid}"
+    with os.scandir(root + "/fd") as entries:
+        for entry in entries:
+            try:
+                if not os.path.samestat(info, entry.stat()):
+                    continue
+                with open(f"{root}/fdinfo/{entry.name}", encoding="ascii") as stream:
+                    for line in stream:
+                        if line.startswith("pos:") and os.path.samestat(
+                            info, os.stat(entry.path)
+                        ):
+                            return min(info.st_size, max(0, int(line.split()[1])))
+            except (OSError, ValueError, IndexError):
+                continue
+    return None
+
+
+class FileAdvice:
+    """Track a sliding window and avoid repeatedly advising the same pages."""
+
+    __slots__ = ("ahead", "identity", "path", "shed")
+
+    def __init__(self, path):
+        self.path = str(path or "")
+        self.identity = None
+        self.ahead = self.shed = 0
+
+    def apply(self, pid, window=0):
+        if not self.path or not hasattr(os, "posix_fadvise"):
+            return 0
+        try:
+            if self.path.startswith("/dev/shm/") or not stat.S_ISREG(
+                os.lstat(self.path).st_mode
+            ):
+                return 0
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    return 0
+                pos = _position(pid, info)
+                if pos is None:
+                    return 0
+                identity = (info.st_dev, info.st_ino)
+                if identity != self.identity:
+                    self.identity, self.ahead, self.shed = identity, 0, 0
+                if window:
+                    end = min(info.st_size, pos + window)
+                    if end <= self.ahead and self.ahead - end < window:
+                        return 0
+                    start = max(pos, self.ahead) if self.ahead < end else pos
+                    if start >= end:
+                        return 0
+                    os.posix_fadvise(fd, pos, end - pos, os.POSIX_FADV_SEQUENTIAL)
+                    os.posix_fadvise(fd, start, end - start, os.POSIX_FADV_WILLNEED)
+                    self.ahead = end
+                    return end - start
+                end = max(0, pos - 4 * MIB) // 4096 * 4096
+                if end > self.shed:
+                    os.posix_fadvise(
+                        fd, self.shed, end - self.shed, os.POSIX_FADV_DONTNEED
+                    )
+                    self.shed = end
+                self.ahead = 0
+            finally:
+                os.close(fd)
+        except (OSError, AttributeError, ValueError, TypeError, OverflowError):
+            pass
+        return 0
+
+
+class EncodeRamGovernor:
+    def __init__(self, pid, hooks=None):
+        self.pid = pid
+        self.hooks = hooks
+        self.input = FileAdvice(hooks.source if hooks else "")
+        self.output = FileAdvice(hooks.output if hooks else "")
+        self.state = "MODERATE"
+        self.pending = None
+        self.hold = None
+        self.metrics = {
+            k: v
+            for k, v in (hooks.decisions if hooks else {}).items()
+            if k
+            in (
+                "ram_launch_tier",
+                "ram_launch_reason",
+                "ram_effective_threads",
+                "ram_filter_threads",
+                "ram_lookahead",
+                "ram_shm_staged",
+                "ram_pools",
+                "ram_frame_threads",
+                "ram_lookahead_threads",
+                "ram_lp",
+            )
+        }
+        self.metrics.update(
+            ram_governor_state=self.state, ram_pressure_events=0, ram_read_ahead_mb=0
+        )
+
+    def transition(self, sample):
+        target = "MODERATE"
+        if sample is None:
+            self.pending = None
+            if self.state == "PRESSURE":
+                return
+        elif sample.pressure:
+            target = "PRESSURE"
+        elif sample.low and not cooldown():
+            target = "LOW_USAGE"
+        ranks = ("PRESSURE", "MODERATE", "LOW_USAGE")
+        if ranks.index(target) > ranks.index(self.state) and self.pending != target:
+            self.pending = target
+            return
+        self.pending = None
+        if self.state != target:
+            self.state = target
+            self.metrics["ram_governor_state"] = target
+            self.metrics["ram_pressure_events"] += int(target == "PRESSURE")
+            LOG.info("encode_ram state=%s", target, extra={"ram_state": target})
+
+    async def release(self):
+        if self.hold is not None:
+            hold, self.hold = self.hold, None
+            await hold.__aexit__(None, None, None)
+
+    async def tick(self, mem):
+        global _last_reclaim
+        sample = normalize(mem)
+        previous = self.state
+        self.transition(sample)
+        self.metrics.update(
+            ram_available_mb=sample.available // MIB if sample else None,
+            ram_oom_cooldown_s=cooldown(),
+            ram_read_ahead_mb=0,
+        )
+        if self.state != "PRESSURE":
+            await self.release()
+        if not sample:
+            return
+        if self.state == "LOW_USAGE" and overlap_state() != "PRESSURE":
+            if previous != self.state and self.hooks and self.hooks.resume:
+                await self.hooks.resume()
+            window = (
+                32 if sample.available >= 640 * MIB and sample.file < 256 * MIB else 16
+            )
+            if sample.available >= 300 * MIB:
+                advised = await file_io(self.input.apply, self.pid, window * MIB)
+                self.metrics["ram_read_ahead_mb"] = advised // MIB
+        elif self.state == "PRESSURE":
+            if self.hooks and self.hold is None:
+                hold = self.hooks.hold()
+                try:
+                    await hold.__aenter__()
+                    self.hold = hold
+                except RuntimeError:
+                    pass  # Unknown transfer ownership. The shared admission guard still applies.
+            await file_io(self.input.apply, self.pid)
+            await file_io(self.output.apply, self.pid)
+            now = time.monotonic()
+            if now - _last_reclaim >= 15:
+                _last_reclaim = now
+                await asyncio.to_thread(
+                    telemetry.reclaim_memory, reason="mid_encode_pressure"
+                )
+
+    async def run(self):
+        _active[self] = self.metrics
+        expected = time.monotonic()
+        try:
+            while True:
+                try:
+                    lag = max(0, time.monotonic() - expected) * 1000
+                    mem = await asyncio.to_thread(telemetry.read_container_memory)
+                    await self.tick(mem)
+                    if self.hooks:
+                        self.hooks.decisions.update(self.metrics)
+                        await file_io(self.hooks.sample, mem, lag, self.pid)
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    ArithmeticError,
+                    AttributeError,
+                    TypeError,
+                    KeyError,
+                ):
+                    self.transition(None)
+                    LOG.debug("Encode RAM sampling unavailable")
+                now = time.monotonic()
+                expected = max(now, expected + 2.5)
+                await asyncio.sleep(expected - now)
+        finally:
+            _active.pop(self, None)
+            await self.release()

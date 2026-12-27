@@ -314,8 +314,12 @@ function renderPipelineStage(kind, number, label, stage) {
  const stageName = kind === "encode" ? stage.name : stage.display_name;
  if (stageName) card.append(el("div", "stage-file", stageName));
  const scan = nsfwScanLabel(stage.nsfw_scan);
- if (stage.preset || stage.codec || stage.category === "nsfw" || scan) {
+ if (stage.ram?.ram_launch_tier || stage.preset || stage.codec || stage.category === "nsfw" || scan) {
   const badges = el("div", "stage-badges");
+  if (stage.ram?.ram_launch_tier) {
+   const ram = stage.ram;
+   badges.append(el("span", "pill info", ram.ram_launch_tier + " · " + ram.ram_launch_reason + " · " + ram.ram_governor_state + " · " + ram.ram_effective_threads + " threads"));
+  }
   if (stage.preset) badges.append(el("span", "pill info", stage.preset));
   if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
   if (stage.category === "nsfw") badges.append(el("span", "pill crit", "🔞 NSFW"));

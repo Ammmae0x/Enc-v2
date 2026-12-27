@@ -1,0 +1,10 @@
+# Keep repository-wide checks aligned with the Python 3.13 CI gates.
+# The dashboard and RAM/lifecycle checks use Ruff's full isolated defaults in CI.
+target-version = "py313"
+
+[lint]
+select = ["E9", "F63", "F7", "F82", "F401", "F841", "E713", "E714"]
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["F401"]
+"scripts/verify_production_live.py" = ["F401"] # Imports check dependency availability.

@@ -9,7 +9,7 @@ from bot.config import _bot
 from bot.utils.queue_utils import QueueSnapshot, bump_queue_version
 
 
-@dataclass
+@dataclass(slots=True)
 class RunningStage:
     job: object
     stage: str

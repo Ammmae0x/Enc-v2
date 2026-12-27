@@ -352,6 +352,9 @@ def overview():
             "category": "nsfw" if getattr(encoder, "content_category", None) == "nsfw" else None,
         }
         row = stages["encode"]
+        metrics = getattr(getattr(encoder, "ram_governor", None), "metrics", None)
+        if isinstance(metrics, dict):
+            row["ram"] = metrics.copy()
         scan = _nsfw_scan_summary(encoder, current)
         if scan is not None:
             row["nsfw_scan"] = scan

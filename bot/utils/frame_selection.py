@@ -1,5 +1,6 @@
 """Select a frame before rendering overlays, without touching borrowed files."""
 
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import json
 import math
@@ -106,7 +107,7 @@ async def extract_video_chapters(
         pass
     proc = None
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_child(asyncio.create_subprocess_exec,
             "ffprobe",
             "-v",
             "quiet",
@@ -125,26 +126,7 @@ async def extract_video_chapters(
         payload = json.loads(stdout.decode("utf-8", errors="replace"))
     except BaseException as exc:
         if proc is not None:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            # Drain only after stopping an oversized/cancelled probe. Do
-            # not return while its pipe or child process is still active.
-            cleanup = asyncio.create_task(proc.communicate())
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                completion = asyncio.gather(cleanup, return_exceptions=True)
-                while not completion.done():
-                    try:
-                        await asyncio.shield(completion)
-                    except asyncio.CancelledError:
-                        continue
-                raise
-            except Exception:
-                await proc.wait()
+            await reap_child(proc, drain=True)
         if not isinstance(exc, Exception):
             raise
         return []

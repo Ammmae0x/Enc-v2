@@ -29,7 +29,7 @@ async def _advise_downloaded_file_cache(path: str | None, *, file_size: int | No
         return False
 
 
-@dataclass
+@dataclass(slots=True)
 class _VolumeNeed:
     path: str
     planned_bytes: int = 0
@@ -37,7 +37,7 @@ class _VolumeNeed:
     media: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _DiskReservation:
     path: str
     base_gb: float

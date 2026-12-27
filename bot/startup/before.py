@@ -386,6 +386,10 @@ try:
 except Exception as _pf_exc:
     LOGS.debug(f"[PrefetchManager] Boot staging cleanup skipped: {_pf_exc}")
 
+from bot.utils.encode_staging import sweep_staging
+
+sweep_staging()
+
 No_Flood = {}
 
 

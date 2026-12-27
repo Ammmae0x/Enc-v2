@@ -1,4 +1,5 @@
 from bot.utils.file_io import file_io
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import os
 import re
@@ -22,7 +23,7 @@ from bot.utils.bot_utils import (
     get_codec,
     hbs,
     stdr,
-    sync_to_async,
+    sync_to_async,  # noqa: F401  - compatibility import
 )
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.callback_protocol import register_job_token, safe_display_name
@@ -161,7 +162,12 @@ async def kill_all_active_encoders(grace_timeout: float = 10.0):
     try:
         await asyncio.gather(*(enc._force_kill(grace_timeout=grace_timeout) for enc in active), return_exceptions=True)
     finally:
+        governors = [getattr(enc, "_ram_task", None) for enc in active]
+        governors = [task for task in governors if isinstance(task, asyncio.Task)]
+        for task in governors:
+            task.cancel()
         _ACTIVE_ENCODERS.clear()
+        await asyncio.gather(*governors, return_exceptions=True)
     return len(active)
 
 
@@ -190,9 +196,9 @@ class Encoder:
         self.log_enc_id = f"{log_cid}:{log_mid}" if (self.log_msg and log_cid and log_mid) else None
         self._total_duration = float(duration) if duration else 0.0
         self.operation = operation
-        self._stderr_head = []    # Preserved opening banner/header bytes
+        self._stderr_head = bytearray()    # Preserved opening banner/header bytes
         self._stderr_head_bytes = 0
-        self._stderr_chunks = []  # Rolling stderr tail
+        self._stderr_chunks = bytearray()  # Rolling stderr tail
         self._stderr_total = 0    # Total bytes received
         self._start_time = None
         self._first_output_time = None  # When FFmpeg first produced output
@@ -310,7 +316,7 @@ class Encoder:
             exec_args = apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(actual_args))
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_args)} progress_injected={progress_injected}")
-            process = await asyncio.create_subprocess_exec(
+            process = await spawn_child(asyncio.create_subprocess_exec,
                 *[str(a) for a in exec_args],
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -324,7 +330,7 @@ class Encoder:
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_cmd)} progress_injected={progress_injected}")
 
-            process = await asyncio.create_subprocess_shell(
+            process = await spawn_child(asyncio.create_subprocess_shell,
                 exec_cmd,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -350,6 +356,10 @@ class Encoder:
         self._stdout_task = asyncio.create_task(self._read_stdout_stream())
         self._stderr_task = asyncio.create_task(self._read_stderr_stream())
         self._watchdog_task = asyncio.create_task(self._watchdog())
+        from bot.utils.encode_ram_governor import EncodeRamGovernor, runtime_hooks
+
+        self.ram_governor = EncodeRamGovernor(process.pid, runtime_hooks.get())
+        self._ram_task = asyncio.create_task(self.ram_governor.run(), name="encode-ram")
         return process
 
     async def _read_stdout_stream(self):
@@ -368,13 +378,12 @@ class Encoder:
                 if self._first_output_time is None:
                     self._first_output_time = self._last_output_time
                 if self._stdout_chunks_count <= 5 or (self._stdout_chunks_count % 30 == 0):
-                    snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
-                    LOGS.debug(f"[Encoder] [PROGRESS STDOUT CHUNK] pid={proc.pid} chunk={self._stdout_chunks_count} len={len(chunk)} snippet={snippet}")
+                    LOGS.debug(f"[Encoder] [PROGRESS STDOUT CHUNK] pid={proc.pid} chunk={self._stdout_chunks_count} len={len(chunk)}")
                 self._progress_parser.feed_chunk(chunk, self._progress_state)
             self._progress_parser.flush(self._progress_state)
             LOGS.debug(f"[Encoder] STDOUT reader reached EOF: pid={proc.pid} total_chunks={self._stdout_chunks_count}")
         except asyncio.CancelledError:
-            LOGS.debug(f"[Encoder] STDOUT reader cancelled: pid={proc.pid}")
+            raise
         except Exception as e:
             LOGS.error(f"[Encoder] STDOUT reader error: {e}", exc_info=True)
 
@@ -403,37 +412,34 @@ class Encoder:
                     take = head_budget - self._stderr_head_bytes
                     head_part = chunk[:take]
                     if head_part:
-                        self._stderr_head.append(head_part)
+                        self._stderr_head.extend(head_part)
                         self._stderr_head_bytes += len(head_part)
                     tail_part = chunk[take:]
                     if tail_part:
-                        self._stderr_chunks.append(tail_part)
+                        self._stderr_chunks.extend(tail_part)
                 else:
-                    self._stderr_chunks.append(chunk)
+                    self._stderr_chunks.extend(chunk)
 
                 # Parse live progress from stderr as fallback/supplement
                 updated = self._stderr_parser.feed_chunk(chunk, self._progress_state)
                 if updated:
                     self._stderr_progress_count += 1
                     if self._stderr_progress_count <= 5 or (self._stderr_progress_count % 30 == 0):
-                        snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
-                        LOGS.debug(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)} snippet={snippet}")
+                        LOGS.debug(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)}")
 
                 # Keep rolling tail bounded to tail_budget
-                tail_size = sum(len(c) for c in self._stderr_chunks)
-                while tail_size > tail_budget and len(self._stderr_chunks) > 1:
-                    removed = self._stderr_chunks.pop(0)
-                    tail_size -= len(removed)
+                if len(self._stderr_chunks) > tail_budget:
+                    del self._stderr_chunks[:-tail_budget]
 
             LOGS.debug(f"[Encoder] STDERR reader reached EOF: pid={proc.pid} total_chunks={self._stderr_chunks_count} total_bytes={self._stderr_total} progress_ticks={self._stderr_progress_count}")
         except asyncio.CancelledError:
-            LOGS.debug(f"[Encoder] STDERR reader cancelled: pid={proc.pid}")
+            raise
         except Exception as e:
             LOGS.error(f"[Encoder] STDERR reader error: {e}", exc_info=True)
 
     def _build_stderr_bytes(self) -> bytes:
-        head_raw = b"".join(self._stderr_head)
-        tail_raw = b"".join(self._stderr_chunks)
+        head_raw = bytes(self._stderr_head)
+        tail_raw = bytes(self._stderr_chunks)
         if not head_raw:
             return tail_raw
         if not tail_raw:
@@ -563,7 +569,7 @@ class Encoder:
 
     async def refresh_progress_card(self) -> None:
         """Immediately refresh inline card text and Pause/Resume buttons."""
-        event_text, log_text = self._format_progress_messages()
+        event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
         if self.event and event_text:
             try:
                 res = await tg_gate.safe_edit_message(
@@ -861,12 +867,12 @@ class Encoder:
                     self._killed_by_watchdog = True
                     await self._force_kill()
                     return
-                cpu_s = await sync_to_async(self._sample_process_tree_cpu_seconds)
-                if self._check_stall(cpu_seconds=cpu_s):
+                if await asyncio.to_thread(self._check_stall):
                     LOGS.warning(f"[Encoder] Stall watchdog triggered for enc_id={self.enc_id}")
                     await self._notify_stall()
         except asyncio.CancelledError:
-            pass
+            if asyncio.current_task().cancelling():
+                raise
         except Exception as e:
             LOGS.error(f"[Encoder] Watchdog error: {e}")
 
@@ -883,55 +889,15 @@ class Encoder:
         try:
             if self._is_paused:
                 self.resume()
-            if self.process.returncode is not None:
-                return  # Already exited
-            # Try to kill the entire process group first (POSIX only)
-            try:
-                pgid = os.getpgid(self.process.pid)
-                os.killpg(pgid, signal.SIGTERM)
-                try:
-                    await asyncio.wait_for(self.process.wait(), timeout=grace)
-                except asyncio.CancelledError:
-                    try:
-                        os.killpg(pgid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError, OSError):
-                        pass
-                    raise
-                except (TimeoutError, Exception):
-                    # Force kill the entire group
-                    os.killpg(pgid, signal.SIGKILL)
-                    await asyncio.wait_for(self.process.wait(), timeout=2.0)
+            if self.process.returncode is not None and not any(
+                task and not task.done() for task in (self._stdout_task, self._stderr_task)
+            ):
                 return
-            except asyncio.CancelledError:
-                raise
-            except (ProcessLookupError, PermissionError, OSError):
-                # Process already dead, or we can't get pgid —
-                # fall back to direct kill
-                pass
-            except Exception:
-                pass
-            # Fallback: kill the shell directly (may leave orphan)
-            try:
-                self.process.terminate()
-                try:
-                    await asyncio.wait_for(self.process.wait(), timeout=min(5.0, grace))
-                except asyncio.CancelledError:
-                    try:
-                        self.process.kill()
-                    except (ProcessLookupError, Exception):
-                        pass
-                    raise
-                except (TimeoutError, Exception):
-                    self.process.kill()
-                    await asyncio.wait_for(self.process.wait(), timeout=2.0)
-            except asyncio.CancelledError:
-                raise
-            except (ProcessLookupError, Exception):
-                pass
+            await reap_child(self.process, grace=grace, readers=(
+                getattr(self, "_stdout_task", None), getattr(self, "_stderr_task", None)
+            ))
         except ProcessLookupError:
             pass
-        except Exception as e:
-            LOGS.error(f"[Encoder] Error killing process: {e}")
 
     def _compute_eta_seconds(
         self, processed_s: float, elapsed_s: float
@@ -961,7 +927,9 @@ class Encoder:
         final = is_final and rc == 0
         if not final and (pct_val is None or pct_val < 2.0):
             return None
-        current_bytes = (self._get_output_file_bytes() if final else 0) or state.total_size or self._get_output_file_bytes()
+        current_bytes = (self._get_output_file_bytes() or state.total_size or 0) if final else (
+            state.total_size or self._get_output_file_bytes()
+        )
         if current_bytes <= 0:
             return None
         projected_bytes = current_bytes if final else state.estimated_output_bytes(self._total_duration)
@@ -1163,7 +1131,7 @@ class Encoder:
                 if (event_failed or not self.event) and (log_failed or not self.log_msg):
                     break
 
-                event_text, log_text = self._format_progress_messages()
+                event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
 
                 elapsed_s = self._get_active_elapsed_seconds()
                 eta_sec = self._compute_eta_seconds(processed_s, elapsed_s)
@@ -1265,7 +1233,8 @@ class Encoder:
                         LOGS.warning(f"[Encoder] TELEGRAM LOG PROGRESS EDIT FAILED: {e}")
 
         except asyncio.CancelledError:
-            pass
+            if asyncio.current_task().cancelling():
+                raise
         except Exception as e:
             LOGS.error(f"[Encoder] Progress updater error: {e}")
 
@@ -1276,7 +1245,7 @@ class Encoder:
         if not self.event and not self.log_msg:
             return
         try:
-            event_text, log_text = self._format_progress_messages(is_final=True)
+            event_text, log_text = await asyncio.to_thread(self._format_progress_messages, is_final=True)
             if self.event and event_text:
                 LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT START")
                 res = await tg_gate.safe_edit_message(
@@ -1328,6 +1297,10 @@ class Encoder:
             self._callback_called = True
             self._input_file = dl
             self._output_file = en
+            governor = getattr(self, "ram_governor", None)
+            if governor and governor.hooks is None:
+                governor.input.path = str(dl or "")
+                governor.output.path = str(en or "")
             self._input_bytes = 0
             if dl:
                 try:
@@ -1362,7 +1335,7 @@ class Encoder:
                 except Exception:
                     pass
 
-            event_text, log_text = self._format_progress_messages()
+            event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
 
             if event:
                 try:
@@ -1431,23 +1404,19 @@ class Encoder:
         tasks = [
             t
             for t in (
+                getattr(self, "_ram_task", None),
                 getattr(self, "_updater_task", None),
                 getattr(self, "_watchdog_task", None),
                 getattr(self, "_stdout_task", None),
                 getattr(self, "_stderr_task", None),
             )
-            if t and not t.done()
+            if t and t is not asyncio.current_task()
         ]
         for task in tasks:
-            task.cancel()
+            if not task.done():
+                task.cancel()
         try:
-            for task in tasks:
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-                except Exception:
-                    pass
+            await asyncio.gather(*tasks, return_exceptions=True)
         finally:
             if getattr(self, "enc_id", None):
                 unregister_encoder(self.enc_id)

@@ -81,6 +81,8 @@ def _read_cgroup_stat_map(path: str, keys: tuple[str, ...] = _CGROUP_V2_STAT_KEY
             result[k] = max(0, int(_read_cgroup_stat_value(path, k) or 0))
         return result
     wanted = set(keys)
+    if keys == _CGROUP_V2_STAT_KEYS:
+        result["_complete"] = 0
     try:
         if not os.path.isfile(path):
             return result
@@ -90,6 +92,9 @@ def _read_cgroup_stat_map(path: str, keys: tuple[str, ...] = _CGROUP_V2_STAT_KEY
                 if len(parts) >= 2 and parts[0] in wanted:
                     try:
                         result[parts[0]] = max(0, int(parts[1]))
+                        wanted.discard(parts[0])
+                        if keys == _CGROUP_V2_STAT_KEYS and not ({"anon", "file"} & wanted):
+                            result["_complete"] = 1
                     except (ValueError, TypeError):
                         pass
     except OSError:
@@ -197,6 +202,8 @@ def require_encode_probe_headroom(memory: dict[str, Any], minimum_mb: int = 128)
 def _attach_smoothed_pressure(key: tuple[str, str, bool], row: dict[str, Any]) -> dict[str, Any]:
     raw_p = float(row.get("pressure_pct", row.get("pct", 0.0)) or 0.0)
     with _mem_cache_lock:
+        if key not in _mem_ewma_pressure and len(_mem_ewma_pressure) >= 16:
+            _mem_ewma_pressure.pop(next(iter(_mem_ewma_pressure)))
         prev = _mem_ewma_pressure.get(key)
         smoothed = raw_p if prev is None else (0.35 * raw_p + 0.65 * prev)
         _mem_ewma_pressure[key] = smoothed
@@ -293,6 +300,7 @@ def read_container_memory(
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
                 "explicit_limit": finite_limit,
+                "stat_complete": bool(stat_map.pop("_complete", 1)),
                 "stat": stat_map,
                 "events": events,
                 "peak_bytes": peak_b,
@@ -378,8 +386,8 @@ def read_container_memory(
 
     if use_cache:
         with _mem_cache_lock:
-            if len(_mem_cache) > 16:
-                _mem_cache.clear()
+            if cache_key not in _mem_cache and len(_mem_cache) >= 16:
+                _mem_cache.pop(next(iter(_mem_cache)))
             _mem_cache[cache_key] = (now_mono, dict(result))
     return result
 
@@ -574,7 +582,10 @@ def is_low_ram_container() -> bool:
 
 def should_serialize_stage3() -> bool:
     """Return True when Stage 3 heavy FFmpeg/Pillow work should serialize and gate on RAM."""
-    return is_low_ram_container()
+    from bot.utils.encode_ram_state import overlap_state
+
+    state = overlap_state()
+    return state == "PRESSURE" or (state != "LOW_USAGE" and is_low_ram_container())
 
 
 def _norm_cache_advice_key(path: str) -> str:
@@ -584,7 +595,7 @@ def _norm_cache_advice_key(path: str) -> str:
         return str(path)
 
 
-@dataclass
+@dataclass(slots=True)
 class Stage3CacheAdvice:
     """Advisory clean page-cache eviction state for a completed job's local files."""
 
@@ -759,10 +770,11 @@ async def wait_for_stage3_ram_gate(
           that is safe for bounded single-frame sequential gallery extraction.
         - `False`: tight or OOM-critical pressure; defer the task.
     """
-    if not should_serialize_stage3():
-        return True
     import asyncio
     import logging
+
+    if not await asyncio.to_thread(should_serialize_stage3) and not await asyncio.to_thread(is_low_ram_container):
+        return True
 
     log = logging.getLogger(__name__)
     deadline = time.monotonic() + max(0.0, float(max_wait_s))
@@ -773,7 +785,7 @@ async def wait_for_stage3_ram_gate(
     while True:
         # Lack of an encoder is not proof of free RAM: an STT worker, a
         # prior file cache burst, or another stage may still own the budget.
-        mem = read_container_memory(require_explicit_limit=True)
+        mem = await asyncio.to_thread(read_container_memory, require_explicit_limit=True)
         pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
         avail = mem.get("available_bytes")
         if avail is None:
@@ -979,6 +991,8 @@ def read_container_cpu_percent(
         usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
         if usage_usec is not None:
             now = time.monotonic()
+            if key not in _prev_cpu_samples and len(_prev_cpu_samples) >= 16:
+                _prev_cpu_samples.pop(next(iter(_prev_cpu_samples)))
             prev = _prev_cpu_samples.get(key)
             if prev is None or usage_usec < prev[0] or now < prev[1]:
                 _prev_cpu_samples[key] = (usage_usec, now, None)
@@ -1126,7 +1140,7 @@ def collect_health_snapshot() -> dict[str, Any]:
     db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "SQLite / Local"
     win_cfg = getattr(_bot, "encode_window", None)
     failed_raw = getattr(_bot, "failed_jobs", None)
-    failed_count = len(list(failed_raw) if failed_raw else ())
+    failed_count = len(failed_raw or ())
     flood_storm = {"active": False, "remaining_s": 0.0, "recent_events": 0, "activations": 0}
     try:
         from bot.utils.tg_gate import tg_gate
@@ -1135,7 +1149,10 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
+    from bot.utils.encode_ram_state import snapshot
+
     return {
+        "encode_ram": dict(snapshot()),
         "uptime_s": max(0.0, time.time() - botStartTime),
         "memory": mem,
         "vcpus": vcpus,
@@ -1208,6 +1225,12 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"• <b>⏱ Uptime:</b> <code>{html_escape(uptime_txt)}</code> | <b>🗄 DB:</b> <code>{html_escape(snap['db_mode'])}</code>",
     ]
 
+    ram = snap.get("encode_ram") or {}
+    if ram.get("ram_launch_tier"):
+        lines.append("• Encode RAM " + html_escape(
+            f"{ram['ram_launch_tier']} ({ram.get('ram_launch_reason')}) · {ram.get('ram_governor_state')} · "
+            f"{ram.get('ram_effective_threads')} threads"
+        ))
     # Active FFmpeg
     encs = snap["active_encoders"]
     if encs:

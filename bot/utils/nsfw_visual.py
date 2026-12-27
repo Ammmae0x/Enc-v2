@@ -1,4 +1,5 @@
 """Resource-aware, optional NSFW frame classification. No model in the bot process."""
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import importlib.util
 import json
@@ -115,8 +116,11 @@ def _bounded_number(details, key):
 def _stop_group(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    except (OSError, AttributeError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 async def _read_worker_stdout(proc):
@@ -142,32 +146,11 @@ async def _reap_worker(proc, task):
     if not task.done() or proc.returncode is None:
         _stop_group(proc)
 
-    async def finish():
-        try:
-            if not task.done():
-                await task
-            elif not task.cancelled():
-                task.exception()  # Observe an already-finished communication failure.
-        finally:
-            if proc.returncode is None:
-                await proc.wait()
-
     if task.done() and proc.returncode is not None:
-        await finish()
+        if not task.cancelled():
+            task.exception()
         return
-    cleanup = asyncio.create_task(finish())
-    try:
-        await asyncio.shield(cleanup)
-    except asyncio.CancelledError:
-        # A second cancellation must not cancel communicate() and release the
-        # serial NSFW slot while the old worker's subprocess is still cleaning up.
-        completion = asyncio.gather(cleanup, return_exceptions=True)
-        while not completion.done():
-            try:
-                await asyncio.shield(completion)
-            except asyncio.CancelledError:
-                continue
-        raise
+    await reap_child(proc, readers=(task,), stopped=True)
 
 
 def _worker_site_roots():
@@ -205,7 +188,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
     args = ("--probe-runtime", str(cap), mode) if src is None else (
         str(src), json.dumps(stamps), str(cap), mode
     )
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         sys.executable, "-I", str(_WORKER), *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True, env=_worker_environment(),
@@ -299,7 +282,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
 
 async def _prepare_model_cache(mode, timeout):
     """Download or verify a model in a small, independently reaped process."""
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         sys.executable, "-I", str(_WORKER), "--prepare-only", mode,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True, env=_worker_environment(),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bot.utils.file_io import file_io
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import json
 import math
@@ -839,7 +840,7 @@ async def inspect_local_media(path):
     probe_arg = str(path)
     if probe_arg.startswith("-"):
         probe_arg = f"./{probe_arg}"
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         "ffprobe", "-v", "error", "-protocol_whitelist", "file",
         "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,avi,flv,asf,ogg,mp3,aac,flac,wav",
         "-show_format", "-show_streams", "-show_chapters", "-of", "json", probe_arg,
@@ -858,32 +859,7 @@ async def inspect_local_media(path):
             completed = True
     finally:
         if not completed:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-
-            async def drain():
-                # Drain in chunks, including if the child exited but still
-                # has buffered output following an over-limit response.
-                while await proc.stdout.read(65536):
-                    pass
-                await proc.wait()
-
-            cleanup = asyncio.create_task(drain())
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                # Do not leave a local probe operating after its temporary
-                # source or media admission owner is released.
-                completion = asyncio.gather(cleanup, return_exceptions=True)
-                while not completion.done():
-                    try:
-                        await asyncio.shield(completion)
-                    except asyncio.CancelledError:
-                        continue
-                raise
+            await reap_child(proc, drain=True)
 
     def parse():
         return parse_ffprobe_payload(json.loads(raw), str(path))

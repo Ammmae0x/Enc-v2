@@ -618,11 +618,56 @@ def _cap_x265_pool_params(existing: str, cap: int) -> tuple[str, list[str]]:
     return ":".join(parts), changed
 
 
+def _scaled_dimensions(chain: str, width: int, height: int) -> tuple[int | None, int | None]:
+    """Recognize a single predictable scale, never evaluate FFmpeg expressions."""
+    if not width or not height or "scale=" not in chain or ";" in chain:
+        return None, None
+    from bot.utils.video_filters import _split_top_level_commas
+
+    chain = re.sub(r"^\[0:[vV](?::0)?\]|\[\w+\]$", "", chain.strip())
+    dimensions = None
+    for part in _split_top_level_commas(chain):
+        name, _, args = part.strip().partition("=")
+        if name in ("setsar", "setdar", "fps", "format", "setpts", "hflip", "vflip"):
+            continue
+        if name != "scale" or dimensions:
+            return None, None
+        fields = args.split(":")
+        if len(fields) < 2 or any(
+            not (opt.startswith("flags=") or opt == "force_original_aspect_ratio=decrease")
+            for opt in fields[2:]
+        ):
+            return None, None
+        dimensions = []
+        for field, axis, size in zip(fields[:2], "wh", (width, height)):
+            value = field.removeprefix(axis + "=").strip("'")
+            if re.fullmatch(r"-[12]|[1-9]\d{0,5}", value):
+                dimensions.append(int(value))
+                continue
+            # Built-in presets clamp to an even dimension with trunc(min(...)/2)*2.
+            match = re.fullmatch(
+                rf"trunc\(min\((?:(\d{{1,6}}),i{axis}|i{axis},(\d{{1,6}}))\)/2\)\*2", value
+            )
+            if not match:
+                return None, None
+            dimensions.append(min(size, int(match[1] or match[2])) // 2 * 2)
+    if not dimensions or max(dimensions) <= 0:
+        return None, None
+    w, h = dimensions
+    if w < 0:
+        w = math.ceil(width * h / (height * -w)) * -w
+    elif h < 0:
+        h = math.ceil(height * w / (width * -h)) * -h
+    return w, h
+
+
 def apply_cgroup_tune(
     cmd: Any,
     *,
     src_width: int = 0,
     src_height: int = 0,
+    out_width: int | None = None,
+    out_height: int | None = None,
     cgroup_mem_bytes: int | None = None,
     cgroup_vcpus: float | None = None,
     pix_fmt: str = "",
@@ -662,6 +707,8 @@ def apply_cgroup_tune(
     filter_complex_thread_val_indices: list[int] = []
     has_vf = False
     has_fc = False
+    chains = []
+    out_pix_fmt = ""
     x265_idx: int | None = None
     x264_indices: list[int] = []
     svt_idx: int | None = None
@@ -685,8 +732,14 @@ def apply_cgroup_tune(
             filter_complex_thread_val_indices.append(idx + 1)
         elif low in ("-vf", "-filter:v"):
             has_vf = True
+            if idx + 1 < len(tokens):
+                chains.append(tokens[idx + 1])
         elif low in ("-filter_complex", "-lavfi"):
             has_fc = True
+            if idx + 1 < len(tokens):
+                chains.append(tokens[idx + 1])
+        elif low == "-pix_fmt" and last_in_end <= idx < len(tokens) - 1:
+            out_pix_fmt = tokens[idx + 1]
         elif low in ("-x264-params", "-x264opts") and idx >= last_in_end and idx + 1 < len(tokens):
             x264_indices.append(idx)
         elif low == "-x265-params" and idx + 1 < len(tokens):
@@ -714,7 +767,16 @@ def apply_cgroup_tune(
     if memory is not None:
         from bot.utils.encode_ram_governor import plan_launch
 
-        plan = plan_launch(memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth)
+        if len(chains) == 1 and out_width is None and out_height is None:
+            out_width, out_height = _scaled_dimensions(chains[0], src_width, src_height)
+        if not out_pix_fmt and len(chains) == 1:
+            fmt = re.search(r"(?:^|,)format=(?:pix_fmts=)?(\w+)", chains[0])
+            if fmt:
+                out_pix_fmt = fmt[1]
+        plan = plan_launch(
+            memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth,
+            out_width=out_width, out_height=out_height, out_pix_fmt=out_pix_fmt,
+        )
     if plan:
         ultra_low_ram = plan.strict
         vcpus = plan.threads
@@ -870,6 +932,9 @@ def apply_cgroup_tune(
     if "x265" in target_vcodec:
         frame_threads = flt_t if ultra_low_ram else min(2, vcpus)
         pools = flt_t if ultra_low_ram else vcpus
+        if plan and plan.strict:
+            pools = min(plan.pools, vcpus)
+            frame_threads = min(plan.frame_threads, vcpus)
         cap_map = {}
         x265_defaults = [("pools", str(pools))]
         if ultra_low_ram:
@@ -906,7 +971,7 @@ def apply_cgroup_tune(
             notes.append(f"x265:{params_str}")
 
     if "svtav1" in target_vcodec:
-        svt_lp = flt_t if ultra_low_ram else vcpus
+        svt_lp = 1 if ultra_low_ram and not boost else vcpus
         svt_defaults = [("lp", str(svt_lp))]
         svt_caps = {"lp": svt_lp}
         if ultra_low_ram:

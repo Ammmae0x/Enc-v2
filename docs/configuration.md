@@ -229,13 +229,19 @@ Check `/health` or the dashboard’s encode card to see the launch tier, decisio
 
 | Launch tier | Selection |
 |---|---|
-| `BOOST` | At least 480 MiB available, low usage, calm pressure and room for the estimated buffers. Up to 1080p for x264 or 720p for x265 and SVT-AV1. |
-| `BALANCED` | At least 300 MiB available and room for moderate buffering. |
+| `BOOST` | At least 380 MiB available, low usage and room for the estimated buffers. Up to 1080p for x264 and 8-bit x265, or 720p for 10-bit x265 and SVT-AV1. |
+| `BALANCED` | At least 260 MiB available and room for moderate buffering. |
 | `CONSERVATIVE` | Pressure, insufficient headroom, large or uncertain frame requirements, unsupported acceleration profile or OOM cooldown. |
+
+The decoder budget uses the source dimensions. A recognized downscale reduces the encoder budget. A 4K source always keeps conservative limits. With at least 320 MiB available in either accelerated tier, x265 can use up to four CPU workers for parallel rows. It still encodes one frame at a time unless an 8-bit job at 720p or below qualifies for `BOOST`. Smaller explicit thread limits take precedence.
 
 The bot falls back to static limits when cgroup v2 memory statistics or pressure stall information (PSI) are unavailable. A detected OOM starts a ten-minute cooldown in the running bot process. Automatic retries retain the existing low-memory profiles.
 
-Every 2.5 seconds the governor checks whether upcoming input pages can be read ahead. It backs off immediately when usage rises and requires two consecutive readings before increasing concurrency. At 72% usage, 65% anonymous memory, or high PSI it holds background prefetch, serializes new heavy preview work and requests eviction of consumed cache pages. Kernel cache advice is best effort. Codec settings stay fixed while FFmpeg runs.
+The governor samples memory every 2.5 seconds. It backs off immediately and requires two consecutive readings before increasing concurrency. Codec settings stay fixed while FFmpeg runs.
+
+- `LOW_USAGE` requires usage below 68%, combined anonymous and shared memory below 52% and ten-second PSI averages below 1.5% for some stalls and 0.3% for full stalls. With at least 300 MiB available the governor requests 24 MiB of read-ahead. The window grows to 48 MiB when at least 450 MiB is available and file cache is below 320 MiB.
+- `PRESSURE` starts below 300 MiB available or at 80% usage, 70% combined anonymous and shared memory, 5% some stalls or 1% full stalls. The governor holds background prefetch, serializes new heavy preview work and asks the kernel to evict consumed cache pages. Output requests cover at least 16 MiB and leave the most recent 4 MiB untouched.
+- `MODERATE` stops read-ahead requests.
 
 Tmpfs copies count against the cgroup limit. Staging requires at least 384 MiB free and at least 3.5 times the input size plus 256 MiB. The bot also checks free tmpfs space and verifies the launch budget after copying. It preserves the original file for retries and removes private copies at attempt exit or during the next startup sweep. Set `ENCODE_SHM_ENABLED=False` to disable copies independently.
 

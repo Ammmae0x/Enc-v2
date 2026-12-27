@@ -37,10 +37,13 @@ class Sample:
 
     @property
     def pressure(self):
+        return self.available < _MIN_ACTIVE_HEADROOM or self.memory_stressed
+
+    @property
+    def memory_stressed(self):
         return (
-            self.available < _MIN_ACTIVE_HEADROOM
-            or self.used >= 72
-            or self.non_reclaimable >= 65
+            self.used >= 80
+            or self.non_reclaimable >= 70
             or self.some >= 5
             or self.full >= 1
         )
@@ -49,10 +52,10 @@ class Sample:
     def low(self):
         return (
             self.available >= _MIN_ACTIVE_HEADROOM
-            and self.used < 55
-            and self.non_reclaimable < 45
-            and self.some < 1
-            and self.full < 0.2
+            and self.used < 68
+            and self.non_reclaimable < 52
+            and self.some < 1.5
+            and self.full < 0.3
         )
 
 
@@ -107,9 +110,23 @@ class LaunchPlan:
     lookahead: int
     strict: bool
     minimum_bytes: int = 0
+    pools: int = 1
+    frame_threads: int = 1
 
 
-def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
+def plan_launch(
+    mem,
+    cpus,
+    codec,
+    width,
+    height,
+    pix_fmt="",
+    bit_depth=0,
+    *,
+    out_width=None,
+    out_height=None,
+    out_pix_fmt="",
+):
     """Budget unpacked frames plus 128 MiB reserved for the bot and muxer."""
     sample = normalize(mem)
     cpu = max(1, math.floor(cpus or 1))
@@ -130,7 +147,10 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
         )
     if sample is None:
         return None  # Legacy static policy for unmetered hosts.
-    if sample.pressure:
+    large = (mem.get("effective_limit_bytes") or mem["limit_bytes"]) > 1024 * MIB
+    balanced_floor, boost_floor = (300, 480) if large else (260, 380)
+    # A bounded launch may fit even when runtime overlap must stay paused.
+    if sample.memory_stressed or sample.available < balanced_floor * MIB:
         return strict
     if not (x264 or hevc or svt) or not (0 < width < 3840 and 0 < height < 2160):
         return LaunchPlan(
@@ -151,19 +171,28 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
         )
     except (TypeError, ValueError, OverflowError):
         deep = True
-    frame = width * height * planes * (2 if deep or not fmt else 1)
-    reserve = 128 * MIB
-    # available_bytes already discounts inactive cache. Do not add file bytes again.
-    balanced_minimum = max(300 * MIB, math.ceil(frame * (32 if x264 else 48)) + reserve)
-    boost_minimum = max(480 * MIB, math.ceil(frame * (56 if x264 else 72)) + reserve)
+    enc_width = min(width, out_width) if out_width and out_width > 0 else width
+    enc_height = min(height, out_height) if out_height and out_height > 0 else height
+    src_frame = width * height * planes * (2 if deep or not fmt else 1)
+    deep = deep or any(n in out_pix_fmt for n in ("10", "12", "14", "16"))
+    enc_frame = enc_width * enc_height * planes * (2 if deep or not fmt else 1)
+
+    def minimum(floor, frames):
+        # Keep twelve full-size decoder surfaces even when scaling down.
+        # Preserve the original total frame allowance for unscaled video.
+        budget = 12 * src_frame + (frames - 12) * enc_frame
+        return max(floor * MIB, math.ceil(budget) + 128 * MIB)
+
+    balanced_minimum = minimum(balanced_floor, 32 if x264 else 48)
+    boost_minimum = minimum(boost_floor, 56 if x264 else 72)
     if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True
         )
-    sd = height <= 720 and width <= 1280
-    fits = sd or (x264 and height <= 1080 and width <= 1920)
+    sd = enc_height <= 720 and enc_width <= 1280
+    hd = enc_height <= 1080 and enc_width <= 1920
+    fits = sd or (hd and (x264 or (hevc and not deep)))
     boost = sample.low and sample.available >= boost_minimum and fits
-    large = (mem.get("effective_limit_bytes") or mem["limit_bytes"]) > 1024 * MIB
     if large:
         return LaunchPlan(
             "BOOST" if boost else "BALANCED",
@@ -174,9 +203,18 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
             False,
             boost_minimum if boost else balanced_minimum,
         )
+    # WPP workers share a frame. Budget additional concurrent frames separately.
+    wpp = hevc and sample.available >= 320 * MIB
+    threads = min(cpu, 4 if wpp else 2)
+    if wpp:
+        balanced_minimum = max(balanced_minimum, 320 * MIB)
     if boost:
-        threads = min(cpu, 4 if x264 else 3 if hevc else 2)
-        lookahead = (30 if sd else 24) if x264 else 20 if hevc else 16
+        if svt:
+            threads = min(cpu, 3)
+            lookahead = 10 if deep else 12
+        else:
+            threads = min(cpu, 4)
+            lookahead = 14 if hevc and (deep or not sd) else 16
         return LaunchPlan(
             "BOOST",
             "headroom",
@@ -185,15 +223,18 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
             lookahead,
             True,
             boost_minimum,
+            pools=threads if wpp else 1,
+            frame_threads=min(2, threads) if hevc and sd and not deep else 1,
         )
     return LaunchPlan(
         "BALANCED",
         "moderate_headroom" if fits else "resolution",
-        min(cpu, 2),
+        threads,
         1,
         18 if sd and x264 else strict.lookahead,
         True,
         balanced_minimum,
+        pools=threads if wpp else 1,
     )
 
 
@@ -239,7 +280,7 @@ class FileAdvice:
         self.identity = None
         self.ahead = self.shed = 0
 
-    def apply(self, pid, window=0):
+    def apply(self, pid, window=0, min_shed=1):
         if not self.path or not hasattr(os, "posix_fadvise"):
             return 0
         try:
@@ -270,7 +311,7 @@ class FileAdvice:
                     self.ahead = end
                     return end - start
                 end = max(0, pos - 4 * MIB) // 4096 * 4096
-                if end > self.shed:
+                if end - self.shed >= min_shed:
                     os.posix_fadvise(
                         fd, self.shed, end - self.shed, os.POSIX_FADV_DONTNEED
                     )
@@ -357,7 +398,7 @@ class EncodeRamGovernor:
             if previous != self.state and self.hooks and self.hooks.resume:
                 await self.hooks.resume()
             window = (
-                32 if sample.available >= 640 * MIB and sample.file < 256 * MIB else 16
+                48 if sample.available >= 450 * MIB and sample.file < 320 * MIB else 24
             )
             if sample.available >= _MIN_ACTIVE_HEADROOM:
                 advised = await file_io(self.input.apply, self.pid, window * MIB)
@@ -371,7 +412,7 @@ class EncodeRamGovernor:
                 except RuntimeError:
                     pass  # Unknown transfer ownership. The shared admission guard still applies.
             await file_io(self.input.apply, self.pid)
-            await file_io(self.output.apply, self.pid)
+            await file_io(self.output.apply, self.pid, min_shed=16 * MIB)
             now = time.monotonic()
             if now - _last_reclaim >= 15:
                 _last_reclaim = now

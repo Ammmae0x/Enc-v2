@@ -86,7 +86,7 @@ def reset_cooldown(monkeypatch):
 @pytest.mark.parametrize("gib", [1, 2, 4])
 @pytest.mark.parametrize("height", [480, 720, 1080, 2160])
 @pytest.mark.parametrize("codec", ["libx264", "libx265", "libsvtav1", "libaom-av1"])
-@pytest.mark.parametrize("used", [30, 60, 74])
+@pytest.mark.parametrize("used", [30, 69, 80])
 def test_launch_matrix(gib, height, codec, used):
     row = {}
     cmd = ["ffmpeg", "-i", "test.mkv", "-vf", "scale=640:-2", "-c:v", codec, "out.mkv"]
@@ -99,8 +99,8 @@ def test_launch_matrix(gib, height, codec, used):
         memory=memory(gib, used),
         decisions=row,
     )
-    strict = height >= 2160 or used >= 72 or codec == "libaom-av1"
-    boost = used == 30 and (height <= 720 or codec == "libx264")
+    strict = height >= 2160 or used >= 80 or codec == "libaom-av1"
+    boost = used == 30  # The encoder sees the 640-wide downscale.
     assert row["ram_launch_tier"] == (
         "CONSERVATIVE" if strict else "BOOST" if boost else "BALANCED"
     )
@@ -109,12 +109,12 @@ def test_launch_matrix(gib, height, codec, used):
     if strict:
         assert threads <= 2
     if gib == 1 and boost and not strict:
-        assert threads == {"libx264": 4, "libx265": 3, "libsvtav1": 2}[codec]
+        assert threads == {"libx264": 4, "libx265": 4, "libsvtav1": 3}[codec]
         assert result[result.index("-filter_threads") + 1] == "2"
         assert {
-            "libx264": "rc-lookahead=30" if height <= 720 else "rc-lookahead=24",
-            "libx265": "pools=2:frame-threads=2:rc-lookahead=20",
-            "libsvtav1": "lp=2:lookahead=16",
+            "libx264": "lookahead-threads=2:rc-lookahead=16",
+            "libx265": "pools=4:frame-threads=2:rc-lookahead=16",
+            "libsvtav1": "lp=3:lookahead=12",
         }[codec] in " ".join(result)
 
 
@@ -170,13 +170,14 @@ async def test_governor_backpressure_and_cancellation(monkeypatch):
     for pct, expected in [
         (30, "MODERATE"),
         (30, "LOW_USAGE"),
-        (55, "MODERATE"),
-        (72, "PRESSURE"),
+        (67, "LOW_USAGE"),
+        (68, "MODERATE"),
+        (79, "MODERATE"),
         (80, "PRESSURE"),
         (40, "PRESSURE"),
         (40, "LOW_USAGE"),
     ]:
-        await governor.tick(memory(used=pct))
+        await governor.tick(memory(gib=2, used=pct))
         assert governor.state == expected
     assert calls == ["pause", "mid_encode_pressure", "resume"]
     monkeypatch.setattr(telemetry, "read_container_memory", lambda: memory(some=5))
@@ -297,11 +298,11 @@ async def test_unsupported_advice_and_missing_samples(monkeypatch):
 @pytest.mark.parametrize(
     "used,available,anon,shmem,expected",
     [
-        (70, 307, 50, 17, "PRESSURE"),
+        (72, 307, 50, 21, "PRESSURE"),
         (35, 220, 25, 0, "PRESSURE"),
-        (52, 491, 35, 12, "MODERATE"),
+        (54, 491, 35, 18, "MODERATE"),
         (50, 512, 35, 5, "LOW_USAGE"),
-        (60, 409, 35, 0, "MODERATE"),
+        (60, 409, 35, 0, "LOW_USAGE"),
     ],
 )
 def test_pressure_counts_tmpfs_and_absolute_headroom(
@@ -369,3 +370,184 @@ def test_malformed_shared_memory_sample(shmem):
     mem = memory()
     mem["stat"]["shmem"] = shmem
     assert ram.normalize(mem) is None
+
+
+@pytest.mark.parametrize(
+    "available,tier,pools",
+    [
+        (259, "CONSERVATIVE", 1),
+        (260, "CONSERVATIVE", 1),  # 1080p needs more than the floor.
+        (271, "BALANCED", 1),
+        (319, "BALANCED", 1),
+        (320, "BALANCED", 4),
+        (345, "BALANCED", 4),
+        (379, "BALANCED", 4),
+        (380, "BOOST", 4),
+    ],
+)
+def test_wpp_floor(available, tier, pools):
+    mem = dict(
+        memory(used=66 if available == 345 else 60), available_bytes=available * ram.MIB
+    )
+    row = {}
+    cmd, _ = apply_cgroup_tune(
+        "ffmpeg -i in -vf setsar=1 -c:v libx265 out",
+        src_width=1920,
+        src_height=1080,
+        memory=mem,
+        cgroup_vcpus=8,
+        pix_fmt="yuv420p",
+        decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_effective_threads"] == max(2, pools)
+    assert row["ram_filter_threads"] == (2 if tier == "BOOST" else 1)
+    assert (
+        f"pools={pools}:frame-threads=1:rc-lookahead={14 if tier == 'BOOST' else 12}"
+        in cmd
+    )
+
+
+@pytest.mark.parametrize(
+    "codec,fmt,expected",
+    [
+        ("libx265", "yuv420p", "pools=4:frame-threads=2:rc-lookahead=16"),
+        ("libx265", "yuv420p10le", "pools=4:frame-threads=1:rc-lookahead=14"),
+        ("libsvtav1", "yuv420p", "lp=3:lookahead=12"),
+        ("libsvtav1", "yuv420p10le", "lp=3:lookahead=10"),
+    ],
+)
+@pytest.mark.parametrize(
+    "option,chain",
+    [
+        ("-vf", "scale=-2:720,setsar=1"),
+        ("-filter:v", "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos"),
+        ("-filter_complex", "[0:v]scale=w=1280:h=720[vout]"),
+    ],
+)
+def test_scaled_codec_caps(codec, fmt, expected, option, chain):
+    cmd, _ = apply_cgroup_tune(
+        ["ffmpeg", "-i", "in", option, chain, "-c:v", codec, "-pix_fmt", fmt, "out"],
+        src_width=1920,
+        src_height=1080,
+        pix_fmt="yuv420p",
+        memory=memory(),
+        cgroup_vcpus=6,
+    )
+    assert expected in cmd
+
+
+def test_source_budget_and_wpp_guards():
+    opts = {"out_width": 1280, "out_height": 720}
+    plan = ram.plan_launch(memory(), 4, "libx265", 1920, 1080, "yuv420p10le", **opts)
+    assert (plan.tier, plan.pools, plan.frame_threads, plan.lookahead) == (
+        "BOOST",
+        4,
+        1,
+        14,
+    )
+    larger = ram.plan_launch(memory(), 4, "libx265", 2560, 1440, "yuv420p10le", **opts)
+    assert larger.minimum_bytes > plan.minimum_bytes
+    for available, expected in [(259, "CONSERVATIVE"), (260, "BALANCED")]:
+        mem = dict(memory(), available_bytes=available * ram.MIB)
+        assert ram.plan_launch(mem, 4, "libx265", 1280, 720, "yuv420p").tier == expected
+    for mem, width, height in [(memory(), 3840, 2160), (memory(some=5), 1920, 1080)]:
+        plan = ram.plan_launch(mem, 4, "libx265", width, height, "yuv420p", **opts)
+        assert (plan.tier, plan.pools, plan.threads) == ("CONSERVATIVE", 1, 2)
+    cmd = "ffmpeg -i in -c:v libx265 -threads 1 out"
+    kwargs = dict(
+        memory=memory(),
+        cgroup_vcpus=6,
+        src_width=1920,
+        src_height=1080,
+        pix_fmt="yuv420p",
+        **opts,
+    )
+    assert (
+        "pools=1:frame-threads=1:rc-lookahead=16" in apply_cgroup_tune(cmd, **kwargs)[0]
+    )
+    encode_ram_state.record_oom()
+    assert (
+        "pools=1:frame-threads=1:rc-lookahead=12"
+        in apply_cgroup_tune(cmd.replace("-threads 1", ""), **kwargs)[0]
+    )
+
+
+@pytest.mark.parametrize(
+    "key,low,pressure",
+    [
+        ("used", 68, 80),
+        ("non_reclaimable", 52, 70),
+        ("some", 1.5, 5),
+        ("full", 0.3, 1),
+    ],
+)
+def test_sample_thresholds(key, low, pressure):
+    from dataclasses import replace
+
+    sample = ram.Sample(345 * ram.MIB, 66, 40, 0, 1.4, 0.29)
+    assert sample.low
+    assert not replace(sample, **{key: low}).low
+    assert not replace(sample, **{key: pressure - 0.01}).pressure
+    assert replace(sample, **{key: pressure}).pressure
+
+
+@pytest.mark.parametrize(
+    "available,file_mb,window", [(449, 0, 24), (450, 319, 48), (450, 320, 24)]
+)
+async def test_read_ahead_window(monkeypatch, available, file_mb, window):
+    governor = ram.EncodeRamGovernor(1)
+    mem = dict(memory(), available_bytes=available * ram.MIB)
+    mem["stat"]["file"] = file_mb * ram.MIB
+    monkeypatch.setattr(ram.FileAdvice, "apply", lambda self, pid, size: size)
+    await governor.tick(mem)
+    await governor.tick(mem)
+    assert governor.metrics["ram_read_ahead_mb"] == window
+
+
+@pytest.mark.skipif(not hasattr(os, "posix_fadvise"), reason="POSIX advice")
+async def test_pressure_output_batches(tmp_path, monkeypatch):
+    calls = []
+    path = tmp_path / "out.mkv"
+    governor = ram.EncodeRamGovernor(1)
+    governor.output = ram.FileAdvice(path)
+    monkeypatch.setattr(
+        os,
+        "posix_fadvise",
+        lambda fd, start, length, kind: calls.append((start, length, kind)),
+    )
+    monkeypatch.setattr(ram, "_position", lambda pid, info: info.st_size)
+    monkeypatch.setattr(ram, "_last_reclaim", time.monotonic())
+    with path.open("wb") as stream:
+        for end, count in [(19, 0), (20, 1), (35, 1), (36, 2)]:
+            stream.truncate(end * ram.MIB)
+            await governor.tick(memory(used=80))
+            assert len(calls) == count
+    assert calls == [
+        (i * ram.MIB, 16 * ram.MIB, os.POSIX_FADV_DONTNEED) for i in (0, 16)
+    ]
+
+
+@pytest.mark.parametrize(
+    "chain,tier,lookahead",
+    [
+        ("scale=-2:720,format=yuv420p10le", "BOOST", 14),
+        ("format=yuv420p10le", "BALANCED", 12),
+        ("scale=-2:720,pad=1920:1080", "BOOST", 14),
+        ("scale=-2:720,scale=1920:1080", "BOOST", 14),
+    ],
+)
+def test_filter_depth_and_uncertain_geometry(chain, tier, lookahead):
+    row = {}
+    apply_cgroup_tune(
+        ["ffmpeg", "-i", "in", "-vf", chain, "-c:v", "libx265", "out"],
+        src_width=1920,
+        src_height=1080,
+        pix_fmt="yuv420p",
+        memory=memory(),
+        cgroup_vcpus=4,
+        decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_frame_threads"] == 1
+    assert row["ram_lookahead"] == lookahead

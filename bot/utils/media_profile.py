@@ -8,6 +8,8 @@ import json
 import math
 import os
 import stat
+import sys
+from itertools import chain
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -25,8 +27,60 @@ from bot.utils.media_timing import (
 )
 
 _CACHE_MAX = 64
+# Probe output is individually bounded, but parsed JSON and derived objects
+# can accumulate across 64 unrelated files. Limit estimated cache-owned
+# data on top of entry count without truncating results returned to callers.
+_CACHE_BYTES_MAX = 16 * 1024 * 1024
 _MediaCacheKey = tuple[str, int, int, int, int, int, int]
 _PROFILE_CACHE: OrderedDict[_MediaCacheKey, dict[str, Any]] = OrderedDict()
+_PROFILE_CACHE_WEIGHTS: dict[_MediaCacheKey, int] = {}
+
+
+def _cache_weight(key: _MediaCacheKey, profile: dict[str, Any]) -> int:
+    # The normalized profile shares containers with its raw JSON. Count
+    # each container once, while conservatively counting scalar references
+    # separately. Iterators avoid building another list of large metadata.
+    seen = set()
+    stack = [iter((key, profile))]
+    total = 0
+    while stack:
+        try:
+            value = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if isinstance(value, (dict, list, tuple)):
+            ident = id(value)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            stack.append(iter(chain.from_iterable(value.items())) if isinstance(value, dict) else iter(value))
+        total += sys.getsizeof(value)
+        if total > _CACHE_BYTES_MAX:
+            break
+    return total
+
+
+def _drop_cached_profile(key: _MediaCacheKey) -> None:
+    _PROFILE_CACHE.pop(key, None)
+    _PROFILE_CACHE_WEIGHTS.pop(key, None)
+
+
+def _remember_profile(key: _MediaCacheKey, profile: dict[str, Any], weight: int) -> None:
+    # Any prior identity of the same path is obsolete, even when the new
+    # result is too large to cache. Preserve unrelated entries in that case.
+    for stale in tuple(_PROFILE_CACHE):
+        if stale[0] == key[0] and stale[1:-1] != key[1:-1]:
+            _drop_cached_profile(stale)
+    if weight > _CACHE_BYTES_MAX:
+        return
+    _PROFILE_CACHE[key] = profile
+    _PROFILE_CACHE_WEIGHTS[key] = weight
+    _PROFILE_CACHE.move_to_end(key)
+    retained = sum(_PROFILE_CACHE_WEIGHTS.values())
+    while len(_PROFILE_CACHE) > _CACHE_MAX or retained > _CACHE_BYTES_MAX:
+        oldest, _ = _PROFILE_CACHE.popitem(last=False)
+        retained -= _PROFILE_CACHE_WEIGHTS.pop(oldest)
 
 
 class _ProbeSlot:
@@ -62,6 +116,11 @@ def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
         return None
 
 
+def _weigh_current_profile(path: str, probe_tag: int, key: _MediaCacheKey, profile: dict[str, Any]):
+    weight = _cache_weight(key, profile)
+    return _cache_key(path, probe_tag), weight
+
+
 def invalidate_media_profile(path: str | None) -> None:
     if not path:
         return
@@ -70,11 +129,12 @@ def invalidate_media_profile(path: str | None) -> None:
     except OSError:
         rp = str(path)
     for k in [key for key in _PROFILE_CACHE.keys() if key[0] == rp]:
-        _PROFILE_CACHE.pop(k, None)
+        _drop_cached_profile(k)
 
 
 def clear_media_profile_cache() -> None:
     _PROFILE_CACHE.clear()
+    _PROFILE_CACHE_WEIGHTS.clear()
 
 
 def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
@@ -383,21 +443,14 @@ async def probe_media_profile(
                 return _PROFILE_CACHE[current_key]
             remaining = None if timeout is None else max(0.0, timeout - (loop.time() - started))
             profile = await _probe_media_uncached(raw_path, _enshell, remaining, raise_on_error)
-            if (
-                (profile["duration"] > 0.0 or profile["streams"])
-                and await file_io(_cache_key, raw_path, _probe_tag) == current_key
-            ):
-                # A freshly verified identity supersedes old versions of
-                # this canonical path. They can no longer be cache hits, yet
-                # a growing/replaced file can otherwise displace unrelated
-                # live profiles and retain a full LRU of obsolete metadata.
-                for stale in tuple(_PROFILE_CACHE):
-                    if stale[0] == current_key[0] and stale[1:-1] != current_key[1:-1]:
-                        _PROFILE_CACHE.pop(stale, None)
-                _PROFILE_CACHE[current_key] = profile
-                _PROFILE_CACHE.move_to_end(current_key)
-                while len(_PROFILE_CACHE) > _CACHE_MAX:
-                    _PROFILE_CACHE.popitem(last=False)
+            if profile["duration"] > 0.0 or profile["streams"]:
+                # Size estimation only runs on a local cache miss, in
+                # the same worker hop as the last identity recheck.
+                verified, weight = await file_io(
+                    _weigh_current_profile, raw_path, _probe_tag, current_key, profile,
+                )
+                if verified == current_key:
+                    _remember_profile(current_key, profile, weight)
             return profile
         finally:
             slot.lock.release()

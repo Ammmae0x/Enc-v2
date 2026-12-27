@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from bot.utils.file_io import await_worker_completion, file_io
 import asyncio
 import re
 import shlex
@@ -47,13 +47,22 @@ async def cleanup_track_session_async(sess: dict[str, Any] | None, *, cleanup_di
     if not sess:
         return
     dl_obj = sess.pop("download_obj", None)
-    if dl_obj and hasattr(dl_obj, "clean_download"):
+    work_dir = sess.get("work_dir") if cleanup_dir else None
+
+    async def finish_cleanup():
         try:
-            await dl_obj.clean_download()
-        except Exception as exc:
-            LOGS.debug("[track_utils] download cleanup warning: %s", exc)
-    if cleanup_dir and sess.get("work_dir"):
-        await file_io(shutil.rmtree, sess["work_dir"], ignore_errors=True)
+            if dl_obj and hasattr(dl_obj, "clean_download"):
+                try:
+                    await dl_obj.clean_download()
+                except Exception as exc:
+                    LOGS.debug("[track_utils] download cleanup warning: %s", exc)
+        finally:
+            if work_dir:
+                await file_io(shutil.rmtree, work_dir, ignore_errors=True)
+
+    # The session has already been retired: no other owner can retry a
+    # cancelled cleanup. Settle both steps before propagating cancellation.
+    await await_worker_completion(finish_cleanup())
 
 
 def _cancel_reaper_if_idle() -> None:

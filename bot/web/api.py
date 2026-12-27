@@ -832,6 +832,28 @@ async def _finalize_removed_queue_jobs(keys, previous_meta):
         await asyncio.to_thread(discard_subtitles)
 
 
+async def _save_dashboard_queue_change(save, rollback, finalize=None):
+    """Honor persistence settlement before rolling back or finalizing a mutation."""
+    try:
+        saved = bool(await save())
+    except asyncio.CancelledError as exc:
+        outcome = getattr(exc, "outcome", "failed")
+        if outcome == "failed":
+            rollback()
+        elif outcome == "committed" and finalize is not None:
+            await finalize()
+        raise
+    except Exception as exc:
+        if getattr(exc, "outcome", "failed") != "unknown":
+            rollback()
+        raise web.HTTPServiceUnavailable() from exc
+    if not saved:
+        rollback()
+        raise web.HTTPServiceUnavailable()
+    if finalize is not None:
+        await finalize()
+
+
 async def _set_queue_preset_locked(key, resolved_preset):
     """Persist a one-row preset change with a one-row rollback snapshot."""
     meta_map = _bot.queue_meta
@@ -860,17 +882,7 @@ async def _set_queue_preset_locked(key, resolved_preset):
             meta_map.pop(key, None)
         bump_queue_version()
 
-    try:
-        saved = bool(await save2db())
-    except asyncio.CancelledError:
-        rollback()
-        raise
-    except Exception as exc:
-        rollback()
-        raise web.HTTPServiceUnavailable() from exc
-    if not saved:
-        rollback()
-        raise web.HTTPServiceUnavailable()
+    await _save_dashboard_queue_change(save2db, rollback)
 
 
 async def queue_action(action, data):
@@ -933,23 +945,11 @@ async def queue_action(action, data):
                 await clean_batch(key=k)
             bump_queue_version()
 
-            try:
-                saved = bool(await save2db_queue_and_batches())
-            except asyncio.CancelledError:
-                _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue)
-                raise
-            except Exception as exc:
-                _restore_queue_and_batches_locked(
-                    prev_queue, prev_meta, prev_bqueue
-                )
-                raise web.HTTPServiceUnavailable() from exc
-            if not saved:
-                _restore_queue_and_batches_locked(
-                    prev_queue, prev_meta, prev_bqueue
-                )
-                raise web.HTTPServiceUnavailable()
-
-            await _finalize_removed_queue_jobs(idle_keys, prev_meta)
+            await _save_dashboard_queue_change(
+                save2db_queue_and_batches,
+                lambda: _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue),
+                lambda: _finalize_removed_queue_jobs(idle_keys, prev_meta),
+            )
         return {"ok": True, "removed": len(idle_keys)}
 
     if action == "move":
@@ -1055,40 +1055,24 @@ async def queue_action(action, data):
         bump_queue_version()
 
         if action == "remove":
-            try:
-                saved = bool(await save2db_queue_and_batches())
-            except asyncio.CancelledError:
-                _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue)
-                raise
-            except Exception as exc:
-                _restore_queue_and_batches_locked(
-                    prev_queue, prev_meta, prev_bqueue
-                )
-                raise web.HTTPServiceUnavailable() from exc
-            if not saved:
-                _restore_queue_and_batches_locked(
-                    prev_queue, prev_meta, prev_bqueue
-                )
-                raise web.HTTPServiceUnavailable()
-            await _finalize_removed_queue_jobs([key], prev_meta)
+            await _save_dashboard_queue_change(
+                save2db_queue_and_batches,
+                lambda: _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue),
+                lambda: _finalize_removed_queue_jobs([key], prev_meta),
+            )
         else:
-            try:
-                queue_saved = bool(await save2db())
-            except asyncio.CancelledError:
-                _restore_queue_locked(prev_queue, prev_meta)
-                raise
-            except Exception as exc:
-                _restore_queue_locked(prev_queue, prev_meta)
-                raise web.HTTPServiceUnavailable() from exc
-            if not queue_saved:
-                _restore_queue_locked(prev_queue, prev_meta)
-                raise web.HTTPServiceUnavailable()
-            if action in ("promote", "move"):
+            async def finalize_reorder():
                 from bot.workers.downloaders.dl_helpers import (
                     reconcile_prefetch_with_queue,
                 )
 
                 reconcile_prefetch_with_queue(_bot.queue)
+
+            await _save_dashboard_queue_change(
+                save2db,
+                lambda: _restore_queue_locked(prev_queue, prev_meta),
+                finalize_reorder,
+            )
     return None
 
 

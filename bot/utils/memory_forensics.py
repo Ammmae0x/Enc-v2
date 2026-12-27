@@ -31,6 +31,7 @@ _bb_lock = threading.Lock()
 _blackbox: deque[dict[str, Any]] = deque(maxlen=BLACKBOX_MAXLEN)
 _last_sample_mono: float = 0.0
 _last_persist_mono: float = 0.0
+_persisting = False
 _last_oom_kill: int | None = None
 _persisted_snapshot: dict[str, Any] | None = None
 
@@ -170,6 +171,10 @@ def get_persisted_blackbox() -> dict[str, Any] | None:
     with _bb_lock:
         if _persisted_snapshot is not None:
             return dict(_persisted_snapshot)
+        if _persisting:
+            # A local commit may still be awaiting its durable mirror.
+            return None
+        attempt = _last_persist_mono
     try:
         from bot.utils import local_db_utils
 
@@ -177,6 +182,13 @@ def get_persisted_blackbox() -> dict[str, Any] | None:
         if state is None or closed:
             return None
         data = state.read(STORE_KEY)
+        with _bb_lock:
+            if _persisted_snapshot is not None:
+                return dict(_persisted_snapshot)
+            # The DB read was concurrent with a write. Do not publish its
+            # potentially rolled-back value if that write was unconfirmed.
+            if _persisting or attempt != _last_persist_mono:
+                return None
         if isinstance(data, dict) and data.get("samples"):
             return data
     except (OSError, RuntimeError, ValueError, TypeError):
@@ -195,7 +207,7 @@ def record_blackbox_sample(
     loop_lag_ms: float | None = None,
 ) -> dict[str, Any] | None:
     """Append a compact sample to the 60-slot ring and persist atomically on OOM danger."""
-    global _last_sample_mono, _last_persist_mono, _last_oom_kill, _persisted_snapshot
+    global _last_sample_mono, _last_persist_mono, _last_oom_kill, _persisted_snapshot, _persisting
     if mem is None:
         from bot.utils.telemetry import read_container_memory
 
@@ -245,18 +257,28 @@ def record_blackbox_sample(
 
         persisted = False
         snapshot: dict[str, Any] | None = None
-        if triggers and (_last_persist_mono <= 0 or (now_m - _last_persist_mono) >= persist_cooldown_s):
+        if (
+            triggers and not _persisting
+            and (_last_persist_mono <= 0 or (now_m - _last_persist_mono) >= persist_cooldown_s)
+        ):
             _last_persist_mono = now_m
             snapshot = {
                 "updated_at": round(time.time(), 1),
                 "trigger": ",".join(triggers),
                 "samples": list(_blackbox),
             }
-            _persisted_snapshot = snapshot
-            persisted = True
+            _persisting = True
 
-    if persisted and snapshot is not None:
-        _persist_blackbox_snapshot(snapshot)
+    if snapshot is not None:
+        # Storage may block or fail under memory/disk pressure. Keep readers
+        # on the last confirmed snapshot and retain the attempt cooldown.
+        try:
+            persisted = _persist_blackbox_snapshot(snapshot)
+        finally:
+            with _bb_lock:
+                if persisted:
+                    _persisted_snapshot = snapshot
+                _persisting = False
     return {**sample, "persisted": persisted, "triggers": triggers}
 
 

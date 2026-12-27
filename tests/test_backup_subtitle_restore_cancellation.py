@@ -1,0 +1,131 @@
+"""The queue owner must outlive its staged subtitle writes and rollback deletions."""
+import asyncio
+import base64
+import threading
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from bot import batch_lock, queue_lock
+from bot.config import _bot
+from bot.utils import backup_utils, db_utils
+
+NEW = (1, 2)
+OLD = (1, 1)
+SUBTITLE = "temp/web_subs/" + "a" * 32 + ".srt"
+DATA = b"1\n00:00:00,000 --> 00:00:01,000\nNeutral speech\n"
+
+
+def _entry(name):
+    return [name, (1, None), ("", "", ("tg", "None"), None, (False, None))]
+
+
+@pytest.fixture
+def staged_restore(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    prior = {OLD: _entry("old.mkv")}
+    monkeypatch.setattr(_bot, "queue", dict(prior))
+    monkeypatch.setattr(_bot, "queue_meta", {OLD: {"preset": "old"}})
+    monkeypatch.setattr(_bot, "batch_queue", {})
+    payload = {
+        "version": 1,
+        "queue": [{"queue_id": list(NEW), "queue_id_is_tuple": True, "entry": _entry("new.mkv")}],
+        "queue_meta": [
+            {"queue_id": list(NEW), "queue_id_is_tuple": True,
+             "meta": {"web_subtitle": SUBTITLE, "subtitle_mode": "softsub"}},
+        ],
+        "web_subtitles": {SUBTITLE: base64.b64encode(DATA).decode()},
+    }
+    return prior, payload
+
+
+@pytest.mark.parametrize("stage,cancellations", [("write", 1), ("write", 2), ("write", 3), ("rollback", 1), ("rollback", 2)])
+async def test_restore_holds_queue_ownership_until_workers_settle(
+    monkeypatch, staged_restore, stage, cancellations,
+):
+    prior, payload = staged_restore
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    competing = asyncio.Event()
+    observed = []
+    worker_name = "_restore_subtitles" if stage == "write" else "_remove_created"
+    real_worker = getattr(backup_utils, worker_name)
+    save = AsyncMock(return_value=False)
+    monkeypatch.setattr(db_utils, "save2db", save)
+
+    def blocked_worker(*args):
+        entered.set()
+        try:
+            if not release.wait(5):
+                raise AssertionError("test did not release worker")
+            return real_worker(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(backup_utils, worker_name, blocked_worker)
+
+    async def competitor():
+        async with queue_lock, batch_lock:
+            observed.append((dict(_bot.queue), dict(_bot.queue_meta), Path(SUBTITLE).exists(), finished.is_set()))
+            competing.set()
+
+    restore = asyncio.create_task(backup_utils.restore_backup_payload(payload))
+    other = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        for _ in range(cancellations):
+            restore.cancel()
+            await asyncio.sleep(0)
+        other = asyncio.create_task(competitor())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        early = competing.is_set()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(restore, 3)
+        await asyncio.wait_for(other, 3)
+        assert await asyncio.to_thread(finished.wait, 3)
+        assert observed == [(prior, {OLD: {"preset": "old"}}, False, True)]
+        assert not early
+        assert not Path(SUBTITLE).exists()
+        assert _bot.queue == prior
+        assert _bot.queue_meta == {OLD: {"preset": "old"}}
+        assert save.await_count == (1 if stage == "rollback" else 0)
+    finally:
+        release.set()
+        await asyncio.gather(restore, *([other] if other is not None else []), return_exceptions=True)
+        await asyncio.to_thread(finished.wait, 3)
+
+
+async def test_successful_restore_preserves_neutral_subtitle(monkeypatch, staged_restore):
+    prior, payload = staged_restore
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", save)
+    result = await backup_utils.restore_backup_payload(payload)
+    assert result["queue_added"] == 1
+    assert dict(_bot.queue) == {**prior, NEW: _entry("new.mkv")}
+    assert _bot.queue_meta[NEW] == {"web_subtitle": SUBTITLE, "subtitle_mode": "softsub"}
+    assert Path(SUBTITLE).read_bytes() == DATA
+    save.assert_awaited_once()
+
+
+async def test_failed_writer_rolls_back_staged_queue_and_subtitle(monkeypatch, staged_restore):
+    prior, payload = staged_restore
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", save)
+    real_worker = backup_utils._restore_subtitles
+
+    def failed_after_write(*args):
+        real_worker(*args)
+        assert Path(SUBTITLE).exists()
+        raise OSError("synthetic failure after staging")
+
+    monkeypatch.setattr(backup_utils, "_restore_subtitles", failed_after_write)
+    with pytest.raises(OSError, match="synthetic failure"):
+        await backup_utils.restore_backup_payload(payload)
+    assert dict(_bot.queue) == prior
+    assert _bot.queue_meta == {OLD: {"preset": "old"}}
+    assert not Path(SUBTITLE).exists()
+    save.assert_not_awaited()

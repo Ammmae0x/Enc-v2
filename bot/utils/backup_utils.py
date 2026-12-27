@@ -22,6 +22,7 @@ from bot.utils import web_subs
 from bot.utils.bot_utils import atomic_write_chunks, atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
+from bot.utils.file_io import file_io
 
 BACKUP_SCHEMA_NAME = "enc_v2_backup"
 BACKUP_SCHEMA_VERSION = 1
@@ -1274,19 +1275,21 @@ async def restore_backup_payload(
             sync_active_queue_uids()
             bump_queue_version()
             if created:
-                await asyncio.to_thread(_remove_created, created)
+                await file_io(_remove_created, created)
 
         created = []
         warnings = []
         if subtitle_jobs:
-            writer = asyncio.create_task(asyncio.to_thread(
-                _restore_subtitles, subtitle_jobs, bundle.get("web_subtitles", {}), created, warnings, reserved
-            ))
             try:
-                await asyncio.shield(writer)
+                # The worker owns the staged metadata and newly created files.
+                # Even repeated cancellation must settle the writer before rollback
+                # can remove those files and release queue/batch ownership.
+                await file_io(
+                    _restore_subtitles, subtitle_jobs, bundle.get("web_subtitles", {}),
+                    created, warnings, reserved,
+                )
                 meta_map.update(subtitle_jobs)
             except BaseException:
-                await asyncio.gather(writer, return_exceptions=True)
                 await _rollback_queue_state_locked()
                 raise
 

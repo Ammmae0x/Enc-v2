@@ -1795,9 +1795,19 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
         Image = _lazy_pil("Image")
         if Image is not None:
             def _pil_resize():
-                with Image.open(input_path) as raw, raw.convert("RGB") as img:
-                    img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-                    img.save(output_path, "JPEG", quality=90, optimize=True)
+                with Image.open(input_path) as raw:
+                    if raw.mode == "RGB":
+                        # Decode fully, as convert("RGB") did before, so Pillow
+                        # does not switch to a lower-resolution JPEG draft.
+                        # The file-backed image is ours to resize in place.
+                        raw.load()
+                        raw.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                        raw.save(output_path, "JPEG", quality=90, optimize=True)
+                    else:
+                        with raw.convert("RGB") as img:
+                            raw.close()
+                            img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                            img.save(output_path, "JPEG", quality=90, optimize=True)
                 return output_path
 
             return await file_io(_pil_resize)

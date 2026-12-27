@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
+from itertools import islice, repeat
 from typing import Any
 
 from bot import LOGS, asyncio
@@ -924,14 +925,29 @@ async def clear_encode_history() -> None:
 
 
 def format_history_report(limit: int = 10) -> str:
-    hist = ensure_history_dict()
-    total_jobs = int(hist.get("total_jobs", 0))
-    total_in = int(hist.get("total_input_bytes", 0))
-    total_out = int(hist.get("total_output_bytes", 0))
-    total_elapsed = float(hist.get("total_elapsed_s", 0.0))
-    records = list(hist.get("records") or [])
+    # This report needs four scalar totals and a small recent window, not
+    # normalization of dedup receipts, lifetime records, or daily rollups.
+    # Capture them coherently without modifying the ledger during a read.
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        hist = hist if isinstance(hist, dict) else {}
+        total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
+        total_in = _coerce_nonneg_int(hist.get("total_input_bytes"))
+        total_out = _coerce_nonneg_int(hist.get("total_output_bytes"))
+        total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+        raw_records = hist.get("records")
+        record_count = 0
+        recent = []
+        cap = get_max_history_records()
+        take = limit if isinstance(limit, int) and limit > 0 else cap
+        if isinstance(raw_records, list):
+            record_count = min(cap, sum(map(isinstance, raw_records, repeat(dict))))
+            recent = list(islice(
+                (record for record in reversed(raw_records) if isinstance(record, dict)),
+                min(take, record_count),
+            ))
 
-    if total_jobs <= 0 and not records:
+    if total_jobs <= 0 and not record_count:
         return "<b>📊 Encode History</b>\n\n<i>No completed encodes recorded yet.</i>"
 
     avg_time = time_formatter(total_elapsed / max(1, total_jobs))
@@ -943,10 +959,12 @@ def format_history_report(limit: int = 10) -> str:
         format_storage_change_html(total_in, total_out, savings_label="Net Space Saved"),
         f"• <b>Avg Encode Time:</b> <code>{html_escape(avg_time)}</code>",
         "",
-        f"<b>Recent Encodes (Last {min(limit, len(records))}):</b>",
+        f"<b>Recent Encodes (Last {min(limit, record_count)}):</b>",
     ]
     rec_lines: list[str] = []
-    for idx, rec in enumerate(reversed(records[-limit:]), start=1):
+    # Preserve legacy zero/negative slice semantics as well as normal limits.
+    displayed = recent if limit == 0 else recent[:limit]
+    for idx, rec in enumerate(displayed, start=1):
         nm = str(rec.get("name") or "file")
         disp = (nm[:42] + "…") if len(nm) > 42 else nm
         in_str = _hbs0(_coerce_nonneg_int(rec.get("input_bytes")))

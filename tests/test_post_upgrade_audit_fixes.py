@@ -303,7 +303,7 @@ async def test_b12_b19_cropdetect_cancel_kill_escaped_commas_and_logs_err():
     mock_proc.returncode = None
     mock_proc.kill = MagicMock()
     mock_proc.wait = AsyncMock(return_value=-9)
-    mock_proc.communicate = AsyncMock(side_effect=asyncio.CancelledError())
+    mock_proc.stderr.read = AsyncMock(side_effect=asyncio.CancelledError())
 
     with patch("bot.utils.video_filters.asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
         with pytest.raises(asyncio.CancelledError):

@@ -349,15 +349,22 @@ async def get_batch_list(
             q_list = list(first_entry[0].file_list)
         allwd_list = []
         rtn_list = []
+        # Normal status views only need their first few names and the total
+        # selected count. Keep the existing snapshots and validate every row,
+        # but do not retain thousands of temporary basenames until parsing.
+        bounded = type(limit) in (int, bool) and limit >= 0
+        length = 0
         for k, state in q_batch.items():
             if state != 1 or k == exclude_index or not _valid_file_id(k, len(q_list)):
                 continue
-            file_name = os.path.split(q_list[k])[1]
+            file_name = os.path.basename(q_list[k])
             if exclude_index is None and file_name == exclude:
                 continue
-            allwd_list.append(file_name)
-        length = len(allwd_list)
-        for name in allwd_list[:limit]:
+            if not bounded or length < limit:
+                allwd_list.append(file_name)
+            length += 1
+        # Preserve Python slicing and legacy unusual-limit behavior.
+        for name in allwd_list if bounded else allwd_list[:limit]:
             q = await qparse(name, ver=v, fil=f) if parse else name
             rtn_list.append(q)
         if get_nleft:

@@ -795,8 +795,9 @@ def _snapshot_bqueue(bqueue):
 def _restore_queue_locked(prev_queue, prev_meta):
     _bot.queue.clear()
     _bot.queue.update(prev_queue)
-    _bot.queue_meta.clear()
-    _bot.queue_meta.update(prev_meta)
+    if prev_meta is not None:
+        _bot.queue_meta.clear()
+        _bot.queue_meta.update(prev_meta)
     bump_queue_version()
 
 
@@ -962,7 +963,10 @@ async def queue_action(action, data):
             raise web.HTTPConflict()
 
         prev_queue = dict(jobs)
-        prev_meta = copy.deepcopy(_bot.queue_meta)
+        # Reordering changes only dictionary order, not any job metadata.
+        # Persistence still takes its own complete durable snapshot; the
+        # rollback needs no second metadata graph for these two actions.
+        prev_meta = None if action in ("promote", "move") else copy.deepcopy(_bot.queue_meta)
         prev_bqueue = None
         if action == "remove":
             prev_bqueue = _snapshot_bqueue(_bot.batch_queue)

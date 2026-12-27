@@ -89,10 +89,12 @@ async def cleanup():
     if _cleanup_lock.locked() or not getattr(_bot, "orphan_cleanup_interval_hours", 6):
         return
     async with _cleanup_lock:
-        count, size = await asyncio.to_thread(
+        # Cancellation must not admit another cleanup while a filesystem
+        # scan or removal is still executing in the worker.
+        count, size = await file_io(
             clean_inactive_workspace_dirs, min_age=86400
         )
-        extra, more = await asyncio.to_thread(cleanup_safe_temp_files, 86400)
+        extra, more = await file_io(cleanup_safe_temp_files, 86400)
         if size + more:
             LOGS.info(
                 "Removed %d orphan entries, reclaimed %.2f MB",

@@ -817,7 +817,7 @@ async def turn_page(event):
 
             global STATUS_START, PAGE_NO, PAGES
             async with queue_lock:
-                total_pending = len(_pending_queue_snapshot())
+                total_pending = _pending_queue_count()
                 PAGES = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
                 if data == "next":
                     PAGE_NO = 1 if PAGE_NO >= PAGES else PAGE_NO + 1
@@ -866,11 +866,28 @@ def _pending_queue_snapshot(items: list[tuple[Any, Any]] | None = None) -> list[
     return pending
 
 
+def _pending_queue_count() -> int:
+    """Count pending rows directly from the queue and small exclusion set."""
+    from bot.utils.bot_utils import encode_info as einfo
+
+    queue = _bot.queue or {}
+    if not queue:
+        return 0
+    first = next(iter(queue))
+    active = getattr(einfo, "queue_id", None)
+    excluded = 1 + int(active is not None and active != first and active in queue)
+    excluded += sum(
+        key != first and (active is None or key != active) and key in queue
+        for key in _in_flight_upload_qids()
+    )
+    return len(queue) - excluded
+
+
 def _pending_queue_page(page, items=None):
     """Count pending jobs but retain only the requested/clamped last page."""
     from bot.utils.bot_utils import encode_info as einfo
 
-    src = items if items is not None else list((_bot.queue or {}).items())
+    src = items if items is not None else (_bot.queue or {}).items()
     active_id = getattr(einfo, "queue_id", None)
     in_flight = _in_flight_upload_qids()
     count = 0
@@ -1108,8 +1125,9 @@ async def handle_queue_manage_callback(client, query):
                 origin_page = 1
             return_pages[message_key] = origin_page
         async with queue_lock:
-            snap = list((_bot.queue or {}).items())
-        html, btns = render_queue_manager_page(page, items=snap)
+            # Page-only rendering is synchronous and retains at most one
+            # window; do not snapshot every queue entry for five buttons.
+            html, btns = render_queue_manager_page(page)
         await safe_callback_answer(query, f"Page {page}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return

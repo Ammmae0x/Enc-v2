@@ -36,7 +36,7 @@ _NON_VIDEO_EXTS = frozenset(
 
 _COOMER_DOMAINS = ("coomer.st", "coomer.su", "coomer.party")
 _KEMONO_DOMAINS = ("kemono.cr", "kemono.su", "kemono.party")
-_PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net")
+_PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net", "pixeldrain.dev")
 _MEDIAFIRE_DOMAINS = ("mediafire.com",)
 _SENDVID_DOMAINS = ("sendvid.com",)
 _TURBO_DOMAINS = ("turbo.cr",)
@@ -105,6 +105,11 @@ _KVS_FALLBACK_DOMAINS = (
     "video.huffingtonpost.it",
     "video.lasentinella.gelocal.it",
     "video.repubblica.it",
+    # Live-verified Wave 5 expansion (KVS/HTML5 unlocked over missing built-in IE)
+    "daftsex.porn",
+    "hornyfap.com",
+    "pornorama.com",
+    "xdporn.com",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
@@ -238,14 +243,56 @@ def _unescape_html_url(raw_url: str) -> str:
     return _HTML_ENTITY_RE.sub(lambda m: html.unescape(m.group(0)), text)
 
 
+def _kvs_decode_stdlib(video_url: str, license_code: str) -> str:
+    """Pure-stdlib decoder for public unchallenged KVS `function/0/...` stream URLs."""
+    raw = video_url[len("function/0/") :]
+    lc = str(license_code or "").strip().replace("$", "")
+    if not lc or not lc.isdigit() or len(lc) < 4:
+        return raw
+    parsed = urllib.parse.urlsplit(raw)
+    urlparts = parsed.path.split("/")
+    if len(urlparts) <= 3 or len(urlparts[3]) < 32:
+        return raw
+    license_values = [int(ch) for ch in lc]
+    modlicense = lc.replace("0", "1")
+    center = len(modlicense) // 2
+    front = int(modlicense[: center + 1])
+    back = int(modlicense[center:])
+    mod_str = str(4 * abs(front - back))[: center + 1]
+    token = [
+        (license_values[idx + off] + cur) % 10
+        for idx, cur in enumerate(map(int, mod_str))
+        for off in range(4)
+        if idx + off < len(license_values)
+    ]
+    hash_len = 32
+    if len(token) < hash_len:
+        return raw
+    hash_ = urlparts[3][:hash_len]
+    indices = list(range(hash_len))
+    accum = 0
+    for src in range(hash_len - 1, -1, -1):
+        accum += token[src]
+        dest = (src + accum) % hash_len
+        indices[src], indices[dest] = indices[dest], indices[src]
+    urlparts[3] = "".join(hash_[i] for i in indices) + urlparts[3][hash_len:]
+    return urllib.parse.urlunsplit(parsed._replace(path="/".join(urlparts)))
+
+
 def decode_kvs_url(raw_url: str, license_code: str = "") -> str:
-    """Decode obfuscated KVS `function/0/...` stream URLs using `yt-dlp`'s verified KVS helper."""
+    """Decode obfuscated KVS `function/0/...` stream URLs with pure stdlib (yt-dlp fallback if needed)."""
     url = _unescape_html_url(str(raw_url or "")).strip()
     if not url.startswith("function/0/"):
         return url
     lc = str(license_code or "").strip()
     if not lc:
         return url[len("function/0/") :]
+    try:
+        decoded = _kvs_decode_stdlib(url, lc)
+        if decoded and decoded != url[len("function/0/") :]:
+            return decoded
+    except (IndexError, ValueError, TypeError):
+        pass
     try:
         from yt_dlp.extractor.generic import GenericIE
 
@@ -259,6 +306,7 @@ class _Html5MediaParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.sources: list[dict[str, str]] = []
         self.json_ld_blocks: list[str] = []
+        self.videojs_configs: list[str] = []
         self.og_title = ""
         self.og_thumb = ""
         self.og_videos: list[str] = []
@@ -289,13 +337,33 @@ class _Html5MediaParser(HTMLParser):
             elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
                 self.og_videos.append(content)
         elif tag_l in ("video", "source"):
-            src = ad.get("src") or ad.get("data-src") or ""
+            if tag_l == "video":
+                setup = ad.get("data-setup") or ""
+                if setup.startswith("{") and len(setup) <= 65536:
+                    self.videojs_configs.append(setup)
+            src = (
+                ad.get("src")
+                or ad.get("data-src")
+                or ad.get("data-video-url")
+                or ad.get("data-file")
+                or ""
+            )
             if src:
                 self.sources.append(
                     {
                         "url": src,
                         "type": ad.get("type", ""),
-                        "label": ad.get("label") or ad.get("title") or ad.get("res") or "",
+                        "label": (
+                            ad.get("label")
+                            or ad.get("title")
+                            or ad.get("res")
+                            or ad.get("data-res")
+                            or ad.get("data-label")
+                            or ad.get("data-quality")
+                            or ad.get("data-height")
+                            or ad.get("size")
+                            or ""
+                        ),
                     }
                 )
 
@@ -316,8 +384,9 @@ class _Html5MediaParser(HTMLParser):
 
 
 _PREVIEW_MEDIA_URL_RE = re.compile(
-    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview)/|heatmap_preview|"
-    r"/preview[_-]?\d*p?\.(?:mp4|webm)|_preview\.(?:mp4|webm)|_pr\d+\.(?:mp4|webm)|^https?://preview\.)",
+    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|trailer|trailers|teaser|teasers)/|heatmap_preview|"
+    r"/(?:preview|trailer|teaser)[_-]?\d*p?\.(?:mp4|webm)|[_-](?:preview|trailer|teaser)\d*p?\.(?:mp4|webm)|"
+    r"_pr\d+\.(?:mp4|webm)|^https?://preview\.)",
     re.IGNORECASE,
 )
 _EXPLICIT_RES_P_RE = re.compile(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", re.IGNORECASE)
@@ -325,10 +394,31 @@ _LEAF_KNOWN_HEIGHT_RE = re.compile(
     r"[._-](240|360|480|540|720|1080|1440|2160)(?=\.[a-z0-9]+$)",
     re.IGNORECASE,
 )
+_KVS_VAR_RE = re.compile(
+    r"""(?<![A-Za-z0-9_])(video_(?:url|alt_url(?:_?\d+)?)(?:_hd)?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
+)
+_PLAYER_SOURCE_OBJ_RE = re.compile(r"\{[^{}]{10,1200}\}")
+_PLAYER_URL_FIELD_RE = re.compile(
+    r"""['"]?(?:file|src|video_url|contentUrl)['"]?\s*:\s*['"]((?:https?:|/)[^'"]{4,1024})['"]""",
+    re.IGNORECASE,
+)
+_PLAYER_TYPE_FIELD_RE = re.compile(r"""['"]?type['"]?\s*:\s*['"]([^'"]{2,64})['"]""", re.IGNORECASE)
+_PLAYER_LABEL_FIELD_RE = re.compile(
+    r"""['"]?(?:label|res|quality|title)['"]?\s*:\s*['"]([^'"]{1,32})['"]""",
+    re.IGNORECASE,
+)
+_PLAYER_SIZE_FIELD_RE = re.compile(
+    r"""['"]?(?:height|size|res|quality)['"]?\s*:\s*(\d{3,4})(?!\d)""",
+    re.IGNORECASE,
+)
+_DIRECT_MEDIA_LITERAL_RE = re.compile(
+    r"""['"](https?:(?://|\\\/\\\/)(?:[^'"\s<>\\]|\\/)+\.(?:m3u8|mpd|mp4|webm)(?:\?(?:[^'"\s<>\\]|\\/)*)?)['"]""",
+    re.IGNORECASE,
+)
 
 
 def _is_preview_media_url(url: str) -> bool:
-    """Return True if `url` matches obvious hover-thumbnail or preview-clip paths/subdomains."""
+    """Return True if `url` matches obvious hover-thumbnail, teaser, trailer, or preview-clip URLs."""
     return bool(_PREVIEW_MEDIA_URL_RE.search(str(url or "")))
 
 
@@ -360,8 +450,18 @@ def _extract_height_from_label(label: str) -> int:
     return 0
 
 
-def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any]:
-    """Extract playable public media URLs from KVS flashvars, JSON-LD VideoObject, or HTML5 tags."""
+def _safe_height_int(raw: Any) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return _extract_height_from_label(str(raw))
+    return val if 144 <= val <= 4320 else 0
+
+
+def _extract_html5_or_kvs_with_ssrf(page_html: str, page_url: str) -> tuple[dict[str, Any], PermissionError | None]:
+    """Extract playable public media URLs and record any SSRF block for fallback-level error reporting."""
     parser = _Html5MediaParser()
     parser.feed(page_html)
     parser.close()
@@ -369,23 +469,42 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     formats: list[dict[str, Any]] = []
     rank_by_url: dict[str, int] = {}
     seen_urls: set[str] = set()
+    blocked_ssrf: PermissionError | None = None
     title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
     thumb = parser.og_thumb if parser.og_thumb.startswith(("http://", "https://")) else ""
     duration: float | None = None
 
     def _add(raw_url: str, *, label: str = "", mime: str = "", height: int = 0, source_rank: int = 2) -> None:
+        nonlocal blocked_ssrf
         u = _unescape_html_url(str(raw_url or "")).strip().replace(r"\/", "/")
         if not u or u.startswith(("data:", "blob:", "javascript:")):
             return
         full_u = urllib.parse.urljoin(page_url, u)
-        if not full_u.lower().startswith(("http://", "https://")):
+        try:
+            full_u, _ = _validate_public_http_url(full_u)
+        except PermissionError as exc:
+            if blocked_ssrf is None:
+                blocked_ssrf = exc
             return
-        # Never treat thumbnail hover loops or preview clips as the full video source.
-        if source_rank < 3 and _is_preview_media_url(full_u):
+        # Never treat thumbnail hover loops, teasers, trailers, or preview clips as full video sources.
+        if _is_preview_media_url(full_u):
             return
         if full_u in seen_urls:
             if source_rank > rank_by_url.get(full_u, -1):
                 rank_by_url[full_u] = source_rank
+            # Upgrade missing height if a structured player config supplies an explicit label/size.
+            cand_h = height or _extract_height_from_label(label)
+            if cand_h:
+                for existing_fmt in formats:
+                    if existing_fmt.get("url") == full_u and not existing_fmt.get("height"):
+                        existing_fmt["height"] = cand_h
+                        if existing_fmt.get("protocol") == "m3u8_native":
+                            existing_fmt["format_id"] = f"hls-{cand_h}"
+                        elif existing_fmt.get("protocol") == "http_dash_segments":
+                            existing_fmt["format_id"] = f"mpd-{cand_h}"
+                        else:
+                            existing_fmt["format_id"] = f"http-{cand_h}"
+                        break
             return
         seen_urls.add(full_u)
         path_low = urllib.parse.urlsplit(full_u).path.lower()
@@ -412,19 +531,16 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
     # 1. KVS kt_player flashvars (ranked above JSON-LD/HTML5 so tokenized video_url wins ties)
     m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
     license_code = m_lc.group(1) if m_lc else ""
-    for m in re.finditer(
-        r"""(video_(?:url|alt_url\d*))['"]?\s*[:=]\s*['"]([^'"]+)['"]""",
-        page_html,
-    ):
+    for m in _KVS_VAR_RE.finditer(page_html):
         key, raw_val = m.group(1), m.group(2)
         if not raw_val or raw_val.startswith(("function/1", "#")):
             continue
         decoded = decode_kvs_url(raw_val, license_code) if raw_val.startswith("function/0/") else raw_val
-        text_m = re.search(rf"""{re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
+        text_m = re.search(rf"""(?<![A-Za-z0-9_]){re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", page_html)
         lbl = text_m.group(1) if text_m else ""
         _add(decoded, label=lbl, source_rank=3)
 
-    # 2. JSON-LD VideoObject
+    # 2. JSON-LD VideoObject (contentUrl + direct-media embedUrl)
     for block in parser.json_ld_blocks:
         try:
             obj = json.loads(block)
@@ -442,25 +558,68 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
                 if "video" in str(node.get("@type") or "").lower():
                     if node.get("contentUrl"):
                         _add(str(node["contentUrl"]), source_rank=2)
+                    if node.get("embedUrl"):
+                        _add(str(node["embedUrl"]), source_rank=1)
                     if not title and node.get("name"):
                         title = str(node["name"]).strip()
-                    if not thumb and isinstance(node.get("thumbnailUrl"), str):
-                        thumb = node["thumbnailUrl"]
+                    if not thumb:
+                        tn = node.get("thumbnailUrl")
+                        if isinstance(tn, str) and tn.startswith(("http://", "https://")):
+                            thumb = tn
+                        elif isinstance(tn, list):
+                            for t_item in tn:
+                                if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
+                                    thumb = t_item
+                                    break
                     if duration is None and isinstance(node.get("duration"), str):
                         dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
                         if dm:
                             duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
 
-    # 3. HTML5 <video> / <source>
+    # 3. HTML5 <video> / <source> (FluidPlayer, Video.js, Plyr attributes + data-setup JSON)
     for src in parser.sources:
         _add(src["url"], label=src["label"], mime=src["type"], source_rank=2)
+    for setup_json in parser.videojs_configs:
+        try:
+            cfg = json.loads(setup_json)
+        except ValueError:
+            continue
+        if isinstance(cfg, dict) and isinstance(cfg.get("sources"), list):
+            for s_item in cfg["sources"]:
+                if isinstance(s_item, dict) and s_item.get("src"):
+                    _add(
+                        str(s_item["src"]),
+                        label=str(s_item.get("label") or s_item.get("res") or ""),
+                        mime=str(s_item.get("type") or ""),
+                        height=_safe_height_int(s_item.get("height") or s_item.get("size")),
+                        source_rank=2,
+                    )
 
-    # 4. og:video meta tags (ranked below direct <source> / JSON-LD / KVS flashvars)
+    # 4. Structured JWPlayer / Plyr / FluidPlayer JS source objects (`{file: ..., label: ...}`, `{src: ..., size: ...}`)
+    for om in _PLAYER_SOURCE_OBJ_RE.finditer(page_html):
+        chunk = om.group(0)
+        if ("file" not in chunk and "src" not in chunk and "contentUrl" not in chunk) or (".mp4" not in chunk.lower() and ".m3u8" not in chunk.lower() and ".mpd" not in chunk.lower() and ".webm" not in chunk.lower() and "get_file" not in chunk.lower()):
+            continue
+        um = _PLAYER_URL_FIELD_RE.search(chunk)
+        if not um:
+            continue
+        tm = _PLAYER_TYPE_FIELD_RE.search(chunk)
+        lm = _PLAYER_LABEL_FIELD_RE.search(chunk)
+        sm = _PLAYER_SIZE_FIELD_RE.search(chunk)
+        _add(
+            um.group(1),
+            label=lm.group(1) if lm else "",
+            mime=tm.group(1) if tm else "",
+            height=_safe_height_int(sm.group(1)) if sm else 0,
+            source_rank=2,
+        )
+
+    # 5. og:video meta tags (ranked below direct <source> / JSON-LD / KVS flashvars / player configs)
     for ogv in parser.og_videos:
         _add(ogv, source_rank=0)
 
-    # 5. Embedded direct .m3u8 / .mpd / .mp4 fallback regex (skip JS template fragments)
-    for m in re.finditer(r"""['"](https?://[^'"\s<>\\]+\.(?:m3u8|mpd|mp4)(?:\?[^'"\s<>\\]*)?)['"]""", page_html, re.IGNORECASE):
+    # 6. Embedded direct .m3u8 / .mpd / .mp4 / .webm fallback regex (skip JS template fragments)
+    for m in _DIRECT_MEDIA_LITERAL_RE.finditer(page_html):
         cand = m.group(1)
         if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
             _add(cand, source_rank=1)
@@ -472,7 +631,13 @@ def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any
             1 if (int(f.get("height") or 0) == 0 and f.get("protocol") == "m3u8_native") else (0 if f.get("protocol") == "m3u8_native" else 1),
         )
     )
-    return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}
+    return {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats}, blocked_ssrf
+
+
+def extract_html5_or_kvs_sources(page_html: str, page_url: str) -> dict[str, Any]:
+    """Extract playable public media URLs from KVS flashvars, player configs, JSON-LD, or HTML5 tags."""
+    result, _ = _extract_html5_or_kvs_with_ssrf(page_html, page_url)
+    return result
 
 
 def _expand_manifest_formats(
@@ -514,7 +679,7 @@ def _expand_manifest_formats(
 
 class PixeldrainIE(InfoExtractor):
     IE_NAME = "pixeldrain"
-    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net))/u/(?P<id>[A-Za-z0-9_-]+)"
+    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net|dev))/u/(?P<id>[A-Za-z0-9_-]+)"
 
     def _effective_ua(self) -> str:
         hdrs = self.get_param("http_headers") or {}
@@ -570,7 +735,7 @@ class PixeldrainIE(InfoExtractor):
 
 class PixeldrainListIE(InfoExtractor):
     IE_NAME = "pixeldrain:list"
-    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net))/l/(?P<id>[A-Za-z0-9_-]+)"
+    _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net|dev))/l/(?P<id>[A-Za-z0-9_-]+)"
 
     def _effective_ua(self) -> str:
         hdrs = self.get_param("http_headers") or {}
@@ -1506,9 +1671,11 @@ def extract_generic_kvs_html5(
     final_origin = f"{f_parsed.scheme.lower()}://{f_parsed.netloc}"
     media_headers = {"User-Agent": ua, "Referer": f"{final_origin}/", "Origin": final_origin}
 
-    extracted = extract_html5_or_kvs_sources(page_html, final_url)
+    extracted, blocked_ssrf = _extract_html5_or_kvs_with_ssrf(page_html, final_url)
     raw_formats = extracted.get("formats") or []
     if not raw_formats:
+        if blocked_ssrf is not None:
+            raise blocked_ssrf
         raise ExtractorError(f"No playable public video source found on {host}", expected=True)
 
     path_slug = f_parsed.path.strip("/").replace("/", "_")[:80] or host

@@ -1180,6 +1180,8 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
 
         def dl(self, name, info, subtitle=False, test=False):
             self._last_ranged_throttled = False
+            if mode == "download" and (info.get("is_live") or info.get("live_status") == "is_live"):
+                raise ValueError("Live streams are not supported")
             if (
                 mode == "download"
                 and not subtitle
@@ -1230,7 +1232,7 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
         def process_info(self, info):
             if mode == "extract":
                 return super().process_info(info)
-            if info.get("is_live"):
+            if info.get("is_live") or info.get("live_status") == "is_live":
                 raise ValueError("Live streams are not supported")
             req_formats = info.get("requested_formats")
             if isinstance(req_formats, (list, tuple)) and req_formats:

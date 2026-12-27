@@ -628,7 +628,7 @@ async def test_all_menus_and_layer229_buttons_serialize_without_noop(caplog):
                     ("v1", "", ("1", "Single."), None, (False, "")),
                 ]
             with patch.object(tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))):
-                _qmsg, qbtns = await queue_utils.get_queue_msg()
+                _qmsg, qbtns = await queue_utils.get_queue_msg(page=1)
             _, q_cbs = await _assert_matrix_serializes("queue_paginated", qbtns)
             assert q_cbs == ["qpage_2", "qpage_1", "qpage_2", "qpage_1", "qm_open_1"]
         finally:

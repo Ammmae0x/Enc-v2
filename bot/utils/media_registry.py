@@ -58,8 +58,8 @@ BUNKR_DOMAINS = (
 BALBUMS_DOMAINS = ("balbums.st",)
 
 GOFILE_DOMAINS = ("gofile.io",)
-FILESTER_DOMAINS = ("filester.si", "filester.me")
-PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net")
+FILESTER_DOMAINS = ("filester.si", "filester.me", "filester.gg", "filester.sh")
+PIXELDRAIN_DOMAINS = ("pixeldrain.com", "pixeldrain.net", "pixeldrain.dev")
 COOMER_DOMAINS = ("coomer.st", "coomer.su", "coomer.party")
 KEMONO_DOMAINS = ("kemono.cr", "kemono.su", "kemono.party")
 MEDIAFIRE_DOMAINS = ("mediafire.com",)
@@ -175,6 +175,17 @@ TIER1_TUBE_DOMAINS = (
     "xvideos61.com",
     "xvideos67.com",
     "xvideos74.com",
+    # Live-verified Wave 5 expansion & official mirrors
+    "xhaccess.com",
+    "xhamster.me",
+    "xhamster.org",
+    "xnxx.health",
+    "xnxx100.com",
+    "xnxx101.com",
+    "xnxx103.com",
+    "xnxx104.com",
+    "xvideos91.com",
+    "xvideos92.com",
 )
 
 # Tier 2: Extended public tube, amateur, high-bitrate & booru/anime ecosystems.
@@ -357,6 +368,39 @@ TIER2_TUBE_DOMAINS = (
     "manyvids.com",
     "pervclips.com",
     "shooshtime.com",
+    # Live-verified Wave 5 expansion (tubes, KVS, hentai, niche & public cam)
+    "91porny.com",
+    "cam4.com",
+    "daftsex.porn",
+    "efukt.com",
+    "fapguru.com",
+    "gayporn.name",
+    "hdpornvideo.xxx",
+    "heavyfetish.com",
+    "hentaicloud.com",
+    "hornyfap.com",
+    "hotscope.tv",
+    "mylust.com",
+    "onlygayvideo.com",
+    "porndroids.com",
+    "pornhd.cc",
+    "pornoflix.com",
+    "pornorama.com",
+    "pornreels.tv",
+    "porntry.com",
+    "rule34.tube",
+    "taboodude.com",
+    "tabooporn.xxx",
+    "thehun.net",
+    "thothub.tube",
+    "vnxvideos.com",
+    "vrsmash.com",
+    "xdporn.com",
+    "xpee.com",
+    "xporntv.com",
+    "xvideos-fr.com",
+    "xxxfollow.com",
+    "youramateurporn.com",
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -474,6 +518,12 @@ TIER3_KVS_DOMAINS = (
     "camwhores.tools",
     "camwhores.trade",
     "camwhores.watch",
+    # Live-verified Wave 5 CamWhores byte-identical mirrors
+    "camwhores.adult",
+    "camwhores.bz",
+    "camwhores.id",
+    "camwhoresbay.porn",
+    "camwhoresbay.sex",
 )
 
 # Tier 4: Short-form clip, GIF-to-video, mainstream, open-video & social video hosts.
@@ -2728,6 +2778,42 @@ TIER4_SOCIAL_DOMAINS = (
     "xn--6sclm5c.net",
     "xn--fsein-zqa5f.xn--nead-na-bhfinleog-hpb.ie",
     "youix.com",
+    # Live-verified Wave 5 expansion (social mirrors, Fediverse Mastodon, live streaming)
+    "adultswim.com",
+    "aus.social",
+    "c.im",
+    "defcon.social",
+    "kolektiva.social",
+    "mastodon.cloud",
+    "mastodon.de",
+    "mastodon.social",
+    "mastodon.top",
+    "mastox.eu",
+    "piaille.fr",
+    "pinterest.at",
+    "pinterest.ch",
+    "pinterest.cl",
+    "pinterest.co.in",
+    "pinterest.co.uk",
+    "pinterest.com.au",
+    "pinterest.com.mx",
+    "pinterest.de",
+    "pinterest.dk",
+    "pinterest.es",
+    "pinterest.fr",
+    "pinterest.ie",
+    "pinterest.it",
+    "pinterest.jp",
+    "pinterest.nl",
+    "pinterest.nz",
+    "pinterest.ph",
+    "pinterest.pt",
+    "pinterest.ru",
+    "sfba.social",
+    "sooplive.co.kr",
+    "techhub.social",
+    "vimeopro.com",
+    "watch.owncast.online",
 )
 
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
@@ -3008,6 +3094,47 @@ _MIRROR_MAP: dict[str, str] = {
     "xvideos61.com": "xvideos.com",
     "xvideos67.com": "xvideos.com",
     "xvideos74.com": "xvideos.com",
+    # Wave 5 live-verified flat mirror & regional aliases
+    "camwhores.adult": "camwhores.tv",
+    "camwhores.bz": "camwhores.tv",
+    "camwhores.id": "camwhores.tv",
+    "camwhoresbay.porn": "camwhores.tv",
+    "camwhoresbay.sex": "camwhores.tv",
+    "filester.gg": "filester.si",
+    "filester.sh": "filester.si",
+    "pinterest.at": "pinterest.com",
+    "pinterest.ch": "pinterest.com",
+    "pinterest.cl": "pinterest.com",
+    "pinterest.co.in": "pinterest.com",
+    "pinterest.co.uk": "pinterest.com",
+    "pinterest.com.au": "pinterest.com",
+    "pinterest.com.mx": "pinterest.com",
+    "pinterest.de": "pinterest.com",
+    "pinterest.dk": "pinterest.com",
+    "pinterest.es": "pinterest.com",
+    "pinterest.fr": "pinterest.com",
+    "pinterest.ie": "pinterest.com",
+    "pinterest.it": "pinterest.com",
+    "pinterest.jp": "pinterest.com",
+    "pinterest.nl": "pinterest.com",
+    "pinterest.nz": "pinterest.com",
+    "pinterest.ph": "pinterest.com",
+    "pinterest.pt": "pinterest.com",
+    "pinterest.ru": "pinterest.com",
+    "pixeldrain.dev": "pixeldrain.com",
+    "sooplive.co.kr": "sooplive.com",
+    "thothub.tube": "thothub.to",
+    "vimeopro.com": "vimeo.com",
+    "xhaccess.com": "xhamster.com",
+    "xhamster.me": "xhamster.com",
+    "xhamster.org": "xhamster.com",
+    "xnxx.health": "xnxx.com",
+    "xnxx100.com": "xnxx.com",
+    "xnxx101.com": "xnxx.com",
+    "xnxx103.com": "xnxx.com",
+    "xnxx104.com": "xnxx.com",
+    "xvideos91.com": "xvideos.com",
+    "xvideos92.com": "xvideos.com",
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
 
@@ -3194,6 +3321,9 @@ _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     # Wave 4 live-verified Referer/Origin-required hosts
     ("shooshtime.com", "tier2_tube", "https://shooshtime.com"),
     ("vocaroo.com", "tier4_social", "https://vocaroo.com"),
+    # Wave 5 live-verified Referer/Origin-required hosts
+    ("xdporn.com", "tier2_tube", "https://xdporn.com"),
+    ("xporntv.com", "tier2_tube", "https://www.xporntv.com"),
 )
 _REQUIRED_REFERER_MAP: dict[str, tuple[str, str]] = {
     _d: (_t, _o) for _d, _t, _o in _REQUIRED_REFERER_POLICIES
@@ -3614,6 +3744,19 @@ _TIER1_DEFAULT_POLICY = HostPolicy(tier="tier1_tube", range_connections=4, concu
 _TIER4_DEFAULT_POLICY = HostPolicy(tier="tier4_social", range_connections=4, concurrent_fragments=6)
 _TIER5_DEFAULT_POLICY = HostPolicy(tier="tier5_filehost", range_connections=4, concurrent_fragments=6)
 _UNKNOWN_DEFAULT_POLICY = HostPolicy(tier="unknown", range_connections=4, concurrent_fragments=6)
+# Safe HLS concurrency singletons for live/VOD streaming & public cam CDNs (Track D: rc<=2, cf<=4).
+_LIVE_VOD_HLS_POLICY = HostPolicy(
+    tier="tier4_social",
+    range_connections=2,
+    concurrent_fragments=4,
+    throttle_backoff_s=2.0,
+)
+_ADULT_CAM_HLS_POLICY = HostPolicy(
+    tier="tier2_tube",
+    range_connections=2,
+    concurrent_fragments=4,
+    throttle_backoff_s=2.0,
+)
 
 # Unified O(labels) policy dispatch table (exact precedence order preserved).
 _POLICY_MAP: dict[str, HostPolicy | str] = {}
@@ -3630,6 +3773,28 @@ for _req_domain, _req_tier, _req_origin in _REQUIRED_REFERER_POLICIES:
         referer=f"{_req_origin}/",
         origin=_req_origin,
     )
+# Wave 5 HLS Referer-required host capped safely at rc=2, cf=4.
+_POLICY_MAP["xdporn.com"] = HostPolicy(
+    tier="tier2_tube",
+    range_connections=2,
+    concurrent_fragments=4,
+    referer="https://xdporn.com/",
+    origin="https://xdporn.com",
+    throttle_backoff_s=2.0,
+)
+# Wave 5 Track D live-verified general & adult cam HLS platforms (shared immutable singletons).
+for _live_dom in (
+    "twitch.tv",
+    "kick.com",
+    "chzzk.naver.com",
+    "picarto.tv",
+    "sooplive.com",
+    "sooplive.co.kr",
+    "watch.owncast.online",
+    "vkplay.live",
+):
+    _POLICY_MAP[_live_dom] = _LIVE_VOD_HLS_POLICY
+_POLICY_MAP["cam4.com"] = _ADULT_CAM_HLS_POLICY
 # Sustained benchmarks for dynamic-origin hosts:
 # fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
 # josporn.net (rc=6: 5.98 -> 7.19 MB/s; rc=8 regressed TTFB).

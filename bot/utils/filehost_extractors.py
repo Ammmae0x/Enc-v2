@@ -763,7 +763,7 @@ class GofileIE(InfoExtractor):
 
 class FilesterIE(InfoExtractor):
     IE_NAME = "filester"
-    _VALID_URL = r"https?://(?:www\.)?(?P<host>filester\.(?:si|me))/d/(?P<id>[A-Za-z0-9_-]+)"
+    _VALID_URL = r"https?://(?:www\.)?(?P<host>filester\.(?:si|me|gg|sh))/d/(?P<id>[A-Za-z0-9_-]+)"
 
     def _effective_ua(self) -> str:
         hdrs = self.get_param("http_headers") or {}

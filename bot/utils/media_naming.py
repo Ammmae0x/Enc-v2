@@ -300,6 +300,26 @@ _SITE_BRANDING_SUFFIX_RE = re.compile(
     r"pervclips(?:\.com)?|"
     r"shooshtime(?:\.com)?|"
     r"youix(?:\.com)?|"
+    r"heavy\s*fetish(?:\.com)?|"
+    r"porndroids(?:\.com)?|"
+    r"rule\s*34(?:\s+tube|\.tube)|"
+    r"gayporn(?:\.name)?|"
+    r"pornhd(?:\.cc)?|"
+    r"tabooporn(?:\.xxx)?|"
+    r"vrsmash(?:\.com)?|"
+    r"fapguru(?:\.com)?|"
+    r"mylust(?:\.com)?|"
+    r"pornoflix(?:\.com)?|"
+    r"pornorama(?:\.com)?|"
+    r"porntry(?:\.com)?|"
+    r"taboodude(?:\.com)?|"
+    r"youramateurporn(?:\.com)?|"
+    r"efukt(?:\.com)?|"
+    r"cam4(?:\.com)?|"
+    r"picarto(?:\.tv)?|"
+    r"soop(?:\s*live)?(?:\.(?:com|co\.kr))?|"
+    r"chzzk|"
+    r"mastodon(?:\.(?:social|cloud|de|top))?|"
     r"free porn videos?|"
     r"porn movies?|"
     r"hd porn(?: video)?"
@@ -309,8 +329,16 @@ _SITE_BRANDING_SUFFIX_RE = re.compile(
 
 # Trailing social attribution phrases without dash/pipe separators (e.g. ` on TikTok`, ` / X`).
 _SOCIAL_TRAILING_BRAND_RE = re.compile(
-    r"(?:\s+on\s+(?:tiktok|x|twitter|instagram|facebook|threads|pinterest|reddit|youtube|bluesky|twitch|kick|snapchat|bilibili|dailymotion|vimeo)"
+    r"(?:\s+on\s+(?:tiktok|x|twitter|instagram|facebook|threads|pinterest|reddit|youtube|bluesky|bsky|mastodon|twitch|kick|snapchat|tumblr|likee|kwai|douyin|bilibili|dailymotion|vimeo)"
     r"|\s+/\s+x)(?:\s*\(\d+\))?\s*$",
+    re.IGNORECASE,
+)
+
+# Leading social boilerplate (e.g. `@alice on X: Cool clip`, `bob on TikTok: Recipe`) stripped only when a title remains.
+_SOCIAL_LEADING_PREFIX_RE = re.compile(
+    r"^\s*(?:@?[A-Za-z0-9_.-]{1,64}\s+on\s+"
+    r"(?:x|twitter|tiktok|instagram|facebook|threads|pinterest|reddit|youtube|bluesky|bsky|mastodon|twitch|kick|snapchat|tumblr|likee|kwai|douyin|bilibili|dailymotion|vimeo)"
+    r"|video\s+by\s+@?[A-Za-z0-9_.-]{1,64})\s*:\s*",
     re.IGNORECASE,
 )
 
@@ -457,8 +485,13 @@ def decode_semicolon_html_entities(text: str) -> str:
 
 
 def strip_site_branding_suffix(text: str) -> str:
-    """Remove trailing site-branding suffixes while keeping genuine titles intact."""
+    """Remove noisy leading `@handle on Platform:` and trailing site-branding suffixes safely."""
     cur = str(text or "").strip()
+    m_lead = _SOCIAL_LEADING_PREFIX_RE.match(cur)
+    if m_lead:
+        rem = cur[m_lead.end() :].strip(" -–—|")
+        if len(rem) >= 3 and rem.casefold() not in _GARBAGE_TITLES:
+            cur = rem
     for _ in range(2):
         updated = _SITE_BRANDING_SUFFIX_RE.sub("", cur).strip(" -–—|")
         if updated == cur:
@@ -553,6 +586,8 @@ def sanitize_title_stem(
     text = decode_semicolon_html_entities(text)
     text = unicodedata.normalize("NFC", text)
     text = _CONTROL_BIDI_ZW_RE.sub(" ", text)
+    if strip_site_suffix:
+        text = strip_site_branding_suffix(text)
     # Remove Windows drive prefixes (e.g. C:\) and path separators / traversal.
     text = text.replace("\\", "/")
     _, text = ntpath.splitdrive(text)

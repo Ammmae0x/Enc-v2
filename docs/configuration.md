@@ -77,7 +77,9 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 | `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec, within bitrate/height ceilings, and no active video transform applies |
 | `SMART_REMUX_MAX_KBPS` | int | `2500` | Maximum source video bitrate (kbps) eligible for Smart Remux v2 (`0` disables bitrate ceiling) |
 | `SMART_REMUX_MAX_HEIGHT` | int | `1080` | Maximum source video height (px) eligible for Smart Remux v2 (`0` disables height ceiling) |
-| `AUTO_CGROUP_TUNE` | bool | `True` | Proactively cap FFmpeg `-threads`, `libx265` pools/frame-threads, and `libsvtav1` LP to real container cgroup RAM/vCPU limits |
+| `AUTO_CGROUP_TUNE` | bool | `True` | Choose FFmpeg concurrency and buffering from the CPU quota, live memory pressure and input frame size |
+| `ENCODE_SHM_ENABLED` | bool | `True` | Allow private temporary input copies on writable Linux tmpfs when memory checks pass |
+| `ENCODE_SHM_MAX_MB` | int | `96` | Maximum input size in MiB for tmpfs staging |
 | `PIPELINE_OVERLAP` | bool | `False` | Opt-in 3-stage overlapped pipeline: upload validated Job N in background while Stage 2 encodes Job N+1 (disk-safe, live `/settings` toggle) |
 | `HDR_MODE` | str | `auto` | Auto HDR10/HLG → SDR tonemapping guard (`auto`, `hable`, `mobius`, `preserve`, `off`; overridable per job via `-tonemap`) |
 | `AUTO_CROP` | bool | `False` | Enable 3-point consensus black-bar auto-cropping globally (overridable per job via `-autocrop`) |
@@ -222,6 +224,20 @@ If the web dashboard reports that RSS_CHAT is not configured, adding a feed alon
 | `DYNO` | str | None | Legacy Heroku dyno identifier (unused) |
 
 ## Memory and retry controls
+
+Check `/health` or the dashboard’s encode card to see the launch tier, decision reason, thread limit and current governor state. Eligible jobs on a 1 GiB container use these thresholds.
+
+| Launch tier | Selection |
+|---|---|
+| `BOOST` | At least 480 MiB available, low usage, calm pressure and room for the estimated buffers. Up to 1080p for x264 or 720p for x265 and SVT-AV1. |
+| `BALANCED` | At least 300 MiB available and room for moderate buffering. |
+| `CONSERVATIVE` | Pressure, insufficient headroom, large or uncertain frame requirements, unsupported acceleration profile or OOM cooldown. |
+
+The bot falls back to static limits when cgroup v2 memory statistics or pressure stall information (PSI) are unavailable. A detected OOM starts a ten-minute cooldown in the running bot process. Automatic retries retain the existing low-memory profiles.
+
+Every 2.5 seconds the governor checks whether upcoming input pages can be read ahead. It backs off immediately when usage rises and requires two consecutive readings before increasing concurrency. At 72% usage, 65% anonymous memory, or high PSI it holds background prefetch, serializes new heavy preview work and requests eviction of consumed cache pages. Kernel cache advice is best effort. Codec settings stay fixed while FFmpeg runs.
+
+Tmpfs copies count against the cgroup limit. Staging requires at least 384 MiB free and at least 3.5 times the input size plus 256 MiB. The bot also checks free tmpfs space and verifies the launch budget after copying. It preserves the original file for retries and removes private copies at attempt exit or during the next startup sweep. Set `ENCODE_SHM_ENABLED=False` to disable copies independently.
 
 Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–95 or 0 to disable). Prefetch waits while an encoder is active and RAM is at or above that percentage; nested finite cgroup limits use the highest ancestor pressure percentage, and the optional quality retry respects the same limit. Available memory is capped by actual host availability as well as the applicable container allowance. SVT-AV1 gets a capped retry after an OOM. Enable `oom_codec_fallback` to allow a final 10-bit HEVC attempt. Enable `anomaly_alerts_enabled` for owner DMs after three failures or a drop below half the previous ten encodes’ average speed. Each alert type has a 30-minute cooldown.
 

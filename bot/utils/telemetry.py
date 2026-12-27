@@ -582,7 +582,7 @@ def is_low_ram_container() -> bool:
 
 def should_serialize_stage3() -> bool:
     """Return True when Stage 3 heavy FFmpeg/Pillow work should serialize and gate on RAM."""
-    from bot.utils.encode_ram_governor import overlap_state
+    from bot.utils.encode_ram_state import overlap_state
 
     state = overlap_state()
     return state == "PRESSURE" or (state != "LOW_USAGE" and is_low_ram_container())
@@ -770,10 +770,11 @@ async def wait_for_stage3_ram_gate(
           that is safe for bounded single-frame sequential gallery extraction.
         - `False`: tight or OOM-critical pressure; defer the task.
     """
-    if not should_serialize_stage3() and not is_low_ram_container():
-        return True
     import asyncio
     import logging
+
+    if not await asyncio.to_thread(should_serialize_stage3) and not await asyncio.to_thread(is_low_ram_container):
+        return True
 
     log = logging.getLogger(__name__)
     deadline = time.monotonic() + max(0.0, float(max_wait_s))
@@ -784,7 +785,7 @@ async def wait_for_stage3_ram_gate(
     while True:
         # Lack of an encoder is not proof of free RAM: an STT worker, a
         # prior file cache burst, or another stage may still own the budget.
-        mem = read_container_memory(require_explicit_limit=True)
+        mem = await asyncio.to_thread(read_container_memory, require_explicit_limit=True)
         pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
         avail = mem.get("available_bytes")
         if avail is None:
@@ -1139,7 +1140,7 @@ def collect_health_snapshot() -> dict[str, Any]:
     db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "SQLite / Local"
     win_cfg = getattr(_bot, "encode_window", None)
     failed_raw = getattr(_bot, "failed_jobs", None)
-    failed_count = len(list(failed_raw) if failed_raw else ())
+    failed_count = len(failed_raw or ())
     flood_storm = {"active": False, "remaining_s": 0.0, "recent_events": 0, "activations": 0}
     try:
         from bot.utils.tg_gate import tg_gate
@@ -1148,7 +1149,7 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
-    from bot.utils.encode_ram_governor import snapshot
+    from bot.utils.encode_ram_state import snapshot
 
     return {
         "encode_ram": dict(snapshot()),

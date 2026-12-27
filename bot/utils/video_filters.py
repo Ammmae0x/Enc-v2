@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import await_worker_completion, file_io
+from bot.utils.file_io import file_io
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import os
 import re
@@ -549,7 +550,7 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
     proc = None
     reader = None
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_child(asyncio.create_subprocess_exec,
             *argv,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
@@ -563,22 +564,7 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
         return None
     finally:
         if proc is not None and (proc.returncode is None or (reader is not None and not reader.done())):
-            async def stop_and_drain():
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                # A full pipe can keep wait() blocked even after the child
-                # exits. Finish communicating before returning to the queue.
-                if reader is not None:
-                    await asyncio.gather(reader, return_exceptions=True)
-                await proc.wait()
-
-            try:
-                await await_worker_completion(stop_and_drain())
-            except Exception:
-                pass
+            await reap_child(proc, readers=(reader,))
 
 
 async def detect_consensus_crop(

@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 
-
 def sync_active_queue_uids() -> dict[str, Any]:
     """Rebuild O(1) `_active_queue_uids` from current `_bot.queue` and `_bot.queue_meta`."""
     from . import queue as facade

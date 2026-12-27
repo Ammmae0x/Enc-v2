@@ -1164,6 +1164,7 @@ async def execute_encode_with_fallback(
         if index >= len(attempt_cmd) or attempt_cmd[index] != dl or not dl:
             return await _start_attempt(attempt_cmd, label)
         minimum = (480 if hooks.decisions["ram_launch_tier"] == "BOOST" else 300) << 20
+        minimum = max(minimum, hooks.decisions.get("ram_minimum_bytes", 0))
         async with maybe_stage_input_to_shm(dl, enc_id, minimum=minimum) as staged:
             hooks.decisions["ram_shm_staged"] = staged != dl
             if staged != dl:
@@ -1343,7 +1344,8 @@ async def execute_encode_with_fallback(
             else stderr.decode("utf-8", errors="replace")
         )
         if facade.detect_oom_failure(encode.process.returncode, stderr_text):
-            from bot.utils.encode_ram_governor import record_oom, runtime_hooks
+            from bot.utils.encode_ram_governor import runtime_hooks
+            from bot.utils.encode_ram_state import record_oom
 
             record_oom()
             hooks = runtime_hooks.get()

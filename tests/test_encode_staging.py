@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from bot.utils import encode_ram_state
 from bot.utils import encode_staging as shm
-from bot.utils import encode_ram_governor as ram
 
 
 @pytest.fixture
@@ -15,19 +15,19 @@ def staging(tmp_path, monkeypatch):
     src = tmp_path / "test.mkv"
     src.write_bytes(b"input")
     monkeypatch.setattr(shm, "_ROOT", root)
-    monkeypatch.setattr(ram, "_cooldown_until", 0)
+    monkeypatch.setattr(encode_ram_state, "_cooldown_until", 0)
     monkeypatch.setattr(shm, "_tmpfs_available", lambda n: True)
     monkeypatch.setattr(shm.conf, "ENCODE_SHM_ENABLED", True)
     monkeypatch.setattr(shm.conf, "ENCODE_SHM_MAX_MB", 96)
-    mem = dict(
-        source="cgroup_v2",
-        explicit_limit=True,
-        limit_bytes=1024**3,
-        available_bytes=650 * shm.MIB,
-        pct=35,
-        stat={"anon": 10, "file": 15},
-        psi={"some": {"avg10": 0}, "full": {"avg10": 0}},
-    )
+    mem = {
+        "source": "cgroup_v2",
+        "explicit_limit": True,
+        "limit_bytes": 1024**3,
+        "available_bytes": 650 * shm.MIB,
+        "pct": 35,
+        "stat": {"anon": 10, "file": 15},
+        "psi": {"some": {"avg10": 0}, "full": {"avg10": 0}},
+    }
     monkeypatch.setattr(shm.telemetry, "read_container_memory", lambda **kw: mem)
     return root, src, mem
 

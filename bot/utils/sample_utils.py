@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bot.utils.file_io import file_io, temporary_directory
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import json
 import math
@@ -173,7 +174,7 @@ async def run_subprocess_exec(
     cwd: str | None = None,
 ) -> tuple[int, str, str]:
     """Execute argv cleanly without a shell, returning (returncode, stdout, stderr)."""
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         *[str(a) for a in argv],
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -206,36 +207,13 @@ async def run_subprocess_exec(
 
     t_out = asyncio.create_task(_read_stdout())
     t_err = asyncio.create_task(_read_stderr())
-    readers_and_exit = asyncio.gather(t_out, t_err, proc.wait())
+    exit_task = asyncio.create_task(proc.wait())
+    readers_and_exit = asyncio.gather(t_out, t_err, exit_task)
     waiter = asyncio.shield(readers_and_exit)
     try:
         await asyncio.wait_for(waiter, timeout=timeout)
-    except (TimeoutError, asyncio.CancelledError):
-        async def _stop_and_reap():
-            # Opt-in only: allow a cooperating supervisor to clean up its own
-            # separately sessioned worker group before falling back to SIGKILL.
-            if graceful_stop_s > 0 and proc.returncode is None:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-                await asyncio.wait({readers_and_exit}, timeout=graceful_stop_s)
-            _kill_proc_tree(proc)
-            # Keep draining both pipes. Canceling readers with buffered output
-            # can leave asyncio's proc.wait() stuck indefinitely.
-            await asyncio.gather(waiter, readers_and_exit, return_exceptions=True)
-
-        completion = asyncio.create_task(_stop_and_reap())
-        try:
-            await asyncio.shield(completion)
-        except asyncio.CancelledError:
-            # Further cancellation must not interrupt pipe draining and reaping.
-            while not completion.done():
-                try:
-                    await asyncio.shield(completion)
-                except asyncio.CancelledError:
-                    continue
-            raise
+    except BaseException:
+        await reap_child(proc, grace=graceful_stop_s or 0.35, readers=(t_out, t_err, readers_and_exit), exit_task=exit_task)
         raise
 
     return (

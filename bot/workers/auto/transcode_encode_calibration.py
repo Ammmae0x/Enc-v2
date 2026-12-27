@@ -57,10 +57,9 @@ async def record_calibration(ctx, _sg_in_b, _sg_out_b):
                 "output_bytes": _sg_out_b or None,
                 "saved_pct": saved_pct,
             }
-            for _rk in ("peak_cgroup_mb", "peak_anon_mb", "peak_ffmpeg_rss_mb", "oom_events_delta",
-                        "ram_launch_tier", "ram_launch_reason", "ram_governor_state", "ram_effective_threads",
-                        "ram_available_mb", "ram_filter_threads", "ram_lookahead", "ram_pressure_events",
-                        "ram_oom_cooldown_s", "ram_shm_staged", "ram_initial_tier"):
+            from bot.utils.encode_ram_state import RAM_FIELDS
+
+            for _rk in RAM_FIELDS:
                 if _rk in dec:
                     tl_meta[_rk] = dec[_rk]
             await tc.asyncio.to_thread(

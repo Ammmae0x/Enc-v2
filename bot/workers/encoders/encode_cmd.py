@@ -719,9 +719,9 @@ def apply_cgroup_tune(
         ultra_low_ram = plan.strict
         vcpus = plan.threads
         for idx in thread_val_indices:
-            if idx >= last_in_end and tokens[idx-1] in ("-threads", "-threads:v", "-threads:v:0"):
-                if tokens[idx].isdigit() and int(tokens[idx]) > 0:
-                    vcpus = min(vcpus, int(tokens[idx]))
+            if (idx >= last_in_end and tokens[idx - 1] in ("-threads", "-threads:v", "-threads:v:0")
+                    and tokens[idx].isdecimal() and 0 < len(tokens[idx]) <= 8 and int(tokens[idx]) > 0):
+                vcpus = min(vcpus, int(tokens[idx]))
     elif ultra_low_ram:
         vcpus = min(vcpus, 2)
     boost = bool(plan and plan.tier == "BOOST")
@@ -967,12 +967,26 @@ def apply_cgroup_tune(
         metrics = {
             "ram_launch_tier": plan.tier, "ram_launch_reason": plan.reason,
             "ram_effective_threads": vcpus, "ram_filter_threads": flt_t,
-            "ram_lookahead": lookahead or None,
+            "ram_lookahead": lookahead if plan.strict else None,
         }
+        # Report lower user caps actually retained in the final private codec options.
+        private_keys = {
+            "rc-lookahead": "ram_lookahead", "lookahead": "ram_lookahead",
+            "lookahead-threads": "ram_lookahead_threads", "lp": "ram_lp",
+            "frame-threads": "ram_frame_threads", "pools": "ram_pools", "numa-pools": "ram_pools",
+        }
+        for options in (rewritten, inject):
+            for index, option in enumerate(options[:-1]):
+                if option in ("-x264-params", "-x264opts", "-x265-params", "-svtav1-params"):
+                    for part in options[index+1].split(":"):
+                        key, _, value = part.partition("=")
+                        metric = private_keys.get(key.replace("_", "-"))
+                        if metric and value.isdecimal() and len(value) <= 8:
+                            metrics[metric] = int(value)
         logging.getLogger(__name__).info("encode_ram launch", extra=metrics)
         if decisions is not None:
-            decisions.update(metrics)
-        notes.append(f"tier={plan.tier} reason={plan.reason} threads={vcpus} filters={flt_t} lookahead={lookahead or 'default'}")
+            decisions.update(metrics, ram_minimum_bytes=plan.minimum_bytes)
+        notes.append(f"tier={plan.tier} reason={plan.reason} threads={vcpus} filters={flt_t} lookahead={metrics['ram_lookahead']}")
     add_queue = (boost and first_in_idx is not None and len(input_indices) == 1
                  and "-thread_queue_size" not in tokens and os.path.isfile(tokens[first_in_idx + 1]))
     if not notes:

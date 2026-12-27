@@ -1,6 +1,7 @@
 """Small, serial, cancellable FFmpeg probes. Never buffer a video in Python."""
 
 from bot.utils.file_io import file_io, temporary_directory
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import os
 import re
@@ -60,7 +61,7 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
 
 
 async def _run_probe_process(base, args):
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         *base,
         *map(str, args),
         stdout=asyncio.subprocess.PIPE,
@@ -79,24 +80,7 @@ async def _run_probe_process(base, args):
         return buf.decode(errors="replace")
     finally:
         if not completed:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            # Do not release the sampling slot until the child and its pipe
-            # are cleaned up, even if another cancellation interrupts us.
-            cleanup = asyncio.create_task(proc.communicate())
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                completion = asyncio.gather(cleanup, return_exceptions=True)
-                while not completion.done():
-                    try:
-                        await asyncio.shield(completion)
-                    except asyncio.CancelledError:
-                        continue
-                raise
+            await reap_child(proc, drain=True)
 
 
 def _idet_counts(log):

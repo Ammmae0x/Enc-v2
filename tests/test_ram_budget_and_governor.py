@@ -2,16 +2,16 @@
 
 import asyncio
 import os
-import time
-from contextlib import asynccontextmanager
-from bot.utils import encode_ram_governor as ram
-from bot.workers.encoders.encode_cmd import apply_cgroup_tune
 import subprocess
 import sys
+import time
+from contextlib import asynccontextmanager
 
 import pytest
 
-from bot.utils import telemetry
+from bot.utils import encode_ram_governor as ram
+from bot.utils import encode_ram_state, telemetry
+from bot.workers.encoders.encode_cmd import apply_cgroup_tune
 from bot.workers.encoders.encode_progress import (
     FFmpegProgressParser,
     FFmpegProgressState,
@@ -24,11 +24,13 @@ from bot.workers.encoders.encode_progress import (
 )
 def test_import_budget():
     code = """
-import os, resource, sys
+import os, sys
 sys.path.insert(0, os.getcwd())
 from bot.workers.auto import transcode, pipeline
 from bot.workers.encoders import encode
-print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+# VmHWM is reset by exec. ru_maxrss can include an inherited pytest parent's RSS.
+with open("/proc/self/status") as status:
+    print(next(line.split()[1] for line in status if line.startswith("VmHWM:")))
 """
     result = subprocess.run(
         [sys.executable, "-I", "-c", code],
@@ -64,20 +66,20 @@ def test_progress_churn(monkeypatch):
 
 def memory(gib=1, used=30, some=0.1, full=0):
     limit = gib * 1024**3
-    return dict(
-        source="cgroup_v2",
-        explicit_limit=True,
-        effective_limit_bytes=limit,
-        available_bytes=int(limit * (100 - used) / 100),
-        pct=used,
-        stat={"anon": limit // 4, "file": limit // 10},
-        psi={"some": {"avg10": some}, "full": {"avg10": full}},
-    )
+    return {
+        "source": "cgroup_v2",
+        "explicit_limit": True,
+        "effective_limit_bytes": limit,
+        "available_bytes": int(limit * (100 - used) / 100),
+        "pct": used,
+        "stat": {"anon": limit // 4, "file": limit // 10},
+        "psi": {"some": {"avg10": some}, "full": {"avg10": full}},
+    }
 
 
 @pytest.fixture(autouse=True)
 def reset_cooldown(monkeypatch):
-    monkeypatch.setattr(ram, "_cooldown_until", 0)
+    monkeypatch.setattr(encode_ram_state, "_cooldown_until", 0)
     monkeypatch.setattr(ram, "_last_reclaim", -1e9)
 
 
@@ -131,7 +133,7 @@ def test_limits_cooldown_and_missing_psi(tmp_path, monkeypatch):
         "0",
         "out.mkv",
     ]
-    opts = dict(src_width=1280, src_height=720, cgroup_vcpus=4, memory=memory())
+    opts = {"src_width": 1280, "src_height": 720, "cgroup_vcpus": 4, "memory": memory()}
     result, _ = apply_cgroup_tune(cmd, **opts)
     assert result[result.index("-threads") + 1] == "1"
     assert "lookahead-threads=1:rc-lookahead=0" in result
@@ -142,10 +144,10 @@ def test_limits_cooldown_and_missing_psi(tmp_path, monkeypatch):
     assert (
         ram.plan_launch(memory(full=1), 4, "libx264", 1280, 720).tier == "CONSERVATIVE"
     )
-    ram.record_oom()
+    encode_ram_state.record_oom()
     assert ram.cooldown() in (599, 600)
     assert "oom_cooldown" in apply_cgroup_tune(cmd, **opts)[1]
-    monkeypatch.setattr(ram, "_cooldown_until", 0)
+    monkeypatch.setattr(encode_ram_state, "_cooldown_until", 0)
     assert "BOOST" in apply_cgroup_tune(cmd, **opts)[1]
 
 
@@ -225,3 +227,68 @@ async def test_governor_churn():
     assert not ram._active
     if before:
         assert telemetry._self_rss_bytes() - before < 8 * ram.MIB
+
+
+def test_timeline_keeps_only_selected_fields(monkeypatch):
+    from collections import OrderedDict
+
+    from bot.utils import job_timeline
+
+    monkeypatch.setattr(job_timeline, "_jobs", OrderedDict())
+    monkeypatch.setattr(job_timeline, "_owned_sizes", {})
+    monkeypatch.setattr(job_timeline, "_ensure_loaded_locked", lambda: True)
+    row = job_timeline.record_event(
+        "ram",
+        "encoded",
+        enabled=True,
+        meta={
+            "ram_launch_tier": "BOOST",
+            "ram_pools": 2,
+            "ram_governor_state": "LOW_USAGE",
+            "ram_private_path": "excluded",
+        },
+    )
+    assert row["meta"]["ram_pools"] == 2
+    assert row["meta"]["ram_launch_tier"] == "BOOST"
+    assert "ram_private_path" not in row["meta"]
+
+
+def test_private_caps_and_10bit_budget():
+    decisions = {}
+    cmd = [
+        "ffmpeg",
+        "-i",
+        "in.mkv",
+        "-c:v",
+        "libx265",
+        "-x265-params",
+        "pools=1:frame-threads=1:rc-lookahead=7",
+        "out.mkv",
+    ]
+    result, _ = apply_cgroup_tune(
+        cmd,
+        memory=memory(),
+        cgroup_vcpus=4,
+        src_width=1280,
+        src_height=720,
+        pix_fmt="yuv420p10le",
+        decisions=decisions,
+    )
+    assert "pools=1:frame-threads=1:rc-lookahead=7" in result
+    assert decisions["ram_pools"] == decisions["ram_frame_threads"] == 1
+    assert decisions["ram_lookahead"] == 7
+    assert (
+        ram.plan_launch(memory(), 4, "libx265", 3600, 2000, "yuv444p10le", 10).reason
+        == "frame_budget"
+    )
+
+
+async def test_unsupported_advice_and_missing_samples(monkeypatch):
+    monkeypatch.delattr(os, "posix_fadvise", raising=False)
+    assert ram.FileAdvice("/tmp/no-such-media").apply(1, 16 * ram.MIB) == 0
+    g = ram.EncodeRamGovernor(1)
+    await g.tick(memory())
+    await g.tick(memory())
+    assert g.state == "LOW_USAGE"
+    await g.tick({"source": "host"})
+    assert g.state == "MODERATE"

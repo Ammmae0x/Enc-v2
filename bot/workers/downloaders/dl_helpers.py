@@ -560,7 +560,7 @@ class PrefetchManager:
         return max(0.0, min(1.0, float(cur_i) / float(tot_i)))
 
     def _suppress_prefetch_reason(self, *, pause_after_current: bool = False) -> str | None:
-        from bot.utils.encode_ram_governor import overlap_state
+        from bot.utils.encode_ram_state import overlap_state
 
         if _prefetch_memory_holds or overlap_state() == "PRESSURE":
             return "foreground_memory_reservation"
@@ -852,7 +852,7 @@ async def _wait_prefetch_memory(current):
     from bot.utils.telemetry import read_container_memory
     from bot.workers.encoders.encode import get_all_active_encoders
 
-    from bot.utils.encode_ram_governor import overlap_state
+    from bot.utils.encode_ram_state import overlap_state
 
     while current() and not getattr(_bot, "shutting_down", False):
         if overlap_state() == "PRESSURE":
@@ -1461,7 +1461,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         _self_cached_qid = active_queue_id
         _bot.cached = True
         return
-    from bot.utils.encode_ram_governor import overlap_state
+    from bot.utils.encode_ram_state import overlap_state
 
     if overlap_state() == "PRESSURE" or _prefetch_memory_holds or _cache_spawning or (_cache_task is not None and not _cache_task.done()):
         return

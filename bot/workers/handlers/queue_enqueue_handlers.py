@@ -1,14 +1,22 @@
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
 import asyncio
 from contextlib import nullcontext
 
 from bot import batch_lock
-from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, report_cancelled_queue_save
+from bot.utils.file_io import file_io
+from bot.utils.queue_utils import (
+    QUEUE_SAVE_ERROR,
+    QueueSnapshot,
+    report_cancelled_queue_save,
+)
 
-from .queue_enqueue_collection import _enqueue_yt_collection_items, _register_yt_collection_token
+from .queue_enqueue_collection import (
+    _enqueue_yt_collection_items,
+    _register_yt_collection_token,
+)
 from .queue_enqueue_parse import _extract_autosub_flag, _extract_yt_collection_flags
+
 
 async def _pencode_worker(loop, q: asyncio.Queue):
     from . import queue as facade
@@ -50,6 +58,7 @@ def enqueue_pencode_message(message) -> None:
 def _available_link_qid(queue, chat_id, source_id, command_id):
     """Allocate under queue_lock, preserving the source ID when still available."""
     import secrets
+
     from bot.config import _bot
     from bot.utils.queue_utils import get_protected_qids
 
@@ -395,6 +404,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                 )
         if yt_requested:
             from types import SimpleNamespace
+
             from bot.utils.ytdlp_utils import (
                 dedup_url_key,
                 extract_collection,

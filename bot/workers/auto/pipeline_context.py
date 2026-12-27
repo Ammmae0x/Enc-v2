@@ -13,7 +13,6 @@ from bot.utils.bot_utils import (
 from bot.utils.ui_utils import expandable_quote, html_escape
 
 
-
 def _utf16_len(text: str) -> int:
     return len((text or "").encode("utf-16-le")) // 2
 

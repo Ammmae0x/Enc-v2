@@ -1,4 +1,5 @@
 from bot.utils.file_io import await_worker_completion, file_io
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import json
 import math
@@ -67,11 +68,9 @@ from .media_sampling import display_frame_scale
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
     """Run shell or exec command with concurrent pipe reading, bounded memory, and cancellation cleanup."""
-    import signal
-
     popen_kw = {"start_new_session": True} if os.name != "nt" else {}
     if isinstance(cmd, (list, tuple)):
-        process = await asyncio.create_subprocess_exec(
+        process = await spawn_child(asyncio.create_subprocess_exec,
             *[str(a) for a in cmd],
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -79,7 +78,7 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
             **popen_kw,
         )
     else:
-        process = await asyncio.create_subprocess_shell(
+        process = await spawn_child(asyncio.create_subprocess_shell,
             cmd,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -125,42 +124,11 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
     try:
         await asyncio.gather(stdout_task, stderr_task)
         await process.wait()
-    except asyncio.CancelledError:
-        for t in (stdout_task, stderr_task):
-            if not t.done():
-                t.cancel()
-        if process.returncode is None:
-            try:
-                pid = getattr(process, "pid", None)
-                if (
-                    os.name != "nt"
-                    and isinstance(pid, int)
-                    and not isinstance(pid, bool)
-                    and pid > 1
-                    and hasattr(os, "getpgid")
-                    and hasattr(os, "killpg")
-                ):
-                    pgid = os.getpgid(pid)
-                    if pgid > 1 and pgid != os.getpgrp():
-                        os.killpg(pgid, signal.SIGKILL)
-                    else:
-                        process.kill()
-                else:
-                    process.kill()
-            except Exception:
-                try:
-                    process.kill()
-                except Exception:
-                    pass
-        for t in (stdout_task, stderr_task):
-            try:
-                await t
-            except (asyncio.CancelledError, Exception):
-                pass
-        try:
-            await process.wait()
-        except Exception:
-            pass
+    except BaseException:
+        for task in (stdout_task, stderr_task):
+            task.cancel()
+        await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+        await reap_child(process, drain=True)
         raise
     return (process, stdout_buf.decode(errors="replace"), stderr_buf.decode(errors="replace"))
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 
-
 def _extract_yt_collection_flags(
     raw_args: str,
 ) -> tuple[str, int | None, int | None, int | None, str, bool, str | None]:

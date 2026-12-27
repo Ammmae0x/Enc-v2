@@ -10,6 +10,7 @@ from collections import OrderedDict
 from typing import Any
 
 from bot.utils import local_db_utils
+from bot.utils.encode_ram_state import RAM_FIELDS
 
 STAGES: tuple[str, ...] = (
     "queued",
@@ -273,6 +274,7 @@ def record_event(
                 "source_msg",
                 "adaptive_mode",
                 "gallery_outcome",
+                *RAM_FIELDS,
             ):
                 if key in meta and meta[key] is not None:
                     val = meta[key]

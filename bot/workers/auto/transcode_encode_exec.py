@@ -1,20 +1,18 @@
 """Prepare, encode and verify a local delivery artifact."""
 from __future__ import annotations
 
-
 from . import transcode as tc
-
-
-from .transcode_encode_policy import (
-    _picture_validation,
-    _read_mux_args,
-    _finalize_media_policy,
-    _early_autosub_profile,
-    _prepare_low_ram_autosub,
-)
 from .transcode_encode_calibration import (
     record_calibration,
 )
+from .transcode_encode_policy import (
+    _early_autosub_profile,
+    _finalize_media_policy,
+    _picture_validation,
+    _prepare_low_ram_autosub,
+    _read_mux_args,
+)
+
 
 async def execute_attempts(ctx, cmd):
     _ram_stats = {
@@ -27,7 +25,10 @@ async def execute_attempts(ctx, cmd):
     from bot.utils.memory_forensics import record_blackbox_sample
     from bot.utils.telemetry import _read_proc_smaps_rollup
     from bot.workers.auto.pipeline import upload_pipeline
-    from bot.workers.downloaders.dl_helpers import hold_background_prefetch, prefetch_manager
+    from bot.workers.downloaders.dl_helpers import (
+        hold_background_prefetch,
+        prefetch_manager,
+    )
 
     base_oom = None
 
@@ -82,10 +83,14 @@ async def execute_attempts(ctx, cmd):
 
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     """Prepare, encode and verify a local delivery artifact."""
+    from bot.utils.journal_utils import (
+        load_valid_checkpoint,
+        make_template_hash,
+        record_checkpoint,
+    )
     from bot.workers.auto.pipeline import (
         upload_pipeline,
     )
-    from bot.utils.journal_utils import make_template_hash, record_checkpoint, load_valid_checkpoint
 
     ctx.nani, ctx._job_preset_name, ctx._pre_cmd = await tc.asyncio.to_thread(tc._resolve_encode_template, ctx.queue_id, ctx.param_file)
     from bot.utils import intel_settings, quality_utils, video_intel
@@ -1025,7 +1030,10 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
 
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
-                from bot.workers.auto.transcode_ladder import ladder_delivery_status, run_ladder_job
+                from bot.workers.auto.transcode_ladder import (
+                    ladder_delivery_status,
+                    run_ladder_job,
+                )
 
                 if ctx._src_meta is None:
                     ctx._src_meta = await tc.probe_media_details(ctx.dl)
@@ -1180,8 +1188,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     if ctx.msg_p:
                         await tc.edit_message(ctx.msg_p, f"`Ladder job {ctx.name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
                 elif lad_res.get("all_done"):
-                    from bot.utils.webhook_utils import emit
                     from bot.utils.quarantine_utils import record_success
+                    from bot.utils.webhook_utils import emit
                     emit("encode_completed", name=ctx.name, ladder=lad_res["effective_rungs"])
                     try:
                         await record_success(ctx.queue_id)

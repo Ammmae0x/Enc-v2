@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import shutil
@@ -14,6 +13,7 @@ from pathlib import Path
 from bot.config import conf
 from bot.utils import telemetry
 from bot.utils.encode_ram_governor import MIB, cooldown, normalize
+from bot.utils.file_io import file_io
 
 _ROOT = Path("/dev/shm")
 _OWNED = re.compile(r"encv2_[a-zA-Z0-9_-]{1,36}_[a-z0-9_]{8}")
@@ -102,20 +102,6 @@ def _stage(source, job_id, ceiling, owned, minimum):
         return None
 
 
-async def _finish_io(fn, *args):
-    # An executor Future can be cancelled while its worker still owns the file.
-    task = asyncio.create_task(asyncio.to_thread(fn, *args))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-        raise
-
-
 @asynccontextmanager
 async def maybe_stage_input_to_shm(source, job_id, *, minimum=300 * MIB):
     global _reserved
@@ -126,14 +112,14 @@ async def maybe_stage_input_to_shm(source, job_id, *, minimum=300 * MIB):
     owned = []
     try:
         ceiling = getattr(conf, "ENCODE_SHM_MAX_MB", 96) * MIB
-        staged = await _finish_io(_stage, source, job_id, ceiling, owned, minimum)
+        staged = await file_io(_stage, source, job_id, ceiling, owned, minimum)
         if not staged and owned:
-            await _finish_io(shutil.rmtree, owned[0], True)
+            await file_io(shutil.rmtree, owned[0], True)
             owned.clear()
         yield staged or source
     finally:
         try:
             if owned:
-                await _finish_io(shutil.rmtree, owned[0], True)
+                await file_io(shutil.rmtree, owned[0], True)
         finally:
             _reserved = False

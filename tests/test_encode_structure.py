@@ -4,7 +4,12 @@ from pathlib import Path
 
 
 def test_facade_contracts():
-    from bot.workers.auto import pipeline, pipeline_context, transcode_encode, transcode_encode_policy
+    from bot.workers.auto import (
+        pipeline,
+        pipeline_context,
+        transcode_encode,
+        transcode_encode_policy,
+    )
     from bot.workers.handlers import queue, queue_enqueue, queue_enqueue_handlers
 
     assert pipeline.UploadJobContext is pipeline_context.UploadJobContext

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
 from typing import Any
 
+from bot.utils.file_io import file_io
 from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot
 
 from .queue_enqueue_admission import _batch_insert_queue_items
+
 
 def _register_yt_collection_token(
     *,

@@ -8,25 +8,21 @@ import math
 import os
 import stat
 import time
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Callable
 
 from bot.utils import telemetry
+from bot.utils.encode_ram_state import (
+    _active,
+    cooldown,
+    overlap_state,
+)
+from bot.utils.file_io import file_io
 
 MIB = 1024**2
 LOG = logging.getLogger(__name__)
-_cooldown_until = 0.0
 _last_reclaim = -math.inf
-
-
-def record_oom():
-    global _cooldown_until
-    _cooldown_until = time.monotonic() + 600
-
-
-def cooldown():
-    return max(0, math.ceil(_cooldown_until - time.monotonic()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +86,7 @@ class LaunchPlan:
     filters: int
     lookahead: int
     strict: bool
+    minimum_bytes: int = 0
 
 
 def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
@@ -100,7 +97,12 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
     hevc = codec == "libx265"
     svt = codec == "libsvtav1"
     strict = LaunchPlan(
-        "CONSERVATIVE", "pressure", min(cpu, 2), 1, 8 if svt else 12, True
+        "CONSERVATIVE",
+        "pressure",
+        min(cpu, 2),
+        1,
+        8 if svt or "libaom" in codec else 12,
+        True,
     )
     if cooldown():
         return LaunchPlan(
@@ -123,22 +125,24 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
     planes = (
         1.5 if "420" in fmt or fmt in ("nv12", "p010le") else 2 if "422" in fmt else 3
     )
-    deep = int(bit_depth or 0) > 8 or any(n in fmt for n in ("10", "12", "14", "16"))
+    try:
+        deep = int(bit_depth or 0) > 8 or any(
+            n in fmt for n in ("10", "12", "14", "16")
+        )
+    except (TypeError, ValueError, OverflowError):
+        deep = True
     frame = width * height * planes * (2 if deep or not fmt else 1)
     reserve = 128 * MIB
     # available_bytes already discounts inactive cache. Do not add file bytes again.
-    if frame * (32 if x264 else 48) + reserve > sample.available:
+    balanced_minimum = max(300 * MIB, math.ceil(frame * (32 if x264 else 48)) + reserve)
+    boost_minimum = max(480 * MIB, math.ceil(frame * (56 if x264 else 72)) + reserve)
+    if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True
         )
     sd = height <= 720 and width <= 1280
     fits = sd or (x264 and height <= 1080 and width <= 1920)
-    boost = (
-        sample.low
-        and sample.available >= 480 * MIB
-        and fits
-        and frame * (56 if x264 else 72) + reserve <= sample.available
-    )
+    boost = sample.low and sample.available >= boost_minimum and fits
     large = (mem.get("effective_limit_bytes") or mem["limit_bytes"]) > 1024 * MIB
     if large:
         return LaunchPlan(
@@ -148,12 +152,19 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
             min(cpu, 2),
             0,
             False,
+            boost_minimum if boost else balanced_minimum,
         )
     if boost:
         threads = min(cpu, 4 if x264 else 3 if hevc else 2)
         lookahead = (30 if sd else 24) if x264 else 20 if hevc else 16
         return LaunchPlan(
-            "BOOST", "headroom", threads, min(2, threads), lookahead, True
+            "BOOST",
+            "headroom",
+            threads,
+            min(2, threads),
+            lookahead,
+            True,
+            boost_minimum,
         )
     return LaunchPlan(
         "BALANCED",
@@ -162,6 +173,7 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
         1,
         18 if sd and x264 else strict.lookahead,
         True,
+        balanced_minimum,
     )
 
 
@@ -176,26 +188,6 @@ class RuntimeHooks:
 
 
 runtime_hooks = ContextVar("encode_ram_hooks", default=None)
-_active = {}
-
-
-def snapshot():
-    return max(
-        tuple(_active.values()),
-        key=lambda row: row.get("ram_governor_state") == "PRESSURE",
-        default={},
-    )
-
-
-def overlap_state():
-    states = [row.get("ram_governor_state") for row in tuple(_active.values())]
-    if "PRESSURE" in states:
-        return "PRESSURE"
-    return (
-        "LOW_USAGE"
-        if states and all(s == "LOW_USAGE" for s in states) and not cooldown()
-        else "MODERATE"
-    )
 
 
 def _position(pid, info):
@@ -220,7 +212,7 @@ def _position(pid, info):
 class FileAdvice:
     """Track a sliding window and avoid repeatedly advising the same pages."""
 
-    __slots__ = ("path", "identity", "ahead", "shed")
+    __slots__ = ("ahead", "identity", "path", "shed")
 
     def __init__(self, path):
         self.path = str(path or "")
@@ -291,6 +283,10 @@ class EncodeRamGovernor:
                 "ram_filter_threads",
                 "ram_lookahead",
                 "ram_shm_staged",
+                "ram_pools",
+                "ram_frame_threads",
+                "ram_lookahead_threads",
+                "ram_lp",
             )
         }
         self.metrics.update(
@@ -344,9 +340,7 @@ class EncodeRamGovernor:
                 32 if sample.available >= 640 * MIB and sample.file < 256 * MIB else 16
             )
             if sample.available >= 300 * MIB:
-                advised = await asyncio.to_thread(
-                    self.input.apply, self.pid, window * MIB
-                )
+                advised = await file_io(self.input.apply, self.pid, window * MIB)
                 self.metrics["ram_read_ahead_mb"] = advised // MIB
         elif self.state == "PRESSURE":
             if self.hooks and self.hold is None:
@@ -356,8 +350,8 @@ class EncodeRamGovernor:
                     self.hold = hold
                 except RuntimeError:
                     pass  # Unknown transfer ownership. The shared admission guard still applies.
-            await asyncio.to_thread(self.input.apply, self.pid)
-            await asyncio.to_thread(self.output.apply, self.pid)
+            await file_io(self.input.apply, self.pid)
+            await file_io(self.output.apply, self.pid)
             now = time.monotonic()
             if now - _last_reclaim >= 15:
                 _last_reclaim = now
@@ -376,12 +370,21 @@ class EncodeRamGovernor:
                     await self.tick(mem)
                     if self.hooks:
                         self.hooks.decisions.update(self.metrics)
-                        await asyncio.to_thread(self.hooks.sample, mem, lag, self.pid)
-                except Exception:
+                        await file_io(self.hooks.sample, mem, lag, self.pid)
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    ArithmeticError,
+                    AttributeError,
+                    TypeError,
+                    KeyError,
+                ):
                     self.transition(None)
                     LOG.debug("Encode RAM sampling unavailable")
-                expected = time.monotonic() + 2.5
-                await asyncio.sleep(2.5)
+                now = time.monotonic()
+                expected = max(now, expected + 2.5)
+                await asyncio.sleep(expected - now)
         finally:
             _active.pop(self, None)
             await self.release()

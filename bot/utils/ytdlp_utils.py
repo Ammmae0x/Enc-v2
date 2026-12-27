@@ -5,6 +5,7 @@ No credentials, cookies, headers, or media URLs are ever placed on the command l
 
 from __future__ import annotations
 
+from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
 import contextlib
 import hashlib
@@ -701,7 +702,7 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
     if "extra_sys_path" not in worker_payload:
         worker_payload["extra_sys_path"] = _collect_worker_site_paths(folder)
     popen_kw = {"start_new_session": True} if os.name != "nt" else {}
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         sys.executable,
         "-I",
         str(Path(__file__).with_name("ytdlp_worker.py").absolute()),
@@ -722,15 +723,7 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         if stdin is not None:
             with contextlib.suppress(OSError, ValueError):
                 stdin.close()
-        if getattr(proc, "returncode", None) is None:
-            waiter = asyncio.create_task(proc.wait())
-            while not waiter.done():
-                try:
-                    await asyncio.shield(waiter)
-                except asyncio.CancelledError:
-                    continue
-                except (OSError, ValueError):
-                    break
+        await reap_child(proc, drain=True, stopped=True)
         raise
     return proc
 
@@ -758,21 +751,19 @@ async def _cleanup_worker(
     reader,
     stderr_task: asyncio.Task[bytes] | None = None,
 ) -> None:
+    # The protocol reader consumes only one line. Replace it with pipe drains
+    # before waiting so a worker cannot block on more protocol output.
+    tasks = [task for task in (reader, stderr_task) if task is not None]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     if proc is not None:
-        if proc.returncode is None:
-            _terminate_proc_group(proc)
-        await proc.wait()
-        try:
+        with contextlib.suppress(OSError, AttributeError):
             proc.stdin.close()
-        except (OSError, AttributeError):
-            pass
-    if reader is not None:
-        reader.cancel()
-        await asyncio.gather(reader, return_exceptions=True)
-    if stderr_task is not None:
-        if not stderr_task.done():
-            stderr_task.cancel()
-        await asyncio.gather(stderr_task, return_exceptions=True)
+        if proc.returncode is None:
+            await reap_child(proc, drain=True)
+        else:
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
 
 
 async def _shielded_cleanup_worker(
@@ -1009,7 +1000,7 @@ async def _merge_streams(
     merged = folder / "merged.mkv"
     argv = _build_merge_argv(stream_entries, merged)
     popen_kw = {"start_new_session": True} if os.name != "nt" else {}
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(asyncio.create_subprocess_exec,
         *argv,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL,
@@ -1045,17 +1036,7 @@ async def _merge_streams(
             raise RuntimeError("Merged media file is empty")
         return merged
     except BaseException:
-        async def _reap_merge_proc() -> None:
-            if proc.returncode is None:
-                _terminate_proc_group(proc)
-            await proc.wait()
-
-        reap_task = asyncio.create_task(_reap_merge_proc())
-        try:
-            await asyncio.shield(reap_task)
-        except asyncio.CancelledError:
-            await asyncio.gather(reap_task, return_exceptions=True)
-            raise
+        await reap_child(proc, readers=(stderr_task,))
         raise
     finally:
         if not stderr_task.done():

@@ -525,6 +525,7 @@ def dry_run(
         key=lambda r: int(r.get("priority", 100)),
     )
     matches: list[dict[str, Any]] = []
+    matched_count = 0
     native_rules = [rule for rule in ordered if not isinstance(rule.get("legacy_actions"), dict)]
     legacy_rules = [rule for rule in ordered if isinstance(rule.get("legacy_actions"), dict)]
     for item in items:
@@ -558,6 +559,11 @@ def dry_run(
         if legacy_actions:
             planned_actions.extend(_legacy_action_preview(legacy_actions))
         if matched_ids:
+            matched_count += 1
+            if len(matches) >= 200:
+                # The report only exposes the first 200 results, but every
+                # item's native and legacy rules still evaluate for the count.
+                continue
             result = {
                 "id": item.get("id") or item.get("history_id") or "",
                 "name": str(item.get("name") or "media")[:160],
@@ -571,8 +577,8 @@ def dry_run(
             matches.append(result)
     return {
         "total_items": len(items),
-        "matched_count": len(matches),
-        "matches": matches[:200],
+        "matched_count": matched_count,
+        "matches": matches,
     }
 
 

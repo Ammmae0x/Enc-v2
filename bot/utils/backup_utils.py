@@ -1069,25 +1069,29 @@ async def restore_backup_payload(
             _bot.batch_queue = bqueue
 
         prev_queue = dict(queue)
-        prev_meta = copy.deepcopy(meta_map)
-        prev_bqueue = {
-            k: ([v[0], dict(v[1])] if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) else v)
-            for k, v in bqueue.items()
-        }
-        cur_failed_snap = getattr(_bot, "failed_jobs", None)
-        prev_failed = copy.deepcopy(cur_failed_snap) if isinstance(cur_failed_snap, list) else None
-        cur_overrides_snap = getattr(_bot, "job_map_overrides", None)
-        prev_overrides = copy.deepcopy(cur_overrides_snap) if isinstance(cur_overrides_snap, dict) else None
-        try:
-            from bot.workers.auto import transcode as _tc_snap_mod
-
-            cur_attempts_snap = getattr(_tc_snap_mod, "_job_attempts", None)
-            prev_attempts = dict(cur_attempts_snap) if isinstance(cur_attempts_snap, dict) else None
-        except Exception:
-            prev_attempts = None
-
         if dry_run:
+            # The preview simulates only outer mapping mutations, and its
+            # diff reads only the old queue/batch keys. Rollback snapshots
+            # are never consumed because this path returns before publishing.
+            prev_bqueue = dict(bqueue)
             queue, meta_map, bqueue = dict(queue), dict(meta_map), dict(bqueue)
+        else:
+            prev_meta = copy.deepcopy(meta_map)
+            prev_bqueue = {
+                k: ([v[0], dict(v[1])] if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) else v)
+                for k, v in bqueue.items()
+            }
+            cur_failed_snap = getattr(_bot, "failed_jobs", None)
+            prev_failed = copy.deepcopy(cur_failed_snap) if isinstance(cur_failed_snap, list) else None
+            cur_overrides_snap = getattr(_bot, "job_map_overrides", None)
+            prev_overrides = copy.deepcopy(cur_overrides_snap) if isinstance(cur_overrides_snap, dict) else None
+            try:
+                from bot.workers.auto import transcode as _tc_snap_mod
+
+                cur_attempts_snap = getattr(_tc_snap_mod, "_job_attempts", None)
+                prev_attempts = dict(cur_attempts_snap) if isinstance(cur_attempts_snap, dict) else None
+            except Exception:
+                prev_attempts = None
         active_id = getattr(einfo, "queue_id", None)
         if eff_mode == "replace":
             old_queue_keys = list(queue.keys())

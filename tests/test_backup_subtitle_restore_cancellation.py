@@ -210,3 +210,42 @@ async def test_committed_replace_finishes_obsolete_subtitle_cleanup(
         released.set()
         await asyncio.gather(restore, *([other] if other is not None else []), return_exceptions=True)
         assert await asyncio.to_thread(discard_finished.wait, 3)
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+async def test_backup_preview_does_not_copy_unused_rollback_state(monkeypatch, staged_restore, mode):
+    from bot.workers.auto import transcode
+    from bot.workers.handlers import queue
+
+    prior, payload = staged_restore
+    copies = []
+
+    class TrackedDict(dict):
+        def __deepcopy__(self, memo):
+            copies.append(self)
+            return dict(self)
+
+    meta = TrackedDict(preset="old", extra={"nested": ["neutral"]})
+    failed = TrackedDict(queue_id=OLD, reason="test")
+    override = TrackedDict(audio=[0, 1])
+    monkeypatch.setattr(_bot, "queue_meta", {OLD: meta})
+    monkeypatch.setattr(_bot, "failed_jobs", [failed])
+    monkeypatch.setattr(_bot, "job_map_overrides", {"1:1": override})
+    monkeypatch.setattr(transcode, "_job_attempts", {OLD: 3})
+    monkeypatch.setattr(queue.einfo, "queue_id", None)
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", save)
+
+    preview = await backup_utils.restore_backup_payload(payload, mode=mode, dry_run=True)
+
+    assert preview["queue"] == {
+        "added": 1, "replaced": 0, "skipped": 0, "removed": int(mode == "replace"),
+    }
+    assert _bot.queue == prior
+    assert _bot.queue_meta[OLD] is meta
+    assert _bot.failed_jobs[0] is failed
+    assert _bot.job_map_overrides["1:1"] is override
+    assert transcode._job_attempts == {OLD: 3}
+    assert not Path(SUBTITLE).exists()
+    save.assert_not_awaited()
+    assert copies == []

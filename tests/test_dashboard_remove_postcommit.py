@@ -38,18 +38,24 @@ async def test_cancel_after_queue_commit_still_finalizes_removed_job_state(monke
     protected, first, second = removal
     _bot.queue_meta[first]["web_subtitle"] = "temp/web_subs/" + "a"*32 + ".srt"
     entered = asyncio.Event()
+    released = asyncio.Event()
 
     async def blocked_cleanup(*args, **kwargs):
         entered.set()
-        await asyncio.Event().wait()
+        await released.wait()
 
     monkeypatch.setattr(api.asyncio, "to_thread", blocked_cleanup)
     data = {"revision": _bot.queue_version, "confirm": True, "id": api.identity(first)}
     task = asyncio.create_task(api.queue_action(action, data))
     await asyncio.wait_for(entered.wait(), timeout=2)
     task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.sleep(0)
+        assert not task.done(), "cleanup must settle before cancellation returns"
+    finally:
+        released.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     api.save2db_queue_and_batches.assert_awaited_once()
     removed = [first, second] if action == "clear_idle" else [first]
     for key in removed:

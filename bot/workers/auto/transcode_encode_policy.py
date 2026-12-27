@@ -73,6 +73,17 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
             tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
 
     cmd = await _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job)
+    if ctx.policies.get("smart_skip_efficient") or ctx.policies.get("auto_content_tune"):
+        from bot.utils import content_profiler
+
+        constrained = bool(uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note
+                           or ctx.watermark_note or ctx.autocrop_note or ctx.hardsub_note)
+        try:
+            cmd = await content_profiler.apply(ctx, cmd, constrained=constrained)
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, IndexError, OverflowError):
+            ctx.decisions.update(content_note="Analysis unavailable · original policy retained",
+                                 smart_skip_reason="analysis unavailable", estimated_savings_pct=None)
+        tc.LOGS.info("[content] %s", ctx.decisions["content_note"])
     return cmd
 
 

@@ -717,6 +717,7 @@ def maybe_prepare_smart_remux(
     *,
     max_kbps: int | None = None,
     max_height: int | None = None,
+    allow_more_efficient: bool = False,
 ) -> tuple[Any, bool, str]:
     """Smart Remux v2: swap to `-c:v copy` when codec matches, bitrate/height are within ceiling,
     and no active visual transform (crop/watermark/tonemap/scale-down) is required."""
@@ -800,7 +801,11 @@ def maybe_prepare_smart_remux(
 
     target_fam = _codec_family(target_codec)
     src_fam = _codec_family(str(src_meta.get("vcodec") or ""))
-    if not target_fam or not src_fam or target_fam != src_fam:
+    if not target_fam or not src_fam:
+        return cmd, False, ""
+    if target_fam != src_fam and not (allow_more_efficient and (target_fam, src_fam) in {
+        ("h264", "hevc"), ("h264", "av1"), ("hevc", "av1"),
+    }):
         return cmd, False, ""
 
     eff_max_kbps = (

@@ -4,7 +4,16 @@ import json
 import re
 from types import MappingProxyType
 
+CONTENT_FLAGS = ("smart_skip_efficient", "smart_skip_cross_codec", "auto_content_tune", "content_complexity_sample")
+CONTENT_LIMITS = {
+    "smart_skip_h264_bppf": (0.060, 0.001, 0.25),
+    "smart_skip_hevc_bppf": (0.040, 0.001, 0.25),
+    "smart_skip_av1_bppf": (0.030, 0.001, 0.25),
+    "smart_skip_min_savings_pct": (5, 0, 50),
+}
+
 TOGGLES = [
+    *CONTENT_FLAGS,
     "oom_codec_fallback", "anomaly_alerts_enabled",
     "smart_fps_cap",
     "auto_rotation_fix",
@@ -74,6 +83,7 @@ MAINTENANCE = (
     "orphan_cleanup_interval_hours",
 )
 LIMITS = {
+    **CONTENT_LIMITS,
     "prefetch_max_ram_pct": (80, 50, 95),
     "auto_backup_interval_hours": (24, 6, 168),
     "orphan_cleanup_interval_hours": (6, 0, 72),
@@ -162,15 +172,18 @@ def media_output_policy(policies):
             "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene",
         ))
     )
+    content = {key: policies.get(key, DEFAULTS[key]) for key in (*CONTENT_FLAGS, *CONTENT_LIMITS)} if (
+        policies.get("smart_skip_efficient") or policies.get("auto_content_tune")
+    ) else {}
     if not active:
-        return {}
+        return content
     keys = (
         "adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices",
         "workflow_engine_enabled", "studio_hdr_tonemap_mode", "studio_denoise_preset",
         "studio_loudness_profile", "studio_auto_sub_mode", "studio_auto_chapters",
         "studio_dialogue_boost_downmix", "studio_track_hygiene", "auto_deinterlace",
     )
-    return {key: policies.get(key, DEFAULTS.get(key)) for key in keys}
+    return content | {key: policies.get(key, DEFAULTS.get(key)) for key in keys}
 
 
 def snapshot(state):

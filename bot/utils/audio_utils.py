@@ -1463,9 +1463,30 @@ def optimize_audio_args(
     streams = [s for s in audio_streams if isinstance(s, dict)]
     if not streams:
         return tokens, None
-    primary = _simple_implicit_audio_stream(tokens, streams)
-    if primary is None:
-        primary = streams[0]
+    if any(x.startswith(("-c:a:", "-codec:a:", "-b:a:", "-filter:a:", "-af:")) for x in low_tokens):
+        return tokens, None
+    mapped = _resolve_mapped_audio_streams(tokens, {"audio_streams": streams})
+    if low_tokens.count("-i") != 1:
+        # Keep the legacy multi-input policy when only one profile was supplied.
+        mapped = streams[:1] if len(streams) == 1 else []
+    if not mapped:
+        return tokens, None
+    if len(mapped) > 1:
+        # Only override a selected bloated stereo track, preserving all other mappings.
+        pos = _find_ffmpeg_output_pos(tokens)
+        if pos >= len(tokens):
+            return tokens, None
+        extra = []
+        for i, track in enumerate(mapped):
+            codec, rate, channels = _stream_kbps_and_channels(track)
+            if channels != 2 or not (rate > 256 or codec.startswith("pcm_") or codec == "flac"):
+                continue
+            aac = eff_mode == "aac" or (eff_mode == "auto" and tokens[pos].lower().endswith((".mp4", ".mov", ".m4v")))
+            extra.extend([f"-c:a:{i}", "aac" if aac else "libopus", f"-b:a:{i}", "128k" if aac else "96k"])
+        if not extra:
+            return tokens, None
+        return tokens[:pos] + extra + tokens[pos:], f"Smart Audio: capped {len(extra)//4} stereo tracks"
+    primary = mapped[0]
 
     codec, kbps, channels = _stream_kbps_and_channels(primary)
     is_surround = channels >= 5
@@ -1483,6 +1504,7 @@ def optimize_audio_args(
     is_bloated = (
         codec in _LOSSLESS_OR_BLOATED_AUDIO_CODECS
         or codec.startswith("pcm_")
+        or (channels == 2 and kbps > 256.0)
         or (codec in ("ac3", "eac3") and kbps > 384.0)
     )
 

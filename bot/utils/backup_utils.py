@@ -1397,34 +1397,40 @@ async def restore_backup_payload(
                 raise
         if eff_mode == "replace":
             from bot.utils.queue_query import clear_queue_undo_snapshot
-            from bot.utils.web_subs import discard
-
             clear_queue_undo_snapshot()
             retained = {m.get("web_subtitle") for m in meta_map.values()
                         if isinstance(m, dict) and isinstance(m.get("web_subtitle"), str)}
-            for old in prev_meta.values():
-                path = old.get("web_subtitle") if isinstance(old, dict) else None
-                if isinstance(path, str) and path not in retained:
-                    await asyncio.to_thread(discard, old)
+            obsolete = [
+                old["web_subtitle"] for old in prev_meta.values()
+                if isinstance(old, dict) and isinstance(old.get("web_subtitle"), str)
+                and old["web_subtitle"] not in retained
+            ]
             try:
-                from bot.workers.downloaders.dl_helpers import (
-                    cancel_prefetch,
-                    prefetch_manager,
-                )
-
-                if not protected_all:
-                    cancel_prefetch(force=True)
-                else:
-                    stale_prefetches = (
-                        set(old_queue_keys)
-                        | set(getattr(prefetch_manager, "ready", {}).keys())
-                        | set(getattr(prefetch_manager, "in_flight", {}).keys())
+                # This replacement has committed. Releasing queue ownership while
+                # an unlink is in flight could delete a subsequent owner's file.
+                # Settle the whole obsolete-file batch, even on cancellation.
+                if obsolete:
+                    await file_io(_remove_created, obsolete)
+            finally:
+                try:
+                    from bot.workers.downloaders.dl_helpers import (
+                        cancel_prefetch,
+                        prefetch_manager,
                     )
-                    for pqid in stale_prefetches:
-                        if pqid not in protected_all:
-                            cancel_prefetch(target_qid=pqid)
-            except Exception:
-                pass
+
+                    if not protected_all:
+                        cancel_prefetch(force=True)
+                    else:
+                        stale_prefetches = (
+                            set(old_queue_keys)
+                            | set(getattr(prefetch_manager, "ready", {}).keys())
+                            | set(getattr(prefetch_manager, "in_flight", {}).keys())
+                        )
+                        for pqid in stale_prefetches:
+                            if pqid not in protected_all:
+                                cancel_prefetch(target_qid=pqid)
+                except Exception:
+                    pass
 
     return {
         "mode": eff_mode,

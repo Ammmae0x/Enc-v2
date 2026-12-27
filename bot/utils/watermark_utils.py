@@ -106,9 +106,17 @@ def save_watermark_config(cfg: dict[str, Any], path: str | None = None) -> dict[
         img_p = str(merged.get("image_path") or WATERMARK_IMG_PATH)
         if os.path.isfile(img_p):
             try:
-                if os.path.getsize(img_p) <= _MAX_MIRROR_IMG_BYTES:
-                    with open(img_p, "rb") as fh:
-                        merged["image_b64"] = base64.b64encode(fh.read()).decode("ascii")
+                size = os.path.getsize(img_p)
+                if size <= _MAX_MIRROR_IMG_BYTES:
+                    from bot.utils.file_io import read_size_limited_file
+
+                    # A local image replacement can race the size check.
+                    raw = read_size_limited_file(img_p, _MAX_MIRROR_IMG_BYTES, size)
+                    if len(raw) <= _MAX_MIRROR_IMG_BYTES:
+                        merged["image_b64"] = base64.b64encode(raw).decode("ascii")
+                    else:
+                        merged.pop("image_b64", None)
+                    del raw
                 else:
                     merged.pop("image_b64", None)
             except OSError:

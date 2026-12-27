@@ -77,6 +77,33 @@ def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
     return {k: pickle.dumps(v) for k, v in raw_fields.items()}
 
 
+def _plain_queue_scalar(value):
+    kind = type(value)
+    return value is None or kind is str or kind is int or kind is bool or kind is float or kind is bytes
+
+
+def _plain_queue_pair(value):
+    return (
+        type(value) is tuple and len(value) == 2
+        and _plain_queue_scalar(value[0]) and _plain_queue_scalar(value[1])
+    )
+
+
+def _plain_queue_row(entry):
+    """Fast path only the standard immutable queue row, not legacy structures."""
+    if (type(entry) is not list and type(entry) is not tuple) or len(entry) != 3:
+        return False
+    options = entry[2]
+    return (
+        type(options) is tuple and len(options) == 5
+        and _plain_queue_scalar(options[3])
+        and _plain_queue_scalar(entry[0])
+        and _plain_queue_pair(entry[1])
+        and _plain_queue_scalar(options[0]) and _plain_queue_scalar(options[1])
+        and _plain_queue_pair(options[2]) and _plain_queue_pair(options[4])
+    )
+
+
 def _queue_snapshot():
     """Runtime message handles own clients, transports and locks. Persist their IDs only."""
     snapshot = {}
@@ -85,7 +112,12 @@ def _queue_snapshot():
                 and isinstance(entry[1], (tuple, list)) and len(entry[1]) == 2
                 and entry[1][1] is not None):
             entry = [entry[0], (entry[1][0], None), entry[2]]
-        snapshot[qid] = copy.deepcopy(entry)
+        # A standard row has an isolated outer list and immutable option tuples.
+        # Keep the existing deepcopy for legacy or custom mutable objects.
+        if _plain_queue_row(entry):
+            snapshot[qid] = entry.copy() if type(entry) is list else entry
+        else:
+            snapshot[qid] = copy.deepcopy(entry)
     return snapshot
 
 

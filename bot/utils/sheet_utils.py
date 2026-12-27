@@ -649,7 +649,9 @@ async def upload_contact_sheet(
                     return False
                 return (w + h) > _TG_PHOTO_MAX_DIM_SUM or (max(w, h) / float(min(w, h))) > _TG_PHOTO_MAX_ASPECT
 
-            if await sync_to_async(_exceeds_tg_photo_dims, sheet_path):
+            # A cancellation may trigger the caller's workspace cleanup.
+            # Keep the source owned until the header reader has stopped.
+            if await await_worker_completion(sync_to_async(_exceeds_tg_photo_dims, sheet_path)):
                 send_as_doc = True
         except Exception:
             pass

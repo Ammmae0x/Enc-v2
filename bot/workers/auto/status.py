@@ -33,21 +33,9 @@ async def batch_status_preview(msg, v, f):
     return msg
 
 
-async def queue_status_preview(start, msg, queue, skip_key=None, skip_keys=None):
+async def _render_queue_status_preview(msg, entries, total):
     msg += "    **CURRRENT ITEMS ON QUEUE:**\n" f"{lvbar}\n"
-    excluded = set(skip_keys or ())
-    if skip_key is not None and skip_key in queue:
-        excluded.add(skip_key)
-    if excluded:
-        keys = [k for k in queue.keys() if k not in excluded]
-    else:
-        keys = list(queue.keys())[start:]
-    for key, i in zip(keys, itertools.count(start=1)):
-        if i > 6:
-            r = len(keys) - (i - 1)
-            msg += f"__+{r} more…__\n"
-            break
-        out = queue.get(key)
+    for i, out in enumerate(entries, start=1):
         v, f, m, n, au = out[2]
         name = (
             await qparse(out[0], v, f, n, au[0])
@@ -55,7 +43,43 @@ async def queue_status_preview(start, msg, queue, skip_key=None, skip_keys=None)
             else f"[Batch]:- {out[0]}"
         )
         msg += f"{i}. `{name}`\n"
+    if total > len(entries):
+        msg += f"__+{total - len(entries)} more…__\n"
     return msg
+
+
+async def queue_status_preview(start, msg, queue, skip_key=None, skip_keys=None):
+    excluded = set(skip_keys or ())
+    if skip_key is not None and skip_key in queue:
+        excluded.add(skip_key)
+    if excluded:
+        keys = (k for k in queue if k not in excluded)
+        total = len(queue) - sum(k in queue for k in excluded)
+    else:
+        offset = slice(start, None).indices(len(queue))[0]
+        keys = itertools.islice(queue, offset, None)
+        total = len(queue) - offset
+    entries = [queue[k] for k in itertools.islice(keys, 6)]
+    return await _render_queue_status_preview(msg, entries, total)
+
+
+def _status_queue_snapshot(queue, active_id, in_flight, has_current):
+    """Project the six rows and counts that the status can actually display."""
+    active_id = active_id if active_id in queue else None
+    key = active_id if active_id is not None else next(
+        (k for k in queue if k not in in_flight), next(iter(queue))
+    )
+    options = queue[key][2]
+    v, f, m, _, _ = options
+    batch = m[1].lower() == "batch." and key not in in_flight
+    excluded = set(in_flight)
+    if batch or active_id is not None or has_current:
+        excluded.add(key)
+    pending_count = len(queue) - sum(k in queue for k in excluded)
+    rows = [] if batch else list(itertools.islice(
+        (entry for qid, entry in queue.items() if qid not in excluded), 6
+    ))
+    return v, f, batch, pending_count, rows
 
 
 def _in_flight_upload_qids() -> frozenset:
@@ -68,43 +92,28 @@ def _in_flight_upload_qids() -> frozenset:
 
 
 async def encodestat():
-    async with queue_lock:
-        queue_snap = dict(_bot.queue)
-    if not queue_snap:
-        msg = "**Currently Resting…😑**"
-        return msg
     single = True
     msg = ""
     try:
-        i = 0
-        msg = ""
-        s = "Currently Encoding:" if get_pause_status() != 0 else "Paused:"
-        if file_name := encode_info.current:
-            i = 1
-            msg += f"```{s}\n{file_name}```\n\n"
-        in_flight = _in_flight_upload_qids()
-        uploading_count = sum(1 for k in queue_snap if k in in_flight)
-        if uploading_count > 0:
-            msg += f"**Uploading (Stage 3):** `{uploading_count}` item(s)\n\n"
-        active_id = encode_info.queue_id if encode_info.queue_id in queue_snap else None
-        key = active_id if active_id is not None else next(
-            (k for k in queue_snap if k not in in_flight),
-            list(queue_snap.keys())[0],
-        )
-        skip_keys = set(in_flight)
-        if active_id is not None:
-            skip_keys.add(active_id)
-        elif i:
-            skip_keys.add(key)
-        out = queue_snap.get(key)
-        v, f, m, n, au = out[2]
-        if m[1].lower() == "batch." and key not in in_flight:
+        async with queue_lock:
+            if not _bot.queue:
+                return "**Currently Resting…😑**"
+            s = "Currently Encoding:" if get_pause_status() != 0 else "Paused:"
+            file_name = encode_info.current
+            if file_name:
+                msg += f"```{s}\n{file_name}```\n\n"
+            in_flight = _in_flight_upload_qids()
+            uploading_count = sum(k in _bot.queue for k in in_flight)
+            if uploading_count > 0:
+                msg += f"**Uploading (Stage 3):** `{uploading_count}` item(s)\n\n"
+            v, f, batch, pending_count, rows = _status_queue_snapshot(
+                _bot.queue, encode_info.queue_id, in_flight, bool(file_name)
+            )
+        if batch:
             msg = await batch_status_preview(msg, v, f)
             single = False
-            pending_count = sum(1 for k in queue_snap if k != key and k not in in_flight)
         else:
-            msg = await queue_status_preview(i, msg, queue_snap, skip_key=key if i else None, skip_keys=skip_keys)
-            pending_count = sum(1 for k in queue_snap if k not in skip_keys)
+            msg = await _render_queue_status_preview(msg, rows, pending_count)
         if pending_count == 0 and single and (encode_info.current or uploading_count > 0):
             loc = await sync_to_async(enquotes)
             msg += f"Nothing Here; While you wait:\n\n{loc}"

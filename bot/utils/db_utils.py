@@ -950,8 +950,10 @@ def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
         )
         return False
     try:
-        with open(thumb_path, "rb") as fh:
-            raw = fh.read()
+        from bot.utils.file_io import read_size_limited_file
+
+        # The image can change after getsize(); cap the actual read too.
+        raw = read_size_limited_file(thumb_path, _MAX_MIRROR_THUMB_BYTES, size)
         if not raw or len(raw) > _MAX_MIRROR_THUMB_BYTES:
             return False
         payload = {"image_b64": base64.b64encode(raw).decode("ascii")}

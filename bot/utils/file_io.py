@@ -31,6 +31,21 @@ def advise_clean_file_cache(path: str) -> bool:
                 pass
 
 
+def read_size_limited_file(path, max_bytes: int, size_hint: int) -> bytes:
+    """Read at most max_bytes + 1; the extra byte signals an oversized file.
+
+    A recent size hint keeps ordinary small reads small. If the file grew,
+    consume only the remaining budget instead of truncating a valid image.
+    """
+    cap = max_bytes + 1
+    first_size = min(cap, max(1, size_hint + 1))
+    with open(path, "rb") as stream:
+        data = stream.read(first_size)
+        if len(data) == first_size and first_size < cap:
+            data += stream.read(cap - first_size)
+        return data
+
+
 async def await_worker_completion(operation):
     """Keep an owned worker coroutine alive until its effects have stopped."""
     task = asyncio.create_task(operation)

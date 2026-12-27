@@ -640,10 +640,11 @@ async def test_committed_telegram_removal_finalizes_before_subtitle_cleanup(monk
     monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=True))
     monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
     entered = asyncio.Event()
+    released = asyncio.Event()
 
     async def blocked_cleanup(*args, **kwargs):
         entered.set()
-        await asyncio.Event().wait()
+        await released.wait()
 
     monkeypatch.setattr(queue_utils.asyncio, "to_thread", blocked_cleanup)
 
@@ -662,8 +663,13 @@ async def test_committed_telegram_removal_finalizes_before_subtitle_cleanup(monk
     task = asyncio.create_task(coro)
     await asyncio.wait_for(entered.wait(), 2)
     task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.sleep(0)
+        assert not task.done(), "cleanup must settle before cancellation returns"
+    finally:
+        released.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert QID not in _bot.queue
     assert "abc" not in queue._active_queue_uids
     dl_helpers.cancel_prefetch.assert_called_once_with(target_qid=QID)

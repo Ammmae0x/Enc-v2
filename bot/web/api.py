@@ -26,6 +26,7 @@ from bot.utils import (
 from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db, save2db_queue_and_batches
+from bot.utils.file_io import file_io
 from bot.utils.history_utils import (
     _coerce_nonneg_float,
     _coerce_nonneg_int,
@@ -829,7 +830,9 @@ async def _finalize_removed_queue_jobs(keys, previous_meta):
             for meta in subtitle_meta:
                 discard(meta)
 
-        await asyncio.to_thread(discard_subtitles)
+        # Finish owned unlinks before releasing the queue/batch locks, even
+        # when the request is cancelled after the durable commit.
+        await file_io(discard_subtitles)
 
 
 async def _save_dashboard_queue_change(save, rollback, finalize=None):

@@ -10,6 +10,7 @@ from bot import LOGS, _LoopBoundLock, asyncio, batch_lock, conf, pyro, queue_loc
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer
+from .file_io import file_io
 from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
 from .msg_utils import user_is_allowed, user_is_owner
@@ -134,7 +135,9 @@ class QueueSnapshot:
                     discard(meta)
 
             try:
-                await asyncio.to_thread(discard_all)
+                # Keep queue ownership until the last unlink has settled. A
+                # legacy restore can otherwise adopt the still-existing path.
+                await file_io(discard_all)
             except Exception:
                 # Subtitle cleanup is best effort after durable retirement.
                 # A failed executor must not make a committed deletion look

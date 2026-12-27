@@ -295,16 +295,21 @@ def history_export_csv(query) -> tuple[bytes, str, int]:
     history = history_utils.dashboard_history_snapshot()
     records = history["records"]
     matches = _filter_sort_history(records, query)
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
-    writer.writerow(HISTORY_CSV_COLUMNS)
-    for rec in matches:
-        row = []
-        for col in HISTORY_CSV_COLUMNS:
-            row.append(_csv_safe_cell(_history_display_value(rec, col)))
-        writer.writerow(row)
+    # Encode CSV rows incrementally into the response buffer instead of
+    # materializing one potentially widened Unicode string and then a second
+    # complete UTF-8 payload. Keep the CSV dialect and cell projection intact.
+    with io.BytesIO() as buf, io.TextIOWrapper(buf, encoding="utf-8", newline="") as text:
+        writer = csv.writer(text, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+        writer.writerow(HISTORY_CSV_COLUMNS)
+        for rec in matches:
+            row = []
+            for col in HISTORY_CSV_COLUMNS:
+                row.append(_csv_safe_cell(_history_display_value(rec, col)))
+            writer.writerow(row)
+        text.flush()
+        payload = buf.getvalue()
     filename = f"enc-v2-history-{datetime.now(UTC):%Y-%m-%d}.csv"
-    return buf.getvalue().encode("utf-8"), filename, len(matches)
+    return payload, filename, len(matches)
 
 
 @dataclass(frozen=True, slots=True)

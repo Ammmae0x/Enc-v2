@@ -510,7 +510,7 @@ async def run_stage3_post_previews(
             post_tasks.append(_gated_sheet)
         if fetch_dl_mi is not None:
             post_tasks.append(fetch_dl_mi)
-        await run_post_tasks_fn(post_tasks, serialize_s3)
+        await run_post_tasks_fn(post_tasks, serialize_s3 or should_serialize_stage3())
 
         if gallery_deferred:
             cache_advice.add_paths(*_collect_ready_prefetch_paths())

@@ -1320,6 +1320,15 @@ async def execute_encode_with_fallback(
             else stderr.decode("utf-8", errors="replace")
         )
         if facade.detect_oom_failure(encode.process.returncode, stderr_text):
+            from bot.utils.encode_ram_governor import record_oom, runtime_hooks
+
+            record_oom()
+            hooks = runtime_hooks.get()
+            if hooks:
+                hooks.decisions.update(ram_initial_tier=hooks.decisions.get("ram_launch_tier"),
+                                       ram_launch_tier="CONSERVATIVE", ram_launch_reason="oom_cooldown",
+                                       ram_oom_cooldown_s=600, ram_effective_threads=1,
+                                       ram_filter_threads=1, ram_lookahead=None)
             oom_cmd, oom_changed, oom_note = facade.build_low_memory_command(final_cmd)
             if oom_changed:
                 facade.LOGS.warning(

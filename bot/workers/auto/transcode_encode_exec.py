@@ -23,71 +23,42 @@ async def execute_attempts(ctx, cmd):
         "peak_ffmpeg_rss_mb": 0.0,
         "oom_events_delta": 0,
     }
-    _stop_ram_sample = tc.asyncio.Event()
+    from bot.utils.encode_ram_governor import RuntimeHooks, runtime_hooks
+    from bot.utils.memory_forensics import record_blackbox_sample
+    from bot.utils.telemetry import _read_proc_smaps_rollup
+    from bot.workers.auto.pipeline import upload_pipeline
+    from bot.workers.downloaders.dl_helpers import hold_background_prefetch, prefetch_manager
 
-    async def _sample_encode_ram() -> None:
-        from bot.utils.memory_forensics import record_blackbox_sample
-        from bot.utils.telemetry import (
-            _read_proc_smaps_rollup,
-            read_container_memory,
-        )
+    base_oom = None
 
-        base_oom: int | None = None
+    def sample(mem, lag_ms, pid):
+        nonlocal base_oom
+        events = mem.get("events") or {}
+        oom = sum(int(events.get(k) or 0) for k in ("oom", "oom_kill"))
+        if base_oom is None:
+            base_oom = oom
+        _ram_stats["oom_events_delta"] = max(_ram_stats["oom_events_delta"], oom - base_oom)
+        for key, value in (
+            ("peak_cgroup_mb", mem.get("used_bytes")),
+            ("peak_anon_mb", (mem.get("stat") or {}).get("anon")),
+            ("peak_ffmpeg_rss_mb", _read_proc_smaps_rollup(pid).get("Rss")),
+        ):
+            _ram_stats[key] = max(_ram_stats[key], round((value or 0) / 1048576, 1))
+        stages = ("encode",)
+        if prefetch_manager.in_flight:
+            stages += ("prefetch",)
+        if upload_pipeline.active_context is not None:
+            stages += ("upload",)
+        record_blackbox_sample(mem, active_stages=stages, loop_lag_ms=lag_ms)
 
-        def _tick(stages, lag_ms) -> None:
-            nonlocal base_oom
-            mem = read_container_memory()
-            used_mb = round(float(mem.get("used_bytes", 0) or 0) / 1048576.0, 1)
-            stat = mem.get("stat") if isinstance(mem.get("stat"), dict) else {}
-            anon_mb = round(float(stat.get("anon", 0) or 0) / 1048576.0, 1)
-            ev = mem.get("events") if isinstance(mem.get("events"), dict) else {}
-            oom_total = int(ev.get("oom", 0) or 0) + int(ev.get("oom_kill", 0) or 0)
-            if base_oom is None:
-                base_oom = oom_total
-            _ram_stats["peak_cgroup_mb"] = max(_ram_stats["peak_cgroup_mb"], used_mb)
-            _ram_stats["peak_anon_mb"] = max(_ram_stats["peak_anon_mb"], anon_mb)
-            _ram_stats["oom_events_delta"] = max(
-                _ram_stats["oom_events_delta"],
-                max(0, oom_total - base_oom),
-            )
-            try:
-                from bot.workers.encoders.encode import get_all_active_encoders
+    async def resume_prefetch():
+        if (tc.conf.CACHE_DL and not tc.einfo.batch and len(ctx.queue) > 1 and not ctx.self_cached
+                and not prefetch_manager.in_flight and not prefetch_manager._suppress_prefetch_reason()):
+            await tc.cache_dl(active_queue_id=ctx.queue_id)
 
-                ff_rss = 0
-                for enc in get_all_active_encoders():
-                    proc = getattr(enc, "process", None)
-                    pid = getattr(proc, "pid", None)
-                    if isinstance(pid, int) and pid > 0:
-                        ff_rss += int(_read_proc_smaps_rollup(pid).get("Rss", 0))
-                ff_mb = round(ff_rss / 1048576.0, 1)
-                _ram_stats["peak_ffmpeg_rss_mb"] = max(_ram_stats["peak_ffmpeg_rss_mb"], ff_mb)
-            except Exception:
-                pass
-            record_blackbox_sample(mem, active_stages=stages, loop_lag_ms=lag_ms)
-
-        from bot.workers.auto.pipeline import upload_pipeline
-        from bot.workers.downloaders.dl_helpers import prefetch_manager
-
-        loop = tc.asyncio.get_running_loop()
-        expected_wake = None
-        while not _stop_ram_sample.is_set():
-            lag_ms = None if expected_wake is None else max(0.0, (loop.time() - expected_wake) * 1000)
-            stages = ("encode",)
-            if prefetch_manager.in_flight:
-                stages += ("prefetch",)
-            if upload_pipeline.active_context is not None:
-                stages += ("upload",)
-            try:
-                await tc.asyncio.to_thread(_tick, stages, lag_ms)
-            except Exception:
-                pass
-            try:
-                expected_wake = loop.time() + 2.0
-                await tc.asyncio.wait_for(_stop_ram_sample.wait(), timeout=2.0)
-            except TimeoutError:
-                continue
-
-    _ram_task = tc.asyncio.create_task(_sample_encode_ram())
+    hooks = RuntimeHooks(ctx.decisions, lambda: hold_background_prefetch(ctx.queue_id), sample,
+                         ctx.dl, ctx.out, resume_prefetch)
+    token = runtime_hooks.set(hooks)
     try:
         ctx.encode, stdout, stderr, cmd, ctx.hw_fallback_used = await tc.execute_encode_with_fallback(
             cmd=cmd,
@@ -103,12 +74,7 @@ async def execute_attempts(ctx, cmd):
             **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
         )
     finally:
-        _stop_ram_sample.set()
-        try:
-            await _ram_task
-        except (tc.asyncio.CancelledError, Exception):
-            _ram_task.cancel()
-            await tc.asyncio.gather(_ram_task, return_exceptions=True)
+        runtime_hooks.reset(token)
         if isinstance(ctx.decisions, dict):
             ctx.decisions.update(_ram_stats)
     return cmd, stdout, stderr

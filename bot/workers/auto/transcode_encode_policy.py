@@ -46,7 +46,9 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
                 ctx._src_meta = await tc.probe_media_details(ctx.dl)
             _sw = int((ctx._src_meta or {}).get("width") or 0)
             _sh = int((ctx._src_meta or {}).get("height") or 0)
-            cmd, _cg_note = await tc.asyncio.to_thread(tc.apply_cgroup_tune, cmd, src_width=_sw, src_height=_sh)
+            cmd, _cg_note = await tc.asyncio.to_thread(tc.apply_cgroup_tune, cmd, src_width=_sw, src_height=_sh,
+                pix_fmt=(ctx._src_meta or {}).get("pix_fmt"), bit_depth=(ctx._src_meta or {}).get("bit_depth"),
+                decisions=ctx.decisions if isinstance(ctx.decisions, dict) else None)
             if _cg_note:
                 tc.LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
         except Exception as _cg_exc:

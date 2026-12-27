@@ -81,6 +81,8 @@ def _read_cgroup_stat_map(path: str, keys: tuple[str, ...] = _CGROUP_V2_STAT_KEY
             result[k] = max(0, int(_read_cgroup_stat_value(path, k) or 0))
         return result
     wanted = set(keys)
+    if keys == _CGROUP_V2_STAT_KEYS:
+        result["_complete"] = 0
     try:
         if not os.path.isfile(path):
             return result
@@ -90,6 +92,9 @@ def _read_cgroup_stat_map(path: str, keys: tuple[str, ...] = _CGROUP_V2_STAT_KEY
                 if len(parts) >= 2 and parts[0] in wanted:
                     try:
                         result[parts[0]] = max(0, int(parts[1]))
+                        wanted.discard(parts[0])
+                        if keys == _CGROUP_V2_STAT_KEYS and not ({"anon", "file"} & wanted):
+                            result["_complete"] = 1
                     except (ValueError, TypeError):
                         pass
     except OSError:
@@ -295,6 +300,7 @@ def read_container_memory(
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
                 "explicit_limit": finite_limit,
+                "stat_complete": bool(stat_map.pop("_complete", 1)),
                 "stat": stat_map,
                 "events": events,
                 "peak_bytes": peak_b,
@@ -576,7 +582,10 @@ def is_low_ram_container() -> bool:
 
 def should_serialize_stage3() -> bool:
     """Return True when Stage 3 heavy FFmpeg/Pillow work should serialize and gate on RAM."""
-    return is_low_ram_container()
+    from bot.utils.encode_ram_governor import overlap_state
+
+    state = overlap_state()
+    return state == "PRESSURE" or (state != "LOW_USAGE" and is_low_ram_container())
 
 
 def _norm_cache_advice_key(path: str) -> str:
@@ -761,7 +770,7 @@ async def wait_for_stage3_ram_gate(
           that is safe for bounded single-frame sequential gallery extraction.
         - `False`: tight or OOM-critical pressure; defer the task.
     """
-    if not should_serialize_stage3():
+    if not should_serialize_stage3() and not is_low_ram_container():
         return True
     import asyncio
     import logging
@@ -1139,7 +1148,10 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
+    from bot.utils.encode_ram_governor import snapshot
+
     return {
+        "encode_ram": dict(snapshot()),
         "uptime_s": max(0.0, time.time() - botStartTime),
         "memory": mem,
         "vcpus": vcpus,
@@ -1212,6 +1224,12 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"• <b>⏱ Uptime:</b> <code>{html_escape(uptime_txt)}</code> | <b>🗄 DB:</b> <code>{html_escape(snap['db_mode'])}</code>",
     ]
 
+    ram = snap.get("encode_ram") or {}
+    if ram.get("ram_launch_tier"):
+        lines.append("• Encode RAM " + html_escape(
+            f"{ram['ram_launch_tier']} ({ram.get('ram_launch_reason')}) · {ram.get('ram_governor_state')} · "
+            f"{ram.get('ram_effective_threads')} threads"
+        ))
     # Active FFmpeg
     encs = snap["active_encoders"]
     if encs:

@@ -625,6 +625,10 @@ def apply_cgroup_tune(
     src_height: int = 0,
     cgroup_mem_bytes: int | None = None,
     cgroup_vcpus: float | None = None,
+    pix_fmt: str = "",
+    bit_depth: int = 0,
+    memory: dict | None = None,
+    decisions: dict | None = None,
 ) -> tuple[Any, str | None]:
     """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
 
@@ -699,14 +703,36 @@ def apply_cgroup_tune(
         if cgroup_vcpus is None:
             cgroup_vcpus = read_container_vcpus()
         if cgroup_mem_bytes is None:
-            memory = read_container_memory()
+            if memory is None:
+                memory = read_container_memory()
             cgroup_mem_bytes = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
 
     vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
     mem_b = max(0, int(cgroup_mem_bytes or 0))
     ultra_low_ram = 0 < mem_b <= (1024**3)
-    if ultra_low_ram:
+    plan = None
+    if memory is not None:
+        from bot.utils.encode_ram_governor import plan_launch
+
+        plan = plan_launch(memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth)
+    if plan:
+        ultra_low_ram = plan.strict
+        vcpus = plan.threads
+        for idx in thread_val_indices:
+            if idx >= last_in_end and tokens[idx-1] in ("-threads", "-threads:v", "-threads:v:0"):
+                if tokens[idx].isdigit() and int(tokens[idx]) > 0:
+                    vcpus = min(vcpus, int(tokens[idx]))
+    elif ultra_low_ram:
         vcpus = min(vcpus, 2)
+    boost = bool(plan and plan.tier == "BOOST")
+    lookahead = plan.lookahead if plan else 12
+    if plan and plan.strict and target_vcodec.startswith("libx264"):
+        for idx, token in enumerate(tokens[:-1]):
+            if token == "-rc-lookahead" and tokens[idx+1].isdigit():
+                lookahead = min(lookahead, int(tokens[idx+1]))
+        for idx in x264_indices:
+            for value in re.findall(r"(?:^|:)rc[-_]lookahead=(\d+)(?=:|$)", tokens[idx+1]):
+                lookahead = min(lookahead, int(value))
     low_ram = 0 < mem_b <= (4 * (1024**3))
     low_ram_or_4k = low_ram or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
 
@@ -768,7 +794,7 @@ def apply_cgroup_tune(
         except ValueError:
             pass
 
-    flt_t = 1 if ultra_low_ram else min(2, vcpus)
+    flt_t = min(plan.filters, vcpus) if plan else (1 if ultra_low_ram else min(2, vcpus))
     if filter_thread_val_indices:
         for ft_idx in filter_thread_val_indices:
             try:
@@ -798,10 +824,10 @@ def apply_cgroup_tune(
         notes.append(f"filter_complex_threads={flt_t}")
 
     if target_vcodec in ("libx264", "libx264rgb"):
-        lookahead_threads = 1 if ultra_low_ram else min(2, vcpus) if low_ram else vcpus
+        lookahead_threads = flt_t if ultra_low_ram else min(2, vcpus) if low_ram else vcpus
         x264_caps = {"threads": vcpus, "lookahead-threads": lookahead_threads}
         if ultra_low_ram:
-            x264_caps["rc-lookahead"] = 12
+            x264_caps["rc-lookahead"] = lookahead
         for idx in x264_indices:
             capped, changed = _cap_colon_param_ints(
                 rewritten[idx + 1],
@@ -815,7 +841,7 @@ def apply_cgroup_tune(
             if ultra_low_ram:
                 merged, added = _merge_colon_params(
                     rewritten[idx + 1],
-                    [("lookahead-threads", "1"), ("rc-lookahead", "12")],
+                    [("lookahead-threads", str(lookahead_threads)), ("rc-lookahead", str(lookahead))],
                 )
                 if added:
                     rewritten[idx + 1] = merged
@@ -828,28 +854,28 @@ def apply_cgroup_tune(
                     break
             if rc_la_idx is not None:
                 try:
-                    if int(rewritten[rc_la_idx]) > 12 or int(rewritten[rc_la_idx]) < 0:
-                        rewritten[rc_la_idx] = "12"
-                        notes.append("x264:rc-lookahead=12")
+                    if int(rewritten[rc_la_idx]) > lookahead or int(rewritten[rc_la_idx]) < 0:
+                        rewritten[rc_la_idx] = str(lookahead)
+                        notes.append(f"x264:rc-lookahead={lookahead}")
                 except ValueError:
                     pass
             else:
-                inject.extend(["-rc-lookahead", "12"])
+                inject.extend(["-rc-lookahead", str(lookahead)])
                 if not x264_indices:
-                    notes.append("x264:rc-lookahead=12")
+                    notes.append(f"x264:rc-lookahead={lookahead}")
             if not x264_indices:
-                inject.extend(["-x264-params", "lookahead-threads=1:rc-lookahead=12"])
-                notes.append("x264:lookahead-threads=1")
+                inject.extend(["-x264-params", f"lookahead-threads={lookahead_threads}:rc-lookahead={lookahead}"])
+                notes.append(f"x264:lookahead-threads={lookahead_threads}")
 
     if "x265" in target_vcodec:
-        frame_threads = 1 if ultra_low_ram else min(2, vcpus)
-        pools = 1 if ultra_low_ram else vcpus
+        frame_threads = flt_t if ultra_low_ram else min(2, vcpus)
+        pools = flt_t if ultra_low_ram else vcpus
         cap_map = {}
         x265_defaults = [("pools", str(pools))]
         if ultra_low_ram:
-            cap_map["frame-threads"] = 1
-            cap_map["rc-lookahead"] = 12
-            x265_defaults.extend([("frame-threads", "1"), ("rc-lookahead", "12")])
+            cap_map["frame-threads"] = frame_threads
+            cap_map["rc-lookahead"] = lookahead
+            x265_defaults.extend([("frame-threads", str(frame_threads)), ("rc-lookahead", str(lookahead))])
         elif low_ram_or_4k:
             # On a small cgroup, explicit auto or oversized frame concurrency
             # must respect the same bound as the default. For 4K with ample
@@ -880,12 +906,12 @@ def apply_cgroup_tune(
             notes.append(f"x265:{params_str}")
 
     if "svtav1" in target_vcodec:
-        svt_lp = 1 if ultra_low_ram else vcpus
+        svt_lp = flt_t if ultra_low_ram else vcpus
         svt_defaults = [("lp", str(svt_lp))]
         svt_caps = {"lp": svt_lp}
         if ultra_low_ram:
-            svt_defaults.append(("lookahead", "8"))
-            svt_caps["lookahead"] = 8
+            svt_defaults.append(("lookahead", str(lookahead if plan else 8)))
+            svt_caps["lookahead"] = lookahead if plan else 8
         if svt_idx is not None and svt_idx + 1 < len(rewritten):
             capped_svt, capped_parts = _cap_colon_param_ints(
                 rewritten[svt_idx + 1],
@@ -913,7 +939,7 @@ def apply_cgroup_tune(
         if lag_idx is not None:
             try:
                 cur_lag = int(rewritten[lag_idx])
-                if cur_lag <= 0 or cur_lag > 8:
+                if cur_lag < 0 or (cur_lag == 0 and not plan) or cur_lag > 8:
                     rewritten[lag_idx] = "8"
                     aom_notes.append("lag-in-frames=8")
             except ValueError:
@@ -935,6 +961,20 @@ def apply_cgroup_tune(
         if aom_notes:
             notes.append(f"aom:{':'.join(aom_notes)}")
 
+    if plan:
+        import logging
+
+        metrics = {
+            "ram_launch_tier": plan.tier, "ram_launch_reason": plan.reason,
+            "ram_effective_threads": vcpus, "ram_filter_threads": flt_t,
+            "ram_lookahead": lookahead or None,
+        }
+        logging.getLogger(__name__).info("encode_ram launch", extra=metrics)
+        if decisions is not None:
+            decisions.update(metrics)
+        notes.append(f"tier={plan.tier} reason={plan.reason} threads={vcpus} filters={flt_t} lookahead={lookahead or 'default'}")
+    add_queue = (boost and first_in_idx is not None and len(input_indices) == 1
+                 and "-thread_queue_size" not in tokens and os.path.isfile(tokens[first_in_idx + 1]))
     if not notes:
         return (sanitize_ffmpeg_template(cmd) if not is_list else cmd), None
 
@@ -943,6 +983,8 @@ def apply_cgroup_tune(
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
     if thread_insert_pos is not None:
         rewritten[thread_insert_pos:thread_insert_pos] = ["-threads", str(vcpus)]
+    if add_queue:
+        rewritten[first_in_idx:first_in_idx] = ["-thread_queue_size", "256"]
     for input_start in reversed(decoder_insert_positions):
         rewritten[input_start:input_start] = ["-threads:v", str(vcpus)]
 

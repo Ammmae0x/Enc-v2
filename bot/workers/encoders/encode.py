@@ -350,6 +350,10 @@ class Encoder:
         self._stdout_task = asyncio.create_task(self._read_stdout_stream())
         self._stderr_task = asyncio.create_task(self._read_stderr_stream())
         self._watchdog_task = asyncio.create_task(self._watchdog())
+        from bot.utils.encode_ram_governor import EncodeRamGovernor, runtime_hooks
+
+        self.ram_governor = EncodeRamGovernor(process.pid, runtime_hooks.get())
+        self._ram_task = asyncio.create_task(self.ram_governor.run(), name="encode-ram")
         return process
 
     async def _read_stdout_stream(self):
@@ -1328,6 +1332,10 @@ class Encoder:
             self._callback_called = True
             self._input_file = dl
             self._output_file = en
+            governor = getattr(self, "ram_governor", None)
+            if governor and governor.hooks is None:
+                governor.input.path = str(dl or "")
+                governor.output.path = str(en or "")
             self._input_bytes = 0
             if dl:
                 try:
@@ -1431,6 +1439,7 @@ class Encoder:
         tasks = [
             t
             for t in (
+                getattr(self, "_ram_task", None),
                 getattr(self, "_updater_task", None),
                 getattr(self, "_watchdog_task", None),
                 getattr(self, "_stdout_task", None),

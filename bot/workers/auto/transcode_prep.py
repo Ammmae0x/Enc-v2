@@ -1153,6 +1153,29 @@ async def execute_encode_with_fallback(
     from . import transcode as facade
 
     async def _run_attempt(attempt_cmd, label: str = "Encoder"):
+        from bot.utils.encode_ram_governor import runtime_hooks
+        from bot.utils.encode_staging import maybe_stage_input_to_shm
+
+        hooks = runtime_hooks.get()
+        if (not hooks or hooks.decisions.get("ram_launch_tier") not in ("BOOST", "BALANCED")
+                or not isinstance(attempt_cmd, (list, tuple)) or "-i" not in attempt_cmd):
+            return await _start_attempt(attempt_cmd, label)
+        index = attempt_cmd.index("-i") + 1
+        if index >= len(attempt_cmd) or attempt_cmd[index] != dl or not dl:
+            return await _start_attempt(attempt_cmd, label)
+        minimum = (480 if hooks.decisions["ram_launch_tier"] == "BOOST" else 300) << 20
+        async with maybe_stage_input_to_shm(dl, enc_id, minimum=minimum) as staged:
+            hooks.decisions["ram_shm_staged"] = staged != dl
+            if staged != dl:
+                attempt_cmd = list(attempt_cmd)
+                attempt_cmd[index] = staged
+            hooks.source = staged
+            try:
+                return await _start_attempt(attempt_cmd, label)
+            finally:
+                hooks.source = dl
+
+    async def _start_attempt(attempt_cmd, label):
         enc_obj = facade.encoder(
             enc_id, sender, msg_t, op, True, duration=input_duration, client=facade.pyro
         )

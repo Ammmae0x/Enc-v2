@@ -358,6 +358,8 @@ class Config:
             self.QUIET_MODE = config("QUIET_MODE", default=False, cast=bool)
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
             self.AUTO_SPLIT_2GB = config("AUTO_SPLIT_2GB", default=True, cast=bool)
+            self.ENCODE_SHM_ENABLED = config("ENCODE_SHM_ENABLED", default=True, cast=bool)
+            self.ENCODE_SHM_MAX_MB = config("ENCODE_SHM_MAX_MB", default=96, cast=int)
             self.AUTO_CGROUP_TUNE = config("AUTO_CGROUP_TUNE", default=True, cast=bool)
             self.PIPELINE_OVERLAP = config("PIPELINE_OVERLAP", default=False, cast=bool)
             self.HDR_MODE = str(config("HDR_MODE", default="auto", cast=str) or "auto").strip().lower()

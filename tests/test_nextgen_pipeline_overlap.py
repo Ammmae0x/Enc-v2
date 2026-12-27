@@ -238,8 +238,6 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
     assert all(call.kwargs["prefetched_frames"] is None for call in mock_sheet.await_args_list)
     cache_states = {}
     for call in gate_mock.await_args_list:
-        if call.args[0] == "gallery_retry":
-            continue
         state = call.kwargs["cache_advice"]
         path = os.path.basename(state.output_path)
         assert cache_states.setdefault(path, state) is state
@@ -249,7 +247,10 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
     assert len(samples) == (2 if gallery_recovers or want_sheet else 0)
     retries = [call for call in gate_mock.await_args_list if call.args[0] == "gallery_retry"]
     assert len(retries) == (2 if gallery_recovers else 0)
-    assert all(call.kwargs["max_wait_s"] == 0.0 for call in retries)
+    assert all(
+        call.kwargs["max_wait_s"] == 8.0 and call.kwargs.get("allow_degraded") is True
+        for call in retries
+    )
     assert q1 not in _bot.queue and q2 not in _bot.queue
     assert not upload_pipeline.in_flight_qids
     assert not (tmp_path / "encode" / "ep1_out.mkv").exists()

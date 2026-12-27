@@ -308,11 +308,34 @@ def _is_http_url(path: str) -> bool:
     return low.startswith("http://") or low.startswith("https://")
 
 
-async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
+def _screenshot_frame_timeout(*, low_memory: bool = False) -> float:
+    """Return a strictly bounded per-frame FFmpeg timeout (adaptive under active encode load)."""
+    active = 0
+    try:
+        from bot.workers.encoders.encode import _ACTIVE_ENCODERS
+
+        active = len(_ACTIVE_ENCODERS)
+    except Exception:
+        active = 0
+    if active > 0:
+        return 30.0
+    return 25.0
+
+
+async def _extract_frame(
+    video_path: str,
+    ts: float,
+    out_jpg: str,
+    *,
+    low_memory: bool = False,
+    timeout: float | None = None,
+    stats: dict[str, int] | None = None,
+) -> bool:
     """
     Execute a single fast FFmpeg frame extraction at timestamp `ts`.
     Uses subprocess_exec with explicit args to prevent shell injection,
-    enforces a 15-second timeout, and rejects blank/black frames.
+    enforces a strictly bounded adaptive timeout with a single keyframe
+    fallback seek on TimeoutError, and rejects blank/empty frames.
     """
     # A failed or empty seek must not mistake an earlier destination for a
     # fresh frame, or remove it. Publish only a newly written JPEG.
@@ -320,68 +343,100 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         os.path.dirname(os.path.abspath(out_jpg)),
         f".shot_{uuid.uuid4().hex}.jpg",
     )
-    eff_threads = str(max(1, int(_helper_screenshot_threads_and_conc()[0])))
-    # Budget each process's input decoder and scaling graph as well as
-    # the JPEG encoder: several frame extractions can run concurrently.
-    raw_args = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-threads",
-        eff_threads,
-        "-filter_threads",
-        eff_threads,
-    ]
-    if _is_http_url(video_path):
-        raw_args.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    raw_args.extend([
-        "-ss",
-        f"{ts:.3f}",
-        "-i",
-        str(video_path),
-        "-map",
-        "0:V:0",
-        "-vframes",
-        "1",
-        # JPEG viewers use physical pixels rather than the video's SAR.
-        # Fit within the coded dimensions so anamorphic stills are corrected
-        # without upscaling or changing ordinary square-pixel screenshots.
-        "-vf",
-        "scale=w='if(gt(sar,0)*lt(sar,1),max(2,round(iw*sar)),iw)':"
-        "h='if(gt(sar,1),max(2,round(ih/sar)),ih)',setsar=1",
-        "-q:v",
-        "2",
-        "-threads",
-        eff_threads,
-        candidate,
-        "-y",
-    ])
-    args = _wrap_screenshot_ffmpeg_priority(raw_args)
+    eff_threads = "1" if low_memory else str(max(1, int(_helper_screenshot_threads_and_conc()[0])))
+    eff_timeout = float(timeout) if timeout is not None else _screenshot_frame_timeout(low_memory=low_memory)
+
+    def _build_args(*, fast_seek: bool = False) -> list[str]:
+        # Budget each process's input decoder and scaling graph as well as
+        # the JPEG encoder: several frame extractions can run concurrently.
+        raw_args = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            eff_threads,
+            "-filter_threads",
+            eff_threads,
+        ]
+        if _is_http_url(video_path):
+            raw_args.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+        if fast_seek:
+            raw_args.append("-noaccurate_seek")
+        raw_args.extend([
+            "-ss",
+            f"{ts:.3f}",
+            "-i",
+            str(video_path),
+            "-map",
+            "0:V:0",
+            "-vframes",
+            "1",
+            # JPEG viewers use physical pixels rather than the video's SAR.
+            # Fit within the coded dimensions so anamorphic stills are corrected
+            # without upscaling or changing ordinary square-pixel screenshots.
+            "-vf",
+            "scale=w='if(gt(sar,0)*lt(sar,1),max(2,round(iw*sar)),iw)':"
+            "h='if(gt(sar,1),max(2,round(ih/sar)),ih)',setsar=1",
+            "-q:v",
+            "2",
+            "-threads",
+            eff_threads,
+            candidate,
+            "-y",
+        ])
+        return _wrap_screenshot_ffmpeg_priority(raw_args)
+
     from bot.utils.sample_utils import run_subprocess_exec
 
-    try:
+    async def _run_attempt(args: list[str], attempt_timeout: float) -> bool:
         # Only the JPEG on disk is useful. Bound diagnostic output and keep
         # draining pipes through cancellation/timeout before deleting it.
         rc, _, stderr_text = await run_subprocess_exec(
-            args, timeout=15.0, max_stdout=0, max_stderr=65_536,
+            args, timeout=attempt_timeout, max_stdout=0, max_stderr=65_536,
         )
         if rc != 0 or not await file_io(os.path.exists, candidate) or await file_io(os.path.getsize, candidate) == 0:
             if rc != 0 and stderr_text:
                 LOGS.warning(f"[screenshot_utils] FFmpeg error at {ts:.3f}s: {stderr_text.strip()}")
+            if stats is not None:
+                stats["errors"] = stats.get("errors", 0) + 1
             return False
 
         await file_io(os.replace, candidate, out_jpg)
         return True
-    except TimeoutError:
-        LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
-        return False
+
+    try:
+        try:
+            return await _run_attempt(_build_args(fast_seek=False), eff_timeout)
+        except TimeoutError:
+            await file_io(_remove_file_quiet, candidate)
+            fallback_timeout = min(eff_timeout, 15.0)
+            LOGS.warning(
+                "[screenshot_utils] FFmpeg timed out at %.3fs (timeout=%.1fs); attempting fast keyframe fallback seek",
+                ts,
+                eff_timeout,
+            )
+            try:
+                return await _run_attempt(_build_args(fast_seek=True), fallback_timeout)
+            except TimeoutError:
+                if stats is not None:
+                    stats["timeouts"] = stats.get("timeouts", 0) + 1
+                LOGS.error(
+                    "[screenshot_utils] FFmpeg fallback seek timed out at %.3fs (timeout=%.1fs)",
+                    ts,
+                    fallback_timeout,
+                )
+                return False
     except Exception as exc:
+        if stats is not None:
+            stats["errors"] = stats.get("errors", 0) + 1
         LOGS.error(f"[screenshot_utils] FFmpeg process error at {ts}s: {exc}")
         return False
-
     finally:
         await file_io(_remove_file_quiet, candidate)
+
+
+_DEFAULT_EXTRACT_FRAME = _extract_frame
 
 _OWNED_ALBUMS: dict[str, set[str]] = {}
 _OWNED_FILE_TO_DIR: dict[str, str] = {}
@@ -495,6 +550,7 @@ async def generate_screenshots(
     overlay_timestamps: bool = True,
     duration: float | None = None,
     start_time: float = 0.0,
+    low_memory: bool = False,
 ) -> list[tuple[float, str]]:
     """
     Extract screenshots from the final video file with guaranteed bounded fallback
@@ -502,7 +558,7 @@ async def generate_screenshots(
 
     Behavior:
     1. Calculates target timestamps across video duration.
-    2. Sequentially extracts frames.
+    2. Extracts frames (strictly sequential with 1 FFmpeg thread when `low_memory=True`).
     3. If any extraction fails, attempts bounded alternative timestamps near the failed
        position while preserving valid bounds, avoiding duplicates, and checking spacing.
     4. Overlays atomic visual timestamp badges.
@@ -510,7 +566,10 @@ async def generate_screenshots(
     """
     is_remote = _is_http_url(video_path)
     if not is_remote and not await file_io(os.path.exists, video_path):
-        LOGS.error(f"[screenshot_utils] Video file does not exist: {video_path}")
+        LOGS.warning(
+            "[screenshot_utils] Missing video file: extracted=0/%d timeouts=0 blank_rejects=0 errors=1",
+            count,
+        )
         return []
 
     start_time = max(0.0, float(start_time or 0.0))
@@ -529,11 +588,18 @@ async def generate_screenshots(
                 dur = min(dur, picture_length)
 
     if not dur or dur <= 0:
-        LOGS.warning(f"[screenshot_utils] Unable to determine video duration for {video_path}")
+        LOGS.warning(
+            "[screenshot_utils] Duration probe failed: extracted=0/%d timeouts=0 blank_rejects=0 errors=1",
+            count,
+        )
         return []
 
     target_timestamps = calculate_screenshot_timestamps(dur, count=count)
     if not target_timestamps:
+        LOGS.warning(
+            "[screenshot_utils] No target timestamps: extracted=0/%d timeouts=0 blank_rejects=0 errors=0",
+            count,
+        )
         return []
 
     excluded: list[tuple[float, float]] = []
@@ -548,10 +614,29 @@ async def generate_screenshots(
         except Exception:
             excluded = []
 
-    async def extract_allowed(ts: float, output: str) -> bool:
-        if timestamp_in_excluded_chapters(ts, excluded):
-            return False
-        return await _extract_frame(video_path, ts + start_time, output)
+    extract_stats: dict[str, int] = {"timeouts": 0, "blank_rejects": 0, "errors": 0}
+
+    def _make_slot_extractor():
+        slot_hits = [0]
+
+        async def _slot_extract(ts: float, output: str) -> bool:
+            if timestamp_in_excluded_chapters(ts, excluded):
+                return False
+            if _extract_frame is _DEFAULT_EXTRACT_FRAME:
+                ok_frame = await _extract_frame(
+                    video_path,
+                    ts + start_time,
+                    output,
+                    low_memory=low_memory,
+                    stats=extract_stats,
+                )
+            else:
+                ok_frame = await _extract_frame(video_path, ts + start_time, output)
+            if ok_frame:
+                slot_hits[0] += 1
+            return ok_frame
+
+        return _slot_extract, slot_hits
 
     if work_dir:
         folder = work_dir
@@ -584,24 +669,30 @@ async def generate_screenshots(
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
     file_counter = len(target_timestamps)
     completed = False
-    _, max_conc = _helper_screenshot_threads_and_conc()
+    max_conc = 1 if low_memory else _helper_screenshot_threads_and_conc()[1]
     extract_sem = asyncio.Semaphore(max_conc)
 
     try:
-        # Phase 1: bounded parallel primary frame extraction (3-4x faster on 10-16 frames)
+        # Phase 1: bounded parallel primary frame extraction (strictly sequential when low_memory=True)
         async def _extract_primary(
             slot_idx: int, ts_val: float
         ) -> tuple[float, str | None]:
             out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}{name_suffix}.jpg")
             # Own the destination before a cancellation can interrupt its atomic publication.
             planned_paths.append(out_jpg)
+            slot_extract, slot_hits = _make_slot_extractor()
             async with extract_sem:
                 ok, ts_val = await select_frame(
-                    extract_allowed,
+                    slot_extract,
                     ts_val,
                     dur,
                     out_jpg,
                 )
+            if slot_hits[0] > 0:
+                if not ok:
+                    extract_stats["blank_rejects"] += slot_hits[0]
+                elif slot_hits[0] > 1:
+                    extract_stats["blank_rejects"] += slot_hits[0] - 1
             if ok:
                 _register_owned_file(canon_owned_dir, out_jpg)
                 if overlay_timestamps:
@@ -671,13 +762,19 @@ async def generate_screenshots(
                 alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}{name_suffix}.jpg")
                 planned_paths.append(alt_jpg)
 
+                slot_extract, slot_hits = _make_slot_extractor()
                 async with extract_sem:
                     alt_success, alt_ts = await select_frame(
-                        extract_allowed,
+                        slot_extract,
                         alt_ts,
                         dur,
                         alt_jpg,
                     )
+                if slot_hits[0] > 0:
+                    if not alt_success:
+                        extract_stats["blank_rejects"] += slot_hits[0]
+                    elif slot_hits[0] > 1:
+                        extract_stats["blank_rejects"] += slot_hits[0] - 1
                 if alt_success:
                     # The frame picker can seek again after our pre-check.
                     if any(abs(alt_ts - existing_ts) < 0.15 for existing_ts, _ in results):
@@ -699,11 +796,15 @@ async def generate_screenshots(
             if not replacement_found:
                 LOGS.warning(f"[screenshot_utils] All replacement attempts exhausted for position {ts:.3f}s")
 
-        # If could not reach target count after bounded attempts, log actual count
+        # If could not reach target count after bounded attempts, log structured summary counts
         if len(results) < len(target_timestamps):
             LOGS.warning(
-                f"[screenshot_utils] Could only extract {len(results)} of {len(target_timestamps)} "
-                f"requested screenshots for {video_path}"
+                "[screenshot_utils] Incomplete extraction: extracted=%d/%d timeouts=%d blank_rejects=%d errors=%d",
+                len(results),
+                len(target_timestamps),
+                extract_stats["timeouts"],
+                extract_stats["blank_rejects"],
+                extract_stats["errors"],
             )
 
         if not results and canon_owned_dir:

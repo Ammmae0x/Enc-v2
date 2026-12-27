@@ -1144,6 +1144,12 @@ async def download2(
                             if isolated_ready:
                                 await file_io(s_remove, my_ready)
                             return None
+                        try:
+                            from bot.utils.file_io import advise_clean_file_cache
+
+                            await file_io(advise_clean_file_cache, final_path)
+                        except Exception:
+                            pass
                         if isolated_ready:
                             prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
                             should_cascade = (

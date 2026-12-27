@@ -9,7 +9,7 @@ import os
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psutil
@@ -577,12 +577,99 @@ def should_serialize_stage3() -> bool:
     return is_low_ram_container()
 
 
+def _norm_cache_advice_key(path: str) -> str:
+    try:
+        return os.path.normcase(os.path.abspath(path))
+    except OSError:
+        return str(path)
+
+
 @dataclass
 class Stage3CacheAdvice:
-    """A one-shot advisory hint for a completed job's local output file."""
+    """Advisory clean page-cache eviction state for a completed job's local files."""
 
-    output_path: str
+    output_path: str = ""
     attempted: bool = False
+    paths: tuple[str, ...] = ()
+    _advised_keys: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        raw: list[str] = []
+        if self.output_path:
+            raw.append(str(self.output_path))
+        if isinstance(self.paths, str):
+            if self.paths:
+                raw.append(self.paths)
+        elif self.paths:
+            for item in self.paths:
+                if item:
+                    raw.append(str(item))
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for p in raw:
+            p_str = str(p).strip()
+            if not p_str:
+                continue
+            key = _norm_cache_advice_key(p_str)
+            if key not in seen:
+                seen.add(key)
+                deduped.append(p_str)
+        self.paths = tuple(deduped)
+        if not self.output_path and self.paths:
+            self.output_path = self.paths[0]
+        if self.attempted:
+            self._advised_keys.update(_norm_cache_advice_key(p) for p in self.paths)
+
+    def add_paths(self, *extra_paths: str | None) -> bool:
+        """Append unique local file paths not yet tracked; newly added paths remain pending."""
+        existing = list(self.paths)
+        seen = {_norm_cache_advice_key(p) for p in existing}
+        added = False
+        for item in extra_paths:
+            if not item:
+                continue
+            p_str = str(item).strip()
+            if not p_str:
+                continue
+            key = _norm_cache_advice_key(p_str)
+            if key not in seen:
+                seen.add(key)
+                existing.append(p_str)
+                added = True
+        if added:
+            self.paths = tuple(existing)
+            if not self.output_path and self.paths:
+                self.output_path = self.paths[0]
+        return added
+
+    def pending_paths(self) -> tuple[str, ...]:
+        """Return paths not yet advised; respects manual attempted=False or reset()."""
+        if not self.paths:
+            return ()
+        if not self.attempted:
+            self._advised_keys.clear()
+            return self.paths
+        return tuple(p for p in self.paths if _norm_cache_advice_key(p) not in self._advised_keys)
+
+    def mark_advised(self, advised: tuple[str, ...] | list[str]) -> None:
+        """Record paths as advised and set attempted=True."""
+        for p in advised:
+            if p:
+                self._advised_keys.add(_norm_cache_advice_key(str(p)))
+        if self._advised_keys or self.paths:
+            self.attempted = True
+
+    def reset(self) -> None:
+        """Allow a subsequent priority gate (e.g. gallery after failed shared pool) to re-advise."""
+        self.attempted = False
+        self._advised_keys.clear()
+
+
+STAGE3_DEGRADED_CRITICAL_PCT = 88.0
+STAGE3_DEGRADED_UNVERIFIED_MAX_PCT = 85.0
+STAGE3_DEGRADED_MIN_AVAIL_BYTES = 128 << 20  # 128 MiB
+STAGE3_DEGRADED_MAX_ANON_PCT = 72.0
+STAGE3_DEGRADED_MIN_ANON_HEADROOM_BYTES = 256 << 20  # 256 MiB
 
 
 def _stage3_file_cache_dominates(mem: dict[str, Any]) -> bool:
@@ -597,14 +684,81 @@ def _stage3_file_cache_dominates(mem: dict[str, Any]) -> bool:
     return file_bytes - shmem >= max(128 << 20, anon)
 
 
+def _stage3_can_run_degraded(mem: dict[str, Any]) -> bool:
+    """Return True only when RAM pressure is moderate/cache-dominated and safe for 1-frame sequential FFmpeg.
+
+    Hard-blocks on critical total pressure (>= 88%), low available memory (< 128 MiB),
+    or high non-reclaimable anonymous/shared memory pressure.
+    """
+    pct = float(mem.get("pressure_pct", mem.get("pct", 0.0)) or 0.0)
+    avail = mem.get("available_bytes")
+    if avail is None:
+        avail = mem.get("free_bytes")
+    if not math.isfinite(pct) or pct >= STAGE3_DEGRADED_CRITICAL_PCT:
+        return False
+    avail_int: int | None = None
+    if avail is not None:
+        try:
+            avail_int = int(avail)
+        except (TypeError, ValueError):
+            return False
+        if avail_int < STAGE3_DEGRADED_MIN_AVAIL_BYTES:
+            return False
+
+    stat = mem.get("stat")
+    if isinstance(stat, dict) and type(stat.get("anon")) is int and stat["anon"] >= 0:
+        anon = stat["anon"]
+        shmem = stat.get("shmem") if (type(stat.get("shmem")) is int and stat["shmem"] >= 0) else 0
+        non_reclaimable = anon + shmem
+        limit = mem.get("effective_limit_bytes") or mem.get("limit_bytes")
+        est_limit: int | None = None
+        if isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0:
+            est_limit = int(limit)
+        elif avail_int is not None and 0.0 < pct < 100.0:
+            est_limit = int(round(avail_int / (1.0 - (pct / 100.0))))
+        if est_limit and est_limit > 0:
+            anon_pct = (non_reclaimable / est_limit) * 100.0
+            if anon_pct >= STAGE3_DEGRADED_MAX_ANON_PCT:
+                return False
+            if (est_limit - non_reclaimable) < STAGE3_DEGRADED_MIN_ANON_HEADROOM_BYTES:
+                return False
+            return True
+        file_b = stat.get("file") if (type(stat.get("file")) is int and stat["file"] >= 0) else 0
+        if pct >= 80.0 and non_reclaimable > max(0, file_b - shmem):
+            return False
+        return pct < STAGE3_DEGRADED_UNVERIFIED_MAX_PCT
+
+    # Without cgroup v2 stat breakdown, cap degraded mode strictly below 85%.
+    return pct < STAGE3_DEGRADED_UNVERIFIED_MAX_PCT
+
+
+def _format_stage3_mem_breakdown(mem: dict[str, Any]) -> str:
+    stat = mem.get("stat") or {}
+    if isinstance(stat, dict) and (stat.get("anon") or stat.get("file")):
+        return " " + " ".join(
+            f"{key}={stat[key] / (1024**2):.1f}MiB"
+            for key in ("anon", "file", "inactive_file", "shmem")
+            if type(stat.get(key)) in (int, float) and stat[key] >= 0
+        )
+    return ""
+
+
 async def wait_for_stage3_ram_gate(
     label: str,
     *,
     max_wait_s: float = 20.0,
     poll_s: float = 2.0,
     cache_advice: Stage3CacheAdvice | None = None,
-) -> bool:
-    """On constrained containers, check fresh memory before optional Stage 3 work."""
+    allow_degraded: bool = False,
+) -> bool | str:
+    """On constrained containers, check fresh memory before optional Stage 3 work.
+
+    Returns:
+        - `True`: healthy headroom for full-budget Stage 3 work.
+        - `"degraded"`: (only when `allow_degraded=True`) moderate/cache-dominated pressure
+          that is safe for bounded single-frame sequential gallery extraction.
+        - `False`: tight or OOM-critical pressure; defer the task.
+    """
     if not should_serialize_stage3():
         return True
     import asyncio
@@ -643,21 +797,22 @@ async def wait_for_stage3_ram_gate(
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            stat = mem.get("stat") or {}
-            # Already measured by the strict cgroup read; don't traverse
-            # processes or log media paths. Omit missing/unusable breakdown.
-            breakdown = ""
-            if isinstance(stat, dict) and (stat.get("anon") or stat.get("file")):
-                breakdown = " " + " ".join(
-                    f"{key}={stat[key] / (1024**2):.1f}MiB"
-                    for key in ("anon", "file", "inactive_file", "shmem")
-                    if type(stat.get(key)) in (int, float) and stat[key] >= 0
+            breakdown = _format_stage3_mem_breakdown(mem)
+            avail_label = round(int(avail) / (1024 * 1024), 1) if avail is not None else "?"
+            if allow_degraded and _stage3_can_run_degraded(mem):
+                log.info(
+                    "[Stage3Gate] Allowing %s in low-RAM degraded mode (%.1f%%, avail=%s MiB)%s",
+                    label,
+                    pct,
+                    avail_label,
+                    breakdown,
                 )
+                return "degraded"
             log.warning(
                 "[Stage3Gate] Deferring %s: high RAM (%.1f%%, avail=%s MiB)%s",
                 label,
                 pct,
-                round(int(avail) / (1024 * 1024), 1) if avail is not None else "?",
+                avail_label,
                 breakdown,
             )
             return False
@@ -674,19 +829,20 @@ async def wait_for_stage3_ram_gate(
             except Exception:
                 pass
             continue
-        if cache_advice is not None and not cache_advice.attempted and _stage3_file_cache_dominates(mem):
-            # The completed output has already been delivered. Request only
-            # clean cache eviction for this file (no sync, no data changes).
-            # Share this one-shot state across all serial post-processing
-            # gates so we never repeatedly evict pages read by later tasks.
+        pending_paths = cache_advice.pending_paths() if cache_advice is not None else ()
+        if pending_paths and _stage3_file_cache_dominates(mem):
+            # Request only clean cache eviction for completed job files (no sync,
+            # no data changes). Track advised paths so newly added paths can be
+            # advised cleanly without repeating already-evicted files.
             from bot.utils.file_io import advise_clean_file_cache, file_io
 
-            cache_advice.attempted = True
+            cache_advice.mark_advised(pending_paths)
             cache_before = pct
-            try:
-                await file_io(advise_clean_file_cache, cache_advice.output_path)
-            except Exception:
-                pass
+            for path in pending_paths:
+                try:
+                    await file_io(advise_clean_file_cache, path)
+                except Exception:
+                    pass
             continue
         if not waited:
             log.info(

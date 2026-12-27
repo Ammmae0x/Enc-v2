@@ -159,16 +159,20 @@ async def test_thing_post_upload_screenshot_pipeline_success(
     if known_short_sample:
         assert any(call.args[0] == "auto_sample" for call in gate_mock.await_args_list) == (gallery_gate_state != "ready" or original_present)
 
-    # All positive waits for this delivered job share one advisory state.
-    states = [call.kwargs["cache_advice"] for call in gate_mock.await_args_list
-              if call.args[0] != "gallery_retry"]
+    # All positive waits (including gallery_retry) for this delivered job share one advisory state.
+    states = [call.kwargs["cache_advice"] for call in gate_mock.await_args_list]
     assert states and all(state is states[0] for state in states)
     assert states[0].output_path
 
     # 5. Verify the job was popped from queue and completed
     assert q_key not in _bot.queue
     if gallery_gate_state != "ready":
-        gate_mock.assert_any_await("gallery_retry", max_wait_s=0.0)
+        gate_mock.assert_any_await(
+            "gallery_retry",
+            max_wait_s=8.0,
+            cache_advice=states[0],
+            allow_degraded=True,
+        )
     else:
         assert all(call.args[0] != "gallery_retry" for call in gate_mock.await_args_list)
 

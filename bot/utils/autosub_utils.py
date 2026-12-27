@@ -13,6 +13,7 @@ from typing import Any
 
 from bot import LOGS
 from bot.utils.file_io import advise_clean_file_cache as _advise_source_cache
+from bot.utils.file_io import await_worker_completion, file_io
 from bot.utils.sample_utils import run_subprocess_exec
 from bot.utils.sub_utils import build_text_sub_filter
 
@@ -423,10 +424,32 @@ async def generate_auto_sub_srt(
     LOGS.info("[autosub] Model profile=%s worker cap=%s MiB", model_profile, cfg["memory_mib"])
     import asyncio
 
-    owns_dir = out_dir is None
-    work_dir = out_dir or await asyncio.to_thread(tempfile.mkdtemp, prefix="enc-autosub-")
+    owns_dir = not out_dir
+    work_dir = out_dir
+    owned_dirs: list[str] = []
     keep_dir = False
+
+    def create_workspace(**kwargs):
+        path = tempfile.mkdtemp(**kwargs)
+        # Record ownership in the worker before a cancellation can discard
+        # the result of the executor's future.
+        owned_dirs.append(path)
+        return path
+
+    async def finish_workspace():
+        for path in owned_dirs:
+            if not keep_dir or path != work_dir:
+                await asyncio.to_thread(shutil.rmtree, path, True)
+        try:
+            from bot.utils.telemetry import reclaim_memory
+
+            await asyncio.to_thread(reclaim_memory, "post_autosub")
+        except Exception:
+            pass
+
     try:
+        if owns_dir:
+            work_dir = await file_io(create_workspace, prefix="enc-autosub-")
         preflight_argv = _build_transcribe_argv(video_path, work_dir, cfg, preflight=True)
         preflight_budget = max(5.0, float(preflight_timeout))
         loop = asyncio.get_running_loop()
@@ -518,11 +541,12 @@ async def generate_auto_sub_srt(
                 LOGS.warning("[autosub] Long Low RAM staging could not be preflighted within budget.")
                 return None, None
             if owns_dir:
-                staged_dir = await asyncio.to_thread(
-                    tempfile.mkdtemp, prefix=".enc-autosub-", dir=str(Path(video_path).resolve().parent)
+                staged_dir = await file_io(
+                    create_workspace, prefix=".enc-autosub-", dir=str(Path(video_path).resolve().parent)
                 )
                 old_dir, work_dir = work_dir, staged_dir
-                await asyncio.to_thread(shutil.rmtree, old_dir, True)
+                await file_io(shutil.rmtree, old_dir, True)
+                owned_dirs.remove(old_dir)
             from bot.config import conf
 
             try:
@@ -606,7 +630,7 @@ async def generate_auto_sub_srt(
         stem = Path(video_path).stem
         srt_path = Path(work_dir) / f"{stem}.srt"
         txt_path = Path(work_dir) / f"{stem}.txt"
-        await asyncio.to_thread(txt_path.unlink, missing_ok=True)
+        await file_io(txt_path.unlink, missing_ok=True)
         if not await _is_nonempty_file(str(srt_path)):
             LOGS.warning("[autosub] Transcription completed without a non-empty SRT sidecar.")
             return None, None
@@ -616,14 +640,14 @@ async def generate_auto_sub_srt(
         LOGS.warning("[autosub] Auto-sub skipped gracefully: %s", exc)
         return None, None
     finally:
-        if owns_dir and not keep_dir:
-            await asyncio.to_thread(shutil.rmtree, work_dir, True)
         try:
-            from bot.utils.telemetry import reclaim_memory
-
-            await asyncio.to_thread(reclaim_memory, "post_autosub")
-        except Exception:
-            pass
+            await await_worker_completion(finish_workspace())
+        except asyncio.CancelledError:
+            # A cancellation during final reclamation prevents the return
+            # value (and the cleanup obligation) reaching the caller.
+            if keep_dir and owns_dir:
+                await file_io(shutil.rmtree, work_dir, True)
+            raise
 
 
 async def _is_nonempty_file(path: str) -> bool:

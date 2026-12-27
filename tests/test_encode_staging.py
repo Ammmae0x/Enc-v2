@@ -130,3 +130,75 @@ def test_startup_sweep(staging):
     shm.sweep_staging()
     assert not stale.exists()
     assert link.is_symlink() and src.exists() and other.exists()
+
+
+@pytest.mark.parametrize("failure", ["pressure", "headroom", "unavailable", "oom_cooldown"])
+async def test_staging_aborts_before_copying_rest_when_headroom_changes(staging, monkeypatch, failure):
+    root, src, mem = staging
+    size = 48 * shm.MIB
+    with src.open("wb") as stream:
+        stream.truncate(size)
+    written = []
+
+    def sample(**kwargs):
+        assert kwargs["require_explicit_limit"] is True
+        candidates = list(root.glob("*/input.mkv"))
+        written.append(candidates[0].stat().st_size if candidates else 0)
+        if len(written) == 1:
+            return mem
+        if failure == "pressure":
+            return dict(mem, pct=80)
+        if failure == "headroom":
+            return dict(mem, available_bytes=490 * shm.MIB)
+        if failure == "oom_cooldown":
+            encode_ram_state.record_oom()
+            return mem
+        return {"source": "unknown"}
+
+    monkeypatch.setattr(shm.telemetry, "read_container_memory", sample)
+    async with shm.maybe_stage_input_to_shm(src, "job", minimum=480 * shm.MIB) as result:
+        assert result == src
+        assert not list(root.iterdir())
+    assert 0 < written[1] <= 8 * shm.MIB, written
+    assert src.stat().st_size == size
+    assert not shm._reserved
+
+
+async def test_staging_does_not_start_when_copy_would_consume_launch_reserve(staging, monkeypatch):
+    root, src, mem = staging
+    with src.open("wb") as stream:
+        stream.truncate(48 * shm.MIB)
+    mem["available_bytes"] = 500 * shm.MIB
+    # Meets legacy 3.5x/256-MiB staging budget, but cannot preserve the
+    # requested 480-MiB launch reserve after copying the full 48-MiB source.
+    calls = []
+    original = shm.tempfile.mkdtemp
+
+    def tracked(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(shm.tempfile, "mkdtemp", tracked)
+    async with shm.maybe_stage_input_to_shm(src, "job", minimum=480 * shm.MIB) as result:
+        assert result == src
+    assert calls == []
+    assert not list(root.iterdir())
+
+
+async def test_healthy_staged_copy_preserves_file_contents(staging, monkeypatch):
+    root, src, mem = staging
+    data = b"neutral synthetic local input\n" * 650_000
+    src.write_bytes(data)
+    samples = []
+
+    def sample(**_):
+        samples.append(1)
+        return mem
+
+    monkeypatch.setattr(shm.telemetry, "read_container_memory", sample)
+    async with shm.maybe_stage_input_to_shm(src, "job", minimum=480 * shm.MIB) as result:
+        assert Path(result) != src
+        assert Path(result).read_bytes() == data
+    assert src.read_bytes() == data
+    assert not list(root.iterdir())
+    assert len(samples) >= 4  # Initial, two periodic checks, and final.

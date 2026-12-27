@@ -18,6 +18,7 @@ from bot.utils.file_io import file_io
 _ROOT = Path("/dev/shm")
 _OWNED = re.compile(r"encv2_[a-zA-Z0-9_-]{1,36}_[a-z0-9_]{8}")
 _reserved = False
+_COPY_PRESSURE_CHECK_BYTES = 8 * MIB
 
 
 def _tmpfs_available(size):
@@ -67,7 +68,7 @@ def _stage(source, job_id, ceiling, owned, minimum):
             not sample
             or not sample.low
             or cooldown()
-            or sample.available < max(384 * MIB, 3.5 * size + 256 * MIB)
+            or sample.available < max(384 * MIB, 3.5 * size + 256 * MIB, minimum + size)
         ):
             return None
         slug = re.sub(r"[^a-zA-Z0-9_-]", "_", str(job_id))[:36] or "job"
@@ -81,12 +82,27 @@ def _stage(source, job_id, ceiling, owned, minimum):
                 return None
             with dest.open("xb") as out:
                 remaining = size
+                next_check = _COPY_PRESSURE_CHECK_BYTES
                 while remaining:
                     chunk = src.read(min(remaining, MIB))
                     if not chunk:
                         return None
                     out.write(chunk)
                     remaining -= len(chunk)
+                    if remaining and size - remaining >= next_check:
+                        # Tmpfs is charged to the cgroup. Another workload can
+                        # consume headroom while the copy is still running.
+                        # Stop optional staging before the remaining writes
+                        # would consume the planned encode launch reserve.
+                        during = normalize(
+                            telemetry.read_container_memory(require_explicit_limit=True)
+                        )
+                        if (
+                            not during or not during.low or cooldown()
+                            or during.available < minimum + remaining
+                        ):
+                            return None
+                        next_check += _COPY_PRESSURE_CHECK_BYTES
             current = os.fstat(src.fileno())
             if (
                 current.st_size != size

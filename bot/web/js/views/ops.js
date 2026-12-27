@@ -283,23 +283,31 @@ function renderOps(d) {
   kpiCard("Active Preset", d.active_preset?.name || "Custom", d.active_preset?.summary || "—"),
   kpiCard("Last Backup", d.last_backup_at ? fmtTime(d.last_backup_at) : "None yet", d.last_cleanup_at ? `Cleanup: ${fmtTime(d.last_cleanup_at)}` : "No cleanup run")
  );
- const hd = el("div", "section-head");
- const acts = el("div", "cell-actions");
- acts.append(
-  btn("Clear Live Logs", async () => {
-   if (await confirmDialog({ title: "Clear live log ring?", body: "Clear all in-memory INFO/WARN/ERROR log entries?", confirmText: "Clear logs", danger: true })) {
-    await mutate("/api/ops/clear_logs", {}, "Live log ring cleared");
-    S.liveLogs = [];
-   }
-  }, "btn sm ghost"),
-  btn("Clear Error Ring", async () => {
-   if (await confirmDialog({ title: "Clear error ring?", body: "Clear all warning/error entries from the error ring?", confirmText: "Clear errors", danger: true })) {
-    await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
-   }
-  }, "btn sm danger")
- );
- const logTitle = el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`);
- hd.append(logTitle, acts);
+ // The heading contains native action buttons. Polling must update the
+ // count without replacing a focused or in-flight control.
+ let hd = root.querySelector(".ops-log-heading");
+ let logTitle;
+ if (hd) {
+  logTitle = hd.querySelector(".ops-log-title");
+ } else {
+  hd = el("div", "section-head ops-log-heading");
+  const acts = el("div", "cell-actions");
+  acts.append(
+   btn("Clear Live Logs", async () => {
+    if (await confirmDialog({ title: "Clear live log ring?", body: "Clear all in-memory INFO/WARN/ERROR log entries?", confirmText: "Clear logs", danger: true })) {
+     await mutate("/api/ops/clear_logs", {}, "Live log ring cleared");
+     S.liveLogs = [];
+    }
+   }, "btn sm ghost"),
+   btn("Clear Error Ring", async () => {
+    if (await confirmDialog({ title: "Clear error ring?", body: "Clear all warning/error entries from the error ring?", confirmText: "Clear errors", danger: true })) {
+     await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
+    }
+   }, "btn sm danger")
+  );
+  logTitle = el("h2", "ops-log-title");
+  hd.append(logTitle, acts);
+ }
 
  let bar = root.querySelector(".ops-log-filters");
  if (!bar) {
@@ -358,7 +366,8 @@ function renderOps(d) {
   const terms = Array.from(S.opsSearch.toLowerCase().matchAll(/"([^"]+)"|(\S+)/g), match => match[1] ?? match[2]);
   const lv = S.opsLevel;
   const src = S.liveLogs;
-  logTitle.textContent = `Live Bot Log Tail (${src.length})`;
+  const titleText = `Live Bot Log Tail (${src.length})`;
+  if (logTitle.textContent !== titleText) logTitle.textContent = titleText;
   const digest = opsLogSummary(src);
   for (const [level, field] of insightState.fields) {
    const number = String(digest.counts[level]);

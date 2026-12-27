@@ -171,10 +171,21 @@ def plan_launch(
         )
     except (TypeError, ValueError, OverflowError):
         deep = True
-    enc_width = min(width, out_width) if out_width and out_width > 0 else width
-    enc_height = min(height, out_height) if out_height and out_height > 0 else height
+    # Explicit scaling can also upscale. The output encoder surfaces must
+    # be budgeted at their real dimensions, not capped at the source size.
+    enc_width = out_width if out_width and out_width > 0 else width
+    enc_height = out_height if out_height and out_height > 0 else height
     src_frame = width * height * planes * (2 if deep or not fmt else 1)
-    deep = deep or any(n in out_pix_fmt for n in ("10", "12", "14", "16"))
+    out_fmt = str(out_pix_fmt or "").lower().lstrip("+")
+    if out_fmt:
+        out_planes = (
+            1.5 if "420" in out_fmt or out_fmt in ("nv12", "p010le")
+            else 2 if "422" in out_fmt else 3
+        )
+        # Preserve the conservative source layout if conversion reduces
+        # chroma, but never overlook a larger explicit output layout.
+        planes = max(planes, out_planes)
+    deep = deep or any(n in out_fmt for n in ("10", "12", "14", "16"))
     enc_frame = enc_width * enc_height * planes * (2 if deep or not fmt else 1)
 
     def minimum(floor, frames):

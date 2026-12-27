@@ -738,7 +738,7 @@ def apply_cgroup_tune(
             has_fc = True
             if idx + 1 < len(tokens):
                 chains.append(tokens[idx + 1])
-        elif low == "-pix_fmt" and last_in_end <= idx < len(tokens) - 1:
+        elif low in ("-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0") and last_in_end <= idx < len(tokens) - 1:
             out_pix_fmt = tokens[idx + 1]
         elif low in ("-x264-params", "-x264opts") and idx >= last_in_end and idx + 1 < len(tokens):
             x264_indices.append(idx)

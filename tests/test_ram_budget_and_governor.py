@@ -551,3 +551,56 @@ def test_filter_depth_and_uncertain_geometry(chain, tier, lookahead):
     assert row["ram_launch_tier"] == tier
     assert row["ram_frame_threads"] == 1
     assert row["ram_lookahead"] == lookahead
+
+
+@pytest.mark.parametrize(
+    "source_width,source_height,out_width,out_height,output_fmt,available",
+    [
+        (1280, 720, 3840, 2160, "yuv420p", 420),
+        (1280, 720, 2560, 1440, "yuv420p10le", 420),
+        (1920, 1080, 1920, 1080, "yuv444p10le", 420),
+        (1920, 1080, 1920, 1080, "yuv422p10le", 420),
+    ],
+)
+def test_launch_budget_counts_expanded_output_surfaces(
+    source_width, source_height, out_width, out_height, output_fmt, available
+):
+    mem = dict(memory(), available_bytes=available * ram.MIB)
+    plan = ram.plan_launch(
+        mem, 4, "libx265", source_width, source_height, "yuv420p",
+        out_width=out_width, out_height=out_height, out_pix_fmt=output_fmt,
+    )
+    assert plan.tier == "CONSERVATIVE"
+    assert plan.reason == "frame_budget"
+    assert plan.pools == 1
+
+
+@pytest.mark.parametrize("pix_fmt_option", ["-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0"])
+def test_static_scale_up_and_chroma_conversion_use_actual_output_budget(pix_fmt_option):
+    mem = dict(memory(), available_bytes=420 * ram.MIB)
+    decisions = {}
+    cmd = [
+        "ffmpeg", "-i", "in", "-vf", "scale=1920:1080", "-c:v", "libx265",
+        pix_fmt_option, "yuv444p10le", "out",
+    ]
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1280, src_height=720, pix_fmt="yuv420p",
+        cgroup_vcpus=4, memory=mem, decisions=decisions,
+    )
+    assert decisions["ram_launch_tier"] == "CONSERVATIVE"
+    assert "pools=1:frame-threads=1:rc-lookahead=12" in result
+    assert result[result.index(pix_fmt_option) + 1] == "yuv444p10le"
+    assert result[result.index("-vf") + 1] == "scale=1920:1080"
+
+
+def test_expanded_surface_estimate_preserves_source_decoder_budget():
+    mem = memory(used=20)
+    plan = ram.plan_launch(
+        mem, 4, "libx265", 1280, 720, "yuv420p",
+        out_width=1920, out_height=1080, out_pix_fmt="yuv444p10le",
+    )
+    assert plan.tier == "BALANCED"
+    assert plan.minimum_bytes == (
+        128 * ram.MIB + 12 * 1280 * 720 * 3 // 2 + 36 * 1920 * 1080 * 6
+    )
+    assert plan.frame_threads == 1

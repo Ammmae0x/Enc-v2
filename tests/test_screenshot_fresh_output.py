@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image
@@ -56,8 +57,14 @@ async def test_empty_successful_ffmpeg_seek_does_not_return_old_image(tmp_path, 
     class EmptyProcess:
         returncode = 0
 
-        async def communicate(self):
-            return b"", b""
+        def __init__(self):
+            self.stdout = AsyncMock()
+            self.stdout.read.return_value = b""
+            self.stderr = AsyncMock()
+            self.stderr.read.return_value = b""
+
+        async def wait(self):
+            return self.returncode
 
     async def fake_process(*args, **kwargs):
         return EmptyProcess()
@@ -80,20 +87,29 @@ async def test_cancelled_frame_extraction_keeps_old_image(tmp_path, monkeypatch)
 
     class PartialProcess:
         returncode = None
+        pid = None
 
         def __init__(self, candidate):
             self.candidate = candidate
+            self.stopped = asyncio.Event()
+            self.stdout = AsyncMock()
+            self.stdout.read.return_value = b""
+            self.stderr = AsyncMock()
+            self.stderr.read.side_effect = self.read_stderr
 
-        async def communicate(self):
+        async def read_stderr(self, size):
             with open(self.candidate, "wb") as fh:
                 fh.write(b"partial")
             started.set()
-            await asyncio.Event().wait()
+            await self.stopped.wait()
+            return b""
 
         def kill(self):
             self.returncode = -9
+            self.stopped.set()
 
         async def wait(self):
+            await self.stopped.wait()
             return self.returncode
 
     async def fake_process(*args, **kwargs):

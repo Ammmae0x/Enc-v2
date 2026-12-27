@@ -709,6 +709,7 @@ def apply_cgroup_tune(
     has_fc = False
     chains = []
     out_pix_fmt = ""
+    explicit_size = None
     x265_idx: int | None = None
     x264_indices: list[int] = []
     svt_idx: int | None = None
@@ -738,6 +739,11 @@ def apply_cgroup_tune(
             has_fc = True
             if idx + 1 < len(tokens):
                 chains.append(tokens[idx + 1])
+        elif low in ("-s", "-s:v", "-s:v:0") and last_in_end <= idx < len(tokens) - 1:
+            # An output -s adds a scale at the end of the video filtergraph.
+            # Input -s describes raw input geometry, not encoder surfaces.
+            match = re.fullmatch(r"([1-9]\d{0,5})x([1-9]\d{0,5})", tokens[idx + 1])
+            explicit_size = (int(match[1]), int(match[2])) if match else None
         elif low in ("-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0") and last_in_end <= idx < len(tokens) - 1:
             out_pix_fmt = tokens[idx + 1]
         elif low in ("-x264-params", "-x264opts") and idx >= last_in_end and idx + 1 < len(tokens):
@@ -767,8 +773,13 @@ def apply_cgroup_tune(
     if memory is not None:
         from bot.utils.encode_ram_governor import plan_launch
 
-        if len(chains) == 1 and out_width is None and out_height is None:
-            out_width, out_height = _scaled_dimensions(chains[0], src_width, src_height)
+        if out_width is None and out_height is None:
+            if len(chains) == 1:
+                out_width, out_height = _scaled_dimensions(chains[0], src_width, src_height)
+            # Do not lose a larger known intermediate scale when an output
+            # size is appended. Use the greater surface for the estimate.
+            if explicit_size and explicit_size[0] * explicit_size[1] >= (out_width or 0) * (out_height or 0):
+                out_width, out_height = explicit_size
         if not out_pix_fmt and len(chains) == 1:
             fmt = re.search(r"(?:^|,)format=(?:pix_fmts=)?(\w+)", chains[0])
             if fmt:

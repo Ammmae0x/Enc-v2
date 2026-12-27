@@ -352,13 +352,32 @@ async def save2db_queue_and_batches(retries=3) -> bool:
 _MAX_MONGO_HISTORY_BYTES = 10 * 1024 * 1024
 
 
+class _PickleSizeSink:
+    """Count pickler output without retaining the serialized history."""
+
+    def __init__(self):
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self.size += len(data)
+        return len(data)
+
+
+def _pickle_size(value: Any) -> int:
+    # Match pickle.dumps (used by _pickle_fields) with the same default
+    # protocol. The native pickler retains its memo, not an entire output blob.
+    sink = _PickleSizeSink()
+    pickle.dump(value, sink)
+    return sink.size
+
+
 def _trim_history_for_mongo(hist: dict[str, Any]) -> dict[str, Any]:
     """Ensure pickled `history` fits safely inside the shared MongoDB `filterdb` document."""
     try:
-        raw = _pickle_fields({"history": hist})["history"]
+        size = _pickle_size(hist)
     except Exception:
         return hist
-    if len(raw) <= _MAX_MONGO_HISTORY_BYTES:
+    if size <= _MAX_MONGO_HISTORY_BYTES:
         return hist
     trimmed = dict(hist)
     seen = dict(trimmed.get("seen_unique_ids") or {})
@@ -377,13 +396,13 @@ def _trim_history_for_mongo(hist: dict[str, Any]) -> dict[str, Any]:
             seen[uid] = dict(entry, variants=new_vars)
     trimmed["seen_unique_ids"] = seen
     trimmed["records"] = records
-    if len(_pickle_fields({"history": trimmed})["history"]) <= _MAX_MONGO_HISTORY_BYTES:
+    if _pickle_size(trimmed) <= _MAX_MONGO_HISTORY_BYTES:
         return trimmed
-    while len(records) > 200 and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+    while len(records) > 200 and _pickle_size(trimmed) > _MAX_MONGO_HISTORY_BYTES:
         cut = max(1, len(records) // 4)
         records = records[cut:]
         trimmed["records"] = records
-    while seen and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+    while seen and _pickle_size(trimmed) > _MAX_MONGO_HISTORY_BYTES:
         drop_n = max(1, len(seen) // 4)
         for k in list(seen)[:drop_n]:
             seen.pop(k, None)

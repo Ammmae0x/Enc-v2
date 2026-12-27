@@ -21,6 +21,7 @@ from bot.utils.encode_ram_state import (
 from bot.utils.file_io import file_io
 
 MIB = 1024**2
+_MIN_ACTIVE_HEADROOM = 300 * MIB
 LOG = logging.getLogger(__name__)
 _last_reclaim = -math.inf
 
@@ -29,18 +30,30 @@ _last_reclaim = -math.inf
 class Sample:
     available: int
     used: float
-    anon: float
+    non_reclaimable: float
     file: int
     some: float
     full: float
 
     @property
     def pressure(self):
-        return self.used >= 72 or self.anon >= 65 or self.some >= 5 or self.full >= 1
+        return (
+            self.available < _MIN_ACTIVE_HEADROOM
+            or self.used >= 72
+            or self.non_reclaimable >= 65
+            or self.some >= 5
+            or self.full >= 1
+        )
 
     @property
     def low(self):
-        return self.used < 55 and self.anon < 45 and self.some < 1 and self.full < 0.2
+        return (
+            self.available >= _MIN_ACTIVE_HEADROOM
+            and self.used < 55
+            and self.non_reclaimable < 45
+            and self.some < 1
+            and self.full < 0.2
+        )
 
 
 def normalize(mem):
@@ -53,11 +66,18 @@ def normalize(mem):
             return None
         limit = mem.get("effective_limit_bytes") or mem["limit_bytes"]
         pct = mem["pct"]
+        # Tmpfs/shared memory is charged to file, but is not ordinary
+        # reclaimable disk cache. Count it alongside anonymous allocations.
+        stats = mem["stat"]
+        anon = stats["anon"]
+        shmem = stats.get("shmem", 0)
+        if not all(math.isfinite(v) and v >= 0 for v in (anon, shmem)):
+            return None
         sample = Sample(
             min(limit, mem["available_bytes"]),
             max(pct, mem.get("pressure_pct", pct)),
-            100 * mem["stat"]["anon"] / limit,
-            mem["stat"]["file"],
+            100 * (anon + shmem) / limit,
+            stats["file"],
             mem["psi"]["some"]["avg10"],
             mem["psi"]["full"]["avg10"],
         )
@@ -66,7 +86,7 @@ def normalize(mem):
             for v in (
                 sample.available,
                 sample.used,
-                sample.anon,
+                sample.non_reclaimable,
                 sample.file,
                 sample.some,
                 sample.full,
@@ -110,7 +130,7 @@ def plan_launch(mem, cpus, codec, width, height, pix_fmt="", bit_depth=0):
         )
     if sample is None:
         return None  # Legacy static policy for unmetered hosts.
-    if sample.pressure or sample.available < 300 * MIB:
+    if sample.pressure:
         return strict
     if not (x264 or hevc or svt) or not (0 < width < 3840 and 0 < height < 2160):
         return LaunchPlan(
@@ -339,7 +359,7 @@ class EncodeRamGovernor:
             window = (
                 32 if sample.available >= 640 * MIB and sample.file < 256 * MIB else 16
             )
-            if sample.available >= 300 * MIB:
+            if sample.available >= _MIN_ACTIVE_HEADROOM:
                 advised = await file_io(self.input.apply, self.pid, window * MIB)
                 self.metrics["ram_read_ahead_mb"] = advised // MIB
         elif self.state == "PRESSURE":

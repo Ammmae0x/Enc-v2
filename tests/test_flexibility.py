@@ -366,11 +366,7 @@ def test_history_filters(monkeypatch):
         }
         for i in range(15)
     ]
-    monkeypatch.setattr(
-        history_utils,
-        "ensure_history_dict",
-        lambda: {"records": [{"name": "test"}, *rows]},
-    )
+    monkeypatch.setattr(_bot, "encode_history", {"records": [{"name": "test"}, *rows]})
     query = "test cat:anime preset:FAST min_saved:45 max_ssim:0.91 remux:no"
     assert "page:2" in history_utils.search_history(query)
     assert "Test 0" in history_utils.search_history(query + " page:2")

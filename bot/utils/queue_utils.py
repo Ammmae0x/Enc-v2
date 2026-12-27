@@ -297,7 +297,11 @@ def get_first_pending_slot(
     """Return `(index, key)` of the first non-protected pending item in `items` (Stage 3 overlap-safe)."""
     if not items:
         return None, None
-    protected = get_protected_qids(dict(items), include_slot_zero=include_slot_zero)
+    # Protection depends only on slot zero and the active stage owners.
+    # Rebuilding the entire queue would hash and allocate every pending item
+    # even when the first eligible item is near the head.
+    first_key, first_value = items[0]
+    protected = get_protected_qids({first_key: first_value}, include_slot_zero=include_slot_zero)
     for idx, (k, _) in enumerate(items):
         if k not in protected:
             return idx, k

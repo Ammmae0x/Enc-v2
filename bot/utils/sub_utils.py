@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import stat
+import tempfile
 import threading
 import time
 import uuid
@@ -109,10 +110,72 @@ def _is_large_plain_utf8(reader) -> bool:
         reader.seek(0)
 
 
+def _stage_large_identified_subtitle(reader, dst_path: str) -> bool:
+    """Normalize known large text encodings with a bounded, disk-backed staging file."""
+    info = os.fstat(reader.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_size < 1024 * 1024:
+        return False
+
+    try:
+        prefix = reader.read(2048)
+        bomless = False
+        if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            codec = "utf-32"
+        elif prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+            codec = "utf-16"
+        elif prefix.startswith(b"\xef\xbb\xbf"):
+            codec = "utf-8-sig"
+        else:
+            codec = _bomless_utf16_codec(prefix, info.st_size)
+            bomless = True
+        if not codec:
+            return False
+        reader.seek(0)
+        decoder = codecs.getincrementaldecoder(codec)()
+        try:
+            staged = tempfile.TemporaryFile(dir=os.path.dirname(os.path.abspath(dst_path)))
+        except OSError:
+            # An existing writable destination may not allow a new sibling.
+            return False
+        with staged:
+            total = 0
+            has_newline = False
+            try:
+                while chunk := reader.read(64 * 1024):
+                    total += len(chunk)
+                    decoded = decoder.decode(chunk)
+                    if bomless:
+                        if "\x00" in decoded:
+                            return False
+                        has_newline |= "\n" in decoded
+                    staged.write(decoded.encode("utf-8"))
+                decoded = decoder.decode(b"", final=True)
+                if bomless:
+                    if "\x00" in decoded:
+                        return False
+                    has_newline |= "\n" in decoded
+                staged.write(decoded.encode("utf-8"))
+                if total != info.st_size or (bomless and not has_newline):
+                    return False
+                staged.seek(0)
+            except (UnicodeDecodeError, OSError):
+                # Do not publish any partial output; keep the existing fallback.
+                return False
+            # The complete conversion is now validated. This stays bounded even
+            # if source and destination name the same file (or hard link).
+            with open(dst_path, "wb") as writer:
+                shutil.copyfileobj(staged, writer, length=64 * 1024)
+            return True
+    finally:
+        reader.seek(0)
+
+
 def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
     """Copy `src_path` to `dst_path`, normalizing non-UTF-8 encodings (UTF-16, CP1256, etc.) to UTF-8."""
     with Path(src_path).open("rb") as reader:
         plain_utf8 = _is_large_plain_utf8(reader)
+        if not plain_utf8 and _stage_large_identified_subtitle(reader, dst_path):
+            return
         raw = b"" if plain_utf8 else reader.read()
     if plain_utf8:
         if os.path.abspath(src_path) != os.path.abspath(dst_path):

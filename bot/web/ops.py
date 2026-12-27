@@ -32,6 +32,7 @@ from bot.utils import (
     preset_utils,
     quarantine_utils,
 )
+from bot.utils.file_io import file_io
 from bot.utils.smart_ops import benchmarks
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import maintenance
@@ -898,12 +899,12 @@ async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if maintenance._cleanup_lock.locked():
             raise APIError("Workspace cleanup is already running", 409)
         async with maintenance._cleanup_lock:
-            count, size = await asyncio.to_thread(
+            count, size = await file_io(
                 os_utils.clean_inactive_workspace_dirs,
                 preserve_journal=True,
                 min_age=3600,
             )
-            extra, more = await asyncio.to_thread(
+            extra, more = await file_io(
                 os_utils.cleanup_safe_temp_files, 3600.0
             )
         total_files = int(count) + int(extra)
@@ -957,8 +958,6 @@ def _parse_finite_json_float(token: str) -> float:
 
 async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
     import tempfile
-
-    from bot.utils.file_io import file_io
 
     global _last_backup_at
     if maintenance._backup_lock.locked():

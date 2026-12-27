@@ -63,3 +63,43 @@ def test_timing_estimates_scale_for_new_tests_and_invalid_data(tmp_path):
     assert load_timings(path) == {}
     path.write_text("not JSON", encoding="utf-8")
     assert load_timings(path) == {}
+
+
+def test_first_shard_overhead_balanced_without_losing_modules():
+    from scripts.ci_shard import module_costs
+
+    nodeids = [f"tests/test_{i:02d}.py::test_case" for i in range(21)]
+    timings = {nodeid.split("::")[0]: {"tests": 1, "seconds": 2.0} for nodeid in nodeids}
+    counts = Counter(nodeid.split("::")[0] for nodeid in nodeids)
+    weights = module_costs(counts, timings)
+    unbalanced = partition_modules(nodeids, 7, timings)
+    balanced = partition_modules(nodeids, 7, timings, first_shard_overhead=6.0)
+    loads = lambda groups: [sum(weights[m] for m in group) + (6.0 if i == 0 else 0.0)
+                            for i, group in enumerate(groups)]
+    assert max(loads(balanced)) < max(loads(unbalanced))
+    assert balanced == partition_modules(nodeids[::-1], 7, timings, first_shard_overhead=6.0)
+    assert Counter(m for group in balanced for m in group) == Counter(counts.keys())
+
+
+@pytest.mark.parametrize("invalid", [None, True, -1, float("nan"), float("inf"), "6", 10**400])
+def test_invalid_first_shard_overhead_falls_back(tmp_path, invalid):
+    import json
+
+    from scripts.ci_shard import load_timing_plan
+
+    p = tmp_path / "timings.json"
+    modules = {"a.py": {"tests": 1, "seconds": 0.5}}
+    p.write_text(json.dumps({"modules": modules, "first_shard_overhead_seconds": invalid}), encoding="utf-8")
+    assert load_timing_plan(p) == (modules, 0.0)
+
+
+def test_first_shard_overhead_loaded_from_timing_plan(tmp_path):
+    import json
+
+    from scripts.ci_shard import load_timing_plan, load_timings
+
+    p = tmp_path / "timings.json"
+    modules = {"a.py": {"tests": 1, "seconds": 0.5}}
+    p.write_text(json.dumps({"modules": modules, "first_shard_overhead_seconds": 6}), encoding="utf-8")
+    assert load_timing_plan(p) == (modules, 6.0)
+    assert load_timings(p) == modules

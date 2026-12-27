@@ -32,18 +32,35 @@ def module_costs(counts: Counter[str], timings: dict[str, Any] | None = None) ->
     return {module: count * seconds_per_test.get(module, fallback) for module, count in counts.items()}
 
 
-def load_timings(path: Path) -> dict[str, Any]:
-    """Timing data is advisory; missing or malformed estimates fall back to count balancing."""
+def load_timing_plan(path: Path) -> tuple[dict[str, Any], float]:
+    """Load advisory timings and the fixed work already assigned to shard 1."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    modules = payload.get("modules") if isinstance(payload, dict) else None
-    return modules if isinstance(modules, dict) else {}
+        return {}, 0.0
+    if not isinstance(payload, dict):
+        return {}, 0.0
+    modules = payload.get("modules")
+    overhead = payload.get("first_shard_overhead_seconds", 0.0)
+    if type(overhead) not in (int, float):
+        overhead = 0.0
+    try:
+        overhead = float(overhead)
+    except (ValueError, OverflowError):
+        overhead = 0.0
+    if not math.isfinite(overhead) or overhead < 0:
+        overhead = 0.0
+    return modules if isinstance(modules, dict) else {}, overhead
+
+
+def load_timings(path: Path) -> dict[str, Any]:
+    """Retain the original modules-only timing reader for callers."""
+    return load_timing_plan(path)[0]
 
 
 def partition_modules(
     nodeids: list[str], shard_count: int, timings: dict[str, Any] | None = None,
+    *, first_shard_overhead: float = 0.0,
 ) -> list[set[str]]:
     """Greedily balance predicted runtime without splitting modules or changing coverage."""
     if shard_count < 1:
@@ -52,6 +69,9 @@ def partition_modules(
     weights = module_costs(counts, timings)
     groups: list[set[str]] = [set() for _ in range(shard_count)]
     loads = [0.0] * shard_count
+    # Shard 1 also runs the separate strict dashboard suite. Account for
+    # that existing fixed work without changing any test's assignment rules.
+    loads[0] = first_shard_overhead
     test_counts = [0] * shard_count
     for module in sorted(counts, key=lambda name: (-weights[name], -counts[name], name)):
         idx = min(range(shard_count), key=lambda i: (loads[i], test_counts[i], i))
@@ -64,7 +84,7 @@ def partition_modules(
 class ShardPlugin:
     def __init__(
         self, shard_index: int, shard_count: int, timings: dict[str, Any] | None = None,
-        report_timing: bool = False,
+        report_timing: bool = False, *, first_shard_overhead: float = 0.0,
     ):
         if not 1 <= shard_index <= shard_count:
             raise ValueError("shard index must be between 1 and shard count")
@@ -72,6 +92,7 @@ class ShardPlugin:
         self.count = shard_count
         self.timings = timings or {}
         self.report_timing = report_timing
+        self.first_shard_overhead = first_shard_overhead
         self.durations = defaultdict(float)
         self.executed = Counter()
 
@@ -95,7 +116,9 @@ class ShardPlugin:
         # Respect normal pytest.ini selection (including slow/integration
         # markers) before splitting. Keep the collected order within a shard.
         nodeids = [item.nodeid for item in items]
-        selected_modules = partition_modules(nodeids, self.count, self.timings)[self.index - 1]
+        selected_modules = partition_modules(
+            nodeids, self.count, self.timings, first_shard_overhead=self.first_shard_overhead,
+        )[self.index - 1]
         weights = module_costs(Counter(nodeid.split("::", 1)[0] for nodeid in nodeids), self.timings)
         selected, deselected = [], []
         for item in items:
@@ -109,8 +132,11 @@ class ShardPlugin:
                 f"CI shard {self.index}/{self.count}: {len(selected)} selected tests "
                 f"from {len(selected_modules)} modules ({len(selected) + len(deselected)} total)"
             )
-            if self.timings:
-                reporter.write_line(f"Estimated measured-runtime load: {sum(weights[m] for m in selected_modules):.1f}s")
+            if self.timings or self.first_shard_overhead:
+                overhead = self.first_shard_overhead if self.index == 1 else 0.0
+                reporter.write_line(
+                    f"Estimated measured-runtime load: {sum(weights[m] for m in selected_modules) + overhead:.1f}s"
+                )
 
 
 def main() -> int:
@@ -126,7 +152,10 @@ def main() -> int:
     pytest_args = args.pytest_args
     if pytest_args and pytest_args[0] == "--":
         pytest_args = pytest_args[1:]
-    plugin = ShardPlugin(args.index, args.count, load_timings(args.timings), args.report_timing)
+    timings, overhead = load_timing_plan(args.timings)
+    plugin = ShardPlugin(
+        args.index, args.count, timings, args.report_timing, first_shard_overhead=overhead,
+    )
     return int(pytest.main(pytest_args, plugins=[plugin]))
 
 

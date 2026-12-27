@@ -89,6 +89,18 @@ def _queue_snapshot():
     return snapshot
 
 
+async def _settle_local_worker(task):
+    """Collect a local worker result without handing cancellation to its thread."""
+    completion = asyncio.gather(task, return_exceptions=True)
+    while not completion.done():
+        try:
+            await asyncio.shield(completion)
+        except asyncio.CancelledError:
+            continue
+    result, = completion.result()
+    return result
+
+
 async def _save_local(writer, *args):
     """Keep the store locks until the executor settles, including on cancellation."""
     from .sqlite_state import WriteReceipt
@@ -98,9 +110,12 @@ async def _save_local(writer, *args):
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        result, = await asyncio.gather(task, return_exceptions=True)
+        result = await _settle_local_worker(task)
         if result is True:
-            await asyncio.to_thread(receipt.rollback)
+            rollback = asyncio.create_task(asyncio.to_thread(receipt.rollback))
+            rollback_result = await _settle_local_worker(rollback)
+            if isinstance(rollback_result, BaseException):
+                raise rollback_result
         raise
 
 

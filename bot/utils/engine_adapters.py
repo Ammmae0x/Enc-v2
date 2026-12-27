@@ -95,6 +95,16 @@ _KVS_FALLBACK_DOMAINS = (
     "rule34.us",
     "tantabus.ai",
     "xxxvogue.net",
+    # Live-verified Wave 4 expansion (KVS/HTML5 unlocked over broken/missing built-in IE)
+    "beeg.click",
+    "beeg.today",
+    "bigcitytv.de",
+    "cbssports.com",
+    "dvojka.rozhlas.cz",
+    "metro.cz",
+    "video.huffingtonpost.it",
+    "video.lasentinella.gelocal.it",
+    "video.repubblica.it",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024

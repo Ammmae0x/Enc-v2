@@ -832,6 +832,47 @@ async def _finalize_removed_queue_jobs(keys, previous_meta):
         await asyncio.to_thread(discard_subtitles)
 
 
+async def _set_queue_preset_locked(key, resolved_preset):
+    """Persist a one-row preset change with a one-row rollback snapshot."""
+    meta_map = _bot.queue_meta
+    had_meta = key in meta_map
+    previous = copy.deepcopy(meta_map[key]) if had_meta else None
+
+    if resolved_preset:
+        meta = dict(meta_map.get(key) or {})
+        meta["preset"] = resolved_preset
+        meta["explicit_fields"] = sorted(set(meta.get("explicit_fields") or ()) | {"preset"})
+        meta_map[key] = meta
+    else:
+        meta = meta_map.get(key)
+        if isinstance(meta, dict):
+            meta = dict(meta)
+            meta.pop("preset", None)
+            if "explicit_fields" in meta:
+                meta["explicit_fields"] = sorted(set(meta["explicit_fields"] or ()) - {"preset"})
+            meta_map[key] = meta
+    bump_queue_version()
+
+    def rollback():
+        if had_meta:
+            meta_map[key] = previous
+        else:
+            meta_map.pop(key, None)
+        bump_queue_version()
+
+    try:
+        saved = bool(await save2db())
+    except asyncio.CancelledError:
+        rollback()
+        raise
+    except Exception as exc:
+        rollback()
+        raise web.HTTPServiceUnavailable() from exc
+    if not saved:
+        rollback()
+        raise web.HTTPServiceUnavailable()
+
+
 async def queue_action(action, data):
     from bot.startup.before import entime
 
@@ -962,6 +1003,13 @@ async def queue_action(action, data):
         ):
             raise web.HTTPConflict()
 
+        # The preset action cannot change queue order or other metadata.
+        # Keep the same state locks; save2db still captures the full durable
+        # snapshot, but the rollback needs only this row.
+        if action == "preset":
+            await _set_queue_preset_locked(key, resolved_preset)
+            return None
+
         prev_queue = dict(jobs)
         # Reordering changes only dictionary order, not any job metadata.
         # Persistence still takes its own complete durable snapshot; the
@@ -998,18 +1046,6 @@ async def queue_action(action, data):
             items[target], items[dest] = items[dest], items[target]
             jobs.clear()
             jobs.update(items)
-        elif action == "preset":
-            if resolved_preset:
-                meta = dict(_bot.queue_meta.get(key) or {})
-                meta["preset"] = resolved_preset
-                meta["explicit_fields"] = sorted(set(meta.get("explicit_fields") or ()) | {"preset"})
-                _bot.queue_meta[key] = meta
-            else:
-                meta = _bot.queue_meta.get(key)
-                if isinstance(meta, dict):
-                    meta.pop("preset", None)
-                    if "explicit_fields" in meta:
-                        meta["explicit_fields"] = sorted(set(meta["explicit_fields"] or ()) - {"preset"})
         elif action == "remove":
             jobs.pop(key)
             _bot.queue_meta.pop(key, None)

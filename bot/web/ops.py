@@ -953,6 +953,8 @@ def _parse_finite_json_float(token: str) -> float:
 async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
     import tempfile
 
+    from bot.utils.file_io import file_io
+
     global _last_backup_at
     if maintenance._backup_lock.locked():
         raise APIError("Backup generation already in progress", 409)
@@ -982,7 +984,9 @@ async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
                 return spooled.read()
 
         warnings = list(payload.get("export_warnings") or [])
-        compressed = await asyncio.to_thread(_pack, payload)
+        # Keep backup admission until compression stops, even if the
+        # request disconnects. A cancelled await cannot stop a thread.
+        compressed = await file_io(_pack, payload)
         del payload
         stamp = datetime.now(UTC)
         _last_backup_at = stamp.isoformat()

@@ -95,6 +95,30 @@ env.draw({...overview,daily:[]});
 assert.equal(dailyChartBuilds,builds+3,"returning from another view recreates the chart");
 assert.ok(walk(root).some(n=>n.text==="No daily compression data yet."));
 
+// Static KPI cards must not churn while only the live RAM samples change.
+env.renderTodayOutput=vm.runInContext("(()=>{"+app.slice(app.indexOf(" function renderTodayOutput("),app.indexOf(" function renderPipelineStage("))+";return renderTodayOutput;})()",env);
+const stableKpi={...overview,disk:{pct:10,used_bytes:10,limit_bytes:100,free_bytes:90},today:{jobs:4,saved_bytes:20,output_bytes:100,avg_savings_pct:20},active_preset:{name:"Test",summary:"Neutral"}};
+env.draw(stableKpi);
+const grid=walk(root).find(n=>n.cls==="kpi-grid");
+const diskRef=grid.children[1],queueRef=grid.children[2],todayRef=grid.children[3];
+for(let i=0;i<30;i++){
+ env.draw({...stableKpi,memory:{pct:i},uptime_seconds:i,
+  disk:{...stableKpi.disk},today:{...stableKpi.today},active_preset:{...stableKpi.active_preset}});
+}
+assert.equal(walk(root).find(n=>n.cls==="kpi-grid"),grid,"telemetry must retain the KPI grid");
+assert.equal(grid.children[1],diskRef);
+assert.equal(grid.children[2],queueRef);
+assert.equal(grid.children[3],todayRef);
+for(const node of [grid,diskRef,queueRef,todayRef])assert.equal(node.detaches||0,0,"unchanged cards remain mounted");
+env.draw({...stableKpi,queue_length:3});
+assert.equal(grid.children[1],diskRef);
+assert.notEqual(grid.children[2],queueRef);
+assert.equal(grid.children[3],todayRef);
+assert.ok(walk(grid.children[2]).some(n=>n.text==="3 jobs"));
+env.draw({...stableKpi,today:{...stableKpi.today,jobs:5}});
+assert.notEqual(grid.children[3],todayRef);
+assert.ok(walk(grid.children[3]).some(n=>n.text==="5 done"));
+
 // Distinct mounted media volumes must remain visible on narrow and wide
 // layouts; the workspace disk's free bytes should be explicitly labeled.
 env.draw({...overview,disk:{pct:60,used_bytes:60,limit_bytes:100,free_bytes:40,volumes:[

@@ -106,6 +106,20 @@ def choose(items, state, *, claim=False):
     if not items:
         return None, None
     meta = state.queue_meta
+    grouping = getattr(state, "series_grouping_enabled", False)
+    quick = getattr(state, "quick_wins_first", False)
+    split = getattr(state, "day_night_size_split", False)
+    if not (grouping or quick or split):
+        # With only priority ordering, no secondary lane or advisory marker
+        # is needed. Retain the first job on ties without allocating a list
+        # of every job in the highest-priority lane.
+        chosen = None
+        priority = None
+        for item in items:
+            rank = _get_item_priority(meta, item[0])
+            if priority is None or rank > priority:
+                chosen, priority = item, rank
+        return chosen
 
     def row_meta(qid):
         value = meta.get(qid)
@@ -130,7 +144,6 @@ def choose(items, state, *, claim=False):
             priority, lane = rank, [item]
         elif rank == priority:
             lane.append(item)
-    grouping = getattr(state, "series_grouping_enabled", False)
     if grouping:
         groups = {}
         for k, v in lane:
@@ -141,8 +154,6 @@ def choose(items, state, *, claim=False):
         heads.sort(key=lambda t: not row_meta(t[1]).get("continue_series"))
         lane = [(k, v) for _, k, v in heads]
 
-    quick = getattr(state, "quick_wins_first", False)
-    split = getattr(state, "day_night_size_split", False)
     sizes = {
         qid: _positive(row_meta(qid).get("size_bytes")) or float("inf")
         for qid, _ in lane

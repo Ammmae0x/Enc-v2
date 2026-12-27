@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import copy
 import re
 import secrets
@@ -51,6 +53,9 @@ _PRI_NAMES = {
 }
 
 _UNDO_SNAPSHOT: dict[str, Any] | None = None
+_UNDO_TTL_S = 600.0
+_UNDO_EXPIRY_HANDLE: asyncio.TimerHandle | None = None
+_UNDO_EXPIRY_SEQ: int | None = None
 _QFILTER_TOKENS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _QFILTER_TOKEN_CAP = 32
 _QFILTER_TOKEN_TTL = 1800.0
@@ -402,6 +407,41 @@ def get_completed_qids_since_snapshot(snap: dict[str, Any] | None) -> set[Any]:
     return {k for k, done_seq in _COMPLETED_QIDS.items() if done_seq > snap_seq}
 
 
+def _cancel_undo_expiry() -> None:
+    global _UNDO_EXPIRY_HANDLE, _UNDO_EXPIRY_SEQ
+    if _UNDO_EXPIRY_HANDLE is not None:
+        _UNDO_EXPIRY_HANDLE.cancel()
+    _UNDO_EXPIRY_HANDLE = None
+    _UNDO_EXPIRY_SEQ = None
+
+
+def _expire_undo_snapshot(seq: int) -> None:
+    global _UNDO_SNAPSHOT, _UNDO_EXPIRY_HANDLE, _UNDO_EXPIRY_SEQ
+    if _UNDO_EXPIRY_SEQ != seq:
+        return
+    _UNDO_EXPIRY_HANDLE = None
+    _UNDO_EXPIRY_SEQ = None
+    snapshot = _UNDO_SNAPSHOT
+    if snapshot is not None and snapshot["seq"] == seq:
+        _UNDO_SNAPSHOT = None
+
+
+def _schedule_undo_expiry(seq: int) -> None:
+    global _UNDO_EXPIRY_HANDLE, _UNDO_EXPIRY_SEQ
+    _cancel_undo_expiry()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # Synchronous callers still have the normal expiry-on-lookup path.
+        return
+    # Only retain the sequence, not the potentially large snapshot or any
+    # request context. Each new snapshot replaces a single expiry callback.
+    _UNDO_EXPIRY_HANDLE = loop.call_later(
+        _UNDO_TTL_S, _expire_undo_snapshot, seq, context=contextvars.Context()
+    )
+    _UNDO_EXPIRY_SEQ = seq
+
+
 def save_queue_undo_snapshot(
     queue: dict[Any, Any],
     queue_meta: dict[Any, Any],
@@ -430,6 +470,7 @@ def save_queue_undo_snapshot(
         "queue_meta": copy.deepcopy(dict(queue_meta or {})),
     }
     _UNDO_SNAPSHOT = snap
+    _schedule_undo_expiry(snap['seq'])
     return snap
 
 
@@ -459,12 +500,15 @@ def peek_queue_undo_snapshot(
     """Return current undo snapshot if present and within `max_age_s`, else None."""
     global _UNDO_SNAPSHOT
     if _UNDO_SNAPSHOT is None:
+        _cancel_undo_expiry()
         return None
     if clear_undo_snapshot_on_pressure(80.0):
+        _cancel_undo_expiry()
         return None
     ref = time.time() if now is None else float(now)
     if (ref - float(_UNDO_SNAPSHOT.get("ts", 0.0))) > float(max_age_s):
         _UNDO_SNAPSHOT = None
+        _cancel_undo_expiry()
         return None
     return _UNDO_SNAPSHOT
 
@@ -478,12 +522,14 @@ def pop_queue_undo_snapshot(
     global _UNDO_SNAPSHOT
     snap = peek_queue_undo_snapshot(max_age_s=max_age_s, now=now)
     _UNDO_SNAPSHOT = None
+    _cancel_undo_expiry()
     return snap
 
 
 def clear_queue_undo_snapshot() -> None:
     global _UNDO_SNAPSHOT
     _UNDO_SNAPSHOT = None
+    _cancel_undo_expiry()
     _COMPLETED_QIDS.clear()
 
 

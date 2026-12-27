@@ -365,20 +365,86 @@ def maybe_apply_hdr_tonemap(
 # ======================================================================
 
 
+def _crop_votes(stderr_text):
+    for m in _CROPDETECT_RE.finditer(stderr_text):
+        w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        if w > 0 and h > 0 and x >= 0 and y >= 0:
+            yield w, h, x, y
+
+
+def _best_crop_vote(counts, last_seen):
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda kv: (kv[1], kv[0] == last_seen))[0]
+
+
 def parse_cropdetect_stderr(stderr_text: str) -> tuple[int, int, int, int] | None:
     """Extract the most frequent valid `(w, h, x, y)` tuple from FFmpeg `cropdetect` stderr."""
     counts: dict[tuple[int, int, int, int], int] = {}
     last_seen: tuple[int, int, int, int] | None = None
-    for m in _CROPDETECT_RE.finditer(str(stderr_text or "")):
-        w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-        if w > 0 and h > 0 and x >= 0 and y >= 0:
-            tup = (w, h, x, y)
+    for tup in _crop_votes(str(stderr_text or "")):
+        counts[tup] = counts.get(tup, 0) + 1
+        last_seen = tup
+    return _best_crop_vote(counts, last_seen)
+
+
+_CROP_DIAGNOSTIC_LINE_MAX = 256 * 1024
+_CROP_DISTINCT_VOTE_MAX = 4096
+_CROP_READ_SIZE = 64 * 1024
+
+
+async def _read_crop_probe(proc):
+    """Count every complete vote without retaining the full diagnostic stream.
+
+    Preserve first-seen order and the final vote for ties. If a malformed
+    stream exceeds either budget, abstain rather than choosing a crop from
+    incomplete evidence. Continue draining even then so the child can exit.
+    """
+    counts = {}
+    last_seen = None
+    pending = bytearray()
+    invalid = False
+
+    def count_votes(block):
+        nonlocal last_seen
+        for tup in _crop_votes(block.decode("utf-8", errors="replace")):
+            # FFmpeg crop coordinates are C ints; reject implausible values
+            # before storing them, and limit distinct entries independently.
+            if max(tup) > 2**31 - 1 or (
+                tup not in counts and len(counts) >= _CROP_DISTINCT_VOTE_MAX
+            ):
+                raise ValueError("Crop diagnostic vote budget exceeded")
             counts[tup] = counts.get(tup, 0) + 1
             last_seen = tup
-    if not counts:
+
+    while chunk := await proc.stderr.read(_CROP_READ_SIZE):
+        if invalid:
+            continue
+        first = chunk.find(b"\n")
+        try:
+            if len(pending) + (first if first >= 0 else len(chunk)) > _CROP_DIAGNOSTIC_LINE_MAX:
+                raise ValueError("Crop diagnostic line budget exceeded")
+            if first < 0:
+                pending.extend(chunk)
+                continue
+            last = chunk.rfind(b"\n")
+            pending.extend(chunk[:last + 1])
+            count_votes(pending)
+            pending.clear()
+            pending.extend(chunk[last + 1:])
+        except ValueError:
+            invalid = True
+            counts.clear()
+            pending.clear()
+
+    await proc.wait()
+    if invalid:
         return None
-    best = max(counts.items(), key=lambda kv: (kv[1], kv[0] == last_seen))[0]
-    return best
+    try:
+        count_votes(pending)
+    except ValueError:
+        return None
+    return _best_crop_vote(counts, last_seen)
 
 
 _CROP_MAX_JITTER_PX = 4
@@ -488,11 +554,10 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
-        # Keep the full diagnostic stream for crop voting, but do not cancel
-        # its reader when the caller times out or cancels the probe.
-        reader = asyncio.create_task(proc.communicate())
-        _, stderr_b = await asyncio.wait_for(asyncio.shield(reader), timeout=timeout)
-        return parse_cropdetect_stderr(stderr_b.decode("utf-8", errors="replace"))
+        # Keep every vote, not the full diagnostic stream, and shield the
+        # reader when the caller times out or cancels the probe.
+        reader = asyncio.create_task(_read_crop_probe(proc))
+        return await asyncio.wait_for(asyncio.shield(reader), timeout=timeout)
     except Exception as exc:
         LOGS.debug(f"[autocrop] Probe at {ts_sec:.1f}s failed: {exc}")
         return None

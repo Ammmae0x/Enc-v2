@@ -636,8 +636,10 @@ async def test_r3_03_carry_over_p2s(tmp_path):
     class _FakeProc:
         returncode = 0
 
-        async def communicate(self):
-            return b"", b"[Parsed_cropdetect_0] crop=1920:800:0:140\n"
+        def __init__(self):
+            self.stderr = asyncio.StreamReader()
+            self.stderr.feed_data(b"[Parsed_cropdetect_0] crop=1920:800:0:140\n")
+            self.stderr.feed_eof()
 
         def kill(self):
             pass

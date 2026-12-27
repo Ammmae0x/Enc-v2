@@ -54,7 +54,9 @@ async def send_backup(owner, client=None):
                 len(export_warnings),
                 "; ".join(export_warnings[:3]),
             )
-        data = await asyncio.to_thread(_compress, payload)
+        # Do not admit a second backup while a cancelled compression
+        # thread still owns the first payload.
+        data = await file_io(_compress, payload)
         stamp = datetime.now(UTC)
         caption = (
             format_backup_export_caption(payload)

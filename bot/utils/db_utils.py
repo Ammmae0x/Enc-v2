@@ -964,9 +964,12 @@ def delete_thumb_store() -> bool:
 async def export_portable_backup() -> dict[str, Any]:
     """Snapshot queue, queue_meta, batch_queue, failed_jobs, presets, autorules, and settings into a versioned UTF-8 dict."""
     from bot.utils.backup_utils import build_backup_payload, sanitize_queue_snapshot
+    from bot.utils.file_io import file_io
 
     async with queue_lock, batch_lock:
-        return await asyncio.to_thread(
+        # The builder still reads the snapshot's owned subtitle files.
+        # Cancellation must not release state locks before the reader ends.
+        return await file_io(
             build_backup_payload,
             queue=sanitize_queue_snapshot(_bot.queue),
             queue_meta=copy.deepcopy(_bot.queue_meta),

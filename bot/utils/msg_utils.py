@@ -1499,7 +1499,7 @@ async def report_encode_status(
             if len(er) > 4095 and not cancelled and reply_target:
                 safe_prefix = os.path.basename(str(exe_prefix or "ffmpeg"))
                 out_file = f"{safe_prefix}_{uuid.uuid4().hex[:6]}_error.txt"
-                await asyncio.to_thread(_write_file, out_file, er)
+                await file_io(_write_file, out_file, er)
                 try:
                     error = await _send_error_document(reply_target, out_file)
                 except Exception:

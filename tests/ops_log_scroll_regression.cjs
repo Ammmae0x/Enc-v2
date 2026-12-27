@@ -27,8 +27,8 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-let logRowBuilds=0, tableRowBuilds=0, restoreBuilds=0;
-const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;if(args[0]==="tr")tableRowBuilds++;return new Node(...args);};
+let logRowBuilds=0, tableRowBuilds=0, restoreBuilds=0, logHeadingBuilds=0;
+const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;if(args[0]==="tr")tableRowBuilds++;if(args[0]==="div"&&String(args[1]).split(" ").includes("section-head"))logHeadingBuilds++;return new Node(...args);};
 const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
 const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
@@ -52,11 +52,23 @@ const [picker,mode,preview]=retainedRestore.children;
 const fixtureFile={name:"synthetic-backup.json"};
 picker.files=[fixtureFile]; mode.value="replace"; preview.disabled=true;
 const firstRestoreBuilds=restoreBuilds;
+const staticHeading=walk(root).find(n=>String(n.cls).split(" ").includes("section-head") && walk(n).some(c=>c.textContent==="Live Bot Log Tail (250)"));
+assert.ok(staticHeading);
+const staticClear=staticHeading.children[1].children.slice();
+const firstLogHeadingBuilds=logHeadingBuilds;
+
 list().scrollTop=413;
 for(let i=0;i<10;i++)env.draw({logs:S.liveLogs.map(r=>({...r}))});
 console.log("250 unchanged records, ten polls: log rows constructed="+(logRowBuilds-initialBuilds));
 assert.equal(logRowBuilds-initialBuilds,0,"identical projected log snapshots do not require row rebuilds");
 assert.equal(list(),initialList);
+const polledHeading=walk(root).find(n=>String(n.cls).split(" ").includes("section-head") && walk(n).some(c=>c.textContent==="Live Bot Log Tail (250)"));
+console.log("Ten Ops polls: log headings constructed="+(logHeadingBuilds-firstLogHeadingBuilds));
+assert.equal(logHeadingBuilds-firstLogHeadingBuilds,0);
+assert.ok(polledHeading===staticHeading,"REST polls must keep the mounted log heading");
+assert.equal(polledHeading.children[1].children.length,staticClear.length);
+assert.ok(polledHeading.children[1].children.every((node,i)=>node===staticClear[i]),"native clear controls must retain identity during polling");
+
 console.log("Ten Ops polls: backup forms constructed="+(restoreBuilds-firstRestoreBuilds));
 assert.equal(restoreBuilds-firstRestoreBuilds,0,"polling must not recreate the backup form");
 assert.equal(root.querySelector(".ops-restore-card"),retainedRestore);
@@ -224,6 +236,10 @@ assert.ok(walk(healthCard()).some(n=>n.textContent==="No download telemetry reco
 root.replaceChildren();
 env.draw({logs:[]});
 assert.notEqual(root.querySelector(".ops-restore-card"),retainedRestore);
+const reopenedHeading=walk(root).find(n=>String(n.cls).split(" ").includes("section-head") && walk(n).some(c=>c.textContent==="Live Bot Log Tail (0)"));
+assert.ok(reopenedHeading);
+assert.ok(reopenedHeading!==staticHeading,"navigation creates fresh heading and actions");
+
 assert.equal(root.querySelector(".ops-restore-card").children[0].files.length,0);
 
 // Exercise the actual restore form with mocked requests and confirmations.

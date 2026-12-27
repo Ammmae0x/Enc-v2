@@ -110,26 +110,9 @@ class QueueSnapshot:
         return True
 
     async def persist(self, save, *, finalize_removals=True):
-        try:
-            saved = await save() is not False
-        except asyncio.CancelledError as exc:
-            outcome = getattr(exc, "outcome", "failed")
-            if outcome == "failed":
-                self.restore()
-            elif outcome == "committed" and finalize_removals:
-                await self.publish_removals()
-            raise
-        except Exception as exc:
-            if getattr(exc, "outcome", None) == "unknown":
-                raise
-            LOGS.exception("Queue persistence failed")
-            saved = False
-        if saved:
-            if finalize_removals:
-                await self.publish_removals()
-            return True
-        self.restore()
-        return False
+        return await _persist_queue_change(
+            save, self.restore, self.publish_removals if finalize_removals else None
+        )
 
     def record_removals(self):
         """Publish durable removal IDs synchronously before optional file I/O."""
@@ -161,6 +144,49 @@ class QueueSnapshot:
     async def publish_removals(self):
         """Publish irreversible removal effects once all stores have committed."""
         await self.discard_removed_subtitles(self.record_removals())
+
+
+async def _persist_queue_change(save, restore, publish_removals=None):
+    """Share settlement rules across full and metadata-only rollback scopes."""
+    try:
+        saved = await save() is not False
+    except asyncio.CancelledError as exc:
+        outcome = getattr(exc, "outcome", "failed")
+        if outcome == "failed":
+            restore()
+        elif outcome == "committed" and publish_removals is not None:
+            await publish_removals()
+        raise
+    except Exception as exc:
+        if getattr(exc, "outcome", None) == "unknown":
+            raise
+        LOGS.exception("Queue persistence failed")
+        saved = False
+    if saved:
+        if publish_removals is not None:
+            await publish_removals()
+        return True
+    restore()
+    return False
+
+
+async def persist_queue_metadata_locked(qid, updated, save):
+    """Replace one metadata row under queue_lock without copying other jobs."""
+    metadata = _bot.queue_meta
+    had_row = qid in metadata
+    previous = metadata.get(qid)
+    metadata[qid] = updated
+
+    def restore():
+        if had_row:
+            metadata[qid] = previous
+        else:
+            metadata.pop(qid, None)
+        bump_queue_version()
+
+    # No queue entries were removed; don't scan the entire queue to publish
+    # removals. The writer still captures its full durable snapshot.
+    return await _persist_queue_change(save, restore)
 
 
 def bump_queue_version() -> int:

@@ -232,16 +232,15 @@ async def retire_job(ctx, *, force=True):
 
 
 async def update_metadata(qid, **values):
-    from bot.utils.queue_utils import QueueSnapshot
+    from bot.utils.queue_utils import persist_queue_metadata_locked
 
     if not values:
         return
     async with queue_lock:
         if qid not in _bot.queue:
             return
-        before = QueueSnapshot()
-        _bot.queue_meta[qid] = {**(_bot.queue_meta.get(qid) or {}), **values}
-        if not await before.persist(save2db):
+        updated = {**(_bot.queue_meta.get(qid) or {}), **values}
+        if not await persist_queue_metadata_locked(qid, updated, save2db):
             LOGS.warning("Rolled back metadata for %s", qid)
 
 

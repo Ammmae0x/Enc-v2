@@ -60,8 +60,20 @@ BUNKR_DOMAINS = (
     "bunkr.cm",
     "bunkr.cx",
     "bunkr.lv",
+    # Live-verified Wave 4 Bunkr mirrors & load-balancer redirector
+    "bunkr.li",
+    "bunkr.pw",
+    "bunkr.tv",
+    "bunkrrr.org",
+    "bunkrr.fi",
+    "bunkrr.xyz",
 )
 _BUNKR_DOMAINS_RE = "|".join(re.escape(d) for d in BUNKR_DOMAINS)
+_BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
+BALBUMS_DOMAINS = ("balbums.st",)
+_BALBUMS_DOMAINS_RE = "|".join(re.escape(d) for d in BALBUMS_DOMAINS)
+_BALBUMS_MAX_PAGES = 10
+_BUNKR_SLUG_RE_PART = r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*"
 
 _VIDEO_EXTS = frozenset(
     {
@@ -117,7 +129,16 @@ _GOFILE_HEX_BYTE_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
 _GOFILE_HEX_LITERAL_RE = re.compile(r"['\"]([0-9a-f]{12,16})['\"]")
 _BUNKR_DATE_RE = re.compile(r"(\d{2}):(\d{2}):(\d{2})\s+(\d{2})/(\d{2})/(\d{4})")
 _BUNKR_PAGE_RE = re.compile(r"[?&]page=(\d+)")
-_BUNKR_ITEM_HREF_RE = re.compile(r"^/(?:f|v)/([A-Za-z0-9_-]+)/?$")
+_BUNKR_ITEM_HREF_RE = re.compile(rf"^/(?:f|v)/({_BUNKR_SLUG_RE_PART})/?$")
+_BALBUMS_BUNKR_HREF_RE = re.compile(
+    rf"^https?://(?:www\.)?(?P<host>{_BUNKR_DOMAINS_RE})/(?P<kind>a|f|v)/(?P<id>{_BUNKR_SLUG_RE_PART})/?$",
+    re.IGNORECASE,
+)
+_JS_WALL_RE = re.compile(
+    r"(?:just a moment\.\.\.|cf-browser-verification|challenge-platform|attention required!\s*\|\s*cloudflare"
+    r"|ddos-guard|shield-challenge\.js|bunnyshield|cdn-challenge|establishing a secure connection)",
+    re.IGNORECASE,
+)
 _SECRET_SCRUB_RE = re.compile(
     r"(?i)(?<![a-z0-9_])((?:accounttoken|token|ex|sig(?:nature)?|cookie|authorization)\s*[=:]\s*)([^&\s;\"',]+)"
 )
@@ -888,7 +909,7 @@ class BunkrAlbumIE(InfoExtractor):
 
 class BunkrIE(InfoExtractor):
     IE_NAME = "bunkr"
-    _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BUNKR_DOMAINS_RE})/(?P<kind>f|v)/(?P<id>[A-Za-z0-9_-]+)"
+    _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BUNKR_DOMAINS_RE})/(?P<kind>f|v)/(?P<id>{_BUNKR_SLUG_RE_PART})"
 
     def _effective_ua(self) -> str:
         hdrs = self.get_param("http_headers") or {}
@@ -1013,9 +1034,301 @@ class BunkrIE(InfoExtractor):
         return info
 
 
+class _BalbumsListingParser(HTMLParser):
+    """Parse balbums.st Bunkr album/video cards strictly outside <script>/<style> tags."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.items: list[dict[str, str]] = []
+        self.title_parts: list[str] = []
+        self._in_script_or_style = 0
+        self._in_title = False
+        self._cur: dict[str, Any] | None = None
+        self._in_h3 = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        attrs_d = {k.lower(): (v or "") for k, v in attrs}
+        if tag_l in ("script", "style"):
+            self._in_script_or_style += 1
+            return
+        if self._in_script_or_style:
+            return
+        if tag_l == "title":
+            self._in_title = True
+        if tag_l == "a" and self._cur is None:
+            href = attrs_d.get("href", "").strip()
+            m = _BALBUMS_BUNKR_HREF_RE.match(href)
+            if m:
+                self._cur = {
+                    "host": m.group("host").lower(),
+                    "kind": m.group("kind").lower(),
+                    "id": m.group("id"),
+                    "alt": "",
+                    "h3_parts": [],
+                }
+            return
+        if self._cur is not None:
+            if tag_l == "img" and not self._cur["alt"]:
+                alt = attrs_d.get("alt", "").strip()
+                if alt:
+                    self._cur["alt"] = alt
+            elif tag_l == "h3":
+                self._in_h3 = True
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in ("script", "style"):
+            if self._in_script_or_style > 0:
+                self._in_script_or_style -= 1
+            return
+        if self._in_script_or_style:
+            return
+        if tag_l == "title":
+            self._in_title = False
+        if self._cur is not None:
+            if tag_l == "h3":
+                self._in_h3 = False
+            elif tag_l == "a":
+                h3_txt = " ".join("".join(self._cur["h3_parts"]).split()).strip()
+                title = h3_txt or self._cur["alt"].strip() or self._cur["id"]
+                self.items.append(
+                    {
+                        "host": self._cur["host"],
+                        "kind": self._cur["kind"],
+                        "id": self._cur["id"],
+                        "title": title,
+                    }
+                )
+                self._cur = None
+                self._in_h3 = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script_or_style or not data:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        if self._cur is not None and self._in_h3:
+            self._cur["h3_parts"].append(data)
+
+
+def parse_balbums_listing_html(
+    page_html: str,
+    *,
+    video_only: bool = False,
+) -> tuple[str, list[dict[str, Any]], int, tuple[str, ...]]:
+    """Return (page_title, bunkr_entries, max_page_seen, raw_ids) from a balbums.st HTML page."""
+    parser = _BalbumsListingParser()
+    parser.feed(page_html)
+    parser.close()
+
+    raw_title = " ".join("".join(parser.title_parts).split()).strip()
+    title = re.sub(r"\s*[-|]\s*A Simple List.*$", "", raw_title, flags=re.IGNORECASE).strip() or "Bunkr Albums"
+
+    entries: list[dict[str, Any]] = []
+    raw_ids: list[str] = []
+    seen_raw: set[str] = set()
+    seen_entries: set[str] = set()
+
+    for item in parser.items:
+        host = item["host"]
+        kind = item["kind"]
+        slug = item["id"]
+        if host not in _BUNKR_DOMAINS_SET:
+            continue
+        key = f"{kind}:{slug}"
+        if key not in seen_raw:
+            seen_raw.add(key)
+            raw_ids.append(key)
+        if key in seen_entries:
+            continue
+        item_title = item["title"] or slug
+        if kind == "a":
+            if video_only:
+                continue
+            ie_key = "BunkrAlbum"
+        else:
+            # For /f/ or /v/ entries, keep video files (or extensionless /v/ slugs on /topvideos).
+            ext_candidate = _ext_from_name(item_title) if "." in item_title else ""
+            slug_ext = _ext_from_name(slug) if "." in slug else ""
+            if ext_candidate and f".{ext_candidate}" in _NON_VIDEO_EXTS:
+                continue
+            if slug_ext and f".{slug_ext}" in _NON_VIDEO_EXTS:
+                continue
+            if kind == "f" and not (_is_video_file(item_title) or _is_video_file(slug)):
+                continue
+            ie_key = "Bunkr"
+        seen_entries.add(key)
+        entries.append(
+            {
+                "_type": "url",
+                "id": slug,
+                "url": f"https://{host}/{kind}/{slug}",
+                "title": item_title[:200],
+                "ie_key": ie_key,
+            }
+        )
+
+    max_page = 1
+    for p_str in _BUNKR_PAGE_RE.findall(page_html):
+        try:
+            max_page = max(max_page, int(p_str))
+        except ValueError:
+            continue
+    return title, entries, max_page, tuple(raw_ids)
+
+
+class BalbumsIE(InfoExtractor):
+    IE_NAME = "balbums"
+    _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BALBUMS_DOMAINS_RE})(?P<path>/[^?#]*)?(?:\?(?P<query>[^#]*))?"
+
+    def _effective_ua(self) -> str:
+        hdrs = self.get_param("http_headers") or {}
+        return str(hdrs.get("User-Agent") or _DEFAULT_UA)
+
+    def _check_wall(self, body: str, host: str) -> None:
+        if body and len(body) < 60000 and _JS_WALL_RE.search(body[:16384]):
+            raise ExtractorError(
+                f"{host} is protected by a Cloudflare/JS challenge (public non-JS links only)",
+                expected=True,
+            )
+
+    def _extract_live_api(self, host: str, live_type: str, fetch_cap: int, ua: str) -> dict[str, Any]:
+        api_type = "file" if live_type == "file" else "album"
+        api_url = f"https://{host}/api/live?type={api_type}"
+        payload = self._download_json(
+            api_url,
+            f"live-{api_type}",
+            note=f"Fetching balbums live {api_type} feed",
+            headers={"User-Agent": ua, "Referer": f"https://{host}/live"},
+        )
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        if api_type == "album":
+            for alb in (payload or {}).get("albums") or []:
+                if not isinstance(alb, dict):
+                    continue
+                ident = str(alb.get("identifier") or "").strip()
+                if not ident or not re.fullmatch(_BUNKR_SLUG_RE_PART, ident) or ident in seen:
+                    continue
+                seen.add(ident)
+                entries.append(
+                    {
+                        "_type": "url",
+                        "id": ident,
+                        "url": f"https://bunkr.cr/a/{ident}",
+                        "title": str(alb.get("name") or ident)[:200],
+                        "ie_key": "BunkrAlbum",
+                    }
+                )
+                if len(entries) >= fetch_cap:
+                    break
+            pl_title = "Bunkr Live Albums"
+        else:
+            for fl in (payload or {}).get("files") or []:
+                if not isinstance(fl, dict):
+                    continue
+                slug = str(fl.get("slug") or "").strip()
+                orig = str(fl.get("original") or slug).strip()
+                mime = str(fl.get("type") or "").strip()
+                if not slug or not re.fullmatch(_BUNKR_SLUG_RE_PART, slug) or slug in seen:
+                    continue
+                if not (_is_video_file(orig, mime) or _is_video_file(slug, mime)):
+                    continue
+                seen.add(slug)
+                entries.append(
+                    {
+                        "_type": "url",
+                        "id": slug,
+                        "url": f"https://bunkr.cr/v/{slug}",
+                        "title": orig[:200],
+                        "ie_key": "Bunkr",
+                    }
+                )
+                if len(entries) >= fetch_cap:
+                    break
+            pl_title = "Bunkr Live Videos"
+        if not entries:
+            raise ExtractorError("No Bunkr video entries found in balbums live feed", expected=True)
+        return self.playlist_result(entries, playlist_id=f"balbums-live-{api_type}", playlist_title=pl_title)
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = mobj.group("host").lower()
+        path = (mobj.group("path") or "/").rstrip("/") or "/"
+        query_str = mobj.group("query") or ""
+        qparams = dict(urllib.parse.parse_qsl(query_str, keep_blank_values=True))
+        ua = self._effective_ua()
+
+        playlist_end = self.get_param("playlistend")
+        fetch_cap = (
+            min(_BUNKR_MAX_ITEMS, max(1, int(playlist_end)))
+            if isinstance(playlist_end, int) and playlist_end > 0
+            else _BUNKR_MAX_ITEMS
+        )
+
+        path_l = path.lower()
+        if path_l in ("/topimages", "/topfiles"):
+            raise ExtractorError(f"balbums.st {path_l} listing does not target videos", expected=True)
+        if path_l in ("/live", "/api/live"):
+            live_type = qparams.get("type", "album").strip().lower()
+            return self._extract_live_api(host, live_type, fetch_cap, ua)
+        if path_l not in ("/", "/topalbums", "/topvideos"):
+            raise ExtractorError(f"Unsupported balbums.st path: {path}", expected=True)
+
+        video_only = path_l == "/topvideos"
+        try:
+            start_page = max(1, int(qparams.get("page", "1")))
+        except ValueError:
+            start_page = 1
+        page = start_page
+        max_page = start_page
+        entries: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_pages: set[tuple[str, ...]] = set()
+        playlist_title = "Bunkr Top Videos" if video_only else "Bunkr Albums"
+
+        while page <= max_page and (page - start_page) < _BALBUMS_MAX_PAGES and len(entries) < fetch_cap:
+            page_q = dict(qparams)
+            if page > 1 or "page" in page_q:
+                page_q["page"] = str(page)
+            encoded_q = urllib.parse.urlencode(page_q)
+            page_url = f"https://{host}{path}" + (f"?{encoded_q}" if encoded_q else "")
+            page_html = self._download_webpage(
+                page_url,
+                path_l.strip("/") or "index",
+                note=f"Downloading balbums.st page {page}",
+                headers={"User-Agent": ua, "Referer": f"https://{host}/"},
+            )
+            self._check_wall(page_html, host)
+            parsed_title, page_entries, page_max, raw_ids = parse_balbums_listing_html(
+                page_html, video_only=video_only
+            )
+            if page == start_page and parsed_title:
+                playlist_title = parsed_title
+            max_page = max(max_page, page_max)
+            if not raw_ids or raw_ids in seen_pages:
+                break
+            seen_pages.add(raw_ids)
+            for item in page_entries:
+                dedup_key = f"{item['ie_key']}:{item['id']}"
+                if dedup_key in seen_ids:
+                    continue
+                seen_ids.add(dedup_key)
+                entries.append(item)
+                if len(entries) >= fetch_cap:
+                    break
+            page += 1
+
+        if not entries:
+            raise ExtractorError("No Bunkr video or album links found on balbums.st page", expected=True)
+        pl_id = qparams.get("search", "").strip() or path_l.strip("/") or "latest"
+        return self.playlist_result(entries, playlist_id=f"balbums:{pl_id}", playlist_title=playlist_title)
+
+
 def register_filehost_extractors(ydl: Any) -> list[InfoExtractor]:
-    """Prepend native Gofile, Filester, and Bunkr extractors ahead of GenericIE."""
-    instances = [GofileIE(ydl), FilesterIE(ydl), BunkrAlbumIE(ydl), BunkrIE(ydl)]
+    """Prepend native Gofile, Filester, Balbums, and Bunkr extractors ahead of GenericIE."""
+    instances = [GofileIE(ydl), FilesterIE(ydl), BalbumsIE(ydl), BunkrAlbumIE(ydl), BunkrIE(ydl)]
     ies = getattr(ydl, "_ies", None)
     if isinstance(ies, dict):
         custom = {inst.ie_key(): inst for inst in instances}

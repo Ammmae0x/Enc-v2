@@ -91,12 +91,12 @@ def test_wave3_registry_disjoint_unique_and_scale():
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
     assert len(mr.ALL_EXTRACTOR_DOMAINS) >= 1650
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 1891
-    assert len(mr.TIER1_TUBE_DOMAINS) == 67
-    assert len(mr.TIER2_TUBE_DOMAINS) == 168
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 2666
+    assert len(mr.TIER1_TUBE_DOMAINS) == 86
+    assert len(mr.TIER2_TUBE_DOMAINS) == 174
     assert len(mr.TIER3_KVS_DOMAINS) == 108
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 1503
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 45
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2246
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 52
 
     # Forensically excluded promo/trailer/loop/dead/nginx-stub domains stay absent
     for excluded in (
@@ -114,7 +114,7 @@ def test_wave3_registry_disjoint_unique_and_scale():
 
 def test_wave3_bunkr_sync_and_mirrors():
     assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
-    assert len(mr.BUNKR_DOMAINS) == 25
+    assert len(mr.BUNKR_DOMAINS) == 31
     wave3_bunkr = ("bunkr.at", "bunkr.bi", "bunkr.by", "bunkr.cm", "bunkr.cx", "bunkr.lv")
     for domain in wave3_bunkr:
         assert domain in mr.BUNKR_DOMAINS
@@ -140,7 +140,7 @@ def test_wave3_mirror_map_flat_and_verified():
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
 
-    assert len(mr._MIRROR_MAP) == 204
+    assert len(mr._MIRROR_MAP) == 232
     for d in (
         "xhamster11.desi",
         "xhamster12.desi",
@@ -267,7 +267,7 @@ def test_wave3_kvs_fallback_domains():
         "tantabus.ai",
         "xxxvogue.net",
     )
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 48
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 57
     for host in wave3_kvs:
         assert host in ea._KVS_FALLBACK_DOMAINS
         assert host in mr.ALL_EXTRACTOR_DOMAINS

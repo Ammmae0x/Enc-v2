@@ -264,15 +264,21 @@ function hostHealthCard(hostHealth, root) {
 function renderOps(d) {
  const root = $("view-root");
  if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
- $("view-actions").replaceChildren(
-  btn("Sessions", sessions, "btn sm"),
-  btn("Download .json.gz Backup", downloadBackup, "btn sm primary"),
-  btn("Run Safe Cleanup", async () => {
-   if (!(await confirmDialog({ title: "Run safe workspace cleanup?", body: "Removes stale orphan files (>1h) from inactive workspace/temp directories. Active jobs and SQLite files are protected.", confirmText: "Run cleanup" }))) return;
-   const res = await mutate("/api/ops/cleanup", {});
-   toast(`Removed ${res.files_removed || 0} file(s), reclaimed ${fmtNum(res.reclaimed_mb, " MB", 2)}`, "ok");
-  }, "btn sm")
- );
+ const actionRoot = $("view-actions");
+ // The backup and cleanup buttons stay disabled while their asynchronous
+ // handlers run. A poll must not replace them with fresh enabled controls.
+ // Navigation clears view-actions, so the next Ops visit mounts a new header.
+ if (!actionRoot.querySelector(".ops-backup-download")) {
+  actionRoot.replaceChildren(
+   btn("Sessions", sessions, "btn sm"),
+   btn("Download .json.gz Backup", downloadBackup, "btn sm primary ops-backup-download"),
+   btn("Run Safe Cleanup", async () => {
+    if (!(await confirmDialog({ title: "Run safe workspace cleanup?", body: "Removes stale orphan files (>1h) from inactive workspace/temp directories. Active jobs and SQLite files are protected.", confirmText: "Run cleanup" }))) return;
+    const res = await mutate("/api/ops/cleanup", {});
+    toast(`Removed ${res.files_removed || 0} file(s), reclaimed ${fmtNum(res.reclaimed_mb, " MB", 2)}`, "ok");
+   }, "btn sm")
+  );
+ }
  const kpi = el("section", "kpi-grid");
  const uptimeCard = kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"} · Stream: ${S.sseLive ? "SSE Live" : "Polling"}`);
  const uptimeValue = uptimeCard.querySelector(".kpi-val");

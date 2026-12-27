@@ -27,19 +27,29 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-let logRowBuilds=0, tableRowBuilds=0, restoreBuilds=0, logHeadingBuilds=0;
+let logRowBuilds=0, tableRowBuilds=0, restoreBuilds=0, logHeadingBuilds=0, actionBuilds=0;
 const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;if(args[0]==="tr")tableRowBuilds++;if(args[0]==="div"&&String(args[1]).split(" ").includes("section-head"))logHeadingBuilds++;return new Node(...args);};
 const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
 const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
-const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
+let finishDownload, finishCleanup, downloads=0, cleanups=0;
+const downloadWait=new Promise(resolve=>{finishDownload=resolve;});
+const cleanupWait=new Promise(resolve=>{finishCleanup=resolve;});
+const env={S,$:id=>id==="view-root"?root:actions,el,kpiCard:el,
  restoreCard:()=>{
   restoreBuilds++;
   const card=el("section","ops-restore-card"), picker=el("input"), mode=el("select"), preview=el("button");
   picker.type="file"; picker.files=[]; mode.value="merge";
   card.append(picker,mode,preview); return card;
  },fmtDur:String,fmtTime:String,fmtNum:String,
- sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
+ sessions:()=>{},downloadBackup:()=>{downloads++;return downloadWait;},
+ confirmDialog:async()=>true,mutate:()=>{cleanups++;return cleanupWait;},toast:()=>{},
+ Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" const btn ="),app.indexOf(" const makeTable =")).replace("const btn =","const realBtn =")+"\nthis.realBtn=realBtn;",env);
+env.btn=(label,fn,cls)=>{
+ if (["Sessions","Download .json.gz Backup","Run Safe Cleanup"].includes(label)) actionBuilds++;
+ return env.realBtn(label,fn,cls);
+};
 vm.runInContext(app.slice(app.indexOf(" const makeTable ="), app.indexOf(" const kpiCard =")), env);
 vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" const OPS_LOG_SIGNATURES =")>=0?app.indexOf(" const OPS_LOG_SIGNATURES ="):app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
@@ -56,9 +66,22 @@ const staticHeading=walk(root).find(n=>String(n.cls).split(" ").includes("sectio
 assert.ok(staticHeading);
 const staticClear=staticHeading.children[1].children.slice();
 const firstLogHeadingBuilds=logHeadingBuilds;
+const nativeActions=actions.children.slice(), firstActionBuilds=actionBuilds;
+const backupControl=nativeActions.find(n=>n.textContent==="Download .json.gz Backup");
+const cleanupControl=nativeActions.find(n=>n.textContent==="Run Safe Cleanup");
+assert.ok(backupControl && cleanupControl);
+const pendingDownload=backupControl.events.click(), pendingCleanup=cleanupControl.events.click();
+assert.equal(backupControl.disabled,true);assert.equal(cleanupControl.disabled,true);
+assert.equal(downloads,1);
 
 list().scrollTop=413;
 for(let i=0;i<10;i++)env.draw({logs:S.liveLogs.map(r=>({...r}))});
+console.log("Ten Ops polls: action buttons constructed="+(actionBuilds-firstActionBuilds));
+assert.equal(actionBuilds-firstActionBuilds,0,"polling must not create fresh enabled backup/cleanup controls");
+assert.ok(actions.children.every((n,i)=>n===nativeActions[i]),"keep mounted header actions during an in-flight request");
+assert.equal(backupControl.disabled,true);
+assert.equal(cleanupControl.disabled,true);
+assert.equal(downloads,1);
 console.log("250 unchanged records, ten polls: log rows constructed="+(logRowBuilds-initialBuilds));
 assert.equal(logRowBuilds-initialBuilds,0,"identical projected log snapshots do not require row rebuilds");
 assert.equal(list(),initialList);
@@ -234,11 +257,13 @@ assert.ok(walk(healthCard()).some(n=>n.textContent==="No download telemetry reco
 
 // A genuine navigation removes the form and returns to a fresh one.
 root.replaceChildren();
+actions.replaceChildren();
 env.draw({logs:[]});
 assert.notEqual(root.querySelector(".ops-restore-card"),retainedRestore);
 const reopenedHeading=walk(root).find(n=>String(n.cls).split(" ").includes("section-head") && walk(n).some(c=>c.textContent==="Live Bot Log Tail (0)"));
 assert.ok(reopenedHeading);
 assert.ok(reopenedHeading!==staticHeading,"navigation creates fresh heading and actions");
+assert.ok(actions.children.every((n,i)=>n!==nativeActions[i]),"returning to Ops after navigation creates fresh header actions");
 
 assert.equal(root.querySelector(".ops-restore-card").children[0].files.length,0);
 
@@ -246,6 +271,10 @@ assert.equal(root.querySelector(".ops-restore-card").children[0].files.length,0)
 // A successful restore clears the completed selection, but neither a
 // declined preview nor a newer selection made in-flight should be cleared.
 (async()=>{
+ finishDownload();finishCleanup({files_removed:0,reclaimed_mb:0});
+ await Promise.all([pendingDownload,pendingCleanup]);
+ assert.equal(downloads,1);assert.equal(cleanups,1);
+ assert.equal(backupControl.disabled,false);assert.equal(cleanupControl.disabled,false);
  const calls=[];
  const fixture={name:"fixture.json"}, later={name:"newer.json"};
  let selectedFile=fixture, confirmed=false, selectionChanged=false;

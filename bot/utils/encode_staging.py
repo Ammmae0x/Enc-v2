@@ -53,6 +53,17 @@ def sweep_staging():
         return
 
 
+def _staging_headroom(sample):
+    # Unlike advisory read-ahead, a tmpfs copy stays charged until unlink.
+    return (
+        sample is not None
+        and sample.used < 55
+        and sample.non_reclaimable < 45
+        and sample.some < 1
+        and sample.full < 0.2
+    )
+
+
 def _stage(source, job_id, ceiling, owned, minimum):
     try:
         info = os.lstat(source)
@@ -65,8 +76,7 @@ def _stage(source, job_id, ceiling, owned, minimum):
             return None
         sample = normalize(telemetry.read_container_memory(require_explicit_limit=True))
         if (
-            not sample
-            or not sample.low
+            not _staging_headroom(sample)
             or cooldown()
             or sample.available < max(384 * MIB, 3.5 * size + 256 * MIB, minimum + size)
         ):
@@ -98,7 +108,7 @@ def _stage(source, job_id, ceiling, owned, minimum):
                             telemetry.read_container_memory(require_explicit_limit=True)
                         )
                         if (
-                            not during or not during.low or cooldown()
+                            not _staging_headroom(during) or cooldown()
                             or during.available < minimum + remaining
                         ):
                             return None
@@ -111,7 +121,7 @@ def _stage(source, job_id, ceiling, owned, minimum):
             ):
                 return None
         after = normalize(telemetry.read_container_memory(require_explicit_limit=True))
-        if not after or not after.low or after.available < minimum or cooldown():
+        if not _staging_headroom(after) or after.available < minimum or cooldown():
             return None
         return str(dest)
     except (OSError, AttributeError, ValueError, TypeError, IndexError, RuntimeError):

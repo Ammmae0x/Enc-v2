@@ -14,6 +14,7 @@ from bot import LOGS, asyncio
 from bot.config import _bot, conf
 from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.db_utils import save2db2
+from bot.utils.file_io import await_worker_completion
 from bot.utils.time_utils import get_display_tz
 from bot.utils.ui_utils import expandable_quote, html_escape
 
@@ -545,6 +546,36 @@ def _record_completed_media_timeline(job_id: str, row: dict[str, Any]) -> None:
     )
 
 
+async def _persist_history_change(snapshot, prev_hist, *, clearing: bool) -> bool:
+    """Settle the admitted write and its rollback under the caller's history lock.
+
+    The caller shields this entire operation, not just the database worker.
+    Cancellation must not let another history mutation observe a state whose
+    save has not yet succeeded or whose failed save still needs rolling back.
+    """
+    try:
+        try:
+            saved = await save2db2(snapshot, "history", _pre_snapshotted=True)
+        except TypeError:
+            saved = await save2db2(snapshot, "history")
+        if saved is not False:
+            return True
+        with _history_thread_lock:
+            _bot.encode_history = prev_hist
+        if clearing:
+            LOGS.error("[history_utils] Database refused clearing encode history; rolled back.")
+        else:
+            LOGS.error("[history_utils] Database refused encode history save; rolled back in-memory state.")
+    except Exception as exc:
+        with _history_thread_lock:
+            _bot.encode_history = prev_hist
+        if clearing:
+            LOGS.warning("[history_utils] Failed to persist cleared encode history (rolled back): %s", exc)
+        else:
+            LOGS.warning("[history_utils] Failed to persist encode history (rolled back): %s", exc)
+    return False
+
+
 async def record_encode_history(
     *,
     name: str,
@@ -711,20 +742,7 @@ async def record_encode_history(
                     seen_map.pop(oldest_uid, None)
 
             snapshot = _snapshot_history(hist)
-        try:
-            try:
-                saved = await save2db2(snapshot, "history", _pre_snapshotted=True)
-            except TypeError:
-                saved = await save2db2(snapshot, "history")
-            if saved is False:
-                with _history_thread_lock:
-                    _bot.encode_history = prev_hist
-                LOGS.error("[history_utils] Database refused encode history save; rolled back in-memory state.")
-                return
-        except Exception as exc:
-            with _history_thread_lock:
-                _bot.encode_history = prev_hist
-            LOGS.warning("[history_utils] Failed to persist encode history (rolled back): %s", exc)
+        if not await await_worker_completion(_persist_history_change(snapshot, prev_hist, clearing=False)):
             return
 
     # Reports are optional and must not block the history lock or mark a job
@@ -902,19 +920,7 @@ async def clear_encode_history() -> None:
                 "lifetime_records": _empty_lifetime_records(),
             }
             snapshot = _snapshot_history(_bot.encode_history)
-        try:
-            try:
-                saved = await save2db2(snapshot, "history", _pre_snapshotted=True)
-            except TypeError:
-                saved = await save2db2(snapshot, "history")
-            if saved is False:
-                with _history_thread_lock:
-                    _bot.encode_history = prev_hist
-                LOGS.error("[history_utils] Database refused clearing encode history; rolled back.")
-        except Exception as exc:
-            with _history_thread_lock:
-                _bot.encode_history = prev_hist
-            LOGS.warning("[history_utils] Failed to persist cleared encode history (rolled back): %s", exc)
+        await await_worker_completion(_persist_history_change(snapshot, prev_hist, clearing=True))
 
 
 def format_history_report(limit: int = 10) -> str:

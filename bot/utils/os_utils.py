@@ -1,4 +1,4 @@
-from bot.utils.file_io import file_io
+from bot.utils.file_io import await_worker_completion, file_io
 import asyncio
 import json
 import math
@@ -1531,7 +1531,9 @@ async def select_best_video_thumbnail(
                 if not ok:
                     continue
 
-                score = await sync_to_async(_score_thumbnail_frame, cand_path)
+                # The score worker may still be reading this candidate
+                # after task cancellation. Retain ownership until it exits.
+                score = await await_worker_completion(sync_to_async(_score_thumbnail_frame, cand_path))
                 if score is not None:
                     if best_score is None or score > best_score:
                         if best_path and best_path != cand_path:
@@ -1740,7 +1742,7 @@ async def get_video_thumbnail(
             candidate = await extract_at(timestamp, scale_filter)
             if candidate is None:
                 continue
-            if not await sync_to_async(is_image_blank_or_black, candidate):
+            if not await await_worker_completion(sync_to_async(is_image_blank_or_black, candidate)):
                 return await publish(candidate, timestamp)
             if last_path:
                 await file_io(s_remove, last_path)
@@ -1887,9 +1889,9 @@ async def prepare_hd_video_cover(
 
     try:
         if thum and await file_io(file_exists, thum):
-            dims = await sync_to_async(_probe_image_dimensions, thum)
+            dims = await await_worker_completion(sync_to_async(_probe_image_dimensions, thum))
             if dims and max(dims) > 320:
-                normalized = await sync_to_async(
+                normalized = await await_worker_completion(sync_to_async(
                     _normalize_telegram_jpeg,
                     thum,
                     output,
@@ -1898,7 +1900,7 @@ async def prepare_hd_video_cover(
                     max_aspect=20.0,
                     max_bytes=8 * 1024 * 1024,
                     qualities=(94, 90, 85),
-                )
+                ))
                 if normalized and await file_io(file_exists, normalized):
                     return normalized
             # If caller explicitly passed a poster/image file (not a video), never invoke ffmpeg on it
@@ -1969,7 +1971,7 @@ async def prepare_hd_video_cover(
             if not await file_io(file_exists, raw_frame):
                 return None
             if _lazy_pil("Image") is not None:
-                normalized = await sync_to_async(
+                normalized = await await_worker_completion(sync_to_async(
                     _normalize_telegram_jpeg,
                     raw_frame,
                     output,
@@ -1978,7 +1980,7 @@ async def prepare_hd_video_cover(
                     max_aspect=20.0,
                     max_bytes=8 * 1024 * 1024,
                     qualities=(94, 90, 85),
-                )
+                ))
                 return normalized if (normalized and await file_io(file_exists, normalized)) else None
             await file_io(os.replace, raw_frame, output)
             return output if await file_io(file_exists, output) else None

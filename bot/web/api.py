@@ -782,17 +782,6 @@ async def snapshot(path, query):
     raise web.HTTPNotFound()
 
 
-def _snapshot_bqueue(bqueue):
-    return {
-        k: (
-            [v[0], dict(v[1])]
-            if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict)
-            else v
-        )
-        for k, v in (bqueue or {}).items()
-    }
-
-
 def _restore_queue_locked(prev_queue, prev_meta):
     _bot.queue.clear()
     _bot.queue.update(prev_queue)
@@ -939,8 +928,11 @@ async def queue_action(action, data):
             if not idle_keys:
                 return {"ok": True, "removed": 0}
             prev_queue = dict(jobs)
-            prev_meta = copy.deepcopy(_bot.queue_meta)
-            prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
+            # Removal only pops rows under both state locks. As with
+            # QueueSnapshot, the original rows are not edited in-place;
+            # the durable save still takes its own independent snapshots.
+            prev_meta = dict(_bot.queue_meta)
+            prev_bqueue = dict(_bot.batch_queue or {})
             for k in idle_keys:
                 jobs.pop(k, None)
                 _bot.queue_meta.pop(k, None)
@@ -1017,10 +1009,12 @@ async def queue_action(action, data):
         # Reordering changes only dictionary order, not any job metadata.
         # Persistence still takes its own complete durable snapshot; the
         # rollback needs no second metadata graph for these two actions.
-        prev_meta = None if action in ("promote", "move") else copy.deepcopy(_bot.queue_meta)
+        # Removal also only pops rows, so its rollback needs mapping order
+        # and the original row references, not a second nested metadata graph.
+        prev_meta = None if action in ("promote", "move") else dict(_bot.queue_meta)
         prev_bqueue = None
         if action == "remove":
-            prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
+            prev_bqueue = dict(_bot.batch_queue or {})
 
         if action == "promote":
             items = list(jobs.items())

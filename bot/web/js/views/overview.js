@@ -139,7 +139,19 @@ function renderOverview(d) {
    pSel
   );
  }
- const kpi = el("section", "kpi-grid");
+ const root = $("view-root");
+ const kpi = Array.from(root.children).find(node => node.id === "overview-kpi-grid") || el("section", "kpi-grid");
+ kpi.id = "overview-kpi-grid";
+ // RAM's sparkline changes on every measured poll. Keep the grid and
+ // only replace a static card when its displayed data actually changes.
+ const mountKpi = (index, key, build) => {
+  const previous = kpi.children[index];
+  if (key !== null && previous?.getAttribute("data-overview-kpi-key") === key) return;
+  const card = build();
+  if (key !== null) card.setAttribute("data-overview-kpi-key", key);
+  if (previous) { kpi.insertBefore(card, previous); previous.remove(); }
+  else kpi.append(card);
+ };
  const mCard = el("article", "card");
  const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || (ramPct == null ? "unavailable" : "ram")));
  const mBody = el("div", "kpi-body"), mTxt = el("div");
@@ -147,23 +159,35 @@ function renderOverview(d) {
  mBody.append(svgGauge(ramPct), mTxt);
  mCard.append(mHead, mBody);
  if (ramPct != null) mCard.append(svgSpark(S.ramRing, ramPct));
+ mountKpi(0, null, () => mCard);
  const { pct: dPct, free: dFree } = diskDisplayMetrics(d.disk);
- const dCard = el("article", "card");
  const separateVolumes = Array.isArray(d.disk?.volumes) ? d.disk.volumes : [];
- dCard.append(el("div", "card-label", separateVolumes.length ? "Disk Space · App" : "Disk Space"));
- const dBody = el("div", "kpi-body"), dTxt = el("div");
- dTxt.append(el("div", "kpi-val num", dFree == null ? "Free space unavailable" : fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
- dBody.append(svgGauge(dPct), dTxt);
- dCard.append(dBody);
- for (const volume of separateVolumes) {
-  dCard.append(el("div", "kpi-meta num",
-   `${volume.name}: ${fmtBytes(volume.free_bytes)} free / ${fmtBytes(volume.limit_bytes)}`));
- }
- const qCard = el("article", "card"), qHead = el("div", "card-label");
- qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
- qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));
- kpi.append(mCard, dCard, qCard, renderTodayOutput(d.today || {}));
- const root = $("view-root");
+ const diskTitle = separateVolumes.length ? "Disk Space · App" : "Disk Space";
+ const diskFree = dFree == null ? "Free space unavailable" : fmtBytes(dFree) + " free";
+ const diskUsed = `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`;
+ const volumes = separateVolumes.map(volume =>
+  `${volume.name}: ${fmtBytes(volume.free_bytes)} free / ${fmtBytes(volume.limit_bytes)}`);
+ mountKpi(1, JSON.stringify([dPct, diskTitle, diskFree, diskUsed, volumes]), () => {
+  const card = el("article", "card");
+  card.append(el("div", "card-label", diskTitle));
+  const body = el("div", "kpi-body"), txt = el("div");
+  txt.append(el("div", "kpi-val num", diskFree), el("div", "kpi-meta num", diskUsed));
+  body.append(svgGauge(dPct), txt);
+  card.append(body);
+  for (const volume of volumes) card.append(el("div", "kpi-meta num", volume));
+  return card;
+ });
+ const queueStatus = d.draining ? "Draining" : d.paused ? "Paused" : "Running";
+ const queueCount = `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`;
+ const presetName = `Preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
+ mountKpi(2, JSON.stringify([queueStatus, queueCount, presetName, presetSummary]), () => {
+  const card = el("article", "card"), head = el("div", "card-label");
+  head.append(el("span", "", "Queue"), el("span", "pill " + (queueStatus === "Running" ? "ok" : "warn"), queueStatus));
+  card.append(head, el("div", "kpi-val num", queueCount), el("div", "kpi-meta", presetName), el("div", "kpi-meta mono", presetSummary));
+  return card;
+ });
+ const today = d.today || {};
+ mountKpi(3, JSON.stringify([today.jobs || 0, today.saved_bytes, today.avg_savings_pct, today.output_bytes]), () => renderTodayOutput(today));
  const oldStrip = Array.from(root.children).find(node => node.id === "overview-health-strip");
  const strip = oldStrip || el("div", "health-strip");
  if (!oldStrip) {

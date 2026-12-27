@@ -303,11 +303,13 @@ async def tracks_callback(client, query):
         return
 
     if action == "m":
-        facade.pop_track_session(token, cleanup_dir=False)
-        await facade.safe_callback_answer(query, "Remuxing selected tracks…")
         work_dir = sess.get("work_dir") or facade.os.path.join("temp", f"tracks_{facade.uuid.uuid4().hex[:8]}")
-        facade.os.makedirs(work_dir, exist_ok=True)
+        facade.pop_track_session(token, cleanup_dir=False)
         try:
+            # Once retired, this handler owns cleanup even if the first
+            # callback response is cancelled before FFmpeg starts.
+            await facade.safe_callback_answer(query, "Remuxing selected tracks…")
+            facade.os.makedirs(work_dir, exist_ok=True)
             disp_name = facade.sanitize_filename(sess.get("display_name") or "remux.mkv")
             stem, ext = facade.os.path.splitext(disp_name)
             out_ext = ext if ext.lower() in (".mkv", ".mp4", ".mov") else ".mkv"
@@ -395,8 +397,12 @@ async def tracks_callback(client, query):
                 parse_mode="html",
             )
         finally:
-            await facade.cleanup_track_session_async(sess, cleanup_dir=False)
-            await facade.async_rmtree(work_dir)
+            try:
+                await facade.cleanup_track_session_async(sess, cleanup_dir=False)
+            finally:
+                # Cancellation can propagate after owner cleanup settles;
+                # the remux workspace still belongs to this handler.
+                await facade.async_rmtree(work_dir)
         return
 
     await facade.safe_callback_answer(query, "Unknown track command.", show_alert=True)

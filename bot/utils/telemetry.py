@@ -197,6 +197,8 @@ def require_encode_probe_headroom(memory: dict[str, Any], minimum_mb: int = 128)
 def _attach_smoothed_pressure(key: tuple[str, str, bool], row: dict[str, Any]) -> dict[str, Any]:
     raw_p = float(row.get("pressure_pct", row.get("pct", 0.0)) or 0.0)
     with _mem_cache_lock:
+        if key not in _mem_ewma_pressure and len(_mem_ewma_pressure) >= 16:
+            _mem_ewma_pressure.pop(next(iter(_mem_ewma_pressure)))
         prev = _mem_ewma_pressure.get(key)
         smoothed = raw_p if prev is None else (0.35 * raw_p + 0.65 * prev)
         _mem_ewma_pressure[key] = smoothed
@@ -378,8 +380,8 @@ def read_container_memory(
 
     if use_cache:
         with _mem_cache_lock:
-            if len(_mem_cache) > 16:
-                _mem_cache.clear()
+            if cache_key not in _mem_cache and len(_mem_cache) >= 16:
+                _mem_cache.pop(next(iter(_mem_cache)))
             _mem_cache[cache_key] = (now_mono, dict(result))
     return result
 
@@ -584,7 +586,7 @@ def _norm_cache_advice_key(path: str) -> str:
         return str(path)
 
 
-@dataclass
+@dataclass(slots=True)
 class Stage3CacheAdvice:
     """Advisory clean page-cache eviction state for a completed job's local files."""
 
@@ -979,6 +981,8 @@ def read_container_cpu_percent(
         usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
         if usage_usec is not None:
             now = time.monotonic()
+            if key not in _prev_cpu_samples and len(_prev_cpu_samples) >= 16:
+                _prev_cpu_samples.pop(next(iter(_prev_cpu_samples)))
             prev = _prev_cpu_samples.get(key)
             if prev is None or usage_usec < prev[0] or now < prev[1]:
                 _prev_cpu_samples[key] = (usage_usec, now, None)

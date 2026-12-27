@@ -7,7 +7,6 @@ import math
 import time
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
 
 from bot.utils import adaptive_brain, history_utils
 
@@ -148,6 +147,8 @@ def _storage_label(stats: dict[str, Any]) -> tuple[str, str]:
 
 def render_wrapped_card_png(stats: dict[str, Any]) -> bytes:
     """Render a crisp 960x540 PNG Wrapped summary card using Pillow (zero extra deps)."""
+    from PIL import Image, ImageDraw, ImageFont
+
     W, H = 960, 540
     img = Image.new("RGB", (W, H), (9, 14, 26))
     draw = ImageDraw.Draw(img)

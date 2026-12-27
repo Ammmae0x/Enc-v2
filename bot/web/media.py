@@ -13,7 +13,6 @@ from io import BytesIO
 from urllib.parse import quote
 
 from aiohttp import web
-from PIL import Image
 from pyrogram.errors import RPCError
 
 from bot import pyro
@@ -200,6 +199,8 @@ def _thumbnail_candidates(item):
 
 
 def _image_mime(data):
+    from PIL import Image
+
     if not data or len(data) > THUMB_MAX_BYTES:
         return None
     try:

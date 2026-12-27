@@ -109,7 +109,7 @@ def _freeze_mapping(raw: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         return MappingProxyType(dict(raw))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class UploadJobContext:
     """Immutable snapshot of a validated encoded output handed off from Stage 2 to Stage 3."""
 

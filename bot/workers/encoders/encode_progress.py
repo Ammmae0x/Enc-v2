@@ -67,6 +67,31 @@ def _parse_progress_text(text: str) -> float | None:
 class FFmpegProgressState:
     """Encapsulates parsed machine-readable progress emitted by FFmpeg."""
 
+    __slots__ = (
+        '_clock_packet_started',
+        '_last_stderr_time',
+        '_last_stdout_time',
+        '_media_clock_source',
+        '_size_anchor',
+        '_size_baseline',
+        '_size_packet_bytes',
+        '_size_packet_seconds',
+        '_size_packet_source',
+        'bitrate',
+        'fps',
+        'frame',
+        'last_update_time',
+        'out_time',
+        'out_time_ms',
+        'out_time_us',
+        'progress',
+        'raw_fields',
+        'source',
+        'speed_factor',
+        'speed_str',
+        'total_size',
+    )
+
     def __init__(self):
         self.frame: int | None = None
         self.fps: float | None = None
@@ -157,6 +182,10 @@ class FFmpegProgressState:
             self._last_stderr_time = now
             self.source = "stderr"
 
+        if len(key) > 128 or len(val) > 4096:
+            return
+        if key not in self.raw_fields and len(self.raw_fields) >= 64:
+            self.raw_fields.pop(next(iter(self.raw_fields)))
         self.raw_fields[key] = val
         self.last_update_time = time.time()
         valid_clock = False
@@ -237,6 +266,10 @@ class FFmpegProgressState:
 class FFmpegProgressParser:
     """Streaming parser for FFmpeg -progress pipe:1 key=value stream."""
 
+    __slots__ = (
+        '_buffer',
+    )
+
     def __init__(self):
         self._buffer = ""
 
@@ -246,8 +279,9 @@ class FFmpegProgressParser:
         text = chunk.decode("utf-8", errors="replace")
         self._buffer += text
         parsed = []
-        while "\n" in self._buffer:
-            line, self._buffer = self._buffer.split("\n", 1)
+        lines = self._buffer.split("\n")
+        self._buffer = lines.pop()[-16384:]
+        for line in lines:
             line = line.strip()
             if not line or "=" not in line:
                 continue
@@ -271,12 +305,24 @@ class FFmpegProgressParser:
         return parsed
 
 
+_FRAME_RE = re.compile(r"frame=\s*(\d+)")
+_FPS_RE = re.compile(r"fps=\s*([\d\.]+)")
+_TIME_RE = re.compile(r"time=\s*([\d\:\.]+)")
+_SPEED_RE = re.compile(r"speed=\s*([^\s]+)")
+_BITRATE_RE = re.compile(r"bitrate=\s*([^\s]+)")
+_SIZE_RE = re.compile(r"\bL?size=\s*(\d{1,16})\s*kB\b")
+
+
 class StderrProgressParser:
     """Streaming parser for standard FFmpeg stderr progress lines.
 
     Acts as a real-time fallback when stdout is redirected, silenced,
     or starved (e.g. wrapper scripts, subshells, custom commands).
     """
+
+    __slots__ = (
+        '_buffer',
+    )
 
     def __init__(self):
         self._buffer = ""
@@ -287,17 +333,17 @@ class StderrProgressParser:
         text = chunk.decode("utf-8", errors="replace")
         self._buffer += text
         lines = re.split(r"[\r\n]+", self._buffer)
-        self._buffer = lines[-1]
+        self._buffer = lines[-1][-16384:]
 
         updated = False
         for line in lines[:-1]:
             if "frame=" in line and "time=" in line:
-                m_frame = re.search(r"frame=\s*(\d+)", line)
-                m_fps = re.search(r"fps=\s*([\d\.]+)", line)
-                m_time = re.search(r"time=\s*([\d\:\.]+)", line)
-                m_speed = re.search(r"speed=\s*([^\s]+)", line)
-                m_bitrate = re.search(r"bitrate=\s*([^\s]+)", line)
-                m_size = re.search(r"\bL?size=\s*(\d{1,16})\s*kB\b", line)
+                m_frame = _FRAME_RE.search(line)
+                m_fps = _FPS_RE.search(line)
+                m_time = _TIME_RE.search(line)
+                m_speed = _SPEED_RE.search(line)
+                m_bitrate = _BITRATE_RE.search(line)
+                m_size = _SIZE_RE.search(line)
                 state.update("total_size", str(int(m_size.group(1)) * 1024) if m_size else "N/A", source="stderr")
 
                 if m_frame:

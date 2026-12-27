@@ -6,7 +6,6 @@ import unicodedata
 from bot.utils.file_io import temporary_directory
 from pathlib import Path
 
-from PIL import ImageChops, ImageStat
 
 from bot.utils.media_sampling import frame
 
@@ -260,6 +259,8 @@ async def detect(src, name, p, overrides=None, visual=True, *, nsfw_mode="off", 
             return "nsfw", score
     if not visual or result[0] != "general":
         return result
+
+    from PIL import ImageChops, ImageStat
 
     from bot.utils.media_profile import visual_track_seek_window
 

@@ -422,7 +422,9 @@ async def test_screenshot_extract_frame_cleanup_and_cancel_kill(tmp_path):
     out_fail = tmp_path / "fail.jpg"
     proc_fail = MagicMock()
     proc_fail.returncode = 1
-    proc_fail.communicate = AsyncMock(return_value=(b"", b"error"))
+    proc_fail.stdout.read = AsyncMock(return_value=b"")
+    proc_fail.stderr.read = AsyncMock(side_effect=[b"error", b""])
+    proc_fail.wait = AsyncMock(return_value=1)
     failure_candidates = []
 
     async def _failed_process(*args, **kwargs):
@@ -441,6 +443,7 @@ async def test_screenshot_extract_frame_cleanup_and_cancel_kill(tmp_path):
     out_cancel = tmp_path / "cancel.jpg"
     proc_cancel = MagicMock()
     proc_cancel.returncode = None
+    proc_cancel.pid = None
     cancel_candidates = []
 
     def _kill_side_effect():
@@ -454,7 +457,8 @@ async def test_screenshot_extract_frame_cleanup_and_cancel_kill(tmp_path):
 
     proc_cancel.kill = MagicMock(side_effect=_kill_side_effect)
     proc_cancel.wait = AsyncMock(return_value=-9)
-    proc_cancel.communicate = AsyncMock(side_effect=asyncio.CancelledError())
+    proc_cancel.stdout.read = AsyncMock(return_value=b"")
+    proc_cancel.stderr.read = AsyncMock(side_effect=asyncio.CancelledError())
     with patch("asyncio.create_subprocess_exec", new=AsyncMock(side_effect=_cancelled_process)):
         with pytest.raises(asyncio.CancelledError):
             await _extract_frame("in.mkv", 5.0, str(out_cancel))

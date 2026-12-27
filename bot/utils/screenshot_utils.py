@@ -358,58 +358,25 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "-y",
     ])
     args = _wrap_screenshot_ffmpeg_priority(raw_args)
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=15.0)
-        except asyncio.CancelledError:
-            try:
-                if proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
-            except Exception:
-                pass
-            raise
-        except TimeoutError:
-            try:
-                if proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
-            except Exception:
-                pass
-            LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
-            return False
+    from bot.utils.sample_utils import run_subprocess_exec
 
-        if proc.returncode != 0 or not await file_io(os.path.exists, candidate) or await file_io(os.path.getsize, candidate) == 0:
-            if proc.returncode != 0 and stderr_bytes:
-                LOGS.warning(
-                    f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
-                    f"{stderr_bytes.decode('utf-8', errors='replace').strip()}"
-                )
+    try:
+        # Only the JPEG on disk is useful. Bound diagnostic output and keep
+        # draining pipes through cancellation/timeout before deleting it.
+        rc, _, stderr_text = await run_subprocess_exec(
+            args, timeout=15.0, max_stdout=0, max_stderr=65_536,
+        )
+        if rc != 0 or not await file_io(os.path.exists, candidate) or await file_io(os.path.getsize, candidate) == 0:
+            if rc != 0 and stderr_text:
+                LOGS.warning(f"[screenshot_utils] FFmpeg error at {ts:.3f}s: {stderr_text.strip()}")
             return False
 
         await file_io(os.replace, candidate, out_jpg)
         return True
-    except asyncio.CancelledError:
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
-        raise
+    except TimeoutError:
+        LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
+        return False
     except Exception as exc:
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
         LOGS.error(f"[screenshot_utils] FFmpeg process error at {ts}s: {exc}")
         return False
 

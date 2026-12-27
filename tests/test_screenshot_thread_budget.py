@@ -1,5 +1,6 @@
 """Each concurrent screenshot must honor its decoder and filter budget."""
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -13,8 +14,14 @@ async def test_screenshot_caps_decoder_filter_and_encoder(monkeypatch, tmp_path,
     class Process:
         returncode = 0
 
-        async def communicate(self):
-            return b"", b""
+        def __init__(self):
+            self.stdout = AsyncMock()
+            self.stdout.read.return_value = b""
+            self.stderr = AsyncMock()
+            self.stderr.read.return_value = b""
+
+        async def wait(self):
+            return self.returncode
 
     async def process(*args, **kwargs):
         calls.append(args)

@@ -222,7 +222,9 @@ async def test_helper_ffmpeg_cgroup_threads_and_sample_atomic_move(tmp_path):
         # _extract_frame includes -threads
         captured_args = []
         proc = MagicMock(returncode=1)
-        proc.communicate = AsyncMock(return_value=(b"", b"err"))
+        proc.stdout.read = AsyncMock(return_value=b"")
+        proc.stderr.read = AsyncMock(side_effect=[b"err", b""])
+        proc.wait = AsyncMock(return_value=1)
 
         async def _fake_sub(*args, **_kw):
             captured_args.append(list(args))

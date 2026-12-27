@@ -107,10 +107,12 @@ def choose(items, state, *, claim=False):
     if not items:
         return None, None
     meta = state.queue_meta
+    from bot.utils.queue_scheduler import mode, rank as scheduling_rank
+    policy = mode(state)
     grouping = getattr(state, "series_grouping_enabled", False)
     quick = getattr(state, "quick_wins_first", False)
     split = getattr(state, "day_night_size_split", False)
-    if not (grouping or quick or split):
+    if policy == "fifo" and not (grouping or quick or split):
         # With only priority ordering, no secondary lane or advisory marker
         # is needed. Retain the first job on ties without allocating a list
         # of every job in the highest-priority lane.
@@ -154,6 +156,11 @@ def choose(items, state, *, claim=False):
         heads = [min(group, key=lambda t: t[0]) for group in groups.values()]
         heads.sort(key=lambda t: not row_meta(t[1]).get("continue_series"))
         lane = [(k, v) for _, k, v in heads]
+
+    if policy != "fifo":
+        import time
+        now = time.time()
+        return min(lane, key=lambda item: scheduling_rank(row_meta(item[0]), policy, now))
 
     sizes = {
         qid: _positive(row_meta(qid).get("size_bytes")) or float("inf")

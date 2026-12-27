@@ -1,0 +1,75 @@
+"""Shared queue eligibility, scheduling costs and safe operator filters."""
+
+import math
+import time
+from urllib.parse import urlsplit
+
+
+def number(raw):
+    try:
+        value = float(raw)
+        return (
+            value
+            if value > 0 and math.isfinite(value) and not isinstance(raw, bool)
+            else 0
+        )
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def mode(state):
+    value = str(getattr(state, "queue_scheduler", "fifo")).lower()
+    return value if value in ("sjf", "smart_hybrid") else "fifo"
+
+
+def job_host(entry, meta):
+    try:
+        raw = meta.get("yt_url") or entry[2][4][1]
+        if not isinstance(raw, str) or len(raw) > 16384:
+            return ""
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            return ""
+        return (
+            parsed.hostname.rstrip(".")
+            .encode("idna")
+            .decode("ascii")
+            .lower()
+            .removeprefix("www.")
+        )
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, UnicodeError):
+        return ""
+
+
+def cost(meta):
+    from bot.utils.history_utils import bucket_seconds
+
+    seconds = number(meta.get("media_seconds"))
+    size = number(meta.get("size_bytes"))
+    measured = bucket_seconds(
+        seconds, size, meta.get("vcodec") or meta.get("codec"), meta.get("height")
+    )
+    return measured or seconds or size / 1e6 or math.inf
+
+
+def rank(row, policy, now):
+    # Once aged, even unknown sizes precede all unaged peers in this tier.
+    age = (
+        max(0, now - (number(row.get("enqueued_at")) or now))
+        if policy == "smart_hybrid"
+        else 0
+    )
+    if age >= 21600:
+        return (0, -age)
+    if row.get("queue_front"):
+        return (1, 0)
+    return (2, cost(row) / (1 + age / 1800))
+
+
+def stamp_missing(queue, meta, now=None):
+    """Called under queue_lock on first hybrid claim for legacy entries."""
+    stamp = now if now is not None else time.time()
+    for key in queue:
+        old = meta.get(key, {})
+        if isinstance(old, dict) and not number(old.get("enqueued_at")):
+            meta[key] = dict(old, enqueued_at=stamp)

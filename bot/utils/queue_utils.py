@@ -435,7 +435,8 @@ def _estimate_queue_job(meta_map, qid, precomputed):
     return estimate_job_seconds(
         meta.get("media_seconds"),
         preset=meta.get("preset"),
-        codec=meta.get("codec"),
+        codec=meta.get("vcodec") or meta.get("codec"),
+        **({"size_bytes": meta["size_bytes"]} if meta.get("size_bytes") else {}),
         height=meta.get("height"),
         _precomputed=precomputed,
     )
@@ -475,7 +476,7 @@ def estimate_queue_totals(
     counted_jobs = 0
 
     for k in keys:
-        if k in in_flight:
+        if k in in_flight or (isinstance(meta_map.get(k),dict) and meta_map[k].get("host_paused")):
             continue
         counted_jobs += 1
         if k == active_key:

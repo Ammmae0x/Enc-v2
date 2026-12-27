@@ -121,6 +121,9 @@ async def acquire(ctx: tc.TranscodeJob):
         await tc.asyncio.sleep(1.5)
         return
     async with tc.queue_lock:
+        if getattr(tc._bot, "queue_scheduler", "fifo") == "smart_hybrid":
+            from bot.utils.queue_scheduler import stamp_missing
+            stamp_missing(ctx.queue, tc._bot.queue_meta)
         job = (tc.get_next_processable_job(ctx.queue, claim=True)
                if tc._bot.quick_wins_first or tc._bot.series_grouping_enabled else tc.get_next_processable_job(ctx.queue))
         if job[0] is not None:

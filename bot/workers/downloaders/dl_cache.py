@@ -170,6 +170,9 @@ def _next_prefetch_target(active_id):
 
     deadlines = retry_deadlines()
     now = facade.time.time()
+    from bot.utils.queue_scheduler import mode
+    ranked = mode(facade._bot) != "fifo"
+    choices = []
     for k, val in candidates:
         if k == active_id or k in in_flight_uploads or retry_eligible_at(k, deadlines) > now:
             continue
@@ -181,7 +184,18 @@ def _next_prefetch_target(active_id):
             c_uri = None
         if not c_uri:
             c_meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
-            return (k, val), int(c_meta.get("size_bytes") or 0)
+            if c_meta.get("host_paused"):
+                continue
+            if ranked:
+                choices.append((k, val))
+            else:
+                return (k, val), int(c_meta.get("size_bytes") or 0)
+    if choices:
+        from bot.workers.auto.transcode import get_next_processable_job
+        key, entry = get_next_processable_job(dict(choices))
+        if key is not None:
+            row = meta_map.get(key)
+            return (key,entry), int(row.get("size_bytes") or 0) if isinstance(row,dict) else 0
     return None, 0
 
 

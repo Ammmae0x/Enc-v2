@@ -537,8 +537,15 @@ def create_app(token=""):
         )
         return response
 
+    from .queue_bulk import Reviews
+    reviews = Reviews()
+
     async def mutation(request):
         payload = await json_body(request)
+        if request.path == "/api/queue/bulk":
+            info = request.get(RBAC_KEY) or {}
+            actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
+            return web.json_response(await reviews.request(payload, actor, info.get("role","owner")))
         return web.json_response(await api.change(request.path, payload))
 
     async def restore(request):
@@ -872,6 +879,7 @@ def create_app(token=""):
         "queue/sort",
         "queue/dedup",
         "queue/bulk_remove",
+        "queue/bulk",
         "queue/pause",
         "queue/pause_after_current",
         "queue/drain",

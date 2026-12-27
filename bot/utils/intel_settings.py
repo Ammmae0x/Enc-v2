@@ -45,6 +45,7 @@ TOGGLES = [
     "wrapped_report_enabled",
 ]
 ENUMS = {
+    "queue_scheduler": ("fifo", "sjf", "smart_hybrid"),
     "content_classifier_mode": ("off", "detect_only", "auto_tune"),
     "nsfw_visual_mode": ("off", "balanced", "thorough"),
     "visual_diff_spoiler": ("nsfw_only", "always", "off"),
@@ -65,6 +66,7 @@ ENUMS = {
     "studio_auto_sub_mode": ("off", "soft", "hard"),
 }
 PROFILE_PRESERVED = (
+    "queue_scheduler",
     "screenshot_source",
     "contact_sheet_source",
     "hd_video_cover",

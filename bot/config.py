@@ -429,7 +429,7 @@ class Runtime_Config:
         from bot.utils.intel_settings import CONTENT_FLAGS, CONTENT_LIMITS, DEFAULTS, validate
 
         self.__dict__.update(DEFAULTS)
-        for key in (*CONTENT_FLAGS, *CONTENT_LIMITS):
+        for key in (*CONTENT_FLAGS, *CONTENT_LIMITS, "queue_scheduler"):
             value = validate(key, config(key.upper(), default=DEFAULTS[key]))
             setattr(self, key, value)
             setattr(conf, key.upper(), value)

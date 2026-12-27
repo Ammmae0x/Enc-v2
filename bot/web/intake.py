@@ -287,6 +287,8 @@ def _insert_normal_job(key, entry, meta):
     from bot.workers.handlers.queue import _insert_queue_item_with_priority
 
     _insert_queue_item_with_priority(_bot.queue, key, entry, 1, _bot.queue_meta)
+    import time
+    meta.setdefault("enqueued_at", time.time())
     _bot.queue_meta[key] = meta
     bump_queue_version()
 

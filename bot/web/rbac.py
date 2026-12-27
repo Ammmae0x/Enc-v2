@@ -93,6 +93,7 @@ _POST_QUEUE_WRITE = frozenset(
         "/api/queue/sort",
         "/api/queue/dedup",
         "/api/queue/bulk_remove",
+        "/api/queue/bulk",
         "/api/queue/pause",
         "/api/queue/drain",
         "/api/queue/resume",

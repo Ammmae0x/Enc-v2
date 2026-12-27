@@ -143,3 +143,17 @@ The CRF test uses the highlight thread budget for its input decoder and filters,
 - Public video page intake uses a single combined stream when available. It does not use cookies, external downloaders, or separate audio/video stream merging.
 - Custom or hardware FFmpeg presets depend on your installed FFmpeg build and hardware. Start with a software preset if hardware support is uncertain.
 - The bot uses one [wzgram](https://github.com/rjriajul/wzgram) bot session for Telegram commands, callbacks, and transfers. Existing `tele.session` files do not start a separate client.
+
+### Queue scheduling and reviewed actions
+Choose FIFO, SJF or Smart Hybrid under Settings → Intel → Queue. FIFO retains
+legacy preferences. SJF and Smart Hybrid respect priority and episode order.
+Waiting six hours gives a hybrid job precedence over younger jobs in its lane.
+Use `/qfilter host:example.org status:pending`, `/qbulk pause host:example.org`,
+`/qbulk resume status:paused`, `/qbulk dedup preset:default`, or
+`/failed retry transient` (owner). Pausing affects the selected pending jobs only.
+Use `/qundo` within ten minutes for the last queue edit.
+POST `/api/queue/bulk` with the current revision, action (top, pri, pause,
+resume, dedup, retry_transient), optional filters (host, preset, priority, status,
+q) or item ids. For pri include priority (high, normal, low). Review the count,
+then submit the returned review value alone within ten minutes. A conflict
+requires a fresh preview. Retry is restricted to admins and owners.

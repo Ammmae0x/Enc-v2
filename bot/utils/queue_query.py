@@ -222,6 +222,13 @@ def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
     for tok in tokens:
         low = tok.lower()
 
+        if low.startswith(("host:", "domain:", "status:")):
+            key, value = low.split(":", 1)
+            if not value or (key == "status" and value not in ("pending","queued","paused","active")):
+                raise ValueError("Expected host:example.org or status:pending|paused|active")
+            clauses.append({"kind": "status" if key == "status" else "host", "value": value, "raw": tok})
+            continue
+
         if low.startswith("re:"):
             pat_str = tok[3:]
             if not pat_str:
@@ -373,13 +380,19 @@ def match_queue_items(
     m_map = meta_map if isinstance(meta_map, dict) else {}
     in_flight_set = set(in_flight_qids) if in_flight_qids else set()
     matched: list[tuple[int, Any, Any]] = []
+    from bot.utils.queue_scheduler import job_host
     for idx, (key, entry) in enumerate(items):
         if not include_active:
             if idx == 0 or (active_id is not None and key == active_id) or key in in_flight_set:
                 continue
         fname = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else ""
         meta = m_map.get(key) if isinstance(m_map.get(key), dict) else {}
-        if all(_item_matches_clause(idx, fname, meta, c) for c in clauses):
+        status = "active" if key == active_id or key in in_flight_set else "paused" if meta.get("host_paused") else "queued"
+        if all(
+            job_host(entry,meta) == c["value"].removeprefix("www.") if c["kind"] == "host" else
+            (status == c["value"] or (c["value"] == "pending" and status == "queued")) if c["kind"] == "status" else
+            _item_matches_clause(idx, fname, meta, c) for c in clauses
+        ):
             matched.append((idx, key, entry))
     return matched
 
@@ -533,7 +546,7 @@ def clear_queue_undo_snapshot() -> None:
     _COMPLETED_QIDS.clear()
 
 
-def register_qfilter_token(expr: str, user_id: Any, *, reviewed_ids=None) -> str:
+def register_qfilter_token(expr: str, user_id: Any, reviewed_ids=None) -> str:
     """Register compact token for `/qfilter` inline Promote/Remove buttons."""
     now = time.time()
     for k in list(_QFILTER_TOKENS.keys()):

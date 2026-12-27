@@ -794,7 +794,7 @@ class QueueRetryError(RuntimeError):
     """Retried jobs could not be persisted."""
 
 
-async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, int, int]:
+async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot import batch_lock, config_lock
@@ -808,6 +808,11 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
     async with queue_lock, batch_lock, config_lock:
         queue = get_queue()
         failed_list = getattr(_bot, "failed_jobs", None)
+        if selected is not None:
+            from bot.workers.handlers.queue_bulk import QueueRevisionConflict
+            failed_list = [r for r in failed_list or () if id(r) in selected and _failed_item_category(r)[1]]
+            if _bot.queue_version != revision or len(failed_list) != len(selected):
+                raise QueueRevisionConflict("Failures changed")
         if not isinstance(failed_list, list) or not failed_list:
             return 0, 0, 0
 

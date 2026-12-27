@@ -569,7 +569,9 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
         or "maintenance" in getattr(facade._bot, "paused", [])
     ):
         return None, None
-    schedule = any(
+    from bot.utils.queue_scheduler import mode
+
+    schedule = mode(facade._bot) != "fifo" or any(
         getattr(facade._bot, k, False)
         for k in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split")
     )
@@ -584,6 +586,9 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
     for q_id, q_val in queue.items():
+        row = facade._bot.queue_meta.get(q_id)
+        if isinstance(row, dict) and row.get("host_paused"):
+            continue
         if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
             continue
         try:

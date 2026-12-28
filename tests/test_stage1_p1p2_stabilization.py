@@ -420,7 +420,7 @@ async def test_p2_1_mux_failure_and_postmux_validation_record_accurately(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_p2_2_rss_handlers_escape_html_tokens():
+async def test_p2_2_rss_handlers_escape_html_tokens(monkeypatch):
     orig_rss = dict(_bot.rss_dict)
     try:
         owner_id = int(conf.OWNER.split()[0])
@@ -438,6 +438,17 @@ async def test_p2_2_rss_handlers_escape_html_tokens():
             feed=SimpleNamespace(title="SubsPlease <HEVC> & Raw"),
             entries=[{"title": "Show - 01 <1080p> & Dual", "link": "https://nyaa.si/download/1.torrent", "links": []}],
         )
+        # HTML escaping is independent of the real inter-message pacing.
+        # Keep both yields, verify their requested durations, and avoid
+        # sleeping for three seconds against the mocked Telegram transport.
+        real_sleep = asyncio.sleep
+        observed_delays = []
+
+        async def fixture_sleep(delay, *args, **kwargs):
+            observed_delays.append(delay)
+            return await real_sleep(0 if delay in (1, 2) else delay, *args, **kwargs)
+
+        monkeypatch.setattr(manage, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": fixture_sleep}))
         with (
             patch.object(manage, "get_html", AsyncMock(return_value="<rss/>")),
             patch.object(manage, "feedparse", return_value=fake_feed),
@@ -454,6 +465,7 @@ async def test_p2_2_rss_handlers_escape_html_tokens():
         assert "SubsPlease <HEVC> & Raw" in combined
         assert "https://nyaa.si/?page=rss&c=1_2" in combined
         assert "Show - 01 <1080p> & Dual" in combined
+        assert observed_delays == [2, 1]
     finally:
         _bot.rss_dict.clear()
         _bot.rss_dict.update(orig_rss)

@@ -269,7 +269,7 @@ async def test_thing_with_skipped_status_message_falls_back_to_queue_ids():
 
 
 @pytest.mark.asyncio
-async def test_thing_fails_cleanly_when_chat_id_unresolvable():
+async def test_thing_fails_cleanly_when_chat_id_unresolvable(monkeypatch):
     """
     Verify that if chat_id and message_id genuinely cannot be resolved:
     - Does NOT enter an infinite crash/retry loop
@@ -285,6 +285,20 @@ async def test_thing_fails_cleanly_when_chat_id_unresolvable():
     ]
     _bot.paused.clear()
 
+    # This regression checks retirement, not wall-clock pacing. Preserve
+    # the two intended yields while recording the stability/cooldown delays.
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.workers.auto import transcode
+    real_sleep = asyncio.sleep
+    observed = []
+
+    async def fixture_sleep(delay, *args, **kwargs):
+        observed.append(delay)
+        return await real_sleep(0 if delay == 2 else delay, *args, **kwargs)
+
+    monkeypatch.setattr(transcode, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": fixture_sleep}))
     with patch("bot.workers.auto.transcode.tg_gate.send_status_message", AsyncMock(return_value=None)), \
          patch("bot.workers.auto.transcode.save2db", AsyncMock()):
 
@@ -293,6 +307,7 @@ async def test_thing_fails_cleanly_when_chat_id_unresolvable():
 
     # Broken job must have been removed from the queue
     assert bad_q_key not in _bot.queue
+    assert observed.count(2) == 2
 
 
 def test_downloader_and_encoder_with_strict_pyrogram_message():

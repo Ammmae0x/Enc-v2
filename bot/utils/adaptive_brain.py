@@ -7,6 +7,7 @@ import math
 import threading
 import time
 from dataclasses import asdict, dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +71,7 @@ def _ensure_loaded_locked() -> bool:
         if raw is not None and not isinstance(raw, dict):
             raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
-            for k, v in list(raw.items())[:MAX_CALIBRATION_BUCKETS]:
+            for k, v in islice(raw.items(), MAX_CALIBRATION_BUCKETS):
                 if isinstance(k, str) and isinstance(v, dict):
                     _calibration[k] = dict(v)
         _loaded = True

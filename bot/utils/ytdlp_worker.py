@@ -1180,7 +1180,9 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
 
         def dl(self, name, info, subtitle=False, test=False):
             self._last_ranged_throttled = False
-            if mode == "download" and (info.get("is_live") or info.get("live_status") == "is_live"):
+            if mode == "download" and (
+                info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming")
+            ):
                 raise ValueError("Live streams are not supported")
             if (
                 mode == "download"
@@ -1232,13 +1234,15 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
         def process_info(self, info):
             if mode == "extract":
                 return super().process_info(info)
-            if info.get("is_live") or info.get("live_status") == "is_live":
+            if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
                 raise ValueError("Live streams are not supported")
             req_formats = info.get("requested_formats")
             if isinstance(req_formats, (list, tuple)) and req_formats:
                 for fmt in req_formats:
                     if not isinstance(fmt, dict):
                         continue
+                    if fmt.get("is_live") or fmt.get("live_status") in ("is_live", "is_upcoming"):
+                        raise ValueError("Live streams are not supported")
                     f_edge = _effective_short_edge(fmt)
                     if height_cap is not None and f_edge > height_cap:
                         raise ValueError("Stream exceeds intake limits")

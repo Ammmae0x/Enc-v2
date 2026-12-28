@@ -17,7 +17,7 @@ const env = vm.createContext({
  btn: (label,click) => Object.assign(el("button", "", label),{click}),
  req: async url => {throw new Error("Unexpected direct request: "+url);},
  reqSnapshot: (url, signal) => new Promise((resolve,reject)=>requested.push({url,signal,resolve,reject})),
- AbortController, encodeURIComponent, fmtTime:value=>"time:"+value,
+ AbortController, encodeURIComponent, fmtTime:(value,seconds)=>"time:"+value+(seconds?" (seconds)":""),
 });
 vm.runInContext(source.slice(source.indexOf("async function openTimelineModal("), source.indexOf("async function openWrappedModal(")), env);
 const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"],preset:"preset-b",crf:27}, events:[
@@ -124,5 +124,35 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  const notDelivery=env.openTimelineModal("first/id");
  requested[10].resolve({enabled:true,items:[{job_id:"old",events:[{stage:"encoded",history_id:"first/id",duration_ms:444}]}]});
  assert.match(texts(await notDelivery),/No retained timeline/,"non-delivery events cannot establish result identity");
+
+ const chron=env.openTimelineModal("job");
+ requested[11].resolve({enabled:true,items:[{job_id:"job",events:[
+  {stage:"delivered",ts:1700000006,duration_ms:7204125},
+  {stage:"downloaded",ts:1700000001,duration_ms:2500},
+  {stage:"encoded",ts:"1700000003",duration_ms:15},
+  {stage:"qa_checked",ts:1700000003,duration_ms:0}
+ ]}]});
+ const chronText=texts(await chron);
+ assert.ok(chronText.indexOf("downloaded ·") < chronText.indexOf("encoded ·"));
+ assert.ok(chronText.indexOf("encoded ·") < chronText.indexOf("qa_checked ·"),"ties preserve recorded order");
+ assert.ok(chronText.indexOf("qa_checked ·") < chronText.indexOf("delivered ·"));
+ assert.match(chronText,/downloaded · 2\.5s/);
+ assert.match(chronText,/delivered · 2h 0m 4\.125s/);
+ assert.match(chronText,/qa_checked · 0ms/);
+ assert.match(chronText,/time:1700000001 \(seconds\)/);
+ assert.match(chronText,/Chronological order/);
+ const partial=env.openTimelineModal("job");
+ requested[12].resolve({enabled:true,items:[{job_id:"job",events:[
+  {stage:"encoded",ts:1700000005,duration_ms:1e300},
+  {stage:"gallery",ts:-1},
+  {stage:"probed",ts:1700000001,duration_ms:-1}
+ ]}]});
+ const partialText=texts(await partial);
+ assert.ok(partialText.indexOf("encoded ·") < partialText.indexOf("gallery ·"));
+ assert.ok(partialText.indexOf("gallery ·") < partialText.indexOf("probed ·"));
+ assert.match(partialText,/Recorded order/);
+ assert.match(partialText,/Timestamp unavailable/);
+ assert.match(partialText,/encoded · — · RAM/);
+ assert.doesNotMatch(partialText,/time:-1|1e\+300/);
 
 })().catch(error => {console.error(error); process.exitCode=1;});

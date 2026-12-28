@@ -5,11 +5,21 @@ set -uo pipefail
 source scripts/ci_apt_install.sh
 source scripts/ci_python_install.sh
 
+refresh_system_indexes() {
+    local work=${CI_APT_INDEX_DIR:-}
+    if [[ -n "${RUNNER_TEMP:-}" && "$work" == "$RUNNER_TEMP"/enc-apt-index-* &&
+          -d "$work" && ! -L "$work" ]]; then
+        bash scripts/ci_apt_index_refresh.sh ensure "$work"
+    else
+        sudo apt-get -o Acquire::Languages=none update
+    fi
+}
+
 install_system() {
     local start=$SECONDS
     # Translation files contain human-facing descriptions, not dependency
     # metadata. Keep the normal signed package indexes and authentication.
-    sudo apt-get -o Acquire::Languages=none update &&
+    refresh_system_indexes &&
         cached_apt_install
     local status=$?
     printf 'CI dependency timing: system %ss (exit %s)\n' "$((SECONDS - start))" "$status"

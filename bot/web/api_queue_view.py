@@ -234,6 +234,8 @@ def _queue_window(query, protected, stages, cached):
     target = query.get("id")
     anchor = query.get("anchor")
     rows, hosts = [], set()
+    block, block_page, block_end = [], 1, size
+    total = 0
     movable = idle = 0
     for pos, (key, entry) in enumerate(facade._bot.queue.items(), 1):
         meta = facade._bot.queue_meta.get(key)
@@ -253,14 +255,27 @@ def _queue_window(query, protected, stages, cached):
                 continue
             if not matches(entry, meta, stage, query):
                 continue
+            total += 1
+            if total > block_end:
+                block = []
+                block_page += 1
+                block_end += size
             if anchor and facade.identity(key) == anchor:
-                page = len(rows) // size + 1
-        rows.append((pos, key, entry))
+                page = block_page
+            # Keep the current block for an anchor or a clamped final page.
+            # After a requested page without an anchor, only count matches.
+            if anchor or block_page <= page:
+                block.append((pos, key, entry))
+            if block_page == page:
+                rows = block
+        else:
+            rows.append((pos, key, entry))
     result = {}
     if paged:
-        total = len(rows)
-        page = min(page, max(1, (total + size - 1) // size))
-        rows = rows[(page - 1) * size : page * size]
+        last_page = max(1, (total + size - 1) // size)
+        if page > last_page:
+            page = last_page
+            rows = block
         result.update(page=page, page_size=size, total=total, hosts=sorted(hosts),
                       idle_count=idle, movable_start=movable,
                       queue_total=len(facade._bot.queue), scheduler=mode(facade._bot))

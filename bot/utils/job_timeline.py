@@ -119,6 +119,32 @@ def _trim_store_locked(*, cacheable_id: str | None = None, use_cached: bool = Fa
         total -= size + (1 if _jobs else 0)
 
 
+def _normalize_loaded_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Repair malformed legacy containers without touching the backend row."""
+    events = row.get("events")
+    meta = row.get("meta")
+    valid_events = (
+        isinstance(events, list)
+        and len(events) <= MAX_EVENTS_PER_JOB
+        and all(isinstance(event, dict) for event in events)
+    )
+    if valid_events and isinstance(meta, dict):
+        return row
+    # Keep the newest valid events in chronological order. A corrupt legacy
+    # list can be arbitrarily long, so never copy it in full while recovering.
+    if not valid_events:
+        latest = []
+        if isinstance(events, (list, tuple)):
+            for event in reversed(events):
+                if isinstance(event, dict):
+                    latest.append(event)
+                    if len(latest) == MAX_EVENTS_PER_JOB:
+                        break
+        latest.reverse()
+        events = latest
+    return dict(row, events=events, meta=meta if isinstance(meta, dict) else {})
+
+
 def _ensure_loaded_locked() -> bool:
     global _loaded
     if _loaded:
@@ -137,7 +163,7 @@ def _ensure_loaded_locked() -> bool:
             return True
         for row in rows[-MAX_JOBS:]:
             if isinstance(row, dict) and isinstance(row.get("job_id"), str) and row["job_id"]:
-                _jobs[row["job_id"]] = row
+                _jobs[row["job_id"]] = _normalize_loaded_row(row)
                 _owned_sizes.pop(row["job_id"], None)
         _trim_store_locked()
         _loaded = True

@@ -828,10 +828,15 @@ def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
     return dict(entry) if isinstance(entry, dict) else None
 
 
+_SPEED_CODEC_ALIASES = {
+    "libx265": "hevc", "h265": "hevc", "libx264": "h264", "avc": "h264",
+    "libsvtav1": "av1", "libaom-av1": "av1",
+}
+
+
 def _speed_codec(codec):
     value = str(codec or "").lower().strip()
-    return {"libx265":"hevc", "h265":"hevc", "libx264":"h264", "avc":"h264",
-            "libsvtav1":"av1", "libaom-av1":"av1"}.get(value, value)
+    return _SPEED_CODEC_ALIASES.get(value, value)
 
 
 def _matching_speed_values(ewma, bucket, labels):
@@ -857,8 +862,8 @@ def _bucket_prediction(seconds, size, codec, height, *, preset=None):
     duration = _reported_float(seconds) or 0.0
     byte_count = _reported_float(size) or 0.0
     bucket = res_bucket_for_height(height)
-    family = _speed_codec(codec)
     raw_codec = str(codec or "").lower().strip()
+    family = _SPEED_CODEC_ALIASES.get(raw_codec, raw_codec)
     preset_label = str(preset or "").lower().strip()
     if duration > 0.0:
         # Specific preset measurements are more representative than a codec-

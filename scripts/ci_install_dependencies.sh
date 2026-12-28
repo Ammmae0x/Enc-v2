@@ -2,11 +2,12 @@
 # The Python wheels and runtime-only system packages are independent.
 # Keep both install chains fail-closed, while overlapping their wall time.
 set -uo pipefail
+source scripts/ci_apt_install.sh
 
 install_system() {
     local start=$SECONDS
     sudo apt-get update &&
-        sudo apt-get install -y --no-install-recommends ffmpeg mediainfo libmediainfo0v5
+        cached_apt_install
     local status=$?
     printf 'CI dependency timing: system %ss (exit %s)\n' "$((SECONDS - start))" "$status"
     return "$status"

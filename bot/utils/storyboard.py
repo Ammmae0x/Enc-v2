@@ -24,6 +24,8 @@ TAGS_STORE_KEY = "history_manual_tags"
 
 _lock = threading.RLock()
 _commit_lock = threading.Lock()
+# Fixed stripes coalesce identical cache misses without retaining a lock per ID.
+_render_locks = tuple(threading.Lock() for _ in range(8))
 _strips: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
 _manual_tags: dict[str, list[str]] = {}
 _loaded = False
@@ -231,6 +233,27 @@ def get_cached_strip(history_id: str) -> bytes | None:
             return None
         _strips.move_to_end(str(history_id).strip())
         return entry[0]
+
+
+def get_or_render_strip(history_id: str, *, is_known) -> bytes:
+    """Reuse an existing strip; render a cacheable missing strip only once."""
+    cached = get_cached_strip(history_id)
+    if cached is not None:
+        return cached
+    with _render_locks[hash(history_id) % len(_render_locks)]:
+        cached = get_cached_strip(history_id)
+        if cached is not None:
+            return cached
+        known = is_known(history_id)
+        jpeg = generate_placeholder_strip(history_id)
+        if known:
+            # A real strip may have appeared during placeholder generation.
+            with _lock:
+                cached = get_cached_strip(history_id)
+                if cached is not None:
+                    return cached
+                cache_strip(history_id, jpeg)
+        return jpeg
 
 
 def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:

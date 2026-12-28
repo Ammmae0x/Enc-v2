@@ -321,10 +321,13 @@ async function openTimelineModal(jobId, historyResult = null) {
   try {
    const snap = await reqSnapshot("/api/timelines?job_id=" + encodeURIComponent(jobId), controller.signal);
    if (closed || controller.signal.aborted) return;
+   if (!snap || !Array.isArray(snap.items)) throw new Error("Could not load timeline.");
+   if (snap.available === false) throw new Error("Timeline storage is temporarily unavailable. Try again.");
    body.replaceChildren();
-   const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId)));
+   const item = snap.items.find((r) => r && (r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId))));
    if (!item) {
-    body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
+    body.append(el("p", "kpi-meta", snap.enabled ? "No retained timeline for this job yet." : "Timeline recording is off (enable job_timeline_enabled)."));
+    if (snap.enabled) body.append(btn("Retry", load, "btn sm"));
     return dialog;
    }
    // Only confirmed delivery events carry an exact History identity.
@@ -333,9 +336,14 @@ async function openTimelineModal(jobId, historyResult = null) {
    const result = historyResult?.history_id === jobId ? historyResult : null;
    const linkedResult = Boolean(result || item.job_id !== jobId);
    let wholeJob = !linkedResult;
-   const events = Array.isArray(item.events) ? item.events : [];
+   const events = Array.isArray(item.events) ? item.events.filter(ev => ev && typeof ev.stage === "string") : [];
    const appendEvent = ev => {
-    body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
+    const metric = (value, unit) => {
+     if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
+     return Number.isFinite(Number(value)) && Number(value) >= 0 ? value + unit : "—";
+    };
+    const when = ev.ts != null ? " · " + fmtTime(ev.ts) : "";
+    body.append(el("div", "timeline-row", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}`));
    };
    function renderScope() {
     body.replaceChildren();
@@ -457,19 +465,69 @@ async function openWrappedModal(period = "weekly") {
 
 function attachStoryboardHover(targetEl, historyId, actions = null) {
  if (!targetEl || !historyId) return;
- let strip = null, pinned = false;
+ let strip = null, pinned = false, shown = false, state = "idle", notice = null, deadline = null;
+ const clearDeadline = () => {
+  if (deadline !== null) clearTimeout(deadline);
+  deadline = null;
+ };
+ const updateNotice = () => {
+  notice?.remove();
+  notice = null;
+  if (!shown || state === "loaded" || state === "idle") return;
+  notice = el("div", "storyboard-notice");
+  const failed = state === "error";
+  const message = el("p", "kpi-meta", failed ? "Could not load storyboard." : "Loading storyboard…");
+  message.setAttribute("role", failed ? "alert" : "status");
+  notice.append(message);
+  if (failed) notice.append(btn("Retry storyboard", show, "btn xs"));
+  targetEl.append(notice);
+ };
  const show = () => {
+  shown = true;
   if (!strip) {
-   strip = el("img", "storyboard-strip");
-   strip.src = `/api/history/storyboard/${encodeURIComponent(historyId)}`;
-   strip.alt = "History storyboard strip";
-   strip.loading = "lazy";
+   const img = el("img", "storyboard-strip");
+   strip = img;
+   state = "loading";
+   img.alt = "History storyboard strip";
+   img.loading = "lazy";
+   img.addEventListener("load", () => {
+    if (strip !== img) return;
+    clearDeadline();
+    state = "loaded";
+    updateNotice();
+   }, {once:true});
+   img.addEventListener("error", () => {
+    if (strip !== img) return;
+    clearDeadline();
+    img.remove();
+    strip = null;
+    state = "error";
+    updateNotice();
+   }, {once:true});
+   targetEl.append(img);
+   img.src = `/api/history/storyboard/${encodeURIComponent(historyId)}`;
   }
-  if (!strip.parentNode) targetEl.append(strip);
+  if (strip && !strip.parentNode) targetEl.append(strip);
+  if (strip && state === "loading" && deadline === null) {
+   const pending = strip;
+   deadline = setTimeout(() => {
+    if (!shown || strip !== pending || state !== "loading") return;
+    deadline = null;
+    strip = null;
+    pending.removeAttribute("src");
+    pending.remove();
+    state = "error";
+    updateNotice();
+   }, 20000);
+  }
+  updateNotice();
   toggle?.setAttribute("aria-expanded", "true");
  };
  const hide = () => {
+  shown = false;
+  clearDeadline();
   if (strip && strip.parentNode) strip.remove();
+  updateNotice();
   toggle?.setAttribute("aria-expanded", "false");
  };
  const toggle = actions ? btn("Storyboard", () => {

@@ -19,6 +19,7 @@ class Element {
  querySelectorAll(selector) { return selector === "tbody tr" ? all(this).filter(n=>n.tag==="tr") : []; }
  getBoundingClientRect() { return {top:(this.docTop ?? 0)-scrollY,bottom:(this.docBottom ?? 0)-scrollY}; }
  setAttribute(k,v) { this.attributes[k] = v; }
+ removeAttribute(k) {delete this.attributes[k]; delete this[k];}
  addEventListener(k,f) { this.events[k] = f; }
  append(...nodes) { for(const n of nodes){n.remove();n.parentNode=this;this.children.push(n);} }
  prepend(...nodes) { for(const n of nodes.slice().reverse()){n.remove();n.parentNode=this;this.children.unshift(n);} }
@@ -36,6 +37,7 @@ const $ = id => {
  return containers.get(id);
 };
 let watched, exported, refreshes = 0, tableBuilds = 0, kpiBuilds = 0, chartBuilds = 0;
+let timerId=0; const timers=new Map();
 const makeTable = (headers,rows) => {
  tableBuilds++;
  const table = el("div","panel table-wrap");
@@ -46,7 +48,7 @@ const makeTable = (headers,rows) => {
 };
 const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"nsfw"}};
 const env = vm.createContext({
- $,el,makeTable,S:state,document,window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
+ $,el,makeTable,S:state,document,setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:(label,value,meta)=>{kpiBuilds++;return Object.assign(el("div","test-kpi",label),{value,meta})},svgDailyChart:()=>{chartBuilds++;return el("svg")},analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div","secondary-panel"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
@@ -361,6 +363,29 @@ assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
 assert.equal(storyboardButton.attributes["aria-expanded"],"false");
 storyboardJob.events.pointerenter({pointerType:"mouse"});
 assert.equal(withClass(storyboardJob,"storyboard-strip")[0],strip,"desktop hover reuses the existing strip");
+strip.events.error();
+assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
+assert.ok(all(storyboardJob).some(n=>n.text==="Could not load storyboard."));
+const retryStoryboard=all(storyboardJob).find(n=>n.text==="Retry storyboard");
+assert.ok(retryStoryboard);
+retryStoryboard.click();
+const retryStrip=withClass(storyboardJob,"storyboard-strip")[0];
+assert.ok(retryStrip && retryStrip!==strip);
+retryStrip.events.load();
+assert.ok(!all(storyboardJob).some(n=>n.text==="Could not load storyboard."));
+assert.equal(timers.size,0,"successful storyboard load clears deadline");
+retryStrip.events.error();
+all(storyboardJob).find(n=>n.text==="Retry storyboard").click();
+const slowStrip=withClass(storyboardJob,"storyboard-strip")[0];
+assert.ok(slowStrip);
+const [slowId, slowTimeout]=[...timers.entries()][0];
+timers.delete(slowId); slowTimeout();
+assert.equal(slowStrip.src,undefined,"timeout releases old image request");
+assert.ok(all(storyboardJob).some(n=>n.text==="Retry storyboard"));
+slowStrip.events.load();
+assert.ok(all(storyboardJob).some(n=>n.text==="Retry storyboard"),"stale image cannot clear retry UI");
+
+
 storyboardJob.events.pointerleave({pointerType:"mouse"});
 assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
 assert.match(css,/\.storyboard-strip\{[^}]*max-width:100%[^}]*height:auto[^}]*grid-column:1\/-1/,"storyboard strip stays within the mobile card");

@@ -1899,8 +1899,8 @@ def parse_split_args(args_str: str | None) -> tuple[SplitOptions, list[str]]:
                 raise ValueError(f"Missing minutes after {tok}")
             i += 1
             val = float(tokens[i])
-            if val <= 0:
-                raise ValueError("-m minutes must be > 0")
+            if val <= 0 or not math.isfinite(val * 60.0):
+                raise ValueError("-m minutes must be finite and > 0")
             opts.minutes = val
         elif low in ("-ch", "--chapters"):
             opts.by_chapters = True
@@ -1986,13 +1986,28 @@ def build_trim_ffmpeg_args(
     return argv
 
 
+MAX_MANUAL_SPLIT_PARTS = 30
+
+
+class SplitPartLimitError(ValueError):
+    """A manual split exceeds the existing maximum number of output parts."""
+
+    def __init__(self):
+        super().__init__(
+            f"Split would produce more than {MAX_MANUAL_SPLIT_PARTS} parts "
+            f"(>{MAX_MANUAL_SPLIT_PARTS} safety limit). Use larger -m duration."
+        )
+
+
 def compute_split_ranges(
     duration: float,
     *,
     chunk_seconds: float | None = None,
     chapters: list[dict[str, Any]] | None = None,
 ) -> list[tuple[float, float, str]]:
-    """Compute `(start_s, end_s, label)` split ranges by chapters or fixed chunk length."""
+    """Build a manual split plan without exceeding its existing 30-part limit."""
+    if not math.isfinite(duration):
+        return []
     if chapters is not None:
         ranges: list[tuple[float, float, str]] = []
         for idx, ch in enumerate(chapters, start=1):
@@ -2001,17 +2016,23 @@ def compute_split_ranges(
             if duration > 0:
                 en = min(en, duration)
             if en > st + 0.2:
+                if len(ranges) >= MAX_MANUAL_SPLIT_PARTS:
+                    raise SplitPartLimitError()
                 title = sanitize_filename(str(ch.get("title") or f"Chapter_{idx}"))
                 ranges.append((st, en, f"Ch{idx:02d}_{title}"))
         return ranges
 
-    if duration <= 0 or not chunk_seconds or chunk_seconds <= 0:
+    if duration <= 0 or not chunk_seconds or chunk_seconds <= 0 or not math.isfinite(chunk_seconds):
         return []
 
     ranges = []
     cur = 0.0
     part = 1
     while cur < duration:
+        # Reject as soon as another part is needed; previously the handler
+        # rejected only after the complete list had been built on the event loop.
+        if len(ranges) >= MAX_MANUAL_SPLIT_PARTS:
+            raise SplitPartLimitError()
         nxt = min(duration, cur + chunk_seconds)
         if duration - nxt < 3.0:
             nxt = duration

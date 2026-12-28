@@ -7,7 +7,7 @@ from typing import Any
 
 from bot import config_lock
 from bot.utils.preset_utils import persist_override
-from bot.utils.sample_utils import TrimNoVideoFramesError
+from bot.utils.sample_utils import MAX_MANUAL_SPLIT_PARTS, SplitPartLimitError, TrimNoVideoFramesError
 
 
 def _get_active_ffmpeg_template() -> str:
@@ -672,22 +672,22 @@ async def split_cmd(event, args, client):
         if duration <= 0:
             return await facade.edit_message(status_msg, "`Could not determine video duration.`", force=True, min_interval=0.0)
 
-        if opts.by_chapters:
-            if not meta["chapters"]:
-                return await facade.edit_message(status_msg, "`No chapters found in this video for -ch split.`", force=True, min_interval=0.0)
-            ranges = facade.compute_split_ranges(duration, chapters=meta["chapters"])
-        else:
-            ranges = facade.compute_split_ranges(duration, chunk_seconds=float(opts.minutes or 10.0) * 60.0)
+        try:
+            if opts.by_chapters:
+                if not meta["chapters"]:
+                    return await facade.edit_message(status_msg, "`No chapters found in this video for -ch split.`", force=True, min_interval=0.0)
+                ranges = facade.compute_split_ranges(duration, chapters=meta["chapters"])
+            else:
+                ranges = facade.compute_split_ranges(duration, chunk_seconds=float(opts.minutes or 10.0) * 60.0)
+            if len(ranges) > MAX_MANUAL_SPLIT_PARTS:
+                raise SplitPartLimitError()
+        except SplitPartLimitError as err:
+            return await facade.edit_message(
+                status_msg, f"`{err}`", force=True, min_interval=0.0,
+            )
 
         if not ranges:
             return await facade.edit_message(status_msg, "`Nothing to split.`", force=True, min_interval=0.0)
-        if len(ranges) > 30:
-            return await facade.edit_message(
-                status_msg,
-                f"`Split produced {len(ranges)} parts (>30 safety limit). Use larger -m duration.`",
-                force=True,
-                min_interval=0.0,
-            )
 
         src_ext = facade.Path(disp_name or "part.mp4").suffix or ".mkv"
         out_ext = ".mp4" if opts.reencode or src_ext.lower() in (".mp4", ".m4v", ".mov") else src_ext

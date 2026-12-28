@@ -680,8 +680,12 @@ function renderQueue(d) {
  count.textContent = `${items.length} total`;
  const draw = () => {
   const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
-  // Most polls show an unfiltered page. Do not allocate a wrapper for
-  // every job just to discard almost all of them at the page boundary.
+  const mode = S.qPageSize || "all";
+  const limit = mode === "auto" && items.length > 200 ? 100 :
+   (mode === "100" || mode === "250" ? Number(mode) : Infinity);
+  const paginated = Number.isFinite(limit);
+  // Filtered pages retain numeric positions until the page is chosen.
+  // All mode keeps its original one-pass row projection.
   const filtered = Boolean(q || stage !== "all");
   let matches = null;
   if (filtered) {
@@ -689,14 +693,11 @@ function renderQueue(d) {
    items.forEach((it, idx) => {
     if ((stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
         (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q))) {
-     matches.push({ it, idx });
+     matches.push(paginated ? idx : { it, idx });
     }
    });
   }
   const matchCount = matches ? matches.length : items.length;
-  const mode = S.qPageSize || "all";
-  const limit = mode === "auto" && items.length > 200 ? 100 :
-   (mode === "100" || mode === "250" ? Number(mode) : Infinity);
   const pages = Math.max(1, Math.ceil(matchCount / limit));
   let page = S.qPage || 1;
   // Follow the current reader's visible job through background completion
@@ -707,11 +708,11 @@ function renderQueue(d) {
    const anchor = viewport?.anchor?.id || toolbar.pageIds[0];
    const index = Math.max(0, ids.indexOf(anchor));
    // The usual surviving anchor needs only a scan, not a full Map.
-   let found = matches ? matches.findIndex(({ it }) => it.id === anchor) :
+   let found = matches ? matches.findIndex(idx => items[idx].id === anchor) :
     items.findIndex(it => it.id === anchor);
    if (found < 0) {
     const byId = new Map();
-    if (matches) matches.forEach(({ it }, i) => byId.set(it.id, i));
+    if (matches) matches.forEach((idx, i) => byId.set(items[idx].id, i));
     else items.forEach((it, i) => byId.set(it.id, i));
     for (let i = index + 1; found < 0 && i < ids.length; i++) found = byId.get(ids[i]) ?? -1;
     for (let i = index - 1; found < 0 && i >= 0; i--) found = byId.get(ids[i]) ?? -1;
@@ -720,9 +721,9 @@ function renderQueue(d) {
   }
   page = Math.min(pages, Math.max(1, page));
   S.qPage = page; toolbar.explicitPage = false; toolbar.pageCount = pages;
-  const first = Number.isFinite(limit) ? (page - 1) * limit : 0;
-  const list = matches ? (Number.isFinite(limit) ? matches.slice(first, first + limit) : matches) :
-   (Number.isFinite(limit) ? items.slice(first, first + limit) : items).map((it, idx) => ({ it, idx: first + idx }));
+  const first = paginated ? (page - 1) * limit : 0;
+  const list = matches ? (paginated ? matches.slice(first, first + limit).map(idx => ({ it: items[idx], idx })) : matches) :
+   (paginated ? items.slice(first, first + limit) : items).map((it, idx) => ({ it, idx: first + idx }));
   toolbar.pageIds = list.map(({it}) => it.id);
   toolbar.pageLabel.textContent = `Page ${page} of ${pages}`;
   toolbar.pageNav.hidden = pages <= 1;

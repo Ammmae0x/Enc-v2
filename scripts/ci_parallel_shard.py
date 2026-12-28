@@ -81,8 +81,10 @@ def _interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def run(index: int, count: int, pytest_args: list[str], local_workers: int = 2) -> int:
+def run(index: int, count: int, pytest_args: list[str], local_workers: int = 2, strict_host: int = 1) -> int:
     indices = worker_indices(index, count, local_workers)
+    if not 1 <= strict_host <= count:
+        raise ValueError("strict hosted runner out of range")
     partitions = count * local_workers
     parallelism = available_parallelism(local_workers)
     source = Path.cwd()
@@ -107,6 +109,7 @@ def run(index: int, count: int, pytest_args: list[str], local_workers: int = 2) 
                         [sys.executable, "scripts/ci_shard.py", "--index", str(worker),
                          "--count", str(partitions), "--preselect-files",
                          "--local-worker-count", str(local_workers),
+                         "--strict-host-shard", str(strict_host),
                          "--collection-audit-overhead", "11.5", "--report-timing",
                          "--", *pytest_args],
                         cwd=root, env=env, stdout=handle, stderr=subprocess.STDOUT,
@@ -136,16 +139,19 @@ def main() -> int:
     parser.add_argument("--index", type=int, required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--workers", type=int, choices=(2, 3, 4), default=2)
+    parser.add_argument("--strict-host-shard", type=int, default=1)
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
         parser.error("--index must be between 1 and --count")
+    if not 1 <= args.strict_host_shard <= args.count:
+        parser.error("--strict-host-shard must be between 1 and --count")
     pytest_args = args.pytest_args
     if pytest_args and pytest_args[0] == "--":
         pytest_args = pytest_args[1:]
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        return run(args.index, args.count, pytest_args, args.workers)
+        return run(args.index, args.count, pytest_args, args.workers, args.strict_host_shard)
     except KeyboardInterrupt:
         return 130
 

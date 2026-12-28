@@ -147,7 +147,7 @@ jobs:
         run: mkdir -p temp
 
       - name: Run dashboard & Stage 1-4 + Video Intel checks (strict ResourceWarning)
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         run: |
           pytest -q -W error::ResourceWarning \
             tests/test_dashboard.py \
@@ -160,7 +160,7 @@ jobs:
             tests/test_ladder_and_probe.py
 
       - name: Run unit test shard
-        run: python scripts/ci_parallel_shard.py --index ${{ matrix.shard }} --count 7 --workers 4 -- -q
+        run: python scripts/ci_parallel_shard.py --index ${{ matrix.shard }} --count 7 --workers 4 --strict-host-shard 2 -- -q
 
       - name: Seal tested Python environment
         id: seal-python

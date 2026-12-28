@@ -70,7 +70,7 @@ def partition_modules(
 def partition_counts(
     counts: Counter[str], shard_count: int, timings: dict[str, Any] | None = None,
     *, first_shard_overhead: float = 0.0, second_shard_overhead: float = 0.0,
-    first_runner_workers: int = 2,
+    first_runner_workers: int = 2, fixed_overheads: dict[int, float] | None = None,
 ) -> list[set[str]]:
     if shard_count < 1:
         raise ValueError("shard count must be positive")
@@ -82,6 +82,8 @@ def partition_counts(
     loads[0] = first_shard_overhead
     for i in range(1, min(shard_count, first_runner_workers)):
         loads[i] = second_shard_overhead
+    if fixed_overheads is not None:
+        loads = [fixed_overheads.get(i, 0.0) for i in range(shard_count)]
     test_counts = [0] * shard_count
     for module in sorted(counts, key=lambda name: (-weights[name], -counts[name], name)):
         idx = min(range(shard_count), key=lambda i: (loads[i], test_counts[i], i))
@@ -110,6 +112,15 @@ def partition_counts(
     return groups
 
 
+def fixed_runner_overheads(local_workers: int, strict_host: int, strict_seconds: float,
+                           audit_seconds: float) -> dict[int, float]:
+    """Reserve collector and strict-suite costs on the actual hosted runners."""
+    offsets = {0: max(0.0, audit_seconds)}
+    for i in range((strict_host - 1) * local_workers, strict_host * local_workers):
+        offsets[i] = offsets.get(i, 0.0) + strict_seconds
+    return offsets
+
+
 def discover_file_counts(root: Path, timings: dict[str, Any]) -> Counter[str]:
     """Discover default pytest module names, including new unmeasured files."""
     modules = set()
@@ -135,6 +146,7 @@ class ShardPlugin:
         self, shard_index: int, shard_count: int, timings: dict[str, Any] | None = None,
         report_timing: bool = False, *, first_shard_overhead: float = 0.0,
         file_groups: list[set[str]] | None = None, root: Path | None = None,
+        fixed_overheads: dict[int, float] | None = None,
     ):
         if not 1 <= shard_index <= shard_count:
             raise ValueError("shard index must be between 1 and shard count")
@@ -143,6 +155,7 @@ class ShardPlugin:
         self.timings = timings or {}
         self.report_timing = report_timing
         self.first_shard_overhead = first_shard_overhead
+        self.fixed_overheads = fixed_overheads
         self.durations = defaultdict(float)
         self.executed = Counter()
         self.file_groups = file_groups
@@ -206,8 +219,9 @@ class ShardPlugin:
                 f"CI shard {self.index}/{self.count}: {len(selected)} selected tests "
                 f"from {len(selected_modules)} modules ({len(selected) + len(deselected)} {collection_kind} collection)"
             )
-            if self.timings or self.first_shard_overhead:
-                overhead = self.first_shard_overhead if self.index == 1 else 0.0
+            if self.timings or self.first_shard_overhead or self.fixed_overheads:
+                overhead = (self.fixed_overheads.get(self.index - 1, 0.0) if self.fixed_overheads is not None
+                            else self.first_shard_overhead if self.index == 1 else 0.0)
                 reporter.write_line(
                     f"Estimated measured-runtime load: {sum(weights.get(m, 0.0) for m in selected_modules) + overhead:.1f}s"
                 )
@@ -224,7 +238,9 @@ def main() -> int:
     parser.add_argument("--paired-local-workers", action="store_true",
                         help="Legacy alias for --local-worker-count 2")
     parser.add_argument("--local-worker-count", type=int, choices=(1, 2, 3, 4), default=1,
-                        help="Reserve the strict-suite cost on every partition of hosted runner 1")
+                        help="Local partitions per hosted runner")
+    parser.add_argument("--strict-host-shard", type=int, default=1,
+                        help="Hosted runner assigned the separate strict suite")
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
@@ -235,21 +251,23 @@ def main() -> int:
     timings, overhead = load_timing_plan(args.timings)
     root = Path.cwd()
     file_groups = None
+    fixed_overheads = None
     local_workers = max(args.local_worker_count, 2 if args.paired_local_workers else 1)
     if local_workers > 1 and (not args.preselect_files or args.count % local_workers):
         parser.error("Local workers require --preselect-files and an evenly divisible partition count")
+    if not 1 <= args.strict_host_shard <= args.count // local_workers:
+        parser.error("Strict hosted runner index out of range")
+    if args.strict_host_shard != 1 and not args.preselect_files:
+        parser.error("Moving the strict suite requires --preselect-files")
     if args.preselect_files:
         counts = discover_file_counts(root, timings)
         if counts:
-            file_groups = partition_counts(
-                counts, args.count, timings,
-                first_shard_overhead=overhead + max(0.0, args.collection_audit_overhead),
-                second_shard_overhead=overhead if local_workers > 1 else 0.0,
-                first_runner_workers=local_workers,
-            )
+            fixed_overheads = fixed_runner_overheads(local_workers, args.strict_host_shard, overhead,
+                                                     args.collection_audit_overhead)
+            file_groups = partition_counts(counts, args.count, timings, fixed_overheads=fixed_overheads)
     plugin = ShardPlugin(
         args.index, args.count, timings, args.report_timing, first_shard_overhead=overhead,
-        file_groups=file_groups, root=root,
+        file_groups=file_groups, root=root, fixed_overheads=fixed_overheads,
     )
     return int(pytest.main(pytest_args, plugins=[plugin]))
 

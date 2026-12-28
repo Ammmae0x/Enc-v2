@@ -34,6 +34,7 @@ count = int(sys.argv[sys.argv.index("--count") + 1])
 assert count == int(os.environ.get("EXPECTED_COUNT", "14"))
 assert "--preselect-files" in sys.argv and "--report-timing" in sys.argv
 assert int(sys.argv[sys.argv.index("--local-worker-count") + 1]) == count // 7
+assert int(sys.argv[sys.argv.index("--strict-host-shard") + 1]) == int(os.environ.get("STRICT_HOST", "1"))
 assert sys.argv[sys.argv.index("--collection-audit-overhead") + 1] == "11.5"
 # Each partition must own an independent relative output path.
 Path("temp/same-name").write_text(str(index))
@@ -127,3 +128,11 @@ def test_four_workers_run_every_partition_even_on_smaller_runner(repo, monkeypat
         assert f"worker-index={index}" in output
     expected = [5 if str(index) == failed else 0 for index in (9, 10, 11, 12)]
     assert f"exit codes: {expected}" in output
+
+
+
+def test_strict_host_forwarded_to_every_worker(repo, monkeypatch, capfd):
+    monkeypatch.setenv("EXPECTED_COUNT", "28")
+    monkeypatch.setenv("STRICT_HOST", "2")
+    assert run(1, 7, ["-q"], 4, 2) == 0
+    assert "exit codes: [0, 0, 0, 0]" in capfd.readouterr().out

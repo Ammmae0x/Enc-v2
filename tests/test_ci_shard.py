@@ -174,3 +174,40 @@ def test_four_partitions_with_large_fixed_audit_work_all_run_nonempty():
     assert Counter(m for group in groups for m in group) == Counter(counts.keys())
     assert groups == partition_counts(Counter(dict(reversed(list(counts.items())))), 28, timings,
                                       first_shard_overhead=20, second_shard_overhead=8, first_runner_workers=4)
+
+
+
+def test_strict_suite_and_full_collection_can_use_separate_hosted_runners():
+    from scripts.ci_shard import fixed_runner_overheads, partition_counts
+
+    counts = Counter({f"tests/test_{i:03d}.py": 1 for i in range(700)})
+    timings = {m: {"tests": 1, "seconds": 0.4} for m in counts}
+    same_host = fixed_runner_overheads(4, 1, 7.5, 11.5)
+    separate = fixed_runner_overheads(4, 2, 7.5, 11.5)
+    assert same_host == {0: 19.0, 1: 7.5, 2: 7.5, 3: 7.5}
+    assert separate == {0: 11.5, 4: 7.5, 5: 7.5, 6: 7.5, 7: 7.5}
+    old = partition_counts(counts, 28, timings, fixed_overheads=same_host)
+    new = partition_counts(counts, 28, timings, fixed_overheads=separate)
+    assert all(new) and all(old)
+    assert Counter(m for g in new for m in g) == Counter(counts.keys())
+    peak = lambda g, offsets: max(len(group) * 0.4 + offsets.get(i, 0) for i, group in enumerate(g))
+    assert peak(new, separate) < peak(old, same_host)
+
+
+
+def test_reported_estimate_includes_only_the_correct_partition_overhead():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from scripts.ci_shard import fixed_runner_overheads
+
+    module = "tests/test_example.py"
+    reporter = MagicMock()
+    config = SimpleNamespace(hook=MagicMock(), pluginmanager=MagicMock())
+    config.pluginmanager.get_plugin.return_value = reporter
+    groups = [set() for _ in range(8)]
+    groups[4] = {module}
+    plugin = ShardPlugin(5, 8, {module: {"tests": 1, "seconds": 2.0}},
+                         file_groups=groups,
+                         fixed_overheads=fixed_runner_overheads(4, 2, 7.5, 11.5))
+    plugin.pytest_collection_modifyitems(config, [SimpleNamespace(nodeid=module + "::test_a")])
+    reporter.write_line.assert_any_call("Estimated measured-runtime load: 9.5s")

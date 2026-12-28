@@ -161,3 +161,28 @@ def test_rollup_backfill_never_persists_unfinished_attempts(monkeypatch):
     result = history_utils.ensure_history_dict(now_ts=NOW.timestamp())
     assert len(result["records"]) == 1
     assert result["daily_history"][TODAY] == {"jobs": 1, "input_bytes": 1000, "output_bytes": 400}
+
+
+def test_future_rollup_cannot_evict_valid_retained_day(monkeypatch):
+    monkeypatch.setattr(history_utils, "get_display_tz", lambda: TZ)
+    totals = {"jobs": 1, "input_bytes": 1000, "output_bytes": 400}
+    valid = {(NOW.date() - timedelta(days=i)).isoformat(): dict(totals) for i in range(90)}
+    tomorrow = (NOW.date() + timedelta(days=1)).isoformat()
+    restored = {**valid, tomorrow: {"jobs": 999, "input_bytes": 999999, "output_bytes": 1}}
+    assert history_utils.prune_daily_history(restored, now_ts=NOW.timestamp()) == valid
+    assert tomorrow in restored
+
+
+@pytest.mark.parametrize("legacy_format", ["mapping", "list", "midnight"])
+def test_reconciliation_rejects_future_legacy_rollups(monkeypatch, legacy_format):
+    monkeypatch.setattr(history_utils, "get_display_tz", lambda: TZ)
+    tomorrow = NOW + timedelta(days=1)
+    future_key = tomorrow.date().isoformat()
+    totals = {"jobs": 999, "input_bytes": 999999, "output_bytes": 1}
+    legacy = {
+        "mapping": {future_key: totals},
+        "list": [{"date": future_key, **totals}],
+        "midnight": {"midnight": tomorrow.replace(hour=0).timestamp(), **totals},
+    }[legacy_format]
+    result = history_utils._reconcile_daily_history({}, [record(NOW.timestamp())], legacy, now_ts=NOW.timestamp())
+    assert result == {TODAY: {"jobs": 1, "input_bytes": 1000, "output_bytes": 400}}

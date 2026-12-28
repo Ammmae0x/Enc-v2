@@ -120,10 +120,12 @@ def prune_daily_history(
     )
     span = max(1, int(keep_days))
     cutoff = (ref_dt.date() - timedelta(days=span - 1)).isoformat()
+    latest = ref_dt.date().isoformat()
     cleaned: dict[str, dict[str, int]] = {}
     for raw_k, raw_v in daily_history.items():
         key = _normalize_day_key(raw_k)
-        if not key or not isinstance(raw_v, dict) or key < cutoff:
+        # Future-dated legacy rollups must not displace legitimate retained days.
+        if not key or not isinstance(raw_v, dict) or not cutoff <= key <= latest:
             continue
         cleaned[key] = {
             "jobs": _coerce_nonneg_int(raw_v.get("jobs")),
@@ -207,7 +209,7 @@ def _backfill_daily_history(
             if isinstance(d_entry, dict) and isinstance(d_entry.get("date"), str):
                 _merge_legacy_day(d_entry["date"], d_entry)
 
-    return prune_daily_history(rollup, now_ts=now_ts)
+    return prune_daily_history(rollup, now_ts=end)
 
 
 def _reconcile_daily_history(existing, records, legacy_daily, *, now_ts=None):

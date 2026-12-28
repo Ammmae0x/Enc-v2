@@ -999,8 +999,8 @@ async def test_med17_storyboard_cache_pollution_and_tag_summary_history_id(monke
 
     monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
     monkeypatch.setattr(
-        "bot.utils.history_utils.dashboard_history_snapshot",
-        lambda: {"records": []},
+        "bot.utils.history_utils.history_records_snapshot",
+        lambda: [],
     )
     async with TestClient(TestServer(create_app(SECRET))) as client:
         for i in range(storyboard.MAX_CACHE_ITEMS + 5):

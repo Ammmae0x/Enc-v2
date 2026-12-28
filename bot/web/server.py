@@ -793,8 +793,11 @@ def create_app(token=""):
         if not storyboard.is_enabled():
             raise web.HTTPNotFound()
         def _is_known_history_id(target_id: str) -> bool:
-            records = history_utils.dashboard_history_snapshot().get("records") or []
-            for rec in records:
+            # Membership needs only a stable row view, not daily/lifetime
+            # rollups. History appends newest last and typical requests
+            # refer to recent results; avoid hashing older rows first.
+            records = history_utils.history_records_snapshot()
+            for rec in reversed(records):
                 if not isinstance(rec, dict):
                     continue
                 rid = str(rec.get("history_id") or "").strip() or media.history_id(rec)

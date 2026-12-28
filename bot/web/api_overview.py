@@ -324,7 +324,7 @@ def overview():
             "name": active_pre["name"],
             "summary": active_pre["summary"],
         },
-        "quarantine_count": len(facade.quarantine_utils.held_rows()),
+        "quarantine_count": facade.quarantine_utils.held_count(),
         "error_ring_count": len(facade.log_utils.get_recent_error_logs(limit=100)),
         "uptime_seconds": round(max(0.0, facade.time.time() - facade.botStartTime), 1),
         "stages": stages,

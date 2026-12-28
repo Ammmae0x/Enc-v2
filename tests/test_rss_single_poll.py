@@ -28,6 +28,19 @@ def running_feed(monkeypatch):
     monkeypatch.setattr(rss_utils, "release_pause_lease", AsyncMock())
     monkeypatch.setattr(rss_utils, "save2db2", AsyncMock(return_value=True))
     monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda url, **kw: url))
+    # Poll ownership and cursor persistence are under test, not wall-clock
+    # delivery pacing. Preserve the yield and check the requested delay in
+    # each scenario; leave all other asyncio calls and modules untouched.
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def fixture_sleep(delay, *args, **kwargs):
+        delays.append(delay)
+        return await real_sleep(0 if delay == 1 else delay, *args, **kwargs)
+
+    monkeypatch.setattr(
+        rss_utils, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": fixture_sleep})
+    )
     started, release = asyncio.Event(), asyncio.Event()
 
     async def deliver(*args):
@@ -37,11 +50,11 @@ def running_feed(monkeypatch):
 
     send = AsyncMock(side_effect=deliver)
     monkeypatch.setattr(rss_utils, "send_rss", send)
-    return started, release, send, new
+    return started, release, send, new, delays
 
 
 async def test_overlapping_monitor_does_not_deliver_same_entry_twice(running_feed):
-    started, release, send, new = running_feed
+    started, release, send, new, delays = running_feed
     first = asyncio.create_task(rss_utils.rss_monitor())
     try:
         await asyncio.wait_for(started.wait(), 2)
@@ -51,10 +64,11 @@ async def test_overlapping_monitor_does_not_deliver_same_entry_twice(running_fee
         release.set()
         await first
     assert _bot.rss_dict["Feed"]["last_feed"] == new
+    assert delays == [1]
 
 
 async def test_dashboard_reports_running_scheduled_poll_and_does_not_start_another(running_feed):
-    started, release, send, new = running_feed
+    started, release, send, new, delays = running_feed
     first = asyncio.create_task(rss_utils.rss_monitor())
     try:
         await asyncio.wait_for(started.wait(), 2)
@@ -69,10 +83,11 @@ async def test_dashboard_reports_running_scheduled_poll_and_does_not_start_anoth
         if intake._rss_check_task is not None:
             await intake._rss_check_task
     assert _bot.rss_dict["Feed"]["last_feed"] == new
+    assert delays == [1]
 
 
 async def test_poll_lock_releases_on_cancellation(running_feed):
-    started, release, send, new = running_feed
+    started, release, send, new, delays = running_feed
     first = asyncio.create_task(rss_utils.rss_monitor())
     await asyncio.wait_for(started.wait(), 2)
     first.cancel()
@@ -81,12 +96,13 @@ async def test_poll_lock_releases_on_cancellation(running_feed):
     release.set()
     await asyncio.wait_for(rss_utils.rss_monitor(), 3)
     assert _bot.rss_dict["Feed"]["last_feed"] == new
+    assert delays == [1]
     assert send.await_count == 2
 
 
 async def test_two_manual_checks_waiting_for_feed_lock_start_once(running_feed):
     from bot import rss_dict_lock
-    started, release, send, _ = running_feed
+    started, release, send, _, delays = running_feed
     async with rss_dict_lock:
         first = asyncio.create_task(intake.rss_action("check", {}))
         second = asyncio.create_task(intake.rss_action("check", {}))
@@ -100,11 +116,12 @@ async def test_two_manual_checks_waiting_for_feed_lock_start_once(running_feed):
         release.set()
         if intake._rss_check_task is not None:
             await intake._rss_check_task
+    assert delays == [1]
 
 
 async def test_idempotent_dashboard_resume_during_delivery_keeps_cursor(running_feed, monkeypatch):
     from bot.utils import db_utils
-    started, release, send, new = running_feed
+    started, release, send, new, delays = running_feed
     monkeypatch.setattr(intake, "_resume_rss_scheduler", lambda: None)
     save = AsyncMock(return_value=True)
     monkeypatch.setattr(db_utils, "save2db2", save)
@@ -118,13 +135,16 @@ async def test_idempotent_dashboard_resume_during_delivery_keeps_cursor(running_
         release.set()
         await poll
     assert _bot.rss_dict["Feed"]["last_feed"] == new
+    assert delays == [1]
     save.assert_not_awaited()
     await rss_utils.rss_monitor()
     send.assert_awaited_once()
     assert original["last_feed"] != new
+    assert delays == [1]
 
 
 async def test_idempotent_pause_keeps_existing_feed_snapshot(running_feed, monkeypatch):
+    *_, delays = running_feed
     from bot.utils import db_utils
     save = AsyncMock(return_value=True)
     monkeypatch.setattr(db_utils, "save2db2", save)
@@ -134,3 +154,4 @@ async def test_idempotent_pause_keeps_existing_feed_snapshot(running_feed, monke
     assert result["ok"] and result["paused"]
     assert _bot.rss_dict["Feed"] is original
     save.assert_not_awaited()
+    assert delays == []

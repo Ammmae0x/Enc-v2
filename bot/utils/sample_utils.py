@@ -379,7 +379,7 @@ def _parse_trim_spec(raw: str) -> tuple[float, float]:
     if len(vals) == 1:
         vals.append(vals[0])
     s_pct, e_pct = vals
-    if s_pct < 0 or e_pct < 0 or (s_pct + e_pct) >= 95.0:
+    if not all(math.isfinite(v) for v in vals) or s_pct < 0 or e_pct < 0 or (s_pct + e_pct) >= 95.0:
         raise ValueError(f"Trim percentages out of range (0 <= start+end < 95): {raw!r}")
     return s_pct, e_pct
 
@@ -412,8 +412,8 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
 
         if low in ("-t", "--total"):
             val = float(_next_val(tok))
-            if val <= 0:
-                raise ValueError("-t must be > 0 seconds")
+            if not math.isfinite(val) or val <= 0:
+                raise ValueError("-t must be finite and > 0 seconds")
             opts.total_duration = min(300.0, max(5.0, val))
         elif low in ("-n", "--segments"):
             val = int(_next_val(tok))
@@ -422,8 +422,8 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
             opts.segments = val
         elif low in ("-c", "--clip"):
             val = float(_next_val(tok))
-            if val < 1.0 or val > 60.0:
-                raise ValueError("-c must be between 1 and 60 seconds")
+            if not math.isfinite(val) or not 1.0 <= val <= 60.0:
+                raise ValueError("-c must be between 1 and 60 finite seconds")
             opts.clip_duration = val
         elif low in ("-trim", "--trim", "-skip"):
             opts.trim_start_pct, opts.trim_end_pct = _parse_trim_spec(_next_val(tok))
@@ -483,7 +483,10 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
                         opts.auto_min_duration = -1
                     else:
                         try:
-                            val = int(round(float(raw_arg.rstrip("s"))))
+                            seconds = float(raw_arg.rstrip("s"))
+                            if not math.isfinite(seconds):
+                                raise ValueError("duration must be finite")
+                            val = int(round(seconds))
                         except ValueError as exc:
                             raise ValueError(
                                 f"Invalid duration for -auto min: {tokens[i + 2]!r}"
@@ -1103,12 +1106,18 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
             if i + 1 >= len(tokens):
                 raise ValueError(f"Missing value after {tok}")
             i += 1
-            clip_s = max(2.0, min(20.0, float(tokens[i])))
+            clip_s = float(tokens[i])
+            if not math.isfinite(clip_s):
+                raise ValueError("-d clip seconds must be finite")
+            clip_s = max(2.0, min(20.0, clip_s))
         elif low in ("-t", "--total"):
             if i + 1 >= len(tokens):
                 raise ValueError(f"Missing value after {tok}")
             i += 1
-            total_s = max(4.0, min(45.0, float(tokens[i])))
+            total_s = float(tokens[i])
+            if not math.isfinite(total_s):
+                raise ValueError("-t total seconds must be finite")
+            total_s = max(4.0, min(45.0, total_s))
             clip_s = max(2.0, total_s / max(1, points))
         elif low in ("-pre", "--preset"):
             if i + 1 >= len(tokens):

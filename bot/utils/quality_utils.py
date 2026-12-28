@@ -20,7 +20,7 @@ from bot.utils.media_profile import (
     visual_track_seek_window,
     visual_track_start_offset,
 )
-from bot.utils.media_sampling import frame, run
+from bot.utils.media_sampling import FrameUnavailable, frame, run
 
 LOG = logging.getLogger(__name__)
 
@@ -533,6 +533,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
         # Pick the earlier middle sample on a tie, without an extra FFmpeg pass.
         preview_row = (count - 1) // 2
         midpoint = []
+        missing_rows = set()
         profiles = await asyncio.gather(probe_media_profile(src), probe_media_profile(out))
         source_offset = source_trim_offset(info)
         source_start, output_start, visible_duration = _comparison_window(*profiles, d, source_offset)
@@ -550,9 +551,24 @@ async def visual(src, out, d, info, client, requester, conf, s):
                     f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
                 )
                 for row in range(count):
+                    if row in missing_rows:
+                        continue
                     f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
                     t = start + visible_duration * f
-                    image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
+                    try:
+                        image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
+                    except FrameUnavailable:
+                        # An empty but successful FFmpeg seek can happen with
+                        # sparse pictures or inaccurate duration metadata.
+                        # Never substitute a different timestamp or show a
+                        # one-sided comparison as if the pair were aligned.
+                        missing_rows.add(row)
+                        y = 32 + row * (height + 12)
+                        draw.rectangle((3, y, canvas.width - 4, y + height + 11), fill="#10151b")
+                        for side, origin in enumerate((source_start, output_start)):
+                            draw.text((side * (width + 6) + 3, y),
+                                      f"Unavailable at {origin + visible_duration * f:.1f}s")
+                        continue
                     try:
                         if row == preview_row and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
                             saved_frame = image.copy()
@@ -565,7 +581,12 @@ async def visual(src, out, d, info, client, requester, conf, s):
                         draw.text((x, 32 + row * (height + 12)), f"{t:.1f}s")
                     finally:
                         image.close()
-            if len(midpoint) == 2:
+            if len(missing_rows) == count:
+                LOG.warning("Visual diff skipped: no matched frame pairs")
+                return
+            if missing_rows:
+                LOG.info("Visual diff: %d/%d matched frame pairs", count - len(missing_rows), count)
+            if len(midpoint) == 2 and preview_row not in missing_rows:
                 from bot.web.media import save_midpoint
 
                 await save_midpoint(src, out, d, midpoint, source_offset=source_offset)
@@ -602,6 +623,8 @@ async def visual(src, out, d, info, client, requester, conf, s):
             f"{a['size_bytes'] / 1e6:.1f} → {b['size_bytes'] / 1e6:.1f} MB ({savings:.1f}% saved)\n"
             f"Bitrate {(b['bitrate_bps'] - a['bitrate_bps']) / 1000:+.0f} kb/s"
         )
+        if missing_rows:
+            caption += f"\n{count - len(missing_rows)}/{count} frame pairs available"
         for key in ("ssim", "psnr"):
             if info.get(key) is not None:
                 caption += f" · {key.upper()} {info[key]}"

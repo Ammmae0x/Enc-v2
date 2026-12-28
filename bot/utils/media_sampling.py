@@ -250,6 +250,10 @@ def display_frame_scale(max_width: int, max_height: int, *, allow_upscale: bool 
     return f"scale=w='{w}':h='{h}',setsar=1"
 
 
+class FrameUnavailable(FileNotFoundError):
+    """FFmpeg completed a still extraction without producing a frame."""
+
+
 async def frame(src, t, path, width=320):
     await run(
         "-ss",
@@ -269,8 +273,11 @@ async def frame(src, t, path, width=320):
     def _load_rgb():
         from PIL import Image
 
-        with Image.open(path) as im:
-            return im.convert("RGB")
+        try:
+            with Image.open(path) as im:
+                return im.convert("RGB")
+        except FileNotFoundError as exc:
+            raise FrameUnavailable("No decoded picture at requested sample time") from exc
 
     return await file_io(_load_rgb)
 

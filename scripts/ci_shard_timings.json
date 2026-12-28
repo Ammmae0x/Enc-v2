@@ -2198,7 +2198,7 @@
       "tests": 4
     },
     "tests/test_smart_preencode_trio.py": {
-      "seconds": 6.662,
+      "seconds": 1.328,
       "tests": 15
     },
     "tests/test_smart_thumbnail_local_lifecycle.py": {
@@ -2410,7 +2410,7 @@
       "tests": 11
     },
     "tests/test_subprocess_pipe_cancellation.py": {
-      "seconds": 8.671,
+      "seconds": 1.156,
       "tests": 12
     },
     "tests/test_subtitle_font_capture_bounds.py": {

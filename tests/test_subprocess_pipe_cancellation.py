@@ -1,5 +1,6 @@
 import asyncio
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,9 @@ async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, p
     children = []
     read_started = asyncio.Event()
     release_reader = asyncio.Event()
+    pipe_full = asyncio.Event()
+    timeout_calls = []
+    real_wait_for = asyncio.wait_for
     spawn = asyncio.create_subprocess_exec
     original_reads = []
 
@@ -40,11 +44,32 @@ async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, p
         sys.executable, "-u", "-c",
         f"import os,time; os.write({descriptor},b'x'*1048576); time.sleep(60)"
     ]
+    async def timeout_after_backpressure(waiter, timeout):
+        # Exercise a REAL asyncio deadline after the pipe is demonstrably
+        # full, not after a fixed two-second guess about scheduling speed.
+        timeout_calls.append(timeout)
+        await real_wait_for(pipe_full.wait(), timeout=5)
+        return await real_wait_for(waiter, timeout=0.05)
+
+    async def timed_shell():
+        shell_task = asyncio.create_task(enshell(command))
+        try:
+            return await timeout_after_backpressure(shell_task, 2)
+        finally:
+            if not shell_task.done():
+                shell_task.cancel()
+                await asyncio.gather(shell_task, return_exceptions=True)
+
     if runner == "shell":
-        operation = enshell(command)
-        if interruption == "timeout":
-            operation = asyncio.wait_for(operation, timeout=2)
+        operation = timed_shell() if interruption == "timeout" else enshell(command)
     else:
+        if interruption == "timeout":
+            # Only the sample helper's wait_for is adapted; the real
+            # timeout/cancellation, subprocess, pipes and reaping all run.
+            monkeypatch.setattr(
+                sample_utils, "asyncio",
+                SimpleNamespace(**{**vars(asyncio), "wait_for": timeout_after_backpressure}),
+            )
         operation = sample_utils.run_subprocess_exec(
             command, timeout=2 if interruption == "timeout" else 300
         )
@@ -57,6 +82,7 @@ async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, p
             while len(getattr(proc, pipe)._buffer) < 2048:
                 await asyncio.sleep(.01)
         if interruption == "timeout":
+            pipe_full.set()
             async with asyncio.timeout(5):
                 while proc.returncode is None:
                     await asyncio.sleep(.01)
@@ -73,6 +99,7 @@ async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, p
         with pytest.raises(TimeoutError if interruption == "timeout" else asyncio.CancelledError):
             await task
         assert proc.returncode is not None
+        assert timeout_calls == ([2] if interruption == "timeout" else [])
         assert proc.stdout.at_eof()
         assert proc.stderr.at_eof()
     finally:

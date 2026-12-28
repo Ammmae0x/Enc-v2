@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import shutil
 import struct
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -42,10 +44,11 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
 
-@pytest.fixture
-def bitmap():
+@pytest.fixture(scope="module")
+def bitmap_template(tmp_path_factory):
     # One 2x2 HDMV PGS object, then an empty presentation at 0.5s.
-    with open("sub.sup", "wb") as f:
+    root = tmp_path_factory.mktemp("bitmap_template")
+    with (root / "sub.sup").open("wb") as f:
 
         def segment(kind, payload, timestamp=0):
             data = bytes.fromhex(payload)
@@ -58,13 +61,13 @@ def bitmap():
         segment(128, "")
         segment(22, "0140 00f0 10 0001 00 00 00 00", 45000)
         segment(128, "", 45000)
-    return run(
+    streams = run(
         FF
         + VIDEO
         + SINE
         + [
             "-i",
-            "sub.sup",
+            str(root / "sub.sup"),
             "-map",
             "0",
             "-map",
@@ -73,9 +76,21 @@ def bitmap():
             "2",
             "-c:s",
             "copy",
-            "src.mkv",
+            str(root / "src.mkv"),
         ]
     )
+
+    return root, streams
+
+
+@pytest.fixture
+def bitmap(bitmap_template, tmp_path):
+    # The actual mux/encode assertions still run in each workspace; only
+    # identical synthetic fixture creation is shared.
+    root, streams = bitmap_template
+    for name in ("sub.sup", "src.mkv"):
+        shutil.copyfile(root / name, tmp_path / name)
+    return deepcopy(streams)
 
 
 @pytest.mark.parametrize("layout", ["5.1", "7.1"])
@@ -238,8 +253,9 @@ def test_watermark_audio_first_stream_order():
     assert [st["codec_type"] for st in run(cmd)] == ["audio", "video"]
 
 
-@pytest.fixture
-def hdr():
+@pytest.fixture(scope="module")
+def hdr_template(tmp_path_factory):
+    path = tmp_path_factory.mktemp("hdr_template") / "hdr.mkv"
     run(
         FF
         + VIDEO
@@ -250,9 +266,16 @@ def hdr():
             "ffv1",
             "-color_trc",
             "smpte2084",
-            "hdr.mkv",
+            str(path),
         ]
     )
+
+    return path
+
+
+@pytest.fixture
+def hdr(hdr_template, tmp_path):
+    shutil.copyfile(hdr_template, tmp_path / "hdr.mkv")
 
 
 async def test_retry_metrics_crop_and_unknown_hdr(hdr, monkeypatch):

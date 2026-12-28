@@ -121,14 +121,18 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
 
     stdout_task = asyncio.create_task(_read_stdout())
     stderr_task = asyncio.create_task(_read_stderr())
+    exit_task = asyncio.create_task(process.wait())
+    readers_and_exit = asyncio.gather(stdout_task, stderr_task, exit_task)
     try:
-        await asyncio.gather(stdout_task, stderr_task)
-        await process.wait()
+        await asyncio.shield(readers_and_exit)
     except BaseException:
-        for task in (stdout_task, stderr_task):
-            task.cancel()
-        await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
-        await reap_child(process, drain=True)
+        # Keep the bounded readers draining while the child group stops.
+        # Cancelling them first can leave a full pipe and lose the transport
+        # cleanup on repeated cancellation.
+        await reap_child(
+            process, readers=(stdout_task, stderr_task, readers_and_exit),
+            exit_task=exit_task,
+        )
         raise
     return (process, stdout_buf.decode(errors="replace"), stderr_buf.decode(errors="replace"))
 

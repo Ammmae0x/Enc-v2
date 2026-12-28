@@ -3,6 +3,7 @@
 # Keep both install chains fail-closed, while overlapping their wall time.
 set -uo pipefail
 source scripts/ci_apt_install.sh
+source scripts/ci_python_install.sh
 
 install_system() {
     local start=$SECONDS
@@ -17,9 +18,7 @@ install_system() {
 
 install_python() {
     local start=$SECONDS
-    # setup-python provides pip; setuptools is already constrained in
-    # requirements.txt. Resolve once instead of doing a separate upgrade.
-    python -m pip --disable-pip-version-check install -r requirements.txt pytest pytest-asyncio
+    ci_python_install
     local status=$?
     printf 'CI dependency timing: python %ss (exit %s)\n' "$((SECONDS - start))" "$status"
     return "$status"

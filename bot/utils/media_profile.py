@@ -370,7 +370,16 @@ async def cached_media_profile(path: str) -> dict[str, Any] | None:
     runner = getattr(_os_utils, "enshell", None)
     tag = 0 if getattr(runner, "__module__", None) == _os_utils.__name__ else id(runner)
     key = await file_io(_cache_key, raw_path, tag)
-    return _PROFILE_CACHE.get(key) if key is not None else None
+    if key is None:
+        return None
+    # A cache-only consumer is still a real access. Keep the hot profile
+    # recent just as probe_media_profile does, without starting any probe.
+    try:
+        profile = _PROFILE_CACHE[key]
+        _PROFILE_CACHE.move_to_end(key)
+    except KeyError:
+        return None
+    return profile
 
 
 async def probe_media_profile(

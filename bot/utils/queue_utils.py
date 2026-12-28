@@ -495,6 +495,16 @@ def estimate_queue_totals(
         if is_approx:
             any_approx = True
 
+    # Individually finite legacy estimates can still overflow in aggregate.
+    # Keep the queue and its per-job results available without inventing a total.
+    if not math.isfinite(total_s):
+        return {
+            "total_eta_s": None,
+            "eta_str": "N/A",
+            "finish_clock": "N/A",
+            "approx": True,
+            "job_count": counted_jobs,
+        }
     total_int = max(0, int(round(total_s)))
     win_cfg = getattr(_bot, "encode_window", None)
     finish_clk = project_finish_clock_with_window(total_int, window_cfg=win_cfg)
@@ -656,7 +666,8 @@ async def get_queue_msg(page: int | None = None):
             queue_snap, _precomputed=_precomp, _estimated_jobs=estimated_jobs,
             _retain_estimate_ids=retain_estimate_ids,
         )
-        prefix_approx = "~" if q_totals["approx"] else ""
+        prefix_approx = "~" if q_totals["approx"] and q_totals["eta_str"] != "N/A" else ""
+        finish_prefix = "" if q_totals["finish_clock"] == "N/A" else "~"
         upload_line = (
             f"<b>📤 Uploading (Stage 3):</b> <code>{uploading_count}</code>\n"
             if uploading_count > 0
@@ -666,7 +677,7 @@ async def get_queue_msg(page: int | None = None):
             f"<b>📋 Encoding Queue</b> (<code>{total_pending}</code> pending)\n"
             f"{upload_line}"
             f"<b>⏳ Queue ETA:</b> <code>{prefix_approx}{html_escape(q_totals['eta_str'])}</code> "
-            f"(All finish ~<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
+            f"(All finish {finish_prefix}<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
         )
         footer = f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
         if total_pending <= STATUS_LIMIT:
@@ -710,7 +721,10 @@ async def get_queue_msg(page: int | None = None):
                 _running_s += p_est
                 if index < slice_start:
                     continue
-                p_clk = project_finish_clock_with_window(int(round(_running_s)), window_cfg=_win_cfg)
+                p_clk = (
+                    project_finish_clock_with_window(int(round(_running_s)), window_cfg=_win_cfg)
+                    if math.isfinite(_running_s) else "N/A"
+                )
                 cum_eta_by_qid[pk] = (max(0, int(round(p_est))), p_clk, bool(p_appx))
         except Exception:
             cum_eta_by_qid = {}
@@ -764,7 +778,7 @@ async def get_queue_msg(page: int | None = None):
                 e_pref = "~" if e_appx else ""
                 eta_suffix = (
                     f" | <b>ETA:</b> <code>{e_pref}{html_escape(_format_stdr(e_sec))}</code> "
-                    f"(<code>~{html_escape(e_clk)}</code>)"
+                    f"(<code>{'~' if e_clk != 'N/A' else ''}{html_escape(e_clk)}</code>)"
                 )
 
             entry_txt = (

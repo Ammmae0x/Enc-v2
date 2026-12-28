@@ -8,8 +8,6 @@ import math
 import os
 import re
 import shlex
-import shutil
-import uuid
 from typing import Any
 
 from bot import LOGS
@@ -435,9 +433,8 @@ async def estimate_crf_for_target_size(
     sampled_total_s = sum(d for _, d in slices)
     scale_factor = max(1.0, video_duration / max(0.5, sampled_total_s))
 
-    probe_dir = os.path.join(work_dir, f"tsize_{uuid.uuid4().hex[:8]}")
-    await file_io(os.makedirs, probe_dir, exist_ok=True)
-    try:
+    await file_io(os.makedirs, work_dir or ".", exist_ok=True)
+    async with temporary_directory(dir=work_dir or ".", prefix="tsize_", ignore_cleanup_errors=True) as probe_dir:
         async def _probe_pair():
             b1_slice = await _run_probe_slices(src_path, enc_args, rc_flag, slices, crf1, probe_dir, "c1")
             b2_slice = await _run_probe_slices(src_path, enc_args, rc_flag, slices, crf2, probe_dir, "c2")
@@ -467,8 +464,6 @@ async def estimate_crf_for_target_size(
         )
         LOGS.info(f"[target_size] {note}")
         return chosen_crf, est_total, note
-    finally:
-        await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
 
 # ======================================================================
@@ -628,15 +623,12 @@ async def evaluate_adaptive_crf(
     sampled_s = sum(d for _, d in slices)
     scale_factor = max(1.0, video_duration / max(0.5, sampled_s))
 
-    probe_dir = os.path.join(work_dir, f"acrf_{uuid.uuid4().hex[:8]}")
-    await file_io(os.makedirs, probe_dir, exist_ok=True)
-    try:
+    await file_io(os.makedirs, work_dir or ".", exist_ok=True)
+    async with temporary_directory(dir=work_dir or ".", prefix="acrf_", ignore_cleanup_errors=True) as probe_dir:
         slice_video_bytes = await asyncio.wait_for(
             _run_probe_slices(src_path, enc_args, rc_flag, slices, cur_crf, probe_dir, "acrf"),
             timeout=timeout_s,
         )
-    finally:
-        await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
     est_video_bytes = int(round(slice_video_bytes * scale_factor))
     container_overhead = int(round((est_video_bytes + audio_bytes) * 0.02))

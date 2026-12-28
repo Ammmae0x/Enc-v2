@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import psutil
@@ -1349,20 +1350,29 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
     from bot.utils.tg_gate import tg_gate
     from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
 
-    deadlines = retry_deadlines()
+    # Use one reference instant for retry eligibility, hybrid aging and
+    # the horizon calculation, including when a digest supplies its clock.
+    sampled = time.time() if now is None else now
+    if isinstance(sampled, datetime):
+        sampled = sampled.timestamp()
+    deadlines = retry_deadlines(now=sampled)
     rows = []
     from bot.utils.queue_scheduler import mode, rank
     policy = mode(_bot)
-    sampled = time.time()
     for qid, job in _bot.queue.copy().items():
         try:
             if job[2][4][1] is True:
                 continue
         except (TypeError, IndexError, KeyError):
             continue
-        # Snapshot each row as before (the digest can run in a worker thread),
-        # but retain only the four fields used by the runway forecast.
-        meta = dict(_bot.queue_meta.get(qid) or {}, eligible_at=retry_eligible_at(qid, deadlines))
+        # Preserve legacy pair lists as well as current dict rows. A malformed
+        # restored row is an unknown job, not a failure of the entire runway.
+        # Snapshot before projecting because the digest may use a thread.
+        try:
+            meta = dict(_bot.queue_meta.get(qid) or {})
+        except (TypeError, ValueError):
+            meta = {}
+        meta["eligible_at"] = retry_eligible_at(qid, deadlines)
         if meta.get("host_paused"):
             continue
         extra = {k: meta[k] for k in ("height", "codec", "vcodec") if k in meta}
@@ -1382,7 +1392,7 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
         throughput_stats = tg_gate.media_gate.get_status().get("throughput", {})
     return compute_queue_runway(
         rows, throughput_stats=throughput_stats, history_entries=_bot.encode_history.get("records", []),
-        window_cfg=getattr(_bot, "encode_window", None), now=now,
+        window_cfg=getattr(_bot, "encode_window", None), now=sampled,
         overlap=bool(getattr(_bot, "pipeline_overlap", conf.PIPELINE_OVERLAP)),
     )
 

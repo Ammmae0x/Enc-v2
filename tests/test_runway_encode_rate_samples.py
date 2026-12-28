@@ -189,7 +189,7 @@ def test_current_runway_projects_only_forecast_fields(monkeypatch):
     ))
     now = 1_800_000_000.0
     deadlines = {1: now + 30}
-    monkeypatch.setattr(transcode, "retry_deadlines", lambda: deadlines)
+    monkeypatch.setattr(transcode, "retry_deadlines", lambda *, now: deadlines)
     seen = []
 
     def eligible(qid, supplied):

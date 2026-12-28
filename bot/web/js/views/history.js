@@ -360,6 +360,30 @@ async function openTimelineModal(jobId, historyResult = null) {
    const linkedResult = Boolean(result || item.job_id !== jobId);
    let wholeJob = !linkedResult;
    const events = Array.isArray(item.events) ? item.events.filter(ev => ev && typeof ev.stage === "string") : [];
+   const eventTime = value => {
+    const text = typeof value === "string" ? value.trim() : "";
+    const seconds = typeof value === "number" ? value
+     : /^\d+(?:\.\d+)?$/.test(text) ? Number(text)
+     : /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(text) ? Date.parse(text) / 1000 : NaN;
+    return Number.isFinite(seconds) && seconds > 0 && Number.isFinite(new Date(seconds * 1000).getTime()) ? seconds : null;
+   };
+   const times = events.map(event => ({event, time: eventTime(event.ts)}));
+   const chronological = times.every(entry => entry.time !== null);
+   // Direct observations may be appended late by overlapping pipeline
+   // stages. Sort only when every timestamp is known; otherwise preserve
+   // recorded order rather than inventing positions for unknown events.
+   const ordered = chronological ? times.slice().sort((a, b) => a.time - b.time).map(entry => entry.event) : events;
+   const durationText = value => {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0 || ms > Number.MAX_SAFE_INTEGER) return "—";
+    if (ms < 1000) return ms + "ms";
+    const rounded = Math.round(ms);
+    const seconds = (rounded % 60000) / 1000;
+    const minutes = Math.floor(rounded / 60000) % 60;
+    const hours = Math.floor(rounded / 3600000);
+    return (hours ? hours + "h " + minutes + "m " : minutes ? minutes + "m " : "") + seconds + "s";
+   };
    // Gallery receipts are job-level, and each event has its own outcome.
    // A later result's metadata must never relabel an earlier gallery event.
    const galleryOutcomes = new Map([
@@ -377,12 +401,13 @@ async function openTimelineModal(jobId, historyResult = null) {
      if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
      return Number.isFinite(Number(value)) && Number(value) >= 0 ? value + unit : "—";
     };
-    const when = ev.ts != null ? " · " + fmtTime(ev.ts) : "";
+    const timestamp = eventTime(ev.ts);
+    const when = timestamp === null ? " · Timestamp unavailable" : " · " + fmtTime(timestamp, true);
     // Only display the fixed diagnostic labels produced by confirmed stages.
     const receipt = ["Fresh input acquired", "Cached input reused", "Downloaded checkpoint reused", "Final output validation passed"].includes(ev.detail)
      ? " · " + ev.detail : "";
     const row = el("div", "timeline-row");
-    row.append(el("div", "timeline-metrics", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
+    row.append(el("div", "timeline-metrics", `${ev.stage} · ${durationText(ev.duration_ms)} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
     if (ev.stage === "gallery") {
      const [tone, label] = galleryOutcomes.get(ev.detail) || ["info", "Gallery outcome unknown"];
      row.append(el("span", "pill " + tone, label));
@@ -404,15 +429,17 @@ async function openTimelineModal(jobId, historyResult = null) {
       const meta = [result.preset ? "Preset " + result.preset : "", result.crf != null ? "CRF " + result.crf : ""].filter(Boolean);
       if (meta.length) body.append(el("p", "kpi-meta", meta.join(" · ")));
      }
-     const delivery = events.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
+     const delivery = ordered.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
      if (delivery.length) delivery.forEach(appendEvent);
      else body.append(el("p", "kpi-meta", "This result's delivery event is no longer retained or was not recorded."));
      body.append(el("p", "kpi-meta", "Other stages are recorded at job level and may belong to another output."));
      return;
     }
     body.append(el("strong", "", "Whole job · all retained stages"));
-    if (events.length) events.forEach(appendEvent);
-    else body.append(el("p", "kpi-meta", "No retained stage events for this job."));
+    if (ordered.length) {
+     body.append(el("p", "kpi-meta", chronological ? "Chronological order · local time" : "Recorded order · some timestamps unavailable"));
+     ordered.forEach(appendEvent);
+    } else body.append(el("p", "kpi-meta", "No retained stage events for this job."));
     const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
     const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
     const replayBtn = btn("Replay with Preset/CRF", async () => {

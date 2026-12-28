@@ -102,11 +102,11 @@ const fmtDur = (sec) => {
  const p = (n) => String(n).padStart(2, "0");
  return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
 };
-const fmtTime = (v) => {
+const fmtTime = (v, withSeconds = false) => {
  if (typeof v !== "number" && (typeof v !== "string" || !v.trim())) return "—";
  const num = typeof v === "number" ? v : (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN);
  const d = Number.isFinite(num) ? new Date(num * 1000) : new Date(v);
- return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+ return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(withSeconds ? {second:"2-digit"} : {}) });
 };
 const fmtNum = (v, suf = "", dig = 2) => {
  const n = metricNumber(v);

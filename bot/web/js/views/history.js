@@ -25,6 +25,13 @@ async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
  toast(`Exported ${count} row(s) to CSV`, "ok");
 }
 const HISTORY_TABLE_SIGNATURES = new WeakMap();
+const HISTORY_STORYBOARDS = new WeakMap();
+function stopHistoryStoryboards(table = $("view-root").querySelector(".history-table")) {
+ const controllers = table && HISTORY_STORYBOARDS.get(table);
+ if (!controllers) return;
+ for (const controller of controllers.values()) controller.dispose();
+ HISTORY_STORYBOARDS.delete(table);
+}
 const HISTORY_PAGER_STATE = new WeakMap();
 const HISTORY_EXPORT_STATE = new WeakMap();
 function renderHistory(d) {
@@ -180,6 +187,8 @@ function renderHistory(d) {
  const rowSignature = JSON.stringify([items, d.job_timeline_enabled === true, d.storyboard_enabled === true]);
  const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
   && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
+ const priorStoryboards = oldTable && HISTORY_STORYBOARDS.get(oldTable);
+ const nextStoryboards = new Map();
  const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
   const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
   if (thumbKeys[idx]) tr.dataset.historyRow = thumbKeys[idx];
@@ -188,7 +197,15 @@ function renderHistory(d) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
    if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id, r), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
-   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id, tags);
+   if (d.storyboard_enabled === true) {
+    const key = JSON.stringify([thumbKeys[idx], r.history_id, r.timestamp]);
+    const previous = viewport && priorStoryboards?.get(key);
+    if (previous?.isPinned()) {
+     previous.mount(nm, tags);
+     priorStoryboards.delete(key);
+     nextStoryboards.set(key, previous);
+    } else nextStoryboards.set(key, attachStoryboardHover(nm, r.history_id, tags));
+   }
   }
   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
@@ -205,7 +222,9 @@ function renderHistory(d) {
    historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
   return tr;
  })) : el("div", "empty-state", "No encode history matches the selected filters.");
+ if (!reuseTable) stopHistoryStoryboards(oldTable);
  if (items.length && !reuseTable) {
+  if (nextStoryboards.size) HISTORY_STORYBOARDS.set(tbl, nextStoryboards);
   tbl.classList.add("history-table");
   tbl.dataset.historyViewport = viewportKey;
   HISTORY_TABLE_SIGNATURES.set(tbl, rowSignature);
@@ -486,6 +505,7 @@ function attachStoryboardHover(targetEl, historyId, actions = null) {
   targetEl.append(notice);
  };
  const show = () => {
+  if (!targetEl) return;
   shown = true;
   if (!strip) {
    const img = el("img", "storyboard-strip");
@@ -534,6 +554,7 @@ function attachStoryboardHover(targetEl, historyId, actions = null) {
   toggle?.setAttribute("aria-expanded", "false");
  };
  const toggle = actions ? btn("Storyboard", () => {
+  if (!targetEl) return;
   pinned = !pinned;
   toggle.setAttribute("aria-pressed", String(pinned));
   if (pinned) show();
@@ -542,14 +563,31 @@ function attachStoryboardHover(targetEl, historyId, actions = null) {
  if (toggle) {
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-pressed", "false");
-  actions.append(toggle);
  }
- // Touch has no persistent hover. Only explicit activation should reveal a
- // strip on a phone; keyboard users can use the same native button.
- targetEl.addEventListener("pointerenter", event => {
-  if (event?.pointerType !== "touch") show();
- });
- targetEl.addEventListener("pointerleave", () => { if (!pinned) hide(); });
+ const mount = (nextTarget, nextActions) => {
+  targetEl = nextTarget;
+  if (toggle) nextActions.append(toggle);
+  // Move the existing image and deadline together; no fresh request is
+  // needed when an unrelated completion changes the visible History page.
+  if (shown && strip) targetEl.append(strip);
+  updateNotice();
+  // Ignore pointer events from an old cell after the controller moves.
+  nextTarget.addEventListener("pointerenter", event => {
+   if (targetEl === nextTarget && event?.pointerType !== "touch") show();
+  });
+  nextTarget.addEventListener("pointerleave", () => {
+   if (targetEl === nextTarget && !pinned) hide();
+  });
+ };
+ const dispose = () => {
+  hide();
+  const oldStrip = strip;
+  strip = null;
+  if (oldStrip) oldStrip.removeAttribute("src");
+  targetEl = null;
+ };
+ mount(targetEl, actions);
+ return { isPinned: () => pinned, mount, dispose };
 }
 
-export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover };
+export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover, stopHistoryStoryboards };

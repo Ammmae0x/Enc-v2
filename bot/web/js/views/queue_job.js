@@ -103,19 +103,68 @@ function updateUploadJobs(state, d) {
   }
   if (unchanged && offset === previous.length) return;
  }
- const old = state.jobs.value || selectedJob;
- const pending = [], options = [new Option("Select subtitle job", "")];
- let found = false;
+ const jobs = state.jobs;
+ const old = jobs.value || selectedJob;
+ const pending = [];
+ const wanted = new Set();
  for (const item of items) {
   if (item.active) continue;
-  const id = item.id, name = item.name;
-  pending.push(id, name);
-  options.push(new Option(name, id));
-  if (String(id) === old) found = true;
+  pending.push(item.id, item.name);
+  wanted.add(String(item.id));
  }
- selectedJob = found ? old : "";
- state.jobs.replaceChildren(...options);
- state.jobs.value = selectedJob;
+ // A completed/started job or one new arrival used to recreate every
+ // native option. Reconcile by ID so routine queue progress preserves the
+ // surviving choices. Remove obsolete options before moving survivors.
+ const keyed = previous && jobs.children.length === previous.length / 2 + 1 &&
+  wanted.size === pending.length / 2 && !wanted.has("");
+ let existing = null;
+ if (keyed) {
+  existing = new Map();
+  for (let index = 1; index < jobs.children.length; index++) {
+   const option = jobs.children[index];
+   if (!option.value || existing.has(option.value)) { existing = null; break; }
+   existing.set(option.value, option);
+  }
+ }
+ if (existing) {
+  for (const [id, option] of existing) {
+   if (!wanted.has(id)) {
+    option.remove();
+    existing.delete(id);
+   }
+  }
+  // A large reorder could otherwise perform a native move per row. For
+  // reordered survivors keep their nodes but batch the DOM replacement.
+  const oldOrder = existing.keys();
+  let ordered = true;
+  for (let offset = 0; offset < pending.length; offset += 2) {
+   const id = String(pending[offset]);
+   if (existing.has(id) && oldOrder.next().value !== id) { ordered = false; break; }
+  }
+  const reordered = ordered ? null : [jobs.children[0]];
+  for (let offset = 0; offset < pending.length; offset += 2) {
+   const id = String(pending[offset]), name = pending[offset + 1];
+   const option = existing.get(id) || new Option(name, id);
+   if (option.textContent !== String(name)) option.textContent = name;
+   if (reordered) {
+    reordered.push(option);
+   } else {
+    const current = jobs.children[offset / 2 + 1];
+    if (option !== current) jobs.insertBefore(option, current || null);
+   }
+  }
+  if (reordered) jobs.replaceChildren(...reordered);
+ } else {
+  // Initial render (or malformed duplicate IDs) retains the original
+  // ordering and placeholder behavior.
+  const options = [new Option("Select subtitle job", "")];
+  for (let offset = 0; offset < pending.length; offset += 2) {
+   options.push(new Option(pending[offset + 1], pending[offset]));
+  }
+  jobs.replaceChildren(...options);
+ }
+ selectedJob = wanted.has(old) ? old : "";
+ jobs.value = selectedJob;
  state.pendingOptions = pending;
 }
 function uploadZone(d, previous) {

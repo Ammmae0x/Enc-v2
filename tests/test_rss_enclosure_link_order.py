@@ -1,5 +1,7 @@
 """RSS delivery chooses downloadable enclosures by relationship, not link order."""
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,9 +30,24 @@ ATOM = f"""<feed xmlns="http://www.w3.org/2005/Atom">
 </feed>"""
 
 
+@pytest.fixture
+def delivery_pacing(monkeypatch):
+    """Track the mocked delivery delay while preserving a scheduling point."""
+    real_sleep = asyncio.sleep
+
+    async def yield_delivery(delay, *args, **kwargs):
+        return await real_sleep(0 if delay == 1 else delay, *args, **kwargs)
+
+    sleep = AsyncMock(side_effect=yield_delivery)
+    monkeypatch.setattr(
+        rss_utils, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep})
+    )
+    return sleep
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("saved_link", [OLD_FILE, OLD_ARTICLE])
-async def test_rss_delivers_atom_enclosure_and_keeps_existing_cursor(monkeypatch, saved_link):
+async def test_rss_delivers_atom_enclosure_and_keeps_existing_cursor(monkeypatch, saved_link, delivery_pacing):
     monkeypatch.setattr(conf, "RSS_CHAT", "-100123")
     monkeypatch.setattr(_bot, "rss_ran_once", True)
     monkeypatch.setattr(
@@ -63,11 +80,11 @@ async def test_rss_delivers_atom_enclosure_and_keeps_existing_cursor(monkeypatch
     assert _bot.rss_dict["Show"]["last_feed"] == NEW_FILE
     await rss_utils.rss_monitor()
     assert send.await_count == 1
+    delivery_pacing.assert_awaited_once_with(1)
 
 
 @pytest.mark.parametrize("retryable", [True, False])
-async def test_rss_lookup_keeps_cursor_for_transient_failure(monkeypatch, retryable):
-    import asyncio
+async def test_rss_lookup_keeps_cursor_for_transient_failure(monkeypatch, retryable, delivery_pacing):
     import socket
 
     monkeypatch.setattr(conf, "RSS_CHAT", "-100123")
@@ -97,3 +114,7 @@ async def test_rss_lookup_keeps_cursor_for_transient_failure(monkeypatch, retrya
     await rss_utils.rss_monitor()
     assert _bot.rss_dict["Show"]["last_feed"] == NEW_FILE
     assert send.await_count == int(retryable)
+    if retryable:
+        delivery_pacing.assert_awaited_once_with(1)
+    else:
+        delivery_pacing.assert_not_awaited()

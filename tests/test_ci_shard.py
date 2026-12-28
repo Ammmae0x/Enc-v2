@@ -103,3 +103,41 @@ def test_first_shard_overhead_loaded_from_timing_plan(tmp_path):
     p.write_text(json.dumps({"modules": modules, "first_shard_overhead_seconds": 6}), encoding="utf-8")
     assert load_timing_plan(p) == (modules, 6.0)
     assert load_timings(p) == modules
+
+
+def test_discover_file_counts_includes_new_and_nested_modules(tmp_path):
+    from scripts.ci_shard import discover_file_counts, partition_counts
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "nested").mkdir()
+    (tests / "test_known.py").touch()
+    (tests / "nested" / "test_new.py").touch()
+    (tests / "another_test.py").touch()
+    (tests / "helper.py").touch()
+    timing = {"tests/test_known.py": {"tests": 3, "seconds": 0.5}, "tests/test_removed.py": {"tests": 10, "seconds": 1}}
+    counts = discover_file_counts(tmp_path, timing)
+    assert set(counts) == {"tests/test_known.py", "tests/nested/test_new.py", "tests/another_test.py"}
+    assert counts["tests/test_known.py"] == 3
+    groups = partition_counts(counts, 7, timing, first_shard_overhead=10)
+    assert Counter(m for group in groups for m in group) == Counter(counts.keys())
+
+
+def test_scoped_collection_keeps_unknown_paths_for_full_audit(tmp_path):
+    groups = [{"tests/test_first.py"}, {"tests/test_second.py"}]
+    full = ShardPlugin(1, 2, file_groups=groups, root=tmp_path)
+    scoped = ShardPlugin(2, 2, file_groups=groups, root=tmp_path)
+    assert full.pytest_ignore_collect(tmp_path / "tests/test_second.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_first.py", None) is True
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_second.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_unplanned.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests", None) is None
+
+
+def test_full_discovery_audit_fails_closed_on_unplanned_collected_module(tmp_path):
+    from types import SimpleNamespace
+
+    plugin = ShardPlugin(1, 2, file_groups=[{"tests/test_known.py"}, set()], root=tmp_path)
+    items = [SimpleNamespace(nodeid="tests/test_unplanned.py::test_case")]
+    with pytest.raises(pytest.exit.Exception, match="outside the shard plan"):
+        plugin.pytest_collection_modifyitems(None, items)

@@ -1408,8 +1408,10 @@ def render_queue_runway() -> str:
         f"• {h}h · {result[f'typical_{h}h']} typical / {result[f'pessimistic_{h}h']} pessimistic"
         for h in (12, 24, 48)
     ]
+    share = result["bottleneck_share_pct"]
+    limiting = "N/A" if share is None else f"{result['bottleneck_stage']} ({share}%)"
     return "\n".join([
         "<b>48-hour queue runway</b>", *rows, f"Window · {hours}",
-        f"Limiting stage · {result['bottleneck_stage']} ({result['bottleneck_share_pct']}%)",
+        f"Limiting stage · {limiting}",
         f"Sample coverage · {result['sample_coverage']}",
     ])

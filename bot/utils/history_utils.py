@@ -1725,6 +1725,10 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
         times = (size / (rates[0] * 1024**2),
                  prediction or duration * cohort_rates.get(preset, typical_rate),
                  size * ratio / (rates[1] * 1024**2))
+        if not (math.isfinite(times[0]) and math.isfinite(times[1]) and math.isfinite(times[2])):
+            # An unrepresentable stage cannot establish a completion in the
+            # finite horizon. Never let NaN leak into the lane clocks.
+            times = tuple(value if math.isfinite(value) else math.inf for value in times)
         for idx, factor in ((0, 1.0), (1, 1.4)):
             state = scenarios[idx]
             dl, enc, ul = state[0], state[1], state[2]
@@ -1750,9 +1754,25 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     for label, state in zip(("typical", "pessimistic"), scenarios):
         for hours, completed in zip((12, 24, 48), state[3:]):
             result[f"{label}_{hours}h"] = completed
-    index = spans.index(max(spans))
+    if not all(map(math.isfinite, spans)):
+        result["bottleneck_stage"] = "unknown"
+        result["bottleneck_share_pct"] = None
+        return result
+    largest = max(spans)
+    index = spans.index(largest)
     result["bottleneck_stage"] = ("download", "encode", "upload", "window")[index]
-    result["bottleneck_share_pct"] = round(100 * spans[index] / sum(spans)) if sum(spans) else 0
+    total = sum(spans)
+    numerator = 100 * largest
+    if not total:
+        share = 0
+    elif math.isfinite(total) and math.isfinite(numerator):
+        # Preserve the existing rounding for ordinary forecasts.
+        share = round(numerator / total)
+    else:
+        # Finite spans can still overflow in the sum or multiplication.
+        # Dividing by the largest first preserves their relative weights.
+        share = round(100 / sum(value / largest for value in spans))
+    result["bottleneck_share_pct"] = share
     return result
 
 

@@ -712,10 +712,10 @@ async def record_encode_history(
                     keys_to_update.extend((f"{family}:{bucket}", f"{family}:any"))
                     if in_b:
                         for band in {bucket, "any"}:
-                            name = f"mbs/{family}:{band}"
+                            rate_key = f"mbs/{family}:{band}"
                             mbps = in_b / (1 << 20) / dur_s
-                            previous = ewma.pop(name, mbps)
-                            ewma[name] = _SPEED_EWMA_ALPHA * mbps + (1 - _SPEED_EWMA_ALPHA) * previous
+                            previous = ewma.pop(rate_key, mbps)
+                            ewma[rate_key] = _SPEED_EWMA_ALPHA * mbps + (1 - _SPEED_EWMA_ALPHA) * previous
                 for ek in dict.fromkeys(keys_to_update):
                     prev_v = ewma.get(ek)
                     if isinstance(prev_v, (int, float)) and prev_v > 0.0:

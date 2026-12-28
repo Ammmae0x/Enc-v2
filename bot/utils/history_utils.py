@@ -1338,12 +1338,34 @@ def _fmt_record_date(ts: Any) -> str:
         return "-"
 
 
+def _lifetime_report_snapshot() -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Read only the lifetime cards and totals needed by the Records panel."""
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        # Preserve one-time legacy backfill, including records that may be
+        # pruned. Once the cards exist, no unrelated normalization is needed.
+        if not isinstance(hist, dict) or not isinstance(hist.get("lifetime_records"), dict):
+            hist = ensure_history_dict()
+        raw = hist["lifetime_records"]
+        lifetime = {
+            key: dict(value) if isinstance(value, dict) else value
+            for key in _empty_lifetime_records()
+            if (value := raw.get(key)) is not None
+        }
+        totals = {
+            key: hist.get(key)
+            for key in ("total_jobs", "total_input_bytes", "total_output_bytes")
+        }
+        records = hist.get("records")
+        has_records = isinstance(records, list) and any(isinstance(row, dict) for row in records)
+        return lifetime, totals, has_records
+
+
 def format_history_records_report() -> tuple[str, list[list[Any]]]:
     """Render HTML Lifetime Hall-of-Fame (`🏆 Records`) panel and navigation buttons."""
     from bot.utils.ui_utils import ui_button
 
-    hist = ensure_history_dict()
-    lr = hist.get("lifetime_records") or _empty_lifetime_records()
+    lr, hist, has_records = _lifetime_report_snapshot()
     nav_row = [
         ui_button("📜 History", data="hst_main", style="default"),
         ui_button("📈 Analytics", data="hst_w_all", style="default"),
@@ -1425,7 +1447,7 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
             f"<i>({html_escape(_fmt_record_date(big.get('ts')))})</i>"
         )
 
-    if list(hist.get("records") or []):
+    if has_records:
         buttons.append([ui_button("📊 Render Compression Chart", data="hst_chart_all", style="success")])
     return "\n".join(lines), buttons
 

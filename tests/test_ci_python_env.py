@@ -118,3 +118,48 @@ if "--dry-run" in args:
         assert "installing normally" in res.stdout
         assert commands.splitlines()[-1] == "-m|pip|--disable-pip-version-check|install|-r|requirements.txt|pytest|pytest-asyncio"
         assert not (tmp_path / "github-path").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("tar"), reason="Linux hosted runner tar")
+def test_sealed_modes_survive_unprivileged_tar_restore(synthetic_env, tmp_path):
+    root, python = synthetic_env
+    modes = [0o664, 0o666, 0o775, 0o777]
+    paths = []
+    for index, mode in enumerate(modes):
+        path = root / "lib" / f"fixture{index}.py"
+        path.write_text(f"value={index}\n")
+        path.chmod(mode)
+        paths.append(path)
+    marker = root / ".enc-ci-venv-manifest.json"
+    archive = tmp_path / "cache.tar"
+
+    def round_trip():
+        subprocess.run(["tar", "--posix", "-cf", str(archive), "-C", str(tmp_path), root.name],
+                       check=True, timeout=10)
+        shutil.rmtree(root)
+        subprocess.run(["tar", "--no-same-permissions", "-xf", str(archive), "-C", str(tmp_path)],
+                       check=True, timeout=10, umask=0o022)
+
+    # The old seal recorded writable group/other bits; the same archive
+    # restore changed only those file modes and correctly failed verification.
+    before = fingerprint(root, python, "exact-key")
+    marker.write_text(json.dumps(before))
+    round_trip()
+    assert run_manifest("verify", root, python).returncode != 0
+    assert [p.stat().st_mode & 0o777 for p in paths] == [m & ~0o022 for m in modes]
+
+    for path, mode in zip(paths, modes, strict=True):
+        path.chmod(mode)
+    assert run_manifest("seal", root, python).returncode == 0
+    round_trip()
+    assert run_manifest("verify", root, python).returncode == 0
+    assert [p.stat().st_mode & 0o777 for p in paths] == [m & ~0o022 for m in modes]
+    after = fingerprint(root, python, "exact-key")
+    for path in paths:
+        label = path.relative_to(root).as_posix()
+        assert before["files"][label][2] == after["files"][label][2]
+
+    # Restore verification still rejects mode tampering and does not fix it.
+    paths[0].chmod(0o664)
+    assert run_manifest("verify", root, python).returncode != 0
+    assert paths[0].stat().st_mode & 0o777 == 0o664

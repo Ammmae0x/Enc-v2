@@ -39,12 +39,15 @@ def parse_target_size_spec(spec: Any) -> tuple[int, str]:
     val = float(m.group(1))
     unit = (m.group(2) or "m").lower()
     if unit.startswith("g"):
-        total = int(round(val * 1024 * 1024 * 1024))
+        scaled = val * 1024 * 1024 * 1024
     elif unit.startswith("k"):
-        total = int(round(val * 1024))
+        scaled = val * 1024
     else:
-        total = int(round(val * 1024 * 1024))
+        scaled = val * 1024 * 1024
 
+    if not math.isfinite(scaled):
+        raise ValueError("Target size must be finite and not too large.")
+    total = int(round(scaled))
     if total < MIN_TARGET_BYTES:
         raise ValueError("Target size must be at least 5 MB.")
     return total, hbs(total)

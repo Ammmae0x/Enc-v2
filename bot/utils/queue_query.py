@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import copy
+import math
 import re
 import secrets
 import shlex
@@ -72,7 +73,10 @@ def parse_size_bytes(raw_num: str, unit: str = "") -> int:
     mult = _UNIT_MULT.get(u)
     if mult is None:
         raise ValueError(f"Unknown size unit '{unit}'. Use B, K/M/G/T.")
-    return int(round(val * mult))
+    scaled = val * mult
+    if not math.isfinite(scaled):
+        raise ValueError("Size threshold must be finite and not too large.")
+    return int(round(scaled))
 
 
 _MAX_SAFE_REGEX_LEN = 256

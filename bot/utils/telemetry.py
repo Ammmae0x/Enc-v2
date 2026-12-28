@@ -1349,6 +1349,7 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
     from bot.utils.history_utils import compute_queue_runway
     from bot.utils.tg_gate import tg_gate
     from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
+    from bot.workers.handlers.queue import _get_item_priority
 
     # Use one reference instant for retry eligibility, hybrid aging and
     # the horizon calculation, including when a digest supplies its clock.
@@ -1376,9 +1377,10 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
         if meta.get("host_paused"):
             continue
         extra = {k: meta[k] for k in ("height", "codec", "vcodec") if k in meta}
-        if policy != "fifo":
-            from bot.workers.handlers.queue import _get_item_priority
-            extra["order"] = (-_get_item_priority(_bot.queue_meta,qid), rank(meta,policy,sampled))
+        # FIFO also selects the highest-priority ready job; FIFO order is
+        # only the tie-breaker within its priority tier.
+        priority = -_get_item_priority(_bot.queue_meta, qid)
+        extra["order"] = priority if policy == "fifo" else (priority, rank(meta, policy, sampled))
         rows.append({
             **extra,
             "eligible_at": meta.get("eligible_at"),
@@ -1386,8 +1388,9 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
             "media_seconds": meta.get("media_seconds"),
             "preset": meta.get("preset"),
         })
-    if policy != "fifo":
-        rows.sort(key=lambda row:row["order"])
+    # Stable sorting preserves insertion order on equal ranks. The sort key
+    # is internal to this projection, not part of the forecast payload.
+    rows.sort(key=lambda row: row.pop("order"))
     if throughput_stats is None:
         throughput_stats = tg_gate.media_gate.get_status().get("throughput", {})
     return compute_queue_runway(

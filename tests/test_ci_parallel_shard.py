@@ -127,3 +127,30 @@ def test_four_workers_run_every_partition_even_on_smaller_runner(repo, monkeypat
         assert f"worker-index={index}" in output
     expected = [5 if str(index) == failed else 0 for index in (9, 10, 11, 12)]
     assert f"exit codes: {expected}" in output
+
+
+def test_snapshot_clone_failure_waits_for_other_preparations(repo, tmp_path, monkeypatch):
+    from threading import Event
+
+    roots = [tmp_path / "failed", tmp_path / "completed"]
+    real_run = subprocess.run
+    started = Event()
+
+    def fail_one_clone(args, *a, **kw):
+        if args[:2] == ["git", "clone"]:
+            if args[-1] == str(roots[0]):
+                assert started.wait(timeout=5)
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] == str(roots[1]):
+                started.set()
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1})
+    monkeypatch.setattr(subprocess, "run", fail_one_clone)
+    with pytest.raises(subprocess.CalledProcessError):
+        snapshot(repo, roots)
+    # The other clone has finished (including remote removal and workspace
+    # setup) before the exception reaches the caller/temporary-directory cleanup.
+    assert (roots[1] / "tracked.txt").read_text() == "source"
+    assert (roots[1] / "temp").is_dir()
+    assert subprocess.check_output(["git", "remote"], cwd=roots[1]) == b""

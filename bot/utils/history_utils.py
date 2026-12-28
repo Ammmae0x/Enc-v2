@@ -240,7 +240,7 @@ def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
     return snap
 
 
-def _retained_history_records_snapshot() -> tuple[dict[str, Any], ...]:
+def retained_history_records_snapshot() -> tuple[dict[str, Any], ...]:
     """Read the same retained history window without normalizing unrelated state."""
     with _history_thread_lock:
         hist = getattr(_bot, "encode_history", None)
@@ -259,9 +259,17 @@ def _retained_history_records_snapshot() -> tuple[dict[str, Any], ...]:
         return tuple(reversed(selected))
 
 
+def history_hud_snapshot() -> tuple[tuple[dict[str, Any], ...], dict[str, Any] | None]:
+    """Snapshot retained records and the current daily counters together."""
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        daily = hist.get("daily") if isinstance(hist, dict) else None
+        return retained_history_records_snapshot(), dict(daily) if isinstance(daily, dict) else None
+
+
 def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
     """Preserve the retained history view used by duplicate checks."""
-    return _retained_history_records_snapshot()
+    return retained_history_records_snapshot()
 
 
 def history_records_snapshot() -> list[Any]:
@@ -1158,7 +1166,7 @@ def compute_history_analytics(
     win = normalize_stats_window(window)
     # This report only reads retained detail rows. Avoid normalizing or
     # copying unrelated lifetime, daily and receipt mappings.
-    records = _retained_history_records_snapshot()
+    records = retained_history_records_snapshot()
     cutoff_delta = _WINDOW_SECONDS[win]
     ref_now = time.time() if now_ts is None else float(now_ts)
 
@@ -1797,7 +1805,7 @@ def search_history(query, owner=False, chat_id=None):
         return "Usage: /history search &lt;query&gt;"
     lines = []
     current = 1
-    for r in reversed(_retained_history_records_snapshot()):
+    for r in reversed(retained_history_records_snapshot()):
         if not is_completed_history_record(r):
             continue
         if any(

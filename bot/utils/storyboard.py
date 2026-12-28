@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from itertools import islice
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -52,7 +53,7 @@ def _ensure_loaded_locked() -> bool:
         if raw is not None and not isinstance(raw, dict):
             raise ValueError("Invalid stored media collection")
         if isinstance(raw, dict):
-            for k, v in list(raw.items())[:500]:
+            for k, v in islice(raw.items(), 500):
                 if isinstance(k, str) and isinstance(v, list):
                     _manual_tags[k] = [str(t) for t in v[:MAX_TAGS_PER_ITEM]]
         _loaded = True

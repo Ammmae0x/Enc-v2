@@ -9,6 +9,7 @@ use tokio::{
     time::{Duration, Instant, sleep},
 };
 pub struct Group {
+    pub pid: u32,
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     stop: oneshot::Sender<()>,
@@ -82,6 +83,7 @@ impl Group {
         let (stop, rx) = oneshot::channel();
         let done = tokio::spawn(monitor(child, pid, limit, rx));
         Ok(Self {
+            pid: pid as u32,
             stdin,
             stdout,
             stop,

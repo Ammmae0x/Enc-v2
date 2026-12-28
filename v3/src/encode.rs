@@ -1,0 +1,256 @@
+//! Workspaces are private per job. No user strings enter the filter graph.
+use crate::{
+    governor::{Governor, MIB, Video, Window, plan},
+    process::Group,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    path::Path,
+    time::{Duration, Instant},
+};
+use tokio::{io::AsyncReadExt, process::Command};
+pub enum Codec {
+    Avc,
+    Hevc,
+    Av1,
+}
+pub struct Recipe {
+    pub codec: Codec,
+    pub crf: u8,
+    pub height: u32,
+    pub crop: Option<[u32; 4]>,
+    pub logo: bool,
+    pub subtitles: bool,
+    pub gallery: bool,
+    pub trim: Option<(u32, u32)>,
+}
+fn command(dir: &Path, exe: &str) -> Command {
+    let mut c = Command::new(exe);
+    c.current_dir(dir).args([
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-format_whitelist",
+        "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,flv,mpegts,mpeg",
+    ]);
+    c
+}
+async fn run(c: &mut Command, input: &File, gov: &mut Governor) -> Result<Vec<u8>> {
+    let mut g = Group::spawn(c, Duration::from_secs(21600))?;
+    drop(g.stdin.take());
+    let mut stream = g.stdout.take().unwrap().take(262145);
+    let mut data = Vec::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut window = Window::default();
+    let result = loop {
+        tokio::select! {
+        r=stream.read_buf(&mut data)=>match r{Ok(0)=>break Ok(()),Ok(_) if data.len()<=262144=>{},_=>break Err(anyhow::anyhow!("output limit"))},
+        _=tick.tick()=>if let Ok(s)=gov.tick(Path::new("/sys/fs/cgroup")){let _=window.advise(input,g.pid,s.stressed());}
+        }
+    };
+    let status = g.finish(result.is_err()).await?;
+    result?;
+    ensure!(status.success(), "child failed {status}");
+    Ok(data)
+}
+async fn probe(dir: &Path, name: &str, gov: &mut Governor) -> Result<Value> {
+    let mut cmd = command(dir, "ffprobe");
+    cmd.args([
+        "-show_entries",
+        "stream=index,codec_name,codec_type,width,height,pix_fmt:format=duration,size",
+        "-of",
+        "json",
+        name,
+    ]);
+    Ok(serde_json::from_slice(
+        &run(&mut cmd, &File::open(dir.join(name))?, gov).await?,
+    )?)
+}
+fn video(v: &Value) -> Result<&Value> {
+    v["streams"]
+        .as_array()
+        .context("bad stream list")?
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .context("no video")
+}
+pub async fn execute(dir: &Path, r: Recipe) -> Result<Value> {
+    let mut gov = Governor::default();
+    let start = Instant::now();
+    for name in ["input", "logo.png", "subs.srt"] {
+        if name == "input" || name == "logo.png" && r.logo || name == "subs.srt" && r.subtitles {
+            ensure!(dir.join(name).symlink_metadata()?.is_file());
+        }
+    }
+    let input = File::open(dir.join("input"))?;
+    let pre = probe(dir, "input", &mut gov).await.context("input probe")?;
+    let source = video(&pre)?;
+    let w = source["width"].as_u64().context("width")? as u32;
+    let h = source["height"].as_u64().context("height")? as u32;
+    ensure!((2..=8192).contains(&w) && (2..=8192).contains(&h) && r.crf <= 51 && r.height >= 2);
+    let [cw, ch, x, y] = r.crop.unwrap_or([w, h, 0, 0]);
+    ensure!(cw >= 2 && ch >= 2 && cw <= w && ch <= h && x <= w - cw && y <= h - ch);
+    let oh = r.height.min(ch) & !1;
+    let ow = ((cw * oh / ch) & !1).max(2);
+    let codec = match r.codec {
+        Codec::Avc => "libx264",
+        Codec::Hevc => "libx265",
+        Codec::Av1 => "libsvtav1",
+    };
+    let s = gov.tick(Path::new("/sys/fs/cgroup"))?;
+    ensure!(s.available >= 260 * MIB, "defer launch");
+    let p = plan(
+        s,
+        &Video {
+            codec: codec.into(),
+            width: w,
+            height: h,
+            ow,
+            oh,
+            deep: !matches!(source["pix_fmt"].as_str(), Some("yuv420p" | "nv12")),
+            cpus: std::thread::available_parallelism()?.get() as u32,
+        },
+    );
+    let mut c = command(dir, "ffmpeg");
+    c.args([
+        "-nostdin",
+        "-n",
+        "-filter_threads",
+        &p.filters.to_string(),
+        "-filter_complex_threads",
+        "1",
+        "-threads",
+        "2",
+        "-i",
+        "input",
+    ]);
+    let mut graph = format!("[0:v:0]crop={cw}:{ch}:{x}:{y},scale={ow}:{oh},setsar=1");
+    if r.logo {
+        c.args([
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "png_pipe",
+            "-i",
+            "logo.png",
+        ]);
+        graph.push_str("[base];[base][1:v]overlay=W-w-8:H-h-8");
+    }
+    if r.subtitles {
+        c.args([
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "srt",
+            "-i",
+            "subs.srt",
+            "-map",
+            if r.logo { "2:s" } else { "1:s" },
+            "-c:s",
+            "mov_text",
+        ]);
+    }
+    if let Some((from, to)) = r.trim {
+        ensure!(to > from);
+        c.args(["-ss", &from.to_string(), "-t", &(to - from).to_string()]);
+    }
+    graph.push_str(",format=yuv420p[v]");
+    c.args([
+        "-filter_complex",
+        &graph,
+        "-map",
+        "[v]",
+        "-map",
+        "0:a?",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-c:a",
+        "aac",
+        "-c:v",
+        codec,
+        "-preset",
+        if codec == "libsvtav1" { "10" } else { "fast" },
+        "-threads",
+        &p.threads.to_string(),
+        "-crf",
+        &r.crf.to_string(),
+    ]);
+    match r.codec {
+        Codec::Hevc => c.args([
+            "-x265-params",
+            &format!(
+                "pools={}:frame-threads={}:rc-lookahead={}",
+                p.pools, p.frame_threads, p.lookahead
+            ),
+        ]),
+        Codec::Avc => c.args(["-rc-lookahead", &p.lookahead.to_string()]),
+        Codec::Av1 => c.args([
+            "-svtav1-params",
+            &format!("lp={}:lookahead={}", p.threads, p.lookahead),
+        ]),
+    };
+    c.args([
+        "-movflags",
+        "+faststart",
+        "-nostats",
+        "-stats_period",
+        "10",
+        "-progress",
+        "pipe:1",
+        "output.mp4",
+    ]);
+    run(&mut c, &input, &mut gov).await.context("encode")?;
+    let elapsed = start.elapsed().as_millis();
+    let post = probe(dir, "output.mp4", &mut gov).await?;
+    let out = video(&post)?;
+    ensure!(
+        out["height"] == oh
+            && out["width"] == ow
+            && post["format"]["duration"]
+                .as_str()
+                .context("duration")?
+                .parse::<f64>()?
+                > 0.0
+    );
+    if r.gallery {
+        let mut cmd = command(dir, "ffmpeg");
+        cmd.args([
+            "-nostdin",
+            "-n",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-i",
+            "output.mp4",
+            "-vf",
+            "fps=1,scale=160:-2,tile=2x2",
+            "-frames:v",
+            "1",
+            "gallery.jpg",
+        ]);
+        run(&mut cmd, &File::open(dir.join("output.mp4"))?, &mut gov).await?;
+        ensure!(dir.join("gallery.jpg").metadata()?.len() > 0);
+    }
+    Ok(json!({"plan":p,"probe":post,"encode_ms":elapsed,"total_ms":start.elapsed().as_millis()}))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn deadline() {
+        let g = Group::spawn(
+            Command::new("/usr/bin/sleep").arg("30"),
+            Duration::from_millis(20),
+        )
+        .unwrap();
+        let pid = g.pid;
+        assert!(!g.finish(false).await.unwrap().success());
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+}

@@ -1,7 +1,9 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod assets;
 mod catalog;
+pub mod encode;
 pub mod extract;
+pub mod governor;
 pub mod ingress;
 mod keys;
 pub mod process;

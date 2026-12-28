@@ -618,7 +618,9 @@ async def deliver(ctx: tc.TranscodeJob):
         detail_notes.append(f"✂️ Telegram Auto-Split: {upload_stage.telegram.part_count} parts")
     if ctx._dup_info:
         detail_notes.append(f"♻️ History match: {ctx._dup_info['match_kind']}")
-    if ctx.smart_remuxed:
+    if (ctx.decisions or {}).get("content_note"):
+        detail_notes.append(ctx.decisions["content_note"])
+    elif ctx.smart_remuxed:
         detail_notes.append(f"⚡ Mode: Smart Remuxed ({ctx.smart_remux_note})")
     if ctx.hw_fallback_used:
         detail_notes.append("🔄 Fallback: Software Encoder Retry")

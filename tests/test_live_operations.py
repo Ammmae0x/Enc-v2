@@ -19,6 +19,7 @@ from bot.web import api, ops
 from bot.web.server import create_app
 from bot.workers.auto import job_control, transcode
 from bot.workers.handlers import settings
+from tests.dashboard_client import dashboard_post
 
 AUTH = {"Authorization": "Bearer dashboard-test"}
 URL = "https://93.184.216.34/movie.mkv"
@@ -41,7 +42,7 @@ async def client():
     ],
 )
 async def test_no_null_origin_bearer(client, path):
-    response = await client.post(
+    response = await dashboard_post(client,
         "/api/" + path, headers={**AUTH, "Origin": "null"}, json={}
     )
     assert response.status == 403
@@ -72,7 +73,7 @@ async def test_live_control_and_stream(client, monkeypatch):
     monkeypatch.setattr(api, "get_all_active_encoders", lambda: [enc])
     for action in ("pause", "resume"):
         assert (
-            await client.post("/api/encode/" + action, json={}, headers=AUTH)
+            await dashboard_post(client, "/api/encode/" + action, json={}, headers=AUTH)
         ).status == 200
         getattr(enc, action).assert_called_once()
     async with client.get("/api/stream?once=1", headers=AUTH) as response:
@@ -87,10 +88,10 @@ async def test_live_control_and_stream(client, monkeypatch):
     assert active["fps"] == state.fps and active["bitrate"] == state.bitrate
     for body in ({}, {"confirm": 1}, {"confirm": True, "requeue": "false"}):
         assert (
-            await client.post("/api/encode/cancel", headers=AUTH, json=body)
+            await dashboard_post(client, "/api/encode/cancel", headers=AUTH, json=body)
         ).status == 400
     assert (
-        await client.post("/api/encode/pause", headers=AUTH, json={"id": "stale"})
+        await dashboard_post(client, "/api/encode/pause", headers=AUTH, json={"id": "stale"})
     ).status == 409
 
 
@@ -174,7 +175,7 @@ async def test_cancel_job_keeps_consumer_alive(
     monkeypatch.setattr(transcode, "save2db_queue_and_batches", persist)
     consumer = asyncio.create_task(job_control.run(ctx, stage, running))
     await ready.wait()
-    response = await client.post(
+    response = await dashboard_post(client,
         "/api/encode/cancel", headers=AUTH, json={"confirm": True, "requeue": requeue}
     )
     assert response.status == (200 if saved else 503)
@@ -265,7 +266,7 @@ async def test_restore_preview_confirm(client, monkeypatch, compressed):
     _bot.queue[(1, 2)] = ["B.mkv"]
     before = _bot.queue_version
     path = "/api/backup/restore"
-    response = await client.post(
+    response = await dashboard_post(client,
         path, headers=AUTH, data=form(backup(), mode="replace", compressed=compressed)
     )
     data = await response.json()
@@ -279,9 +280,9 @@ async def test_restore_preview_confirm(client, monkeypatch, compressed):
     assert list(_bot.queue) == [(1, 2)] and _bot.queue_version == before
     save.assert_not_called()
     assert (
-        await client.post(path, headers=AUTH, data=form(backup(), dry_run="false"))
+        await dashboard_post(client, path, headers=AUTH, data=form(backup(), dry_run="false"))
     ).status == 400
-    response = await client.post(
+    response = await dashboard_post(client,
         path,
         headers=AUTH,
         data=form(
@@ -300,7 +301,7 @@ async def test_restore_preview_confirm(client, monkeypatch, compressed):
 async def test_backup_limits_and_validation(client):
     for raw in ({"_validated": True}, {"version": 1, "queue": "bad"}):
         assert (
-            await client.post("/api/backup/restore", headers=AUTH, data=form(raw))
+            await dashboard_post(client, "/api/backup/restore", headers=AUTH, data=form(raw))
         ).status == 400
     with pytest.raises(ops.APIError) as exc:
         ops._decode_backup(gzip.compress(b" " * (8 * 1024**2 + 1)), "bad.json.gz")
@@ -374,9 +375,9 @@ async def test_probe_and_ladder(client, monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     path = "/api/queue/probe_url"
     assert (
-        await client.post(path, headers=AUTH, json={"url": "http://127.0.0.1"})
+        await dashboard_post(client, path, headers=AUTH, json={"url": "http://127.0.0.1"})
     ).status == 400
-    response = await client.post(path, headers=AUTH, json={"url": URL})
+    response = await dashboard_post(client, path, headers=AUTH, json={"url": URL})
     inspection = (await response.json())["inspection"]
     assert (
         inspection["video"]["resolution"] == "1280x720"
@@ -384,7 +385,7 @@ async def test_probe_and_ladder(client, monkeypatch):
     )
     assert not _bot.queue and URL not in spawn.call_args.args
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
-    response = await client.post(
+    response = await dashboard_post(client,
         "/api/queue/enqueue",
         headers=AUTH,
         json={
@@ -531,7 +532,7 @@ async def test_multipart_has_a_route_specific_limit(client, size, status):
     body = aiohttp.FormData()
     raw = b'{"version":1,"queue":[]}' + b" " * size
     body.add_field("file", io.BytesIO(raw), filename="backup.json")
-    response = await client.post("/api/backup/restore", headers=AUTH, data=body)
+    response = await dashboard_post(client, "/api/backup/restore", headers=AUTH, data=body)
     assert response.status == status
     if status == 200:
         assert (await response.json())["dry_run"] is True

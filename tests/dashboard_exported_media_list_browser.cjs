@@ -30,7 +30,7 @@ const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/ja
   await page.locator((width>=900?"#sidebar-nav":"#bottom-nav")+' [data-nav="queue"]').click();
   await page.getByRole("button",{name:"Add Job",exact:true}).click();
   await page.getByRole("button",{name:"Bulk URL preview",exact:true}).click();
-  const dialog=page.locator("dialog"),input=dialog.getByLabel("Exported direct media URLs"),checks=dialog.getByRole("checkbox");
+  const dialog=page.locator("dialog[open]"),input=dialog.getByLabel("Exported direct media URLs"),checks=dialog.getByRole("checkbox");
   const urls=Array.from({length:50},(_,i)=>`https://media.example.test/clip${i}.mp4`);
   await dialog.getByLabel("Open exported media list").setInputFiles({name:"export.m3u",mimeType:"text/plain",buffer:Buffer.from(["#EXTM3U",...urls,urls[0],"https://media.example.test/profile"].join("\n"))});
   await dialog.getByRole("status").getByText("50 direct video file(s) · 1 duplicate(s) skipped · 1 unsupported line(s)").waitFor();
@@ -68,7 +68,7 @@ const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/ja
   await checks.first().check();
   await dialog.getByRole("button",{name:"Prepare one job"}).click();
   assert.equal(await page.locator('[data-role="q-url"]').inputValue(),urls[29]);
-  assert.equal(await page.locator('[data-role="q-extractor"]').inputValue(),"");
+  assert.equal(await page.locator('[data-role="q-extractor"]').count(),0);
   assert.equal(posts.length,0,"selection only prepares a single job; it does not enqueue it");
   assert.equal(external,0,"preview cannot access any media host");
   await page.getByRole("button",{name:"Enqueue URL",exact:true}).click();

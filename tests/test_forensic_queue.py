@@ -13,7 +13,8 @@ from bot.config import _bot, conf
 from bot.utils import backup_utils, batch_utils, queue_query, rss_utils, web_subs
 from bot.web import api, media, server
 from bot.workers.auto import transcode
-from bot.workers.handlers import queue, media_tools
+from bot.workers.handlers import media_tools, queue
+from tests.dashboard_client import dashboard_post
 
 
 def entry(name):
@@ -151,12 +152,12 @@ async def client():
 async def test_queue_sort_requires_current_revision(client, handlers):
     _bot.queue.update({i: entry(str(i)) for i in (1, 3, 2)})
     for data in ({}, {"revision": _bot.queue_version - 1}):
-        res = await client.post("/api/queue/sort", json={"mode": "name", **data})
+        res = await dashboard_post(client, "/api/queue/sort", json={"mode": "name", **data})
         assert res.status == 409
         assert list(_bot.queue) == [1, 3, 2]
     queue.save2db_queue_and_batches.assert_not_awaited()
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/sort", json={"mode": "name", "revision": _bot.queue_version}
         )
     ).status == 200
@@ -169,7 +170,7 @@ async def test_manual_preset_survives_autorules(client, monkeypatch, handlers):
     qid = (1, 2)
     _bot.queue.update({(1, 1): entry("a"), qid: entry("b")})
     _bot.queue_meta[qid] = {"explicit_fields": ["spoiler"]}
-    res = await client.post(
+    res = await dashboard_post(client,
         "/api/queue/preset",
         json={
             "id": api.identity(qid),

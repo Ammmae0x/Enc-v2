@@ -10,6 +10,7 @@ from bot.config import conf
 from bot.utils import intel_settings, webhook_utils, workflow_engine
 from bot.web import rbac
 from bot.web.server import create_app
+from tests.dashboard_client import dashboard_post
 
 SECRET = "m4-master-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -81,7 +82,7 @@ async def test_rbac_scoped_api_keys_and_enforcement(monkeypatch):
             # Viewer can GET /api/overview, denied POST /api/queue/pause and GET/POST /api/keys/create
             assert (await client.get("/api/overview", headers={"Authorization": f"Bearer {viewer['token']}"})).status == 200
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/pause",
                     headers={"Authorization": f"Bearer {viewer['token']}", "Content-Type": "application/json"},
                     json={},

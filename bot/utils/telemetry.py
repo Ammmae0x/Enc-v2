@@ -1225,6 +1225,9 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"• <b>⏱ Uptime:</b> <code>{html_escape(uptime_txt)}</code> | <b>🗄 DB:</b> <code>{html_escape(snap['db_mode'])}</code>",
     ]
 
+    from bot.utils.host_circuit_breaker import breaker
+    for circuit in breaker.snapshot()[:5]:
+        lines.append(f"• {html_escape(circuit['host'])} · {circuit['state']} · {circuit['cooldown_s']}s")
     ram = snap.get("encode_ram") or {}
     if ram.get("ram_launch_tier"):
         lines.append("• Encode RAM " + html_escape(
@@ -1348,18 +1351,33 @@ def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
 
     deadlines = retry_deadlines()
     rows = []
+    from bot.utils.queue_scheduler import mode, rank
+    policy = mode(_bot)
+    sampled = time.time()
     for qid, job in _bot.queue.copy().items():
-        if job[2][4][1]:
+        try:
+            if job[2][4][1] is True:
+                continue
+        except (TypeError, IndexError, KeyError):
             continue
         # Snapshot each row as before (the digest can run in a worker thread),
         # but retain only the four fields used by the runway forecast.
         meta = dict(_bot.queue_meta.get(qid) or {}, eligible_at=retry_eligible_at(qid, deadlines))
+        if meta.get("host_paused"):
+            continue
+        extra = {k: meta[k] for k in ("height", "codec", "vcodec") if k in meta}
+        if policy != "fifo":
+            from bot.workers.handlers.queue import _get_item_priority
+            extra["order"] = (-_get_item_priority(_bot.queue_meta,qid), rank(meta,policy,sampled))
         rows.append({
+            **extra,
             "eligible_at": meta.get("eligible_at"),
             "size_bytes": meta.get("size_bytes"),
             "media_seconds": meta.get("media_seconds"),
             "preset": meta.get("preset"),
         })
+    if policy != "fifo":
+        rows.sort(key=lambda row:row["order"])
     if throughput_stats is None:
         throughput_stats = tg_gate.media_gate.get_status().get("throughput", {})
     return compute_queue_runway(

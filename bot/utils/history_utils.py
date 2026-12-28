@@ -466,8 +466,10 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             for k, v in raw_ewma.items():
                 try:
                     fv = float(v)
-                    if fv > 0.0:
+                    if math.isfinite(fv) and fv > 0.0 and not isinstance(v, bool):
                         cleaned_ewma[str(k)] = fv
+                        if len(cleaned_ewma) > MAX_SPEED_EWMA_KEYS:
+                            cleaned_ewma.pop(next(iter(cleaned_ewma)))
                 except (ValueError, TypeError):
                     continue
             hist["speed_ewma"] = cleaned_ewma
@@ -691,7 +693,7 @@ async def record_encode_history(
                 check_speed(speed(hist["records"][-1]), hist["records"][:-1])
 
             # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
-            if m_s > 5.0 and dur_s > 0.5 and not remuxed:
+            if m_s > 5.0 and dur_s > 0.5 and not remuxed and str(codec).lower() not in ("copy", "remux"):
                 sample_rtf = max(0.01, min(50.0, dur_s / m_s))
                 ewma = hist["speed_ewma"]
                 label = str(preset or codec or "default").strip().lower() or "default"
@@ -703,7 +705,16 @@ async def record_encode_history(
                     keys_to_update.append(f"default:{bucket}")
                     if bucket != "any":
                         keys_to_update.append("default:any")
-                for ek in keys_to_update:
+                family = _speed_codec(codec)
+                if family:
+                    keys_to_update.extend((f"{family}:{bucket}", f"{family}:any"))
+                    if in_b:
+                        for band in {bucket, "any"}:
+                            name = f"mbs/{family}:{band}"
+                            mbps = in_b / (1 << 20) / dur_s
+                            previous = ewma.pop(name, mbps)
+                            ewma[name] = _SPEED_EWMA_ALPHA * mbps + (1 - _SPEED_EWMA_ALPHA) * previous
+                for ek in dict.fromkeys(keys_to_update):
                     prev_v = ewma.get(ek)
                     if isinstance(prev_v, (int, float)) and prev_v > 0.0:
                         new_v = (_SPEED_EWMA_ALPHA * sample_rtf) + ((1.0 - _SPEED_EWMA_ALPHA) * float(prev_v))
@@ -776,6 +787,31 @@ def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
     seen = _get_history_mapping_fast("seen_unique_ids")
     entry = seen.get(uid)
     return dict(entry) if isinstance(entry, dict) else None
+
+
+def _speed_codec(codec):
+    value = str(codec or "").lower().strip()
+    return {"libx265":"hevc", "h265":"hevc", "libx264":"h264", "avc":"h264",
+            "libsvtav1":"av1", "libaom-av1":"av1"}.get(value, value)
+
+
+def bucket_seconds(seconds, size, codec, height):
+    """Lookup only the matching codec and band, without a ledger scan."""
+    family = _speed_codec(codec)
+    if not family:
+        return None
+    ewma = _get_history_mapping_fast("speed_ewma")
+    for band in (res_bucket_for_height(height), "any"):
+        key = f"{family}:{band}"
+        if seconds:
+            rtf = _coerce_nonneg_float(ewma.get(key))
+            if rtf:
+                return seconds * rtf
+        if size:
+            rate = _coerce_nonneg_float(ewma.get("mbs/"+key))
+            if rate:
+                return size / (1 << 20) / rate
+    return None
 
 
 def lookup_speed_ewma_rtf(
@@ -880,6 +916,7 @@ def estimate_job_seconds(
     preset: str | None = None,
     codec: str | None = None,
     height: Any = None,
+    size_bytes=None,
     _precomputed: tuple[float | None, float, float | None] | None = None,
 ) -> tuple[float, bool]:
     """Estimate total processing time (encode + dl/up overhead) for a queued job.
@@ -891,6 +928,9 @@ def estimate_job_seconds(
         _precomputed if _precomputed is not None else compute_speed_averages()
     )
     duration = 0.0 if isinstance(media_seconds, bool) else _coerce_nonneg_float(media_seconds)
+    measured = bucket_seconds(duration, _coerce_nonneg_float(size_bytes), codec, height)
+    if measured:
+        return max(10.0, measured + avg_overhead), not bool(duration)
     if duration > 0.0:
         ewma_rtf = lookup_speed_ewma_rtf(preset=preset, codec=codec, height=height)
         if ewma_rtf is not None:
@@ -1573,15 +1613,18 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
         size = _coerce_nonneg_float(job.get("size_bytes")) or 1024**3
         duration = max(1, _coerce_nonneg_float(job.get("media_seconds")) or 1800)
         preset = str(job.get("preset") or "")
-        jobs.append((eligible, size, duration, preset))
+        prediction = bucket_seconds(_coerce_nonneg_float(job.get("media_seconds")),
+                                    _coerce_nonneg_float(job.get("size_bytes")),
+                                    job.get("vcodec") or job.get("codec"), job.get("height"))
+        jobs.append((eligible, size, duration, preset, prediction))
     jobs.sort(key=lambda job: job[0])
     spans = [0.0] * 4
     for label, factor in (("typical", 1.0), ("pessimistic", 1.4)):
         dl = enc = ul = 0.0
         finishes = []
-        for eligible, size, duration, preset in jobs:
+        for eligible, size, duration, preset, prediction in jobs:
             times = [size / (rates[0] * 1024**2),
-                     duration * cohort_rates.get(preset, typical_rate),
+                     prediction or duration * cohort_rates.get(preset, typical_rate),
                      size * ratio / (rates[1] * 1024**2)]
             dl = max(dl if overlap else ul, eligible - now) + factor * times[0]
             start = max(enc, dl)

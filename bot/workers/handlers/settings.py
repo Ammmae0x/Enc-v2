@@ -949,12 +949,15 @@ async def settings_cmd(event, args, client=None):
         payload = json.dumps(snap, indent=2, sort_keys=True)
         if len(html_escape(payload)) > 3800:
             # Keep reply-based restore usable as the settings schema grows.
-            # A compact, complete JSON object still fits for ordinary exports.
-            payload = json.dumps(snap, sort_keys=True, separators=(",", ": "))
+            # Explicitly version the defaults so imports also restore omitted keys.
+            compact = {k: v for k, v in snap.items()
+                       if k not in intel_settings.DEFAULTS or v != intel_settings.DEFAULTS[k]}
+            compact["_intel_defaults"] = 1
+            payload = json.dumps(compact, sort_keys=True, separators=(",", ": "))
         if len(html_escape(payload)) > 3800:
             import io
 
-            with io.BytesIO(payload.encode()) as doc:
+            with io.BytesIO(json.dumps(snap, sort_keys=True).encode()) as doc:
                 doc.name = "settings.json"
                 return await event.reply(
                     "Reply with /settings import to restore.", file=doc
@@ -1028,6 +1031,9 @@ async def settings_cmd(event, args, client=None):
                 parse_mode="html",
             )
         from bot.utils.backup_utils import change_config
+
+        if parsed.pop("_intel_defaults", None) == 1:
+            parsed = {**intel_settings.DEFAULTS, **parsed}
 
         def import_settings():
             applied, ignored = apply_settings_dict(parsed)

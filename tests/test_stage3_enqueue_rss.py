@@ -16,6 +16,7 @@ from bot.utils.bot_utils import Qbit_c
 from bot.web import api, intake
 from bot.web.server import COOKIE, create_app
 from bot.workers.handlers import queue as queue_handler
+from tests.dashboard_client import dashboard_post
 
 SECRET = "stage3-dashboard-secret-token"
 AUTH = {"Authorization": "Bearer " + SECRET}
@@ -66,7 +67,7 @@ async def client(monkeypatch):
 )
 async def test_enqueue_rejects_ssrf_and_invalid_urls(client, monkeypatch, bad_url):
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
-    res = await client.post("/api/queue/enqueue", headers=AUTH, json={"url": bad_url})
+    res = await dashboard_post(client, "/api/queue/enqueue", headers=AUTH, json={"url": bad_url})
     assert res.status == 400
     assert "error" in await res.json()
     assert len(_bot.queue) == 0
@@ -78,14 +79,14 @@ async def test_enqueue_direct_url_schema_preset_rename_and_validation(client, mo
 
     # Unauthenticated returns 401
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/enqueue", json={"url": "https://cdn.example.com/ep01.mkv"}
         )
     ).status == 401
 
     # Invalid preset -> 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/enqueue",
             headers=AUTH,
             json={"url": "https://cdn.example.com/ep01.mkv", "preset": "nonexistent_x"},
@@ -94,7 +95,7 @@ async def test_enqueue_direct_url_schema_preset_rename_and_validation(client, mo
 
     # Path traversal in rename -> 400
     for bad_name in ("../escape.mkv", "dir/file.mkv", "dir\\file.mkv", "a..b.mkv"):
-        res = await client.post(
+        res = await dashboard_post(client,
             "/api/queue/enqueue",
             headers=AUTH,
             json={"url": "https://cdn.example.com/ep01.mkv", "rename": bad_name},
@@ -102,7 +103,7 @@ async def test_enqueue_direct_url_schema_preset_rename_and_validation(client, mo
         assert res.status == 400
 
     # Valid enqueue with preset + rename
-    res = await client.post(
+    res = await dashboard_post(client,
         "/api/queue/enqueue",
         headers=AUTH,
         json={
@@ -134,7 +135,7 @@ async def test_enqueue_direct_url_schema_preset_rename_and_validation(client, mo
     assert _bot.queue_meta[qid]["source"] == "web"
 
     # Enqueue a second URL without rename -> filename derived from URL path
-    res2 = await client.post(
+    res2 = await dashboard_post(client,
         "/api/queue/enqueue",
         headers=AUTH,
         json={"url": "https://cdn.example.com/shows/My%20Video.mp4"},
@@ -160,21 +161,21 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
 
     # SSRF URL rejected on /api/rss/add
     for bad in ("http://127.0.0.1/rss.xml", "http://169.254.169.254/feed", "file:///etc/hosts"):
-        r = await client.post(
+        r = await dashboard_post(client,
             "/api/rss/add", headers=AUTH, json={"title": "BadFeed", "url": bad}
         )
         assert r.status == 400
 
     # Invalid command or preset rejected
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/rss/add",
             headers=AUTH,
             json={"title": "BadCmd", "url": "https://feeds.example.com/rss", "command": "/rm -rf"},
         )
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/rss/add",
             headers=AUTH,
             json={"title": "BadPre", "url": "https://feeds.example.com/rss", "preset": "nope_preset"},
@@ -182,7 +183,7 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
     ).status == 400
 
     # Add valid feed with preset + include/exclude filters
-    add_res = await client.post(
+    add_res = await dashboard_post(client,
         "/api/rss/add",
         headers=AUTH,
         json={
@@ -206,7 +207,7 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
 
     # Duplicate title -> 409
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/rss/add",
             headers=AUTH,
             json={"title": "Anime1080", "url": "https://feeds.example.com/other.xml"},
@@ -220,23 +221,23 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
     assert listed["items"][0]["inf"] == "1080p | HEVC or x265"
 
     # Toggle pause/resume
-    t1 = await client.post("/api/rss/toggle", headers=AUTH, json={"title": "Anime1080"})
+    t1 = await dashboard_post(client, "/api/rss/toggle", headers=AUTH, json={"title": "Anime1080"})
     assert t1.status == 200
     assert (await t1.json())["paused"] is True
     assert _bot.rss_dict["Anime1080"]["paused"] is True
 
-    t2 = await client.post("/api/rss/toggle", headers=AUTH, json={"title": "Anime1080"})
+    t2 = await dashboard_post(client, "/api/rss/toggle", headers=AUTH, json={"title": "Anime1080"})
     assert t2.status == 200
     assert (await t2.json())["paused"] is False
 
     assert (
-        await client.post("/api/rss/toggle", headers=AUTH, json={"title": "Missing"})
+        await dashboard_post(client, "/api/rss/toggle", headers=AUTH, json={"title": "Missing"})
     ).status == 404
 
     # Check feeds: requires RSS_CHAT when feeds exist
     monkeypatch.setattr(conf, "RSS_CHAT", 0)
     assert (
-        await client.post("/api/rss/check", headers=AUTH, json={})
+        await dashboard_post(client, "/api/rss/check", headers=AUTH, json={})
     ).status == 400
 
     # Configure RSS_CHAT and verify non-overlapping background poll
@@ -253,13 +254,13 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
 
     monkeypatch.setattr(rss_utils, "rss_monitor", fake_rss_monitor)
 
-    c1 = await client.post("/api/rss/check", headers=AUTH, json={})
+    c1 = await dashboard_post(client, "/api/rss/check", headers=AUTH, json={})
     assert c1.status == 200
     assert (await c1.json())["started"] is True
     await asyncio.wait_for(started_ev.wait(), timeout=2.0)
 
     # Second concurrent poll must NOT overlap
-    c2 = await client.post("/api/rss/check", headers=AUTH, json={})
+    c2 = await dashboard_post(client, "/api/rss/check", headers=AUTH, json={})
     assert c2.status == 200
     c2_body = await c2.json()
     assert c2_body["started"] is False and c2_body["running"] is True
@@ -274,14 +275,14 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
 
     # Delete requires confirm=True
     assert (
-        await client.post("/api/rss/delete", headers=AUTH, json={"title": "Anime1080"})
+        await dashboard_post(client, "/api/rss/delete", headers=AUTH, json={"title": "Anime1080"})
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/rss/delete", headers=AUTH, json={"title": "Missing", "confirm": True}
         )
     ).status == 404
-    d_res = await client.post(
+    d_res = await dashboard_post(client,
         "/api/rss/delete", headers=AUTH, json={"title": "Anime1080", "confirm": True}
     )
     assert d_res.status == 200
@@ -289,10 +290,10 @@ async def test_rss_manager_crud_toggle_ssrf_and_check(client, monkeypatch):
 
 
 async def test_stage3_csrf_enforcement(client):
-    login_res = await client.post(
+    login_res = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
-        headers={"Origin": "null"},
+        headers={},
         allow_redirects=False,
     )
     assert login_res.status == 303 and COOKIE in login_res.cookies
@@ -304,7 +305,7 @@ async def test_stage3_csrf_enforcement(client):
         "/api/rss/toggle",
         "/api/rss/check",
     ):
-        r_null = await client.post(
+        r_null = await dashboard_post(client,
             path,
             json={},
             headers={"Origin": "null", "X-Enc-Dashboard": "1"},
@@ -326,7 +327,7 @@ async def test_enqueue_url_rolls_back_on_save2db_failure_and_allows_clean_retry(
     # 1. save2db returns False -> 503 and zero ghost job in memory
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=False))
     ver_before = _bot.queue_version
-    res_fail = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    res_fail = await dashboard_post(client, "/api/queue/enqueue", headers=AUTH, json=payload)
     assert res_fail.status == 503
     assert len(_bot.queue) == 0
     assert len(_bot.queue_meta) == 0
@@ -336,14 +337,14 @@ async def test_enqueue_url_rolls_back_on_save2db_failure_and_allows_clean_retry(
     monkeypatch.setattr(
         api, "save2db", AsyncMock(side_effect=RuntimeError("sqlite locked"))
     )
-    res_err = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    res_err = await dashboard_post(client, "/api/queue/enqueue", headers=AUTH, json=payload)
     assert res_err.status == 503
     assert len(_bot.queue) == 0
     assert len(_bot.queue_meta) == 0
 
     # 3. Retry once DB recovers -> 200 with exactly 1 job (no duplicate)
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
-    res_ok = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    res_ok = await dashboard_post(client, "/api/queue/enqueue", headers=AUTH, json=payload)
     assert res_ok.status == 200
     assert len(_bot.queue) == 1
     assert len(_bot.queue_meta) == 1
@@ -354,7 +355,7 @@ async def test_rss_actions_roll_back_on_save2db_failure(client, monkeypatch):
     monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=False))
 
     # Add fails -> 503 and feed rolled back out of _bot.rss_dict
-    r_add = await client.post(
+    r_add = await dashboard_post(client,
         "/api/rss/add",
         headers=AUTH,
         json={"title": "RollbackFeed", "url": "https://feeds.example.com/rss.xml"},
@@ -376,13 +377,13 @@ async def test_rss_actions_roll_back_on_save2db_failure(client, monkeypatch):
     }
     _bot.rss_dict["KeepFeed"] = dict(orig_entry)
 
-    r_toggle = await client.post(
+    r_toggle = await dashboard_post(client,
         "/api/rss/toggle", headers=AUTH, json={"title": "KeepFeed", "paused": True}
     )
     assert r_toggle.status == 503
     assert _bot.rss_dict["KeepFeed"]["paused"] is False
 
-    r_del = await client.post(
+    r_del = await dashboard_post(client,
         "/api/rss/delete", headers=AUTH, json={"title": "KeepFeed", "confirm": True}
     )
     assert r_del.status == 503
@@ -571,7 +572,7 @@ async def test_concurrent_enqueue_waits_for_failing_backup_restore_and_is_not_wi
 
     # Launch concurrent Dashboard enqueue while backup restore is uncommitted inside save2db()
     enqueue_task = asyncio.create_task(
-        client.post(
+        dashboard_post(client,
             "/api/queue/enqueue",
             headers=AUTH,
             json={
@@ -634,7 +635,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
 
     monkeypatch.setattr(api, "save2db_queue_and_batches", fail_atomic_save)
     monkeypatch.setattr(api, "save2db", fail_queue_save)
-    res_rem = await client.post(
+    res_rem = await dashboard_post(client,
         "/api/queue/remove",
         headers=AUTH,
         json={"id": api.identity(q2), "revision": _bot.queue_version},
@@ -654,7 +655,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
         raise OSError("disk full")
 
     monkeypatch.setattr(api, "save2db_queue_and_batches", raise_atomic_save)
-    res_rem_b = await client.post(
+    res_rem_b = await dashboard_post(client,
         "/api/queue/remove",
         headers=AUTH,
         json={"id": api.identity(q2), "revision": _bot.queue_version},
@@ -670,7 +671,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
     monkeypatch.setattr(api, "save2db_queue_and_batches", AsyncMock(return_value=False))
 
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/promote",
             headers=AUTH,
             json={"id": api.identity(q3), "revision": _bot.queue_version},
@@ -679,7 +680,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
     assert list(_bot.queue.keys()) == [q1, q2, q3]
 
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/move",
             headers=AUTH,
             json={
@@ -692,7 +693,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
     assert list(_bot.queue.keys()) == [q1, q2, q3]
 
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/preset",
             headers=AUTH,
             json={
@@ -705,7 +706,7 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
     assert _bot.queue_meta[q3] == {"preset": "fast720"}
 
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/clear_idle",
             headers=AUTH,
             json={"confirm": True, "revision": _bot.queue_version},

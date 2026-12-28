@@ -16,6 +16,7 @@ import bot.web as dashboard
 from bot.config import _bot
 from bot.utils import web_subs
 from bot.web import api, auth, intake, media, server
+from tests.dashboard_client import dashboard_post
 
 TOKEN = "test-only"
 HEAD = {"Authorization": f"Bearer {TOKEN}"}
@@ -66,9 +67,9 @@ async def test_zero_token_and_restart(monkeypatch):
         _, _, _, magic = state.issue()
         page = await c.get("/login?code=" + magic)
         assert "Use API Token" not in await page.text() and not page.cookies
-        assert (await c.post("/login", json={"token": ""})).status == 401
-        res = await c.post(
-            "/login/otp", headers=NULL, json={"code": magic, "remember": True}
+        assert (await dashboard_post(c, "/login", json={"token": ""})).status == 401
+        res = await dashboard_post(c,
+            "/login/otp", headers={}, json={"code": magic, "remember": True}
         )
         assert res.status == 200
         cookie = res.cookies[server.COOKIE]
@@ -77,7 +78,7 @@ async def test_zero_token_and_restart(monkeypatch):
             and cookie["samesite"] == "Strict"
             and int(cookie["max-age"]) == 2592000
         )
-        assert (await c.post("/login", json={"code": magic})).status == 401
+        assert (await dashboard_post(c, "/login", json={"code": magic})).status == 401
         stored = await asyncio.to_thread(state.db.read, "web_sessions")
         assert list(stored) == [auth.digest(cookie.value)] and cookie.value not in repr(
             stored
@@ -87,7 +88,7 @@ async def test_zero_token_and_restart(monkeypatch):
         path = "/api/auth/sessions"
         rows = (await (await c.get(path)).json())["sessions"]
         assert len(rows) == 1 and rows[0]["is_current"] and len(rows[0]["id"]) == 16
-        res = await c.post(
+        res = await dashboard_post(c,
             "/api/auth/revoke",
             headers={"X-Enc-Dashboard": "1"},
             json={"session_id": rows[0]["id"]},
@@ -101,11 +102,11 @@ async def test_request_and_approval(client, monkeypatch, choice):
     send = AsyncMock()
     monkeypatch.setattr(auth.pyro, "send_message", send)
     path = "/login/request_code"
-    assert (await client.post(path, headers=NULL)).status == 403
-    res = await client.post(path, headers={"X-Enc-Dashboard": "1"})
+    assert (await dashboard_post(client, path, headers=NULL)).status == 403
+    res = await dashboard_post(client, path, headers={"X-Enc-Dashboard": "1"})
     body = await res.json()
     assert set(body) == {"ok", "challenge_id"}
-    assert (await client.post(path, headers={"X-Enc-Dashboard": "1"})).status == 429
+    assert (await dashboard_post(client, path, headers={"X-Enc-Dashboard": "1"})).status == 429
     assert send.await_count == 1
     poll = "/login/poll?challenge_id=" + body["challenge_id"]
     assert (await client.get(poll)).status == 202
@@ -137,8 +138,8 @@ async def test_command_and_revoke(client, monkeypatch):
     assert owner == event.sender_id and "https://demo.example/login?code=" in text
     assert event.reply.await_args.args == ("Check your private messages.",)
     assert (await client.get("/api/auth/sessions", headers=NULL)).status == 403
-    assert (await client.post("/logout", headers=NULL)).status == 403
-    assert (await client.post("/login", json={"token": TOKEN})).status == 200
+    assert (await dashboard_post(client, "/logout", headers=NULL)).status == 403
+    assert (await dashboard_post(client, "/login", json={"token": TOKEN})).status == 200
     stream = await client.get("/api/stream")
     await stream.content.readline()
     await auth.web_cmd(event, "revoke")
@@ -298,7 +299,7 @@ async def test_configure(client, queued):
         audio_map=[1],
         sub_map=[4],
     )
-    res = await client.post("/api/queue/configure", json=body)
+    res = await dashboard_post(client, "/api/queue/configure", json=body)
     assert res.status == 200
     meta = _bot.queue_meta[JOB]
     assert _bot.queue[JOB][2][3] == "new.mkv" and meta["ladder"] == [720, 480]
@@ -308,23 +309,23 @@ async def test_configure(client, queued):
         == _bot.job_map_overrides[JOB]
         == ["-map", "0:v:0", "-map", "0:1", "-map", "0:4"]
     )
-    assert (await client.post("/api/queue/configure", json=body)).status == 409
+    assert (await dashboard_post(client, "/api/queue/configure", json=body)).status == 409
 
 
 @pytest.mark.parametrize("mode", ["soft", "hard", "off"])
 async def test_configure_job_autosub_roundtrip(client, queued, mode):
-    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_mode": mode})
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {"auto_sub_mode": mode})
     assert res.status == 200
     assert _bot.queue_meta[JOB]["auto_sub_mode"] == mode
     rows = (await (await client.get("/api/queue")).json())["items"]
     item = next(row for row in rows if row["id"] == queued["id"])
     assert item["auto_sub_mode"] == mode
     # Saving other settings must preserve the explicit per-job override.
-    res = await client.post("/api/queue/configure", json=queued | {
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {
         "revision": _bot.queue_version, "spoiler": False,
     })
     assert res.status == 200 and _bot.queue_meta[JOB]["auto_sub_mode"] == mode
-    res = await client.post("/api/queue/configure", json=queued | {
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {
         "revision": _bot.queue_version, "auto_sub_mode": None,
     })
     assert res.status == 200
@@ -334,7 +335,7 @@ async def test_configure_job_autosub_roundtrip(client, queued, mode):
 @pytest.mark.parametrize("mode", [True, 1, "", "unknown", [], {}])
 async def test_configure_job_autosub_rejects_invalid_value(client, queued, mode):
     before = copy.deepcopy(_bot.queue_meta)
-    res = await client.post("/api/queue/configure", json=queued | {
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {
         "auto_sub_mode": mode,
     })
     assert res.status == 400 and _bot.queue_meta == before
@@ -343,14 +344,14 @@ async def test_configure_job_autosub_rejects_invalid_value(client, queued, mode)
 
 @pytest.mark.parametrize("profile", ["low_ram", "ultra_low_ram"])
 async def test_configure_job_autosub_low_ram_roundtrip(client, queued, profile):
-    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_mode": "soft", "auto_sub_profile": profile})
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {"auto_sub_mode": "soft", "auto_sub_profile": profile})
     assert res.status == 200
     assert _bot.queue_meta[JOB]["auto_sub_profile"] == profile
     rows = (await (await client.get("/api/queue")).json())["items"]
     assert next(row for row in rows if row["id"] == queued["id"])["auto_sub_profile"] == profile
-    res = await client.post("/api/queue/configure", json=queued | {"revision": _bot.queue_version, "spoiler": False})
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {"revision": _bot.queue_version, "spoiler": False})
     assert res.status == 200 and _bot.queue_meta[JOB]["auto_sub_profile"] == profile
-    res = await client.post("/api/queue/configure", json=queued | {"revision": _bot.queue_version, "auto_sub_profile": None})
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {"revision": _bot.queue_version, "auto_sub_profile": None})
     assert res.status == 200
     assert "auto_sub_profile" not in _bot.queue_meta[JOB]
     assert _bot.queue_meta[JOB]["auto_sub_mode"] == "soft"
@@ -359,7 +360,7 @@ async def test_configure_job_autosub_low_ram_roundtrip(client, queued, profile):
 @pytest.mark.parametrize("profile", [True, 1, "", "unknown", [], {}])
 async def test_configure_job_autosub_low_ram_rejects_invalid(client, queued, profile):
     before = copy.deepcopy(_bot.queue_meta)
-    res = await client.post("/api/queue/configure", json=queued | {"auto_sub_profile": profile})
+    res = await dashboard_post(client, "/api/queue/configure", json=queued | {"auto_sub_profile": profile})
     assert res.status == 400 and _bot.queue_meta == before
     api.save2db.assert_not_awaited()
 
@@ -378,7 +379,7 @@ async def test_configure_job_autosub_low_ram_rejects_invalid(client, queued, pro
 )
 async def test_invalid_config(client, queued, updates, status):
     assert (
-        await client.post("/api/queue/configure", json=queued | updates)
+        await dashboard_post(client, "/api/queue/configure", json=queued | updates)
     ).status == status
     api.save2db.assert_not_awaited()
 
@@ -429,7 +430,7 @@ async def test_upload(queued, client, tmp_path, monkeypatch, filename, payload, 
     body = FormData()
     body.add_field("job_id", queued["id"])
     body.add_field("file", BytesIO(payload), filename=filename)
-    res = await client.post("/api/queue/upload_aux", data=body)
+    res = await dashboard_post(client, "/api/queue/upload_aux", data=body)
     assert res.status == status
     if status == 200 and filename.endswith(".torrent"):
         assert list(_bot.queue.values())[-1][2][-1][1].startswith("magnet:")
@@ -519,11 +520,11 @@ async def test_stream_slow_browser_releases_media_slot(movie, monkeypatch):
 async def test_configure_reset(client, queued, monkeypatch):
     monkeypatch.setattr(api, "load_presets", lambda: {"fast": {}})
     path = "/api/queue/configure"
-    res = await client.post(
+    res = await dashboard_post(client,
         path, json=dict(queued, preset="Fast", audio_map=[1], spoiler=True)
     )
     assert res.status == 200 and _bot.queue_meta[JOB]["preset"] == "fast"
-    res = await client.post(
+    res = await dashboard_post(client,
         path,
         json=dict(
             queued, revision=_bot.queue_version, preset="", audio_map=None, spoiler=None
@@ -641,12 +642,12 @@ async def test_poll_budget(client):
 async def test_single_use_concurrent_login(client):
     _, _, code, magic = client.app[auth.KEY].issue()
     results = await asyncio.gather(
-        client.post("/login/otp", json={"code": code}, headers=NULL),
-        client.post("/login", json={"code": magic}, headers=NULL),
+        dashboard_post(client, "/login/otp", json={"code": code}, headers={}),
+        dashboard_post(client, "/login", json={"code": magic}, headers={}),
     )
     assert sorted(res.status for res in results) == [200, 401]
     assert (await client.get("/login/poll", headers=NULL)).status == 403
-    assert (await client.post("/logout", headers=NULL)).status == 403
+    assert (await dashboard_post(client, "/logout", headers=NULL)).status == 403
     assert (await client.get("/api/queue", headers=NULL)).status == 403
 
 
@@ -681,13 +682,13 @@ async def test_revoke_stalled_media(movie, monkeypatch, scope):
 
     monkeypatch.setattr(media.pyro, "stream_media", stalled)
     async with TestClient(TestServer(server.create_app(TOKEN))) as c:
-        res = await c.post("/login", json={"token": TOKEN})
+        res = await dashboard_post(c, "/login", json={"token": TOKEN})
         sid = res.cookies[server.COOKIE].value
         c.session.cookie_jar.update_cookies({server.COOKIE: sid})
         response = await c.get(movie)
         assert await response.content.readexactly(4) == b"0123"
         data = {"session_id": auth.digest(sid)[:16]} if scope == "session" else {"all": True}
-        result = await c.post("/api/auth/revoke", json=data, headers=HEAD)
+        result = await dashboard_post(c, "/api/auth/revoke", json=data, headers=HEAD)
         assert result.status == 200
         try:
             await asyncio.wait_for(closed.wait(), 1)
@@ -713,7 +714,7 @@ async def test_gzip_restore_rejection(client, oversize):
     body = FormData()
     body.add_field("file", content, filename="backup.json.gz")
     body.add_field("dry_run", "true")
-    res = await client.post("/api/backup/restore", data=body)
+    res = await dashboard_post(client, "/api/backup/restore", data=body)
     assert res.status == (413 if oversize else 400)
     assert not _bot.queue
 
@@ -829,6 +830,7 @@ async def test_overview_live_telemetry_and_saved_comparison_flag(client, monkeyp
 
 def test_live_preview_frontend_contract():
     from pathlib import Path
+
     from tests.dashboard_source import read_dashboard_js
 
     web_root = Path(server.__file__).parent
@@ -901,7 +903,7 @@ def test_compare_frames_mobile_contract():
     from pathlib import Path
 
     web_root = Path(server.__file__).parent
-    app_js = (web_root / "js" / "views" / "studio.js").read_text(encoding="utf-8")
+    app_js = (web_root / "js" / "views" / "studio_compare.js").read_text(encoding="utf-8")
     app_css = (web_root / "app.css").read_text(encoding="utf-8")
 
     compare_src = app_js.split("async function compareFrames(", 1)[1].split("const clearLiveTimer =", 1)[0]
@@ -1242,7 +1244,7 @@ async def test_stream_stops_on_session_expiry(movie, monkeypatch):
 
     monkeypatch.setattr(media.pyro, "stream_media", stream)
     async with TestClient(TestServer(server.create_app(TOKEN))) as c:
-        assert (await c.post("/login", json={"token": TOKEN})).status == 200
+        assert (await dashboard_post(c, "/login", json={"token": TOKEN})).status == 200
         response = await c.get(movie)
         with pytest.raises(aiohttp.ClientPayloadError):
             await response.read()

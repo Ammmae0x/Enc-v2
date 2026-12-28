@@ -18,6 +18,7 @@ from bot.web.server import (
     SSE_KEEPALIVE_KEY,
     create_app,
 )
+from tests.dashboard_client import dashboard_post
 
 SECRET = "stage2-dashboard-secret-token"
 AUTH = {"Authorization": "Bearer " + SECRET}
@@ -214,15 +215,15 @@ async def test_live_log_ring_bounds_scrubbing_filtering_and_clear(client, monkey
     assert snap["log_seq"] == log_utils.get_live_log_seq()
 
     # CSRF check on /api/ops/clear_logs
-    login_res = await client.post(
+    login_res = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
-        headers={"Origin": "null"},
+        headers={},
         allow_redirects=False,
     )
     assert login_res.status == 303 and COOKIE in login_res.cookies
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/ops/clear_logs",
             json={},
             headers={"Origin": "null", "X-Enc-Dashboard": "1"},
@@ -232,7 +233,7 @@ async def test_live_log_ring_bounds_scrubbing_filtering_and_clear(client, monkey
 
     # Authenticated clear works
     assert (
-        await client.post("/api/ops/clear_logs", headers=AUTH, json={})
+        await dashboard_post(client, "/api/ops/clear_logs", headers=AUTH, json={})
     ).status == 200
     after = await (await client.get("/api/ops", headers=AUTH)).json()
     assert after["log_count"] == 0 and after["logs"] == []

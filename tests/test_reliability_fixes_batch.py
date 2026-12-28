@@ -21,6 +21,7 @@ from bot.web.server import create_app
 from bot.workers.auto import transcode as transcode_mod
 from bot.workers.downloaders.download import Downloader
 from bot.workers.uploaders import coordinator as coord_mod
+from tests.dashboard_client import dashboard_post
 
 
 @pytest.mark.asyncio
@@ -254,7 +255,7 @@ async def test_atomic_queue_and_batches_sqlite_rollback_on_failure(tmp_path, mon
     app = create_app(token)
     try:
         async with TestClient(TestServer(app)) as client:
-            res_rm = await client.post(
+            res_rm = await dashboard_post(client,
                 "/api/queue/remove",
                 headers=headers,
                 json={"id": web_api.identity(q2), "revision": _bot.queue_version},
@@ -269,7 +270,7 @@ async def test_atomic_queue_and_batches_sqlite_rollback_on_failure(tmp_path, mon
             assert state.read("queue_meta") == initial_meta
             assert q2 in state.read("batches")
 
-            res_clr = await client.post(
+            res_clr = await dashboard_post(client,
                 "/api/queue/clear_idle",
                 headers=headers,
                 json={"confirm": True, "revision": _bot.queue_version},

@@ -19,6 +19,16 @@ security:
   - bearerAuth: []
   - sessionCookie: []
 paths:
+  /api/ops/host_health/reset:
+    post:
+      summary: Reset one host circuit as an administrator
+      responses:
+        "200": {description: Reset result}
+  /api/queue/bulk:
+    post:
+      summary: Review a revision-bound selection or apply its single-use review
+      responses:
+        "200": {description: Selected or affected job count}
   /:
     get:
       tags: [system]

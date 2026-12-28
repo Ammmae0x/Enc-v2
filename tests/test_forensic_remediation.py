@@ -41,6 +41,7 @@ from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders import encode_cmd
 from bot.workers.handlers import queue as queue_handler
 from bot.workers.uploaders import coordinator, upload
+from tests.dashboard_client import dashboard_post
 
 SECRET = "forensic-test-secret"
 AUTH = {"Authorization": "Bearer " + SECRET}
@@ -112,18 +113,18 @@ async def test_web_bearer_rate_limit_405_allow_and_origin_null():
         assert "Allow" in r_405.headers
         assert r_405.headers.get("X-Content-Type-Options") == "nosniff"
 
-        # Mobile WebView Origin: null still allowed on POST /login, rejected on /api/* and /logout
-        r_login = await client.post(
-            "/login", data={"token": SECRET}, headers={"Origin": "null"}, allow_redirects=False
+        # Valid login followed by null origins on /api/* and /logout
+        r_login = await dashboard_post(client,
+            "/login", data={"token": SECRET}, headers={}, allow_redirects=False
         )
         assert r_login.status == 303
         assert (
-            await client.post(
+            await dashboard_post(client,
                 "/api/queue/pause", json={}, headers={"Origin": "null", "X-Enc-Dashboard": "1"}
             )
         ).status == 403
         assert (
-            await client.post("/logout", headers={"Origin": "null", "X-Enc-Dashboard": "1"})
+            await dashboard_post(client, "/logout", headers={"Origin": "null", "X-Enc-Dashboard": "1"})
         ).status == 403
 
         # Bearer failure rate limit: 5 failures -> 429 on 6th
@@ -138,7 +139,7 @@ def test_app_js_security_and_sse_backoff():
     from tests.dashboard_source import read_dashboard_js
 
     js = read_dashboard_js()
-    ops_py = Path("bot/web/ops.py").read_text(encoding="utf-8")
+    ops_py = Path("bot/web/ops.py").read_text() + Path("bot/web/ops_history.py").read_text()
     assert "innerHTML" not in js and "outerHTML" not in js and "eval(" not in js
     assert "schedulePoll(true)" in js
     assert "/api/history/export" in js

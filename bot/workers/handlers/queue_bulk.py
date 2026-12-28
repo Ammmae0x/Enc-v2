@@ -357,6 +357,7 @@ async def _execute_bulk_queue_action(
     action_arg: str | None = None,
     actor_id: Any = None,
     reviewed_ids: frozenset | None = None,
+    expected_revision: int | None = None,
 ) -> tuple[bool, str, int]:
     """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
     from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
@@ -364,7 +365,10 @@ async def _execute_bulk_queue_action(
     from . import queue as facade
 
     act = str(action or "").strip().lower()
-    if act not in ("top", "bottom", "del", "preset", "target", "pri"):
+    dedup = act == "dedup"
+    if dedup:
+        act = "del"
+    if act not in ("top", "bottom", "del", "preset", "target", "pri", "pause", "resume"):
         return False, f"Unknown bulk action <code>{facade.html_escape(act)}</code>.", 0
 
     resolved_preset: str | None = None
@@ -435,6 +439,8 @@ async def _execute_bulk_queue_action(
     affected = 0
 
     async with facade.queue_lock, (batch_lock if act == "del" else nullcontext()):
+        if expected_revision is not None and facade._bot.queue_version != expected_revision:
+            raise QueueRevisionConflict("Refresh queue")
         queue = facade.get_queue()
         if not queue:
             return False, "<b>ℹ️ Queue is empty.</b>", 0
@@ -450,7 +456,7 @@ async def _execute_bulk_queue_action(
             matches = [
                 (idx, key, entry)
                 for idx, (key, entry) in enumerate(items)
-                if idx > 0
+                if (idx > 0 or (act == "resume" and (meta_map.get(key) or {}).get("host_paused")))
                 and key in reviewed_ids
                 and key != active_id
                 and key not in in_flight_uploads
@@ -463,7 +469,7 @@ async def _execute_bulk_queue_action(
                     expr,
                     active_id=active_id,
                     in_flight_qids=in_flight_uploads,
-                    include_active=False,
+                    include_active=act == "resume",
                 )
             except ValueError as exc:
                 return (
@@ -472,6 +478,19 @@ async def _execute_bulk_queue_action(
                     0,
                 )
 
+        if act in ("pause", "resume"):
+            matches = [m for m in matches if m[1] != active_id and m[1] not in in_flight_uploads
+                       and isinstance(meta_map.get(m[1], {}), dict)
+                       and bool(meta_map.get(m[1],{}).get("host_paused")) == (act == "resume")]
+        if dedup:
+            from bot.utils.ytdlp_utils import find_duplicate_queue_qids
+            protected = {items[0][0], active_id, *in_flight_uploads}
+            duplicates = set(find_duplicate_queue_qids(queue,meta_map,protected_qids=protected,scope="queue_only"))
+            matches = [m for m in matches if m[1] in duplicates]
+        if expected_revision is not None and reviewed_ids is not None and len(matches) != len(reviewed_ids):
+            raise QueueRevisionConflict("Selection changed")
+        if len(matches)>5000:
+            return False, "Narrow the selection to at most 5000 jobs.", 0
         if actor_id is not None and not facade.user_is_owner(actor_id):
             matches = [
                 m
@@ -516,7 +535,18 @@ async def _execute_bulk_queue_action(
             exp.add(field)
             m["explicit_fields"] = sorted(exp)
 
-        if act == "top":
+        if act in ("pause","resume"):
+            for k in matched_keys:
+                row = dict(meta_map.get(k) or {})
+                if act == "pause":
+                    row["host_paused"] = True
+                else:
+                    row.pop("host_paused",None)
+                meta_map[k] = row
+        elif act == "top":
+            if getattr(facade._bot,"queue_scheduler","fifo") != "fifo":
+                for k in matched_keys:
+                    meta_map[k] = dict(meta_map.get(k) or {},queue_front=True)
             chosen = [kv for kv in pending if kv[0] in matched_keys]
             rest = [kv for kv in pending if kv[0] not in matched_keys]
             rebuilt = pinned + chosen + rest
@@ -592,12 +622,14 @@ async def _execute_bulk_queue_action(
             facade._finish_removals(deleted_keys)
         await before.discard_removed_subtitles(removed)
 
-    if not deleted_keys and slot1_changed and old_next_key is not None:
+    if not deleted_keys and (act in ("pause","resume") or (slot1_changed and old_next_key is not None)):
         from bot.workers.downloaders.dl_helpers import reconcile_prefetch_with_queue
 
         reconcile_prefetch_with_queue(facade.get_queue())
 
     verb_map = {
+        "pause": f"Paused {affected} pending jobs",
+        "resume": f"Resumed {affected} pending jobs",
         "top": f"⬆️ Promoted <code>{affected}</code> job(s) to top of queue",
         "bottom": f"⬇️ Moved <code>{affected}</code> job(s) to bottom of queue",
         "del": f"🗑 Removed <code>{affected}</code> job(s) from queue",
@@ -641,6 +673,7 @@ async def qbulk_cmd(event, args, client=None):
     if not raw:
         usage = (
             "<b>⚡ /qbulk Usage</b>\n"
+            "• <code>/qbulk pause|resume|dedup host:example.org</code> — matching pending jobs\n"
             "• <code>/qbulk sort episode</code> — Sort pending jobs and batches\n"
             "• <code>/qbulk top &lt;expr&gt;</code> — Promote all matches to top\n"
             "• <code>/qbulk bottom &lt;expr&gt;</code> — Push all matches to bottom\n"
@@ -790,6 +823,7 @@ async def qundo_cmd(event, args, client=None):
         # Undo only the fields the bulk action owned. Keep later studio edits.
         action = snap["action"]
         fields = {
+            "pause": ("host_paused",), "resume": ("host_paused",), "top": ("queue_front",),
             "pri": ("priority",),
             "preset": ("preset",),
             "target": ("target_size", "target_size_bytes", "target_size_label"),

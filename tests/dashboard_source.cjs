@@ -8,6 +8,11 @@ const MODULE_ORDER = [
   "js/store.js",
   "js/api.js",
   "js/views/overview.js",
+  "js/views/queue_job.js",
+  "js/views/queue_controls.js",
+  "js/views/history_media.js",
+  "js/views/studio_compare.js",
+  "js/views/cockpit.js",
   "js/views/queue.js",
   "js/views/studio.js",
   "js/views/workflows.js",
@@ -63,10 +68,10 @@ function readDashboardSource(targetPath) {
     const store = byRel["js/store.js"];
     const api = byRel["js/api.js"];
     const overview = byRel["js/views/overview.js"];
-    const queue = byRel["js/views/queue.js"];
-    const studio = byRel["js/views/studio.js"];
+    const queue = byRel["js/views/queue_job.js"] + "\n" + byRel["js/views/queue.js"];
+    const studio = byRel["js/views/studio_compare.js"] + "\n" + byRel["js/views/studio.js"];
     const workflows = byRel["js/views/workflows.js"];
-    const history = byRel["js/views/history.js"];
+    const history = byRel["js/views/history_media.js"] + "\n" + byRel["js/views/history.js"];
     const rss = byRel["js/views/rss.js"];
     const ops = byRel["js/views/ops.js"];
     const settings = byRel["js/views/settings.js"];

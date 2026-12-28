@@ -152,8 +152,11 @@ def get_host_health_snapshot() -> dict[str, Any]:
             }
         )
 
+    from bot.utils.host_circuit_breaker import breaker
+
     hosts.sort(key=lambda item: (-item["attempts"], item["host"]))
     return {
+        "circuits": breaker.snapshot(),
         "max_events": MAX_EVENTS,
         "event_count": len(snapshot),
         "hosts": hosts,

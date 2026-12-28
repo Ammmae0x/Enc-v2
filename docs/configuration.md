@@ -250,3 +250,15 @@ Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–9
 Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
 
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
+
+### Content profiling
+Enable `SMART_SKIP_EFFICIENT` to allow a compatible stream copy. Cross-codec
+preservation also requires `SMART_SKIP_CROSS_CODEC`. The AVC, HEVC and AV1
+ceilings in `.env.sample` use video bits per pixel per frame. With at least
+three comparable encodes, projected savings at or above
+`SMART_SKIP_MIN_SAVINGS_PCT` keep the encode. Otherwise a source under its
+ceiling may qualify on metadata alone. Unknown video rates never qualify.
+`AUTO_CONTENT_TUNE` adjusts unlocked CRF by one step. Optional
+`CONTENT_COMPLEXITY_SAMPLE` uses a short RAM-gated motion probe.
+Smart Audio controls stereo cleanup independently. Off preserves the existing
+audio command. Review decisions in Telegram and enabled job timelines.

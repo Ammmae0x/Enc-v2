@@ -128,6 +128,22 @@ def choose(items, state, *, claim=False):
         value = meta.get(qid)
         return value if isinstance(value, dict) else {}
 
+    if policy != "fifo" and not grouping:
+        # With no series heads to reconcile, keep only the best candidate.
+        # Priority still defines the lane, before the cost/age tie-breaker.
+        # Strict comparisons retain the first item on equal ranks.
+        import time
+        now = time.time()
+        chosen = priority = best_rank = None
+        for item in items:
+            item_priority = _get_item_priority(meta, item[0])
+            if priority is not None and item_priority < priority:
+                continue
+            item_rank = scheduling_rank(row_meta(item[0]), policy, now)
+            if priority is None or item_priority > priority or item_rank < best_rank:
+                priority, best_rank, chosen = item_priority, item_rank, item
+        return chosen if chosen is not None else (None, None)
+
     def mark(qid, key, value):
         # Do not overwrite an opaque legacy row merely to save an advisory
         # scheduling marker. Missing rows can safely receive a new map.

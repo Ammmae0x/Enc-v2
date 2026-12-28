@@ -16,7 +16,7 @@ import stat
 _MARKER = ".enc-ci-venv-manifest.json"
 
 
-def fingerprint(root: Path, base_python: Path, key: str) -> dict:
+def fingerprint(root: Path, base_python: Path, key: str, *, seal: bool = False) -> dict:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("invalid environment root")
     root = root.resolve()
@@ -37,6 +37,16 @@ def fingerprint(root: Path, base_python: Path, key: str) -> dict:
                     raise ValueError("unexpected external symlink")
                 files[relative] = ["link", os.readlink(path)]
             elif stat.S_ISREG(mode):
+                # GitHub's unprivileged tar restore applies the runner umask.
+                # Canonicalize group/other write bits only on the trusted
+                # main-produced environment before sealing, never on restore.
+                # Verification still checks every original sealed mode and hash.
+                if seal and mode & 0o022:
+                    expected_mode = stat.S_IMODE(mode) & ~0o022
+                    path.chmod(expected_mode, follow_symlinks=False)
+                    mode = path.lstat().st_mode
+                    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != expected_mode:
+                        raise ValueError("unable to seal file mode")
                 with path.open("rb") as stream:
                     files[relative] = ["file", mode & 0o777, hashlib.file_digest(stream, "sha256").hexdigest()]
             elif not stat.S_ISDIR(mode):
@@ -55,7 +65,7 @@ def main() -> int:
         marker = args.root / _MARKER
         if marker.is_symlink():
             raise ValueError("unexpected manifest symlink")
-        actual = fingerprint(args.root, args.base_python, args.key)
+        actual = fingerprint(args.root, args.base_python, args.key, seal=args.operation == "seal")
         if args.operation == "seal":
             marker.write_text(json.dumps(actual, sort_keys=True), encoding="utf-8")
         elif json.loads(marker.read_text(encoding="utf-8")) != actual:

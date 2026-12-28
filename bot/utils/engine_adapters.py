@@ -1095,12 +1095,26 @@ _KVS_FALLBACK_DOMAINS = (
     "zoig.com",
     "zporn.info",
     "zteenporn.com",
+    # Wave 8a live-verified public clip, video, and MediaCMS portals (no built-in yt-dlp extractor).
+    "brighteon.com",
+    "demo.mediacms.io",
+    "dubz.co",
+    "dubz.link",
+    "dubz.live",
+    "media.huettinger.de",
+    "media.uvt.tn",
+    "mediacms.preyer.net",
+    "mediathek-sh.de",
+    "video.ktu.lt",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
+MAX_CONFIG_JSON_BYTES = 256 * 1024
+MIN_PROGRESSIVE_MEDIA_BYTES = 500 * 1024
 GENERIC_FALLBACK_TIMEOUT_S = 15.0
 _GENERIC_ERROR_READ_BYTES = 32 * 1024
 _GENERIC_READ_CHUNK_BYTES = 64 * 1024
+_ALLOWED_CONFIG_CONTENT_TYPES = frozenset({"application/json", "text/plain"})
 _FORBIDDEN_HOST_SUFFIXES = (".localhost", ".local", ".internal")
 _FORBIDDEN_HOSTNAMES = frozenset({"localhost", "metadata.google.internal", "metadata"})
 
@@ -1405,13 +1419,128 @@ _DEAN_PACKED_ARGS_RE = re.compile(
     re.DOTALL,
 )
 _PACKED_WORD_RE = re.compile(r"\b[0-9A-Za-z]+\b")
-_ATOB_CALL_RE = re.compile(r"""atob\s*\(\s*['"]([A-Za-z0-9+/=_-]{16,1024})['"]\s*\)""")
+_ATOB_CALL_RE = re.compile(r"""(?:atob|Base64\.decode)\s*\(\s*['"]([A-Za-z0-9+/=_-]{16,1024})['"]\s*\)""")
+_HEX_ESCAPE_STR_RE = re.compile(r"""['"]((?:\\x[0-9A-Fa-f]{2}|[A-Za-z0-9:/._?=&%+-]){16,2048})['"]""")
+_UNI_ESCAPE_STR_RE = re.compile(r"""['"]((?:\\u00[0-9A-Fa-f]{2}|[A-Za-z0-9:/._?=&%+-]){16,2048})['"]""")
+_RAW_HEX_URL_RE = re.compile(r"""['"](68747470(?:3[Aa]|733[Aa])[0-9A-Fa-f]{24,1024})['"]""")
+_JS_REV_JOIN_RE = re.compile(
+    r"""['"]([^'"\r\n]{16,1024})['"]\s*\.split\(\s*['"]['"]\s*\)\s*\.reverse\(\s*\)\s*\.join\(\s*['"]['"]\s*\)"""
+)
+_REV_CALL_RE = re.compile(r"""(?:strrev|reverse)\s*\(\s*['"]([^'"\r\n]{16,1024})['"]\s*\)""", re.IGNORECASE)
+_SPA_WINDOW_STATE_RE = re.compile(
+    r"""window\s*(?:\.\s*(?:__NUXT__|__INITIAL_STATE__|__PRELOADED_STATE__|__APP_STATE__)|\[\s*['"](?:__NUXT__|__INITIAL_STATE__|__PRELOADED_STATE__|__APP_STATE__)['"]\s*\])\s*=\s*\{""",
+    re.IGNORECASE,
+)
+_CONFIG_ENDPOINT_LITERAL_RE = re.compile(
+    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/embed/config)[^'"\s<>]{0,256})['"]""",
+    re.IGNORECASE,
+)
+_SKIP_CONFIG_PATH_RE = re.compile(
+    r"(?:/(?:login|signin|sign-in|logout|register|signup|auth|oauth|admin|upload|delete|account|billing|checkout|pay|ads?|vast|vpaid|analytics|telemetry|track)(?:/|\?|$))",
+    re.IGNORECASE,
+)
 _BASE62_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _MAX_PACKED_BLOCKS = 4
 _MAX_PACKED_BODY_LEN = 1200
 _MAX_PACKED_OUTPUT = 262_144
 _MAX_ATOB_HITS = 32
+_MAX_HEX_HITS = 24
+_MAX_REV_HITS = 24
 _MAX_IFRAME_CANDIDATES = 3
+_MAX_CONFIG_CANDIDATES = 1
+_MAX_SPA_JSON_BLOCKS = 4
+_MAX_SPA_JSON_BYTES = 512 * 1024
+_MAX_SPA_WALK_NODES = 400
+_MAX_SPA_WALK_DEPTH = 8
+_SPA_SKIP_KEYS = frozenset(
+    {
+        "advertising",
+        "vast",
+        "vpaid",
+        "adlist",
+        "vastoptions",
+        "ads",
+        "ima",
+        "related",
+        "recommendations",
+        "suggested",
+        "comments",
+        "analytics",
+        "telemetry",
+        "tracking",
+    }
+)
+_SPA_MEDIA_KEYS = frozenset(
+    {
+        "contenturl",
+        "content_url",
+        "videourl",
+        "video_url",
+        "hlsurl",
+        "hls_url",
+        "mp4url",
+        "mp4_url",
+        "webmurl",
+        "webm_url",
+        "streamurl",
+        "stream_url",
+        "mediaurl",
+        "media_url",
+        "playbackurl",
+        "playback_url",
+        "manifesturl",
+        "manifest_url",
+        "sourceurl",
+        "source_url",
+        "directurl",
+        "direct_url",
+        "downloadurl",
+        "download_url",
+        "file",
+        "src",
+        "url",
+        "hd_url",
+        "sd_url",
+        "hls",
+        "hls2",
+        "hls3",
+        "hls4",
+        "mp4",
+        "dash",
+        "playlist",
+    }
+)
+_SPA_EMBED_KEYS = frozenset(
+    {
+        "embedurl",
+        "embed_url",
+        "iframeurl",
+        "iframe_url",
+        "playerurl",
+        "player_url",
+    }
+)
+_SPA_CONFIG_KEYS = frozenset(
+    {
+        "configurl",
+        "config_url",
+        "playerconfigurl",
+        "player_config_url",
+    }
+)
+_SPA_SIZE_BYTE_KEYS = frozenset(
+    {
+        "filesize",
+        "file_size",
+        "filesizebytes",
+        "file_size_bytes",
+        "sizebytes",
+        "size_bytes",
+        "content_length",
+        "contentlength",
+        "bytes",
+    }
+)
 
 
 def _to_base_str(num: int, radix: int) -> str:
@@ -1425,9 +1554,11 @@ def _to_base_str(num: int, radix: int) -> str:
     return "".join(reversed(digits))
 
 
-def _unpack_dean_edwards_packed(page_html: str) -> list[str]:
+def _unpack_dean_edwards_packed(page_html: str, *, _depth: int = 0) -> list[str]:
     """Safely unpack bounded Dean Edwards `p,a,c,k,e,d` blocks via pure-stdlib token substitution."""
     out: list[str] = []
+    if _depth >= 2 or not page_html:
+        return out
     for m in _DEAN_PACKED_HEAD_RE.finditer(page_html):
         if len(out) >= _MAX_PACKED_BLOCKS:
             break
@@ -1475,11 +1606,16 @@ def _unpack_dean_edwards_packed(page_html: str) -> list[str]:
             unpacked = unpacked[:_MAX_PACKED_OUTPUT]
         unpacked = unpacked.replace(r"\/", "/").replace(r"\'", "'").replace(r'\"', '"')
         out.append(unpacked)
+        if _depth == 0 and len(out) < _MAX_PACKED_BLOCKS and "eval(" in unpacked:
+            for nested in _unpack_dean_edwards_packed(unpacked, _depth=1):
+                if len(out) >= _MAX_PACKED_BLOCKS:
+                    break
+                out.append(nested)
     return out
 
 
 def _extract_atob_media_urls(text: str) -> list[str]:
-    """Decode bounded `atob("...")` string literals that decode to clean HTTP(S) URLs."""
+    """Decode bounded `atob("...")` / `Base64.decode("...")` literals that yield clean HTTP(S) URLs."""
     urls: list[str] = []
     for idx, m in enumerate(_ATOB_CALL_RE.finditer(text)):
         if idx >= _MAX_ATOB_HITS:
@@ -1502,12 +1638,113 @@ def _extract_atob_media_urls(text: str) -> list[str]:
     return urls
 
 
+def _extract_hex_media_urls(text: str) -> list[str]:
+    """Decode bounded JS `\\xHH`, `\\u00HH`, and raw hex HTTP(S) media URL literals (zero eval)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    def _keep(decoded: str) -> None:
+        if len(urls) >= _MAX_HEX_HITS:
+            return
+        d = decoded.strip()
+        if d.startswith(("http://", "https://")) and d not in seen and len(d) <= 1024:
+            if any(ext in d.lower() for ext in (".m3u8", ".mpd", ".mp4", ".webm", ".m4v", "get_file")):
+                seen.add(d)
+                urls.append(d)
+
+    for m in _HEX_ESCAPE_STR_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        lit = m.group(1)
+        if lit.count(r"\x") < 6:
+            continue
+        try:
+            decoded = re.sub(r"\\x([0-9A-Fa-f]{2})", lambda hm: chr(int(hm.group(1), 16)), lit)
+        except ValueError:
+            continue
+        _keep(decoded)
+
+    for m in _UNI_ESCAPE_STR_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        lit = m.group(1)
+        if lit.count(r"\u00") < 6:
+            continue
+        try:
+            decoded = re.sub(r"\\u(00[0-9A-Fa-f]{2})", lambda hm: chr(int(hm.group(1), 16)), lit)
+        except ValueError:
+            continue
+        _keep(decoded)
+
+    for m in _RAW_HEX_URL_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        hex_str = m.group(1)
+        if len(hex_str) % 2 != 0:
+            continue
+        try:
+            decoded = bytes.fromhex(hex_str).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        _keep(decoded)
+
+    return urls
+
+
+def _extract_reversed_media_urls(text: str) -> list[str]:
+    """Decode bounded reversed-string URL literals (`.split('').reverse().join('')`, `strrev(...)`)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    for pat in (_JS_REV_JOIN_RE, _REV_CALL_RE):
+        for m in pat.finditer(text):
+            if len(urls) >= _MAX_REV_HITS:
+                return urls
+            cand = m.group(1)[::-1].strip()
+            if cand.startswith(("http://", "https://", "//")) and cand not in seen and len(cand) <= 1024:
+                seen.add(cand)
+                urls.append(cand)
+    return urls
+
+
+def is_decoy_media_size(raw_size: Any, *, is_manifest: bool = False) -> bool:
+    """Return True when metadata explicitly reports a progressive clip smaller than 500 KB."""
+    if is_manifest or isinstance(raw_size, bool) or raw_size is None:
+        return False
+    try:
+        size_int = int(raw_size)
+    except (TypeError, ValueError):
+        return False
+    return 0 < size_int < MIN_PROGRESSIVE_MEDIA_BYTES
+
+
+def _is_same_origin(base_url: str, cand_url: str) -> bool:
+    """Strict origin match (scheme, lowercased hostname, and effective port)."""
+    try:
+        b = urllib.parse.urlsplit(str(base_url or ""))
+        c = urllib.parse.urlsplit(str(cand_url or ""))
+    except ValueError:
+        return False
+    b_scheme = (b.scheme or "").lower()
+    c_scheme = (c.scheme or "").lower()
+    if b_scheme not in ("http", "https") or b_scheme != c_scheme:
+        return False
+    b_host = (b.hostname or "").strip().lower().rstrip(".")
+    c_host = (c.hostname or "").strip().lower().rstrip(".")
+    if not b_host or b_host != c_host:
+        return False
+    b_port = b.port or (443 if b_scheme == "https" else 80)
+    c_port = c.port or (443 if c_scheme == "https" else 80)
+    return b_port == c_port
+
+
 class _Html5MediaParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.sources: list[dict[str, Any]] = []
         self.iframes: list[str] = []
         self.json_ld_blocks: list[str] = []
+        self.next_data_blocks: list[str] = []
+        self.config_urls: list[str] = []
         self.videojs_configs: list[str] = []
         self.og_title = ""
         self.og_thumb = ""
@@ -1515,7 +1752,10 @@ class _Html5MediaParser(HTMLParser):
         self.title_parts: list[str] = []
         self._in_title = False
         self._in_json_ld = False
+        self._in_next_data = False
         self._cur_ld: list[str] = []
+        self._cur_next: list[str] = []
+        self._cur_next_bytes = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
@@ -1524,9 +1764,14 @@ class _Html5MediaParser(HTMLParser):
             self._in_title = True
         elif tag_l == "script":
             stype = ad.get("type", "").lower()
+            sid = ad.get("id", "")
             if "ld+json" in stype:
                 self._in_json_ld = True
                 self._cur_ld = []
+            elif sid == "__NEXT_DATA__" and len(self.next_data_blocks) < 2:
+                self._in_next_data = True
+                self._cur_next = []
+                self._cur_next_bytes = 0
         elif tag_l == "iframe":
             if len(self.iframes) < 12:
                 isrc = ad.get("src") or ad.get("data-src") or ad.get("data-lazy-src") or ""
@@ -1543,12 +1788,49 @@ class _Html5MediaParser(HTMLParser):
                 self.og_thumb = content
             elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
                 self.og_videos.append(content)
-        elif tag_l in ("video", "source"):
+        elif tag_l in ("video", "source", "div", "section", "main"):
+            for cfg_attr in ("data-config", "data-player-url", "data-video-config", "data-ajax-url"):
+                cval = ad.get(cfg_attr) or ""
+                if not cval:
+                    continue
+                if cval.startswith("{") and len(cval) <= 65536:
+                    self.videojs_configs.append(cval)
+                elif len(self.config_urls) < 8 and not cval.lower().startswith(("javascript:", "data:", "blob:")):
+                    self.config_urls.append(cval)
             if tag_l == "video":
-                for cfg_attr in ("data-setup", "data-options"):
+                for cfg_attr in ("data-setup", "data-options", "data-plyr-config", "data-player-config"):
                     setup = ad.get(cfg_attr) or ""
                     if setup.startswith("{") and len(setup) <= 65536:
                         self.videojs_configs.append(setup)
+            if tag_l not in ("video", "source"):
+                if len(self.sources) >= 24:
+                    return
+                div_src = (
+                    ad.get("data-video-url")
+                    or ad.get("data-hls")
+                    or ad.get("data-mp4")
+                    or ad.get("data-webm")
+                    or ""
+                )
+                if not div_src:
+                    return
+                if ad.get("data-preview") and ad.get("data-preview", "").lower() not in ("0", "false", "no"):
+                    return
+                self.sources.append(
+                    {
+                        "url": div_src,
+                        "type": ad.get("type", ""),
+                        "fluid_hd": "data-fluid-hd" in ad,
+                        "label": (
+                            ad.get("data-res")
+                            or ad.get("data-label")
+                            or ad.get("data-quality")
+                            or ad.get("data-height")
+                            or ""
+                        ),
+                    }
+                )
+                return
             src_type = ad.get("type", "")
             if src_type.lower().startswith("image/"):
                 return
@@ -1589,16 +1871,200 @@ class _Html5MediaParser(HTMLParser):
         tag_l = tag.lower()
         if tag_l == "title":
             self._in_title = False
-        elif tag_l == "script" and self._in_json_ld:
-            self._in_json_ld = False
-            self.json_ld_blocks.append("".join(self._cur_ld))
-            self._cur_ld = []
+        elif tag_l == "script":
+            if self._in_json_ld:
+                self._in_json_ld = False
+                self.json_ld_blocks.append("".join(self._cur_ld))
+                self._cur_ld = []
+            elif self._in_next_data:
+                self._in_next_data = False
+                if self._cur_next_bytes <= _MAX_SPA_JSON_BYTES:
+                    self.next_data_blocks.append("".join(self._cur_next))
+                self._cur_next = []
+                self._cur_next_bytes = 0
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title_parts.append(data)
         elif self._in_json_ld:
             self._cur_ld.append(data)
+        elif self._in_next_data:
+            self._cur_next_bytes += len(data)
+            if self._cur_next_bytes <= _MAX_SPA_JSON_BYTES:
+                self._cur_next.append(data)
+
+
+def _extract_spa_script_json_blocks(page_html: str) -> list[str]:
+    """Extract bounded `window.__NUXT__` / `__INITIAL_STATE__` / `__PRELOADED_STATE__` object literals."""
+    blocks: list[str] = []
+    for m in _SPA_WINDOW_STATE_RE.finditer(page_html):
+        if len(blocks) >= _MAX_SPA_JSON_BLOCKS:
+            break
+        chunk = _extract_balanced_obj(page_html, m.end() - 1, max_len=_MAX_SPA_JSON_BYTES)
+        if chunk:
+            blocks.append(chunk)
+    return blocks
+
+
+def _collect_subtree_urls(obj: Any, out: set[str], *, max_nodes: int = 64, max_depth: int = 4) -> None:
+    """Bounded helper to record URLs under skipped ad/decoy JSON subtrees so regex fallbacks ignore them."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    seen = 0
+    while stack and seen < max_nodes:
+        cur, depth = stack.pop()
+        seen += 1
+        if isinstance(cur, str):
+            sv = cur.strip()
+            if sv.startswith(("http://", "https://", "//", "/")):
+                out.add(sv)
+        elif isinstance(cur, dict) and depth < max_depth:
+            for val in cur.values():
+                if isinstance(val, (str, dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(cur, list) and depth < max_depth:
+            for item in cur[:32]:
+                if isinstance(item, (str, dict, list)):
+                    stack.append((item, depth + 1))
+
+
+def _walk_json_media_and_embeds(
+    obj: Any,
+    *,
+    max_nodes: int = _MAX_SPA_WALK_NODES,
+    max_depth: int = _MAX_SPA_WALK_DEPTH,
+    rejected_urls: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[str], dict[str, Any]]:
+    """Iteratively walk bounded JSON state to collect playable media URLs, embed URLs, and config endpoints."""
+    media_items: list[dict[str, Any]] = []
+    embed_urls: list[str] = []
+    config_urls: list[str] = []
+    meta: dict[str, Any] = {}
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    visited = 0
+    seen_media: set[str] = set()
+    seen_embed: set[str] = set()
+    seen_cfg: set[str] = set()
+
+    while stack and visited < max_nodes:
+        node, depth = stack.pop()
+        visited += 1
+        if depth > max_depth:
+            continue
+        if isinstance(node, list):
+            for item in reversed(node[:64]):
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+        elif isinstance(node, dict):
+            mime = str(node.get("type") or node.get("encodingFormat") or node.get("mimeType") or node.get("mimetype") or "")
+            label = str(node.get("label") or node.get("quality") or node.get("res") or "")
+            height = _safe_height_int(node.get("height"))
+            raw_filesize: Any = None
+            for skey, sval in node.items():
+                if str(skey).lower() in _SPA_SIZE_BYTE_KEYS:
+                    raw_filesize = sval
+                    break
+            if not meta.get("title") and isinstance(node.get("name"), str) and "video" in str(node.get("@type") or "").lower():
+                meta["title"] = node["name"].strip()
+            for k, v in node.items():
+                kl = str(k).lower()
+                if kl in _SPA_SKIP_KEYS:
+                    if rejected_urls is not None:
+                        _collect_subtree_urls(v, rejected_urls)
+                    continue
+                if isinstance(v, str):
+                    sv = v.strip()
+                    if not sv or len(sv) > 2048:
+                        continue
+                    if kl in _SPA_CONFIG_KEYS and len(config_urls) < 4 and sv not in seen_cfg:
+                        seen_cfg.add(sv)
+                        config_urls.append(sv)
+                        continue
+                    if kl in _SPA_EMBED_KEYS and len(embed_urls) < 12 and sv not in seen_embed:
+                        if sv.startswith(("http://", "https://", "//", "/")):
+                            seen_embed.add(sv)
+                            embed_urls.append(sv)
+                        continue
+                    if kl in _SPA_MEDIA_KEYS and sv not in seen_media:
+                        if sv.startswith(("http://", "https://", "//", "/")):
+                            low = sv.lower()
+                            is_manifest = ".m3u8" in low or ".mpd" in low or "mpegurl" in mime.lower() or "dash+xml" in mime.lower()
+                            if not (
+                                is_manifest
+                                or any(ext in low for ext in (".mp4", ".webm", ".m4v", ".mov", "get_file"))
+                                or mime.lower().startswith("video/")
+                            ):
+                                continue
+                            if is_decoy_media_size(raw_filesize, is_manifest=is_manifest):
+                                if rejected_urls is not None:
+                                    rejected_urls.add(sv)
+                                continue
+                            seen_media.add(sv)
+                            media_items.append(
+                                {
+                                    "url": sv,
+                                    "mime": mime,
+                                    "label": label,
+                                    "height": height,
+                                    "source_rank": 2 if kl not in ("url", "file", "src") else 1,
+                                }
+                            )
+                elif isinstance(v, (dict, list)) and depth < max_depth:
+                    stack.append((v, depth + 1))
+    return media_items, embed_urls, config_urls, meta
+
+
+def _collect_json_ld_embed_urls(parser: _Html5MediaParser) -> list[str]:
+    embeds: list[str] = []
+    for block in parser.json_ld_blocks:
+        try:
+            obj = json.loads(block)
+        except ValueError:
+            continue
+        objs = obj if isinstance(obj, list) else [obj]
+        for entry in objs:
+            if not isinstance(entry, dict):
+                continue
+            graph = entry.get("@graph")
+            nodes = list(graph) if isinstance(graph, list) else [entry]
+            for node in nodes:
+                if isinstance(node, dict) and "video" in str(node.get("@type") or "").lower():
+                    eu = node.get("embedUrl")
+                    if isinstance(eu, str) and eu.strip():
+                        embeds.append(eu.strip())
+    return embeds
+
+
+def _collect_spa_state(
+    page_html: str,
+    parser: _Html5MediaParser,
+    *,
+    rejected_urls: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[str], list[str], dict[str, Any]]:
+    """Collect bounded SPA media items, embed URLs, config endpoints, and raw JS-literal state chunks."""
+    media_items: list[dict[str, Any]] = []
+    embed_urls: list[str] = []
+    config_urls: list[str] = []
+    raw_js_chunks: list[str] = []
+    meta: dict[str, Any] = {}
+
+    all_blocks = [*parser.next_data_blocks, *_extract_spa_script_json_blocks(page_html)]
+    for blk in all_blocks[: _MAX_SPA_JSON_BLOCKS + 2]:
+        try:
+            parsed = json.loads(blk)
+        except ValueError:
+            raw_js_chunks.append(blk)
+            continue
+        m_items, e_urls, c_urls, m_meta = _walk_json_media_and_embeds(
+            parsed,
+            rejected_urls=rejected_urls,
+        )
+        media_items.extend(m_items)
+        embed_urls.extend(e_urls)
+        config_urls.extend(c_urls)
+        for mk, mv in m_meta.items():
+            if mv and not meta.get(mk):
+                meta[mk] = mv
+    return media_items, embed_urls, config_urls, raw_js_chunks, meta
 
 
 _PREVIEW_MEDIA_URL_RE = re.compile(
@@ -1612,16 +2078,23 @@ _PREVIEW_MEDIA_URL_RE = re.compile(
 _AD_MEDIA_URL_RE = re.compile(
     r"(?:doubleclick\.net|googlesyndication\.com|exoclick\.com|exosrv\.com|realsrv\.com|"
     r"magsrv\.com|pemsrv\.com|twinrd(?:engine|cdn)\.com|adtng\.com|adsterra\.com|"
+    r"highperformanceformat\.com|profitabledisplaynetwork\.com|monetag\.com|a-ads\.com|"
+    r"ad-?maven\.com|galaksion\.com|richads\.com|bidvertiser\.com|onclkds\.com|"
+    r"revcontent\.com|mgid\.com|taboola\.com|outbrain\.com|"
     r"popcash\.net|plugrush\.com|clickadu\.com|hilltopads\.com|propellerads\.com|"
     r"erosadvertising\.com|trafficjunky\.(?:net|com)|juicyads\.com|tsyndicate\.com|"
-    r"popads\.net|/(?:vast|vpaid|preroll|midroll|postroll|adserver|adtag)/)",
+    r"popads\.net|/(?:vast|vpaid|preroll|midroll|postroll|adserver|adtag|popunder|fakeplayer|decoy|advert)/|"
+    r"/(?:blank|empty|dummy|decoy|loading|removed|deleted|placeholder|novideo|no[_-]video|fake[_-]?player|preroll|midroll|postroll)\.(?:mp4|webm|m4v|mov|m3u8)|"
+    r"[/_-](?:popunder|fake[_-]?player|decoy|sample[_-]?ad)[/_.-])",
     re.IGNORECASE,
 )
 _SKIP_IFRAME_RE = re.compile(
     r"(?:doubleclick|googlesyndication|googletagmanager|recaptcha|hcaptcha|turnstile|"
     r"challenges\.cloudflare|exoclick|exosrv|realsrv|magsrv|pemsrv|twinrd|adtng|"
     r"trafficjunky|juicyads|tsyndicate|popads|adsterra|popcash|plugrush|clickadu|"
-    r"hilltopads|propellerads|erosadvertising|facebook\.com|twitter\.com|instagram\.com|"
+    r"hilltopads|propellerads|erosadvertising|monetag|ad-?maven|galaksion|richads|"
+    r"highperformanceformat|profitabledisplaynetwork|bidvertiser|onclkds|popunder|"
+    r"fakeplayer|clicktrack|facebook\.com|twitter\.com|instagram\.com|"
     r"disqus\.com|chaturbate|stripchat|bongacams|camsoda|livejasmin|myfreecams|"
     r"creative\.|banner|/ads?/|/spot/|/promo/)",
     re.IGNORECASE,
@@ -1647,13 +2120,22 @@ _CLAPPR_INIT_RE = re.compile(r"""Clappr\.Player\s*\(\s*\{""", re.IGNORECASE)
 _DPLAYER_INIT_RE = re.compile(r"""new\s+DPlayer\s*\(\s*\{""", re.IGNORECASE)
 _ARTPLAYER_INIT_RE = re.compile(r"""new\s+Artplayer\s*\(\s*\{""", re.IGNORECASE)
 _FLOWPLAYER_INIT_RE = re.compile(r"""flowplayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_PLYR_SOURCE_RE = re.compile(r"""\.source\s*=\s*\{""", re.IGNORECASE)
+_HLS_LOAD_SOURCE_RE = re.compile(
+    r"""loadSource\s*\(\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]\s*\)""",
+    re.IGNORECASE,
+)
+_PLAYER_SRC_CALL_RE = re.compile(
+    r"""\.src\s*\(\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]\s*\)""",
+    re.IGNORECASE,
+)
 _CMS_MEDIA_ASSIGN_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|src_hd|src_sd|source_url|video_hd|video_sd|webm_url|file_hd|file_sd)['"]?\s*[:=]\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]""",
+    r"""(?<![A-Za-z0-9_])(mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|src_hd|src_sd|source_url|video_hd|video_sd|webm_url|file_hd|file_sd|hls[234]|direct_url|play_url|video_src)['"]?\s*[:=]\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_SOURCE_OBJ_RE = re.compile(r"\{[^{}]{10,1200}\}")
 _PLAYER_URL_FIELD_RE = re.compile(
-    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|contentUrl)['"]?\s*:\s*['"]((?:https?:|/)[^'"]{4,1024})['"]""",
+    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|contentUrl|hls[234]?|backup|direct_url|download_url|play_url|file_url|video_src)['"]?\s*:\s*['"]((?:https?:|//|/)[^'"]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_TYPE_FIELD_RE = re.compile(r"""['"]?type['"]?\s*:\s*['"]([^'"]{2,64})['"]""", re.IGNORECASE)
@@ -1666,14 +2148,14 @@ _PLAYER_SIZE_FIELD_RE = re.compile(
     re.IGNORECASE,
 )
 _PLAYER_AD_KEY_RE = re.compile(
-    r"""['"]?(?:vast|vpaid|adtag|ad_url|ad_video|preroll|midroll|postroll)['"]?\s*:""",
+    r"""['"]?(?:vast|vpaid|adtag|ad_url|ad_video|preroll|midroll|postroll|popunder)['"]?\s*:""",
     re.IGNORECASE,
 )
 _DIRECT_MEDIA_LITERAL_RE = re.compile(
     r"""['"](https?:(?://|\\\/\\\/)(?:[^'"\s<>\\]|\\/)+\.(?:m3u8|mpd|mp4|webm)(?:\?(?:[^'"\s<>\\]|\\/)*)?)['"]""",
     re.IGNORECASE,
 )
-_CMS_HIGH_RANK_KEYS = frozenset({"hd_url", "src_hd", "video_hd", "file_hd", "hq_url"})
+_CMS_HIGH_RANK_KEYS = frozenset({"hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "hls4", "hls2"})
 
 
 def _is_preview_media_url(url: str) -> bool:
@@ -1683,6 +2165,48 @@ def _is_preview_media_url(url: str) -> bool:
 
 def _is_ad_media_url(url: str) -> bool:
     return bool(_AD_MEDIA_URL_RE.search(str(url or "")))
+
+
+def extract_player_config_endpoints(
+    page_html: str,
+    page_url: str,
+    *,
+    max_endpoints: int = _MAX_CONFIG_CANDIDATES,
+) -> list[str]:
+    """Return bounded, SSRF-validated, strictly same-origin JSON/AJAX player-config URLs."""
+    parser = _Html5MediaParser()
+    parser.feed(page_html)
+    parser.close()
+
+    _, spa_embeds, spa_configs, _, _ = _collect_spa_state(page_html, parser)
+    del spa_embeds
+    raw_cands: list[str] = [*parser.config_urls, *spa_configs]
+    for m in _CONFIG_ENDPOINT_LITERAL_RE.finditer(page_html):
+        if len(raw_cands) >= 16:
+            break
+        raw_cands.append(m.group(1))
+
+    out: list[str] = []
+    seen: set[str] = {page_url}
+    limit = max(1, min(_MAX_CONFIG_CANDIDATES, int(max_endpoints)))
+    for raw_u in raw_cands:
+        u = _unescape_html_url(str(raw_u or "")).strip().replace(r"\/", "/")
+        if not u or u.lower().startswith(("about:", "javascript:", "data:", "blob:", "{")):
+            continue
+        full_u = urllib.parse.urljoin(page_url, u)
+        try:
+            full_u, _ = _validate_public_http_url(full_u)
+        except PermissionError:
+            continue
+        if full_u in seen or not _is_same_origin(page_url, full_u):
+            continue
+        if _SKIP_CONFIG_PATH_RE.search(full_u) or _AD_MEDIA_URL_RE.search(full_u) or _SKIP_IFRAME_RE.search(full_u):
+            continue
+        seen.add(full_u)
+        out.append(full_u)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def extract_embed_iframe_candidates(
@@ -1726,6 +2250,13 @@ def extract_embed_iframe_candidates(
 
     for iframe_src in parser.iframes:
         _consider(iframe_src, 2)
+
+    for ld_embed in _collect_json_ld_embed_urls(parser):
+        _consider(ld_embed, 2)
+
+    _, spa_embeds, _, _, _ = _collect_spa_state(page_html, parser)
+    for sp_embed in spa_embeds:
+        _consider(sp_embed, 2)
 
     # Automatic KVS /embed/<id> fallback when watch page wraps or hides flashvars.
     m_kvs = _KVS_VIDEO_ID_PATH_RE.match(parsed_page.path or "")
@@ -1789,6 +2320,7 @@ def _extract_html5_or_kvs_detail(
     formats: list[dict[str, Any]] = []
     rank_by_url: dict[str, int] = {}
     seen_urls: set[str] = set()
+    rejected_spa_urls: set[str] = set()
     blocked_ssrf: PermissionError | None = None
     saw_preview_media = False
     title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
@@ -1817,7 +2349,7 @@ def _extract_html5_or_kvs_detail(
             if blocked_ssrf is None:
                 blocked_ssrf = exc
             return
-        if _is_ad_media_url(full_u):
+        if full_u in rejected_spa_urls or _is_ad_media_url(full_u):
             return
         # Never treat thumbnail hover loops, teasers, trailers, or preview clips as full video sources.
         if _is_preview_media_url(full_u):
@@ -1995,8 +2527,43 @@ def _extract_html5_or_kvs_detail(
                         height=_safe_height_int(s_item.get("height") or s_item.get("size")),
                         source_rank=2,
                     )
+        elif isinstance(cfg, (dict, list)):
+            raw_rejected: set[str] = set()
+            m_items, _, _, _ = _walk_json_media_and_embeds(cfg, rejected_urls=raw_rejected)
+            for ru in raw_rejected:
+                rejected_spa_urls.add(urllib.parse.urljoin(page_url, _unescape_html_url(ru).strip().replace(r"\/", "/")))
+            for mi in m_items:
+                _add(
+                    mi["url"],
+                    label=mi["label"],
+                    mime=mi["mime"],
+                    height=mi["height"],
+                    source_rank=mi["source_rank"],
+                )
 
-    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer blocks
+    # 3b. Modern SPA JSON-state (`__NEXT_DATA__`, `window.__NUXT__`, `window.__INITIAL_STATE__`)
+    raw_spa_rejected: set[str] = set()
+    spa_media, _, _, spa_raw_chunks, spa_meta = _collect_spa_state(
+        page_html,
+        parser,
+        rejected_urls=raw_spa_rejected,
+    )
+    for ru in raw_spa_rejected:
+        rejected_spa_urls.add(urllib.parse.urljoin(page_url, _unescape_html_url(ru).strip().replace(r"\/", "/")))
+    if not title and spa_meta.get("title"):
+        title = str(spa_meta["title"])
+    for mi in spa_media:
+        _add(
+            mi["url"],
+            label=mi["label"],
+            mime=mi["mime"],
+            height=mi["height"],
+            source_rank=mi["source_rank"],
+        )
+    for raw_spa in spa_raw_chunks:
+        _scan_player_config_chunk(raw_spa, skip_blocks=tuple(_SPA_SKIP_KEYS), rank=2)
+
+    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer / Plyr blocks
     for pat, skip_keys in (
         (_JW_SETUP_RE, ("advertising", "related", "tracks", "captions", "sharing")),
         (_FLUID_INIT_RE, ("vastOptions", "adList", "miniPlayer")),
@@ -2005,18 +2572,29 @@ def _extract_html5_or_kvs_detail(
         (_DPLAYER_INIT_RE, ("danmaku", "subtitle", "highlight")),
         (_ARTPLAYER_INIT_RE, ("subtitle", "thumbnails", "highlight", "plugins")),
         (_FLOWPLAYER_INIT_RE, ("ima", "ads", "vast", "analytics")),
+        (_PLYR_SOURCE_RE, ("ads", "previewThumbnails", "tracks")),
     ):
         for bm in pat.finditer(scan_corpus):
             cfg_chunk = _extract_balanced_obj(scan_corpus, bm.end() - 1)
             if cfg_chunk:
                 _scan_player_config_chunk(cfg_chunk, skip_blocks=skip_keys, rank=3)
 
-    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, Plyr, etc.)
+    # 4b. Direct `hls.loadSource(...)` and `player.src(...)` calls
+    for lm in _HLS_LOAD_SOURCE_RE.finditer(scan_corpus):
+        _add(lm.group(1), source_rank=3)
+    for sm in _PLAYER_SRC_CALL_RE.finditer(scan_corpus):
+        _add(sm.group(1), source_rank=3)
+
+    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, XFS, Plyr, etc.)
     _scan_player_config_chunk(scan_corpus, skip_blocks=("vastOptions", "advertising", "adList"), rank=2)
 
-    # 6. Bounded base64 `atob("...")` media URL literals (SSRF-validated inside _add)
+    # 6. Bounded base64, hex-escaped, and reverse-string obfuscated media URL literals (SSRF-validated inside _add)
     for b64_url in _extract_atob_media_urls(scan_corpus):
         _add(b64_url, source_rank=2)
+    for hex_url in _extract_hex_media_urls(scan_corpus):
+        _add(hex_url, source_rank=2)
+    for rev_url in _extract_reversed_media_urls(scan_corpus):
+        _add(rev_url, source_rank=2)
 
     # 7. og:video meta tags (ranked below direct <source> / JSON-LD / KVS flashvars / player configs)
     for ogv in parser.og_videos:
@@ -2040,6 +2618,79 @@ def _extract_html5_or_kvs_detail(
         blocked_ssrf,
         saw_preview_media and not formats,
     )
+
+
+def _extract_from_config_response(
+    body_text: str,
+    config_url: str,
+    content_type_base: str,
+) -> tuple[dict[str, Any], PermissionError | None, bool, list[str]]:
+    """Extract media formats (and optional embed candidates) from a 1-hop same-origin JSON/text config body."""
+    embed_cands: list[str] = []
+    if content_type_base == "application/json" or body_text.lstrip().startswith(("{", "[")):
+        try:
+            payload = json.loads(body_text)
+        except ValueError:
+            payload = None
+        if payload is not None:
+            m_items, e_urls, _, meta = _walk_json_media_and_embeds(payload)
+            embed_cands.extend(e_urls)
+            formats: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            blocked_ssrf: PermissionError | None = None
+            saw_preview = False
+            for mi in m_items:
+                u = _unescape_html_url(str(mi["url"] or "")).strip().replace(r"\/", "/")
+                full_u = urllib.parse.urljoin(config_url, u)
+                try:
+                    full_u, _ = _validate_public_http_url(full_u)
+                except PermissionError as exc:
+                    if blocked_ssrf is None:
+                        blocked_ssrf = exc
+                    continue
+                if _is_ad_media_url(full_u):
+                    continue
+                if _is_preview_media_url(full_u):
+                    saw_preview = True
+                    continue
+                if full_u in seen:
+                    continue
+                seen.add(full_u)
+                path_low = urllib.parse.urlsplit(full_u).path.lower()
+                mime = mi["mime"]
+                is_hls = path_low.endswith(".m3u8") or "mpegurl" in mime.lower()
+                is_mpd = path_low.endswith(".mpd") or "dash+xml" in mime.lower()
+                if not (is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low):
+                    continue
+                h = mi["height"] or _extract_height_from_label(mi["label"]) or _extract_height_from_url_path(path_low)
+                fmt: dict[str, Any] = {
+                    "url": full_u,
+                    "format_id": f"hls-{h}" if (is_hls and h) else "hls" if is_hls else f"mpd-{h}" if (is_mpd and h) else f"http-{h}" if h else f"http-{len(formats)}",
+                    "ext": "mp4" if (is_hls or is_mpd) else _ext_from_name(full_u, mime),
+                    "protocol": "m3u8_native" if is_hls else "http_dash_segments" if is_mpd else None,
+                }
+                if fmt["protocol"] is None:
+                    fmt.pop("protocol")
+                if h:
+                    fmt["height"] = h
+                formats.append(fmt)
+            formats.sort(key=lambda f: int(f.get("height") or 0))
+            return (
+                {"title": str(meta.get("title") or "")[:200], "thumbnail": "", "duration": None, "formats": formats},
+                blocked_ssrf,
+                saw_preview and not formats,
+                embed_cands,
+            )
+    if content_type_base == "text/plain" and any(ext in body_text.lower() for ext in (".m3u8", ".mpd", ".mp4", ".webm")):
+        bare_urls = re.findall(r"""https?://[^\s"'<>]{8,1024}""", body_text)[:16]
+        text_for_parse = (
+            body_text + "\n" + "\n".join(f'"{u}"' for u in bare_urls)
+            if bare_urls
+            else body_text
+        )
+        res, ssrf, prev = _extract_html5_or_kvs_detail(text_for_parse, config_url)
+        return res, ssrf, prev, embed_cands
+    return {"title": "", "thumbnail": "", "duration": None, "formats": []}, None, False, embed_cands
 
 
 def _extract_html5_or_kvs_with_ssrf(page_html: str, page_url: str) -> tuple[dict[str, Any], PermissionError | None]:
@@ -2896,6 +3547,81 @@ class KvsHtml5AdapterIE(InfoExtractor):
         embed_thumb = extracted["thumbnail"]
         embed_dur = extracted["duration"]
         if not extracted["formats"] and blocked_ssrf is None:
+            # Bounded 1-hop same-origin JSON/AJAX player-config resolution (max 1 request).
+            cfg_hdrs_req = (
+                {"User-Agent": ua, "Accept": "application/json, text/plain"}
+                if omit_referer
+                else {"User-Agent": ua, "Referer": final_url, "Accept": "application/json, text/plain"}
+            )
+            for cfg_url in extract_player_config_endpoints(page_html, final_url, max_endpoints=1):
+                try:
+                    cfg_url, cfg_host = _validate_public_http_url(cfg_url)
+                except PermissionError:
+                    break
+                if not _is_same_origin(final_url, cfg_url):
+                    break
+                try:
+                    use_handle = (
+                        callable(handle_fn)
+                        and "_download_webpage" not in self.__dict__
+                        and type(self)._download_webpage is InfoExtractor._download_webpage
+                    )
+                    if use_handle:
+                        cfg_body, cfg_urlh = handle_fn(
+                            cfg_url,
+                            cfg_url.rsplit("/", 1)[-1] or cfg_host,
+                            note=f"Fetching player config on {cfg_host}",
+                            headers=cfg_hdrs_req,
+                            fatal=False,
+                        )
+                        cfg_hdrs = {str(k).lower(): str(v) for k, v in dict(getattr(cfg_urlh, "headers", None) or {}).items()} if cfg_urlh is not None else {}
+                        cfg_final = str(getattr(cfg_urlh, "url", None) or cfg_url)
+                    else:
+                        cfg_body = self._download_webpage(
+                            cfg_url,
+                            cfg_url.rsplit("/", 1)[-1] or cfg_host,
+                            note=f"Fetching player config on {cfg_host}",
+                            headers=cfg_hdrs_req,
+                            fatal=False,
+                        )
+                        cfg_hdrs = {}
+                        cfg_final = cfg_url
+                except (ExtractorError, OSError, ValueError):
+                    break
+                if not cfg_body or len(cfg_body.encode("utf-8", errors="ignore")) > MAX_CONFIG_JSON_BYTES:
+                    break
+                try:
+                    cfg_final, cfg_fhost = _validate_public_http_url(cfg_final)
+                except PermissionError as exc:
+                    if blocked_ssrf is None:
+                        blocked_ssrf = exc
+                    break
+                if not _is_same_origin(final_url, cfg_final):
+                    break
+                cfg_ctype_base = cfg_hdrs.get("content-type", "").lower().split(";", 1)[0].strip()
+                if use_handle and cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                if not use_handle and cfg_ctype_base and cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                try:
+                    _check_js_wall(cfg_body, cfg_fhost, headers=cfg_hdrs)
+                except ExtractorError:
+                    break
+                c_ext, c_ssrf, c_prev, _ = _extract_from_config_response(cfg_body, cfg_final, cfg_ctype_base or "application/json")
+                if c_ext["formats"]:
+                    extracted = {
+                        "title": embed_title or c_ext["title"],
+                        "thumbnail": embed_thumb or c_ext["thumbnail"],
+                        "duration": embed_dur if embed_dur is not None else c_ext["duration"],
+                        "formats": c_ext["formats"],
+                    }
+                    break
+                if c_ssrf is not None and blocked_ssrf is None:
+                    blocked_ssrf = c_ssrf
+                if c_prev:
+                    saw_preview_only = True
+                break
+        if not extracted["formats"] and blocked_ssrf is None:
             # Bounded 1-hop SSRF-guarded iframe / KVS /embed/<id> fallback (never recursive).
             embed_hdrs = {"User-Agent": ua} if omit_referer else {"User-Agent": ua, "Referer": final_url}
             for cand_url in extract_embed_iframe_candidates(page_html, final_url, max_candidates=2):
@@ -3218,6 +3944,75 @@ def extract_generic_kvs_html5(
 
     extracted, blocked_ssrf, saw_preview_only = _extract_html5_or_kvs_detail(page_html, final_url)
     raw_formats = extracted.get("formats") or []
+    if not raw_formats and blocked_ssrf is None:
+        # Bounded 1-hop same-origin JSON/AJAX player-config resolution (max 1 request).
+        cfg_hdrs_req = (
+            {"User-Agent": ua, "Accept": "application/json, text/plain"}
+            if omit_referer
+            else {"User-Agent": ua, "Referer": final_url, "Accept": "application/json, text/plain"}
+        )
+        for cfg_url in extract_player_config_endpoints(page_html, final_url, max_endpoints=1):
+            try:
+                cfg_url, cfg_host = _validate_public_http_url(cfg_url)
+            except PermissionError:
+                break
+            if not _is_same_origin(final_url, cfg_url):
+                break
+            cfg_resp = None
+            try:
+                cfg_req = Request(cfg_url, headers=cfg_hdrs_req, extensions={"timeout": eff_timeout})
+                cfg_resp = ydl.urlopen(cfg_req)
+                cfg_final = str(getattr(cfg_resp, "url", None) or cfg_url)
+                cfg_final, cfg_fhost = _validate_public_http_url(cfg_final)
+                if not _is_same_origin(final_url, cfg_final):
+                    break
+                cfg_resp_hdrs = dict(getattr(cfg_resp, "headers", None) or {})
+                cfg_hdr_low = {str(k).lower(): str(v) for k, v in cfg_resp_hdrs.items()}
+                cfg_ctype_full = cfg_hdr_low.get("content-type", "").lower()
+                cfg_ctype_base = cfg_ctype_full.split(";", 1)[0].strip()
+                _check_js_wall("", cfg_fhost, headers=cfg_hdr_low)
+                if cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                cfg_cl = cfg_hdr_low.get("content-length", "").strip()
+                if cfg_cl.isdigit() and int(cfg_cl) > MAX_CONFIG_JSON_BYTES:
+                    break
+                cfg_bytes, cfg_exceeded = _read_bounded_response(cfg_resp, MAX_CONFIG_JSON_BYTES)
+                if cfg_exceeded:
+                    break
+            except PermissionError as exc:
+                if blocked_ssrf is None:
+                    blocked_ssrf = exc
+                break
+            except (YdlHTTPError, ExtractorError, OSError, ValueError):
+                break
+            finally:
+                if cfg_resp is not None:
+                    close_fn = getattr(cfg_resp, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except (OSError, ValueError):
+                            pass
+            cfg_text = _decode_html_bytes(cfg_bytes, cfg_ctype_full)
+            try:
+                _check_js_wall(cfg_text, cfg_fhost, headers=cfg_hdr_low)
+            except ExtractorError:
+                break
+            c_ext, c_ssrf, c_prev, _ = _extract_from_config_response(cfg_text, cfg_final, cfg_ctype_base)
+            if c_ext.get("formats"):
+                extracted = {
+                    "title": extracted.get("title") or c_ext.get("title") or "",
+                    "thumbnail": extracted.get("thumbnail") or c_ext.get("thumbnail") or "",
+                    "duration": extracted.get("duration") if extracted.get("duration") is not None else c_ext.get("duration"),
+                    "formats": c_ext["formats"],
+                }
+                raw_formats = extracted["formats"]
+                break
+            if c_ssrf is not None and blocked_ssrf is None:
+                blocked_ssrf = c_ssrf
+            if c_prev:
+                saw_preview_only = True
+            break
     if not raw_formats and blocked_ssrf is None:
         embed_hdrs = {"User-Agent": ua} if omit_referer else {"User-Agent": ua, "Referer": final_url}
         for cand_url in extract_embed_iframe_candidates(page_html, final_url, max_candidates=2):

@@ -91,12 +91,12 @@ def test_wave3_registry_disjoint_unique_and_scale():
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
     assert len(mr.ALL_EXTRACTOR_DOMAINS) >= 1650
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3774
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3865
     assert len(mr.TIER1_TUBE_DOMAINS) == 129
     assert len(mr.TIER2_TUBE_DOMAINS) == 1196
     assert len(mr.TIER3_KVS_DOMAINS) == 113
     assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 55
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 146
 
     # Forensically excluded promo/trailer/loop/dead/nginx-stub domains stay absent
     for excluded in (
@@ -140,7 +140,7 @@ def test_wave3_mirror_map_flat_and_verified():
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
 
-    assert len(mr._MIRROR_MAP) == 317
+    assert len(mr._MIRROR_MAP) == 322
     for d in (
         "xhamster11.desi",
         "xhamster12.desi",
@@ -267,7 +267,7 @@ def test_wave3_kvs_fallback_domains():
         "tantabus.ai",
         "xxxvogue.net",
     )
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 1043
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 1053
     for host in wave3_kvs:
         assert host in ea._KVS_FALLBACK_DOMAINS
         assert host in mr.ALL_EXTRACTOR_DOMAINS

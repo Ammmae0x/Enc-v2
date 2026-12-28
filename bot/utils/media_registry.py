@@ -3842,6 +3842,113 @@ TIER4_SOCIAL_DOMAINS = (
     "watch.owncast.online",
 )
 
+# Wave 8a live-verified public federated PeerTube instances (strict TLS, non-NSFW, magic-byte verified).
+WAVE8A_PEERTUBE_DOMAINS = (
+    "bolha.tube",
+    "flooftube.net",
+    "gas.tube.sh",
+    "kamtube.ru",
+    "media.mzhd.de",
+    "media.no42.org",
+    "meyon.com.ye",
+    "mytube.cooltux.net",
+    "mytube.madzel.de",
+    "peertube.dryusdan.fr",
+    "peertube.gidikroon.eu",
+    "peertube.iterikviscelanova.com",
+    "peertube.party",
+    "peertube.quent1.fr",
+    "peertube.rlp.schule",
+    "peertube.turlup.in",
+    "peertube.wtf",
+    "poast.tv",
+    "ptube.moyo.bzh",
+    "secure.icn.press",
+    "social.fedimovie.com",
+    "swebbtv.se",
+    "test.garr.tv",
+    "tube-eval.kotocoop.org",
+    "tube.cybertopia.xyz",
+    "tube.fediverse.games",
+    "tube.foad.me.uk",
+    "tube.hinox.de",
+    "tube.int5.net",
+    "tube.shanti.cafe",
+    "unknownportal.net",
+    "veedeo.org",
+    "video.argentwolf.org",
+    "video.bytessea.com",
+    "video.caruso.one",
+    "video.fdlibre.eu",
+    "video.infosec.exchange",
+    "video.kikowiwu.com",
+    "video.mysticalvoid.site",
+    "video.nglink.org",
+    "video.okeso.eu",
+    "video.ploud.fr",
+    "video.typesafe.org",
+    "video.vibep1073r.com",
+    "videos.codingotaku.com",
+    "videos.lukesmith.xyz",
+    "videos.midiatatica.net",
+    "videos.novoa.nagoya",
+    "videos.ookami.space",
+    "videos.webcoaches.net",
+    "videos.wirtube.de",
+    "vidli.eu",
+    "voluntarytube.com",
+    "watch.leonardaisfunny.com",
+    "westergaard.video",
+    "wirtube.de",
+    "youtivan.gallaisivan.com",
+)
+
+# Wave 8a live-verified public Owncast HLS livestream instances.
+WAVE8A_OWNCAST_DOMAINS = (
+    "live.northwestw.in",
+    "live.retrostrange.com",
+    "radio.worldofdjschannel.com.br",
+    "shrimpcam.app",
+    "theupperleft.thesprawl.online",
+    "tv.fusil.uk",
+    "tv.kenobisboch.it",
+    "tv.theindiebeat.fm",
+)
+
+# Wave 8a live-verified public MediaCMS video portals (HTTP 206 MP4 ftyp verified).
+WAVE8A_MEDIACMS_DOMAINS = (
+    "demo.mediacms.io",
+    "media.huettinger.de",
+    "media.uvt.tn",
+    "mediacms.preyer.net",
+    "mediathek-sh.de",
+    "video.ktu.lt",
+)
+
+# Wave 8a live-verified clip hosts, mirrors, academic/public archives, and open video/HLS hosts.
+WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS = (
+    "brighteon.com",
+    "demo.unified-streaming.com",
+    "devstreaming-cdn.apple.com",
+    "distribution.bbb3d.renderfarming.net",
+    "download.samplelib.com",
+    "dubz.co",
+    "dubz.link",
+    "dubz.live",
+    "images.nasa.gov",
+    "interactive-examples.mdn.mozilla.net",
+    "learningcontainer.com",
+    "mirror.aarnet.edu.au",
+    "peach.themazzone.com",
+    "peertube.devol.it",
+    "samplelib.com",
+    "test-streams.mux.dev",
+    "test-videos.co.uk",
+    "upload.wikimedia.org",
+    "videos.cern.ch",
+    "vjs.zencdn.net",
+)
+
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
 TIER5_FILEHOST_DOMAINS = (
     *GOFILE_DOMAINS,
@@ -3860,6 +3967,11 @@ TIER5_FILEHOST_DOMAINS = (
     *CHIBISAFE_DOMAINS,
     # Live-verified Wave 2 expansion
     "drive.google.com",
+    # Live-verified Wave 8a expansion (PeerTube, Owncast, MediaCMS, clip/archive/open video hosts)
+    *WAVE8A_PEERTUBE_DOMAINS,
+    *WAVE8A_OWNCAST_DOMAINS,
+    *WAVE8A_MEDIACMS_DOMAINS,
+    *WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS,
 )
 
 BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
@@ -4208,6 +4320,12 @@ _MIRROR_MAP: dict[str, str] = {
     "perfectgirls.net": "perfectgirls.xxx",
     "porn300.net": "porn300.com",
     "transfap.org": "transfap.com",
+    # Wave 8a live-verified flat official mirror aliases
+    "download.samplelib.com": "samplelib.com",
+    "dubz.link": "dubz.co",
+    "dubz.live": "dubz.co",
+    "peertube.devol.it": "peertube.uno",
+    "videos.wirtube.de": "wirtube.de",
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
 
@@ -4887,6 +5005,12 @@ _ADULT_CAM_HLS_POLICY = HostPolicy(
     concurrent_fragments=4,
     throttle_backoff_s=2.0,
 )
+_TIER5_HLS_POLICY = HostPolicy(
+    tier="tier5_filehost",
+    range_connections=2,
+    concurrent_fragments=4,
+    throttle_backoff_s=2.0,
+)
 
 # Unified O(labels) policy dispatch table (exact precedence order preserved).
 _POLICY_MAP: dict[str, HostPolicy | str] = {}
@@ -4925,6 +5049,9 @@ for _live_dom in (
 ):
     _POLICY_MAP[_live_dom] = _LIVE_VOD_HLS_POLICY
 _POLICY_MAP["cam4.com"] = _ADULT_CAM_HLS_POLICY
+# Wave 8a live-verified public Owncast and Brighteon HLS hosts capped safely at rc=2, cf=4.
+for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, "brighteon.com"):
+    _POLICY_MAP[_t5_hls_dom] = _TIER5_HLS_POLICY
 # Sustained benchmarks for dynamic-origin hosts:
 # fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
 # josporn.net (rc=6: 5.98 -> 7.19 MB/s; rc=8 regressed TTFB).

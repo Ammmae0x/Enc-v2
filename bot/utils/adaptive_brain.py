@@ -372,11 +372,17 @@ def record_actual_outcome(
     """Log Actual vs Predicted delta and update EWMA calibration factor for the bucket."""
     d = decision.to_dict() if isinstance(decision, EncodeDecision) else dict(decision)
     key = str(d.get("bucket_key") or "unknown")
-    pred_mb = max(0.01, float(d.get("predicted_output_mb") or 0.01))
-    actual_mb = max(0.01, float(actual_output_bytes or 0) / 1_048_576.0)
+    predicted = _finite_measure(d.get("predicted_output_mb"))
+    actual = _finite_measure(actual_output_bytes)
+    if predicted is None or predicted <= 0 or actual is None or actual <= 0:
+        raise ValueError("Calibration requires positive, finite measured sizes")
+    pred_mb = max(0.01, predicted)
+    actual_mb = max(0.01, actual / 1_048_576.0)
     delta_mb = round(actual_mb - pred_mb, 2)
     observed_ratio = max(0.4, min(2.2, actual_mb / pred_mb))
     abs_err_pct = round(abs(delta_mb) / actual_mb * 100.0, 1)
+    if not math.isfinite(abs_err_pct):
+        raise ValueError("Calibration error is not finite")
 
     with _lock:
         if not _ensure_loaded_locked():

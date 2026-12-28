@@ -34,7 +34,7 @@ def _encode_duration_ms(ctx) -> float | None:
 
 async def record_calibration(ctx, _sg_in_b, _sg_out_b):
     try:
-        from bot.utils import adaptive_brain, job_timeline
+        from bot.utils import adaptive_brain
 
         calibration_decision = _adaptive_calibration_decision(ctx)
         if adaptive_brain.is_enabled() and calibration_decision is not None and _sg_out_b > 0:
@@ -45,6 +45,14 @@ async def record_calibration(ctx, _sg_in_b, _sg_out_b):
                 input_bytes=_sg_in_b,
                 persist=True,
             )
+    except Exception as exc:  # noqa: BLE001
+        tc.LOGS.debug("[media_os] Adaptive calibration skipped: %s", type(exc).__name__)
+
+    # The timeline is independent diagnostic state. A failed calibration
+    # measurement or persistence must not suppress its encoded event.
+    try:
+        from bot.utils import job_timeline
+
         jid = str(getattr(ctx, "_id", None) or getattr(ctx, "queue_id", "") or "")
         if job_timeline.is_enabled() and jid:
             enc_ms = _encode_duration_ms(ctx)

@@ -426,6 +426,36 @@ def _update_lifetime_records_for_job(
             }
 
 
+def _normalize_speed_ewma(raw: Any) -> dict[str, float]:
+    """Restore finite timing samples in the established oldest-first order."""
+    if not isinstance(raw, dict):
+        return {}
+    # Serialized stores have unique string keys. For an oversized restore,
+    # only parse enough newest valid values to fill the bounded ledger.
+    # Mixed legacy keys can collide on str(key), so preserve their forward
+    # update/eviction semantics rather than applying this shortcut.
+    if len(raw) > MAX_SPEED_EWMA_KEYS and all(type(k) is str for k in raw):
+        newest = {}
+        for k, value in reversed(raw.items()):
+            fv = _reported_float(value)
+            if fv is not None and fv > 0:
+                newest[k] = fv
+                if len(newest) >= MAX_SPEED_EWMA_KEYS:
+                    break
+        return dict(reversed(newest.items()))
+    cleaned = {}
+    for k, value in raw.items():
+        try:
+            fv = float(value)
+            if math.isfinite(fv) and fv > 0 and not isinstance(value, bool):
+                cleaned[str(k)] = fv
+                if len(cleaned) > MAX_SPEED_EWMA_KEYS:
+                    cleaned.pop(next(iter(cleaned)))
+        except (ValueError, TypeError, OverflowError):
+            continue
+    return cleaned
+
+
 def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
     with _history_thread_lock:
         hist = getattr(_bot, "encode_history", None)
@@ -463,20 +493,7 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
                 cleaned_recs, legacy_daily, now_ts=now_ts
             )
         raw_ewma = hist.get("speed_ewma")
-        if isinstance(raw_ewma, dict):
-            cleaned_ewma = {}
-            for k, v in raw_ewma.items():
-                try:
-                    fv = float(v)
-                    if math.isfinite(fv) and fv > 0.0 and not isinstance(v, bool):
-                        cleaned_ewma[str(k)] = fv
-                        if len(cleaned_ewma) > MAX_SPEED_EWMA_KEYS:
-                            cleaned_ewma.pop(next(iter(cleaned_ewma)))
-                except (ValueError, TypeError):
-                    continue
-            hist["speed_ewma"] = cleaned_ewma
-        else:
-            hist["speed_ewma"] = {}
+        hist["speed_ewma"] = _normalize_speed_ewma(raw_ewma)
         raw_uids = hist.get("seen_unique_ids")
         if isinstance(raw_uids, dict):
             if len(raw_uids) <= MAX_SEEN_UNIQUE_IDS:

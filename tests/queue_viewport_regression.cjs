@@ -799,6 +799,32 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(stillVisible.getBoundingClientRect().top,visibleTop);
  assert.equal(table().scrollLeft,64);
  const searchPaged=$("view-root").querySelector('[data-role="q-search"]');
+ // A broad filter should retain only visible row objects, not wrap every match.
+ vm.runInContext(`
+  this.filterWrappers = 0;
+  this.originalPush = Array.prototype.push;
+  Array.prototype.push = function(...values) {
+   for (const v of values) if(v && typeof v === "object" && v.it && Number.isInteger(v.idx)) filterWrappers++;
+   return originalPush.apply(this, values);
+  };
+ `, vars);
+ try {
+  searchPaged.value="Episode"; searchPaged.events.input();
+  assert.equal(rows().length,100);
+  assert.equal(rows()[0].dataset.queueJob,"large12");
+  assert.ok(vars.filterWrappers <= 100, "filtered pagination must not wrap every matching job");
+  await pageNext.click();
+  assert.equal(rows()[0].dataset.queueJob,"large112");
+  assert.equal(rows()[0].querySelector(".queue-position").textContent,"#101");
+  const filteredAnchor=rows()[10], neighbor=rows()[11];
+  scrollY=filteredAnchor.getBoundingClientRect().top+scrollY-21;
+  vars.draw({...data,items:pagedCompleted.filter(it=>it.id!==filteredAnchor.dataset.queueJob),revision:"filtered-anchor-removed"});
+  assert.equal(vars.S.qPage,2,"removed filtered anchor falls back to a surviving neighbor");
+  assert.equal(rows().find(r=>r.dataset.queueJob===neighbor.dataset.queueJob),neighbor);
+  vars.draw({...data,items:pagedCompleted,revision:"filtered-anchor-restored"});
+ } finally {
+  vm.runInContext("Array.prototype.push = originalPush;",vars);
+ }
  searchPaged.value="Episode 900"; searchPaged.events.input();
  assert.equal(rows().length,1,"search includes jobs outside the displayed page");
  assert.equal(rows()[0].dataset.queueJob,"large900");

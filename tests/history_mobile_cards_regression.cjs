@@ -394,6 +394,69 @@ const flagRestoredTable=withClass($("view-root"),"history-table")[0];
 assert.ok(!all(flagRestoredTable).some(n=>n.text==="Timeline"||n.text==="Storyboard"));
 assert.equal(withClass(flagRestoredTable,"history-job")[0].events.pointerenter,undefined);
 
+// Pinned storyboard remains open (including the same pending request) when a
+// background poll inserts another job. Transient hover is not persisted.
+const storyboardPage={...flagPage,job_timeline_enabled:true,storyboard_enabled:true};
+env.renderHistory(storyboardPage);
+const oldPinnedJob=withClass($("view-root"),"history-job")[0];
+all(oldPinnedJob).find(n=>n.text==="Storyboard").click();
+const pendingPinned=withClass(oldPinnedJob,"storyboard-strip")[0];
+const pendingDeadline=[...timers.keys()][0];
+const extraMedia={...media,history_id:"new-job",timestamp:124};
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,media]});
+const [newJob,newPinnedJob]=withClass($("view-root"),"history-job");
+assert.equal(withClass(newPinnedJob,"storyboard-strip")[0],pendingPinned,"same-page inserted row must not discard a pinned strip");
+assert.equal(timers.size,1,"same request and timeout must be reused");
+assert.ok(timers.has(pendingDeadline));
+assert.equal(withClass(newJob,"storyboard-strip").length,0,"new rows stay lazy");
+oldPinnedJob.events.pointerleave({pointerType:"mouse"});
+assert.equal(withClass(newPinnedJob,"storyboard-strip")[0],pendingPinned);
+pendingPinned.events.load();
+assert.equal(timers.size,0);
+const pinButton=all(newPinnedJob).find(n=>n.text==="Storyboard");
+assert.equal(pinButton.attributes["aria-pressed"],"true");
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:76}]});
+const [,updatedPinnedJob]=withClass($("view-root"),"history-job");
+assert.equal(withClass(updatedPinnedJob,"storyboard-strip")[0],pendingPinned,"loaded image survives metric refresh");
+assert.equal(all(updatedPinnedJob).find(n=>n.text==="Storyboard"),pinButton);
+pendingPinned.events.error();
+assert.ok(all(updatedPinnedJob).some(n=>n.text==="Retry storyboard"));
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:77}]});
+const [lastNewJob,lastPinnedJob]=withClass($("view-root"),"history-job");
+assert.ok(all(lastPinnedJob).some(n=>n.text==="Retry storyboard"),"failed pin remains explicitly retryable after refresh");
+assert.equal(timers.size,0,"failed pin does not silently retry on poll");
+pinButton.click();
+assert.equal(withClass(lastPinnedJob,"storyboard-strip").length,0);
+lastNewJob.events.pointerenter({pointerType:"mouse"});
+const transient=withClass(lastNewJob,"storyboard-strip")[0];
+assert.ok(transient);
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:78}]});
+assert.equal(timers.size,0,"detached hover request must clear its deadline");
+assert.equal(transient.src,undefined,"detached hover request must release source");
+assert.equal(withClass($("view-root"),"storyboard-strip").length,0);
+const freshJob=withClass($("view-root"),"history-job")[0];
+all(freshJob).find(n=>n.text==="Storyboard").click();
+const stalePending=withClass(freshJob,"storyboard-strip")[0];
+env.renderHistory({...storyboardPage,page:2,total:51,items:[extraMedia]});
+assert.equal(timers.size,0,"new page cancels previous pending storyboard");
+assert.equal(stalePending.src,undefined);
+assert.equal(withClass($("view-root"),"storyboard-strip").length,0);
+stalePending.events.error();
+assert.equal(withClass($("view-root"),"storyboard-notice").length,0);
+all($("view-root")).find(n=>n.text==="Storyboard").click();
+env.renderHistory({...flagPage,page:2,items:[extraMedia]});
+assert.equal(timers.size,0,"disabling Storyboard cancels pending request");
+env.renderHistory({...storyboardPage,page:2,items:[extraMedia]});
+all($("view-root")).find(n=>n.text==="Storyboard").click();
+const leavingStrip=withClass($("view-root"),"storyboard-strip")[0];
+env.stopHistoryStoryboards();
+assert.equal(timers.size,0,"route teardown clears pending deadline");
+assert.equal(leavingStrip.src,undefined);
+leavingStrip.events.load();
+assert.equal(withClass($("view-root"),"storyboard-notice").length,0);
+// Restore page for subsequent unrelated tests.
+state.hist.page=1;
+
 // Keep the rendered chart and summary mounted on an unchanged History poll.
 const metricPage={page:1,total:1,items:[media],summary:{total_jobs:1,total_input_bytes:20,total_output_bytes:5,total_saved_bytes:15,avg_ssim:.98},
  daily:Array.from({length:14},(_,i)=>({date:"2026-12-"+String(i+1).padStart(2,"0"),saved_gb:i,jobs:1}))};

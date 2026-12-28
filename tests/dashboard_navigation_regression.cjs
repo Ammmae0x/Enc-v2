@@ -57,12 +57,12 @@ const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2])
 }
 const make=(tag,cls,text)=>({tag,cls,text,children:[],setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
 const nodes={"view-root":make("div"),"view-actions":make("div"),"more-sheet":make("div")};
-let scrollY=240,refreshes=0,teardowns=0,thumbnailStops=0;
+let scrollY=240,refreshes=0,teardowns=0,thumbnailStops=0,storyboardStops=0;
 const S={view:"queue",seq:0};
 const window={get scrollY(){return scrollY},scrollX:0,scrollTo({top}){scrollY=top;}};
 const labels=[{id:"queue",label:"Queue"},{id:"history",label:"Analytics"},{id:"ops",label:"Ops"},{id:"live",label:"Live"}];
 const env=vm.createContext({S,window,VIEWS:labels,$:id=>nodes[id],el:make,
- btn:(label,handler)=>({label,handler}),syncNav:()=>{},clearProgressMotion:()=>{},setMoreOpen:open=>{nodes["more-sheet"].hidden=!open;},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++}});
+ btn:(label,handler)=>({label,handler}),syncNav:()=>{},clearProgressMotion:()=>{},setMoreOpen:open=>{nodes["more-sheet"].hidden=!open;},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++},stopHistoryStoryboards:()=>{storyboardStops++}});
 const root=nodes["view-root"],actions=nodes["view-actions"];
 root.append(make("button","","Remove queue job"));actions.append(make("button","","Clear idle"));
 vm.runInContext(app.slice(app.indexOf(" const go ="),app.indexOf("\n (() => {",app.indexOf(" const go =")))+"\nthis.navigate=go;",env);
@@ -79,6 +79,7 @@ env.restoreNavigationScroll("history");
 assert.equal(S.pendingViewScroll,null);
 scrollY=525;env.navigate("queue");
 assert.equal(thumbnailStops,1,"leaving History stops queued thumbnail downloads");
+assert.equal(storyboardStops,1,"leaving History releases storyboard requests");
 assert.equal(scrollY,0);
 root.replaceChildren(make("div","","Queue result"));
 env.restoreNavigationScroll("queue");

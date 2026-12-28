@@ -86,7 +86,8 @@ def run(index: int, count: int, pytest_args: list[str]) -> int:
                 env = dict(os.environ, GITHUB_WORKSPACE=str(root))
                 workers.append(subprocess.Popen(
                     [sys.executable, "scripts/ci_shard.py", "--index", str(worker),
-                     "--count", str(2 * count), "--preselect-files", "--report-timing",
+                     "--count", str(2 * count), "--preselect-files", "--paired-local-workers",
+                     "--collection-audit-overhead", "11.5", "--report-timing",
                      "--", *pytest_args],
                     cwd=root, env=env, stdout=handle, stderr=subprocess.STDOUT,
                     start_new_session=True,

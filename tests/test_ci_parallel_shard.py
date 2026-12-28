@@ -32,6 +32,8 @@ assert Path("temp").is_dir()
 index = int(sys.argv[sys.argv.index("--index") + 1])
 count = int(sys.argv[sys.argv.index("--count") + 1])
 assert count == 14 and "--preselect-files" in sys.argv and "--report-timing" in sys.argv
+assert "--paired-local-workers" in sys.argv
+assert sys.argv[sys.argv.index("--collection-audit-overhead") + 1] == "11.5"
 # Each partition must own an independent relative output path.
 Path("temp/same-name").write_text(str(index))
 assert Path("temp/same-name").read_text() == str(index)

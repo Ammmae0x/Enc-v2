@@ -69,7 +69,7 @@ def partition_modules(
 
 def partition_counts(
     counts: Counter[str], shard_count: int, timings: dict[str, Any] | None = None,
-    *, first_shard_overhead: float = 0.0,
+    *, first_shard_overhead: float = 0.0, second_shard_overhead: float = 0.0,
 ) -> list[set[str]]:
     if shard_count < 1:
         raise ValueError("shard count must be positive")
@@ -79,6 +79,8 @@ def partition_counts(
     # Shard 1 also runs the separate strict dashboard suite. Account for
     # that existing fixed work without changing any test's assignment rules.
     loads[0] = first_shard_overhead
+    if shard_count > 1:
+        loads[1] = second_shard_overhead
     test_counts = [0] * shard_count
     for module in sorted(counts, key=lambda name: (-weights[name], -counts[name], name)):
         idx = min(range(shard_count), key=lambda i: (loads[i], test_counts[i], i))
@@ -199,6 +201,8 @@ def main() -> int:
     parser.add_argument("--report-timing", action="store_true")
     parser.add_argument("--preselect-files", action="store_true", help="Skip known files assigned to other shards, with full discovery audit on shard 1")
     parser.add_argument("--collection-audit-overhead", type=float, default=10.0)
+    parser.add_argument("--paired-local-workers", action="store_true",
+                        help="Account for the strict suite before both partitions on hosted runner 1")
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
@@ -209,12 +213,15 @@ def main() -> int:
     timings, overhead = load_timing_plan(args.timings)
     root = Path.cwd()
     file_groups = None
+    if args.paired_local_workers and not args.preselect_files:
+        parser.error("--paired-local-workers requires --preselect-files")
     if args.preselect_files:
         counts = discover_file_counts(root, timings)
         if counts:
             file_groups = partition_counts(
                 counts, args.count, timings,
                 first_shard_overhead=overhead + max(0.0, args.collection_audit_overhead),
+                second_shard_overhead=overhead if args.paired_local_workers else 0.0,
             )
     plugin = ShardPlugin(
         args.index, args.count, timings, args.report_timing, first_shard_overhead=overhead,

@@ -141,3 +141,22 @@ def test_full_discovery_audit_fails_closed_on_unplanned_collected_module(tmp_pat
     items = [SimpleNamespace(nodeid="tests/test_unplanned.py::test_case")]
     with pytest.raises(pytest.exit.Exception, match="outside the shard plan"):
         plugin.pytest_collection_modifyitems(None, items)
+
+
+def test_paired_runner_accounts_for_strict_suite_on_both_partitions():
+    from scripts.ci_shard import module_costs, partition_counts
+
+    counts = Counter({f"tests/test_{i:02d}.py": 1 for i in range(140)})
+    timings = {m: {"tests": 1, "seconds": 2.0} for m in counts}
+    weights = module_costs(counts, timings)
+    old = partition_counts(counts, 14, timings, first_shard_overhead=19)
+    new = partition_counts(counts, 14, timings, first_shard_overhead=19, second_shard_overhead=7.5)
+
+    def actual_peak(groups):
+        return max(sum(weights[m] for m in group) + (19 if i == 0 else 7.5 if i == 1 else 0)
+                   for i, group in enumerate(groups))
+
+    assert actual_peak(new) < actual_peak(old)
+    assert Counter(m for group in new for m in group) == Counter(counts.keys())
+    assert new == partition_counts(Counter(dict(reversed(list(counts.items())))), 14, timings,
+                                   first_shard_overhead=19, second_shard_overhead=7.5)

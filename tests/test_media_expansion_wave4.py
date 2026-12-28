@@ -97,9 +97,9 @@ def test_wave4_registry_disjoint_valid_hostnames_and_counts():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 2751
-    assert len(mr.TIER1_TUBE_DOMAINS) == 96
-    assert len(mr.TIER2_TUBE_DOMAINS) == 206
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3073
+    assert len(mr.TIER1_TUBE_DOMAINS) == 129
+    assert len(mr.TIER2_TUBE_DOMAINS) == 495
     assert len(mr.TIER3_KVS_DOMAINS) == 113
     assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
     assert len(mr.TIER5_FILEHOST_DOMAINS) == 55
@@ -281,7 +281,7 @@ def test_wave4_mirror_map_flat_and_aliases():
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
 
-    assert len(mr._MIRROR_MAP) == 272
+    assert len(mr._MIRROR_MAP) == 309
     for d in ("xhamster40.desi", "xhamster41.desi", "xhamster45.desi", "xhamster46.desi", "xhamster49.com"):
         assert mr.canonicalize_mirror_host(d) == "xhamster.com"
     for d in ("xvideos.tube", "xvideos47.com", "xvideos51.com", "xvideos61.com", "xvideos74.com"):
@@ -323,7 +323,7 @@ def test_wave4_kvs_fallback_domains():
         "video.lasentinella.gelocal.it",
         "video.repubblica.it",
     )
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 61
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 350
     for host in wave4_kvs:
         assert host in ea._KVS_FALLBACK_DOMAINS
         assert host in mr.ALL_EXTRACTOR_DOMAINS

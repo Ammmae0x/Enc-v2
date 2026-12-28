@@ -91,9 +91,9 @@ def test_registry_tiers_disjoint_unique_and_counts():
             seen_all[d] = tier_name
 
     assert set(seen_all) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 2751
-    assert len(mr.TIER1_TUBE_DOMAINS) == 96
-    assert len(mr.TIER2_TUBE_DOMAINS) == 206
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3073
+    assert len(mr.TIER1_TUBE_DOMAINS) == 129
+    assert len(mr.TIER2_TUBE_DOMAINS) == 495
     assert len(mr.TIER3_KVS_DOMAINS) == 113
     assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
     assert len(mr.TIER5_FILEHOST_DOMAINS) == 55

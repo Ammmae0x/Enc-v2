@@ -1,6 +1,6 @@
 //! Fixed-policy public media client. No cookie jar, environment proxies,
 //! automatic redirects, cross-host credentials, or ambient DNS after approval.
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::{Client, Method, Response, header};
 use serde::Deserialize;
@@ -354,6 +354,69 @@ pub fn segments(origin: &Url, list: &str) -> Result<Vec<Url>> {
     ensure!(!urls.is_empty(), "empty playlist");
     Ok(urls)
 }
+fn master_variant(origin: &Url, list: &str) -> Result<Option<Url>> {
+    if !list
+        .lines()
+        .any(|line| line.starts_with("#EXT-X-STREAM-INF:"))
+    {
+        return Ok(None);
+    }
+    ensure!(list.starts_with("#EXTM3U"), "invalid master playlist");
+    let mut pending = None;
+    let mut selected = None;
+    let mut variants = 0;
+    for line in list
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(attributes) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            ensure!(pending.is_none(), "missing variant URI");
+            ensure!(
+                !attributes.contains("AUDIO=")
+                    && !attributes.contains("VIDEO=")
+                    && !attributes.contains("SUBTITLES="),
+                "external renditions unsupported"
+            );
+            let bandwidth = attributes
+                .split(',')
+                .find_map(|field| field.strip_prefix("BANDWIDTH="))
+                .context("missing variant bandwidth")?
+                .parse::<u64>()?;
+            ensure!(bandwidth > 0, "invalid bandwidth");
+            pending = Some(bandwidth);
+        } else if line.starts_with('#') {
+            ensure!(
+                !line.starts_with("#EXTINF")
+                    && !line.starts_with("#EXT-X-ENDLIST")
+                    && !line.starts_with("#EXT-X-KEY")
+                    && !line.starts_with("#EXT-X-SESSION-")
+                    && !line.starts_with("#EXT-X-MEDIA")
+                    && !line.contains("URI="),
+                "unsupported master playlist tag"
+            );
+        } else {
+            let bandwidth = pending.take().context("unexpected master URI")?;
+            variants += 1;
+            ensure!(variants <= 32, "variant limit");
+            let url = parse(origin.join(line)?.as_str())?;
+            ensure!(
+                origin.scheme() != "https" || url.scheme() == "https",
+                "TLS downgrade"
+            );
+            if selected.as_ref().is_none_or(|(best, _)| bandwidth > *best) {
+                selected = Some((bandwidth, url));
+            }
+        }
+    }
+    ensure!(
+        pending.is_none() && selected.is_some(),
+        "incomplete master playlist"
+    );
+    Ok(selected.map(|(_, url)| url))
+}
+
 pub fn mirror(a: &Url, b: &Url) -> bool {
     let family = |u: &Url| policy(u.host_str()?).map(|p| p.tier.as_str());
     matches!(
@@ -381,8 +444,13 @@ async fn download(url: &Url, out: &mut tokio::fs::File, cap: u64) -> Result<u64>
     let mut written = 0;
     if url.path().to_lowercase().ends_with(".m3u8") {
         let r = request(raw, false, None).await?;
-        let base = r.url().clone();
-        let playlist = bounded(r, 1048576, false).await?;
+        let mut base = r.url().clone();
+        let mut playlist = bounded(r, 1048576, false).await?;
+        if let Some(variant) = master_variant(&base, std::str::from_utf8(&playlist)?)? {
+            let response = request(variant.as_str(), false, None).await?;
+            base = response.url().clone();
+            playlist = bounded(response, 1048576, false).await?;
+        }
         let urls = segments(&base, std::str::from_utf8(&playlist)?)?;
         let mut parts = stream::iter(urls)
             .map(|u| async move {
@@ -527,6 +595,18 @@ mod tests {
         );
     }
     #[test]
+    fn master_rejects_protected_and_private_variants() {
+        let base = parse("https://example.org/master.m3u8").unwrap();
+        for input in [
+            "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvod.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttps://169.254.169.254/private.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=voice\nvod.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttp://example.org/vod.m3u8",
+        ] {
+            assert!(master_variant(&base, &format!("#EXTM3U\n{input}")).is_err());
+        }
+    }
+    #[test]
     fn playlist_and_ranges() {
         let u = parse("https://example.org/path/index.m3u8").unwrap();
         for fail in [
@@ -590,6 +670,12 @@ mod tests {
                 .into());
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
+        if path.ends_with("master.m3u8") {
+            return Ok(builder.body(
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500\nmissing.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nchosen.m3u8\n"
+            )?.into());
+        }
+        ensure!(!path.ends_with("missing.m3u8"));
         if path.ends_with("m3u8") {
             return Ok(builder
                 .body(format!(
@@ -617,7 +703,7 @@ mod tests {
     #[tokio::test]
     async fn replay_transfer() -> Result<()> {
         let root = tempfile::tempdir()?;
-        for kind in ["mp4", "m3u8"] {
+        for kind in ["mp4", "m3u8", "master.m3u8"] {
             let dest = root.path().join(kind);
             let start = Instant::now();
             let size = fetch(

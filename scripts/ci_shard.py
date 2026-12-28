@@ -63,9 +63,16 @@ def partition_modules(
     *, first_shard_overhead: float = 0.0,
 ) -> list[set[str]]:
     """Greedily balance predicted runtime without splitting modules or changing coverage."""
+    counts = Counter(nodeid.split("::", 1)[0] for nodeid in nodeids)
+    return partition_counts(counts, shard_count, timings, first_shard_overhead=first_shard_overhead)
+
+
+def partition_counts(
+    counts: Counter[str], shard_count: int, timings: dict[str, Any] | None = None,
+    *, first_shard_overhead: float = 0.0,
+) -> list[set[str]]:
     if shard_count < 1:
         raise ValueError("shard count must be positive")
-    counts = Counter(nodeid.split("::", 1)[0] for nodeid in nodeids)
     weights = module_costs(counts, timings)
     groups: list[set[str]] = [set() for _ in range(shard_count)]
     loads = [0.0] * shard_count
@@ -81,10 +88,31 @@ def partition_modules(
     return groups
 
 
+def discover_file_counts(root: Path, timings: dict[str, Any]) -> Counter[str]:
+    """Discover default pytest module names, including new unmeasured files."""
+    modules = set()
+    for pattern in ("test_*.py", "*_test.py"):
+        for file in (root / "tests").rglob(pattern):
+            if file.is_file():
+                modules.add(file.relative_to(root).as_posix())
+    known_counts = [
+        v["tests"] for v in timings.values()
+        if isinstance(v, dict) and type(v.get("tests")) is int and v["tests"] > 0
+    ]
+    fallback = max(1, int(median(known_counts))) if known_counts else 1
+    counts = Counter()
+    for module in modules:
+        actual = timings.get(module)
+        count = actual.get("tests") if isinstance(actual, dict) else None
+        counts[module] = count if type(count) is int and count > 0 else fallback
+    return counts
+
+
 class ShardPlugin:
     def __init__(
         self, shard_index: int, shard_count: int, timings: dict[str, Any] | None = None,
         report_timing: bool = False, *, first_shard_overhead: float = 0.0,
+        file_groups: list[set[str]] | None = None, root: Path | None = None,
     ):
         if not 1 <= shard_index <= shard_count:
             raise ValueError("shard index must be between 1 and shard count")
@@ -95,6 +123,23 @@ class ShardPlugin:
         self.first_shard_overhead = first_shard_overhead
         self.durations = defaultdict(float)
         self.executed = Counter()
+        self.file_groups = file_groups
+        self.root = root
+        self.planned_modules = set().union(*file_groups) if file_groups else set()
+
+    def pytest_ignore_collect(self, collection_path, config):
+        # Shard 1 always performs the full discovery audit. Other shards
+        # let pytest discover as usual except for known, assigned-elsewhere
+        # module files. Unexpected collectors are never silently ignored.
+        if self.file_groups is None or self.index == 1 or self.root is None:
+            return None
+        try:
+            module = collection_path.relative_to(self.root).as_posix()
+        except ValueError:
+            return None
+        if module in self.planned_modules and module not in self.file_groups[self.index - 1]:
+            return True
+        return None
 
     def pytest_runtest_logreport(self, report):
         if self.report_timing:
@@ -116,9 +161,15 @@ class ShardPlugin:
         # Respect normal pytest.ini selection (including slow/integration
         # markers) before splitting. Keep the collected order within a shard.
         nodeids = [item.nodeid for item in items]
-        selected_modules = partition_modules(
-            nodeids, self.count, self.timings, first_shard_overhead=self.first_shard_overhead,
-        )[self.index - 1]
+        if self.file_groups is None:
+            selected_modules = partition_modules(
+                nodeids, self.count, self.timings, first_shard_overhead=self.first_shard_overhead,
+            )[self.index - 1]
+        else:
+            actual = {nodeid.split("::", 1)[0] for nodeid in nodeids}
+            if not actual <= self.planned_modules:
+                pytest.exit("CI discovery audit found a module outside the shard plan", returncode=2)
+            selected_modules = self.file_groups[self.index - 1]
         weights = module_costs(Counter(nodeid.split("::", 1)[0] for nodeid in nodeids), self.timings)
         selected, deselected = [], []
         for item in items:
@@ -128,14 +179,15 @@ class ShardPlugin:
         config.hook.pytest_deselected(items=deselected)
         reporter = config.pluginmanager.get_plugin("terminalreporter")
         if reporter:
+            collection_kind = "scoped" if self.file_groups is not None and self.index != 1 else "full"
             reporter.write_line(
                 f"CI shard {self.index}/{self.count}: {len(selected)} selected tests "
-                f"from {len(selected_modules)} modules ({len(selected) + len(deselected)} total)"
+                f"from {len(selected_modules)} modules ({len(selected) + len(deselected)} {collection_kind} collection)"
             )
             if self.timings or self.first_shard_overhead:
                 overhead = self.first_shard_overhead if self.index == 1 else 0.0
                 reporter.write_line(
-                    f"Estimated measured-runtime load: {sum(weights[m] for m in selected_modules) + overhead:.1f}s"
+                    f"Estimated measured-runtime load: {sum(weights.get(m, 0.0) for m in selected_modules) + overhead:.1f}s"
                 )
 
 
@@ -145,6 +197,8 @@ def main() -> int:
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--timings", type=Path, default=Path(__file__).with_name("ci_shard_timings.json"))
     parser.add_argument("--report-timing", action="store_true")
+    parser.add_argument("--preselect-files", action="store_true", help="Skip known files assigned to other shards, with full discovery audit on shard 1")
+    parser.add_argument("--collection-audit-overhead", type=float, default=10.0)
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
@@ -153,8 +207,18 @@ def main() -> int:
     if pytest_args and pytest_args[0] == "--":
         pytest_args = pytest_args[1:]
     timings, overhead = load_timing_plan(args.timings)
+    root = Path.cwd()
+    file_groups = None
+    if args.preselect_files:
+        counts = discover_file_counts(root, timings)
+        if counts:
+            file_groups = partition_counts(
+                counts, args.count, timings,
+                first_shard_overhead=overhead + max(0.0, args.collection_audit_overhead),
+            )
     plugin = ShardPlugin(
         args.index, args.count, timings, args.report_timing, first_shard_overhead=overhead,
+        file_groups=file_groups, root=root,
     )
     return int(pytest.main(pytest_args, plugins=[plugin]))
 

@@ -71,6 +71,21 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
         )
         assert await proc.wait() == 0
     monkeypatch.setattr(conf, "PIPELINE_OVERLAP", False)
+    # This regression exercises ladder delivery, not the idle/stability
+    # intervals. Preserve the coroutine yield and verify both delays without
+    # actually waiting three seconds per parametrized case.
+    observed_delays = []
+    real_sleep = asyncio.sleep
+
+    async def fixture_sleep(delay, *args, **kwargs):
+        observed_delays.append(delay)
+        if delay in (1.0, 2.0):
+            return await real_sleep(0, *args, **kwargs)
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(
+        transcode_mod, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": fixture_sleep})
+    )
 
     dl_obj = MagicMock(
         path=str(src_file),
@@ -195,6 +210,8 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
     assert len(encoded_outputs) == 2
     assert any("720p" in t for t in upload_titles)
     assert any("480p" in t for t in upload_titles)
+    assert observed_delays.count(2) >= 1
+    assert observed_delays.count(1) >= 1
 
 
 @pytest.mark.asyncio

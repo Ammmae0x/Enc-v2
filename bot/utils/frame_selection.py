@@ -363,18 +363,28 @@ def _save_telegram_jpeg(src_path: str, out_thumb: str) -> str | None:
     Image = _lazy_pil("Image")
     max_bytes = 200 * 1024
     try:
-        with Image.open(src_path) as img, img.convert("RGB") as rgb:
-            rgb.thumbnail((320, 320), Image.Resampling.LANCZOS)
-            payload: bytes | None = None
-            for quality in (85, 75, 65, 50, 35):
-                with io.BytesIO() as buf:
-                    rgb.save(buf, format="JPEG", quality=quality, optimize=True)
-                    data = buf.getvalue()
-                if len(data) < max_bytes:
-                    payload = data
-                    break
-            if payload is None:
-                return None
+        with Image.open(src_path) as img:
+            from contextlib import nullcontext
+
+            if img.mode == "RGB":
+                # Decode before resizing, as convert() previously did, to
+                # preserve exact JPEG pixels without allocating a second RGB image.
+                img.load()
+                rgb_context = nullcontext(img)
+            else:
+                rgb_context = img.convert("RGB")
+            with rgb_context as rgb:
+                rgb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+                payload: bytes | None = None
+                for quality in (85, 75, 65, 50, 35):
+                    with io.BytesIO() as buf:
+                        rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+                        data = buf.getvalue()
+                    if len(data) < max_bytes:
+                        payload = data
+                        break
+                if payload is None:
+                    return None
         out_path = Path(out_thumb)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = out_path.with_name(f".{out_path.name}.{uuid.uuid4().hex[:8]}.tmp")

@@ -334,3 +334,83 @@ async def test_distinct_file_profile_cache_stays_lru_bounded(monkeypatch, local_
     assert len(media_profile._PROFILE_CACHE) == 2
     assert await media_profile.cached_media_profile(str(second)) is None
     assert await media_profile.cached_media_profile(str(local_source)) is first
+
+
+@pytest.mark.parametrize("action", ["complete", "cancel", "timeout", "strict_timeout"])
+async def test_replaced_file_waiter_joins_new_identity_slot(monkeypatch, local_source, action):
+    """An old waiter must not launch a second probe of the replacement."""
+    old_entered, new_entered = asyncio.Event(), asyncio.Event()
+    old_release, new_release = asyncio.Event(), asyncio.Event()
+    rechecked = asyncio.Event()
+    calls = []
+    waiter_stats = 0
+
+    async def observed_file_io(fn, *args, **kwargs):
+        nonlocal waiter_stats
+        result = fn(*args, **kwargs)
+        if fn is media_profile._cache_key and asyncio.current_task().get_name() == "old-waiter":
+            waiter_stats += 1
+            if waiter_stats == 2:
+                rechecked.set()
+        return result
+
+    async def probe(cmd):
+        value = local_source.read_bytes()
+        calls.append(value)
+        if value == b"1":
+            old_entered.set()
+            await old_release.wait()
+        else:
+            new_entered.set()
+            await new_release.wait()
+        return payload(int(value))
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    monkeypatch.setattr(media_profile, "file_io", observed_file_io)
+    source = str(local_source)
+    first = asyncio.create_task(media_profile.probe_media_profile(source))
+    tasks = [first]
+    try:
+        await asyncio.wait_for(old_entered.wait(), 1)
+        waiter = asyncio.create_task(
+            media_profile.probe_media_profile(
+                source, timeout=0.25 if action in ("timeout", "strict_timeout") else 2,
+                raise_on_error=action == "strict_timeout",
+            ),
+            name="old-waiter",
+        )
+        tasks.append(waiter)
+        await asyncio.sleep(0)
+        assert any(slot.users == 2 for slot in media_profile._PROFILE_PROBE_SLOTS.values())
+        replacement = local_source.with_suffix(".replacement")
+        replacement.write_bytes(b"2")
+        replacement.replace(local_source)
+        leader = asyncio.create_task(media_profile.probe_media_profile(source))
+        tasks.append(leader)
+        await asyncio.wait_for(new_entered.wait(), 1)
+        old_release.set()
+        assert (await first)["duration"] == 1
+        await asyncio.wait_for(rechecked.wait(), 1)
+        # Give the waiter a turn to register for the new slot or start a probe.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        if action == "cancel":
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+        elif action == "timeout":
+            assert (await asyncio.wait_for(waiter, 1))["duration"] == 0
+        elif action == "strict_timeout":
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(waiter, 1)
+        new_release.set()
+        assert (await asyncio.wait_for(leader, 1))["duration"] == 2
+        if action == "complete":
+            assert (await asyncio.wait_for(waiter, 1))["duration"] == 2
+        assert calls == [b"1", b"2"], "replacement identity was probed concurrently twice"
+        assert (await media_profile.probe_media_profile(source))["duration"] == 2
+        assert not media_profile._PROFILE_PROBE_SLOTS
+    finally:
+        new_release.set()
+        old_release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)

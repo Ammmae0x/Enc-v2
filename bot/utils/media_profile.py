@@ -418,48 +418,58 @@ async def probe_media_profile(
     # concurrently. Serialize that identity only, without sharing URLs or
     # uncached requests and without making one caller's cancellation global.
     loop = asyncio.get_running_loop()
-    slot_key = (loop, key)
-    slot = _PROFILE_PROBE_SLOTS.get(slot_key)
-    if slot is None:
-        slot = _PROFILE_PROBE_SLOTS[slot_key] = _ProbeSlot()
-    slot.users += 1
     started = loop.time()
-    try:
+    while True:
+        slot_key = (loop, key)
+        slot = _PROFILE_PROBE_SLOTS.get(slot_key)
+        if slot is None:
+            slot = _PROFILE_PROBE_SLOTS[slot_key] = _ProbeSlot()
+        slot.users += 1
         try:
-            async with asyncio.timeout(timeout):
-                await slot.lock.acquire()
-        except TimeoutError:
-            if raise_on_error:
-                raise
-            LOGS.debug(f"[media_profile] Waiting for existing ffprobe timed out for {raw_path}")
-            return parse_ffprobe_payload({}, raw_path)
-        try:
-            # The path may now belong to a different file, especially when
-            # a prefetched item is promoted while this request waits.
-            current_key = await file_io(_cache_key, raw_path, _probe_tag)
-            if current_key is None:
+            try:
+                remaining = None if timeout is None else max(0.0, timeout - (loop.time() - started))
+                if remaining == 0.0:
+                    raise TimeoutError
+                async with asyncio.timeout(remaining):
+                    await slot.lock.acquire()
+            except TimeoutError:
+                if raise_on_error:
+                    raise
+                LOGS.debug(f"[media_profile] Waiting for existing ffprobe timed out for {raw_path}")
                 return parse_ffprobe_payload({}, raw_path)
-            if current_key in _PROFILE_CACHE:
-                _PROFILE_CACHE.move_to_end(current_key)
-                return _PROFILE_CACHE[current_key]
-            remaining = None if timeout is None else max(0.0, timeout - (loop.time() - started))
-            profile = await _probe_media_uncached(raw_path, _enshell, remaining, raise_on_error)
-            if profile["duration"] > 0.0 or profile["streams"]:
-                # Size estimation only runs on a local cache miss, in
-                # the same worker hop as the last identity recheck.
-                verified, weight = await file_io(
-                    _weigh_current_profile, raw_path, _probe_tag, current_key, profile,
-                )
-                if verified == current_key:
-                    _remember_profile(current_key, profile, weight)
-            return profile
+            try:
+                # The path may now belong to a different file, especially when
+                # a prefetched item is promoted while this request waits.
+                current_key = await file_io(_cache_key, raw_path, _probe_tag)
+                if current_key is None:
+                    return parse_ffprobe_payload({}, raw_path)
+                if current_key in _PROFILE_CACHE:
+                    _PROFILE_CACHE.move_to_end(current_key)
+                    return _PROFILE_CACHE[current_key]
+                if current_key != key:
+                    # Release the obsolete slot before joining the current
+                    # identity. Otherwise a waiter and a fresh request can
+                    # both launch ffprobe for the same replacement file.
+                    # The original deadline covers every identity transition.
+                    key = current_key
+                    continue
+                remaining = None if timeout is None else max(0.0, timeout - (loop.time() - started))
+                profile = await _probe_media_uncached(raw_path, _enshell, remaining, raise_on_error)
+                if profile["duration"] > 0.0 or profile["streams"]:
+                    # Size estimation only runs on a local cache miss, in
+                    # the same worker hop as the last identity recheck.
+                    verified, weight = await file_io(
+                        _weigh_current_profile, raw_path, _probe_tag, current_key, profile,
+                    )
+                    if verified == current_key:
+                        _remember_profile(current_key, profile, weight)
+                return profile
+            finally:
+                slot.lock.release()
         finally:
-            slot.lock.release()
-    finally:
-        slot.users -= 1
-        if not slot.users and _PROFILE_PROBE_SLOTS.get(slot_key) is slot:
-            _PROFILE_PROBE_SLOTS.pop(slot_key, None)
-
+            slot.users -= 1
+            if not slot.users and _PROFILE_PROBE_SLOTS.get(slot_key) is slot:
+                _PROFILE_PROBE_SLOTS.pop(slot_key, None)
 
 async def _probe_media_uncached(
     raw_path: str, enshell, timeout: float | None, raise_on_error: bool,

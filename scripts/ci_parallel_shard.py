@@ -13,6 +13,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import BinaryIO
 
 
@@ -45,7 +47,7 @@ def snapshot(source: Path, roots: list[Path]) -> None:
     revision = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=source, text=True,
     ).strip()
-    for root in roots:
+    def prepare(root: Path) -> None:
         subprocess.run(
             ["git", "clone", "--no-local", "--depth", "1", "--no-checkout",
              "--no-tags", "--quiet", "--", str(source), str(root)],
@@ -57,6 +59,12 @@ def snapshot(source: Path, roots: list[Path]) -> None:
         # The clone needs Git metadata, not a remote or credentials.
         subprocess.run(["git", "remote", "remove", "origin"], cwd=root, check=True)
         (root / "temp").mkdir(exist_ok=True)
+    # The source is read-only during preparation, and workers write only to
+    # their own independent clones. Wait for running preparations before
+    # returning or propagating a failure, so teardown cannot race a clone.
+    if roots:
+        with ThreadPoolExecutor(max_workers=available_parallelism(min(4, len(roots)))) as pool:
+            list(pool.map(prepare, roots))
 
 
 def terminate_workers(workers: list[subprocess.Popen]) -> None:
@@ -92,7 +100,9 @@ def run(index: int, count: int, pytest_args: list[str], local_workers: int = 2) 
         workspace = Path(location)
         roots = [workspace / f"worker-{i}" for i in indices]
         logs = [workspace / f"worker-{i}.log" for i in indices]
+        prepare_started = time.perf_counter()
         snapshot(source, roots)
+        print(f"CI isolated workspace preparation: {time.perf_counter() - prepare_started:.3f}s", flush=True)
         print(f"CI runner shard {index}/{count}: isolated local partitions {indices}; concurrency={parallelism}", flush=True)
         try:
             jobs = list(zip(roots, logs, indices, strict=True))

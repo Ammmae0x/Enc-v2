@@ -70,6 +70,7 @@ def partition_modules(
 def partition_counts(
     counts: Counter[str], shard_count: int, timings: dict[str, Any] | None = None,
     *, first_shard_overhead: float = 0.0, second_shard_overhead: float = 0.0,
+    first_runner_workers: int = 2,
 ) -> list[set[str]]:
     if shard_count < 1:
         raise ValueError("shard count must be positive")
@@ -79,14 +80,33 @@ def partition_counts(
     # Shard 1 also runs the separate strict dashboard suite. Account for
     # that existing fixed work without changing any test's assignment rules.
     loads[0] = first_shard_overhead
-    if shard_count > 1:
-        loads[1] = second_shard_overhead
+    for i in range(1, min(shard_count, first_runner_workers)):
+        loads[i] = second_shard_overhead
     test_counts = [0] * shard_count
     for module in sorted(counts, key=lambda name: (-weights[name], -counts[name], name)):
         idx = min(range(shard_count), key=lambda i: (loads[i], test_counts[i], i))
         groups[idx].add(module)
         loads[idx] += weights[module]
         test_counts[idx] += counts[module]
+    # With more local workers, the first partition's fixed full-discovery
+    # cost can exceed the target load before it gets any modules. Reassign
+    # a small measured module from a populated partition so pytest still
+    # performs the full audit AND executes tests instead of exiting empty.
+    if len(counts) >= shard_count:
+        known = {m for m, v in (timings or {}).items()
+                 if isinstance(v, dict) and type(v.get("tests")) is int and v["tests"] > 0}
+        for i, group in enumerate(groups):
+            if group:
+                continue
+            donor = max((j for j, g in enumerate(groups) if len(g) > 1),
+                        key=lambda j: (loads[j], test_counts[j], -j))
+            module = min(groups[donor], key=lambda m: (m not in known, weights[m], counts[m], m))
+            groups[donor].remove(module)
+            group.add(module)
+            loads[donor] -= weights[module]
+            loads[i] += weights[module]
+            test_counts[donor] -= counts[module]
+            test_counts[i] += counts[module]
     return groups
 
 
@@ -202,7 +222,9 @@ def main() -> int:
     parser.add_argument("--preselect-files", action="store_true", help="Skip known files assigned to other shards, with full discovery audit on shard 1")
     parser.add_argument("--collection-audit-overhead", type=float, default=10.0)
     parser.add_argument("--paired-local-workers", action="store_true",
-                        help="Account for the strict suite before both partitions on hosted runner 1")
+                        help="Legacy alias for --local-worker-count 2")
+    parser.add_argument("--local-worker-count", type=int, choices=(1, 2, 3, 4), default=1,
+                        help="Reserve the strict-suite cost on every partition of hosted runner 1")
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
@@ -213,15 +235,17 @@ def main() -> int:
     timings, overhead = load_timing_plan(args.timings)
     root = Path.cwd()
     file_groups = None
-    if args.paired_local_workers and not args.preselect_files:
-        parser.error("--paired-local-workers requires --preselect-files")
+    local_workers = max(args.local_worker_count, 2 if args.paired_local_workers else 1)
+    if local_workers > 1 and (not args.preselect_files or args.count % local_workers):
+        parser.error("Local workers require --preselect-files and an evenly divisible partition count")
     if args.preselect_files:
         counts = discover_file_counts(root, timings)
         if counts:
             file_groups = partition_counts(
                 counts, args.count, timings,
                 first_shard_overhead=overhead + max(0.0, args.collection_audit_overhead),
-                second_shard_overhead=overhead if args.paired_local_workers else 0.0,
+                second_shard_overhead=overhead if local_workers > 1 else 0.0,
+                first_runner_workers=local_workers,
             )
     plugin = ShardPlugin(
         args.index, args.count, timings, args.report_timing, first_shard_overhead=overhead,

@@ -160,3 +160,17 @@ def test_paired_runner_accounts_for_strict_suite_on_both_partitions():
     assert Counter(m for group in new for m in group) == Counter(counts.keys())
     assert new == partition_counts(Counter(dict(reversed(list(counts.items())))), 14, timings,
                                    first_shard_overhead=19, second_shard_overhead=7.5)
+
+
+
+def test_four_partitions_with_large_fixed_audit_work_all_run_nonempty():
+    from scripts.ci_shard import partition_counts
+
+    counts = Counter({f"tests/test_{i:03d}.py": 1 for i in range(112)})
+    timings = {m: {"tests": 1, "seconds": 0.5} for m in counts}
+    groups = partition_counts(counts, 28, timings, first_shard_overhead=20,
+                             second_shard_overhead=8, first_runner_workers=4)
+    assert len(groups) == 28 and all(groups)
+    assert Counter(m for group in groups for m in group) == Counter(counts.keys())
+    assert groups == partition_counts(Counter(dict(reversed(list(counts.items())))), 28, timings,
+                                      first_shard_overhead=20, second_shard_overhead=8, first_runner_workers=4)

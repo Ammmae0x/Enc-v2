@@ -1,4 +1,4 @@
-"""Run two isolated local test partitions within one hosted CI job.
+"""Run bounded isolated local test partitions within one hosted CI job.
 
 Each worker gets an independent local clone with fresh Git configuration,
 no remotes or checkout credentials, and no generated state. Each worker uses its own cwd and the same test interpreter.
@@ -16,10 +16,23 @@ import tempfile
 from typing import BinaryIO
 
 
-def worker_indices(index: int, count: int) -> tuple[int, int]:
+def worker_indices(index: int, count: int, local_workers: int = 2) -> tuple[int, ...]:
     if not 1 <= index <= count:
         raise ValueError("runner shard index out of range")
-    return (2 * index - 1, 2 * index)
+    if not 2 <= local_workers <= 4:
+        raise ValueError("local workers must be between 2 and 4")
+    return tuple(range(local_workers * (index - 1) + 1, local_workers * index + 1))
+
+
+def available_parallelism(local_workers: int) -> int:
+    # Every runner selects the same partition count. If its available CPUs
+    # are unexpectedly limited, execute the partitions in smaller waves;
+    # never silently select a different subset or skip a partition.
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    return max(1, min(local_workers, cpus))
 
 
 def snapshot(source: Path, roots: list[Path]) -> None:
@@ -68,8 +81,10 @@ def _interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def run(index: int, count: int, pytest_args: list[str]) -> int:
-    indices = worker_indices(index, count)
+def run(index: int, count: int, pytest_args: list[str], local_workers: int = 2) -> int:
+    indices = worker_indices(index, count, local_workers)
+    partitions = count * local_workers
+    parallelism = available_parallelism(local_workers)
     source = Path.cwd()
     workers: list[subprocess.Popen] = []
     handles: list[BinaryIO] = []
@@ -78,28 +93,35 @@ def run(index: int, count: int, pytest_args: list[str]) -> int:
         roots = [workspace / f"worker-{i}" for i in indices]
         logs = [workspace / f"worker-{i}.log" for i in indices]
         snapshot(source, roots)
-        print(f"CI runner shard {index}/{count}: isolated local partitions {indices}", flush=True)
+        print(f"CI runner shard {index}/{count}: isolated local partitions {indices}; concurrency={parallelism}", flush=True)
         try:
-            for root, log, worker in zip(roots, logs, indices, strict=True):
-                handle = log.open("wb")
-                handles.append(handle)
-                env = dict(os.environ, GITHUB_WORKSPACE=str(root))
-                workers.append(subprocess.Popen(
-                    [sys.executable, "scripts/ci_shard.py", "--index", str(worker),
-                     "--count", str(2 * count), "--preselect-files", "--paired-local-workers",
-                     "--collection-audit-overhead", "11.5", "--report-timing",
-                     "--", *pytest_args],
-                    cwd=root, env=env, stdout=handle, stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                ))
-            statuses = [proc.wait() for proc in workers]
+            jobs = list(zip(roots, logs, indices, strict=True))
+            statuses = []
+            for start in range(0, len(jobs), parallelism):
+                wave = []
+                for root, log, worker in jobs[start:start + parallelism]:
+                    handle = log.open("wb")
+                    handles.append(handle)
+                    env = dict(os.environ, GITHUB_WORKSPACE=str(root))
+                    proc = subprocess.Popen(
+                        [sys.executable, "scripts/ci_shard.py", "--index", str(worker),
+                         "--count", str(partitions), "--preselect-files",
+                         "--local-worker-count", str(local_workers),
+                         "--collection-audit-overhead", "11.5", "--report-timing",
+                         "--", *pytest_args],
+                        cwd=root, env=env, stdout=handle, stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                    workers.append(proc)
+                    wave.append(proc)
+                statuses.extend(proc.wait() for proc in wave)
         finally:
             terminate_workers(workers)
             for handle in handles:
                 handle.close()
             for i, log in zip(indices, logs, strict=True):
                 if log.exists():
-                    print(f"CI local partition {i}/{2 * count} output:", flush=True)
+                    print(f"CI local partition {i}/{partitions} output:", flush=True)
                     with log.open("rb") as stream:
                         for line in stream:
                             sys.stdout.buffer.write(line)
@@ -113,6 +135,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=int, required=True)
     parser.add_argument("--count", type=int, required=True)
+    parser.add_argument("--workers", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.index <= args.count:
@@ -122,7 +145,7 @@ def main() -> int:
         pytest_args = pytest_args[1:]
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        return run(args.index, args.count, pytest_args)
+        return run(args.index, args.count, pytest_args, args.workers)
     except KeyboardInterrupt:
         return 130
 

@@ -1,0 +1,13 @@
+running 10 tests
+test replay::stale_reference_cannot_switch_documents ... ok
+test replay::continuity::restart_runner_and_preserve_home_dc_for_edit ... ok
+test replay::tests::cancel_inflight_request_and_reuse_pool ... ok
+test replay::tests::reject_invalid_bot_without_retry ... ok
+test replay::tests::secondary_dc_imports_authorization ... ok
+test tests::flood_backoff_is_bounded ... ok
+test tests::generated_stream_is_independent_of_reader_size ... ok
+test tests::no_group_or_channel_destination ... ok
+test tests::only_refresh_reference_errors ... ok
+test replay::tests::full_album_and_refresh ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const shell = new Map();
-let scrollY = 0, narrow = true, createdRows = 0;
+let scrollY = 0, narrow = true, createdRows = 0, createdOptions = 0;
 const viewport = { width: 390, header: 32, tableTop: 170, rowHeight: 46 };
 class Element {
  constructor(tag, cls = "", text = "") {
@@ -27,8 +27,11 @@ class Element {
  click() { if (!this.disabled) return this.events.click?.(); }
  append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
  insertBefore(node, sibling) {
-  assert.ok(this.children.includes(sibling));
-  node.parent = this; this.children.splice(this.children.indexOf(sibling), 0, node);
+  assert.ok(sibling === null || this.children.includes(sibling));
+  if (node === sibling) return;
+  if (node.parent) node.remove();
+  node.parent = this;
+  this.children.splice(sibling === null ? this.children.length : this.children.indexOf(sibling), 0, node);
  }
  prepend(...nodes) { for (const node of nodes) node.parent = this; this.children.unshift(...nodes); }
  replaceChildren(...nodes) { for (const node of this.children) node.parent = null; this.children = []; this.append(...nodes); }
@@ -77,7 +80,7 @@ const vars = {
   const wrapper = el("div","table-wrap"), table = el("table"), tbody = el("tbody");
   tbody.append(...rows); table.append(tbody); wrapper.append(table); return wrapper;
  },
- Option: function (label, value) { return Object.assign(el("option","",label), {value}); },
+ Option: function (label, value) { createdOptions++;return Object.assign(el("option","",label), {value}); },
  mutate: (...args) => { mutation = args; return Promise.resolve({}); },
 };
 const code = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
@@ -949,6 +952,8 @@ const large = Array.from({length:1331}, (_, i) => ({id:"job"+i, name:"Neutral cl
 vars.updateUpload(uploadState, {items:large, revision:1});
 uploadState.jobs.value = "job20";
 const originalChoices = uploadState.jobs.children;
+const originalOptions = [...originalChoices];
+const initialOptions = createdOptions;
 const unchanged = large.map(row=>({...row}));
 unchanged.filter = () => {throw new Error("unchanged options should not rebuild the projection");};
 vars.updateUpload(uploadState, {items:unchanged, revision:2});
@@ -959,13 +964,32 @@ const renamed = large.map((row,i)=>i===20?{...row,name:"Renamed clip"}:row);
 vars.updateUpload(uploadState, {items:renamed, revision:3});
 assert.equal(uploadState.jobs.value, "job20");
 assert.equal(uploadState.jobs.children[21].textContent, "Renamed clip");
+assert.equal(createdOptions,initialOptions,"renaming must create no native options");
+assert.ok(uploadState.jobs.children[21] === originalOptions[21], "rename updates the existing option");
+assert.ok(uploadState.jobs.children[1000] === originalOptions[1000], "rename keeps unrelated native options");
 const reordered = [renamed[20], ...renamed.slice(0,20), ...renamed.slice(21)];
 vars.updateUpload(uploadState, {items:reordered, revision:4});
 assert.equal(uploadState.jobs.children[1].value,"job20");
+assert.ok(uploadState.jobs.children[1] === originalOptions[21], "reordering moves rather than recreates the option");
 assert.equal(uploadState.jobs.value,"job20");
+assert.equal(createdOptions,initialOptions,"reordering must create no native options");
 vars.updateUpload(uploadState, {items:reordered.map(row=>row.id==="job20"?{...row,active:true}:row),revision:5});
 assert.equal(uploadState.jobs.value,"");
 assert.equal(uploadState.jobs.children.length,large.length);
 assert.equal(uploadState.revision,5);
+const remaining = large.slice(30);
+const prior = new Map(uploadState.jobs.children.map(node=>[node.value,node]));
+const changed = [...remaining,{id:"new-job",name:"New neutral clip"}];
+vars.updateUpload(uploadState,{items:changed,revision:6});
+assert.deepEqual(uploadState.jobs.children.map(node=>node.value),["",...changed.map(row=>row.id)]);
+for(const row of remaining) assert.ok(uploadState.jobs.children.find(n=>n.value===row.id) === prior.get(row.id), "queue progress must retain surviving options");
+assert.equal(uploadState.jobs.children.at(-1).textContent,"New neutral clip");
+assert.equal(uploadState.revision,6);
+assert.equal(createdOptions,initialOptions+1,"many removed jobs plus one arrival create only one native option");
+const duplicate = [{id:"duplicate",name:"First"},{id:"duplicate",name:"Second"}];
+vars.updateUpload(uploadState,{items:duplicate,revision:7});
+assert.deepEqual(uploadState.jobs.children.map(n=>[n.value,n.textContent]),[["","Select subtitle job"],["duplicate","First"],["duplicate","Second"]]);
+vars.updateUpload(uploadState,{items:[{id:"duplicate",name:"Second"}],revision:8});
+assert.deepEqual(uploadState.jobs.children.map(n=>[n.value,n.textContent]),[["","Select subtitle job"],["duplicate","Second"]]);
 }
 })().catch(error => { console.error(error); process.exitCode = 1; });

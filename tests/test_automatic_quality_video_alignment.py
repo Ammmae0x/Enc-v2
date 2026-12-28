@@ -9,11 +9,12 @@ from bot.utils import quality_utils
 from bot.utils.media_profile import probe_media_profile
 
 
-@pytest.fixture
-def differently_delayed_clips(tmp_path):
+@pytest.fixture(scope="module")
+def delayed_clip_templates(tmp_path_factory):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg tools not installed")
 
+    tmp_path = tmp_path_factory.mktemp("delayed_clip_templates")
     paths = []
     for delay in (2, 5):
         path = tmp_path / f"clip_{delay}.mp4"
@@ -28,6 +29,19 @@ def differently_delayed_clips(tmp_path):
             check=True,
             timeout=20,
         )
+        paths.append(path)
+    return paths
+
+
+@pytest.fixture
+def differently_delayed_clips(tmp_path, delayed_clip_templates):
+    # Keep each regression isolated by copying the immutable synthetic
+    # inputs into its own workspace. Encoding them again tests no new
+    # behavior and competes with the actual FFmpeg checks in other shards.
+    paths = []
+    for template in delayed_clip_templates:
+        path = tmp_path / template.name
+        shutil.copyfile(template, path)
         paths.append(path)
     return paths
 

@@ -75,6 +75,15 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  requested[5].resolve({enabled:true,items:[{...data.items[0],events:[
   {stage:"downloaded",detail:"Cached input reused",ts:90},
   {stage:"qa_checked",detail:"Final output validation passed",ts:100},
+  {stage:"gallery",detail:"sent"},
+  {stage:"gallery",detail:"degraded"},
+  {stage:"gallery",detail:"skipped:quiet_mode"},
+  {stage:"gallery",detail:"skipped:missing_output"},
+  {stage:"gallery",detail:"skipped:ram_gate_deferred"},
+  {stage:"gallery",detail:"failed:empty_extraction"},
+  {stage:"gallery",detail:"failed:upload_failed"},
+  {stage:"gallery",detail:"failed:exception"},
+  {stage:"gallery",detail:"arbitrary hidden fixture"},
   {stage:"failed",detail:"arbitrary hidden fixture"},
   ...data.items[0].events
  ]}]});
@@ -83,6 +92,11 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  assert.match(wholeText,/Cached input reused/);
  assert.match(wholeText,/Final output validation passed/);
  assert.doesNotMatch(wholeText,/arbitrary hidden fixture/);
+ for (const label of ["Gallery sent", "Gallery sent (low-memory mode)", "Skipped: quiet mode",
+  "Skipped: output unavailable", "Skipped: memory pressure", "Failed: no screenshots",
+  "Failed: gallery upload", "Failed: gallery processing", "Gallery outcome unknown"]) {
+  assert.ok(wholeText.includes(label), "Missing gallery receipt label: "+label);
+ }
  const unavailable=env.openTimelineModal("first/id");
  requested[6].resolve({enabled:true,available:false,items:[]});
  const unavailableDialog=await unavailable;

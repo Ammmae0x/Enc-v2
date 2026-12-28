@@ -87,3 +87,40 @@ async def test_disabled_and_broken_timeline_does_not_interrupt_download(monkeypa
     monkeypatch.setattr(job_timeline, "is_enabled", lambda: True)
     await transcode_download.record_downloaded_timeline(ctx)
     callback.assert_called_once()
+
+
+@pytest.mark.parametrize("outcome", ["sent", "degraded", "skipped:quiet_mode", "skipped:missing_output",
+                                     "skipped:ram_gate_deferred", "failed:empty_extraction",
+                                     "failed:upload_failed", "failed:exception"])
+async def test_gallery_receipt_survives_reload_without_another_job(monkeypatch, outcome):
+    from copy import deepcopy
+    from bot.workers.auto.stage3_previews import _record_gallery_timeline_outcome
+
+    # Model a last completed job and an abrupt restart before shutdown flush.
+    saved = []
+    job_timeline.reset_memory()
+    monkeypatch.setattr(job_timeline, "is_enabled", lambda: True)
+    monkeypatch.setattr(job_timeline, "_persist_rows", lambda rows: saved.append(deepcopy(rows)) or True)
+    monkeypatch.setattr("bot.utils.media_report_store.read_media_store",
+                        lambda *_: (True, deepcopy(saved[-1]) if saved else None))
+    try:
+        job_timeline.record_event("fixture", "delivered", persist=True, meta={"history_id": "result"})
+        await _record_gallery_timeline_outcome("fixture", outcome)
+        assert len(saved) == 2
+        assert saved[-1][0]["status"] == "delivered"
+        assert saved[-1][0]["events"][-1]["detail"] == outcome
+        job_timeline.reset_memory()
+        after = job_timeline.get_timeline("result")
+        assert after["events"][-1]["stage"] == "gallery"
+        assert after["events"][-1]["detail"] == outcome
+    finally:
+        job_timeline.reset_memory()
+
+
+async def test_disabled_gallery_does_not_persist(monkeypatch, timeline):
+    from bot.workers.auto.stage3_previews import _record_gallery_timeline_outcome
+
+    monkeypatch.setattr(timeline, "is_enabled", lambda: False)
+    await _record_gallery_timeline_outcome("fixture", "sent")
+    assert timeline.get_timeline("fixture") is None
+    timeline._persist_rows.assert_not_called()

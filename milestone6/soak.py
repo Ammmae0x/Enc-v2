@@ -18,7 +18,15 @@ parser.add_argument("--seconds", type=int, default=10)
 parser.add_argument("--count", type=int, default=2500)
 parser.add_argument("--profile", choices=["debug", "release"], default="release")
 parser.add_argument("--out", type=Path, default=root / "raw.json")
+parser.add_argument(
+    "--sample-log", type=Path, help="Write samples incrementally as NDJSON"
+)
 a = parser.parse_args()
+if a.seconds <= 0:
+    parser.error("--seconds must be positive")
+if a.seconds > 3600 and a.sample_log is None:
+    parser.error("--sample-log is required for runs longer than one hour")
+sample_file = a.sample_log.open("x", buffering=1) if a.sample_log else None
 exe = root.parent / "milestone2" / "target" / a.profile / "daemon"
 key = secrets.token_hex(32)
 
@@ -79,9 +87,11 @@ try:
     assert send("backup") == {"backup": True}
     result["restored"] = 2
     samples = []
+    sample_count = 0
+    last_sample = None
     begin = time.monotonic()
     while time.monotonic() - begin < a.seconds:
-        i = len(samples)
+        i = sample_count
         if i % 100 == 99:
             assert "generation" in send(
                 "/pauseafter_m1" + (" off" if i % 200 == 199 else "")
@@ -89,11 +99,22 @@ try:
         url = "/api/queue?page=1&page_size=50" if i % 10 else "/api/queue"
         data, t = get(url)
         assert "snapshot_token" in data
-        samples.append(
-            [round(time.monotonic() - begin, 4), round(t, 4), *rss().values()]
-        )
+        memory = rss()
+        last_sample = [
+            round(time.monotonic() - begin, 4),
+            round(t, 4),
+            memory["VmHWM"],
+            memory["VmRSS"],
+        ]
+        if sample_file:
+            print(json.dumps(last_sample), file=sample_file)
+        else:
+            samples.append(last_sample)
+        sample_count += 1
         time.sleep(0.05)
-    result["samples_s_ms_peak_rss_kib"] = samples
+    if not sample_file:
+        result["samples_s_ms_peak_rss_kib"] = samples
+    result["sample_count"] = sample_count
     if 4 <= a.count < 25000:
         assert "generation" in send("/add_m1 fixture")
         assert get("/api/overview")[0]["queue_size"] == a.count + 1
@@ -101,6 +122,8 @@ try:
         assert "generation" in send("/qundo_m1")
     conn.close()
 finally:
+    if sample_file:
+        sample_file.close()
     if proc.poll() is None:
         os.killpg(proc.pid, signal.SIGTERM)
     try:
@@ -114,6 +137,6 @@ result["drained"] = True
 a.out.write_text(json.dumps(result, indent=1) + "\n")
 print(
     {k: v for k, v in result.items() if not isinstance(v, list)},
-    len(samples),
-    samples[-1],
+    sample_count,
+    last_sample,
 )

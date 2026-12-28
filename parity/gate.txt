@@ -1,0 +1,70 @@
+    Checking enc-v3 v0.6.0 (/workspace/audit/v3)
+    Finished `dev` profile [unoptimized] target(s) in 4.26s
+   Compiling enc-v3 v0.6.0 (/workspace/audit/v3)
+    Finished `test` profile [unoptimized] target(s) in 11.16s
+     Running unittests src/lib.rs (/workspace/audit/milestone2/target/debug/build/enc-v3/ee3381fa25787949/out/enc_v3-ee3381fa25787949)
+
+running 21 tests
+test delivery::turbo::receipts ... ok
+test delivery::tests::idempotent_and_cancel ... ok
+test governor::tests::cooldown ... ok
+test encode::tests::deadline ... ok
+test ingress::tests::master_rejects_protected_and_private_variants ... ok
+test ingress::tests::playlist_and_ranges ... ok
+test governor::tests::replay ... ok
+test ingress::tests::registry_and_breaker ... ok
+test ingress::tests::reserved_and_mixed ... ok
+test ingress::tests::reset_cooldown ... ok
+test ops::deny_feed ... ok
+test projection::compressed_snapshot ... ok
+test ingress::tests::replay_transfer ... ok
+test projection::golden ... ok
+test projection::full_projection_survives_page_churn_until_revision_changes ... ok
+test telegram::tests::cancelled_caller ... ok
+test telegram::tests::differential ... ok
+test web::tests::circuit_reset_checks_role_csrf_and_input ... ok
+test web::tests::origin_and_one_time_code ... ok
+test web::tests::stream_capacity ... ok
+test session::reopen ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+
+     Running unittests src/bin/daemon.rs (/workspace/audit/milestone2/target/debug/build/enc-v3/76cd89d7c89e9341/out/daemon-76cd89d7c89e9341)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/dashboard.rs (/workspace/audit/milestone2/target/debug/build/enc-v3/32188ed9e2753cd8/out/dashboard-32188ed9e2753cd8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/media.rs (/workspace/audit/milestone2/target/debug/build/enc-v3/ea0468c099e1106b/out/media-ea0468c099e1106b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qualification.rs (/workspace/audit/milestone2/target/debug/build/enc-v3/9ebc4bcd3aea6f93/out/qualification-9ebc4bcd3aea6f93)
+
+running 2 tests
+test protected_media_and_mirror_confusion ... ok
+test child_and_grandchild_refuse_termination ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+   Doc-tests enc_v3
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+All checks passed!
+Dashboard privacy projection and independent persistent controls passed
+........................................................................ [ 26%]
+........................................................................ [ 53%]
+........................................................................ [ 80%]
+......................................................                   [100%]
+270 passed in 11.06s

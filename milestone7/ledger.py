@@ -18,7 +18,12 @@ source = (root / "ARCHITECTURE_V3.md").read_text()
 contracts = load("milestone1/contracts.json")
 policies = load("milestone4/policies.json")
 adapters = load("milestone7/worker.json")[0]["result"]["adapters"]
-routes = {(m, p): roles for m, p, _, roles in load("milestone3/authorization.json")}
+routes = {(m, p): roles for m, p, _, roles in load("parity/authorization.json")}
+verified_routes = {
+    ("POST", "/api/queue/drain"): "parity/dashboard-writes.py",
+    ("POST", "/api/queue/dedup"): "parity/dashboard-writes.py",
+    ("POST", "/api/ops/host_health/reset"): "parity/gate.txt",
+}
 rows = []
 counts = {}
 
@@ -37,8 +42,10 @@ def add(item, line, owner):
         result = routes[label, item[1]]
         state, evidence = (
             ("UNIMPLEMENTED" if result.get("owner") == 501 else "ROUTE_ONLY"),
-            "milestone3/authorization.json",
+            "parity/authorization.json",
         )
+        if (label, item[1]) in verified_routes:
+            state, evidence = "OFFLINE_PATH_VERIFIED", verified_routes[label, item[1]]
     elif title.startswith("Browser"):
         assert (root / label).is_file()
         state, evidence = "ASSET_ONLY", "v3/src/assets.rs"
@@ -107,6 +114,20 @@ artifact = dict(
         "24h_soak": "OPEN",
         "matched_cgroup": "OPEN",
         "functional_parity": "OPEN",
+    },
+    observed_owner_501={
+        "original_dashboard_probe": sum(
+            roles.get("owner") == 501
+            for _, _, _, roles in load("milestone3/authorization.json")
+        ),
+        "current_dashboard_probe": sum(
+            roles.get("owner") == 501 for roles in routes.values()
+        ),
+        "separately_verified_with_durable_writer": [
+            path
+            for method, path in verified_routes
+            if routes[method, path].get("owner") == 501
+        ],
     },
     counts=counts,
     summary=summary,

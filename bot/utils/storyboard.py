@@ -26,7 +26,8 @@ _lock = threading.RLock()
 _commit_lock = threading.Lock()
 # Fixed stripes coalesce identical cache misses without retaining a lock per ID.
 _render_locks = tuple(threading.Lock() for _ in range(8))
-_strips: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
+# Payload, insertion timestamp, and whether it is a generated fallback.
+_strips: OrderedDict[str, tuple[bytes, float, bool]] = OrderedDict()
 _manual_tags: dict[str, list[str]] = {}
 _loaded = False
 
@@ -207,6 +208,10 @@ def _cache_limits() -> tuple[int, int]:
 
 
 def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
+    return _cache_strip(history_id, jpeg_bytes, placeholder=False)
+
+
+def _cache_strip(history_id: str, jpeg_bytes: bytes, *, placeholder: bool) -> bool:
     hid = str(history_id or "").strip()
     max_bytes, max_items = _cache_limits()
     if (
@@ -219,11 +224,19 @@ def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
         return False
     payload = bytes(jpeg_bytes)
     with _lock:
-        _strips[hid] = (payload, time.time())
+        _strips[hid] = (payload, time.time(), placeholder)
         _strips.move_to_end(hid)
-        while len(_strips) > max_items or sum(len(v[0]) for v in _strips.values()) > max_bytes:
-            _strips.popitem(last=False)
-    return True
+        total = sum(len(v[0]) for v in _strips.values())
+        while len(_strips) > max_items or total > max_bytes:
+            # A generated fallback must not push out a useful supplied strip
+            # just because someone browses uncached rows. Prefer the oldest
+            # fallback (possibly the new one), then preserve ordinary LRU
+            # among supplied entries if the actual budget requires eviction.
+            victim = next((key for key, entry in _strips.items() if entry[2]), None)
+            if victim is None:
+                victim = next(iter(_strips))
+            total -= len(_strips.pop(victim)[0])
+        return hid in _strips
 
 
 def get_cached_strip(history_id: str) -> bytes | None:
@@ -252,7 +265,7 @@ def get_or_render_strip(history_id: str, *, is_known) -> bytes:
                 cached = get_cached_strip(history_id)
                 if cached is not None:
                     return cached
-                cache_strip(history_id, jpeg)
+                _cache_strip(history_id, jpeg, placeholder=True)
         return jpeg
 
 

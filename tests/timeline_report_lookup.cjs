@@ -110,4 +110,19 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  await retrying;
  assert.match(texts(unavailableDialog),/time:1234/);
  assert.doesNotMatch(texts(unavailableDialog),/undefined|—ms/);
+ const recovered=env.openTimelineModal("first/id");
+ requested[8].resolve({enabled:true,available:true,items:[
+  {job_id:"wrong",meta:{history_ids:["first/id"]},events:[{stage:"encoded",duration_ms:999}]},
+  {job_id:"old",meta:{},events:[{stage:"delivered",history_id:"first/id",duration_ms:13},{stage:"encoded",duration_ms:444}]}
+ ]});
+ const recoveredDialog=await recovered;
+ assert.match(texts(recoveredDialog),/delivered · 13ms/,"retained receipt is stronger evidence than stale metadata");
+ assert.doesNotMatch(texts(recoveredDialog),/999ms|444ms/);
+ const noMeta=env.openTimelineModal("first/id");
+ requested[9].resolve({enabled:true,items:[{job_id:"old",events:[{stage:"delivered",history_id:"first/id",duration_ms:14}]}]});
+ assert.match(texts(await noMeta),/delivered · 14ms/,"retained exact delivery does not require metadata");
+ const notDelivery=env.openTimelineModal("first/id");
+ requested[10].resolve({enabled:true,items:[{job_id:"old",events:[{stage:"encoded",history_id:"first/id",duration_ms:444}]}]});
+ assert.match(texts(await notDelivery),/No retained timeline/,"non-delivery events cannot establish result identity");
+
 })().catch(error => {console.error(error); process.exitCode=1;});

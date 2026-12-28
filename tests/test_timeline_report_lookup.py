@@ -40,3 +40,45 @@ def test_timeline_report_browser_selects_older_history_link():
         pytest.skip("Node is needed for timeline renderer regression")
     subprocess.run([node, str(Path(__file__).with_name("timeline_report_lookup.cjs"))],
                    check=True, timeout=15)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta", [{}, {"history_ids": ["unrelated"]}, None])
+async def test_exact_retained_delivery_recovers_missing_link_metadata(monkeypatch, meta):
+    raw = [
+        {"job_id": "older", "meta": meta, "events": [
+            {"stage": "encoded", "ts": 1, "history_id": "not-a-delivery"},
+            {"stage": "delivered", "ts": 2, "history_id": "selected", "duration_ms": 10},
+        ]},
+        {"job_id": "newer", "meta": {"history_id": "selected", "history_ids": ["aged"]},
+         "events": [{"stage": "encoded", "ts": 3}]},
+    ]
+    from copy import deepcopy
+
+    before = deepcopy(raw)
+    job_timeline.reset_memory()
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
+    monkeypatch.setattr("bot.utils.media_report_store.read_media_store", lambda *_: (True, raw))
+    try:
+        for target, expected in [("selected", ["older"]), ("aged", ["newer"]),
+                                 ("not-a-delivery", []), ("older", ["older"])]:
+            report = await api.snapshot("/api/timelines", {"job_id": target})
+            assert [item["job_id"] for item in report["items"]] == expected
+        assert raw == before
+    finally:
+        job_timeline.reset_memory()
+
+
+@pytest.mark.asyncio
+async def test_delivery_event_without_any_metadata_is_still_findable(monkeypatch):
+    job_timeline.reset_memory()
+    monkeypatch.setattr(_bot, "job_timeline_enabled", True, raising=False)
+    monkeypatch.setattr("bot.utils.media_report_store.read_media_store", lambda *_: (True, [
+        {"job_id": "old", "events": [{"stage": "delivered", "history_id": "result", "ts": 2}]}
+    ]))
+    try:
+        report = await api.snapshot("/api/timelines", {"job_id": "result"})
+        assert [row["job_id"] for row in report["items"]] == ["old"]
+        assert report["items"][0]["events"][0]["history_id"] == "result"
+    finally:
+        job_timeline.reset_memory()

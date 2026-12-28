@@ -174,6 +174,13 @@ impl Web {
             *flag = true
         }
     }
+    pub fn refresh_control(&mut self, h: &enc_state::storage::Manifest) {
+        self.queue.paused = h.control.paused;
+        self.queue.armed = h.control.pause_after_current;
+        self.queue.invalidate();
+        self.queue.revision = h.generation as u64;
+        let _ = self.events.send(self.queue.revision);
+    }
     pub fn replace(&mut self, queue: Queue) {
         self.queue = queue;
         let _ = self.events.send(self.queue.revision);

@@ -1,0 +1,162 @@
+//! Disconnected rehearsal. Private stdin is the only mutation source.
+use anyhow::{Result, ensure};
+use enc_state::{
+    queue::mutations::Action,
+    storage::{Fault, State, hex, mongo::Mongo, wal::Wal},
+};
+use enc_v3::{
+    ops::{Alerts, control, mutate, snapshot},
+    projection::digest,
+    session::BotSession,
+    telegram::{Dispatch, Telegram},
+    web::{Access, Web, app},
+};
+use serde_json::json;
+use std::{
+    io::{BufRead, Read},
+    sync::{Arc, Mutex},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+    sync::{mpsc, oneshot},
+};
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let start = Instant::now();
+    let mut term = signal(SignalKind::terminate())?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("fixture");
+    let n: usize = std::env::args().nth(1).unwrap_or("0".into()).parse()?;
+    ensure!(n <= 25000);
+    let mut data = String::new();
+    for i in 0..n {
+        data.push_str(&json!({"store":"queue","pos":i,"key":json!(["tuple",[1,i+1]]).to_string(),"value":json!(["list",[format!("fixture-{i}.mkv"),["tuple",[100,null]],["tuple",[]]]]).to_string()}).to_string());
+        data.push('\n');
+    }
+    std::fs::write(&file, &data)?;
+    let remote = Mongo::connect(27862, &format!("shadow-{}", rand::random::<u128>())).await?;
+    let mut db = State::open(Wal::open(&dir.path().join("wal")).await?, remote).await?;
+    let init = Action::Import {
+        file,
+        sha256: hex(data.as_bytes()),
+        control: Default::default(),
+    };
+    drop(data);
+    db.apply(0, "fixture", &init, Fault::None).await?;
+    let session = Arc::new(BotSession::open(&dir.path().join("bot")).await?);
+    let (telegram, quit, runner) = Telegram::disconnected(session.clone(), 1);
+    let task = tokio::spawn(runner);
+    let dispatch = Dispatch::new("_m1", "FixtureBot");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    std::thread::spawn(move || {
+        let mut reader = std::io::stdin().lock();
+        loop {
+            let mut s = String::new();
+            match (&mut reader).take(16385).read_line(&mut s) {
+                Ok(1..=16384) => {
+                    if tx.blocking_send(s.trim().to_owned()).is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+    });
+    let token = rx.recv().await.unwrap_or_default();
+    ensure!(token.len() == 64);
+    let (codes, _) = mpsc::channel(1);
+    let web = Arc::new(Mutex::new(Web::new(
+        Access {
+            origin: origin.clone(),
+            keys: [(digest(token), "viewer".to_owned())].into(),
+            bot: String::new(),
+            owner: 101,
+            codes,
+        },
+        snapshot(&db).await?,
+    )));
+    let (close, closed) = oneshot::channel();
+    let app = app(web.clone()).layer(axum::middleware::from_fn(read_only));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = closed.await;
+            })
+            .await
+    });
+    println!(
+        "{}",
+        json!({"origin":origin,"startup_ms":start.elapsed().as_millis()})
+    );
+    let mut alerts = Alerts::default();
+    loop {
+        let line = tokio::select! {biased;_=term.recv()=>break,line=rx.recv()=>match line{None=>break,Some(s)=>s}};
+        let h = db.local.current().await?;
+        let handler = dispatch.command(&line).unwrap_or("unknown");
+        let args = line.split_once(' ').map_or("", |(_, args)| args);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
+        let action = match handler {
+            "move_queue" => enc_v3::ops::move_by_position(&db, args).await.ok(),
+            "addqueue" if args == "fixture" => {
+                Some(enc_v3::ops::attachment(1, 25001, 100, "attached.mkv")?)
+            }
+            _ => control(handler, args, now),
+        };
+        let result = if let Some(action) = action {
+            match mutate(&mut db, &web, action).await {
+                Ok(g) => json!({"generation":g}),
+                Err(_) => {
+                    alerts.record(h.generation, "mutation failed");
+                    json!({"error":"rejected"})
+                }
+            }
+        } else if line == "rehydrate" {
+            let remote = Mongo::connect(27862, &db.remote.bot).await?;
+            let mut recovered =
+                State::open(Wal::open(&dir.path().join("recovered")).await?, remote).await?;
+            let head = recovered.hydrate().await?;
+            ensure!(head == h);
+            db = recovered;
+            let q = snapshot(&db).await?;
+            web.lock().unwrap().replace(q);
+            json!({"restored":head.generation,"paused":head.control.paused})
+        } else if line == "backup" {
+            db.local.export(&dir.path().join("backup")).await?;
+            json!({"backup":true})
+        } else if matches!(handler, "listqueue" | "status" | "up") {
+            json!({"generation":h.generation,"paused":h.control.paused,"armed":h.control.pause_after_current})
+        } else {
+            json!({"handler":handler,"error":"unimplemented"})
+        };
+        println!("{result}");
+    }
+    let _ = close.send(());
+    tokio::time::timeout(std::time::Duration::from_secs(5), server).await???;
+    drop(telegram);
+    quit();
+    task.await?;
+    session.checkpoint().await?;
+    let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_one(&db.local.writer)
+        .await?;
+    ensure!(busy == 0);
+    println!("drained");
+    Ok(())
+}
+async fn read_only(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::{
+        http::{Method, StatusCode},
+        response::IntoResponse,
+    };
+    if !matches!(*req.method(), Method::GET | Method::HEAD) || req.uri().path() == "/api/stream" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(req).await
+}

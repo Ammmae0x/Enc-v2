@@ -376,10 +376,19 @@ def get_timeline(job_id: str) -> dict[str, Any] | None:
         _ensure_loaded_locked()
         row = _jobs.get(target)
         if row is None:
+            # Exact delivery receipts outlive missing/stale legacy link
+            # metadata. Keep the newest metadata-only match as a fallback
+            # (for aged-out events), but prefer a retained delivery receipt.
             for item in reversed(_jobs.values()):
-                if target in _history_links(item.get("meta") or {}):
+                if any(
+                    event.get("stage") == "delivered" and event.get("history_id") == target
+                    for event in item.get("events") or ()
+                    if isinstance(event, dict)
+                ):
                     row = item
                     break
+                if row is None and target in _history_links(item.get("meta") or {}):
+                    row = item
         if row is None:
             return None
         return {

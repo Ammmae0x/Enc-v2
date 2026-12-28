@@ -343,7 +343,11 @@ async function openTimelineModal(jobId, historyResult = null) {
    if (!snap || !Array.isArray(snap.items)) throw new Error("Could not load timeline.");
    if (snap.available === false) throw new Error("Timeline storage is temporarily unavailable. Try again.");
    body.replaceChildren();
-   const item = snap.items.find((r) => r && (r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId))));
+   // Retained delivery is stronger evidence than legacy link metadata.
+   // Old metadata can be missing or stale even though the receipt remains.
+   const item = snap.items.find(r => r?.job_id === jobId)
+    || snap.items.find(r => Array.isArray(r?.events) && r.events.some(ev => ev?.stage === "delivered" && ev.history_id === jobId))
+    || snap.items.find(r => r && (r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId))));
    if (!item) {
     body.append(el("p", "kpi-meta", snap.enabled ? "No retained timeline for this job yet." : "Timeline recording is off (enable job_timeline_enabled)."));
     if (snap.enabled) body.append(btn("Retry", load, "btn sm"));

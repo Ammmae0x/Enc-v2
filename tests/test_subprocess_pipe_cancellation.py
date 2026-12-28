@@ -4,12 +4,14 @@ import sys
 import pytest
 
 from bot.utils import sample_utils
+from bot.utils.os_utils import enshell
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pipe", ["stdout", "stderr"])
+@pytest.mark.parametrize("runner", ["sample", "shell"])
 @pytest.mark.parametrize("interruption", ["cancel", "repeated", "timeout"])
-async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, pipe, interruption):
+async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, pipe, interruption, runner):
     children = []
     read_started = asyncio.Event()
     release_reader = asyncio.Event()
@@ -34,10 +36,19 @@ async def test_interruption_with_full_pipe_reaps_and_drains_child(monkeypatch, p
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", tracked_spawn)
     descriptor = 1 if pipe == "stdout" else 2
-    task = asyncio.create_task(sample_utils.run_subprocess_exec([
+    command = [
         sys.executable, "-u", "-c",
         f"import os,time; os.write({descriptor},b'x'*1048576); time.sleep(60)"
-    ], timeout=2 if interruption == "timeout" else 300))
+    ]
+    if runner == "shell":
+        operation = enshell(command)
+        if interruption == "timeout":
+            operation = asyncio.wait_for(operation, timeout=2)
+    else:
+        operation = sample_utils.run_subprocess_exec(
+            command, timeout=2 if interruption == "timeout" else 300
+        )
+    task = asyncio.create_task(operation)
     try:
         await asyncio.wait_for(read_started.wait(), timeout=5)
         proc = children[0]

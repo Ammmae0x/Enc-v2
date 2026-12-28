@@ -45,8 +45,18 @@ impl Mongo {
         if h.generation < 2 {
             return Ok(());
         }
-        for bucket in COLLECTIONS {
-            self.db.collection::<Document>(bucket).delete_many(doc!{"bot":&self.bot,"generation":{"$lt":h.generation},"epoch":{"$ne":&h.epoch}}).await?;
+        for (bucket, part) in COLLECTIONS.into_iter().zip(&h.parts) {
+            let live = if part.epoch.is_empty() {
+                &h.epoch
+            } else {
+                &part.epoch
+            };
+            self.db
+                .collection::<Document>(bucket)
+                .delete_many(
+                    doc! {"bot":&self.bot,"generation":{"$lt":h.generation},"epoch":{"$ne":live}},
+                )
+                .await?;
         }
         Ok(())
     }
@@ -107,10 +117,26 @@ impl Mongo {
             .await?;
         Ok(())
     }
-    pub async fn write(&self, pool: &SqlitePool, h: &Manifest) -> Result<[Part; 5]> {
+    pub async fn write(
+        &self,
+        pool: &SqlitePool,
+        h: &Manifest,
+        old: &Manifest,
+        import: bool,
+    ) -> Result<[Part; 5]> {
         let mut parts: [Part; 5] = Default::default();
         let mut tx = pool.begin().await?;
-        for (bucket, p) in COLLECTIONS.iter().zip(&mut parts) {
+        for ((bucket, p), prior) in COLLECTIONS.iter().zip(&mut parts).zip(&old.parts) {
+            // Incremental queue actions can modify only the queue stream.
+            if old.generation>0 && *bucket!="queue" && (!import || !sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT store,key,pos,value FROM records WHERE epoch=?1 AND bucket=?3 EXCEPT SELECT store,key,pos,value FROM records WHERE epoch=?2 AND bucket=?3)
+             OR EXISTS(SELECT store,key,pos,value FROM records WHERE epoch=?2 AND bucket=?3 EXCEPT SELECT store,key,pos,value FROM records WHERE epoch=?1 AND bucket=?3)"
+            ).bind(&old.epoch).bind(&h.epoch).bind(*bucket).fetch_one(&mut *tx).await?){
+                *p=prior.clone();
+                if p.epoch.is_empty(){p.epoch=old.epoch.clone()}
+                continue
+            }
+            p.epoch = h.epoch.clone();
             let mut rows=sqlx::query("SELECT store,key,pos,value FROM records WHERE epoch=? AND bucket=? ORDER BY store,pos").bind(&h.epoch).bind(*bucket).fetch(&mut *tx);
             let mut bytes = Vec::with_capacity(CHUNK);
             let mut hash = Sha256::new();
@@ -152,11 +178,17 @@ impl Mongo {
             let mut count = 0;
             let mut batch = Vec::with_capacity(128);
             let mut len = 0;
+            let epoch = if p.epoch.is_empty() {
+                &h.epoch
+            } else {
+                &p.epoch
+            };
+            ensure!(epoch.len() == 24, "invalid part epoch");
             for n in 0..p.count {
                 let chunk = self
                     .db
                     .collection::<Document>(name)
-                    .find_one(doc! {"_id":self.id(h,n),"bot":&self.bot,"epoch":&h.epoch,"seq":n})
+                    .find_one(doc! {"_id":format!("{}:{epoch}:{n}",self.bot),"bot":&self.bot,"epoch":epoch,"seq":n})
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("incomplete generation"))?;
                 let data = chunk.get_binary_generic("data")?;

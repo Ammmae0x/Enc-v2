@@ -99,14 +99,17 @@ def check(db, root):
             rival.apply("drain", reject=True)
             assert rival.ask("hydrate")["generation"] == 2
             assert rival.export().read_bytes() == new.read_bytes()
-        h = d.ask("head")
+        for bucket in ("users", "code", "rss", "filter"):
+            assert db[bucket].count_documents({"bot": d.bot}) == 1
+        for _ in range(3):
+            d.apply("move", key=key(2), to=1 if _ % 2 == 0 else 2)
+        d.apply(**load_action(new))
+        d.ask("hydrate")
         assert (
-            db.users.find_one({"bot": d.bot, "epoch": h["epoch"]})["data"].find(
-                b"t_users"
-            )
+            db.users.find_one({"bot": d.bot, "generation": 1})["data"].find(b"t_users")
             >= 0
         )
-        assert db.rss.delete_one({"bot": d.bot, "epoch": h["epoch"]}).deleted_count == 1
+        assert db.rss.delete_one({"bot": d.bot, "generation": 1}).deleted_count == 1
         d.ask("hydrate", reject=True)
         d.apply(**load_action(seed), reject=True)
         assert d.export().read_bytes() == new.read_bytes()

@@ -47,6 +47,9 @@ pub struct Record {
 }
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 pub struct Part {
+    /// Absent on 0.2 manifests, where every stream used the head epoch.
+    #[serde(default)]
+    pub epoch: String,
     pub count: i64,
     pub rows: i64,
     pub digest: String,
@@ -208,7 +211,15 @@ impl State {
             // Sweep before publishing. A stale writer can only remove chunks
             // strictly older than its observed head, excluding its live epoch.
             self.remote.sweep(&old).await?;
-            next.parts = self.remote.write(&self.local.readers, &next).await?;
+            next.parts = self
+                .remote
+                .write(
+                    &self.local.readers,
+                    &next,
+                    &old,
+                    matches!(action, crate::queue::mutations::Action::Import { .. }),
+                )
+                .await?;
         }
         fault.boundary(Fault::PostChunks);
         self.remote

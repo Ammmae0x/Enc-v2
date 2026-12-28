@@ -1622,42 +1622,61 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     cohort_rates = {key: median(values) for key, values in cohort.items()}
     coverage = min(*counts, len(all_rates))
     result = {"sample_coverage": "high" if coverage >= 8 else "medium" if coverage >= 3 else "low"}
-    # Restored queue metadata may contain strings or unknown measurements.
-    # Normalize it once for both forecast scenarios without changing the queue.
+    # Snapshot the fields needed to sort the queue by eligibility. Don't
+    # calculate encode costs for thousands of jobs outside the 48h horizon.
+    # Retain values rather than row references (an iterable may reuse a row).
     jobs = []
     for job in queue_snapshot:
         if not isinstance(job, dict):
             job = {}
         eligible = max(now, _parse_finite_float(job.get("eligible_at")) or now)
-        size = _coerce_nonneg_float(job.get("size_bytes")) or 1024**3
-        duration = max(1, _coerce_nonneg_float(job.get("media_seconds")) or 1800)
-        preset = str(job.get("preset") or "")
-        prediction = bucket_seconds(job.get("media_seconds"), job.get("size_bytes"),
-                                    job.get("vcodec") or job.get("codec"), job.get("height"),
-                                    preset=preset)
-        jobs.append((eligible, size, duration, preset, prediction))
+        jobs.append((
+            eligible, job.get("size_bytes"), job.get("media_seconds"),
+            job.get("preset"), job.get("vcodec") or job.get("codec"),
+            job.get("height"),
+        ))
     jobs.sort(key=lambda job: job[0])
     spans = [0.0] * 4
-    for label, factor in (("typical", 1.0), ("pessimistic", 1.4)):
-        dl = enc = ul = 0.0
-        finishes = []
-        for eligible, size, duration, preset, prediction in jobs:
-            times = [size / (rates[0] * 1024**2),
-                     prediction or duration * cohort_rates.get(preset, typical_rate),
-                     size * ratio / (rates[1] * 1024**2)]
+    # Each scenario has independent stage clocks and completion counts.
+    # Advance them together so per-job normalization and timing are shared,
+    # stopping when neither scenario can complete another job in the horizon.
+    scenarios = [[0.0, 0.0, 0.0, 0, 0, 0],
+                 [0.0, 0.0, 0.0, 0, 0, 0]]
+    for eligible, raw_size, raw_duration, raw_preset, codec, height in jobs:
+        if scenarios[0][2] > 172800 and scenarios[1][2] > 172800:
+            break
+        size = _coerce_nonneg_float(raw_size) or 1024**3
+        duration = max(1, _coerce_nonneg_float(raw_duration) or 1800)
+        preset = str(raw_preset or "")
+        prediction = bucket_seconds(raw_duration, raw_size, codec, height, preset=preset)
+        times = (size / (rates[0] * 1024**2),
+                 prediction or duration * cohort_rates.get(preset, typical_rate),
+                 size * ratio / (rates[1] * 1024**2))
+        for idx, factor in ((0, 1.0), (1, 1.4)):
+            state = scenarios[idx]
+            dl, enc, ul = state[0], state[1], state[2]
+            if ul > 172800:
+                continue
             dl = max(dl if overlap else ul, eligible - now) + factor * times[0]
             start = max(enc, dl)
             enc = encode_finish(start, factor * times[1])
             ul = max(ul, enc) + factor * times[2]
-            if label == "typical":
-                for idx, seconds in enumerate(times):
-                    spans[idx] += seconds
+            state[0], state[1], state[2] = dl, enc, ul
+            if idx == 0:
+                spans[0] += times[0]
+                spans[1] += times[1]
+                spans[2] += times[2]
                 spans[3] += max(0, min(enc, 172800) - start - times[1])
             if ul > 172800:
-                break
-            finishes.append(ul)
-        for hours in (12, 24, 48):
-            result[f"{label}_{hours}h"] = sum(end <= hours * 3600 for end in finishes)
+                continue
+            state[5] += ul <= 172800
+            if ul <= 86400:
+                state[4] += 1
+                if ul <= 43200:
+                    state[3] += 1
+    for label, state in zip(("typical", "pessimistic"), scenarios):
+        for hours, completed in zip((12, 24, 48), state[3:]):
+            result[f"{label}_{hours}h"] = completed
     index = spans.index(max(spans))
     result["bottleneck_stage"] = ("download", "encode", "upload", "window")[index]
     result["bottleneck_share_pct"] = round(100 * spans[index] / sum(spans)) if sum(spans) else 0

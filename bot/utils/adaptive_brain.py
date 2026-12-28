@@ -151,9 +151,9 @@ def load_historical_priors(
     if target is not None and len(target) != 5:
         return {}
     for rec in records:
-        if not isinstance(rec, dict):
-            continue
-        if rec.get("remuxed") or str(rec.get("status") or "completed").lower() in ("failed", "cancelled"):
+        # Keep adaptive estimates consistent with completed-job reporting.
+        # Partial, failed and quarantined records are not measured outcomes.
+        if not history_utils.is_completed_history_record(rec) or rec.get("remuxed"):
             continue
         # Reject nonmatching cheap dimensions before parsing file names or
         # numeric measurements. Use exactly the same canonical key parts as

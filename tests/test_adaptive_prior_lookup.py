@@ -45,3 +45,36 @@ def test_decide_does_not_parse_unrelated_history_filenames(monkeypatch):
                             records=rows, mode="recommend")
     assert "prior_n=2" in decision.reason_summary
     assert visited == ["new.mkv", "match-a.MKV", "match-b.mkv"]
+
+
+def test_adaptive_priors_require_completed_successful_history():
+    completed = [_row(), _row(status="success", output_bytes=500, crf=28)]
+    incomplete = [
+        _row(status=status, output_bytes=900, crf=40)
+        for status in ("pending", "held", "skipped", "quarantined", "encoding", None)
+    ] + [_row(success=False, output_bytes=900), _row(quarantined=True, output_bytes=900)]
+    # Use the canonical content class from the real completed fixture.
+    expected = brain.load_historical_priors(completed)
+    assert len(expected) == 1
+    key = next(iter(expected))
+    assert expected[key] == {"count": 2, "avg_ratio": 0.4, "avg_crf": 26.0}
+    rows = completed + incomplete
+    assert brain.load_historical_priors(rows) == expected
+    assert brain.load_historical_priors(rows, only_key=key) == expected
+
+
+def test_incomplete_outcomes_do_not_raise_adaptive_prediction_confidence(monkeypatch):
+    monkeypatch.setattr(brain, "_get_calibration_entry", lambda _: None)
+    completed = [_row(), _row(status="completed")]
+    invalid = [
+        _row(status="pending", output_bytes=1600),
+        _row(status="held", output_bytes=1600),
+        _row(status="completed", success=False, output_bytes=1600),
+        _row(status="completed", quarantined=True, output_bytes=1600),
+    ]
+    kwargs = dict(name="neutral.mkv", input_bytes=400_000_000, duration_seconds=1200,
+                  height=1080, codec="libx265", preset="fast", content_class="movie", mode="recommend")
+    before = brain.decide(**kwargs, records=completed)
+    after = brain.decide(**kwargs, records=completed + invalid)
+    assert "prior_n=2" in before.reason_summary
+    assert after == before

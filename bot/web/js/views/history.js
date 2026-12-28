@@ -356,6 +356,18 @@ async function openTimelineModal(jobId, historyResult = null) {
    const linkedResult = Boolean(result || item.job_id !== jobId);
    let wholeJob = !linkedResult;
    const events = Array.isArray(item.events) ? item.events.filter(ev => ev && typeof ev.stage === "string") : [];
+   // Gallery receipts are job-level, and each event has its own outcome.
+   // A later result's metadata must never relabel an earlier gallery event.
+   const galleryOutcomes = new Map([
+    ["sent", ["ok", "Gallery sent"]],
+    ["degraded", ["warn", "Gallery sent (low-memory mode)"]],
+    ["skipped:quiet_mode", ["info", "Skipped: quiet mode"]],
+    ["skipped:missing_output", ["warn", "Skipped: output unavailable"]],
+    ["skipped:ram_gate_deferred", ["warn", "Skipped: memory pressure"]],
+    ["failed:empty_extraction", ["crit", "Failed: no screenshots"]],
+    ["failed:upload_failed", ["crit", "Failed: gallery upload"]],
+    ["failed:exception", ["crit", "Failed: gallery processing"]],
+   ]);
    const appendEvent = ev => {
     const metric = (value, unit) => {
      if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
@@ -365,7 +377,13 @@ async function openTimelineModal(jobId, historyResult = null) {
     // Only display the fixed diagnostic labels produced by confirmed stages.
     const receipt = ["Fresh input acquired", "Cached input reused", "Downloaded checkpoint reused", "Final output validation passed"].includes(ev.detail)
      ? " · " + ev.detail : "";
-    body.append(el("div", "timeline-row", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
+    const row = el("div", "timeline-row");
+    row.append(el("div", "timeline-metrics", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
+    if (ev.stage === "gallery") {
+     const [tone, label] = galleryOutcomes.get(ev.detail) || ["info", "Gallery outcome unknown"];
+     row.append(el("span", "pill " + tone, label));
+    }
+    body.append(row);
    };
    function renderScope() {
     body.replaceChildren();
@@ -389,7 +407,8 @@ async function openTimelineModal(jobId, historyResult = null) {
      return;
     }
     body.append(el("strong", "", "Whole job · all retained stages"));
-    events.forEach(appendEvent);
+    if (events.length) events.forEach(appendEvent);
+    else body.append(el("p", "kpi-meta", "No retained stage events for this job."));
     const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
     const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
     const replayBtn = btn("Replay with Preset/CRF", async () => {

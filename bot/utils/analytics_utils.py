@@ -174,19 +174,26 @@ def _records():
         for item in (_bot.quarantine or {}).values()
         if isinstance(item, dict) and item.get("held")
     )
+    missing = object()
     for item, status in failures:
         if isinstance(item, dict) and item.get("err_type") not in (
             "CANCELLED",
             "SHUTDOWN",
         ):
             meta = item.get("queue_meta")
-            rows.append(
-                {
-                    **(meta if isinstance(meta, dict) else {}),
-                    "timestamp": item.get("timestamp"),
-                    "status": status,
-                }
-            )
+            # Failed/held rows never contribute completed-job measurements.
+            # Keep only the fields read by ranking and recommendation, not
+            # the complete retry metadata (which can be much larger).
+            projected = {
+                key: value
+                for key in (
+                    "preset", "codec", "category", "quarantined", "remuxed",
+                    "height", "is_hdr", "hdr_tonemap",
+                )
+                if (value := meta.get(key, missing)) is not missing
+            } if isinstance(meta, dict) else {}
+            projected.update(timestamp=item.get("timestamp"), status=status)
+            rows.append(projected)
     return [r for r in rows if isinstance(r, dict)]
 
 

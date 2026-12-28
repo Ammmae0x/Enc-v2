@@ -60,3 +60,51 @@ def test_implicit_clock_is_shared_with_forecast(monkeypatch):
     assert len(calls) == 1
     assert seen == [1_800_000_001]
     assert kwargs["now"] == 1_800_000_001
+
+
+def test_fifo_runway_respects_priority_and_stable_ties(monkeypatch):
+    meta = {
+        1: {"preset": "normal", "priority": 1},
+        2: {"preset": "urgent-a", "priority": 3},
+        3: {"preset": "legacy", "priority": True},
+        4: {"preset": "urgent-b", "priority": "3"},
+        5: {"preset": "low", "priority": -1},
+    }
+    _snapshot(monkeypatch, meta, "fifo")
+    rows, _ = telemetry.current_queue_runway({}, now=1_800_000_000.0)
+    assert [row["preset"] for row in rows] == [
+        "urgent-a", "urgent-b", "normal", "legacy", "low",
+    ]
+    assert all("order" not in row for row in rows)
+    assert meta[3]["priority"] is True
+
+
+def test_fifo_runway_priority_changes_completion_forecast(monkeypatch):
+    """A ready urgent ten-second job completes before a very long job."""
+    meta = {
+        1: {"media_seconds": 172800, "size_bytes": 1024, "priority": 1},
+        2: {"media_seconds": 10, "size_bytes": 1024, "priority": 3},
+    }
+    actual_compute = history_utils.compute_queue_runway
+    _snapshot(monkeypatch, meta, "fifo")
+    monkeypatch.setattr(history_utils, "compute_queue_runway", actual_compute)
+    monkeypatch.setattr(history_utils, "bucket_seconds", lambda *args, **kw: None)
+    forecast = telemetry.current_queue_runway({}, now=1_800_000_000.0)
+    assert forecast["typical_12h"] == forecast["pessimistic_12h"] == 1
+
+
+def test_fifo_runway_keeps_retry_eligibility_ahead_of_priority(monkeypatch):
+    meta = {
+        1: {"media_seconds": 10, "size_bytes": 1024, "priority": 3},
+        2: {"media_seconds": 10, "size_bytes": 1024, "priority": 1},
+    }
+    actual_compute = history_utils.compute_queue_runway
+    _snapshot(monkeypatch, meta, "fifo")
+    monkeypatch.setattr(history_utils, "compute_queue_runway", actual_compute)
+    monkeypatch.setattr(history_utils, "bucket_seconds", lambda *args, **kw: None)
+    now = 1_800_000_000.0
+    monkeypatch.setattr(
+        transcode, "retry_eligible_at", lambda qid, deadlines: now + 86400 if qid == 1 else None,
+    )
+    forecast = telemetry.current_queue_runway({}, now=now)
+    assert forecast["typical_12h"] == forecast["pessimistic_12h"] == 1

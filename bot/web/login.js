@@ -50,7 +50,11 @@
       otp.focus();
       async function poll() {
         try {
-          const res = await fetch("/login/poll?" + new URLSearchParams({challenge_id, remember:remember.checked}), {signal:ctrl.signal});
+          const res = await fetch("/login/poll", {
+            method:"POST", signal:ctrl.signal,
+            headers:{"Content-Type":"application/json", "X-Enc-Dashboard":"1"},
+            body:JSON.stringify({challenge_id, remember:remember.checked})
+          });
           if (ctrl.signal.aborted) return;
           if (res.status === 202) timer = setTimeout(poll, 2500);
           else if (res.ok) location.replace("/");

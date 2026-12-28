@@ -38,6 +38,7 @@ from bot.web import api, media, ops, rbac, server
 from bot.workers.downloaders import dl_helpers
 from bot.workers.encoders import encode_cmd
 from bot.workers.handlers import stuff
+from tests.dashboard_client import dashboard_post
 
 MIB = 1024 * 1024
 
@@ -524,15 +525,15 @@ async def test_memory_endpoints_and_health_mem_flag(monkeypatch):
         body = await r_mem.json()
         assert "cgroup" in body and "processes" in body and "containers" in body
 
-        r_rec = await client.post("/api/ops/memory/reclaim", json={}, headers=headers)
+        r_rec = await dashboard_post(client, "/api/ops/memory/reclaim", json={}, headers=headers)
         assert r_rec.status == 200
         assert (await r_rec.json())["ok"] is True
 
-        r_start = await client.post("/api/ops/tracemalloc", json={"action": "start"}, headers=headers)
+        r_start = await dashboard_post(client, "/api/ops/tracemalloc", json={"action": "start"}, headers=headers)
         assert r_start.status == 200
-        r_snap = await client.post("/api/ops/tracemalloc", json={"action": "snapshot"}, headers=headers)
+        r_snap = await dashboard_post(client, "/api/ops/tracemalloc", json={"action": "snapshot"}, headers=headers)
         assert r_snap.status == 200
-        r_stop = await client.post("/api/ops/tracemalloc", json={"action": "stop"}, headers=headers)
+        r_stop = await dashboard_post(client, "/api/ops/tracemalloc", json={"action": "stop"}, headers=headers)
         assert r_stop.status == 200
         assert not tracemalloc.is_tracing()
 
@@ -561,7 +562,7 @@ async def test_restore_upload_chunked_and_overview_sampler_bundle(monkeypatch):
     form.add_field("file", raw_backup, filename="backup.json", content_type="application/json")
     form.add_field("dry_run", "true")
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post("/api/backup/restore", data=form, headers=headers)
+        resp = await dashboard_post(client, "/api/backup/restore", data=form, headers=headers)
         assert resp.status == 200
         assert (await resp.json())["ok"] is True
 
@@ -584,6 +585,7 @@ async def test_restore_upload_chunked_and_overview_sampler_bundle(monkeypatch):
 
 def test_blackbox_records_bounded_operational_fields(monkeypatch, tmp_path):
     from collections import deque
+
     from bot.utils import telemetry
 
     task = tmp_path / "task" / "42"

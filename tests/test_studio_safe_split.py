@@ -8,6 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from bot.utils.media_studio_pipeline import build_studio_plan
 from bot.web.server import create_app
+from tests.dashboard_client import dashboard_post
 
 
 @pytest.mark.parametrize("payload", [
@@ -19,7 +20,7 @@ from bot.web.server import create_app
 @pytest.mark.asyncio
 async def test_studio_invalid_media_metadata_is_rejected(payload):
     async with TestClient(TestServer(create_app("test-media-inputs"))) as client:
-        response = await client.post(
+        response = await dashboard_post(client,
             "/api/studio/plan", headers={"Authorization": "Bearer test-media-inputs"}, json=payload,
         )
         assert response.status == 400

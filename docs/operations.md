@@ -40,7 +40,7 @@ The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DA
 - Send `/web` to the bot privately for a single-use link and a five-minute sign-in code. Approve only sign-ins you initiated. `/web status` lists session counts and `/web revoke` revokes sessions.
 - Keep a publicly reachable dashboard behind HTTPS. The local Docker example binds only to loopback. An optional `WEB_DASHBOARD_TOKEN` enables token sign-in and Bearer API authentication; revoking browser sessions does not rotate that token.
 - Browser sessions normally last eight hours; remembered sessions last up to 30 days. Persist `bot_state.sqlite3` if sessions must survive a redeploy.
-- API clients use `Authorization: Bearer <token>`. Browser writes use same-origin requests with `X-Enc-Dashboard: 1`. Refresh after a queue revision conflict before trying the action again.
+- API clients use `Authorization: Bearer <token>`. Every POST, PUT, PATCH and DELETE requires `X-Enc-Dashboard: 1` and the dashboard’s exact `Origin` (or a same-origin `Referer` when Origin is absent). This applies to login, Telegram and bearer clients too. Null origins and mismatched schemes or ports are rejected. Configure trusted proxies to overwrite forwarded host, scheme and client address headers. Refresh after a queue revision conflict before trying the action again.
 
 ### Dashboard views and previews
 
@@ -157,3 +157,29 @@ resume, dedup, retry_transient), optional filters (host, preset, priority, statu
 q) or item ids. For pri include priority (high, normal, low). Review the count,
 then submit the returned review value alone within ten minutes. A conflict
 requires a fresh preview. Retry is restricted to admins and owners.
+
+### Dashboard clients and limits
+
+For a dashboard hosted at `https://dashboard.example.org`, send the following
+headers on a JSON write. Use the real public scheme, hostname and port.
+
+```http
+Origin: https://dashboard.example.org
+X-Enc-Dashboard: 1
+Content-Type: application/json
+```
+
+Respect the `Retry-After` seconds on HTTP 429. Login and OTP buckets replenish
+five requests per minute per client. Approval requests also have a 30-second
+cooldown. Expensive writes such as probes and bulk edits share a 12-per-minute
+budget per client and principal. Ops shows the latest 100 entries from the
+500-entry in-memory mutation audit. Actor and target identifiers are opaque.
+The audit, limiter and host cooldowns reset on process restart.
+
+The dashboard uses `GET /api/queue?page=1&page_size=30`. Pages are capped at
+250 jobs. Filters accept `host`, `preset`, `priority`, `status` and `q`.
+The unpaged API remains available for older readers. Bulk actions can use up
+to 5,000 filtered jobs. The dashboard also supports selecting up to 500
+individual jobs across pages. Changing queue revision invalidates reviews.
+Only admins and owners can reset a host via
+`POST /api/ops/host_health/reset` with a JSON `host` field.

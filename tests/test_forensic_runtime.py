@@ -13,7 +13,9 @@ from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 
 from bot.config import _bot, conf
-from bot.utils import backup_utils as backup, db_utils as db, journal_utils as journal
+from bot.utils import backup_utils as backup
+from bot.utils import db_utils as db
+from bot.utils import journal_utils as journal
 from bot.utils import (
     local_db_utils,
     os_utils,
@@ -24,6 +26,7 @@ from bot.utils import (
 )
 from bot.utils.sqlite_state import State
 from bot.web import intake, ops, server
+from tests.dashboard_client import dashboard_post
 
 
 @pytest.mark.parametrize("paired", [False, True])
@@ -122,16 +125,16 @@ async def test_proxy_trust_and_spoofed_xff(monkeypatch):
     }
     async with TestClient(TestServer(server.create_app("secret"))) as client:
         assert (
-            await client.post("/login", json={"token": "secret"}, headers=headers)
+            await dashboard_post(client, "/login", json={"token": "secret"}, headers=headers)
         ).status == 403
         monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "railway.example")
         assert not server._trust_forwarded_headers(NS(remote="203.0.113.1"))
         assert (
-            await client.post("/login", json={"token": "secret"}, headers=headers)
+            await dashboard_post(client, "/login", json={"token": "secret"}, headers=headers)
         ).status == 200
         for i in range(6):
             xff = {"X-Forwarded-For": f"1.2.3.{i}, 8.8.8.8, 10.0.0.1"}
-            response = await client.post("/login", json={"token": "bad"}, headers=xff)
+            response = await dashboard_post(client, "/login", json={"token": "bad"}, headers=xff)
             assert response.status == (401 if i < 5 else 429)
 
 
@@ -188,7 +191,7 @@ async def test_restore_and_rss_ssrf_validation(monkeypatch):
     form = FormData()
     form.add_field("file", b"{}", filename="a.json")
     async with TestClient(TestServer(server.create_app("token"))) as client:
-        response = await client.post(
+        response = await dashboard_post(client,
             "/api/backup/restore", data=form, headers={"Authorization": "Bearer token"}
         )
         assert response.status == 400
@@ -313,9 +316,9 @@ async def test_cancel_reaps_ffprobe_and_git(monkeypatch, git):
 
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_clear_failed_jobs_transaction_rollback(monkeypatch, cancel):
+    from bot import config_lock
     from bot.workers.auto import transcode
     from bot.workers.handlers.media_tools import _clear_failed_jobs
-    from bot import config_lock
 
     def fail():
         assert config_lock.locked()

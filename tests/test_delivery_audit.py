@@ -16,6 +16,7 @@ from bot.workers.auto import pipeline
 from bot.workers.auto import transcode_ladder as ladder
 from bot.workers.downloaders.download import Downloader
 from bot.workers.handlers import media_tools, rebut
+from tests.dashboard_client import dashboard_post
 
 
 @pytest.mark.parametrize(
@@ -241,14 +242,14 @@ async def test_proxy_buckets_and_null_origin(monkeypatch):
         first = {"X-Forwarded-For": "192.0.2.1"}
         second = {"X-Forwarded-For": "192.0.2.2"}
         for headers, status in [(first, 401)] * 5 + [(first, 429), (second, 401)]:
-            login = await client.post("/login", json={"token": "wrong"}, headers=headers)
+            login = await dashboard_post(client, "/login", json={"token": "wrong"}, headers=headers)
             assert login.status == status
             bearer = await client.get(
                 "/api/overview", headers={**headers, "Authorization": "Bearer wrong"}
             )
             assert bearer.status == status
         headers = {**second, "Origin": "null", "Authorization": "Bearer secret"}
-        assert (await client.post("/login", json={"token": "secret"}, headers=headers)).status == 200
+        assert (await dashboard_post(client, "/login", json={"token": "secret"}, headers=headers)).status == 403
         for path in ["/api/queue/pause", "/logout"]:
-            assert (await client.post(path, json={}, headers=headers)).status == 403
+            assert (await dashboard_post(client, path, json={}, headers=headers)).status == 403
         assert (await client.get("/api/overview", headers=headers)).status == 403

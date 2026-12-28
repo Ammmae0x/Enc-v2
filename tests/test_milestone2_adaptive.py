@@ -6,6 +6,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from bot.config import conf
 from bot.utils import adaptive_brain, convex_hull, intel_settings
 from bot.web.server import create_app
+from tests.dashboard_client import dashboard_post
 
 SECRET = "m2-test-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -129,7 +130,7 @@ async def test_adaptive_api_endpoints():
     async with TestClient(TestServer(create_app(SECRET))) as client:
         snap = await (await client.get("/api/adaptive", headers=AUTH)).json()
         assert snap["mode"] == "off" and snap["enabled"] is False
-        res = await client.post(
+        res = await dashboard_post(client,
             "/api/adaptive/decide",
             headers={**AUTH, "Content-Type": "application/json"},
             json={

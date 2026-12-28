@@ -17,12 +17,19 @@ from PIL import Image, ImageDraw
 
 from bot.config import _bot, conf
 from bot.startup import after as after_mod
-from bot.utils import autosub_utils, frame_selection, host_telemetry, intel_settings, ytdlp_utils
+from bot.utils import (
+    autosub_utils,
+    frame_selection,
+    host_telemetry,
+    intel_settings,
+    ytdlp_utils,
+)
 from bot.web import api, intake, ops, rbac
 from bot.web.server import create_app
 from bot.workers.downloaders import dl_helpers
 from bot.workers.handlers import manage_lifecycle, queue_bulk, queue_enqueue
 from bot.workers.uploaders import upload as upload_mod
+from tests.dashboard_client import dashboard_post
 
 SECRET = "power-bundle-master-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -678,7 +685,7 @@ async def test_rbac_new_routes_fail_closed(clean_state, monkeypatch):
         async with TestClient(TestServer(create_app(SECRET))) as client:
             # Unauthenticated -> 401
             assert (await client.get("/api/ops/host_health")).status == 401
-            assert (await client.post("/api/queue/dedup", json={})).status == 401
+            assert (await dashboard_post(client, "/api/queue/dedup", json={})).status == 401
 
             # Viewer: can read host_health, denied all writes
             assert (
@@ -690,7 +697,7 @@ async def test_rbac_new_routes_fail_closed(clean_state, monkeypatch):
                 ("/api/queue/bulk_remove", {"dry_run": True, "contains": "x"}),
                 ("/api/queue/pause_after_current", {"enabled": True}),
             ):
-                r = await client.post(
+                r = await dashboard_post(client,
                     path,
                     headers={"Authorization": f"Bearer {viewer['token']}"},
                     json=payload,
@@ -699,21 +706,21 @@ async def test_rbac_new_routes_fail_closed(clean_state, monkeypatch):
 
             # Ingest: allowed enqueue_bulk, denied queue_write / encode_control
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/enqueue_bulk",
                     headers={"Authorization": f"Bearer {ingest['token']}"},
                     json={"urls": ""},
                 )
             ).status == 200
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/dedup",
                     headers={"Authorization": f"Bearer {ingest['token']}"},
                     json={},
                 )
             ).status == 403
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/pause_after_current",
                     headers={"Authorization": f"Bearer {ingest['token']}"},
                     json={"enabled": True},
@@ -722,14 +729,14 @@ async def test_rbac_new_routes_fail_closed(clean_state, monkeypatch):
 
             # Operator: allowed queue_write & encode_control
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/dedup",
                     headers={"Authorization": f"Bearer {operator['token']}"},
                     json={},
                 )
             ).status == 200
             assert (
-                await client.post(
+                await dashboard_post(client,
                     "/api/queue/pause_after_current",
                     headers={"Authorization": f"Bearer {operator['token']}"},
                     json={"enabled": True},

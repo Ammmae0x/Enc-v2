@@ -51,6 +51,7 @@ from bot.workers.auto import transcode_prep
 from bot.workers.downloaders import dl_helpers
 from bot.workers.handlers import queue as queue_handler
 from bot.workers.handlers import queue_enqueue
+from tests.dashboard_client import dashboard_post
 
 SECRET = "forensic-remediation-master-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -426,7 +427,7 @@ async def test_crit05_rbac_fail_closed_operator_enqueue_and_sse_bearer(monkeypat
                 assert resp.status == 403, f"viewer unexpectedly got {resp.status} on {path}"
 
             # Operator allowed to call /api/queue/enqueue (fails input validation 400, NOT 403)
-            enq = await client.post(
+            enq = await dashboard_post(client,
                 "/api/queue/enqueue",
                 headers={**op_hdr, "Content-Type": "application/json"},
                 json={},
@@ -654,7 +655,7 @@ async def test_high08_telegram_webapp_auth_ttl_missing_user_and_csp(monkeypatch)
         assert "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org" in csp
 
         # Missing user returns clean HTTP 401 (never unhandled 500)
-        r_401 = await client.post(
+        r_401 = await dashboard_post(client,
             "/api/auth/telegram",
             json={"init_data": no_user},
             headers={"X-Enc-Dashboard": "1"},
@@ -876,7 +877,7 @@ async def test_med14_scale_filter_injection_rejected():
             preprocess_studio.validate_scale_filter(payload)
 
     async with TestClient(TestServer(create_app(SECRET))) as client:
-        res = await client.post(
+        res = await dashboard_post(client,
             "/api/studio/plan",
             headers={**AUTH, "Content-Type": "application/json"},
             json={"scale_filter": "-2:1080,movie=/etc/passwd"},
@@ -894,14 +895,14 @@ async def test_med15_workflows_dry_run_and_alerts_cooldown_bounds():
     async with TestClient(TestServer(create_app(SECRET))) as client:
         # Deeply nested / invalid dry_run payloads rejected with 400
         deep = {"a": {"b": {"c": {"d": {"e": 1}}}}}
-        r1 = await client.post(
+        r1 = await dashboard_post(client,
             "/api/workflows/dry_run",
             headers={**AUTH, "Content-Type": "application/json"},
             json={"items": [deep]},
         )
         assert r1.status == 400
 
-        r2 = await client.post(
+        r2 = await dashboard_post(client,
             "/api/workflows/dry_run",
             headers={**AUTH, "Content-Type": "application/json"},
             json={"rules": [{"id": "bad rule with spaces", "condition": {}, "actions": []}]},
@@ -912,7 +913,7 @@ async def test_med15_workflows_dry_run_and_alerts_cooldown_bounds():
         with patch("bot.utils.local_db_utils._commit", return_value=True):
             alerts_hub.reset_memory()
             for bad_cd in (-1, 86401, True, "abc", 12.5):
-                r_bad = await client.post(
+                r_bad = await dashboard_post(client,
                     "/api/alerts/save",
                     headers={**AUTH, "Content-Type": "application/json"},
                     json={
@@ -925,7 +926,7 @@ async def test_med15_workflows_dry_run_and_alerts_cooldown_bounds():
                 assert r_bad.status == 400, f"Expected 400 for cooldown_sec={bad_cd!r}"
 
             for good_cd in (0, 86400):
-                r_ok = await client.post(
+                r_ok = await dashboard_post(client,
                     "/api/alerts/save",
                     headers={**AUTH, "Content-Type": "application/json"},
                     json={
@@ -948,7 +949,7 @@ async def test_med15_workflows_dry_run_and_alerts_cooldown_bounds():
 async def test_med16_json_body_rejects_non_finite_and_ytc_rejects_unknown_action(monkeypatch):
     async with TestClient(TestServer(create_app(SECRET))) as client:
         for raw in ('{"cooldown_sec": NaN}', '{"x": Infinity}', '{"x": -Infinity}'):
-            res = await client.post(
+            res = await dashboard_post(client,
                 "/api/alerts/save",
                 headers={**AUTH, "Content-Type": "application/json"},
                 data=raw.encode("utf-8"),
@@ -1447,9 +1448,9 @@ async def test_r02_input_validation_webapp_float_uid_logout_samesite_and_csp_tog
         r_on = await client.get("/healthz")
         assert "https://web.telegram.org" in r_on.headers.get("Content-Security-Policy", "")
 
-        r_logout = await client.post(
+        r_logout = await dashboard_post(client,
             "/logout",
-            headers={**AUTH, "X-Forwarded-Proto": "https"},
+            headers={**AUTH, "X-Forwarded-Proto": "https", "Origin": str(client.make_url("/").origin().with_scheme("https"))},
         )
         assert r_logout.status == 200
         set_cookie = r_logout.headers.get("Set-Cookie", "")

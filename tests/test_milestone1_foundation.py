@@ -14,6 +14,7 @@ from bot.config import _bot, conf
 from bot.utils import alerts_hub, intel_settings, job_timeline
 from bot.web import server, telegram_webapp
 from bot.web.server import COOKIE, create_app
+from tests.dashboard_client import dashboard_post
 
 SECRET = "m1-test-bearer-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -180,7 +181,7 @@ async def test_server_pwa_es_modules_and_telegram_login(monkeypatch):
         # Telegram WebApp login is disabled (403) by default
         init = _sign_init_data("123456:TEST-BOT-TOKEN", {"id": 777})
         assert (
-            await client.post("/api/auth/telegram", json={"init_data": init}, headers={"X-Enc-Dashboard": "1"})
+            await dashboard_post(client, "/api/auth/telegram", json={"init_data": init}, headers={"X-Enc-Dashboard": "1"})
         ).status == 403
 
         # Requires X-Enc-Dashboard header even when enabled
@@ -188,7 +189,7 @@ async def test_server_pwa_es_modules_and_telegram_login(monkeypatch):
         assert (await client.post("/api/auth/telegram", json={"init_data": init})).status == 403
 
         # Valid initData exchanges cleanly for a session cookie
-        r_ok = await client.post(
+        r_ok = await dashboard_post(client,
             "/api/auth/telegram",
             json={"init_data": init},
             headers={"X-Enc-Dashboard": "1"},

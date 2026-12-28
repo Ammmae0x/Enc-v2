@@ -178,32 +178,55 @@ def choose(items, state, *, claim=False):
         now = time.time()
         return min(lane, key=lambda item: scheduling_rank(row_meta(item[0]), policy, now))
 
-    sizes = {
-        qid: _positive(row_meta(qid).get("size_bytes")) or float("inf")
-        for qid, _ in lane
-    } if quick or split else {}
-
-    def size(row):
-        return sizes[row[0]]
-
+    # The priority/series lane is already ordered. Size policy needs only
+    # its first eligible candidates, not a size dict and two full sub-lists.
     cap = getattr(state, "quick_wins_max_mb", 150) * 1024**2
-    streak = int(_positive(getattr(state, "quick_streak", 0)))
-    if quick and not streak:
-        streak = max(
-            (int(_positive(row_meta(k).get("quick_streak"))) for k, _ in lane),
-            default=0,
-        )
-    large = [x for x in lane if size(x) > cap] if quick else []
     fairness = getattr(state, "quick_wins_fairness_streak", 3)
-    if quick and streak >= fairness and large:
-        chosen = large[0]
+    streak = int(_positive(getattr(state, "quick_streak", 0)))
+    restore_streak = quick and not streak
+    heavy = getattr(state, "day_night_heavy_mb", 1024) * 1024**2 if split else 0
+    first_small = first_large = first_markable_large = None
+    first_by_size = [None, None]
+    small_by_size = [None, None]
+    if quick or split:
+        for item in lane:
+            qid = item[0]
+            row = row_meta(qid)
+            measured = _positive(row.get("size_bytes")) or math.inf
+            small = quick and measured <= cap
+            if restore_streak:
+                restored = int(_positive(row.get("quick_streak")))
+                if restored > streak:
+                    streak = restored
+            if small and first_small is None:
+                first_small = item
+            if quick and measured > cap:
+                if first_large is None:
+                    first_large = item
+                if claim and first_markable_large is None and (
+                    qid not in meta or isinstance(meta[qid], dict)
+                ):
+                    first_markable_large = item
+            if split:
+                size_class = measured >= heavy
+                if first_by_size[size_class] is None:
+                    first_by_size[size_class] = item
+                if small and small_by_size[size_class] is None:
+                    small_by_size[size_class] = item
+
+    chosen_small = False
+    if quick and streak >= fairness and first_large is not None:
+        chosen = first_large
     else:
-        if split:
-            heavy = getattr(state, "day_night_heavy_mb", 1024) * 1024**2
-            prefer = night(state)
-            if prefer is not None:
-                lane = [x for x in lane if (size(x) >= heavy) == prefer] or lane
-        chosen = next((x for x in lane if size(x) <= cap), lane[0]) if quick else lane[0]
+        prefer = night(state) if split else None
+        if prefer is not None and first_by_size[prefer] is not None:
+            candidate_small = small_by_size[prefer]
+            fallback = first_by_size[prefer]
+        else:
+            candidate_small = first_small
+            fallback = lane[0]
+        chosen_small = candidate_small is not None
+        chosen = candidate_small if chosen_small else fallback
     if claim and grouping:
         series_key = series(chosen[1][0])
         if series_key:
@@ -217,14 +240,12 @@ def choose(items, state, *, claim=False):
                 )
                 mark(following[1], "continue_series", True)
     if claim and quick:
-        state.quick_streak = min(fairness, streak + 1) if size(chosen) <= cap else 0
+        state.quick_streak = min(fairness, streak + 1) if chosen_small else 0
         for k, _ in items:
             if isinstance(meta.get(k), dict):
                 meta[k].pop("quick_streak", None)
-        if state.quick_streak:
-            for qid, _ in large:
-                if mark(qid, "quick_streak", state.quick_streak):
-                    break
+        if state.quick_streak and first_markable_large is not None:
+            mark(first_markable_large[0], "quick_streak", state.quick_streak)
     return chosen
 
 

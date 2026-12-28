@@ -64,6 +64,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Start signed APT index refresh while restoring dependencies
+        id: apt-index
+        run: |
+          if command -v flock >/dev/null && command -v timeout >/dev/null; then
+            refresh_dir=$(mktemp -d "$RUNNER_TEMP/enc-apt-index-XXXXXX")
+            printf 'directory=%s\n' "$refresh_dir" >> "$GITHUB_OUTPUT"
+            nohup bash scripts/ci_apt_index_refresh.sh prewarm "$refresh_dir" \
+              > "$refresh_dir/supervisor.log" 2>&1 </dev/null &
+          fi
+
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -121,6 +131,7 @@ jobs:
           CI_PY_BASE_PYTHON: ${{ steps.py-key.outputs.python }}
           CI_PY_CACHE_HIT: ${{ steps.py-cache.outputs.cache-hit }}
           CI_PY_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.py-cache.outputs.cache-hit != 'true' }}
+          CI_APT_INDEX_DIR: ${{ steps.apt-index.outputs.directory }}
           CI_APT_CACHE: ${{ runner.temp }}/enc-apt-downloads
           CI_APT_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.apt-cache.outputs.cache-hit != 'true' }}
         run: bash scripts/ci_install_dependencies.sh

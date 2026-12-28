@@ -81,6 +81,19 @@ async def test_f1_on_termination_cancels_stage2_preserves_queue_and_dl_no_oom_re
 
     enc_started = asyncio.Event()
     enc_instances: list[object] = []
+    # The real shutdown timer starts after the encoder has entered Stage 2.
+    # Only virtualize the unrelated initial queue-stability delay, leaving
+    # every sleep after the encoder starts (and all shutdown deadlines) real.
+    real_sleep = asyncio.sleep
+    admission_delays = []
+
+    async def fixture_sleep(delay, *args, **kwargs):
+        if delay == 2 and not enc_started.is_set():
+            admission_delays.append(delay)
+            delay = 0
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(transcode, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": fixture_sleep}))
 
     class _MockStage2Encoder:
         def __init__(self, *args, **kwargs):
@@ -187,6 +200,7 @@ async def test_f1_on_termination_cancels_stage2_preserves_queue_and_dl_no_oom_re
             elapsed = time.monotonic() - t0
 
         assert elapsed < 7.5
+        assert admission_delays == [2]
         assert qw_task.done()
         assert len(enc_instances) == 1, "No OOM/HW fallback retry Encoder may be spawned during shutdown!"
         assert enc_instances[0].is_cancelled is True

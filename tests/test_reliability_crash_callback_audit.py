@@ -7,11 +7,23 @@ import json
 import signal
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
 from bot.config import _bot, conf
+
+
+def _mocked_status_pacing():
+    """Keep a real scheduling point while tracking the mocked UI delay."""
+    real_sleep = asyncio.sleep
+
+    async def yield_status(delay, *args, **kwargs):
+        return await real_sleep(0 if delay == 3 else delay, *args, **kwargs)
+
+    sleep = AsyncMock(side_effect=yield_status)
+    return SimpleNamespace(**{**vars(asyncio), "sleep": sleep}), sleep
+
 
 # ---------------------------------------------------------------------------
 # Track 1 — Crash Recovery, Shutdown & Atomic Persistence (R1-01..R1-06)
@@ -310,6 +322,11 @@ async def test_r2_01_downloader_and_uploader_cancelled_error_cleanup(monkeypatch
     from bot.workers.downloaders import download as dl_mod
     from bot.workers.uploaders import upload as up_mod
 
+    # Both transfers are mocked. Assert their UI pacing calls without
+    # consuming real time; the coroutine still yields before cancellation.
+    proxy, pacing = _mocked_status_pacing()
+    monkeypatch.setattr(dl_mod, "asyncio", proxy)
+
     # Downloader start2 CancelledError cleanup
     with patch.object(dl_mod, "get_aria2", return_value=MagicMock()):
         d2 = dl_mod.Downloader(_id="1:2", uri="https://example.com/a.mkv")
@@ -339,6 +356,7 @@ async def test_r2_01_downloader_and_uploader_cancelled_error_cleanup(monkeypatch
     assert d3.is_cancelled is True
     m_clean3.assert_awaited_once()
     m_unreg3.assert_called_once()
+    assert pacing.await_args_list == [call(3), call(3)]
 
     # Uploader.start & upload_video CancelledError pop decode
     up = up_mod.Uploader(123, "500:600")
@@ -452,7 +470,9 @@ async def test_r2_06_07_en_upload_hardsub_and_locks_and_tg_gate_bounds(tmp_path)
     ev.sender_id = int(ev.sender_id)
     folder = f"downloads2/{ev.chat_id}_{ev.id}/"
     fake_client = SimpleNamespace(get_messages=AsyncMock(return_value=SimpleNamespace(id=222)))
+    proxy, pacing = _mocked_status_pacing()
     with (
+        patch.object(rebut_mod, "asyncio", proxy),
         patch.object(rebut_mod, "user_is_owner", return_value=True),
         patch.object(rebut_mod, "reply_message", AsyncMock(return_value=SimpleNamespace(chat=SimpleNamespace(id=111), id=333))),
         patch.object(rebut_mod, "edit_message", AsyncMock()),
@@ -462,7 +482,8 @@ async def test_r2_06_07_en_upload_hardsub_and_locks_and_tg_gate_bounds(tmp_path)
         # Mock Uploader.start to raise so finally runs when download is None
         with patch.object(rebut_mod, "uploader", return_value=SimpleNamespace(start=AsyncMock(side_effect=RuntimeError("up fail")), force_up_as_files=False)):
             await rebut_mod.en_upload(ev, f'-f "{local_src}" --ext .mkv', fake_client)
-    assert any(call.args == (folder,) and call.kwargs.get("folders") is True for call in m_srem.call_args_list)
+    assert any(entry.args == (folder,) and entry.kwargs.get("folders") is True for entry in m_srem.call_args_list)
+    pacing.assert_awaited_once_with(3)
 
     # rss_dict_lock is NOT locked when del_rss awaits event.reply
     orig_rss = dict(_bot.rss_dict)

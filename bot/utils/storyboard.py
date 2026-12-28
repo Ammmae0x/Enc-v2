@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextlib import closing
 from itertools import islice
 from typing import Any
 
@@ -162,15 +163,23 @@ def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: 
     selected = frames[:8]
     if not selected:
         raise ValueError("At least one frame is required")
-    sheet = Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))
-    for idx, frame in enumerate(selected):
-        # Fit the complete frame in its tile without stretching portrait
-        # recordings or unusually wide sources, keeping a consistent strip.
-        tile = ImageOps.contain(frame.convert("RGB"), (tile_w, tile_h), Image.Resampling.LANCZOS)
-        sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
-    buf = io.BytesIO()
-    sheet.save(buf, format="JPEG", quality=72, optimize=True)
-    return buf.getvalue()
+    with closing(Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))) as sheet:
+        for idx, frame in enumerate(selected):
+            # Avoid a full decoded-frame copy when the caller already has RGB.
+            rgb = frame if frame.mode == "RGB" else frame.convert("RGB")
+            tile = None
+            try:
+                # Fit the complete frame without stretching its geometry.
+                tile = ImageOps.contain(rgb, (tile_w, tile_h), Image.Resampling.LANCZOS)
+                sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
+            finally:
+                if tile is not None and tile is not rgb and tile is not frame:
+                    tile.close()
+                if rgb is not frame:
+                    rgb.close()
+        with io.BytesIO() as buf:
+            sheet.save(buf, format="JPEG", quality=72, optimize=True)
+            return buf.getvalue()
 
 
 def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, tile_h: int = 90) -> bytes:
@@ -181,19 +190,23 @@ def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, 
         font = ImageFont.load_default(size=max(10, min(16, tile_w // 10, tile_h // 4)))
     except TypeError:  # Pillow 10.0 uses the fixed-size bundled font.
         font = ImageFont.load_default()
-    for idx in range(max(2, min(8, tiles))):
-        r = 16 + (digest[(idx * 3) % len(digest)] % 90)
-        g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
-        b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
-        im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
-        draw = ImageDraw.Draw(im)
-        # A generated tile is not footage or evidence of sampled positions.
-        # Put the missing-data message in the image itself, even if the
-        # caller shows only the JPEG and no surrounding explanatory UI.
-        draw.rectangle([0, tile_h // 3, tile_w - 1, tile_h * 2 // 3], fill=(10, 15, 25))
-        draw.text((tile_w // 2, tile_h // 2), "No cached frame", font=font, anchor="mm", fill=(226, 232, 240))
-        frames.append(im)
-    return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
+    try:
+        for idx in range(max(2, min(8, tiles))):
+            r = 16 + (digest[(idx * 3) % len(digest)] % 90)
+            g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
+            b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
+            im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
+            frames.append(im)
+            draw = ImageDraw.Draw(im)
+            # A generated tile is not footage or evidence of sampled positions.
+            # Put the missing-data message in the image itself, even if the
+            # caller shows only the JPEG and no surrounding explanatory UI.
+            draw.rectangle([0, tile_h // 3, tile_w - 1, tile_h * 2 // 3], fill=(10, 15, 25))
+            draw.text((tile_w // 2, tile_h // 2), "No cached frame", font=font, anchor="mm", fill=(226, 232, 240))
+        return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
+    finally:
+        for frame in frames:
+            frame.close()
 
 
 def _cache_limits() -> tuple[int, int]:

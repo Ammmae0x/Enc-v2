@@ -963,6 +963,8 @@ def render_queue_manager_page(
             [[ui_button("⬅️ Back to Queue", data="qm_back", style="primary")]],
         )
 
+    from bot.workers.handlers.queue import _get_item_priority
+
     meta_map = getattr(_bot, "queue_meta", None) or {}
 
     lines = [f"<b>🛠 Queue Manager</b> (Page <code>{cur_page}/{total_pages}</code> · <code>{pending_count}</code> pending)\n"]
@@ -972,9 +974,10 @@ def render_queue_manager_page(
         short_fn = fname[:52] + ("…" if len(fname) > 52 else "")
         meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
         tags = []
-        if meta.get("priority") == 2:
+        priority = _get_item_priority(meta_map, key)
+        if priority == 2:
             tags.append("🔺HIGH")
-        elif meta.get("priority") == 0:
+        elif priority == 0:
             tags.append("🔻LOW")
         if meta.get("preset"):
             tags.append(f"[{meta['preset']}]")
@@ -1012,7 +1015,8 @@ def render_queue_item_actions(
     """Render 1-tap action card (`Move Top`, `Change Preset`, `Remove`) using immutable queue token."""
     from bot.utils.bot_utils import encode_info as einfo
     from bot.utils.bot_utils import hbs
-    from bot.utils.time_utils import _format_stdr
+    from bot.utils.queue_intel import _positive
+    from bot.workers.handlers.queue import _get_item_priority
 
     src = items if items is not None else list((_bot.queue or {}).items())
     active_id = getattr(einfo, "queue_id", None)
@@ -1023,12 +1027,18 @@ def render_queue_item_actions(
     entry = src[idx][1]
     tok = register_qm_key(key)
     fname = str(entry[0])
-    meta = (getattr(_bot, "queue_meta", None) or {}).get(key) or {}
+    meta_map = getattr(_bot, "queue_meta", None) or {}
+    raw_meta = meta_map.get(key)
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     pre = meta.get("preset") or "Default (ffmpeg.txt)"
-    sz = hbs(int(meta["size_bytes"])) if meta.get("size_bytes") else "-"
-    dur = _format_stdr(int(meta["media_seconds"])) if meta.get("media_seconds") else "-"
+    # Legacy restored measurements may be absent, invalid or non-finite.
+    # Unknown values must not prevent accessing the other job controls.
+    size = _positive(meta.get("size_bytes"))
+    seconds = _positive(meta.get("media_seconds"))
+    sz = (hbs(int(size)) or "-") if size else "-"
+    dur = _format_stdr(int(seconds)) if seconds else "-"
     tgt = meta.get("target_size_label") or "-"
-    pri_val = meta.get("priority", 1)
+    pri_val = _get_item_priority(meta_map, key)
     pri_lbl = "🔺 HIGH" if pri_val == 2 else ("🔻 LOW" if pri_val == 0 else "Normal")
 
     html = (
@@ -1069,8 +1079,18 @@ def render_queue_item_presets(
 
     entry = src[idx][1]
     tok = register_qm_key(key)
+    meta_map = getattr(_bot, "queue_meta", None) or {}
+    raw_meta = meta_map.get(key)
+    if key in meta_map and not isinstance(raw_meta, dict) and raw_meta:
+        # Display-only recovery must not invite overwriting opaque legacy
+        # metadata via the preset mutation path.
+        return (
+            "<b>🎛 Preset unavailable</b>\n\n<i>Job metadata could not be read. "
+            "Go back to manage the job.</i>",
+            [[ui_button("⬅️ Back", data=f"qm_sel_{tok}_{page}", style="default")]],
+        )
     presets = load_presets()
-    cur_pre = ((getattr(_bot, "queue_meta", None) or {}).get(key) or {}).get("preset")
+    cur_pre = raw_meta.get("preset") if isinstance(raw_meta, dict) else None
     html = (
         f"<b>🎛 Select Preset for Job <code>#{idx}</code></b>\n"
         f"<code>{html_escape(str(entry[0])[:100])}</code>\n"

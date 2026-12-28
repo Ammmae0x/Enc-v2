@@ -987,18 +987,30 @@ def estimate_job_seconds(
     measured = _bucket_prediction(duration, size_bytes, codec, height, preset=preset)
     if measured is not None:
         predicted, approximate = measured
-        return max(10.0, predicted + avg_overhead), approximate
+        estimate = predicted + avg_overhead
+        if math.isfinite(estimate):
+            return max(10.0, estimate), approximate
     if duration > 0.0:
-        # Specific preset and codec buckets were already tried above.
-        ewma_rtf = lookup_speed_ewma_rtf(height=height)
-        if ewma_rtf is not None:
-            return max(10.0, (duration * ewma_rtf) + avg_overhead), False
+        # Even finite observations can overflow when multiplied or added.
+        # Try the next default bucket before falling back to global timings.
+        ewma = _get_history_mapping_fast("speed_ewma")
+        if ewma:
+            for rtf in _matching_speed_values(ewma, res_bucket_for_height(height), ("default",)):
+                estimate = duration * rtf + avg_overhead
+                if math.isfinite(estimate):
+                    return max(10.0, estimate), False
         if avg_rtf is not None:
-            return max(10.0, (duration * avg_rtf) + avg_overhead), False
-        return max(15.0, (duration * 0.85) + avg_overhead), True
+            estimate = duration * avg_rtf + avg_overhead
+            if math.isfinite(estimate):
+                return max(10.0, estimate), False
+        estimate = duration * 0.85 + avg_overhead
+        if math.isfinite(estimate):
+            return max(15.0, estimate), True
 
     if avg_job is not None:
-        return max(15.0, avg_job + avg_overhead), True
+        estimate = avg_job + avg_overhead
+        if math.isfinite(estimate):
+            return max(15.0, estimate), True
 
     return 180.0, True
 

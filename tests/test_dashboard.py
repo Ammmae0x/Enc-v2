@@ -15,6 +15,7 @@ from bot.web import api
 from bot.web.server import COOKIE, create_app
 from bot.workers.auto import transcode
 from bot.workers.handlers import settings
+from tests.dashboard_client import dashboard_post
 
 SECRET = "only-in-http-headers"
 AUTH = {"Authorization": "Bearer " + SECRET}
@@ -43,9 +44,9 @@ async def test_dashboard_login(client):
         response = await client.get(path)
         assert response.status == 401
         assert SECRET not in await response.text()
-    assert (await client.post("/api/queue/pause", json={})).status == 401
+    assert (await dashboard_post(client, "/api/queue/pause", json={})).status == 401
     assert SECRET not in await (await client.get("/login")).text()
-    reply = await client.post("/login", json={"token": SECRET})
+    reply = await dashboard_post(client, "/login", json={"token": SECRET})
     cookie = reply.cookies[COOKIE]
     assert (
         cookie["httponly"] and cookie["samesite"] == "Strict" and cookie.value != SECRET
@@ -53,42 +54,42 @@ async def test_dashboard_login(client):
     assert (await client.get("/")).status == 200
     assert (await client.post("/api/queue/pause", json={})).status == 403
     assert (
-        await client.post("/logout", headers={"X-Enc-Dashboard": "1"})
+        await dashboard_post(client, "/logout", headers={"X-Enc-Dashboard": "1"})
     ).status == 200
     assert (await client.get("/")).status == 401
 
 
 async def test_login_limit(client):
     for _ in range(5):
-        assert (await client.post("/login", json={"token": "bad"})).status == 401
-    assert (await client.post("/login", json={"token": "bad"})).status == 429
+        assert (await dashboard_post(client, "/login", json={"token": "bad"})).status == 401
+    assert (await dashboard_post(client, "/login", json={"token": "bad"})).status == 429
 
 
 async def test_login_origin_reverse_proxy(client, monkeypatch):
     monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/login",
             json={"token": SECRET},
             headers={"Origin": "https://evil.example"},
         )
     ).status == 403
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/login",
             json={"token": SECRET},
             headers={
-                "X-Forwarded-Host": "dash.up.railway.app:8443, internal.proxy:8080",
+                "X-Forwarded-Host": "dash.up.railway.app, internal.proxy:8080",
                 "Origin": "https://internal.proxy:8080",
             },
         )
     ).status == 403
 
-    form_reply = await client.post(
+    form_reply = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
         headers={
-            "Host": "dash.up.railway.app:8080",
+            "Host": "dash.up.railway.app",
             "Origin": "https://dash.up.railway.app",
         },
         allow_redirects=False,
@@ -97,17 +98,17 @@ async def test_login_origin_reverse_proxy(client, monkeypatch):
     assert form_reply.headers["Location"] == "/"
     assert COOKIE in form_reply.cookies
 
-    forwarded_reply = await client.post(
+    forwarded_reply = await dashboard_post(client,
         "/login",
         json={"token": SECRET},
         headers={
-            "X-Forwarded-Host": "dash.up.railway.app:8443, internal.proxy:8080",
+            "X-Forwarded-Host": "dash.up.railway.app, internal.proxy:8080",
             "Origin": "https://dash.up.railway.app",
         },
     )
     assert forwarded_reply.status == 200
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/logout",
             headers={
                 "X-Forwarded-Host": "dash.up.railway.app",
@@ -117,7 +118,7 @@ async def test_login_origin_reverse_proxy(client, monkeypatch):
         )
     ).status == 403
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/logout",
             headers={
                 "X-Forwarded-Host": "dash.up.railway.app",
@@ -128,11 +129,11 @@ async def test_login_origin_reverse_proxy(client, monkeypatch):
     ).status == 200
 
 
-async def test_login_null_origin_allowed_but_api_rejected(client):
-    reply = await client.post(
+async def test_same_origin_login_and_null_api_rejected(client):
+    reply = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
-        headers={"Origin": "null"},
+        headers={},
         allow_redirects=False,
     )
     assert reply.status == 303
@@ -140,7 +141,7 @@ async def test_login_null_origin_allowed_but_api_rejected(client):
     assert "Set-Cookie" in reply.headers
     assert COOKIE in reply.cookies
 
-    api_reply = await client.post(
+    api_reply = await dashboard_post(client,
         "/api/queue/pause",
         json={},
         headers={"Origin": "null", "X-Enc-Dashboard": "1"},
@@ -148,7 +149,7 @@ async def test_login_null_origin_allowed_but_api_rejected(client):
     assert api_reply.status == 403
     assert not _bot.paused
 
-    logout_reply = await client.post(
+    logout_reply = await dashboard_post(client,
         "/logout",
         headers={"Origin": "null", "X-Enc-Dashboard": "1"},
     )
@@ -177,7 +178,7 @@ async def test_unauthenticated_html_root_redirects_to_login(client):
     assert json_root.status == 401
     assert await json_root.json() == {"error": "Unauthorized"}
 
-    assert (await client.post("/login", json={"token": SECRET})).status == 200
+    assert (await dashboard_post(client, "/login", json={"token": SECRET})).status == 200
     authed_root = await client.get(
         "/", headers=browser_headers, allow_redirects=False
     )
@@ -190,7 +191,7 @@ async def test_queue(client, monkeypatch):
 
     async def change(action, body=None):
         return (
-            await client.post("/api/queue/" + action, headers=AUTH, json=body or {})
+            await dashboard_post(client, "/api/queue/" + action, headers=AUTH, json=body or {})
         ).status
 
     snapshot = await (await client.get("/api/queue", headers=AUTH)).json()
@@ -266,7 +267,7 @@ async def test_overview_and_history(client, monkeypatch):
 async def test_settings(client):
     async def change(obj, route=""):
         return (
-            await client.post("/api/settings" + route, headers=AUTH, json=obj)
+            await dashboard_post(client, "/api/settings" + route, headers=AUTH, json=obj)
         ).status
 
     response = await client.get("/api/settings", headers=AUTH)
@@ -299,9 +300,9 @@ async def test_quarantine(client, monkeypatch, action):
     assert "job_entry" not in data["items"][0]
     body = {"id": data["items"][0]["id"], "revision": data["revision"], "confirm": True}
     path = "/api/quarantine/" + action
-    assert (await client.post(path, headers=AUTH, json=body)).status == 200
+    assert (await dashboard_post(client, path, headers=AUTH, json=body)).status == 200
     assert (qid in _bot.queue) == (action == "replay")
-    assert (await client.post(path, headers=AUTH, json=body)).status == 409
+    assert (await dashboard_post(client, path, headers=AUTH, json=body)).status == 409
 
 
 async def test_lifecycle(monkeypatch):
@@ -350,7 +351,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
 
     # Protected slot 0 cannot move or change preset
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/move",
             headers=AUTH,
             json={"id": snap["items"][0]["id"], "direction": "down", "revision": snap["revision"]},
@@ -358,7 +359,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
     ).status == 409
     # Slot 1 cannot move up above protected slot 0
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/move",
             headers=AUTH,
             json={"id": snap["items"][1]["id"], "direction": "up", "revision": snap["revision"]},
@@ -366,7 +367,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
     ).status == 409
     # Invalid direction returns 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/move",
             headers=AUTH,
             json={"id": snap["items"][1]["id"], "direction": "sideways", "revision": snap["revision"]},
@@ -375,7 +376,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
 
     # Move slot 1 down -> swaps (1, 1) and (1, 2)
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/move",
             headers=AUTH,
             json={"id": snap["items"][1]["id"], "direction": "down", "revision": snap["revision"]},
@@ -385,7 +386,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
 
     # Stale revision fails with 409
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/preset",
             headers=AUTH,
             json={"id": snap["items"][1]["id"], "preset": "fast720", "revision": snap["revision"]},
@@ -396,14 +397,14 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
     snap = await qsnap()
     target_id = snap["items"][1]["id"]
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/preset",
             headers=AUTH,
             json={"id": target_id, "preset": "nonexistent_preset", "revision": snap["revision"]},
         )
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/preset",
             headers=AUTH,
             json={"id": target_id, "preset": "fast720", "revision": snap["revision"]},
@@ -413,7 +414,7 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
 
     snap = await qsnap()
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/preset",
             headers=AUTH,
             json={"id": target_id, "preset": "", "revision": snap["revision"]},
@@ -424,20 +425,20 @@ async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
     # Clear idle queue requires confirm and valid revision, preserves active slot 0
     snap = await qsnap()
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/clear_idle",
             headers=AUTH,
             json={"revision": snap["revision"]},
         )
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/queue/clear_idle",
             headers=AUTH,
             json={"revision": snap["revision"] - 1, "confirm": True},
         )
     ).status == 409
-    res = await client.post(
+    res = await dashboard_post(client,
         "/api/queue/clear_idle",
         headers=AUTH,
         json={"revision": snap["revision"], "confirm": True},
@@ -452,7 +453,7 @@ async def test_autorules_endpoints(client):
     empty = await (await client.get("/api/autorules", headers=AUTH)).json()
     assert empty["total"] == 0 and empty["items"] == []
 
-    bad = await client.post(
+    bad = await dashboard_post(client,
         "/api/autorules/add",
         headers=AUTH,
         json={"spec": "invalid rule with no arrow"},
@@ -460,7 +461,7 @@ async def test_autorules_endpoints(client):
     assert bad.status == 400
     assert "error" in await bad.json()
 
-    r1 = await client.post(
+    r1 = await dashboard_post(client,
         "/api/autorules/add",
         headers=AUTH,
         json={"spec": "re:1080p -> preset=fast720"},
@@ -468,7 +469,7 @@ async def test_autorules_endpoints(client):
     assert r1.status == 200
     assert (await r1.json())["needs_probe"] is False
 
-    r2 = await client.post(
+    r2 = await dashboard_post(client,
         "/api/autorules/add",
         headers=AUTH,
         json={"spec": "category=anime -> preset=hevc720_railway"},
@@ -482,24 +483,24 @@ async def test_autorules_endpoints(client):
     assert listing["items"][1]["needs_probe"] is True
 
     assert (
-        await client.post("/api/autorules/delete", headers=AUTH, json={"index": 1})
+        await dashboard_post(client, "/api/autorules/delete", headers=AUTH, json={"index": 1})
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/autorules/delete",
             headers=AUTH,
             json={"index": 99, "confirm": True},
         )
     ).status == 404
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/autorules/delete",
             headers=AUTH,
             json={"index": 1, "revision": listing["revision"], "confirm": True},
         )
     ).status == 200
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/autorules/delete", headers=AUTH,
             json={"index": 1, "revision": listing["revision"], "confirm": True},
         )
@@ -517,13 +518,13 @@ async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
     assert any(p["name"] == "fast720" for p in snap["catalog"])
 
     # Activate built-in preset
-    act = await client.post(
+    act = await dashboard_post(client,
         "/api/presets/activate", headers=AUTH, json={"name": "fast720"}
     )
     assert act.status == 200
     assert (tmp_path / "ffmpeg.txt").is_file()
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/presets/activate", headers=AUTH, json={"name": "does_not_exist"}
         )
     ).status == 404
@@ -534,7 +535,7 @@ async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
         "validate_ffmpeg_template",
         AsyncMock(return_value=(False, 0.1, "Unknown encoder 'badcodec'")),
     )
-    bad_save = await client.post(
+    bad_save = await dashboard_post(client,
         "/api/presets/save",
         headers=AUTH,
         json={"name": "my_custom", "command": 'ffmpeg -i "{}" -c:v badcodec "{}"'},
@@ -548,7 +549,7 @@ async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
         "validate_ffmpeg_template",
         AsyncMock(return_value=(True, 0.2, "Validated in 0.20s")),
     )
-    ok_save = await client.post(
+    ok_save = await dashboard_post(client,
         "/api/presets/save",
         headers=AUTH,
         json={
@@ -563,19 +564,19 @@ async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
 
     # Delete requires confirm=True
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/presets/delete", headers=AUTH, json={"name": "my_custom"}
         )
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/presets/delete",
             headers=AUTH,
             json={"name": "my_custom", "confirm": True},
         )
     ).status == 200
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/presets/delete",
             headers=AUTH,
             json={"name": "my_custom", "confirm": True},
@@ -683,19 +684,19 @@ async def test_quarantine_bulk_actions(client, monkeypatch):
     assert "job_entry" not in q["items"][0]
 
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/quarantine/replay_all", headers=AUTH, json={"revision": q["revision"]}
         )
     ).status == 400
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/quarantine/replay_all",
             headers=AUTH,
             json={"revision": "stale", "confirm": True},
         )
     ).status == 409
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/quarantine/replay_all",
             headers=AUTH,
             json={"revision": q["revision"], "confirm": True},
@@ -710,7 +711,7 @@ async def test_quarantine_bulk_actions(client, monkeypatch):
     )
     q2 = await (await client.get("/api/quarantine", headers=AUTH)).json()
     assert (
-        await client.post(
+        await dashboard_post(client,
             "/api/quarantine/clear_all",
             headers=AUTH,
             json={"revision": q2["revision"], "confirm": True},
@@ -733,7 +734,7 @@ async def test_ops_logs_cleanup_and_backup_download(client, monkeypatch):
     assert ops_snap["uptime_seconds"] >= 0
 
     assert (
-        await client.post("/api/ops/clear_errors", headers=AUTH, json={})
+        await dashboard_post(client, "/api/ops/clear_errors", headers=AUTH, json={})
     ).status == 200
     after_clear = await (await client.get("/api/ops", headers=AUTH)).json()
     assert after_clear["error_count"] == 0 and after_clear["errors"] == []
@@ -744,7 +745,7 @@ async def test_ops_logs_cleanup_and_backup_download(client, monkeypatch):
     monkeypatch.setattr(
         os_utils, "cleanup_safe_temp_files", lambda age=3600.0: (1, 1048576)
     )
-    clean_res = await client.post("/api/ops/cleanup", headers=AUTH, json={})
+    clean_res = await dashboard_post(client, "/api/ops/cleanup", headers=AUTH, json={})
     assert clean_res.status == 200
     clean_body = await clean_res.json()
     assert clean_body["files_removed"] == 3
@@ -763,10 +764,10 @@ async def test_ops_logs_cleanup_and_backup_download(client, monkeypatch):
 
 
 async def test_csrf_origin_null_rejected_on_new_post_routes(client):
-    login_res = await client.post(
+    login_res = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
-        headers={"Origin": "null"},
+        headers={},
         allow_redirects=False,
     )
     assert login_res.status == 303 and COOKIE in login_res.cookies
@@ -785,7 +786,7 @@ async def test_csrf_origin_null_rejected_on_new_post_routes(client):
         "/api/ops/clear_errors",
         "/api/ops/cleanup",
     ):
-        r_null = await client.post(
+        r_null = await dashboard_post(client,
             path,
             json={},
             headers={"Origin": "null", "X-Enc-Dashboard": "1"},
@@ -802,10 +803,10 @@ async def test_public_login_assets_and_strict_csp(client):
         csp = res.headers.get("Content-Security-Policy", "")
         assert "default-src 'self'" in csp
         assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
-    reply = await client.post(
+    reply = await dashboard_post(client,
         "/login",
         data={"token": SECRET},
-        headers={"Origin": "null", "Accept": "application/json"},
+        headers={"Accept": "application/json"},
     )
     assert reply.status == 200
     assert await reply.json() == {"ok": True}

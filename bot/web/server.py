@@ -7,13 +7,13 @@ import json
 import os
 import re
 import time
-from collections import OrderedDict
 from pathlib import Path
 
 from aiohttp import web
 
 from . import api, media, ops
 from .auth import KEY, Auth, digest
+from .security import ACTOR, ROLE, TARGET, Audit, Budgets, check_write, opaque
 
 ROOT = Path(__file__).parent
 COOKIE = "enc_session"
@@ -49,6 +49,11 @@ JS_MODULES = frozenset(
         "views/history.js",
         "views/ops.js",
         "views/overview.js",
+        "views/queue_job.js",
+        "views/queue_controls.js",
+        "views/history_media.js",
+        "views/studio_compare.js",
+        "views/cockpit.js",
         "views/queue.js",
         "views/rss.js",
         "views/settings.js",
@@ -59,11 +64,12 @@ JS_MODULES = frozenset(
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 TELEGRAM_WEBAPP_CSP = (
-    "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+    "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; "
     "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; "
     "base-uri 'none'; form-action 'self'"
 )
@@ -73,7 +79,7 @@ def _security_headers() -> dict[str, str]:
     from .telegram_webapp import is_enabled as tg_webapp_enabled
 
     if tg_webapp_enabled():
-        return {**SECURITY_HEADERS, "Content-Security-Policy": TELEGRAM_WEBAPP_CSP}
+        return {**SECURITY_HEADERS, "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": TELEGRAM_WEBAPP_CSP}
     return SECURITY_HEADERS
 
 
@@ -229,46 +235,24 @@ def _is_secure_request(request) -> bool:
 
 
 def _allowed_origins(request):
-    hosts = set()
-    for raw in (request.host, request.url.host):
-        host = (raw or "").strip().lower()
-        if host:
-            hosts.add(host)
-            if ":" in host and not host.startswith("[") and host.count(":") > 1:
-                hosts.add(f"[{host}]")
-    rw_host = _railway_public_host()
-    if rw_host:
-        hosts.add(rw_host)
+    host = request.host.lower()
     if _trust_forwarded_headers(request):
-        forwarded = (
-            request.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip().lower()
-        )
-        if forwarded:
-            hosts.add(forwarded)
-            if forwarded.startswith("["):
-                end = forwarded.find("]")
-                if end != -1 and len(forwarded) > end + 1 and forwarded[end + 1] == ":":
-                    hosts.add(forwarded[: end + 1])
-            elif forwarded.count(":") == 1:
-                host_only = forwarded.split(":", 1)[0].strip()
-                if host_only:
-                    hosts.add(host_only)
-    xf_proto = _forwarded_proto(request)
-    schemes = (xf_proto,) if xf_proto else ("https", "http")
-    return {f"{scheme}://{host}" for host in hosts for scheme in schemes}
+        host = (request.headers.get("X-Forwarded-Host", "").split(",")[0].strip().lower() or host)
+    secure = _is_secure_request(request) or (not _forwarded_proto(request) and host.split(":")[0].endswith(".railway.app"))
+    scheme = "https" if secure else "http"
+    host = host.removesuffix(":443" if secure else ":80")
+    return {f"{scheme}://{host}"}
 
 
 def create_app(token=""):
     secret = (token or "").encode()
     state = Auth()
-    requests = OrderedDict()
-    polls = OrderedDict()
+    budgets = Budgets()
+    audit = Audit()
 
     def current(request):
         return digest(request.cookies.get(COOKIE, ""))
 
-    attempts = OrderedDict()
-    bearer_attempts = OrderedDict()
     active_streams: dict[asyncio.Event, str] = state.streams
     shutdown_event = asyncio.Event()
     overview_sampler = _OverviewSampler()
@@ -280,45 +264,28 @@ def create_app(token=""):
             and hmac.compare_digest(value.encode(), secret)
         )
 
-    def _record_failure(bucket: OrderedDict, key: str, now: float, limit=5) -> bool:
-        since, count = bucket.get(key, (now, 0))
-        if now - since >= 60:
-            since, count = now, 0
-        if count >= limit:
-            bucket.move_to_end(key)
-            return True
-        bucket[key] = (since, count + 1)
-        bucket.move_to_end(key)
-        if len(bucket) > 1024:
-            bucket.popitem(last=False)
-        return False
-
-    def _is_rate_limited(bucket: OrderedDict, key: str, now: float) -> bool:
-        since, count = bucket.get(key, (now, 0))
-        return now - since < 60 and count >= 5
-
     @web.middleware
     async def security(request, handler):
         try:
-            # A bearer token must not bypass the WebView exception's path boundary.
-            if not (
-                request.method == "POST"
-                and request.path in ("/login", "/login/otp")
-            ) and (request.headers.get("Origin", "").strip().lower() == "null"):
+            write = request.method in ("POST", "PUT", "PATCH", "DELETE")
+            if write:
+                check_write(request.headers, _allowed_origins(request))
+            elif request.headers.get("Origin", "").lower() == "null":
                 raise web.HTTPForbidden()
             auth = request.headers.get("Authorization", "")
             has_bearer_hdr = auth.startswith("Bearer ")
             bearer = False
             key = _client_rate_limit_key(request)
-            now = time.monotonic()
             public = request.path in PUBLIC_PATHS
+            if write and public:
+                request[ACTOR], request[ROLE] = opaque(key), "anonymous"
             if has_bearer_hdr:
-                if not public and _is_rate_limited(bearer_attempts, key, now):
-                    raise web.HTTPTooManyRequests()
+                if not public:
+                    budgets.check("bearer", key, spend=False)
                 raw_bearer = auth[7:]
                 if matches(raw_bearer):
                     bearer = True
-                    bearer_attempts.pop(key, None)
+                    budgets.rows.pop(("bearer", key), None)
                 elif not public:
                     from . import rbac as _rbac
 
@@ -332,14 +299,13 @@ def create_app(token=""):
                         key_info = None
                     if key_info is not None:
                         perm = _rbac.required_permission(request.method, request.path)
-                        if not _rbac.role_allows(key_info["role"], perm):
+                        if not write and not _rbac.role_allows(key_info["role"], perm):
                             raise web.HTTPForbidden()
                         bearer = True
                         request[RBAC_KEY] = key_info
-                        bearer_attempts.pop(key, None)
+                        budgets.rows.pop(("bearer", key), None)
                     else:
-                        if _record_failure(bearer_attempts, key, now):
-                            raise web.HTTPTooManyRequests()
+                        budgets.check("bearer", key)
                         raise web.HTTPUnauthorized()
             sid = current(request)
             if not public and not bearer and not await state.touch(sid):
@@ -352,29 +318,18 @@ def create_app(token=""):
                 else:
                     raise web.HTTPUnauthorized()
             else:
-                if request.method == "POST" and not bearer:
-                    origin = request.headers.get("Origin")
-                    origin_lower = origin.strip().lower() if origin else ""
-                    if (
-                        origin_lower
-                        and not (
-                            request.path in ("/login", "/login/otp")
-                            and origin_lower == "null"
-                        )
-                        and origin_lower not in _allowed_origins(request)
-                    ):
+                if write and not public:
+                    from . import rbac as _rbac
+
+                    info = request.get(RBAC_KEY) or {}
+                    role = info.get("role", "owner")
+                    actor = opaque(info.get("id") or ("master" if bearer else sid))
+                    request[ACTOR], request[ROLE] = actor, role
+                    if not _rbac.role_allows(role, _rbac.required_permission(request.method, request.path)):
                         raise web.HTTPForbidden()
-                    # Custom headers require a successful CORS preflight from foreign origins.
-                    if (
-                        (not public or request.path in ("/login/request_code", "/api/auth/telegram"))
-                        and request.headers.get("X-Enc-Dashboard") != "1"
-                        and not (
-                            request.path == "/login/request_code"
-                            and origin_lower
-                            and origin_lower in _allowed_origins(request)
-                        )
-                    ):
-                        raise web.HTTPForbidden()
+                    costly = any(part in request.path for part in ("bulk", "backup", "probe", "test", "upload", "rss/check", "reclaim"))
+                    for scope, principal in (("ip", key), ("actor", actor)):
+                        budgets.check((scope, costly), principal, 12 if costly else 120)
                 if handler is media.telegram:
                     task = asyncio.current_task()
                     state.media_requests[task] = ("" if bearer else sid, request.transport)
@@ -398,6 +353,10 @@ def create_app(token=""):
             response = web.json_response({"error": "Invalid request"}, status=400)
         except (RuntimeError, OSError):
             response = web.json_response({"error": "Operation unavailable"}, status=503)
+        if ACTOR in request:
+            audit.record(request, response.status)
+        if response.status == 429:
+            response.headers.setdefault("Retry-After", "60")
         if not response.prepared:
             for hdr, val in _security_headers().items():
                 response.headers.setdefault(hdr, val)
@@ -408,54 +367,49 @@ def create_app(token=""):
 
     async def login(request):
         key = _client_rate_limit_key(request)
-        now = time.monotonic()
-        if _record_failure(attempts, key, now):
-            raise web.HTTPTooManyRequests()
+        budgets.check("login", key)
         form = request.content_type == "application/x-www-form-urlencoded"
         body = await request.post() if form else await json_body(request)
         if not state.consume(body.get("code")) and not matches(body.get("token")):
             raise web.HTTPUnauthorized()
-        attempts.pop(key, None)
+        budgets.rows.pop(("login", key), None)
         return await issue(
             request,
             body.get("remember") is True or (form and body.get("remember") == "true"),
             form,
         )
 
-    ip_code_cooldown: OrderedDict[str, float] = OrderedDict()
-
     async def request_code(request):
-        now = time.monotonic()
-        key = _client_rate_limit_key(request)
-        ip_next = ip_code_cooldown.get(key, 0.0)
-        if (
-            _record_failure(requests, key, now)
-            or now < ip_next
-            or now < state.next_request
-        ):
-            raise web.HTTPTooManyRequests()
-        challenge_id = await state.send(True)
-        done_now = time.monotonic()
-        state.next_request = done_now + 30
-        ip_code_cooldown[key] = done_now + 30
-        ip_code_cooldown.move_to_end(key)
-        if len(ip_code_cooldown) > 1024:
-            ip_code_cooldown.popitem(last=False)
+        budgets.check("otp", _client_rate_limit_key(request))
+        remaining = state.next_request - time.monotonic()
+        if remaining > 0:
+            raise web.HTTPTooManyRequests(headers={"Retry-After": str(int(min(30, remaining)) + 1)})
+        # Reserve before yielding to Telegram. Release immediately on failure.
+        state.next_request = float("inf")
+        try:
+            challenge_id = await state.send(True)
+        except BaseException:
+            state.next_request = 0
+            raise
+        state.next_request = time.monotonic() + 30
         return web.json_response({"ok": True, "challenge_id": challenge_id})
 
     async def poll(request):
         # The browser polls 24 times per minute while waiting for approval.
-        if _record_failure(polls, _client_rate_limit_key(request), time.monotonic(), limit=60):
-            raise web.HTTPTooManyRequests()
+        budgets.check("poll", _client_rate_limit_key(request), 60)
         state.prune()
-        key = digest(request.query.get("challenge_id", ""))[:24]
+        params = await json_body(request) if request.method == "POST" else request.query
+        challenge = params.get("challenge_id", "")
+        if not isinstance(challenge, str):
+            raise web.HTTPBadRequest()
+        key = digest(challenge)[:24]
         item = state.pending.get(key)
         if not item:
             raise web.HTTPGone()
         if not item["approved"]:
             return web.json_response({"ok": False}, status=202)
         del state.pending[key]
-        return await issue(request, request.query.get("remember") == "true", False)
+        return await issue(request, params.get("remember") in (True, "true"), False)
 
     async def telegram_login(request):
         from .telegram_webapp import is_enabled as tg_webapp_enabled
@@ -464,9 +418,7 @@ def create_app(token=""):
         if not tg_webapp_enabled():
             raise web.HTTPForbidden()
         key = _client_rate_limit_key(request)
-        now = time.monotonic()
-        if _record_failure(attempts, key, now):
-            raise web.HTTPTooManyRequests()
+        budgets.check("login", key)
         body = await json_body(request)
         init_data = body.get("init_data")
         try:
@@ -475,7 +427,7 @@ def create_app(token=""):
             raise web.HTTPForbidden() from exc
         except ValueError as exc:
             raise web.HTTPUnauthorized() from exc
-        attempts.pop(key, None)
+        budgets.rows.pop(("login", key), None)
         return await issue(request, body.get("remember") is True, False, webapp=True)
 
     async def list_sessions(request):
@@ -537,8 +489,26 @@ def create_app(token=""):
         )
         return response
 
+    from .queue_bulk import Reviews
+    reviews = Reviews()
+
     async def mutation(request):
         payload = await json_body(request)
+        for field in ("id","job_id","host","key_id","review","revision"):
+            if field in payload:
+                request[TARGET] = opaque(payload[field])
+                break
+        if request.path == "/api/ops/host_health/reset":
+            from bot.utils.host_circuit_breaker import breaker
+
+            host = payload.get("host")
+            if not isinstance(host, str) or not host or len(host) > 253:
+                raise web.HTTPBadRequest()
+            return web.json_response({"ok": True, "reset": breaker.reset(host)})
+        if request.path == "/api/queue/bulk":
+            info = request.get(RBAC_KEY) or {}
+            actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
+            return web.json_response(await reviews.request(payload, actor, info.get("role","owner")))
         return web.json_response(await api.change(request.path, payload))
 
     async def restore(request):
@@ -546,6 +516,10 @@ def create_app(token=""):
 
     async def read(request):
         payload = await api.snapshot(request.path, request.query)
+        if request.path == "/api/ops":
+            payload = dict(payload, audit=list(audit.rows))
+        if request.path == "/api/overview" and request.get(RBAC_KEY):
+            payload = dict(payload, can_admin=request[RBAC_KEY]["role"] in ("admin","owner"))
         raw = getattr(payload, "serialized_bytes", None)
         if raw is not None:
             return web.Response(body=raw, content_type="application/json")
@@ -619,10 +593,18 @@ def create_app(token=""):
                     response.write(frame.encode("utf-8")), timeout=5.0
                 )
 
+            admin = not rbac_info or rbac_info["role"] in ("admin", "owner")
+
+            async def send_overview(data, frame):
+                if admin:
+                    await asyncio.wait_for(response.write(frame), timeout=5.0)
+                else:
+                    await _send("overview", dict(data, can_admin=False))
+
             ov, last_ov_key, ov_frame = await overview_sampler.read_bundle()
-            await asyncio.wait_for(response.write(ov_frame), timeout=5.0)
+            await send_overview(ov, ov_frame)
             last_ov_signal = time.monotonic()
-            init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
+            init_logs, last_log_seq = ops.live_logs_since(0, limit=250) if admin else ([], 0)
             await _send(
                 "logs", {"entries": init_logs, "seq": last_log_seq, "reset": True}
             )
@@ -652,11 +634,11 @@ def create_app(token=""):
                 ov, ov_key, ov_frame = await overview_sampler.read_bundle()
                 if ov_key != last_ov_key:
                     last_ov_key = ov_key
-                    await asyncio.wait_for(response.write(ov_frame), timeout=5.0)
+                    await send_overview(ov, ov_frame)
                     last_ov_signal = time.monotonic()
                 # The retained ring has 250 entries. Sending only the last 100
                 # would silently skip available messages during a burst.
-                new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=250)
+                new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=250) if admin else ([], last_log_seq)
                 if new_logs:
                     last_log_seq = next_seq
                     await _send(
@@ -706,15 +688,21 @@ def create_app(token=""):
         active_streams.clear()
         await overview_sampler.close()
         await state.close(app)
-        attempts.clear()
-        bearer_attempts.clear()
+        budgets.rows.clear()
+        audit.rows.clear()
+
+    async def headers_on_prepare(request, response):
+        for name, value in _security_headers().items():
+            response.headers.setdefault(name, value)
 
     app = web.Application(middlewares=[security], client_max_size=32768)
+    app.on_response_prepare.append(headers_on_prepare)
     app[KEY] = state
     app.on_startup.append(state.start)
     app.router.add_post("/login/request_code", request_code)
     app.router.add_post("/login/otp", login)
     app.router.add_get("/login/poll", poll)
+    app.router.add_post("/login/poll", poll)
     app.router.add_post("/api/auth/telegram", telegram_login)
     app.router.add_get("/api/auth/sessions", list_sessions)
     app.router.add_post("/api/auth/revoke", revoke)
@@ -871,7 +859,9 @@ def create_app(token=""):
         "queue/probe_url",
         "queue/sort",
         "queue/dedup",
+        "ops/host_health/reset",
         "queue/bulk_remove",
+        "queue/bulk",
         "queue/pause",
         "queue/pause_after_current",
         "queue/drain",

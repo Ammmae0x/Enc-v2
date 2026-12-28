@@ -5,6 +5,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from bot.utils import intel_settings, media_studio_pipeline, preprocess_studio
 from bot.web.server import create_app
+from tests.dashboard_client import dashboard_post
 
 SECRET = "m3-test-secret"
 AUTH = {"Authorization": f"Bearer {SECRET}"}
@@ -100,7 +101,7 @@ def test_audio_and_subtitle_hygiene_profiles():
 @pytest.mark.asyncio
 async def test_studio_plan_api_endpoint():
     async with TestClient(TestServer(create_app(SECRET))) as client:
-        res = await client.post(
+        res = await dashboard_post(client,
             "/api/studio/plan",
             headers={**AUTH, "Content-Type": "application/json"},
             json={

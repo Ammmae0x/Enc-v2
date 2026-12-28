@@ -836,7 +836,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             except Exception as _vfr_exc:
                 tc.LOGS.debug(f"[vfr_guard] Skipped (non-fatal): {_vfr_exc}")
 
-        if not ctx.smart_remuxed:
+        if (not ctx.smart_remuxed or ctx.policies.get("smart_audio_mode", "off") != "off") and not (
+            {"audio", "audio_codec", "audio_bitrate"} & set((_qmeta_cur or {}).get("explicit_fields") or ())
+        ):
             try:
                 from bot.utils.audio_utils import (
                     apply_smart_audio_policy,

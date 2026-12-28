@@ -1035,7 +1035,9 @@ class UploadPipelineManager:
                 detail_notes.append(f"✂️ Telegram Auto-Split: {upload_stage.telegram.part_count} parts")
             if ctx.dup_info:
                 detail_notes.append(f"♻️ History match: {ctx.dup_info.get('match_kind', '')}")
-            if ctx.smart_remuxed:
+            if (ctx.lineage or {}).get("content_note"):
+                detail_notes.append(ctx.lineage["content_note"])
+            elif ctx.smart_remuxed:
                 detail_notes.append(f"⚡ Mode: Smart Remuxed ({ctx.smart_remux_note})")
             if ctx.hw_fallback_used:
                 detail_notes.append("🔄 Fallback: Software Encoder Retry")

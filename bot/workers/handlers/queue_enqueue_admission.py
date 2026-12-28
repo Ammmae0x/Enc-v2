@@ -337,7 +337,9 @@ def _attach_queue_meta(
     if qid is None:
         return
     try:
+        import time
         meta = dict(facade._bot.queue_meta.get(qid) or {})
+        meta.setdefault("enqueued_at", time.time())
         if media_seconds:
             meta["media_seconds"] = float(media_seconds)
         if size_bytes:

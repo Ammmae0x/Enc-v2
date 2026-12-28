@@ -74,7 +74,7 @@ async function stale() {
   Object.assign(env,{
     document:{getElementById:$},location:{search:""},clearTimeout:noop,
     setTimeout(fn,ms){if(ms===2500) poll=fn;},
-    fetch:path=>path.includes("/poll?") ? new Promise(resolve=>{finish=resolve;})
+    fetch:path=>path === "/login/poll" ? new Promise(resolve=>{finish=resolve;})
       : Promise.resolve({ok:true,json:async()=>({challenge_id:++id})}),
   });
   vm.runInContext(source("login.js"),env);

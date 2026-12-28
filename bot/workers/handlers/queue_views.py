@@ -187,7 +187,7 @@ async def listqueuep(event, args, client):
 # Bulk actions still resolve and validate against the live queue.
 _FILTER_PREVIEW_FIELDS = (
     "preset", "target_size_label", "target_size_bytes", "spoiler", "priority",
-    "size_bytes", "media_seconds", "codec", "height",
+    "size_bytes", "media_seconds", "codec", "height", "host_paused", "yt_url",
 )
 
 
@@ -231,6 +231,7 @@ async def qfilter_cmd(event, args, client=None):
             "• <code>size&gt;1.5G</code> / <code>size&lt;300M</code> — file size filter\n"
             "• <code>target:&lt;spec|any|none&gt;</code> — target size filter\n"
             "• <code>spoiler:on|off</code> — spoiler flag\n"
+            "• <code>host:example.org status:pending|paused</code> — host and state\n"
             "• <code>pri:high|normal|low</code> — priority lane\n"
             "• <code>range:50-120</code> — queue index range"
         )
@@ -303,7 +304,9 @@ async def qfilter_cmd(event, args, client=None):
     if len(matches) > 15:
         preview_lines.append(f"… and +{len(matches) - 15} more")
 
-    tok = register_qfilter_token(expr, user)
+    if len(matches) > 5000:
+        return await facade.reply_message(event, "Narrow the selection to at most 5000 jobs.", quote=True)
+    tok = register_qfilter_token(expr, user, (key for _, key, _ in matches))
     sz_txt = facade.hbs(total_bytes) if total_bytes > 0 else "N/A"
     eta_txt = _format_stdr(int(round(total_eta_s)))
     html = (
@@ -369,7 +372,7 @@ async def qfilter_callback(client, query):
         )
 
     ok, html, cnt = await facade._execute_bulk_queue_action(
-        act, info["expr"], actor_id=user_id
+        act, info["expr"], actor_id=user_id, reviewed_ids=info.get("ids")
     )
     toast = (
         f"{'Promoted' if act == 'top' else 'Removed'} {cnt} job(s)."

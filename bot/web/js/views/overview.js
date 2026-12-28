@@ -1,3 +1,4 @@
+import { cockpit } from "./cockpit.js";
 import { mutate } from "../api.js";
 import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
 import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
@@ -241,7 +242,7 @@ function renderOverview(d) {
  const activeCard = job ? liveCard(job, keepActive ? prior : null) : null;
  if (!job) stopProgressMotion("overview:active");
  if (activeCard && actionKey !== null) activeCard.setAttribute("data-overview-action-key", actionKey);
- const desired = [...(activeCard ? [activeCard] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
+ const desired = [...(activeCard ? [activeCard] : []), ...(d.governor ? [cockpit(root, d)] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
  // Remove obsolete telemetry, then insert new siblings around retained
  // controls instead of detaching the active card or health navigation.
  const keep = new Set(desired);

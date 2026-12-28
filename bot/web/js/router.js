@@ -1,3 +1,4 @@
+import { queueUrl } from "./views/queue_controls.js";
 import { req, reqSnapshot } from "./api.js";
 import { clearProgressMotion } from "./charts.js";
 import { LIVE, S, VIEWS, dashboardPrivacyProjection } from "./store.js";
@@ -87,6 +88,7 @@ const historyQueryParams = (includePage = true) => {
  return p;
 };
 const endpoint = () => {
+ if (S.view === "queue") return queueUrl();
  if (S.view === "live") return "/api/overview";
  if (S.view !== "history") return "/api/" + S.view;
  return "/api/history?" + historyQueryParams(true).toString();
@@ -339,7 +341,7 @@ async function refresh(conditionalQueue = false) {
   const queueToken = view === "queue" && conditionalQueue === true && !S.pendingViewScroll
    ? S.queueSnapshotToken : null;
   const path = endpoint();
-  const primaryRequest = reqSnapshot(queueToken ? path + "?since=" + encodeURIComponent(queueToken) : path, ctrl.signal);
+  const primaryRequest = reqSnapshot(queueToken ? path + (path.includes("?") ? "&since=" : "?since=") + encodeURIComponent(queueToken) : path, ctrl.signal);
   const chromeRequest = primaryOverview || freshStream ? Promise.resolve() :
    reqSnapshot("/api/overview", ctrl.signal).then(ov => {
     if (ov && S.seq === id && !ctrl.signal.aborted && S.sseOverviewVersion === streamVersion) updateChrome(ov);

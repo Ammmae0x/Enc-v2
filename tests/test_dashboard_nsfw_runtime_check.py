@@ -19,7 +19,7 @@ async def test_client():
 
 
 async def test_nsfw_test_endpoint_is_idle_only_and_does_not_enable_settings(test_client, monkeypatch):
-    auth = {"Authorization": "Bearer synthetic-api-token"}
+    auth = {"Authorization": "Bearer synthetic-api-token", "Origin": str(test_client.make_url("/").origin()), "X-Enc-Dashboard": "1"}
     monkeypatch.setattr(_bot, "nsfw_visual_mode", "off")
     monkeypatch.setattr(_bot, "content_classifier_mode", "off")
     monkeypatch.setattr(_bot, "queue", {"synthetic-pending": {}})

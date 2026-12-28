@@ -24,7 +24,14 @@ from bot.utils import (
     ui_utils,
 )
 from bot.web import api, auth, ops, server
-from bot.workers.handlers import manage_diag, manage_lifecycle, media_trim, queue_bulk, queue_enqueue
+from bot.workers.handlers import (
+    manage_diag,
+    manage_lifecycle,
+    media_trim,
+    queue_bulk,
+    queue_enqueue,
+)
+from tests.dashboard_client import dashboard_post
 
 
 def _owner_id() -> int:
@@ -172,13 +179,13 @@ async def test_f16_f17_f18_f21_f28_web_security_hardening(tmp_path, monkeypatch)
         assert server._is_secure_request(fake_req) is False
 
         # F-18: /login/request_code rejects Origin: null and does NOT lock cooldown if send() fails
-        r_null = await client.post("/login/request_code", headers={"Origin": "null"})
+        r_null = await dashboard_post(client, "/login/request_code", headers={"Origin": "null"})
         assert r_null.status == 403
         r_nocsrf = await client.post("/login/request_code")
         assert r_nocsrf.status == 403
         state = app[auth.KEY]
         monkeypatch.setattr(state, "send", AsyncMock(side_effect=RuntimeError("tg down")))
-        r_fail = await client.post("/login/request_code", headers={"X-Enc-Dashboard": "1"})
+        r_fail = await dashboard_post(client, "/login/request_code", headers={"X-Enc-Dashboard": "1"})
         assert r_fail.status == 503
         assert state.next_request == 0
 
@@ -192,7 +199,7 @@ async def test_f16_f17_f18_f21_f28_web_security_hardening(tmp_path, monkeypatch)
             b"--inner--\r\n"
             b"--outer--\r\n"
         )
-        r_mp = await client.post(
+        r_mp = await dashboard_post(client,
             "/api/backup/restore",
             data=raw_mp,
             headers={
@@ -206,7 +213,7 @@ async def test_f16_f17_f18_f21_f28_web_security_hardening(tmp_path, monkeypatch)
         old_ver = _bot.queue_version
         try:
             _bot.queue_version = 1
-            r_rev = await client.post(
+            r_rev = await dashboard_post(client,
                 "/api/queue/clear_idle",
                 json={"confirm": True, "revision": True},
                 headers={"Authorization": "Bearer secret-tok"},

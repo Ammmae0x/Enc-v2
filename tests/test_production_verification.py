@@ -171,7 +171,7 @@ async def test_production_trigger_reaches_screenshot_hook(sample_video_path, tmp
     generate_called = False
     gallery_called = False
 
-    async def fake_generate_screenshots(video_path, title=None, count=10, work_dir=None):
+    async def fake_generate_screenshots(video_path, title=None, count=10, work_dir=None, *, low_memory=False):
         nonlocal generate_called
         generate_called = True
         assert "encode" in video_path or "deterministic" in video_path

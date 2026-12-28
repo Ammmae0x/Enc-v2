@@ -272,7 +272,7 @@ def record_event(
                 "saved_pct",
                 "source_chat",
                 "source_msg",
-                "adaptive_mode",
+                "adaptive_mode", "smart_skip_reason", "estimated_savings_pct", "content_complexity",
                 "gallery_outcome",
                 *RAM_FIELDS,
             ):

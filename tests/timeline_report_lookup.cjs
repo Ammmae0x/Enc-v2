@@ -17,7 +17,7 @@ const env = vm.createContext({
  btn: (label,click) => Object.assign(el("button", "", label),{click}),
  req: async url => {throw new Error("Unexpected direct request: "+url);},
  reqSnapshot: (url, signal) => new Promise((resolve,reject)=>requested.push({url,signal,resolve,reject})),
- AbortController, encodeURIComponent,
+ AbortController, encodeURIComponent, fmtTime:value=>"time:"+value,
 });
 vm.runInContext(source.slice(source.indexOf("async function openTimelineModal("), source.indexOf("async function openWrappedModal(")), env);
 const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"],preset:"preset-b",crf:27}, events:[
@@ -74,4 +74,17 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  const direct=env.openTimelineModal("job");
  requested[5].resolve(data);
  assert.match(texts(await direct),/999ms/,"explicit whole job identity still shows all events");
+ const unavailable=env.openTimelineModal("first/id");
+ requested[6].resolve({enabled:true,available:false,items:[]});
+ const unavailableDialog=await unavailable;
+ assert.match(texts(unavailableDialog),/temporarily unavailable/i);
+ const recover=descendants(unavailableDialog).find(n=>n.text==="Retry");
+ assert.ok(recover);
+ const retrying=recover.click();
+ requested[7].resolve({enabled:true,available:true,items:[{...data.items[0],events:[
+  null,{stage:"delivered",history_id:"first/id",duration_ms:10,ts:1234}
+ ]}]});
+ await retrying;
+ assert.match(texts(unavailableDialog),/time:1234/);
+ assert.doesNotMatch(texts(unavailableDialog),/undefined|—ms/);
 })().catch(error => {console.error(error); process.exitCode=1;});

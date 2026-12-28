@@ -1,7 +1,7 @@
 """Run two isolated local test partitions within one hosted CI job.
 
-The repository's tracked snapshot is copied without checkout credentials or
-generated state. Each worker uses its own cwd and the same test interpreter.
+Each worker gets an independent local clone with fresh Git configuration,
+no remotes or checkout credentials, and no generated state. Each worker uses its own cwd and the same test interpreter.
 The existing shard collector remains the authority for test selection.
 """
 from __future__ import annotations
@@ -12,7 +12,6 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tarfile
 import tempfile
 from typing import BinaryIO
 
@@ -23,17 +22,27 @@ def worker_indices(index: int, count: int) -> tuple[int, int]:
     return (2 * index - 1, 2 * index)
 
 
-def snapshot(source: Path, archive: Path, roots: list[Path]) -> None:
-    # Only tracked files from the tested commit; no .git, environment files
-    # created at runtime, or untracked output from the strict test stage.
-    subprocess.run(
-        ["git", "archive", "--format=tar", "-o", str(archive), "HEAD"],
-        cwd=source, check=True,
-    )
+def snapshot(source: Path, roots: list[Path]) -> None:
+    # A local clone keeps revision-dependent tests on the same code path as
+    # normal checkout. It creates fresh local config rather than copying
+    # the source checkout's config, hooks, or untracked/generated files.
+    # Use a local-path pack transfer (no network) rather than hardlinking
+    # or sharing writable Git state; match the hosted shallow checkout.
+    source = source.resolve()
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=source, text=True,
+    ).strip()
     for root in roots:
-        root.mkdir()
-        with tarfile.open(archive, "r") as stream:
-            stream.extractall(root, filter="data")
+        subprocess.run(
+            ["git", "clone", "--no-local", "--depth", "1", "--no-checkout",
+             "--no-tags", "--quiet", "--", str(source), str(root)],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "checkout", "--detach", "--quiet", revision], cwd=root, check=True,
+        )
+        # The clone needs Git metadata, not a remote or credentials.
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=root, check=True)
         (root / "temp").mkdir(exist_ok=True)
 
 
@@ -68,7 +77,7 @@ def run(index: int, count: int, pytest_args: list[str]) -> int:
         workspace = Path(location)
         roots = [workspace / f"worker-{i}" for i in indices]
         logs = [workspace / f"worker-{i}.log" for i in indices]
-        snapshot(source, workspace / "source.tar", roots)
+        snapshot(source, roots)
         print(f"CI runner shard {index}/{count}: isolated local partitions {indices}", flush=True)
         try:
             for root, log, worker in zip(roots, logs, indices, strict=True):

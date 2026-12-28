@@ -27,7 +27,7 @@ from pathlib import Path
 import sys
 assert Path.cwd() == Path(os.environ["GITHUB_WORKSPACE"])
 assert Path("tracked.txt").read_text() == "source"
-assert not Path(".git").exists() and not Path("untracked.txt").exists()
+assert Path(".git").is_dir() and not Path("untracked.txt").exists()
 assert Path("temp").is_dir()
 index = int(sys.argv[sys.argv.index("--index") + 1])
 count = int(sys.argv[sys.argv.index("--count") + 1])
@@ -45,6 +45,10 @@ sys.exit(5 if os.environ.get("FAIL_WORKER") == str(index) else 0)
         ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
          "commit", "-qm", "fixture"], cwd=root, check=True,
     )
+    subprocess.run(
+        ["git", "config", "--local", "http.https://example.invalid/.extraheader", "Authorization: synthetic"],
+        cwd=root, check=True,
+    )
     (root / "untracked.txt").write_text("must not be copied")
     monkeypatch.chdir(root)
     return root
@@ -59,10 +63,17 @@ def test_worker_indices_cover_all_partitions_once():
 
 def test_snapshot_isolated_and_tracked_only(repo, tmp_path):
     roots = [tmp_path / "a", tmp_path / "b"]
-    snapshot(repo, tmp_path / "source.tar", roots)
+    snapshot(repo, roots)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo)
     for root in roots:
         assert (root / "tracked.txt").read_text() == "source"
-        assert not (root / ".git").exists()
+        assert (root / ".git").is_dir()
+        assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root) == revision
+        assert subprocess.check_output(["git", "remote"], cwd=root) == b""
+        assert subprocess.run(
+            ["git", "config", "--local", "--get", "http.https://example.invalid/.extraheader"],
+            cwd=root, capture_output=True,
+        ).returncode == 1
         assert not (root / "untracked.txt").exists()
         assert (root / "temp").is_dir()
     (roots[0] / "temp" / "collision").touch()

@@ -670,24 +670,11 @@ async def generate_screenshots(
     file_counter = len(target_timestamps)
     completed = False
     max_conc = 1 if low_memory else _helper_screenshot_threads_and_conc()[1]
-    extract_sem = asyncio.Semaphore(max_conc)
+    # In a serial RAM budget, a badge must finish before the next decoder starts.
+    frame_sem = asyncio.Semaphore(max_conc)
 
     try:
-        # Phase 1: bounded parallel primary frame extraction (strictly sequential when low_memory=True)
-        async def _extract_primary(
-            slot_idx: int, ts_val: float
-        ) -> tuple[float, str | None]:
-            out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}{name_suffix}.jpg")
-            # Own the destination before a cancellation can interrupt its atomic publication.
-            planned_paths.append(out_jpg)
-            slot_extract, slot_hits = _make_slot_extractor()
-            async with extract_sem:
-                ok, ts_val = await select_frame(
-                    slot_extract,
-                    ts_val,
-                    dur,
-                    out_jpg,
-                )
+        async def _finalize_primary(ok, ts_val, out_jpg, slot_hits):
             if slot_hits[0] > 0:
                 if not ok:
                     extract_stats["blank_rejects"] += slot_hits[0]
@@ -702,6 +689,27 @@ async def generate_screenshots(
                     )
                 return (ts_val, out_jpg)
             return (ts_val, None)
+
+        # Phase 1: bounded parallel primary frame extraction (strictly sequential when low_memory=True)
+        async def _extract_primary(
+            slot_idx: int, ts_val: float
+        ) -> tuple[float, str | None]:
+            out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}{name_suffix}.jpg")
+            # Own the destination before a cancellation can interrupt its atomic publication.
+            planned_paths.append(out_jpg)
+            slot_extract, slot_hits = _make_slot_extractor()
+            async with frame_sem:
+                ok, ts_val = await select_frame(
+                    slot_extract,
+                    ts_val,
+                    dur,
+                    out_jpg,
+                )
+                if max_conc == 1:
+                    return await _finalize_primary(ok, ts_val, out_jpg, slot_hits)
+            # Higher-RAM parallel mode retains the existing overlap and
+            # bounded badge worker pool for throughput.
+            return await _finalize_primary(ok, ts_val, out_jpg, slot_hits)
 
         primary_tasks = [
             asyncio.create_task(_extract_primary(idx, ts))
@@ -763,7 +771,7 @@ async def generate_screenshots(
                 planned_paths.append(alt_jpg)
 
                 slot_extract, slot_hits = _make_slot_extractor()
-                async with extract_sem:
+                async with frame_sem:
                     alt_success, alt_ts = await select_frame(
                         slot_extract,
                         alt_ts,

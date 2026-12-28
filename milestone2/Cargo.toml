@@ -1,0 +1,27 @@
+[workspace]
+members = ["."]
+resolver = "3"
+[package]
+name="enc-state"
+version="0.2.0"
+edition="2024"
+publish=false
+[dependencies]
+anyhow="1"
+tokio={version="1",features=["macros","rt","time","sync"]}
+serde={version="1",features=["derive"]}
+serde_json={version="1",features=["arbitrary_precision"]}
+sqlx={version="0.8.6",default-features=false,features=["sqlite","runtime-tokio"]}
+mongodb={version="3.4",default-features=false,features=["compat-3-0-0","rustls-tls","dns-resolver"]}
+sha2="0.10"
+regex="1"
+shlex="2"
+unicode-casefold="0.2"
+url="2"
+futures-util="0.3"
+[dev-dependencies]
+tempfile="3"
+[profile.dev]
+debug=0
+[profile.release]
+strip=true

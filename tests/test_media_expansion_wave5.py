@@ -97,9 +97,9 @@ def test_wave5_registry_disjoint_valid_hostnames_and_counts():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3073
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3774
     assert len(mr.TIER1_TUBE_DOMAINS) == 129
-    assert len(mr.TIER2_TUBE_DOMAINS) == 495
+    assert len(mr.TIER2_TUBE_DOMAINS) == 1196
     assert len(mr.TIER3_KVS_DOMAINS) == 113
     assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
     assert len(mr.TIER5_FILEHOST_DOMAINS) == 55
@@ -153,7 +153,7 @@ def test_wave5_mirror_map_flat_and_filehost_sync():
             assert target not in mr._MIRROR_MAP or mr._MIRROR_MAP[target] == target, (
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
-    assert len(mr._MIRROR_MAP) == 309
+    assert len(mr._MIRROR_MAP) == 317
 
     for domain in ("xhaccess.com", "xhamster.me", "xhamster.org"):
         assert mr.canonicalize_mirror_host(domain) == "xhamster.com"
@@ -265,13 +265,13 @@ def test_wave5_generic_player_extraction_configs_and_ranking():
 
 
 def test_wave5_kvs_fallback_and_required_referer_domains():
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 350
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 1043
     for host in ("daftsex.porn", "hornyfap.com", "pornorama.com", "xdporn.com"):
         assert host in ea._KVS_FALLBACK_DOMAINS
         assert host in mr.ALL_EXTRACTOR_DOMAINS
         assert ea.KvsHtml5AdapterIE.suitable(f"https://{host}/video/123/sample")
 
-    assert len(mr._REQUIRED_REFERER_POLICIES) == 34
+    assert len(mr._REQUIRED_REFERER_POLICIES) == 73
     xd = mr.get_host_policy("https://xdporn.com/video/11727-sample")
     assert xd.tier == "tier2_tube"
     assert xd.referer == "https://xdporn.com/"

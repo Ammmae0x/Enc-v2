@@ -354,24 +354,29 @@ async def get_batch_list(
             first_entry = bqueue.get(active)
             if not first_entry:
                 return ([], None) if get_nleft else []
-            q_batch = dict(first_entry[1])
-            q_list = list(first_entry[0].file_list)
-        allwd_list = []
+            raw_batch = first_entry[1]
+            raw_files = first_entry[0].file_list
+            # Project the count and visible immutable names before releasing
+            # the lock. There is no await during this scan; only the bounded
+            # names survive into the potentially asynchronous name parsing.
+            # Keep iterable conversion for unusual legacy container types.
+            q_batch = raw_batch if type(raw_batch) is dict else dict(raw_batch)
+            q_list = raw_files if type(raw_files) in (list, tuple) else list(raw_files)
+            allwd_list = []
+            bounded = type(limit) in (int, bool) and limit >= 0
+            length = 0
+            for k, state in q_batch.items():
+                if state != 1 or k == exclude_index or not _valid_file_id(k, len(q_list)):
+                    continue
+                file_name = os.path.basename(q_list[k])
+                if exclude_index is None and file_name == exclude:
+                    continue
+                if not bounded or length < limit:
+                    allwd_list.append(file_name)
+                length += 1
+        # Drop references to the full batch before potentially awaiting parsers.
+        del first_entry, bqueue, raw_batch, raw_files, q_batch, q_list
         rtn_list = []
-        # Normal status views only need their first few names and the total
-        # selected count. Keep the existing snapshots and validate every row,
-        # but do not retain thousands of temporary basenames until parsing.
-        bounded = type(limit) in (int, bool) and limit >= 0
-        length = 0
-        for k, state in q_batch.items():
-            if state != 1 or k == exclude_index or not _valid_file_id(k, len(q_list)):
-                continue
-            file_name = os.path.basename(q_list[k])
-            if exclude_index is None and file_name == exclude:
-                continue
-            if not bounded or length < limit:
-                allwd_list.append(file_name)
-            length += 1
         # Preserve Python slicing and legacy unusual-limit behavior.
         for name in allwd_list if bounded else allwd_list[:limit]:
             q = await qparse(name, ver=v, fil=f) if parse else name

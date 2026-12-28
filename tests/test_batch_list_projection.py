@@ -67,6 +67,28 @@ async def test_batch_projection_bounds_temporary_names(monkeypatch, limit):
     finally:
         tracemalloc.stop()
     assert result == ([os.path.basename(p) for p in files[:limit]], size-limit)
-    # The dict/list snapshots are intentionally kept. The extra 10k freshly
-    # allocated basenames (approximately 1 MiB) are not needed for the count.
-    assert peak < 650_000
+    # Neither full container snapshots nor 10k temporary basenames are
+    # needed to compute the displayed count and names.
+    assert peak < 20_000
+
+
+async def test_batch_status_does_not_copy_full_selection_or_file_list(monkeypatch):
+    size = 10_000
+    files = [f"folder/fixture_{i}.mkv" for i in range(size)]
+    flags = dict.fromkeys(range(size), 1)
+    key = local_batch(monkeypatch, files, flags)
+    tracemalloc.start()
+    try:
+        output = await batch_utils.get_batch_list(limit=6, get_nleft=True, parse=False, queue_id=key)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert output == ([os.path.basename(p) for p in files[:6]], size - 6)
+    assert peak < 20_000
+
+
+async def test_batch_projection_preserves_legacy_iterable_containers(monkeypatch):
+    files = iter(["folder/first.mkv", "folder/second.mkv", "folder/third.mkv"])
+    flags = [(2, 1), (0, 1), (1, 0)]
+    key = local_batch(monkeypatch, files, flags)
+    assert await batch_utils.get_batch_list(limit=1, get_nleft=True, parse=False, queue_id=key) == (["third.mkv"], 1)

@@ -32,3 +32,23 @@ async def test_receipt_append_with_legacy_variants(monkeypatch, old_variants, sa
     else:
         assert _bot.encode_history["seen_unique_ids"]["uid"] == old
         assert _bot.encode_history["records"] == []
+
+
+@pytest.mark.parametrize(("codec", "family"), [("libx265", "hevc"), ("libx264", "h264"), ("libsvtav1", "av1")])
+@pytest.mark.parametrize("height", [0, 720])
+async def test_speed_ledger_does_not_overwrite_completed_filename(monkeypatch, codec, family, height):
+    monkeypatch.setattr(_bot, "encode_history", {"records": []})
+    persist = AsyncMock(return_value=True)
+    monkeypatch.setattr(history_utils, "save2db2", persist)
+    receipt = {"recipe_fp": "fixture", "file_id": "neutral-file"}
+    await history_utils.record_encode_history(
+        name="neutral-clip.mkv", input_bytes=2 * 1048576, output_bytes=1048576,
+        elapsed_s=2, media_seconds=10, codec=codec, preset="fast", height=height,
+        file_unique_id="neutral-uid", delivery_receipt=receipt,
+    )
+    saved = persist.await_args.args[0]
+    assert saved["records"][-1]["name"] == "neutral-clip.mkv"
+    assert saved["speed_ewma"][f"mbs/{family}:any"] == 1.0
+    assert saved["seen_unique_ids"]["neutral-uid"]["name"] == "neutral-clip.mkv"
+    assert saved["seen_unique_ids"]["neutral-uid"]["variants"] == {"fixture": receipt}
+    assert history_utils.lookup_seen_unique_id("neutral-uid")["name"] == "neutral-clip.mkv"

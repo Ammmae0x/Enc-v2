@@ -41,6 +41,17 @@ def test_unsupported_plan_rejects_reuse(line):
         parse_plan(line)
 
 
+def test_hosted_runner_mirror_plan_uses_signed_expected_hash():
+    data = b"archive"
+    line = plan_line("pkg_1_amd64.deb", data).replace(
+        "https://archive.example/", "mirror+file:/etc/apt/apt-mirrors.txt/pool/"
+    ).replace("SHA256:", "sha256:")
+    assert parse_plan(line) == {"pkg_1_amd64.deb": (len(data), hashlib.sha256(data).hexdigest())}
+    unexpected = line.replace("/etc/apt/apt-mirrors.txt/", "/tmp/untrusted-mirrors/")
+    with pytest.raises(ValueError, match="unsupported archive URI scheme"):
+        parse_plan(unexpected)
+
+
 def test_duplicate_conflicting_hashes_rejected():
     with pytest.raises(ValueError):
         parse_plan(plan_line("a.deb", b"123") + "\n" + plan_line("a.deb", b"456"))
@@ -79,7 +90,7 @@ assert args[0] == "apt-get", args
 if "--print-uris" in args:
     digest = hashlib.sha256(data).hexdigest()
     prefix = "MD5Sum" if os.environ.get("BAD_PLAN") == "yes" else "SHA256"
-    print(f"'https://archive.example/{name}' {name} {len(data)} {prefix}:{digest}")
+    print(f"'mirror+file:/etc/apt/apt-mirrors.txt/pool/{name}' {name} {len(data)} {prefix}:{digest}")
     sys.exit(0)
 if "--download-only" in args:
     stage = Path(next(x.split("=", 1)[1] for x in args if x.startswith("Dir::Cache::archives=")))
@@ -113,6 +124,7 @@ else:
             STATE=str(state), CI_APT_CACHE=str(cache),
             CI_APT_CACHE_WRITE="true" if variant == "main_cold" else "false",
             BAD_PLAN="yes" if variant == "unsupported" else "no",
+            GITHUB_OUTPUT=str(state / "github-output"),
         )
         result = subprocess.run(
             ["bash", "-c", "source scripts/ci_apt_install.sh; cached_apt_install"],
@@ -124,3 +136,6 @@ else:
         assert (state / "normal").exists() == (variant in ("unsupported", "cold_pr"))
         if variant == "main_cold":
             assert (cache / "package_1_amd64.deb").read_bytes() == b"original"
+            assert (state / "github-output").read_text() == "apt_cache_ready=true\n"
+        else:
+            assert not (state / "github-output").exists()

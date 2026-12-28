@@ -87,6 +87,7 @@ jobs:
           key: ${{ steps.apt-key.outputs.key }}-${{ hashFiles('scripts/ci_apt_install.sh', 'scripts/ci_apt_cache.py') }}
 
       - name: Install system and Python dependencies concurrently
+        id: install-deps
         env:
           CI_APT_CACHE: ${{ runner.temp }}/enc-apt-downloads
           CI_APT_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.apt-cache.outputs.cache-hit != 'true' }}
@@ -112,7 +113,7 @@ jobs:
         run: python scripts/ci_shard.py --index ${{ matrix.shard }} --count 7 --report-timing -- -q
 
       - name: Save verified APT download cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.apt-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.apt-cache.outputs.cache-hit != 'true' && steps.install-deps.outputs.apt_cache_ready == 'true'
         continue-on-error: true
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

@@ -6,7 +6,9 @@ source scripts/ci_apt_install.sh
 
 install_system() {
     local start=$SECONDS
-    sudo apt-get update &&
+    # Translation files contain human-facing descriptions, not dependency
+    # metadata. Keep the normal signed package indexes and authentication.
+    sudo apt-get -o Acquire::Languages=none update &&
         cached_apt_install
     local status=$?
     printf 'CI dependency timing: system %ss (exit %s)\n' "$((SECONDS - start))" "$status"
@@ -15,8 +17,9 @@ install_system() {
 
 install_python() {
     local start=$SECONDS
-    python -m pip install --upgrade pip setuptools &&
-        pip install -r requirements.txt pytest pytest-asyncio
+    # setup-python provides pip; setuptools is already constrained in
+    # requirements.txt. Resolve once instead of doing a separate upgrade.
+    python -m pip --disable-pip-version-check install -r requirements.txt pytest pytest-asyncio
     local status=$?
     printf 'CI dependency timing: python %ss (exit %s)\n' "$((SECONDS - start))" "$status"
     return "$status"

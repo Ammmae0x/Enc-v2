@@ -901,7 +901,7 @@ def test_compare_frames_mobile_contract():
     from pathlib import Path
 
     web_root = Path(server.__file__).parent
-    app_js = (web_root / "js" / "views" / "studio.js").read_text(encoding="utf-8")
+    app_js = (web_root / "js" / "views" / "studio_compare.js").read_text(encoding="utf-8")
     app_css = (web_root / "app.css").read_text(encoding="utf-8")
 
     compare_src = app_js.split("async function compareFrames(", 1)[1].split("const clearLiveTimer =", 1)[0]

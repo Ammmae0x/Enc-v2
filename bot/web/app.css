@@ -651,3 +651,20 @@ tbody tr:hover{background:var(--row-hover)}
  .display-trigger,.display-dialog .btn{min-height:44px}
  .display-choices .display-choice{min-height:64px}
 }
+
+/* Live encoder telemetry and bounded queue windows */
+.cockpit { display: grid; gap: .75rem; min-width: 0; margin-block: .75rem; }
+.cockpit-stats, .cockpit-hosts, .queue-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; min-width: 0; }
+.cockpit .pill, .cockpit-hosts .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.cockpit-hosts .pill { display: flex; flex-wrap: wrap; gap: .5rem; }
+.cockpit-plots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+.cockpit-plots .spark-svg { display: block; width: 100%; height: 32px; }
+.queue-controls { flex-basis: 100%; padding-block: .35rem; }
+.queue-controls select { max-width: min(100%, 15rem); }
+.queue-actions .select-job { width: 1.2rem; height: 1.2rem; margin: .45rem; cursor: pointer; }
+@media (max-width: 680px) {
+ .queue-controls select { min-width: 0; flex: 1 1 42%; max-width: 100%; }
+ .cockpit-plots { gap: .4rem; }
+ .cockpit { padding: .75rem; }
+}
+@media (max-width: 899px) { #display-toggle { min-height: 44px; } }

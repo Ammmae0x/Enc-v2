@@ -34,7 +34,7 @@ const folder=fs.mkdtempSync(path.join(os.tmpdir(),"enc-watch-status-")),file=pat
   await page.goto("http://enc-dashboard-fixture.test/");
   await page.getByRole("button",{name:"Analytics",exact:true}).first().click();
   await page.getByRole("button",{name:"Watch",exact:true}).click();
-  const dialog=page.locator("dialog"),badge=dialog.locator(".playback-status .pill"),video=dialog.locator("video");
+  const dialog=page.locator("dialog[open]"),badge=dialog.locator(".playback-status .pill"),video=dialog.locator("video");
   await badge.waitFor();assert.equal(await badge.textContent(),"Loading");
   release();
   await page.waitForFunction(()=>document.querySelector("dialog video")?.readyState>=2,{timeout:10000});

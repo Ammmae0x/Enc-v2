@@ -49,6 +49,11 @@ JS_MODULES = frozenset(
         "views/history.js",
         "views/ops.js",
         "views/overview.js",
+        "views/queue_job.js",
+        "views/queue_controls.js",
+        "views/history_media.js",
+        "views/studio_compare.js",
+        "views/cockpit.js",
         "views/queue.js",
         "views/rss.js",
         "views/settings.js",
@@ -542,6 +547,13 @@ def create_app(token=""):
 
     async def mutation(request):
         payload = await json_body(request)
+        if request.path == "/api/ops/host_health/reset":
+            from bot.utils.host_circuit_breaker import breaker
+
+            host = payload.get("host")
+            if not isinstance(host, str) or not host or len(host) > 253:
+                raise web.HTTPBadRequest()
+            return web.json_response({"ok": True, "reset": breaker.reset(host)})
         if request.path == "/api/queue/bulk":
             info = request.get(RBAC_KEY) or {}
             actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
@@ -878,6 +890,7 @@ def create_app(token=""):
         "queue/probe_url",
         "queue/sort",
         "queue/dedup",
+        "ops/host_health/reset",
         "queue/bulk_remove",
         "queue/bulk",
         "queue/pause",

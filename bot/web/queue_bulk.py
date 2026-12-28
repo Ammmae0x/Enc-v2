@@ -16,9 +16,9 @@ def matches(entry, meta, stage, filters):
     host = str(filters.get("host", "")).lower().removeprefix("www.")
     if host and host != job_host(entry, meta):
         return False
-    if filters.get("status") and filters["status"] not in ("all", stage):
-        if filters["status"] != "protected" or stage in ("queued", "paused"):
-            return False
+    if (filters.get("status") and filters["status"] not in ("all", stage)
+            and (filters["status"] != "protected" or stage in ("queued", "paused"))):
+        return False
     if filters.get("preset") and filters["preset"] != (meta.get("preset") or "default"):
         return False
     if str(filters.get("priority", "")) and str(filters["priority"]) != str(

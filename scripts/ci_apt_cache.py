@@ -15,7 +15,12 @@ import stat
 import tempfile
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.%+~_:-]*\.deb\Z")
-_DIGEST = re.compile(r"SHA256:([0-9a-fA-F]{64})\Z")
+_DIGEST = re.compile(r"SHA256:([0-9a-fA-F]{64})\Z", re.IGNORECASE)
+_MIRROR_PREFIXES = ("mirror+file:/etc/apt/apt-mirrors.txt/", "mirror+file:///etc/apt/apt-mirrors.txt/")
+
+
+class PlanError(ValueError):
+    """Sanitized reason for declining an optional cache plan."""
 
 
 def parse_plan(text: str) -> dict[str, tuple[int, str]]:
@@ -25,17 +30,26 @@ def parse_plan(text: str) -> dict[str, tuple[int, str]]:
             continue
         fields = shlex.split(line)
         if len(fields) != 4:
-            raise ValueError("Invalid APT archive plan line")
+            raise PlanError("invalid archive line")
         uri, filename, size_raw, digest_raw = fields
         digest = _DIGEST.fullmatch(digest_raw)
-        if not uri.startswith(("http://", "https://")) or not _NAME.fullmatch(filename) or not digest:
-            raise ValueError("Unsupported archive identity or digest")
+        # Ubuntu hosted runners use an APT-managed mirror list. This
+        # URI is an identity in the signed plan, never fetched by this
+        # helper. Ordinary file:// sources are still not accepted.
+        if not uri.startswith(("http://", "https://", *_MIRROR_PREFIXES)):
+            raise PlanError("unsupported archive URI scheme")
+        if not _NAME.fullmatch(filename):
+            raise PlanError("invalid archive filename")
+        if not digest:
+            raise PlanError("missing SHA256 archive digest")
+        if not size_raw.isdecimal():
+            raise PlanError("invalid archive size")
         size = int(size_raw)
         if size <= 0:
-            raise ValueError("Invalid archive size")
+            raise PlanError("invalid archive size")
         identity = (size, digest[1].lower())
         if filename in result and result[filename] != identity:
-            raise ValueError("Conflicting archive identities")
+            raise PlanError("conflicting archive identities")
         result[filename] = identity
     return result
 
@@ -83,15 +97,19 @@ def main() -> int:
     parser.add_argument("plan", type=Path)
     parser.add_argument("cache", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--require-hit", action="store_true")
     args = parser.parse_args()
     try:
         plan = parse_plan(args.plan.read_text(encoding="utf-8"))
         count = reuse_archives(plan, args.cache, args.destination)
+    except PlanError as exc:
+        print(f"APT cache not reused: {exc}")
+        return 1
     except (OSError, ValueError) as exc:
         print(f"APT cache not reused: {type(exc).__name__}")
         return 1
     print(f"APT archives verified: {count}/{len(plan)}")
-    return 0
+    return int(args.require_hit and count == 0)
 
 
 if __name__ == "__main__":

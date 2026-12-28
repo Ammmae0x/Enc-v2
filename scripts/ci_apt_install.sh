@@ -42,8 +42,13 @@ cached_apt_install() (
         sudo apt-get "${archive_option[@]}" install -y --no-install-recommends \
             --download-only "${packages[@]}" || return $?
         if mkdir -p "$cache"; then
-            python3 scripts/ci_apt_cache.py "$work/plan" "$work/archives" "$cache" ||
+            if python3 scripts/ci_apt_cache.py "$work/plan" "$work/archives" "$cache" --require-hit; then
+                if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+                    printf 'apt_cache_ready=true\n' >> "$GITHUB_OUTPUT"
+                fi
+            else
                 printf 'APT cache population unavailable; installing normally\n'
+            fi
         fi
     fi
     sudo apt-get "${archive_option[@]}" install -y --no-install-recommends "${packages[@]}"

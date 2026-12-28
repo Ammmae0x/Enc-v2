@@ -64,3 +64,40 @@ def test_large_legacy_event_list_retains_job_under_store_byte_cap(hydrate):
     assert timeline.get_timeline("legacy")["events"] == events[-timeline.MAX_EVENTS_PER_JOB:]
     assert len(events) == 5000
     assert len(timeline.json.dumps(list(timeline._jobs.values()), separators=(",", ":")).encode()) <= timeline.MAX_STORE_BYTES
+
+
+@pytest.mark.parametrize("limit", [1, 2, 0, 40, 500])
+def test_report_projection_matches_existing_snapshot_without_aliases(hydrate, limit):
+    import json
+
+    raw = [
+        {"job_id": "older", "meta": {"history_ids": ["old", "", "old"], "history_id": "latest",
+                                      "nested": {"values": [float("inf"), 1]}},
+         "events": [{"stage": "delivered", "history_id": "latest",
+                     "legacy": {"values": [float("-inf"), 2]}}],
+         "legacy_field": {"values": [float("nan"), 3]}},
+        {"job_id": "newer", "meta": {"history_id": "latest"}, "events": []},
+    ]
+    hydrate(raw)
+    expected = timeline._report_json_safe(timeline.list_timelines(limit))
+    report = timeline.snapshot(limit)
+    assert report["available"] is True
+    assert json.dumps(report["items"], allow_nan=False) == json.dumps(expected, allow_nan=False)
+
+    expected_item = timeline._report_json_safe(timeline.get_timeline("latest"))
+    detail = timeline.snapshot(job_id=" latest ")["items"][0]
+    assert json.dumps(detail, allow_nan=False) == json.dumps(expected_item, allow_nan=False)
+    assert detail["job_id"] == "older"
+    assert detail["meta"]["history_ids"] == ["old", "latest"]
+    assert detail["meta"]["nested"]["values"] == [None, 1]
+    assert detail["events"][0]["legacy"]["values"] == [None, 2]
+    assert detail["legacy_field"]["values"] == [None, 3]
+
+    detail["meta"]["history_ids"].append("wrong")
+    detail["meta"]["nested"]["values"].append("wrong")
+    detail["events"][0]["legacy"]["values"].append("wrong")
+    detail["legacy_field"]["values"].append("wrong")
+    assert timeline.snapshot(job_id="latest")["items"] == [expected_item]
+    assert timeline.snapshot(job_id=" ")["items"] == []
+    assert timeline.snapshot(job_id="x" * 65)["items"] == []
+    assert timeline.snapshot(job_id="missing")["items"] == []

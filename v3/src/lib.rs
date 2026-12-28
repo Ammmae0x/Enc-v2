@@ -12,4 +12,5 @@ pub mod process;
 pub mod projection;
 pub mod session;
 pub mod telegram;
+pub mod telegram_media;
 pub mod web;

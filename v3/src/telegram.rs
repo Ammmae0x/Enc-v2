@@ -27,11 +27,32 @@ impl Gate {
         .await?
     }
 }
+pub struct VideoAlbum {
+    pub peer: PeerRef,
+    pub video: PathBuf,
+    pub cover: PathBuf,
+    pub thumbnail: PathBuf,
+    pub companion: PathBuf,
+    pub caption: String,
+    pub width: i32,
+    pub height: i32,
+    pub duration: std::time::Duration,
+}
 pub enum Request {
-    Login { token: String, hash: String },
+    Login {
+        token: String,
+        hash: String,
+    },
     Check,
     Text(PeerRef, String),
     File(PeerRef, PathBuf),
+    Album(VideoAlbum),
+    Download {
+        peer: PeerRef,
+        message: i32,
+        destination: PathBuf,
+        limit: usize,
+    },
 }
 pub trait Transport {
     fn call(&self, r: Request) -> impl Future<Output = Result<i32>> + Send;
@@ -90,7 +111,10 @@ impl Telegram {
 impl Transport for Telegram {
     async fn call(&self, r: Request) -> Result<i32> {
         let c = self.client.clone();
-        let gate = if matches!(r, Request::File(..)) {
+        let gate = if matches!(
+            r,
+            Request::File(..) | Request::Album(_) | Request::Download { .. }
+        ) {
             &self.files
         } else {
             &self.control
@@ -114,6 +138,95 @@ impl Transport for Telegram {
                         .await
                         .map_err(|_| anyhow::anyhow!("send failed"))?
                         .id()
+                }
+                Request::Album(album) => {
+                    ensure!(
+                        album.caption.len() <= 1024
+                            && (1..=8192).contains(&album.width)
+                            && (1..=8192).contains(&album.height)
+                    );
+                    for path in [
+                        &album.video,
+                        &album.cover,
+                        &album.thumbnail,
+                        &album.companion,
+                    ] {
+                        ensure!(path.symlink_metadata()?.is_file());
+                    }
+                    let cover = c
+                        .upload_file(&album.cover)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("cover file upload failed"))?;
+                    let cover = crate::telegram_media::upload_cover(&c, album.peer, cover).await?;
+                    let file = c
+                        .upload_file(&album.video)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("video file upload failed"))?;
+                    let thumb = c
+                        .upload_file(&album.thumbnail)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("thumbnail file upload failed"))?;
+                    let photo = c
+                        .upload_file(&album.companion)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("companion file upload failed"))?;
+                    let video = grammers_client::media::InputVideo::new(file)
+                        .mime_type("video/mp4")
+                        .size(album.width, album.height)
+                        .duration(album.duration)
+                        .supports_streaming(true)
+                        .thumb(Some(thumb));
+                    crate::telegram_media::send_video_album(
+                        &c,
+                        album.peer,
+                        video,
+                        cover,
+                        photo,
+                        &album.caption,
+                    )
+                    .await?
+                    .0
+                }
+                Request::Download {
+                    peer,
+                    message,
+                    destination,
+                    limit,
+                } => {
+                    let messages = c
+                        .get_messages_by_id(peer, &[message])
+                        .await
+                        .map_err(|_| anyhow::anyhow!("source unavailable"))?;
+                    let original = messages
+                        .into_iter()
+                        .next()
+                        .flatten()
+                        .ok_or_else(|| anyhow::anyhow!("missing source message"))?;
+                    ensure!(original.id() == message && original.peer_id() == peer.id);
+                    let Some(grammers_client::media::Media::Document(document)) = original.media()
+                    else {
+                        anyhow::bail!("missing document")
+                    };
+                    let parent = destination
+                        .parent()
+                        .ok_or_else(|| anyhow::anyhow!("missing workspace"))?;
+                    let staging = tempfile::NamedTempFile::new_in(parent)?;
+                    let mut output = tokio::fs::File::from_std(staging.reopen()?);
+                    crate::telegram_media::download(
+                        &c,
+                        peer,
+                        message,
+                        document,
+                        limit,
+                        &mut output,
+                    )
+                    .await?;
+                    output.sync_all().await?;
+                    drop(output);
+                    staging
+                        .persist_noclobber(destination)
+                        .map_err(|e| e.error)?;
+                    message
                 }
                 Request::File(peer, path) => {
                     ensure!(path.symlink_metadata()?.is_file());

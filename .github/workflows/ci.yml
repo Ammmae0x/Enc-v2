@@ -113,6 +113,8 @@ jobs:
 
       - name: Install system and Python dependencies concurrently
         id: install-deps
+        # A stalled package mirror must fail visibly, not hold the run for hours.
+        timeout-minutes: 4
         env:
           CI_PY_VENV: ${{ runner.temp }}/enc-ci-venv
           CI_PY_KEY: ${{ steps.py-key.outputs.key }}
@@ -122,6 +124,13 @@ jobs:
           CI_APT_CACHE: ${{ runner.temp }}/enc-apt-downloads
           CI_APT_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.apt-cache.outputs.cache-hit != 'true' }}
         run: bash scripts/ci_install_dependencies.sh
+
+      - name: Diagnose rejected Python environment cache
+        if: matrix.shard == 1 && steps.py-cache.outputs.cache-hit == 'true' && env.VIRTUAL_ENV != format('{0}/enc-ci-venv', runner.temp)
+        env:
+          CI_PY_KEY: ${{ steps.py-key.outputs.key }}
+          CI_PY_BASE_PYTHON: ${{ steps.py-key.outputs.python }}
+        run: '"$CI_PY_BASE_PYTHON" -I scripts/ci_python_cache_diagnose.py "$RUNNER_TEMP/enc-ci-venv" "$CI_PY_BASE_PYTHON" "$CI_PY_KEY"'
 
       - name: Prepare isolated test workspace
         run: mkdir -p temp

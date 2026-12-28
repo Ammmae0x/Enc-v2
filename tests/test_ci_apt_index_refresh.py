@@ -121,3 +121,35 @@ esac
     assert result.returncode == 0, result
     assert "CI APT index refresh reused within this job" in result.stdout
     assert calls.read_text().splitlines() == ["update", "install"]
+
+
+def test_workflow_prewarm_state_is_scoped_to_dependency_install(fake_refresh, tmp_path):
+    """The real hosted step must not leak its ready marker into pytest."""
+    import textwrap
+
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    step = workflow.split("      - name: Start signed APT index refresh while restoring dependencies\n", 1)[1]
+    step = step.split("\n      - name:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    _, calls, env = fake_refresh
+    github_env, github_output = tmp_path / "github-env", tmp_path / "github-output"
+    github_env.touch()
+    github_output.touch()
+    result = subprocess.run(
+        ["bash", "-e", "-c", script], cwd=ROOT,
+        env=dict(env, RUNNER_TEMP=str(tmp_path), GITHUB_ENV=str(github_env),
+                 GITHUB_OUTPUT=str(github_output)),
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result
+    # Wait for the background process before fixture cleanup, even if the
+    # scope assertion fails. Neither file is read by the fake installer.
+    work = next(p for p in tmp_path.glob("enc-apt-index-*") if p.name != "enc-apt-index-fixture")
+    assert invoke("ensure", work, env).returncode == 0
+    assert calls.read_text().splitlines() == ["update"]
+    assert github_env.read_text() == ""
+    assert github_output.read_text() == f"directory={work}\n"
+    assert "        id: apt-index\n" in step
+    install = workflow.split("      - name: Install system and Python dependencies concurrently\n", 1)[1]
+    install = install.split("\n      - name:", 1)[0]
+    assert "          CI_APT_INDEX_DIR: ${{ steps.apt-index.outputs.directory }}" in install

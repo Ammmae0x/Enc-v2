@@ -1677,9 +1677,7 @@ async def run_compression_estimator(
 
         results: list[dict[str, Any]] = []
         failed_profiles: dict[str, str] = {}
-        probe_dir = os.path.join(work_dir, f"est_{uuid.uuid4().hex[:8]}")
-        await file_io(os.makedirs, probe_dir, exist_ok=True)
-        try:
+        async with temporary_directory(dir=work_dir, prefix="est_", ignore_cleanup_errors=True) as probe_dir:
             total_steps = len(specs)
             for idx, spec in enumerate(specs, start=1):
                 if spec.get("is_copy"):
@@ -1765,8 +1763,6 @@ async def run_compression_estimator(
                     "eta_approx": eta_approx,
                     "is_copy": False,
                 })
-        finally:
-            await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
         if not any(not row["is_copy"] for row in results):
             raise RuntimeError("No compression profile could be measured.")

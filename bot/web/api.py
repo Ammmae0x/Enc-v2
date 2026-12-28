@@ -31,7 +31,7 @@ from bot.utils.file_io import file_io  # noqa: F401
 from bot.utils.history_utils import (
     _coerce_nonneg_float,  # noqa: F401
     _coerce_nonneg_int,  # noqa: F401
-    dashboard_history_snapshot,
+    dashboard_history_snapshot,  # noqa: F401
     history_records_snapshot,
 )
 from bot.utils.preset_utils import list_preset_names, load_presets  # noqa: F401
@@ -445,9 +445,8 @@ async def change(path, data):
                 if source not in ("queue", "history"):
                     raise APIError("source must be 'queue' or 'history'", 400)
                 if source == "history":
-                    items = await asyncio.to_thread(
-                        lambda: list(dashboard_history_snapshot().get("records") or [])
-                    )
+                    # A dry run consumes detail rows only, not chart rollups.
+                    items = await asyncio.to_thread(history_records_snapshot)
                 else:
                     async with queue_lock:
                         items = [

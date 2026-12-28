@@ -795,23 +795,53 @@ def _speed_codec(codec):
             "libsvtav1":"av1", "libaom-av1":"av1"}.get(value, value)
 
 
-def bucket_seconds(seconds, size, codec, height):
-    """Lookup only the matching codec and band, without a ledger scan."""
-    family = _speed_codec(codec)
-    if not family:
-        return None
+def _matching_speed_values(ewma, bucket, labels):
+    """Yield positive finite samples in label and resolution priority order."""
+    for label in labels:
+        if not label:
+            continue
+        keys = (f"{label}:{bucket}", f"{label}:any") if bucket != "any" else (f"{label}:any",)
+        for key in keys:
+            raw = ewma.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            value = _parse_finite_float(raw)
+            if value is not None and value > 0.0:
+                yield value
+
+
+def _bucket_prediction(seconds, size, codec, height, *, preset=None):
+    """Return a measured encode cost and whether it is size-based."""
     ewma = _get_history_mapping_fast("speed_ewma")
-    for band in (res_bucket_for_height(height), "any"):
-        key = f"{family}:{band}"
-        if seconds:
-            rtf = _coerce_nonneg_float(ewma.get(key))
-            if rtf:
-                return seconds * rtf
-        if size:
-            rate = _coerce_nonneg_float(ewma.get("mbs/"+key))
-            if rate:
-                return size / (1 << 20) / rate
+    if not ewma:
+        return None
+    duration = _reported_float(seconds) or 0.0
+    byte_count = _reported_float(size) or 0.0
+    bucket = res_bucket_for_height(height)
+    family = _speed_codec(codec)
+    raw_codec = str(codec or "").lower().strip()
+    preset_label = str(preset or "").lower().strip()
+    if duration > 0.0:
+        # Specific preset measurements are more representative than a codec-
+        # wide average. Retain legacy codec keys as a fallback. Try duration
+        # samples across all bands before guessing from file size.
+        labels = (preset_label, family, raw_codec if raw_codec != family else "")
+        for rtf in _matching_speed_values(ewma, bucket, labels):
+            predicted = duration * rtf
+            if math.isfinite(predicted) and predicted > 0:
+                return predicted, False
+    if byte_count > 0.0 and family:
+        for rate in _matching_speed_values(ewma, bucket, (f"mbs/{family}",)):
+            predicted = byte_count / (1 << 20) / rate
+            if math.isfinite(predicted) and predicted > 0:
+                return predicted, True
     return None
+
+
+def bucket_seconds(seconds, size, codec, height, *, preset=None):
+    """Lookup matching preset/codec timing without scanning the ledger."""
+    prediction = _bucket_prediction(seconds, size, codec, height, preset=preset)
+    return prediction[0] if prediction is not None else None
 
 
 def lookup_speed_ewma_rtf(
@@ -827,20 +857,7 @@ def lookup_speed_ewma_rtf(
     bucket = res_bucket_for_height(height)
     p_lbl = str(preset or "").strip().lower()
     c_lbl = str(codec or "").strip().lower()
-    # Probe in the existing priority order without building candidates for
-    # later labels after a hit or raising float(None) on ordinary misses.
-    for lbl in (p_lbl, c_lbl, "default"):
-        if not lbl:
-            continue
-        keys = (f"{lbl}:{bucket}", f"{lbl}:any") if bucket != "any" else (f"{lbl}:any",)
-        for key in keys:
-            raw = ewma.get(key)
-            if raw is None or isinstance(raw, bool):
-                continue
-            val = _parse_finite_float(raw)
-            if val is not None and val > 0.0:
-                return val
-    return None
+    return next(_matching_speed_values(ewma, bucket, (p_lbl, c_lbl, "default")), None)
 
 
 def _hbs0(val: Any) -> str:
@@ -928,11 +945,13 @@ def estimate_job_seconds(
         _precomputed if _precomputed is not None else compute_speed_averages()
     )
     duration = 0.0 if isinstance(media_seconds, bool) else _coerce_nonneg_float(media_seconds)
-    measured = bucket_seconds(duration, _coerce_nonneg_float(size_bytes), codec, height)
-    if measured:
-        return max(10.0, measured + avg_overhead), not bool(duration)
+    measured = _bucket_prediction(duration, size_bytes, codec, height, preset=preset)
+    if measured is not None:
+        predicted, approximate = measured
+        return max(10.0, predicted + avg_overhead), approximate
     if duration > 0.0:
-        ewma_rtf = lookup_speed_ewma_rtf(preset=preset, codec=codec, height=height)
+        # Specific preset and codec buckets were already tried above.
+        ewma_rtf = lookup_speed_ewma_rtf(height=height)
         if ewma_rtf is not None:
             return max(10.0, (duration * ewma_rtf) + avg_overhead), False
         if avg_rtf is not None:
@@ -1613,9 +1632,9 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
         size = _coerce_nonneg_float(job.get("size_bytes")) or 1024**3
         duration = max(1, _coerce_nonneg_float(job.get("media_seconds")) or 1800)
         preset = str(job.get("preset") or "")
-        prediction = bucket_seconds(_coerce_nonneg_float(job.get("media_seconds")),
-                                    _coerce_nonneg_float(job.get("size_bytes")),
-                                    job.get("vcodec") or job.get("codec"), job.get("height"))
+        prediction = bucket_seconds(job.get("media_seconds"), job.get("size_bytes"),
+                                    job.get("vcodec") or job.get("codec"), job.get("height"),
+                                    preset=preset)
         jobs.append((eligible, size, duration, preset, prediction))
     jobs.sort(key=lambda job: job[0])
     spans = [0.0] * 4

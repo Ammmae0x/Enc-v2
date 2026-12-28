@@ -47,7 +47,8 @@ def cost(meta):
     seconds = number(meta.get("media_seconds"))
     size = number(meta.get("size_bytes"))
     measured = bucket_seconds(
-        seconds, size, meta.get("vcodec") or meta.get("codec"), meta.get("height")
+        seconds, size, meta.get("vcodec") or meta.get("codec"), meta.get("height"),
+        preset=meta.get("preset"),
     )
     return measured or seconds or size / 1e6 or math.inf
 

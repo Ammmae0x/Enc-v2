@@ -1,6 +1,7 @@
 """Claim a queue item, validate checkpoints and acquire the source."""
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -9,6 +10,32 @@ from . import transcode as tc
 
 _GIB = 1024 ** 3
 _LARGE_DOWNLOAD_CACHE_ADVISE_BYTES = 64 * 1024 * 1024  # 64 MiB
+
+
+async def record_downloaded_timeline(ctx: tc.TranscodeJob) -> None:
+    """Record a confirmed input acquisition under the actual encoder identity."""
+    try:
+        from bot.utils import job_timeline
+
+        if not job_timeline.is_enabled() or not ctx._id or not ctx.download_ready:
+            return
+        # A post-encode checkpoint may resume without any source download.
+        if ctx.resume.stage in ctx.post_encode_stages:
+            return
+        resumed = ctx.resume.stage == "DOWNLOADED"
+        cached = resumed or ctx.used_prefetch or ctx.using_cached_self or tc.einfo.cached_dl
+        start, end = ctx.sdt, ctx.edt
+        valid_end = type(end) in (int, float) and math.isfinite(end) and end > 0
+        valid_start = type(start) in (int, float) and math.isfinite(start) and start > 0
+        duration = (end - start) * 1000 if not cached and valid_start and valid_end and end >= start else None
+        detail = "Downloaded checkpoint reused" if resumed else "Cached input reused" if cached else "Fresh input acquired"
+        await tc.asyncio.to_thread(
+            job_timeline.record_event, str(ctx._id), "downloaded",
+            ts=end if valid_end else None, duration_ms=duration, detail=detail,
+            meta={"name": str(ctx.name or "")},
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostic state must not interrupt encoding
+        tc.LOGS.debug("[job_timeline] download hook skipped: %s", type(exc).__name__)
 
 
 async def _advise_downloaded_file_cache(path: str | None, *, file_size: int | None = None) -> bool:
@@ -627,6 +654,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         ctx.name,
                         getattr(ctx.download, "download_error", None) or "Download failed or empty file",
                         job_val=ctx.job_val,
+                        timeline_job_id=ctx._id,
                         err_type="DOWNLOAD",
                     )
                     tc._record_quiet_job_outcome(ok=False)

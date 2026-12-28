@@ -483,6 +483,7 @@ async def thing():
     try:
         if not await job_control.run(ctx, "download", transcode_download.acquire):
             return
+        await transcode_download.record_downloaded_timeline(ctx)
         if not await job_control.run(ctx, "encode", transcode_encode.encode_media):
             return
         await job_control.run_delivery(ctx, transcode_post.deliver)

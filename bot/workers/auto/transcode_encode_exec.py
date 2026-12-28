@@ -1547,15 +1547,19 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         ctx.mtime = tc.tf(emt - smt)
 
     # Validate muxed outputs, then enforce the upload contract on both delivery paths.
+    qa_checked = False
     if ctx.mux_args is not None:
+        qa_checked = True
         final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx))
     elif _picture_validation(ctx):
+        qa_checked = True
         final_valid, final_err = await tc.validate_output_file(
             ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx)
         )
     else:
         final_valid, final_err = True, None
     if final_valid and ctx.policies["post_encode_sanity_gate"]:
+        qa_checked = True
         # Legacy checkpoints predate the output contract. Treat their file
         # as a new upload input, just like an intentional passthrough.
         if ctx.kept_original_path or (ctx.resume.stage in ctx.post_encode_stages and not (ctx._ckpt or {}).get("decisions")):
@@ -1567,6 +1571,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, contract=ctx.decisions)
     if not final_valid:
         return await invalid_final(ctx, final_err)
+    qa_checked_at = tc.time.time() if qa_checked else None
+    qa_output = ctx.out if qa_checked else None
 
     if ctx.mux_args is not None:
         try:
@@ -1738,6 +1744,13 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     ):
         ctx._variant_fp = None
 
-    await record_calibration(ctx, _sg_in_b, _sg_out_b)
+    # If the larger-output policy substituted the source, do not claim the
+    # earlier candidate's validation for a different delivered artifact.
+    measured_qa = qa_checked_at if qa_output == ctx.out else None
+    await record_calibration(
+        ctx, _sg_in_b, _sg_out_b,
+        qa_checked_at=measured_qa,
+        qa_detail="Final output validation passed" if measured_qa is not None else None,
+    )
 
     return True

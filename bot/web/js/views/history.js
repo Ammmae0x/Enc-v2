@@ -343,7 +343,10 @@ async function openTimelineModal(jobId, historyResult = null) {
      return Number.isFinite(Number(value)) && Number(value) >= 0 ? value + unit : "—";
     };
     const when = ev.ts != null ? " · " + fmtTime(ev.ts) : "";
-    body.append(el("div", "timeline-row", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}`));
+    // Only display the fixed diagnostic labels produced by confirmed stages.
+    const receipt = ["Fresh input acquired", "Cached input reused", "Downloaded checkpoint reused", "Final output validation passed"].includes(ev.detail)
+     ? " · " + ev.detail : "";
+    body.append(el("div", "timeline-row", `${ev.stage} · ${metric(ev.duration_ms, "ms")} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
    };
    function renderScope() {
     body.replaceChildren();

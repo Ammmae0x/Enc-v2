@@ -72,8 +72,17 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  assert.doesNotMatch(texts(agedDialog),/999ms|20ms|preset-b|CRF 27|Replay with/);
  assert.equal(descendants(agedDialog).filter(n=>n.tag==="input").length,0);
  const direct=env.openTimelineModal("job");
- requested[5].resolve(data);
- assert.match(texts(await direct),/999ms/,"explicit whole job identity still shows all events");
+ requested[5].resolve({enabled:true,items:[{...data.items[0],events:[
+  {stage:"downloaded",detail:"Cached input reused",ts:90},
+  {stage:"qa_checked",detail:"Final output validation passed",ts:100},
+  {stage:"failed",detail:"arbitrary hidden fixture"},
+  ...data.items[0].events
+ ]}]});
+ const wholeText=texts(await direct);
+ assert.match(wholeText,/999ms/,"explicit whole job identity still shows all events");
+ assert.match(wholeText,/Cached input reused/);
+ assert.match(wholeText,/Final output validation passed/);
+ assert.doesNotMatch(wholeText,/arbitrary hidden fixture/);
  const unavailable=env.openTimelineModal("first/id");
  requested[6].resolve({enabled:true,available:false,items:[]});
  const unavailableDialog=await unavailable;

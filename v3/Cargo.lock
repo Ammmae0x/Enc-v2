@@ -722,6 +722,7 @@ dependencies = [
  "anyhow",
  "axum",
  "enc-state",
+ "flate2",
  "futures-util",
  "grammers-client",
  "grammers-mtsender",

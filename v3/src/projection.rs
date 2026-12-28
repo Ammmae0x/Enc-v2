@@ -110,6 +110,7 @@ impl Row {
 struct Cached {
     key: String,
     body: Bytes,
+    compressed: bool,
     token: String,
     created: Instant,
 }
@@ -117,11 +118,14 @@ impl Cached {
     fn weight(&self) -> usize {
         self.body.len() + self.key.len() + self.token.len() + 128
     }
-    fn answer(&self, since: Option<&String>) -> Bytes {
+    fn answer(&self, since: Option<&String>) -> (Bytes, bool) {
         if since == Some(&self.token) {
-            format!(r#"{{"unchanged":true,"snapshot_token":"{}"}}"#, self.token).into()
+            (
+                format!(r#"{{"unchanged":true,"snapshot_token":"{}"}}"#, self.token).into(),
+                false,
+            )
         } else {
-            self.body.clone()
+            (self.body.clone(), self.compressed)
         }
     }
 }
@@ -162,9 +166,17 @@ impl Queue {
         self.revision += 1;
         self.cache.clear()
     }
-    pub fn project(&mut self, role: &str, mut q: BTreeMap<String, String>) -> Option<Bytes> {
+    pub fn project(&mut self, role: &str, q: BTreeMap<String, String>) -> Option<Bytes> {
+        self.representation(role, q, false).map(|r| r.0)
+    }
+    pub fn representation(
+        &mut self,
+        role: &str,
+        mut q: BTreeMap<String, String>,
+        gzip: bool,
+    ) -> Option<(Bytes, bool)> {
         let since = q.remove("since");
-        let key = format!("{role}:{}:{q:?}", self.revision);
+        let key = format!("{role}:{gzip}:{}:{q:?}", self.revision);
         self.cache.retain(|r| r.created.elapsed().as_secs() < 30);
         if let Some(i) = self.cache.iter().position(|r| r.key == key) {
             let row = self.cache.remove(i)?;
@@ -232,7 +244,15 @@ impl Queue {
         let token = digest(&bytes);
         bytes.pop();
         bytes.extend_from_slice(format!(r#","snapshot_token":"{token}"}}"#).as_bytes());
+        let compressed = gzip && bytes.len() >= 4096;
+        if compressed {
+            use std::io::Write;
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            enc.write_all(&bytes).ok()?;
+            bytes = enc.finish().ok()?;
+        }
         let hit = Cached {
+            compressed,
             key,
             token,
             body: bytes.into(),
@@ -265,4 +285,25 @@ fn golden() {
         let actual: V = serde_json::from_slice(&queue.project("owner", q).unwrap()).unwrap();
         assert_eq!(actual["snapshot_token"], expected[size]["snapshot_token"]);
     }
+}
+#[test]
+fn compressed_snapshot() {
+    use std::io::Read;
+    let mut q = Queue::fixture();
+    let plain = q.project("viewer", BTreeMap::new()).unwrap();
+    let (body, compressed) = q.representation("viewer", BTreeMap::new(), true).unwrap();
+    assert!(compressed && body.len() < plain.len());
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(&body[..])
+        .read_to_end(&mut out)
+        .unwrap();
+    assert_eq!(&out[..], &plain[..]);
+    let token = serde_json::from_slice::<V>(&out).unwrap()["snapshot_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (body, compressed) = q
+        .representation("viewer", [("since".into(), token)].into(), true)
+        .unwrap();
+    assert!(!compressed && serde_json::from_slice::<V>(&body).unwrap()["unchanged"] == true);
 }

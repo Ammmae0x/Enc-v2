@@ -1,6 +1,6 @@
 # Enc-v3 • ADR 001 • Single-node architecture
 
-**Status — Milestone 1 offline feasibility approved. Milestone 2 authorized for standalone development only.** See [transport evidence](milestone1/REPORT.md) and [storage and scheduler evidence](milestone2/REPORT.md). Stop for approval before Milestone 3. Source [Ammmae0x/Enc-v2 main at 6d5b82a5](https://github.com/Ammmae0x/Enc-v2/tree/6d5b82a5c5aec21a7dee86d798ee24e3dda56111), version v2.4.3-beta. The original checkout was at 9c2476df. This document lives on an isolated worktree at the remote revision.
+**Status — M2 approved. M3–M7 offline checkpoints, release blocked.** See [qualification](milestone7/REPORT.md), [coverage ledger](milestone7/coverage.json), [storage optimization](milestone2.5/REPORT.md), [dashboard](milestone3/REPORT.md), [intake](milestone4/REPORT.md), [media](milestone5/REPORT.md) and [integration](milestone6/REPORT.md). The approved source remains V2 at `6d5b82a5c5aec21a7dee86d798ee24e3dda56111`. Retain V2 until functional parity, resource and live gates pass.
 
 **Provisional decision — Architecture 1.** Use a Rust control and data plane with grammers behind a transport interface. Keep the extractor ecosystem in a short-lived, restricted Python process. Require a Telegram feasibility test before investing in the port. Keep V2 as the only production implementation until the release gates below pass.
 
@@ -8,11 +8,11 @@ Two findings change the performance case. A 50-row dashboard page already met 10
 
 **Approved scope.** Retain legacy TurboViPlay upload, existing delivery links, Telegram-only, Turbo-only and dual delivery, credentials, folder settings, cancellation, retries and per-target receipts. TurboCrIE public input remains separate. No new external delivery providers or new share-link services, remote workers, external compute, volumes, library graph or mid-encode recovery. Existing metadata lookups and queue grouping remain in scope.
 
-### Mandatory transport gate before Milestone 6
+### Mandatory transport gate before cutover
 
-The live Telegram check `enc-transport-probe live` is deferred and **blocks starting Milestone 6**. Require an authorized isolated bot and private test destination, live transport and media behavior, sustained throughput, recovery evidence and connected idle RSS ≤35 MiB. Offline results cannot close this gate.
+The live Telegram check `enc-transport-probe live` was deferred by the M3–M7 authorization and **blocks cutover**. Require an authorized isolated bot and private test destination, live transport and media behavior, sustained throughput, recovery evidence and connected idle RSS ≤35 MiB. Offline results cannot close this gate.
 
-Milestone 6 must put a bounded admission semaphore and bounded queue at the V3 transport trait boundary in front of grammers-mtsender’s unbounded internal channels. Hold permits through completion or confirmed cancellation, bound bytes and producers, reserve control capacity and test overload. Replace MemorySession with SQLite-backed session and peer persistence, with restricted file access, eviction and restart tests. No Railway volume or new delivery provider is implied.
+Milestone 6 must put a bounded admission semaphore and bounded queue at the V3 transport trait boundary in front of grammers-mtsender’s unbounded internal channels. Hold permits through completion or confirmed cancellation, bound bytes and producers, reserve control capacity and test overload. Replace MemorySession with SQLite-backed session and peer persistence, with restricted file access, eviction and restart tests. No Railway volume or new delivery provider is implied. The disconnected checkpoint uses non-waiting admission and separate control/file semaphores with a private SQLx session. The remaining byte, eviction and live requirements stay open. The production transport must not depend on the replay harness.
 
 ## 1. What was measured
 

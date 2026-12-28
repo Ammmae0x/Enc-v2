@@ -1,0 +1,121 @@
+"""One record per table row or individual compact inventory item in ADR 001."""
+
+from pathlib import Path
+import json
+import hashlib
+import re
+import sys
+from collections import Counter
+
+root = Path(__file__).resolve().parents[1]
+
+
+def load(name):
+    return json.loads((root / name).read_text())
+
+
+source = (root / "ARCHITECTURE_V3.md").read_text()
+contracts = load("milestone1/contracts.json")
+policies = load("milestone4/policies.json")
+adapters = load("milestone7/worker.json")[0]["result"]["adapters"]
+routes = {(m, p): roles for m, p, _, roles in load("milestone3/authorization.json")}
+rows = []
+counts = {}
+
+
+def add(item, line, owner):
+    label = item[0]
+    state = "OPEN"
+    evidence = None
+    if title.startswith("Command"):
+        assert item[3] == contracts["commands"][label][0]
+        state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
+    elif title.startswith("Callback"):
+        assert owner.rsplit("::", 1)[1] == contracts["callbacks"][counts[title]][2]
+        state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
+    elif title.startswith("HTTP"):
+        result = routes[label, item[1]]
+        state, evidence = (
+            ("UNIMPLEMENTED" if result.get("owner") == 501 else "ROUTE_ONLY"),
+            "milestone3/authorization.json",
+        )
+    elif title.startswith("Browser"):
+        assert (root / label).is_file()
+        state, evidence = "ASSET_ONLY", "v3/src/assets.rs"
+    elif title.startswith("Dashboard"):
+        state, evidence = "PARTIAL", "milestone3/REPORT.md"
+    elif title.startswith("Local extractor"):
+        assert label in adapters
+        state, evidence = "LOADED_ONLY", "milestone7/worker.json"
+    elif title.startswith(("SQLite", "MongoDB")):
+        state, evidence = "STORAGE_FIXTURE", "milestone2/REPORT.md"
+    elif title.startswith("Registry"):
+        assert policies[label]["tier"] == title.split()[-1], (
+            label,
+            policies[label]["tier"],
+            title,
+        )
+        state, evidence = "POLICY_ONLY", "milestone4/policies.json"
+    elif title.startswith("Upstream"):
+        state = "INVENTORY_ONLY"
+    rows.append(
+        dict(
+            section=title,
+            line=line,
+            fields=item,
+            owner=owner,
+            status=state,
+            evidence=evidence,
+        )
+    )
+    counts[title] += 1
+
+
+expected = {}
+first = source[: source.index("## 5. Feature parity matrix")].count("\n") + 1
+for n, line in enumerate(source.splitlines(), 1):
+    if n < first:
+        continue
+    if line.startswith("### "):
+        title, total = re.fullmatch(r"### (.+) \((\d+)\)", line).groups()
+        expected[title] = int(total)
+        counts[title] = 0
+        owner = None
+    elif line.startswith("Owner "):
+        owner = line.split("`")[1]
+    elif line.startswith("| `"):
+        fields = [
+            x.strip().strip("`").replace(r"\|", "|")
+            for x in line.strip("|").split(" | ")
+        ]
+        add(fields, n, fields[1] if title.startswith("Module") else fields[-1])
+    elif line.startswith("`"):
+        assert owner
+        for item in re.findall(r"`([^`]+)`", line):
+            add([item], n, owner)
+assert expected == counts, [
+    (s, expected[s], n) for s, n in counts.items() if n != expected[s]
+]
+assert len(routes) == 154 and len(policies) == 3073 and len(adapters) == 18
+summary = Counter(row["status"] for row in rows)
+artifact = dict(
+    source_sha256=hashlib.sha256(source.encode()).hexdigest(),
+    release="BLOCKED",
+    gates={
+        "telegram": "PENDING_LIVE_VERIFICATION",
+        "fedora42": "ENV_BLOCKED",
+        "24h_soak": "OPEN",
+        "matched_cgroup": "OPEN",
+        "functional_parity": "OPEN",
+    },
+    counts=counts,
+    summary=summary,
+    rows=rows,
+)
+output = Path(__file__).with_name("coverage.json")
+data = json.dumps(artifact, ensure_ascii=False, indent=1) + "\n"
+if "--check" in sys.argv:
+    assert output.read_text() == data, "stale coverage ledger"
+else:
+    output.write_text(data)
+print(len(rows), summary)

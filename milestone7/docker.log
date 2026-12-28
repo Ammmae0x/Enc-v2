@@ -1,0 +1,95 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.84kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [build 1/7] FROM docker.io/library/fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+#4 CACHED
+
+#5 [internal] load build context
+#5 transferring context: 2.36MB 0.1s done
+#5 DONE 0.1s
+
+#6 [stage-1 2/8] RUN dnf -y --setopt=install_weak_deps=False install python3 python3-pip libseccomp ca-certificates libgcc && dnf clean all &&     echo 'yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974' | python3 -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
+#6 4.670 Updating and loading repositories:
+#6 ...
+
+#7 [build 2/7] RUN dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal
+#7 4.658 Updating and loading repositories:
+#7 140.0  Fedora 42 - x86_64 - Updates           ???% |   0.0   B/s |   0.0   B |  02m15s
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostna
+#7 140.0  Fedora 42 - x86_64                     ???% |   0.0   B/s |   0.0   B |  01m35s
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostna
+#7 140.0  Fedora 42 openh264 (From Cisco) - x86_ ???% |   0.0   B/s |   0.0   B |  00m45s
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+#7 140.0 >>> Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostna
+#7 140.0 Failed to download metadata (metalink: "https://mirrors.fedoraproject.org/metalink?repo=updates-released-f42&arch=x86_64") for repository "updates": Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=updates-released-f42&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org]
+#7 ERROR: process "/bin/sh -c dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal" did not complete successfully: exit code: 1
+
+#6 [stage-1 2/8] RUN dnf -y --setopt=install_weak_deps=False install python3 python3-pip libseccomp ca-certificates libgcc && dnf clean all &&     echo 'yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974' | python3 -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
+#6 CANCELED
+------
+ > [build 2/7] RUN dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal:
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject
+140.0 >>> Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostna
+140.0 Failed to download metadata (metalink: "https://mirrors.fedoraproject.org/metalink?repo=updates-released-f42&arch=x86_64") for repository "updates": Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=updates-released-f42&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org]
+------
+Dockerfile:3
+--------------------
+   1 |     # Offline qualification target, linux/amd64. No production entry point.
+   2 |     FROM fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814 AS build
+   3 | >>> RUN dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal
+   4 |     WORKDIR /src
+   5 |     RUN curl --proto '=https' --proto-redir '=https' -fsSL https://static.rust-lang.org/dist/2026-12-24/rust-1.101.0-x86_64-unknown-linux-gnu.tar.xz -o rust.tar.xz && \
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal" did not complete successfully: exit code: 1

@@ -365,7 +365,13 @@ impl Web {
  "/api/queue/inspect"=>{let id=q.get("id").ok_or(S::BAD_REQUEST)?;let row=self.queue.rows.iter().find(|r|&r.id==id).ok_or(S::NOT_FOUND)?;Ok(Json(json!({"revision":self.queue.revision,"item":row})).into_response())}
  "/api/ops"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"audit":self.audit,"sessions":self.sessions.len(),"subscribers":self.events.receiver_count()})).into_response()),
  "/api/history/export"=>Ok(([("content-type","text/csv; charset=utf-8"),("content-disposition","attachment; filename=history.csv")],"id,name,size_bytes,media_seconds\r\n").into_response()),
- "/api/queue"=>Ok(([("content-type","application/json")],self.queue.project(&role,q).ok_or(S::BAD_REQUEST)?).into_response()),
+ "/api/queue"=>{
+ let gzip=one(h,"accept-encoding").is_some_and(|v|v.split(',').any(|s|s.trim().eq_ignore_ascii_case("gzip")));
+ let (body,compressed)=self.queue.representation(&role,q,gzip).ok_or(S::BAD_REQUEST)?;
+ let mut response=([("content-type","application/json"),("vary","Accept-Encoding")],body).into_response();
+ if compressed{response.headers_mut().insert("content-encoding","gzip".parse().unwrap());}
+ Ok(response)
+ },
  "/api/overview"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"paused":self.queue.paused,"revision":self.queue.revision})).into_response()),
  "/api/stream"=>{
  let permit=self.slots.clone().try_acquire_owned().map_err(|_|S::TOO_MANY_REQUESTS)?;

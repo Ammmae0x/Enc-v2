@@ -160,7 +160,7 @@ jobs:
             tests/test_ladder_and_probe.py
 
       - name: Run unit test shard
-        run: python scripts/ci_parallel_shard.py --index ${{ matrix.shard }} --count 7 -- -q
+        run: python scripts/ci_parallel_shard.py --index ${{ matrix.shard }} --count 7 --workers 4 -- -q
 
       - name: Seal tested Python environment
         id: seal-python

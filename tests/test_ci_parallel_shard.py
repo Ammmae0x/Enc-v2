@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from scripts.ci_parallel_shard import run, snapshot, terminate_workers, worker_indices
+from scripts.ci_parallel_shard import available_parallelism, run, snapshot, terminate_workers, worker_indices
 
 
 pytestmark = pytest.mark.skipif(
@@ -31,8 +31,9 @@ assert Path(".git").is_dir() and not Path("untracked.txt").exists()
 assert Path("temp").is_dir()
 index = int(sys.argv[sys.argv.index("--index") + 1])
 count = int(sys.argv[sys.argv.index("--count") + 1])
-assert count == 14 and "--preselect-files" in sys.argv and "--report-timing" in sys.argv
-assert "--paired-local-workers" in sys.argv
+assert count == int(os.environ.get("EXPECTED_COUNT", "14"))
+assert "--preselect-files" in sys.argv and "--report-timing" in sys.argv
+assert int(sys.argv[sys.argv.index("--local-worker-count") + 1]) == count // 7
 assert sys.argv[sys.argv.index("--collection-audit-overhead") + 1] == "11.5"
 # Each partition must own an independent relative output path.
 Path("temp/same-name").write_text(str(index))
@@ -97,3 +98,32 @@ def test_terminate_workers_reaps_process_group():
                          start_new_session=True)
     terminate_workers([p])
     assert p.poll() is not None
+
+
+
+@pytest.mark.parametrize("local_workers", [2, 3, 4])
+def test_configured_local_workers_keep_exact_partition_union(local_workers):
+    assert [x for i in range(1, 8) for x in worker_indices(i, 7, local_workers)] == list(range(1, 7 * local_workers + 1))
+    for invalid in (0, 1, 5):
+        with pytest.raises(ValueError):
+            worker_indices(1, 7, invalid)
+
+
+@pytest.mark.parametrize("cpus,expected", [(1, 1), (2, 2), (4, 4), (8, 4)])
+def test_concurrency_bounded_by_available_cpus(monkeypatch, cpus, expected):
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(cpus)))
+    assert available_parallelism(4) == expected
+
+
+@pytest.mark.parametrize("cpus,failed", [(4, ""), (2, ""), (2, "9"), (4, "12")])
+def test_four_workers_run_every_partition_even_on_smaller_runner(repo, monkeypatch, capfd, cpus, failed):
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(cpus)))
+    monkeypatch.setenv("EXPECTED_COUNT", "28")
+    monkeypatch.setenv("FAIL_WORKER", failed)
+    assert run(3, 7, ["-q"], 4) == bool(failed)
+    output = capfd.readouterr().out
+    assert f"concurrency={cpus}" in output
+    for index in (9, 10, 11, 12):
+        assert f"worker-index={index}" in output
+    expected = [5 if str(index) == failed else 0 for index in (9, 10, 11, 12)]
+    assert f"exit codes: {expected}" in output

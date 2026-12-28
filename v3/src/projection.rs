@@ -111,6 +111,8 @@ struct Cached {
     key: String,
     body: Bytes,
     compressed: bool,
+    full: bool,
+    revision: u64,
     token: String,
     created: Instant,
 }
@@ -176,8 +178,13 @@ impl Queue {
         gzip: bool,
     ) -> Option<(Bytes, bool)> {
         let since = q.remove("since");
-        let key = format!("{role}:{gzip}:{}:{q:?}", self.revision);
-        self.cache.retain(|r| r.created.elapsed().as_secs() < 30);
+        let full = q.is_empty();
+        // The unfiltered payload has the same public fields for every queue role.
+        let role = if full { "" } else { role };
+        let key = format!("{role}:{gzip}:{q:?}");
+        self.cache.retain(|r| {
+            r.revision == self.revision && (r.full || r.created.elapsed().as_secs() < 30)
+        });
         if let Some(i) = self.cache.iter().position(|r| r.key == key) {
             let row = self.cache.remove(i)?;
             let answer = row.answer(since.as_ref());
@@ -253,6 +260,8 @@ impl Queue {
         }
         let hit = Cached {
             compressed,
+            full,
+            revision: self.revision,
             key,
             token,
             body: bytes.into(),
@@ -263,7 +272,12 @@ impl Queue {
         while self.cache.len() > 256
             || self.cache.iter().map(Cached::weight).sum::<usize>() > 4 * 1024 * 1024
         {
-            self.cache.pop_back();
+            let victim = self.cache.iter().rposition(|entry| !entry.full);
+            if let Some(victim) = victim {
+                self.cache.remove(victim);
+            } else {
+                self.cache.pop_back();
+            }
         }
         Some(answer)
     }
@@ -306,4 +320,28 @@ fn compressed_snapshot() {
         .representation("viewer", [("since".into(), token)].into(), true)
         .unwrap();
     assert!(!compressed && serde_json::from_slice::<V>(&body).unwrap()["unchanged"] == true);
+}
+#[test]
+fn full_projection_survives_page_churn_until_revision_changes() {
+    let mut queue = Queue::fixture();
+    let original = queue.project("viewer", BTreeMap::new()).unwrap();
+    queue.cache.front_mut().unwrap().created -= std::time::Duration::from_secs(31);
+    for page in 1..=200 {
+        queue
+            .project(
+                "owner",
+                [
+                    ("page".into(), page.to_string()),
+                    ("page_size".into(), "50".into()),
+                ]
+                .into(),
+            )
+            .unwrap();
+    }
+    let current = queue.project("owner", BTreeMap::new()).unwrap();
+    assert_eq!(current.as_ptr(), original.as_ptr());
+    assert!(queue.cache.iter().map(Cached::weight).sum::<usize>() <= 4 * 1024 * 1024);
+    queue.invalidate();
+    let current = queue.project("owner", BTreeMap::new()).unwrap();
+    assert_ne!(current, original);
 }

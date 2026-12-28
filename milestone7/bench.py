@@ -3,7 +3,7 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 import multiprocessing
-import sys
+import argparse
 from contextlib import contextmanager
 import gzip
 import http.client
@@ -72,7 +72,11 @@ def instance():
         assert p.returncode == 0 and p.stdout.read().strip() == "drained"
 
 
-independent = sys.argv[1:] == ["--processes"]
+parser = argparse.ArgumentParser()
+parser.add_argument("--processes", action="store_true")
+parser.add_argument("--out", type=Path)
+options = parser.parse_args()
+independent = options.processes
 ctx = multiprocessing.get_context("fork")
 for _ in range(29):
     with instance():
@@ -143,6 +147,5 @@ with instance() as (address, headers, rss, send):
                         )
                         print(k, p95(times), rss(), flush=True)
 result["ready_p95_ms"] = p95(result["starts_ms"])
-(root / ("processes.json" if independent else "bench.json")).write_text(
-    json.dumps(result, indent=1) + "\n"
-)
+target = options.out or root / ("processes.json" if independent else "bench.json")
+target.write_text(json.dumps(result, indent=1) + "\n")

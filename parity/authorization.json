@@ -1,0 +1,1638 @@
+[
+ [
+  "POST",
+  "/login/request_code",
+  200,
+  {}
+ ],
+ [
+  "POST",
+  "/login/otp",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/login/poll",
+  410,
+  {}
+ ],
+ [
+  "GET",
+  "/login/poll",
+  410,
+  {}
+ ],
+ [
+  "POST",
+  "/login/poll",
+  410,
+  {}
+ ],
+ [
+  "POST",
+  "/api/auth/telegram",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/api/auth/sessions",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/auth/sessions",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/auth/revoke",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/media/{kind:stream|thumb}/{history_id}",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 403,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/media/{kind:stream|thumb}/{history_id}",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 403,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/encode/preview",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/encode/preview",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "HEAD",
+  "/api/encode/compare",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/encode/compare",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/upload_aux",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/healthz",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/healthz",
+  200,
+  {}
+ ],
+ [
+  "POST",
+  "/login",
+  401,
+  {}
+ ],
+ [
+  "POST",
+  "/logout",
+  401,
+  {}
+ ],
+ [
+  "POST",
+  "/api/backup/restore",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/backup/download",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/backup/download",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/history/export",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/history/export",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/stream",
+  401,
+  {
+   "ingest": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/stream",
+  401,
+  {
+   "ingest": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/",
+  401,
+  {}
+ ],
+ [
+  "GET",
+  "/",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/login",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/login",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/login.css",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/login.css",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/login.js",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/login.js",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/manifest.webmanifest",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/manifest.webmanifest",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/icon.svg",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/icon.svg",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/app.js",
+  401,
+  {}
+ ],
+ [
+  "GET",
+  "/app.js",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/app.css",
+  401,
+  {}
+ ],
+ [
+  "GET",
+  "/app.css",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/sw.js",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/sw.js",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/icon-192.png",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/icon-192.png",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/icon-512.png",
+  200,
+  {}
+ ],
+ [
+  "GET",
+  "/icon-512.png",
+  200,
+  {}
+ ],
+ [
+  "HEAD",
+  "/js/{module_path:.*}",
+  401,
+  {}
+ ],
+ [
+  "GET",
+  "/js/{module_path:.*}",
+  401,
+  {}
+ ],
+ [
+  "HEAD",
+  "/api/wrapped.png",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/wrapped.png",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "HEAD",
+  "/api/history/storyboard/{history_id}",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/history/storyboard/{history_id}",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "POST",
+  "/api/history/tags",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/overview",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 200,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/overview",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 200,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/analytics",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/analytics",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/webhooks",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/webhooks",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/alerts",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/alerts",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/timelines",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/timelines",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/adaptive",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/adaptive",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "HEAD",
+  "/api/workflows",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/workflows",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/keys",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/keys",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/wrapped",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/wrapped",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "HEAD",
+  "/api/queue",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/queue",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/queue/inspect",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 400
+  }
+ ],
+ [
+  "GET",
+  "/api/queue/inspect",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 400
+  }
+ ],
+ [
+  "HEAD",
+  "/api/history",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/history",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/history/tags",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/history/tags",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/presets",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/presets",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/autorules",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/autorules",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/rss",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/rss",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/quarantine",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "GET",
+  "/api/quarantine",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 200
+  }
+ ],
+ [
+  "HEAD",
+  "/api/ops",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/ops",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/ops/host_health",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "GET",
+  "/api/ops/host_health",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 501
+  }
+ ],
+ [
+  "HEAD",
+  "/api/ops/memory",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/ops/memory",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "HEAD",
+  "/api/settings",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "GET",
+  "/api/settings",
+  401,
+  {
+   "owner": 200,
+   "operator": 403,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/webhooks/save",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/webhooks/test",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/webhooks/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/alerts/save",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/alerts/test",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/alerts/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/timelines/replay",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/adaptive/decide",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/studio/plan",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/workflows/save",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/workflows/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/workflows/dry_run",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/keys/create",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/keys/revoke",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/encode/pause",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/encode/resume",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/encode/cancel",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/probe_url",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/sort",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/dedup",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/host_health/reset",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/bulk_remove",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/bulk",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/pause",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/pause_after_current",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/drain",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/resume",
+  401,
+  {
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/promote",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/move",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/preset",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/configure",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/remove",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/clear_idle",
+  401,
+  {
+   "owner": 409,
+   "operator": 409,
+   "admin": 409,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/enqueue",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 501,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/queue/enqueue_bulk",
+  401,
+  {
+   "owner": 501,
+   "operator": 501,
+   "admin": 501,
+   "ingest": 501,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/presets/activate",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/presets/save",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/presets/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/autorules/add",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/autorules/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 400,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/rss/add",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/rss/delete",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/rss/toggle",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/rss/check",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/quarantine/replay",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/quarantine/clear",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/quarantine/replay_all",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/quarantine/clear_all",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/clear_errors",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/clear_logs",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/cleanup",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/memory/reclaim",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/ops/tracemalloc",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/settings",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/settings/profile",
+  401,
+  {
+   "owner": 400,
+   "operator": 403,
+   "admin": 400,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ],
+ [
+  "POST",
+  "/api/settings/nsfw-test",
+  401,
+  {
+   "owner": 501,
+   "operator": 403,
+   "admin": 501,
+   "ingest": 403,
+   "viewer": 403
+  }
+ ]
+]

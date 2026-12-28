@@ -2,7 +2,7 @@ use crate::{
     delivery::turbo::pinned,
     ingress,
     projection::{Queue, Row},
-    web::Shared,
+    web::{QueueWrite, Shared},
 };
 use anyhow::{Result, ensure};
 use enc_state::{
@@ -55,7 +55,7 @@ pub async fn mutate(db: &mut State, web: &Shared, action: Action) -> Result<i64>
         .await?;
     if matches!(
         action,
-        Action::Pause | Action::Resume | Action::Arm | Action::Disarm
+        Action::Pause | Action::Resume | Action::Arm | Action::Disarm | Action::Drain
     ) {
         web.lock().unwrap().refresh_control(&next);
     } else {
@@ -63,6 +63,35 @@ pub async fn mutate(db: &mut State, web: &Shared, action: Action) -> Result<i64>
         web.lock().unwrap().replace(q);
     }
     Ok(next.generation)
+}
+pub async fn queue_write(
+    db: &mut State,
+    web: &Shared,
+    action: QueueWrite,
+) -> Result<serde_json::Value> {
+    match action {
+        QueueWrite::Drain => {
+            mutate(db, web, Action::Drain).await?;
+            Ok(json!({"ok":true}))
+        }
+        QueueWrite::Dedup(scope) => {
+            let head = db.local.current().await?;
+            let mut connection = db.local.readers.acquire().await?;
+            let removed = enc_state::queue::dedup::duplicates(&mut connection, &head, &scope)
+                .await?
+                .len();
+            drop(connection);
+            let revision = if removed == 0 {
+                head.generation
+            } else {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs_f64();
+                mutate(db, web, Action::Dedup { scope, now }).await?
+            };
+            Ok(json!({"ok":true,"removed":removed,"revision":revision}))
+        }
+    }
 }
 #[derive(Default)]
 pub struct Alerts(VecDeque<(i64, String)>);

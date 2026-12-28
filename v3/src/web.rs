@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc, oneshot};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use url::Url;
 type Route = (String, String, String, Vec<String>);
@@ -138,7 +138,18 @@ pub struct Access {
     pub owner: u64,
     pub codes: mpsc::Sender<(String, String)>,
 }
+#[derive(Clone)]
+pub enum QueueWrite {
+    Drain,
+    Dedup(String),
+}
+pub struct QueueRequest {
+    pub action: QueueWrite,
+    pub reply: oneshot::Sender<Result<V, S>>,
+}
+
 pub struct Web {
+    queue_writer: Option<mpsc::Sender<QueueRequest>>,
     keys: crate::keys::Keys,
     catalog: crate::catalog::Catalog,
     access: Access,
@@ -155,6 +166,7 @@ impl Web {
     pub fn new(access: Access, queue: Queue) -> Self {
         Self {
             access,
+            queue_writer: None,
             keys: Default::default(),
             catalog: Default::default(),
             queue,
@@ -165,6 +177,9 @@ impl Web {
             events: broadcast::channel(8).0,
             slots: Arc::new(Semaphore::new(8)),
         }
+    }
+    pub fn set_queue_writer(&mut self, writer: mpsc::Sender<QueueRequest>) {
+        self.queue_writer = Some(writer);
     }
     pub fn approve(&mut self, id: &str) {
         if let Some((key, _, time, flag)) = &mut self.pending
@@ -382,6 +397,16 @@ impl Web {
  if p.ends_with("current"){self.queue.armed=data["enabled"].as_bool().ok_or(S::BAD_REQUEST)?}else{self.queue.paused=p.ends_with("pause");}
  self.queue.invalidate();let _=self.events.send(self.queue.revision);Ok(Json(json!({"ok":true,"revision":self.queue.revision})).into_response())
  }
+ "/api/ops/host_health/reset"=>{
+ let reset=data["host"].as_str().filter(|s|s.len()<=253).and_then(crate::ingress::reset_host).ok_or(S::BAD_REQUEST)?;
+ Ok(Json(json!({"ok":true,"reset":reset})).into_response())
+ }
+ "/api/queue/drain"|"/api/queue/dedup" if self.queue_writer.is_some()=>{
+ let action=if p.ends_with("drain"){QueueWrite::Drain}else{QueueWrite::Dedup(self.catalog.dedup_scope().to_owned())};
+ let mut response=Response::new(axum::body::Body::empty());
+ response.extensions_mut().insert(action);
+ Ok(response)
+ }
  _=>{let revision=self.queue.revision;let result=self.catalog.run(p,write,&data,&mut self.queue)?;if revision!=self.queue.revision{let _=self.events.send(self.queue.revision);}Ok(Json(result).into_response())}
  }
     }
@@ -393,18 +418,29 @@ async fn dispatch(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let mut web = shared.lock().unwrap();
-    let mut response = web
-        .handle(&method, &uri, &headers, &body)
-        .unwrap_or_else(|s| (s, Json(json!({"error":s.canonical_reason()}))).into_response());
+    let (result, writer, mini) = {
+        let mut web = shared.lock().unwrap();
+        (
+            web.handle(&method, &uri, &headers, &body),
+            web.queue_writer.clone(),
+            !web.access.bot.is_empty(),
+        )
+    };
+    let mut response = match result {
+        Ok(mut response) => match response.extensions_mut().remove::<QueueWrite>() {
+            Some(action) => durable_write(writer, action).await,
+            None => response,
+        },
+        Err(status) => (status, Json(json!({"error":status.canonical_reason()}))).into_response(),
+    };
     if method == Method::POST {
+        let mut web = shared.lock().unwrap();
         if web.audit.len() == 1024 {
             web.audit.pop_front();
         }
         let tag = digest(pattern(uri.path()));
         web.audit.push_back((tag, response.status().as_u16()));
     }
-    let mini = !web.access.bot.is_empty();
     for (k, v) in [
         ("cache-control", "no-store"),
         ("x-content-type-options", "nosniff"),
@@ -423,6 +459,20 @@ async fn dispatch(
     }
     response
 }
+async fn durable_write(writer: Option<mpsc::Sender<QueueRequest>>, action: QueueWrite) -> Response {
+    if let Some(writer) = writer {
+        let (reply, result) = oneshot::channel();
+        if writer.try_send(QueueRequest { action, reply }).is_ok() {
+            return match result.await {
+                Ok(Ok(body)) => Json(body).into_response(),
+                Ok(Err(status)) => status.into_response(),
+                Err(_) => S::SERVICE_UNAVAILABLE.into_response(),
+            };
+        }
+    }
+    S::SERVICE_UNAVAILABLE.into_response()
+}
+
 pub fn app(web: Shared) -> Router {
     Router::new()
         .fallback(dispatch)
@@ -478,6 +528,43 @@ mod tests {
         h.append("origin", "https://fixture.invalid".parse().unwrap());
         assert!(!csrf(&h, &web.access.origin));
     }
+    #[tokio::test]
+    async fn circuit_reset_checks_role_csrf_and_input() {
+        let (mut web, _) = web();
+        web.access.keys.insert(digest("viewer"), "viewer".into());
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", "https://fixture.invalid".parse().unwrap());
+        headers.insert("authorization", "Bearer test".parse().unwrap());
+        let route = "/api/ops/host_health/reset".parse().unwrap();
+        let body = br#"{"host":"unseen-circuit.example.org"}"#;
+        assert_eq!(
+            web.handle(&Method::POST, &route, &headers, body)
+                .unwrap_err(),
+            S::FORBIDDEN
+        );
+        headers.insert("x-enc-dashboard", "1".parse().unwrap());
+        headers.insert("authorization", "Bearer viewer".parse().unwrap());
+        assert_eq!(
+            web.handle(&Method::POST, &route, &headers, body)
+                .unwrap_err(),
+            S::FORBIDDEN
+        );
+        headers.insert("authorization", "Bearer test".parse().unwrap());
+        assert_eq!(
+            web.handle(&Method::POST, &route, &headers, br#"{"host":5}"#)
+                .unwrap_err(),
+            S::BAD_REQUEST
+        );
+        let response = web.handle(&Method::POST, &route, &headers, body).unwrap();
+        let actual = axum::body::to_bytes(response.into_body(), 128)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<V>(&actual).unwrap(),
+            json!({"ok":true,"reset":false})
+        );
+    }
+
     #[tokio::test]
     async fn stream_capacity() {
         let (mut web, _) = web();

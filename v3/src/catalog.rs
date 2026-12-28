@@ -22,6 +22,12 @@ static DEFAULTS: std::sync::LazyLock<V> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../milestone3/settings.json")).unwrap()
 });
 impl Catalog {
+    pub fn dedup_scope(&self) -> &str {
+        self.settings
+            .get("queue_dedup_scope")
+            .and_then(V::as_str)
+            .unwrap_or("both")
+    }
     fn settings(&self) -> V {
         let mut state = DEFAULTS.clone();
         for (key, val) in &self.settings {

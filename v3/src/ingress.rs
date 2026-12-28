@@ -122,6 +122,28 @@ struct Circuit {
     testing: bool,
 }
 static HOSTS: LazyLock<Mutex<BTreeMap<String, Circuit>>> = LazyLock::new(Default::default);
+pub fn reset_host(raw: &str) -> Option<bool> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 253 {
+        return None;
+    }
+    let host = if raw.contains("://") {
+        Url::parse(raw).ok()?.host_str()?.to_owned()
+    } else {
+        Url::parse(&format!("https://{raw}"))
+            .ok()?
+            .host_str()?
+            .to_owned()
+    };
+    Some(
+        HOSTS
+            .lock()
+            .unwrap()
+            .remove(host.trim_end_matches('.'))
+            .is_some(),
+    )
+}
+
 struct Attempt(String);
 impl Attempt {
     fn start(host: &str) -> Result<Self> {
@@ -468,6 +490,19 @@ pub async fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reset_cooldown() {
+        let host = "qualification-reset.example.org";
+        Attempt::start(host).unwrap().finish(false, Some(60));
+        assert!(Attempt::start(host).is_err());
+        assert_eq!(
+            reset_host("HTTPS://Qualification-Reset.Example.org./path"),
+            Some(true)
+        );
+        assert_eq!(reset_host(host), Some(false));
+        Attempt::start(host).unwrap().finish(true, None);
+        reset_host(host);
+    }
     #[test]
     fn reserved_and_mixed() {
         for raw in [

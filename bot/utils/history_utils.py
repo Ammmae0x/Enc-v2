@@ -479,9 +479,21 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             hist["speed_ewma"] = {}
         raw_uids = hist.get("seen_unique_ids")
         if isinstance(raw_uids, dict):
-            hist["seen_unique_ids"] = {
-                str(k): v for k, v in raw_uids.items() if k and isinstance(v, dict)
-            }
+            if len(raw_uids) <= MAX_SEEN_UNIQUE_IDS:
+                hist["seen_unique_ids"] = {
+                    str(k): v for k, v in raw_uids.items() if k and isinstance(v, dict)
+                }
+            else:
+                # Restored snapshots can exceed the runtime cap. Walk newest
+                # first, filtering malformed rows before counting them, then
+                # restore oldest-first order for the normal eviction policy.
+                newest = {}
+                for k, v in reversed(raw_uids.items()):
+                    if k and isinstance(v, dict):
+                        newest.setdefault(str(k), v)
+                        if len(newest) >= MAX_SEEN_UNIQUE_IDS:
+                            break
+                hist["seen_unique_ids"] = dict(reversed(newest.items()))
         else:
             hist["seen_unique_ids"] = {}
 

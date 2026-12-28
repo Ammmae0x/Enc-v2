@@ -1,6 +1,7 @@
 """The daily digest handles partial legacy history and its exact time window."""
 
-from bot.utils import history_utils, telemetry
+from bot.config import _bot
+from bot.utils import telemetry
 from bot.workers.auto import schedule
 
 
@@ -14,7 +15,7 @@ def test_digest_excludes_out_of_window_rows_and_tolerates_legacy_fields(monkeypa
         {"timestamp": now, "input_bytes": "unknown", "media_seconds": "inf",
          "output_bytes": 20, "encode_seconds": 2},
     ]
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     monkeypatch.setattr(telemetry, "collect_health_snapshot", lambda: {
         "memory": {"pct": 0.0, "used_bytes": 0, "limit_bytes": 100},
         "disk": {"free_bytes": 100},
@@ -50,7 +51,7 @@ def test_digest_counts_only_completed_and_measured_legacy_rows(monkeypatch):
         dict(base, success=False, input_bytes=20000),
         dict(base, status="queued", input_bytes=20000),
     ]
-    monkeypatch.setattr(history_utils, "ensure_history_dict", lambda: {"records": records})
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
     monkeypatch.setattr(telemetry, "collect_health_snapshot", lambda: {
         "memory": {"pct": 0.0, "used_bytes": 0, "limit_bytes": 100},
         "disk": {"free_bytes": 100}, "queue": {"count": 0, "approx": False},

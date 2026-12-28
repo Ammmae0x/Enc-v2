@@ -365,19 +365,19 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
     from bot.utils.history_utils import (
-        _coerce_nonneg_int, average_encode_speed, ensure_history_dict, format_storage_change_html,
-        parse_history_timestamp,
+        _coerce_nonneg_int, average_encode_speed, format_storage_change_html,
+        parse_history_timestamp, retained_history_records_snapshot,
     )
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
 
     ref_now = _time.time() if now_ts is None else float(now_ts)
     cutoff = ref_now - 86400.0
-    hist = ensure_history_dict()
+    records = retained_history_records_snapshot()
     recent_24h = []
     tz = get_display_tz()
     in_24h = out_24h = measured_jobs = 0
-    for record in hist.get("records") or []:
+    for record in records:
         if not isinstance(record, dict) or (
             record.get("status", "completed") not in ("completed", "success")
             or record.get("success") is False or record.get("quarantined")

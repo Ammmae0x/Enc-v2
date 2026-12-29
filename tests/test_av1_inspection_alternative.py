@@ -206,3 +206,66 @@ def test_measured_30fps_advice_reports_source_dependent_quality_losses():
     hq = next(item for item in info["other_presets"] if item["preset"] == "av1_railway720_hq")
     assert "10/120" in hq["comparison"]
     assert "not a production prediction" in info["caveat"]
+
+
+def hd_hevc10_profile(**changes):
+    return dict(profile(codec="hevc", pix="yuv420p10le", depth=10),
+                color_space="bt709", color_primaries="bt709", color_transfer="bt709") | changes
+
+
+def test_hd_hevc10_advice_reports_quality_and_speed_tradeoffs():
+    info = media_profile._measured_av1_alternative(hd_hevc10_profile(), "general", BUILTINS, BUILTINS)
+    assert info["preset"] == "av1_railway720_hq_lowmem" and info["crf"] == 38
+    assert "60s" in info["comparison"] and "42% less time" in info["comparison"]
+    assert "2.8% smaller" in info["comparison"] and "5.6% larger" in info["comparison"]
+    assert "2/150" in info["comparison"] and "no sampled frame lost >2" in info["comparison"]
+    fast = next(item for item in info["other_presets"] if item["preset"] == "av1_railway720_fast")
+    assert "15/300" in fast["comparison"] and "9/150" in fast["comparison"]
+    assert "9.6% smaller" in fast["comparison"]
+    assert "not a production prediction" in info["caveat"]
+    assert "independent 24fps" not in info["caveat"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"fps": 24}, {"fps": 60}, {"color_space": None}, {"color_space": "bt2020nc"},
+    {"color_transfer": "smpte2084"}, {"color_primaries": "bt2020"}, {"is_hdr": True},
+    {"rotation": 90}, {"video_streams": []}, {"vcodec": "h264"},
+])
+def test_hd_hevc10_advice_does_not_extrapolate_source(changes):
+    assert media_profile._measured_av1_alternative(
+        hd_hevc10_profile(**changes), "general", BUILTINS, BUILTINS,
+    ) is None
+
+
+def test_hd_hevc10_advice_respects_custom_or_deleted_stock():
+    loaded = dict(BUILTINS)
+    loaded["av1_railway720_hq_lowmem"] = {**BUILTINS["av1_railway720_hq_lowmem"], "custom": True}
+    assert media_profile._measured_av1_alternative(
+        hd_hevc10_profile(), "general", loaded, BUILTINS,
+    ) is None
+    loaded = dict(BUILTINS)
+    del loaded["av1_railway720_fast"]
+    info = media_profile._measured_av1_alternative(hd_hevc10_profile(), "general", loaded, BUILTINS)
+    assert info["preset"] == "av1_railway720_hq_lowmem" and not info.get("other_presets")
+
+
+@pytest.mark.asyncio
+async def test_real_hd_hevc10_inspector_advice_is_optional(monkeypatch, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required")
+    source = tmp_path / "neutral.mkv"
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "color=c=gray:s=1920x1080:r=30", "-frames:v", "4",
+                    "-c:v", "libx265", "-preset", "ultrafast", "-threads", "1",
+                    "-x265-params", "pools=1:frame-threads=1:colorprim=bt709:transfer=bt709:colormatrix=bt709",
+                    "-pix_fmt", "yuv420p10le", str(source)], check=True,
+                   capture_output=True, timeout=25)
+    monkeypatch.setattr(preset_utils, "load_presets", lambda: BUILTINS)
+    monkeypatch.setattr(analytics_utils, "recommend", lambda *args: None)
+    report = await media_profile.build_media_inspection(str(source), filename="neutral.mkv")
+    assert report["recommendation"]["preset"] == "hevc720_10bit"
+    assert report["recommendation"]["av1_alternative"]["preset"] == "av1_railway720_hq_lowmem"
+    assert "AV1 alternative (optional)" in report["html"]
+    assert "not a production prediction" in report["html"]
+    assert "15/300" in report["html"]

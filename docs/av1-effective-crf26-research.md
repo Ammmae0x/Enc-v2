@@ -67,3 +67,19 @@ The independent mixed-contrast H.264 source was generated with the alternate see
 The AV1 candidate was 13.7% faster in wall time, consumed 42.6% less CPU and 28.7% less peak process RSS, with 0.64% more bytes. Mean VMAF/SSIM increased, but the minimum VMAF delta was -9.035, p05 -2.003, worst 1-second mean delta -0.647, and 136 corresponding frames lost >2 VMAF. AV1's steady-state RSS was around 262,296 KiB after warm-up, with brief observed excursions around 286,000 KiB (sampled max 286,296 KiB). These were local measurements only; they do not guarantee safety with concurrent Railway workloads.
 
 This independently confirms the throughput/average quality/size tradeoff, **not** strict framewise quality equivalence. Do not promote Q36 globally or lower its admission headroom. Investigate alternative non-sharpening tune modes and repeat both timing and quality before a production recommendation.
+
+## Repeated short control and alternative tuning modes
+
+A subsequent local host was substantially faster, so elapsed time must be compared only within that repeated control run rather than to the initial short timings. Repeated x265 CRF26 produced byte-count and all-frame quality identical to its previous result: 22.732 s, 44.159 CPU s, 397,280 KiB and 3,459,493 bytes. Repeated P9 Q36 tune4 likewise reproduced identical bytes and pooled/per-frame quality: 18.729 s, 24.191 CPU s, 286,864 KiB and 3,434,733 bytes. The repeated wall-time gain is 17.6%, CPU saving 45.2%, peak RSS saving 27.8%; strict framewise quality still fails.
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | Mean VMAF | Mean SSIM | Loss >2 frames | Negative VMAF 1s windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| P9 Q37 tune2 | 14.516 | 19.846 | 285,652 | 2,614,011 | 93.055627 | .997798 | 282 | 24 |
+| P9 Q36 tune2 | 14.792 | 20.341 | 284,760 | 2,947,874 | 93.347323 | .997904 | 212 | 24 |
+| P9 Q35 tune2 | 14.777 | 20.410 | 285,344 | 3,351,562 | 93.671330 | .997996 | 163 | 23 |
+| P9 Q34 tune2 | 14.988 | 20.366 | 284,968 | 3,746,513 | 94.005455 | .998105 | 111 | 22 |
+| P9 Q36 tune4 QP compression strength 1 | 18.377 | 23.904 | 288,248 | 3,117,834 | 94.921965 | .998697 | 49 | 8 |
+| P9 Q36 tune4 QP compression strength 2 | 18.536 | 24.497 | 286,072 | 2,832,529 | 94.777146 | .998652 | 56 | 11 |
+| P9 Q36 tune4 QP compression strength 3 | 17.916 | 23.788 | 286,220 | 2,643,393 | 94.673389 | .998622 | 67 | 12 |
+
+Tune2 (SSIM) with Q34–37 was rejected for lower mean VMAF and SSIM, even when Q34 generated a larger output. Holding CRF at 36 while compressing the temporal-layer QP scale made the files much smaller but increased the number of weak frames (49, 56 and 67 vs 41). A matched-size experiment can reinvest those byte savings at lower CRF rather than mistaking reduced bitrate for a fidelity gain. No admission/preset changes are justified by these data.

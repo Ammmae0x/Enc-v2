@@ -1,6 +1,8 @@
 """Prepare, encode and verify a local delivery artifact."""
 from __future__ import annotations
 
+from contextlib import AsyncExitStack, asynccontextmanager
+
 from . import transcode as tc
 from .transcode_encode_calibration import (
     record_calibration,
@@ -117,6 +119,125 @@ async def _reject_unsafe_native_av1(ctx, cmd, profile):
     tc._record_quiet_job_outcome(ok=False)
     await tc.retire_job(ctx)
     return True
+
+
+async def _defer_measured_av1(ctx, available, floor):
+    """Use the ordinary durable bounded retry rather than start under pressure."""
+    reason = (
+        f"AV1 waiting for measured memory headroom: "
+        f"{available // 1048576 if available is not None else 'unknown'} MiB available, "
+        f"{floor // 1048576} MiB required."
+    )
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        return
+    if await tc.schedule_retry(ctx.queue_id, reason, scope="job",
+                               include_batches=bool(ctx.is_batch)):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        ctx.decisions["av1_ram_preflight"] = reason
+        tc.LOGS.info("[av1_ram_preflight] %s; deferred without starting encoder.", reason)
+        return
+    # The job might have been removed while awaiting the durable decision.
+    # Do not manufacture a failed record for a cancelled/removed item.
+    if ctx.queue_id not in tc.get_queue() and ctx.queue_id not in tc.get_bqueue():
+        return
+    await tc.record_failure(
+        ctx.queue_id, ctx.name, reason, job_val=ctx.job_val,
+        timeline_job_id=ctx._id, err_type="ENCODER_ERROR",
+        notices=(ctx.msg_t or ctx.msg_p, ctx.op),
+    )
+    tc._record_quiet_job_outcome(ok=False)
+    await tc.retire_job(ctx)
+
+
+@asynccontextmanager
+async def _admit_measured_av1(ctx, cmd, profile):
+    """Refresh the known AV1 RAM estimate immediately before process creation.
+
+    Under a reduced budget, lower automatically managed LP only (without
+    modifying lookahead/quality options), then let the existing prefetch
+    hold drain optional work. If the measured margin is still unavailable,
+    retain the source/checkpoint and defer through the normal retry path.
+    Unknown commands or unverifiable cgroups retain existing behavior.
+    """
+    from bot.utils.av1_admission import (
+        lower_measured_av1_parallelism,
+        measured_scaled_av1_floor,
+        small_cgroup_av1_headroom,
+    )
+    from bot.utils.telemetry import read_container_memory
+
+    floor = measured_scaled_av1_floor(cmd, profile)
+    if floor is None:
+        yield cmd
+        return
+
+    async def headroom(raw):
+        try:
+            mem = await tc.asyncio.to_thread(
+                read_container_memory, cache_ttl_s=0.0, require_explicit_limit=raw
+            )
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return small_cgroup_av1_headroom(mem)
+
+    # LP2 is optional expansion: verify raw headroom without granting
+    # reclaimable-file cache credit. LP1 remains a bounded foreground
+    # operation, for which the ordinary effective estimate is appropriate.
+    raw = lower_measured_av1_parallelism(cmd, profile) is not None
+    available = await headroom(raw)
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        yield None
+        return
+    if available is None or available >= floor:
+        yield cmd
+        return
+
+    auto = getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True))
+    if auto:
+        lowered = lower_measured_av1_parallelism(cmd, profile)
+        if lowered is not None:
+            cmd = lowered
+            floor = measured_scaled_av1_floor(cmd, profile)
+            ctx.decisions.update(
+                ram_launch_tier="CONSERVATIVE", ram_launch_reason="late_av1_headroom",
+                ram_lp=1, ram_minimum_bytes=floor,
+            )
+            tc.LOGS.info("[av1_ram_preflight] Fresh headroom requires LP1; quality options retained.")
+            raw = False
+            available = await headroom(raw)
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        yield None
+        return
+    if available is not None and available >= floor:
+        yield cmd
+        return
+
+    from bot.workers.downloaders.dl_helpers import hold_background_prefetch
+
+    # A hold is needed only when even the lower measured profile cannot
+    # safely start. Keep it until the actual attempt completes, so newly
+    # resumed lookahead cannot invalidate the check before allocation.
+    async with AsyncExitStack() as stack:
+        try:
+            await stack.enter_async_context(hold_background_prefetch(ctx.queue_id))
+        except RuntimeError:
+            # An inseparable foreground transfer must never be cancelled.
+            await _defer_measured_av1(ctx, available, floor)
+            yield None
+            return
+        fresh = await headroom(raw)
+        if getattr(tc._bot, "shutting_down", False):
+            ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+            yield None
+            return
+        if fresh is not None and fresh >= floor:
+            yield cmd
+            return
+        await _defer_measured_av1(ctx, fresh, floor)
+        yield None
 
 
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
@@ -1283,8 +1404,11 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             if await _reject_unsafe_native_av1(ctx, cmd, profile):
                 return
 
-            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-            cmd, stdout, stderr = await execute_attempts(ctx, cmd)
+            async with _admit_measured_av1(ctx, cmd, profile) as admitted_cmd:
+                if admitted_cmd is None:
+                    return
+                exe_prefix = admitted_cmd[0] if isinstance(admitted_cmd, list) and admitted_cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
+                cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:

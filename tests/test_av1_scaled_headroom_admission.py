@@ -1,0 +1,312 @@
+"""Refresh measured AV1 headroom before launch without altering quality or losing jobs."""
+from contextlib import asynccontextmanager
+import shlex
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from bot.utils import telemetry
+from bot.utils.av1_admission import (
+    lower_measured_av1_parallelism,
+    measured_scaled_av1_floor,
+    small_cgroup_av1_headroom,
+)
+from bot.utils.preset_utils import BUILTIN_PRESETS
+from bot.workers.auto import transcode_encode_exec as execution
+from bot.workers.downloaders import dl_helpers
+
+
+MIB = 1024**2
+HD = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p",
+      "bit_depth": 8, "fps": 30.0}
+UHD = dict(HD, width=3840, height=2160, vcodec="hevc")
+
+
+def command(lp=2, crf=40):
+    cmd = shlex.split(BUILTIN_PRESETS["av1_railway720"]["command"].format("in.mkv", "out.mkv"))
+    cmd[cmd.index("-crf") + 1] = str(crf)
+    cmd[cmd.index("-svtav1-params") + 1] = f"lp={lp}:lookahead=10"
+    return cmd
+
+
+def memory(available):
+    return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+            "effective_limit_bytes": 1024**3, "available_bytes": available * MIB}
+
+
+def context():
+    return SimpleNamespace(queue_id="q", _id="j", name="neutral", is_batch=False,
+                           job_val=[], decisions={}, msg_t=None, msg_p=None, op=None,
+                           keep_cached_download=False, keep_journal_ckpt=False, keep_job_map=False)
+
+
+@pytest.mark.parametrize("profile,lp,minimum", [(HD, 1, 512), (HD, 2, 704),
+                                                (UHD, 1, 640), (UHD, 2, 768)])
+@pytest.mark.parametrize("crf", [38, 40])
+def test_measured_scaled_floor_and_late_lp_only(profile, lp, minimum, crf):
+    cmd = command(lp, crf)
+    old = cmd.copy()
+    assert measured_scaled_av1_floor(cmd, profile) == minimum * MIB
+    lowered = lower_measured_av1_parallelism(cmd, profile)
+    if lp == 2:
+        expected = cmd.copy()
+        expected[expected.index("-svtav1-params") + 1] = "lp=1:lookahead=10"
+        assert lowered == expected
+    else:
+        assert lowered is None
+    assert cmd == old
+
+
+@pytest.mark.parametrize("profile", [dict(HD, fps=60), dict(HD, vcodec="av1"),
+                                     dict(HD, pix_fmt="yuv420p10le", bit_depth=10),
+                                     dict(HD, width=1080, height=1920), dict(HD, fps=None)])
+def test_unmeasured_source_is_not_admitted_by_guesswork(profile):
+    assert measured_scaled_av1_floor(command(), profile) is None
+
+
+@pytest.mark.parametrize("flag,value", [
+    ("-crf", "36"), ("-preset", "7"), ("-pix_fmt", "yuv420p"),
+    ("-vf", "scale=-2:720"), ("-svtav1-params", "lp=3:lookahead=10"),
+    ("-svtav1-params", "lp=2:lookahead=10:tune=0"),
+    ("-threads:v", "8"), ("-threads", "4"),
+])
+def test_unmeasured_command_does_not_acquire_new_gate(flag, value):
+    cmd = command()
+    cmd[cmd.index(flag) + 1] = value
+    assert measured_scaled_av1_floor(cmd, HD) is None
+
+
+@pytest.mark.parametrize("mem", [None, {}, dict(memory(700), explicit_limit=False),
+                                 dict(memory(700), stat_complete=False),
+                                 dict(memory(700), source="host"),
+                                 dict(memory(700), effective_limit_bytes=2 * 1024**3)])
+def test_unverified_headroom_returns_unknown(mem):
+    assert small_cgroup_av1_headroom(mem) is None
+
+
+@pytest.mark.asyncio
+async def test_late_lp_reduction_uses_raw_then_effective_headroom(monkeypatch):
+    ctx = context()
+    samples = [memory(600), memory(550)]
+    modes = []
+    def sample(**kwargs):
+        modes.append(kwargs["require_explicit_limit"])
+        return samples.pop(0)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", sample)
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        hold = Mock(side_effect=AssertionError("Unnecessary prefetch hold"))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        raw = command()
+        async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+            assert admitted == lower_measured_av1_parallelism(raw, HD)
+        assert modes == [True, False]
+        assert ctx.decisions["ram_lp"] == 1
+        assert ctx.decisions["ram_minimum_bytes"] == 512 * MIB
+        hold.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_drain_optional_prefetch_then_hold_through_actual_launch(monkeypatch):
+    ctx = context()
+    samples = [memory(400), memory(520)]
+    held = []
+    @asynccontextmanager
+    async def hold(qid):
+        held.append(qid)
+        try:
+            yield
+        finally:
+            held.pop()
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: samples.pop(0))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock()
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        raw = command(1)
+        async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+            assert admitted == raw and held == ["q"]
+        assert held == []
+        retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drain_fails", [True, False])
+async def test_insufficient_ram_defers_durably_and_keeps_source(monkeypatch, drain_fails):
+    ctx = context()
+    released = []
+    @asynccontextmanager
+    async def hold(qid):
+        if drain_fails:
+            raise RuntimeError("foreground ownership")
+        try:
+            yield
+        finally:
+            released.append(qid)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(420))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock(return_value=True)
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        failure, retire = AsyncMock(), AsyncMock()
+        patch.setattr(execution.tc, "record_failure", failure)
+        patch.setattr(execution.tc, "retire_job", retire)
+        async with execution._admit_measured_av1(ctx, command(), HD) as admitted:
+            assert admitted is None
+        retry.assert_awaited_once()
+        assert retry.call_args.args[0] == "q"
+        assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+        failure.assert_not_awaited()
+        retire.assert_not_awaited()
+        if not drain_fails:
+            assert released == ["q"]
+
+
+@pytest.mark.asyncio
+async def test_disabled_auto_tuning_preserves_explicit_lp_and_uses_durable_retry(monkeypatch):
+    ctx = context()
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(650))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=False))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock(return_value=True)
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        raw = command()
+        async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+            assert admitted is None
+        retry.assert_awaited_once()
+        assert not ctx.decisions.get("ram_lp")
+        assert "lp=2:lookahead=10" in raw
+
+
+@pytest.mark.asyncio
+async def test_retry_exhaustion_records_config_failure_before_retirement(monkeypatch):
+    ctx = context()
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(400))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        patch.setattr(execution.tc, "schedule_retry", AsyncMock(return_value=False))
+        patch.setattr(execution.tc, "get_queue", lambda: {"q": []})
+        failure, retire, outcome = AsyncMock(), AsyncMock(), Mock()
+        patch.setattr(execution.tc, "record_failure", failure)
+        patch.setattr(execution.tc, "retire_job", retire)
+        patch.setattr(execution.tc, "_record_quiet_job_outcome", outcome)
+        async with execution._admit_measured_av1(ctx, command(1), HD) as admitted:
+            assert admitted is None
+        failure.assert_awaited_once()
+        assert failure.call_args.kwargs["err_type"] == "ENCODER_ERROR"
+        retire.assert_awaited_once_with(ctx)
+
+
+@pytest.mark.asyncio
+async def test_failed_retry_write_never_starts_encoder(monkeypatch):
+    ctx = context()
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(400))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        patch.setattr(execution.tc, "schedule_retry", AsyncMock(side_effect=RuntimeError("write failed")))
+        retire = AsyncMock()
+        patch.setattr(execution.tc, "retire_job", retire)
+        with pytest.raises(RuntimeError, match="write failed"):
+            async with execution._admit_measured_av1(ctx, command(1), HD):
+                pytest.fail("unsafe encoder admitted")
+        retire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_high_headroom_leaves_exact_command_unmodified(monkeypatch):
+    ctx = context()
+    modes = []
+    def sample(**kw):
+        modes.append(kw["require_explicit_limit"])
+        return memory(800)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", sample)
+        raw = command()
+        async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+            assert admitted is raw
+        assert modes == [True] and ctx.decisions == {}
+
+
+@pytest.mark.asyncio
+async def test_known_av1_does_not_start_during_shutdown(monkeypatch):
+    ctx = context()
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(800))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=True))
+        retry = AsyncMock()
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        async with execution._admit_measured_av1(ctx, command(), HD) as admitted:
+            assert admitted is None
+        retry.assert_not_awaited()
+        assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+
+
+@pytest.mark.asyncio
+async def test_removed_job_never_becomes_failed_record_after_unscheduled_retry(monkeypatch):
+    ctx = context()
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(400))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        patch.setattr(execution.tc, "schedule_retry", AsyncMock(return_value=False))
+        patch.setattr(execution.tc, "get_queue", lambda: {})
+        patch.setattr(execution.tc, "get_bqueue", lambda: {})
+        failure, retire = AsyncMock(), AsyncMock()
+        patch.setattr(execution.tc, "record_failure", failure)
+        patch.setattr(execution.tc, "retire_job", retire)
+        async with execution._admit_measured_av1(ctx, command(1), HD) as admitted:
+            assert admitted is None
+        failure.assert_not_awaited()
+        retire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_initial_unknown_headroom_retains_existing_behavior(monkeypatch):
+    ctx = context()
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: {"source": "host"})
+        raw = command()
+        async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+            assert admitted is raw
+        assert ctx.decisions == {}
+
+
+def test_cgroup_file_cache_is_not_credited_to_optional_lp2(monkeypatch, tmp_path):
+    # Synthetic cgroup files exercise the real memory reader, not a guessed
+    # relationship between raw and inactive-file-adjusted headroom.
+    monkeypatch.setattr(telemetry.psutil, "virtual_memory", lambda: SimpleNamespace(
+        total=8 * 1024 * MIB, used=4 * 1024 * MIB, available=4 * 1024 * MIB, percent=50.0,
+    ))
+    v2, v1 = tmp_path / "v2", tmp_path / "v1"
+    v2.mkdir()
+    v1.mkdir()
+    (v2 / "memory.current").write_text(str(600 * MIB))
+    (v2 / "memory.max").write_text(str(1024 * MIB))
+    (v2 / "memory.stat").write_text(
+        f"inactive_file {250 * MIB}\nanon {300 * MIB}\nfile {300 * MIB}\nshmem 0\n"
+    )
+    kw = {"cgroup_v1_dir": str(v1), "cgroup_v2_dir": str(v2)}
+    raw = telemetry.read_container_memory(**kw, require_explicit_limit=True)
+    adjusted = telemetry.read_container_memory(**kw)
+    assert small_cgroup_av1_headroom(raw) == 424 * MIB
+    assert small_cgroup_av1_headroom(adjusted) == 674 * MIB
+    assert small_cgroup_av1_headroom(raw) < measured_scaled_av1_floor(command(), HD)
+    assert small_cgroup_av1_headroom(adjusted) >= measured_scaled_av1_floor(command(1), HD)

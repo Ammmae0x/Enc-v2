@@ -88,7 +88,7 @@ async fn probe(dir: &Path, name: &str, gov: &mut Governor) -> Result<Value> {
     let mut cmd = command(dir, "ffprobe");
     cmd.args([
         "-show_entries",
-        "stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,color_primaries,color_space,field_order,channels:format=duration,size",
+        "stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,color_primaries,color_space,field_order,channels,avg_frame_rate:format=duration,size",
         "-of",
         "json",
         name,

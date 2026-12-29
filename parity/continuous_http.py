@@ -150,6 +150,36 @@ try:
     )
     assert result["summary"]["queue_added"] == 1
     assert request("GET", "/api/overview")["queue_size"] == 5
+    failed = send("fixture-transient")
+    retry = {"action": "retry_transient", "revision": failed["revision"]}
+    request("POST", "/api/queue/bulk", dict(retry, ids=[]), want=400)
+    review = request("POST", "/api/queue/bulk", retry)
+    assert review["count"] == 1
+    confirm = {"review": review["review"]}
+    assert request("POST", "/api/queue/bulk", confirm)["affected"] == 1
+    request("POST", "/api/queue/bulk", confirm, want=409)
+    assert request("GET", "/api/overview")["queue_size"] == 5
+
+    def torrent(blob, want):
+        payload = (
+            b'--aux\r\nContent-Disposition: form-data; name="file"; filename="public.torrent"\r\n\r\n'
+            + blob
+            + b"\r\n--aux--\r\n"
+        )
+        return request(
+            "POST",
+            "/api/queue/upload_aux",
+            payload,
+            "multipart/form-data; boundary=aux",
+            want,
+        )
+
+    torrent(b"d4:infodee", 400)
+    admitted = torrent(b"d8:announce9:localhost4:infod4:name1:xee", 200)
+    assert admitted["ok"] and admitted["id"]
+    assert any(
+        row["id"] == admitted["id"] for row in request("GET", "/api/queue")["items"]
+    )
     assert "Saved" in send("telegram /permit_m1 314159")["reply"]
     assert "Saved" in send("telegram /pause_m1 0")["reply"]
     assert "paused" in send("telegram /pause_m1")["reply"]
@@ -160,7 +190,7 @@ try:
     assert "fixture" in send("telegram /qfilter_m1 fixture")["reply"]
     assert request("POST", "/api/settings", {"auto_crop": True})["values"]["auto_crop"]
     assert send("rehydrate")["restored"] >= 5
-    assert request("GET", "/api/overview")["queue_size"] == 5
+    assert request("GET", "/api/overview")["queue_size"] == 6
     assert request("GET", "/api/settings")["values"]["auto_crop"]
     assert request("GET", "/api/overview")["paused"]
     print(

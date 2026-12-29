@@ -29,7 +29,14 @@ async fn main() -> Result<()> {
     let allow_dashboard_writes = std::env::args().nth(2).as_deref() == Some("--dashboard-writes");
     let media_workspace = std::env::args_os().nth(3).map(std::path::PathBuf::from);
     let mut claimed = None;
-    let mut media_task: Option<tokio::task::JoinHandle<anyhow::Result<serde_json::Value>>> = None;
+    let mut media_task: Option<tokio::task::JoinHandle<Result<enc_v3::lifecycle::Render>>> = None;
+    let mut last_render = None;
+    let mut last_ok = None;
+    let mut destination: Option<(Option<String>, Option<u64>, bool)> = None;
+    let mut awaiting_delivery: Option<String> = None;
+    let mut delivery_task: Option<tokio::task::JoinHandle<Result<Vec<enc_v3::delivery::Receipt>>>> =
+        None;
+    let mut cancel = tokio_util::sync::CancellationToken::new();
     let mut term = signal(SignalKind::terminate())?;
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("fixture");
@@ -66,6 +73,7 @@ async fn main() -> Result<()> {
     let session = Arc::new(BotSession::open(&dir.path().join("bot")).await?);
     let (telegram, quit, runner) = Telegram::disconnected(session.clone(), 1);
     let task = tokio::spawn(runner);
+    let telegram = Arc::new(telegram);
     let dispatch = Dispatch::new("_m1", "FixtureBot");
     let effects = enc_v3::bot_effects::Effects::new("_m1", "FixtureBot", 101);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -140,6 +148,28 @@ async fn main() -> Result<()> {
         let line = tokio::select! {
             biased;
             _=term.recv()=>break,
+            completed=async{media_task.as_mut().unwrap().await},if media_task.is_some()=>{
+                media_task=None;
+                let result=completed?;
+                last_ok=Some(result.is_ok());
+                let key=claimed.take();
+                if let Some(key)=key{
+                    if db.local.current().await?.control.active.as_ref()!=Some(&key){last_ok=Some(false);continue}
+                    if result.is_err(){mutate(&mut db,&web,Action::Release{key}).await?;continue}
+                    mutate(&mut db,&web,Action::Deliver{key:key.clone()}).await?;
+                    awaiting_delivery=Some(key);
+                }
+                last_render=result.ok().map(Arc::new);
+                if destination.is_some()&&awaiting_delivery.is_some() { "deliver-ready".to_owned() }else{continue}
+            }
+            completed=async{delivery_task.as_mut().unwrap().await},if delivery_task.is_some()=>{
+                delivery_task=None;
+                if completed?.is_ok(){
+                    let key=awaiting_delivery.take().unwrap();
+                    mutate(&mut db,&web,Action::Complete{key}).await?;
+                }
+                continue
+            }
             Some(request)=writes.recv()=>{
                 let result=match request.action {
                     enc_v3::web::QueueWrite::Managed(action)=>admin.run(&mut db,&web,action).await,
@@ -168,6 +198,106 @@ async fn main() -> Result<()> {
             );
             continue;
         }
+        if let Some(raw) = line.strip_prefix("configure-delivery ") {
+            let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+            let key = value["turbo_key"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() < 512)
+                .map(String::from);
+            let tg = value["telegram"] == true;
+            let valid = (key.is_some() || tg)
+                && media_task.is_none()
+                && awaiting_delivery.is_none()
+                && delivery_task.is_none()
+                && (value["folder"].is_null() || value["folder"].is_u64());
+            if valid {
+                destination = Some((key, value["folder"].as_u64(), tg));
+            }
+            println!("{}", json!({"configured":valid}));
+            continue;
+        }
+        if let Some(raw) = line.strip_prefix("reconcile-delivery ") {
+            use enc_v3::delivery::{Coordinator, Destination, Receipt};
+            let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+            let result: Result<()> = async {
+                ensure!(delivery_task.is_none(), "in flight");
+                let Some((secret, folder, tg)) = destination.as_ref() else {
+                    anyhow::bail!("unconfigured")
+                };
+                let Some(key) = awaiting_delivery.as_ref() else {
+                    anyhow::bail!("no delivery")
+                };
+                ensure!(value["job"] == digest(key), "stale delivery");
+                let d = match value["target"].as_str() {
+                    Some("telegram") if *tg => Destination::Telegram(
+                        grammers_session::types::PeerId::user(101)
+                            .unwrap()
+                            .to_ambient_ref(),
+                    ),
+                    Some("turbo") if secret.is_some() => {
+                        Destination::Turbo(secret.as_deref().unwrap(), *folder)
+                    }
+                    _ => anyhow::bail!("unknown target"),
+                };
+                let receipt: Option<Receipt> = if value["confirmed_absent"] == true {
+                    None
+                } else {
+                    Some(serde_json::from_value(value["receipt"].clone())?)
+                };
+                Coordinator {
+                    store: &session,
+                    transport: telegram.as_ref(),
+                }
+                .reconcile(&digest(key), d, receipt)
+                .await
+            }
+            .await;
+            println!("{}", json!({"reconciled":result.is_ok()}));
+            continue;
+        }
+        if matches!(line.as_str(), "deliver-ready" | "retry-delivery") {
+            if let (Some(render), Some(key), Some((secret, folder, tg))) = (
+                last_render.clone(),
+                awaiting_delivery.clone(),
+                destination.clone(),
+            ) && delivery_task.is_none()
+            {
+                let store = session.clone();
+                let transport = telegram.clone();
+                cancel = tokio_util::sync::CancellationToken::new();
+                let stop = cancel.clone();
+                delivery_task = Some(tokio::spawn(async move {
+                    use enc_v3::delivery::{Coordinator, Destination};
+                    let mut targets = vec![];
+                    if tg {
+                        targets.push(Destination::Telegram(
+                            grammers_session::types::PeerId::user(101)
+                                .unwrap()
+                                .to_ambient_ref(),
+                        ))
+                    }
+                    if let Some(key) = secret.as_deref() {
+                        targets.push(Destination::Turbo(key, folder))
+                    }
+                    let coordinator = Coordinator {
+                        store: &store,
+                        transport: transport.as_ref(),
+                    };
+                    render
+                        .deliver(&coordinator, &digest(key), &targets, &stop)
+                        .await
+                }));
+            }
+            if line == "retry-delivery" {
+                println!("{}", json!({"delivering":delivery_task.is_some()}))
+            }
+            continue;
+        }
+        if line == "cancel-delivery" {
+            cancel.cancel();
+            println!("{}", json!({"cancelling":delivery_task.is_some()}));
+            continue;
+        }
         let h = db.local.current().await?;
         let handler = dispatch.command(&line).unwrap_or("unknown");
         let args = line.split_once(' ').map_or("", |(_, args)| args);
@@ -187,6 +317,19 @@ async fn main() -> Result<()> {
                     json!({"error":"rejected"})
                 }
             }
+        } else if line == "fixture-transient" && allow_dashboard_writes && media_task.is_none() {
+            mutate(
+                &mut db,
+                &web,
+                Action::Claim {
+                    now,
+                    options: Default::default(),
+                },
+            )
+            .await?;
+            let key = db.local.current().await?.control.active.unwrap();
+            let rev = mutate(&mut db, &web, Action::FailTransient { key }).await?;
+            json!({"revision":rev})
         } else if line == "rehydrate" {
             let remote = Mongo::connect(27862, &db.remote.bot).await?;
             let mut recovered =
@@ -200,9 +343,12 @@ async fn main() -> Result<()> {
             let q = snapshot(&db).await?;
             web.lock().unwrap().replace(q);
             json!({"restored":head.generation,"paused":head.control.paused})
-        } else if matches!(line.as_str(), "start-local-encode" | "start-queue-encode") {
+        } else if matches!(
+            line.as_str(),
+            "start-local-encode" | "start-queue-encode" | "preview-local"
+        ) {
             match &media_workspace {
-                Some(directory) if media_task.is_none() => {
+                Some(directory) if media_task.is_none() && awaiting_delivery.is_none() => {
                     let directory = directory.clone();
                     let mut media = web.lock().unwrap().media();
                     let mut metadata = serde_json::Value::Null;
@@ -231,41 +377,18 @@ async fn main() -> Result<()> {
                         claimed = Some(key.clone());
                         media = media.for_job(key);
                     }
+                    last_ok = None;
+                    let preview = line == "preview-local";
                     media_task = Some(tokio::spawn(async move {
-                        let (recipe, opts) = enc_v3::encode::from_metadata(&metadata)?;
-                        enc_v3::encode::execute_observed(
-                            &directory,
-                            recipe,
-                            Some(&opts),
-                            Some(&media),
-                        )
-                        .await
+                        enc_v3::lifecycle::Render::run(&directory, &metadata, Some(&media), preview)
+                            .await
                     }));
                     json!({"started":true})
                 }
                 _ => json!({"error":"no idle configured workspace"}),
             }
         } else if line == "local-encode-status" {
-            if media_task.as_ref().is_some_and(|job| job.is_finished()) {
-                let result = media_task.take().unwrap().await?;
-                if let Some(key) = claimed.take()
-                    && h.control.active.as_ref() == Some(&key)
-                {
-                    mutate(
-                        &mut db,
-                        &web,
-                        if result.is_ok() {
-                            Action::Deliver { key }
-                        } else {
-                            Action::Release { key }
-                        },
-                    )
-                    .await?;
-                }
-                json!({"done":true,"ok":result.is_ok()})
-            } else {
-                json!({"running":media_task.is_some(),"preview_id":web.lock().unwrap().media().identify()})
-            }
+            json!({"done":last_ok.is_some(),"ok":last_ok,"running":media_task.is_some(),"delivering":delivery_task.is_some(),"awaiting_delivery":awaiting_delivery.is_some(),"delivery_id":awaiting_delivery.as_ref().map(digest),"preview_id":web.lock().unwrap().media().identify()})
         } else if line == "backup" {
             db.local.export(&dir.path().join("backup")).await?;
             json!({"backup":true})
@@ -278,6 +401,10 @@ async fn main() -> Result<()> {
     }
     if let Some(job) = media_task {
         job.abort();
+        let _ = job.await;
+    }
+    cancel.cancel();
+    if let Some(job) = delivery_task {
         let _ = job.await;
     }
     drop(writes);

@@ -215,6 +215,54 @@ impl QueueAdmin {
             | "/api/queue/clear_idle"
             | "/api/queue/bulk_remove"
             | "/api/queue/sort" => queue_edit(db, web, &head, &command).await,
+            "/api/queue/upload_aux" if command.body["file"]["extension"] == "torrent" => {
+                let f = &command.body["file"];
+                let uri = f["uri"]
+                    .as_str()
+                    .filter(|s| {
+                        s.strip_prefix("magnet:?xt=urn:btih:").is_some_and(|h| {
+                            h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    })
+                    .ok_or(S::BAD_REQUEST)?;
+                let owner = command.owner;
+                let key = json!([
+                    "tuple",
+                    [owner, format!("web_{:024x}", rand::random::<u128>() >> 32)]
+                ])
+                .to_string();
+                let id = display_id(&key).ok_or(S::BAD_REQUEST)?;
+                let row = Entry {
+                    key,
+                    entry: json!([
+                        "list",
+                        [
+                            f["name"],
+                            ["tuple", [owner, null]],
+                            [
+                                "tuple",
+                                [
+                                    null,
+                                    null,
+                                    ["tuple", ["aria2", "None"]],
+                                    null,
+                                    ["tuple", [true, uri]]
+                                ]
+                            ]
+                        ]
+                    ])
+                    .to_string(),
+                    metadata: Some(
+                        encode(&json!({"source":"web","source_chat_id":owner,"priority":1}))
+                            .to_string(),
+                    ),
+                    batch: None,
+                };
+                let revision = mutate(db, web, Action::Enqueue(row))
+                    .await
+                    .map_err(unavailable)?;
+                Ok(json!({"ok":true,"id":id,"revision":revision}))
+            }
             "/api/queue/upload_aux" | "/api/queue/configure" | "/api/queue/preset" => {
                 let configure = !command.path.ends_with("upload_aux");
                 let body = command.body;
@@ -687,11 +735,44 @@ impl QueueAdmin {
             })
             .ok_or(S::BAD_REQUEST)?;
         if op == "retry_transient" {
-            return Err(if matches!(command.role.as_str(), "admin" | "owner") {
-                S::NOT_IMPLEMENTED
-            } else {
-                S::FORBIDDEN
-            });
+            if !matches!(command.role.as_str(), "admin" | "owner") {
+                return Err(S::FORBIDDEN);
+            }
+            if !data["ids"].is_null() {
+                return Err(S::BAD_REQUEST);
+            }
+            if data["revision"].as_i64() != Some(head.generation) {
+                return Err(S::CONFLICT);
+            }
+            let filters = filters(data.get("filters"))?;
+            let mut keys = vec![];
+            for (key, record) in &head.control.transient {
+                let value = |field: &str| {
+                    serde_json::from_str(record[field].as_str().unwrap_or("null"))
+                        .map(|v| plain(&v))
+                        .map_err(unavailable)
+                };
+                let entry = value("job_entry")?;
+                let meta = value("queue_meta")?;
+                if !Row::from_job(0, "", &entry, &meta, "failed", false).matches(&filters) {
+                    continue;
+                }
+                if let Some(raw) = entry[2][4][1].as_str().filter(|s| !s.is_empty()) {
+                    let url = ingress::parse(raw).map_err(|_| S::BAD_REQUEST)?;
+                    ingress::resolve(&url).await.map_err(|_| S::BAD_REQUEST)?;
+                }
+                keys.push(key.clone());
+            }
+            if keys.is_empty() {
+                return Ok(json!({"review":null,"count":0,"revision":head.generation}));
+            }
+            let count = keys.len();
+            return self.review(
+                command,
+                head.generation,
+                count,
+                Action::RetryTransient { keys },
+            );
         }
         let priority = match (op, data["priority"].as_str()) {
             ("pri", Some("high")) => json!(2),
@@ -769,16 +850,6 @@ impl QueueAdmin {
         if keys.is_empty() {
             return Ok(json!({"review":null,"count":0,"revision":head.generation}));
         }
-        if self.reviews.len() == 8
-            && let Some(oldest) = self
-                .reviews
-                .iter()
-                .min_by_key(|(_, r)| r.finished)
-                .map(|(key, _)| key.clone())
-        {
-            self.reviews.remove(&oldest);
-        }
-        let token = format!("{:032x}", rand::random::<u128>());
         let count = keys.len();
         let action = Action::Bulk {
             keys,
@@ -791,6 +862,20 @@ impl QueueAdmin {
             mode: Mode::Fifo,
             value: priority,
         };
+        self.review(command, head.generation, count, action)
+    }
+    fn review(&mut self, command: Command, revision: i64, count: usize, action: Action) -> Reply {
+        let time = Instant::now();
+        if self.reviews.len() == 8
+            && let Some(oldest) = self
+                .reviews
+                .iter()
+                .min_by_key(|(_, r)| r.finished)
+                .map(|(key, _)| key.clone())
+        {
+            self.reviews.remove(&oldest);
+        }
+        let token = format!("{:032x}", rand::random::<u128>());
         self.reviews.insert(
             token.clone(),
             Review {
@@ -798,11 +883,11 @@ impl QueueAdmin {
                 role: command.role,
                 action,
                 count,
-                revision: head.generation,
+                revision,
                 finished: time + Duration::from_secs(600),
             },
         );
-        Ok(json!({"review":token,"count":count,"revision":head.generation}))
+        Ok(json!({"review":token,"count":count,"revision":revision}))
     }
 
     async fn quarantine(

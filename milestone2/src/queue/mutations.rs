@@ -37,6 +37,12 @@ pub enum Action {
     QuarantineClear {
         keys: Vec<String>,
     },
+    FailTransient {
+        key: String,
+    },
+    RetryTransient {
+        keys: Vec<String>,
+    },
     QuarantineReplay {
         jobs: Vec<(String, super::admission::Entry)>,
     },
@@ -405,6 +411,54 @@ impl Action {
                 }
                 for key in keys {
                     remove(c, &h.epoch, key).await?;
+                }
+                return Ok(true);
+            }
+            FailTransient { key } => {
+                ensure!(
+                    ctrl.active.as_ref() == Some(key) && ctrl.transient.len() < 128,
+                    "no active owner or retry limit"
+                );
+                let(row,meta):(String,Option<String>)=sqlx::query_as("SELECT q.value,m.value FROM records q LEFT JOIN records m ON m.epoch=q.epoch AND m.key=q.key AND m.store='queue_meta' WHERE q.epoch=? AND q.key=? AND q.store='queue' AND NOT EXISTS(SELECT 1 FROM records b WHERE b.epoch=q.epoch AND b.key=q.key AND b.store='batches')").bind(&old.epoch).bind(key).fetch_one(&mut *c).await?;
+                let record = json!({"job_entry":row,"queue_meta":meta});
+                ctrl.transient.insert(key.clone(), record);
+                ensure!(
+                    serde_json::to_vec(&ctrl.transient)?.len() <= 1 << 20,
+                    "retry manifest limit"
+                );
+                ctrl.active = None;
+                ctrl.settle();
+                copy_epoch(c, old, h).await?;
+                remove(c, &h.epoch, key).await?;
+                sqlx::query("DELETE FROM records WHERE epoch IN (SELECT epoch FROM undo) AND bucket='queue' AND key=?").bind(key).execute(c).await?;
+                return Ok(true);
+            }
+            RetryTransient { keys } => {
+                ensure!(
+                    (1..=128).contains(&keys.len()),
+                    "invalid transient selection"
+                );
+                copy_epoch(c, old, h).await?;
+                for key in keys {
+                    let record = h
+                        .control
+                        .transient
+                        .remove(key)
+                        .context("stale transient retry")?;
+                    ensure!(
+                        !h.control.owns(key) && !h.control.quarantine.contains_key(key),
+                        "protected retry"
+                    );
+                    let entry = super::admission::Entry {
+                        key: key.clone(),
+                        entry: record["job_entry"]
+                            .as_str()
+                            .context("invalid entry")?
+                            .into(),
+                        metadata: record["queue_meta"].as_str().map(String::from),
+                        batch: None,
+                    };
+                    insert_admission(c, &h.epoch, &old.control, &entry).await?;
                 }
                 return Ok(true);
             }
@@ -887,6 +941,52 @@ async fn clear_markers(
 #[cfg(test)]
 mod admin_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn retry_restores_the_original_entry_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = wal::Wal::open(&dir.path().join("db")).await?;
+        let key = json!(["tuple", [101, 4]]).to_string();
+        let entry = json!(["list", ["item.mkv", [101, null], []]]).to_string();
+        let original = Manifest {
+            epoch: "first".into(),
+            generation: 1,
+            control: Control {
+                active: Some(key.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut tx = db.writer.begin().await?;
+        let mut rows = vec![crate::storage::Record {
+            store: "queue".into(),
+            key: key.clone(),
+            value: entry.clone(),
+            pos: 0,
+        }];
+        wal::insert(&mut tx, &original.epoch, &mut rows).await?;
+        let mut failed = original.clone();
+        Action::FailTransient { key: key.clone() }
+            .stage(&mut tx, &original, &mut failed)
+            .await?;
+        assert!(failed.control.active.is_none());
+        let mut ready = failed.clone();
+        let retry = Action::RetryTransient { keys: vec![key] };
+        retry.stage(&mut tx, &failed, &mut ready).await?;
+        let value: String =
+            sqlx::query_scalar("SELECT value FROM records WHERE epoch=? AND store='queue'")
+                .bind(&ready.epoch)
+                .fetch_one(&mut *tx)
+                .await?;
+        assert_eq!(value, entry);
+        assert!(
+            retry
+                .stage(&mut tx, &ready, &mut ready.clone())
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn quarantine_clear_removes_stranded_metadata_and_retains_other_rows() -> Result<()> {

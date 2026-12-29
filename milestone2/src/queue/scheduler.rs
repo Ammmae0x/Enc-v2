@@ -21,6 +21,8 @@ pub struct Control {
     pub abtest: bool,
     pub prefetch: bool,
     pub quick_streak: i64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub transient: BTreeMap<String, V>,
     pub quarantine: BTreeMap<String, Failure>,
     pub cooldowns: BTreeMap<String, f64>,
 }

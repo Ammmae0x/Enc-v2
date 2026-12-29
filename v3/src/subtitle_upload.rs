@@ -60,7 +60,10 @@ pub async fn multipart(content_type: &str, payload: Bytes) -> Result<Value, S> {
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             if extension == "torrent" {
-                return Err(S::NOT_IMPLEMENTED);
+                let filename = field.file_name().ok_or(S::BAD_REQUEST)?.to_owned();
+                let bytes = field.bytes().await.map_err(|_| S::BAD_REQUEST)?;
+                fields.insert(key, crate::torrent::parse(&filename, &bytes)?);
+                continue;
             }
             if !matches!(extension.as_str(), "srt" | "ass" | "ssa" | "vtt") {
                 return Err(S::UNSUPPORTED_MEDIA_TYPE);
@@ -84,7 +87,9 @@ pub async fn multipart(content_type: &str, payload: Bytes) -> Result<Value, S> {
             );
         }
     }
-    if !fields.contains_key("file") || !fields.contains_key("job_id") {
+    if !fields.contains_key("file")
+        || (!fields.contains_key("job_id") && fields["file"]["extension"] != "torrent")
+    {
         return Err(S::BAD_REQUEST);
     }
     Ok(Value::Object(fields))

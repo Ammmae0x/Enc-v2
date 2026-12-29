@@ -585,3 +585,206 @@ async def test_av1_uhd_late_lp_reduction_respects_explicit_decoder(monkeypatch, 
             assert admitted[admitted.index("-threads:v") + 1] == str(decoder)
         assert ctx.decisions["ram_minimum_bytes"] == floor * MIB
         assert ctx.decisions["ram_lp"] == 1
+
+
+HEVC10_HD = dict(HD, vcodec="hevc", pix_fmt="yuv420p10le", bit_depth=10,
+                 color_space="bt709", color_transfer="bt709", color_primaries="bt709")
+
+
+def hd10_command(preset, lp, lookahead, filters=2):
+    key = "av1_railway720_hq_lowmem" if preset == 8 else "av1_railway720_fast"
+    cmd = shlex.split(BUILTIN_PRESETS[key]["command"].format("in.mkv", "out.mkv"))
+    params = f"lp={lp}:lookahead={lookahead}" + (
+        ":hierarchical-levels=4" if preset == 8 else ""
+    )
+    cmd[cmd.index("-svtav1-params") + 1] = params
+    cmd[cmd.index("-filter_threads") + 1] = str(filters)
+    cmd[cmd.index("out.mkv"):cmd.index("out.mkv")] = ["-g", "120"]
+    return cmd
+
+
+@pytest.mark.parametrize("preset", [8, 9])
+@pytest.mark.parametrize("lp,lookahead,filters,floor", [
+    (1, 8, 1, 576), (1, 8, 2, 576), (1, 10, 1, 576),
+    (1, 10, 2, 576), (2, 10, 2, 768),
+])
+def test_measured_hd_hevc10_recipes_keep_conservative_floors(preset, lp, lookahead, filters, floor):
+    cmd = hd10_command(preset, lp, lookahead, filters)
+    snapshot = list(cmd)
+    assert measured_scaled_av1_floor(cmd, HEVC10_HD) == floor * MIB
+    if lp == 2:
+        lowered = lower_measured_av1_parallelism(cmd, HEVC10_HD)
+        expected = list(cmd)
+        i = expected.index("-svtav1-params") + 1
+        expected[i] = expected[i].replace("lp=2:", "lp=1:")
+        assert lowered == expected
+        assert measured_scaled_av1_floor(lowered, HEVC10_HD) == 576 * MIB
+    else:
+        assert lower_measured_av1_parallelism(cmd, HEVC10_HD) is None
+    assert cmd == snapshot
+
+
+@pytest.mark.parametrize("changes", [
+    {"fps": 24}, {"fps": 60}, {"fps": None},
+    {"width": 1080, "height": 1920}, {"rotation": 90},
+    {"vcodec": "h264"}, {"vcodec": "av1"}, {"pix_fmt": "p010le"},
+    {"color_space": None}, {"color_space": "bt2020nc"},
+    {"color_transfer": "smpte2084"}, {"color_transfer": "arib-std-b67"},
+    {"color_primaries": "bt2020"}, {"is_hdr": True},
+])
+def test_hd_hevc10_floor_does_not_guess_unmeasured_source(changes):
+    assert measured_scaled_av1_floor(hd10_command(8, 2, 10),
+                                      dict(HEVC10_HD, **changes)) is None
+
+
+@pytest.mark.parametrize("flag,value", [
+    ("-preset", "7"), ("-crf", "36"), ("-crf", "40"),
+    ("-svtav1-params", "lp=2:lookahead=10"),  # ordinary HQ, not H4
+    ("-svtav1-params", "lp=2:lookahead=8:hierarchical-levels=4"),
+    ("-svtav1-params", "lp=2:lookahead=10:hierarchical-levels=3"),
+    ("-filter_threads", "1"), ("-threads:v", "1"),
+    ("-g", "240"), ("-vf", "scale=-2:1080"),
+])
+def test_hd_hevc10_floor_does_not_guess_unmeasured_recipe(flag, value):
+    cmd = hd10_command(8, 2, 10)
+    cmd[cmd.index(flag) + 1] = value
+    assert measured_scaled_av1_floor(cmd, HEVC10_HD) is None
+
+
+def test_hd_hevc10_floor_requires_the_measured_gop():
+    cmd = hd10_command(9, 2, 10)
+    i = cmd.index("-g")
+    del cmd[i:i+2]
+    assert measured_scaled_av1_floor(cmd, HEVC10_HD) is None
+
+
+def test_hd_hevc10_does_not_expand_optional_retry_or_initial_boost():
+    from bot.utils.av1_admission import optional_av1_retry_command
+    from bot.workers.encoders.encode_cmd import apply_cgroup_tune
+
+    cmd = hd10_command(9, 2, 10)
+    chosen, reason = optional_av1_retry_command(
+        cmd, HEVC10_HD, memory(900), auto_tune=True,
+    )
+    assert chosen is None and "unverified encoder memory requirements" in reason
+    mem = dict(memory(750), pct=30, stat={"anon": 100 * MIB, "file": 20 * MIB},
+               psi={"some": {"avg10": 0}, "full": {"avg10": 0}})
+    tuned, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, src_codec="hevc", src_fps=30,
+        pix_fmt="yuv420p10le", bit_depth=10, cgroup_vcpus=2, memory=mem,
+    )
+    assert "lp=1:lookahead=8" in tuned
+
+
+@pytest.mark.asyncio
+async def test_hd_hevc10_late_admission_uses_raw_then_effective_headroom(monkeypatch):
+    ctx = context()
+    samples = [memory(700), memory(600)]
+    modes = []
+
+    def sample(**kwargs):
+        modes.append(kwargs["require_explicit_limit"])
+        return samples.pop(0)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", sample)
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        hold = Mock(side_effect=AssertionError("Unnecessary prefetch hold"))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        raw = hd10_command(8, 2, 10)
+        async with execution._admit_measured_av1(ctx, raw, HEVC10_HD) as admitted:
+            assert admitted == lower_measured_av1_parallelism(raw, HEVC10_HD)
+        assert modes == [True, False]
+        assert ctx.decisions["ram_lp"] == 1
+        assert ctx.decisions["ram_minimum_bytes"] == 576 * MIB
+        hold.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_real_hd_hevc10_source_reaches_measured_admission(tmp_path):
+    import shutil
+    import subprocess
+    from bot.utils.media_profile import probe_media_profile
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg tools unavailable")
+    source = tmp_path / "neutral.mkv"
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "color=c=gray:s=1920x1080:r=30", "-frames:v", "4",
+                    "-c:v", "libx265", "-preset", "ultrafast", "-threads", "1",
+                    "-x265-params", "pools=1:frame-threads=1:colorprim=bt709:transfer=bt709:colormatrix=bt709",
+                    "-pix_fmt", "yuv420p10le", str(source)], check=True,
+                   capture_output=True, timeout=25)
+    profile = await probe_media_profile(str(source), raise_on_error=True)
+    assert profile["vcodec"] == "hevc" and profile["pix_fmt"] == "yuv420p10le"
+    assert profile["color_space"] == "bt709" and profile["fps"] == 30
+    cmd = hd10_command(8, 2, 10)
+    cmd[cmd.index("-i") + 1] = str(source)
+    assert measured_scaled_av1_floor(cmd, profile) == 768 * MIB
+
+
+@pytest.mark.asyncio
+async def test_hd_hevc10_insufficient_lp1_headroom_preserves_download(monkeypatch):
+    ctx = context()
+    held = []
+
+    @asynccontextmanager
+    async def hold(qid):
+        held.append(qid)
+        try:
+            yield
+        finally:
+            held.pop()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(500))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock(return_value=True)
+        failure, retire = AsyncMock(), AsyncMock()
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        patch.setattr(execution.tc, "record_failure", failure)
+        patch.setattr(execution.tc, "retire_job", retire)
+        async with execution._admit_measured_av1(ctx, hd10_command(9, 1, 8), HEVC10_HD) as admitted:
+            assert admitted is None and held == ["q"]
+        assert held == []
+        retry.assert_awaited_once()
+        assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+        failure.assert_not_awaited()
+        retire.assert_not_awaited()
+
+
+def test_hd_hevc10_bt709_source_matches_both_measured_color_tag_variants():
+    cmd = hd10_command(8, 1, 8)
+    # The 30s synthetic source had BT.709 matrix metadata but unspecified
+    # transfer/primaries; the independent 60s source explicitly tagged all three.
+    untagged = dict(HEVC10_HD, color_transfer="", color_primaries="")
+    assert measured_scaled_av1_floor(cmd, untagged) == 576 * MIB
+    near30 = dict(HEVC10_HD, fps=29.97)
+    assert measured_scaled_av1_floor(cmd, near30) == 576 * MIB
+
+
+@pytest.mark.asyncio
+async def test_hd_hevc10_disabled_auto_tuning_keeps_explicit_lp2(monkeypatch):
+    ctx = context()
+
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(700))
+        patch.setattr(execution.tc, "_bot",
+                      SimpleNamespace(shutting_down=False, auto_cgroup_tune=False))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock(return_value=True)
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        raw = hd10_command(8, 2, 10)
+        snapshot = list(raw)
+        async with execution._admit_measured_av1(ctx, raw, HEVC10_HD) as admitted:
+            assert admitted is None
+        assert raw == snapshot
+        assert not ctx.decisions.get("ram_lp")
+        retry.assert_awaited_once()
+        assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map

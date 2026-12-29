@@ -331,7 +331,8 @@ async def acquire(ctx: tc.TranscodeJob):
     if ctx._variant_fp and not ctx._ckpt:
         from bot import bot_id
         from bot.utils.history_utils import lookup_exact_variant_receipt
-        from bot.workers.uploaders.coordinator import deliver_cached_variant
+        from bot.workers.uploaders.coordinator import UploadResult, deliver_cached_variant
+        from bot.workers.uploaders.receipts import DeliveryReceipts
 
         media = getattr(ctx.message, "video", None) or getattr(
             ctx.message, "document", None
@@ -339,12 +340,21 @@ async def acquire(ctx: tc.TranscodeJob):
         receipt = lookup_exact_variant_receipt(
             media.file_unique_id, ctx._variant_fp, bot_id=int(bot_id)
         )
+        delivery = DeliveryReceipts(ctx.queue_id, f"cached:{ctx._variant_fp}", ctx._pass_idx, tc.einfo.select)
+        if delivery.confirmed("telegram", ctx.chat_id):
+            await tc.retire_job(ctx)
+            return
         if receipt:
             spoiler = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("spoiler")
             if spoiler is None:
                 spoiler = getattr(tc._bot, "spoiler_mode", tc.conf.UVS)
+            await delivery.begin("telegram", ctx.chat_id)
             delivered = await deliver_cached_variant(
                 ctx.message, ctx.chat_id, receipt, sender_id=ctx.sender_id, spoiler=bool(spoiler),
+            )
+            await delivery.finish(
+                "telegram", ctx.chat_id,
+                UploadResult("telegram", bool(delivered), "SUCCESS" if delivered else "FAILED", message=delivered),
             )
             if delivered:
                 await tc.retire_job(ctx)

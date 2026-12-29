@@ -237,14 +237,14 @@ def apply_ladder_height_to_cmd(
 
 def ladder_delivery_status(stage: Any) -> str:
     """Use each destination's retry flag; the stage itself has no such flag."""
-    if stage.overall_success:
+    if stage.overall_status == "SUCCESS":
         return "ok"
     telegram = stage.telegram
     if telegram is not None and telegram.state == "CANCELLED":
         return "cancelled"
     if any(result is not None and result.retryable for result in (telegram, stage.turbo)):
         return "upload_retryable"
-    return "upload_failed"
+    return "upload_partial" if stage.overall_success else "upload_failed"
 
 
 def _output_size(path: str) -> int | None:

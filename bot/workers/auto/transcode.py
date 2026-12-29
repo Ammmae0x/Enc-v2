@@ -568,6 +568,20 @@ async def thing():
         raise
 
     except Exception as _exc:
+        from bot.workers.uploaders.receipts import DeliverySettlementError
+
+        from .transcode_prep import EncodeMemoryDeferred
+
+        if isinstance(_exc, EncodeMemoryDeferred):
+            LOGS.info("[thing] %s", _exc)
+            ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+            await asyncio.sleep(5)
+            return
+
+        if isinstance(_exc, DeliverySettlementError):
+            LOGS.warning("[thing] %s", _exc)
+            ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+            return
         if ctx.retirement_pending:
             LOGS.warning("[thing] Queue retirement awaiting MongoDB reconciliation.")
             return

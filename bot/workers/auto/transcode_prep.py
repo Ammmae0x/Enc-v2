@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+import asyncio
 from typing import Any
+
+from bot.utils.file_io import file_io
 
 
 def _shell_safe_meta(value: str) -> str:
@@ -1135,6 +1137,24 @@ def _disambiguate_protected_out_path(
     return cand
 
 
+class EncodeMemoryDeferred(RuntimeError):
+    """The current cgroup has insufficient headroom to launch an encoder."""
+
+
+async def _check_software_encode_headroom(cmd):
+    from bot.utils.encode_ram_governor import MIB, normalize
+    from bot.utils.telemetry import read_container_memory
+    from bot.utils.video_filters import _detect_cmd_video_target
+
+    codec, _, _ = _detect_cmd_video_target(cmd)
+    if codec not in ("libx264", "libx264rgb", "libx265"):
+        return
+    sample = normalize(await asyncio.to_thread(read_container_memory))
+    floor = (96 if codec == "libx265" else 64) * MIB
+    if sample and sample.available < floor and (sample.used >= 90 or sample.non_reclaimable >= 85):
+        raise EncodeMemoryDeferred(f"{codec} waiting for {floor // MIB} MiB cgroup headroom")
+
+
 async def execute_encode_with_fallback(
     *,
     cmd,
@@ -1177,6 +1197,7 @@ async def execute_encode_with_fallback(
                 hooks.source = dl
 
     async def _start_attempt(attempt_cmd, label):
+        await _check_software_encode_headroom(attempt_cmd)
         enc_obj = facade.encoder(
             enc_id, sender, msg_t, op, True, duration=input_duration, client=facade.pyro
         )

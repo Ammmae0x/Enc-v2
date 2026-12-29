@@ -344,7 +344,11 @@ async def deliver(ctx: tc.TranscodeJob):
         except Exception:
             pass
 
-    _up_extra = {}
+    from bot.workers.uploaders.receipts import DeliveryReceipts
+
+    _up_extra = {"delivery_receipts": DeliveryReceipts(
+        ctx.queue_id, ctx._tpl_hash, ctx._pass_idx, tc.einfo.select,
+    )}
     if ctx.decisions.get("category") == "nsfw":
         _up_extra["content_category"] = "nsfw"
     if ctx._job_spoiler:

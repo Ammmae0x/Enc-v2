@@ -15,6 +15,8 @@
 
 import asyncio
 import inspect
+import os
+from threading import Timer
 
 from pyrogram import filters
 
@@ -609,17 +611,29 @@ def main():
         ):
             raise
     finally:
-        if pyro.is_connected and not after._terminating:
-            loop.run_until_complete(after.on_termination(exit_process=False))
-        pending = asyncio.all_tasks(loop)
-        for task in pending:
-            task.cancel()
-        if pending:
-            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        loop.run_until_complete(loop.shutdown_asyncgens())
-        loop.run_until_complete(loop.shutdown_default_executor())
-        loop.close()
-        asyncio.set_event_loop(None)
+        # A network or filesystem thread may outlive asyncio cancellation.
+        # Bound final interpreter teardown with the remaining shutdown budget.
+        deadline = after._shutdown_deadline if after._terminating else None
+        if deadline is None:
+            deadline = loop.time() + after.SHUTDOWN_SECONDS
+        watchdog = Timer(max(0.0, deadline - loop.time()) + 0.5, os._exit, (1,))
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            if pyro.is_connected and not after._terminating:
+                loop.run_until_complete(after.on_termination(exit_process=False))
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                if not task.cancelling():
+                    task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor())
+            loop.close()
+            asyncio.set_event_loop(None)
+        finally:
+            watchdog.cancel()
 
 
 if __name__ == "__main__":

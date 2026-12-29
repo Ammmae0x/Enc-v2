@@ -588,10 +588,12 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
 
+    from bot.workers.uploaders.receipts import needs_reconciliation
+
     def iter_eligible():
         for q_id, q_val in queue.items():
             row = facade._bot.queue_meta.get(q_id)
-            if isinstance(row, dict) and row.get("host_paused"):
+            if isinstance(row, dict) and (row.get("host_paused") or needs_reconciliation(row)):
                 continue
             if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
                 continue

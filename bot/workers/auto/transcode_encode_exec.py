@@ -1400,6 +1400,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (
+                    filter_ladder_rungs,
                     ladder_delivery_status,
                     run_ladder_job,
                 )
@@ -1417,6 +1418,21 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 if _lad_ckpt.get("template_hash") != ctx._tpl_hash:
                     _lad_ckpt = {}
                 _lad_chat = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
+
+                from bot.workers.uploaders.receipts import DeliveryReceipts
+
+                def _lad_receipts(rung):
+                    return DeliveryReceipts(
+                        ctx.queue_id, ctx._tpl_hash, ctx._pass_idx, tc.einfo.select, rung=rung,
+                    )
+
+                _lad_done = _lad_ckpt.get("ladder_completed")
+                if _lad_receipts(None).has_records():
+                    targets = tuple(getattr(tc.conf, "UPLOAD_TARGETS", ["telegram"]))
+                    _lad_done = [
+                        rung for rung in filter_ladder_rungs(ctx._qmeta_job["ladder"], _lad_src_h)
+                        if targets and all(_lad_receipts(rung).confirmed(dest, _lad_chat) for dest in targets)
+                    ]
 
                 async def _lad_caption_for_rung(rung_out, _rung_h):
                     nonlocal _lad_pm
@@ -1458,7 +1474,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
-                    up_kw = {}
+                    up_kw = {"delivery_receipts": _lad_receipts(rung_h)}
                     if ctx.decisions.get("category") == "nsfw":
                         up_kw["content_category"] = "nsfw"
                     if ctx._job_spoiler:
@@ -1480,6 +1496,19 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     if getattr(tc._bot, "shutting_down", False):
                         return "shutdown"
                     status = ladder_delivery_status(st)
+                    if status == "upload_retryable" and st.overall_success and (
+                        tc.retry_attempts(ctx.queue_id) + 1 >= tc.MAX_JOB_RETRIES
+                    ):
+                        status = "upload_partial"
+                    if status == "upload_partial" and ctx.msg_p:
+                        succeeded = ", ".join(
+                            result.destination for result in (st.telegram, st.turbo)
+                            if result is not None and result.success
+                        )
+                        await tc.edit_message(
+                            ctx.msg_p, f"`{rung_h}p partially delivered to {succeeded}.`",
+                            buttons=[], force=True, min_interval=0.0,
+                        )
                     if status != "ok":
                         await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
                     return status
@@ -1509,7 +1538,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     encode_fn=_lad_encode,
                     deliver_fn=_lad_deliver,
                     checkpoint_fn=_lad_checkpoint,
-                    completed_rungs=_lad_ckpt.get("ladder_completed"),
+                    completed_rungs=_lad_done,
                     completed_rung_bytes=_lad_ckpt.get("ladder_rung_bytes"),
                     video_stream_indices=_lad_video_indices,
                     caption_fn=_lad_caption_for_rung,
@@ -1576,7 +1605,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
-                        f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
+                        f"Ladder rung {_fr}p incomplete ({lad_status})",
                         job_val=ctx.job_val,
                         timeline_job_id=ctx._id,
                         err_type="ENCODE_ERR",

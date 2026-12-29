@@ -249,6 +249,43 @@ Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–9
 
 Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. For opt-in 10-bit AV1, `-pre av1_railway720` caps height at 720p with preset 8/CRF 40, while `-pre av1_railway720_hq` uses CRF 38. For a speed-first alternative, `-pre av1_railway720_fast` uses preset 9/CRF 38. Its lower LP2 memory threshold applies only to the measured 1080p 8-bit H.264 path at 24–30 fps (same filters and bounded concurrency); other inputs retain the conservative governor policy. All three preserve audio and subtitle streams, and use bounded SVT parallelism with measured RAM-dependent capping when automatic cgroup tuning is enabled (recommended). These alternatives do not replace the current preset automatically. The local Media Inspector shows an optional AV1 alternative for verified source geometries matching the neutral SDR benchmark families. It is advisory only, separate from the assigned preset and historical recommendation; unprobed queue metadata, HDR, high-FPS, screen/anime and customized commands do not receive this measured suggestion. Native 4K 10-bit SVT presets 6/8/9 (and P10, which SVT clamps to P9 for tested landscape/portrait 4K) with the measured unsafe configuration are blocked on verified containers of 1 GiB or less; select a scaled preset instead. Actual quality, size, encode speed and memory depend on source content and available headroom. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
 
+#### Choosing an AV1 option: measured local comparison
+
+The table is a pinned FFmpeg 8.1.3 / SVT-AV1 4.3 **local, synthetic** comparison
+against the x265 fast CRF 26, 10-bit reference with the same 720-height
+Lanczos and HQDN3D filter, GOP 120, and video-only output. Figures are not
+production or universal quality guarantees. RSS is peak child process memory,
+not the whole Railway cgroup; keep room for the bot and other work.
+
+| Source and duration | Codec / option | Encode time | Output size (MB) | Peak RSS (MiB) | Mean VMAF |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p H.264 8-bit, 60s | x265 reference | 91.7s | 8.62 | 377 | 94.68 |
+| Same | AV1 P9/38 LP1 | 68.0s | 7.36 | 270 | 95.79 |
+| Same | AV1 P9/38 LP2 | 47.4s | 7.36 | 421 | 95.79 |
+| 1080p H.264 8-bit, 180s | x265 reference | 260.4s | 25.87 | 377 | 94.68 |
+| Same | AV1 P8/40 LP1 | 196.4s | 19.31 | 350 | 95.95 |
+| Same | AV1 P8/40 LP2 | 166.5s | 19.31 | 498 | 95.95 |
+| 4K HEVC 8-bit, 60s | x265 reference | 158.1s | 4.55 | 480 | 95.18 |
+| Same | AV1 P9/38 LP1 | 151.9s | 3.03 | 371 | 95.90 |
+| Same | AV1 P9/38 LP2 | 225.9s | 3.03 | 514 | 95.90 |
+| 4K HEVC 10-bit, 60s | x265 reference | 144.8s | 4.59 | 574 | 95.11 |
+| Same | AV1 P9/38 LP1 | 118.9s | 3.05 | 466 | 95.93 |
+| Same | AV1 P9/38 LP2 | 112.7s | 3.05 | 614 | 95.93 |
+
+Each LP1/LP2 pair in the table produced an identical AV1 elementary stream.
+On these components the 4K pairs gained no quality or compression from LP2;
+the 8-bit source was slower and the 10-bit source saved about six seconds
+with substantially more RAM. Prefer automatic conservative LP1 for UHD.
+The P9 fast option is useful for speed, while P8/40 trades time for additional
+compression. P8/38 is the higher-fidelity setting. The measured VMAF means
+were higher than the reference, but SSIM was slightly lower in some cases.
+In each of the two 4K tests, the 150 sampled frames had no AV1 VMAF score
+more than one point below the reference at the same frame. This does not
+prove visually identical output. On a separate 8s high-FPS synthetic clip,
+P8/44 had a higher average VMAF but seven of 240 sampled frames lost more
+than two points, so no automatic high-FPS quality change is recommended.
+Screen-content tradeoffs also need separate measurements.
+
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
 
 ### Content profiling

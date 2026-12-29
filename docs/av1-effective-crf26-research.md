@@ -364,3 +364,24 @@ The same standalone LP tool also completed on the verified 90s H2648 1080p30 neu
 Subsequently tightened the research CLI to require each output's decoded frame-record cadence to independently match the qualified source timeline using output millisecond tick; it can no longer accept both outputs merely matching the same wrong timestamps. Added a regression for same-count incorrect cadence, missing frame, and proper rounding; 43 combined offline tests passed, exact updated file readback. Updated CLI was exercised on an independent generated 8s 640x360 CFR30 fixture with 240 matched source/output frame records and identical LP1/LP2 video packet/metadata/decoded frame fingerprints. This is a short low-resolution tool verification, not extrapolated performance evidence. The 45/90s runs above used the earlier CLI variant; source cadence and packet/frame counts were checked there, the newly tightened exact witness check was validated separately. No runtime integration or deployment.
 
 Tightened exact source-cadence CLI also completed on the independent 36s HEVC10 full-cadence motion control: LP1 27.199s CPU32.114s peak275,324KiB, LP2 20.437s CPU34.085s peak401,832KiB (24.86% faster, +123.5MiB). Both output 9,382,420 bytes, exact packet fingerprint `4ea8f3e50c9a93b016edda118b5dbc3e79aa7c91cb4570ec648986694916e198`, selected stream metadata/extradata equality, all 864 decoded source/output PTS qualifying, and identical decoded frame fingerprint `ad3bf75912733f54c3f7fa0c030c95c38c8798eef181e406224701594b0f52d0`. This is the third full-length neutral LP comparison source; the negative x265-relative quality/size gate remains negative. LP2 appears a reproducible engineering speed tradeoff for this pinned recipe, but validated source eligibility and whole-container headroom remain unresolved; never infer production safety or quality from LP equivalence alone. No runtime change.
+
+### FFmpeg queue/thread-only controls and actual RSS composition
+
+Sequential LP2 paired controls on two existing neutral fixtures, decoder2 and exact same codec settings; change only input queue256→8, filter threads2→1, or output threads2→1, with identical baseline repeated at the end. All ten encodes match respective baseline video bytes, packet SHA-256 fingerprint, selected stream metadata/extradata and decoded frame digest/source cadence exactly. Linux own-child /proc/status sampled every .5s; per-process peak from wait4. Local glibc default allocator environment (no production MALLOC variables yet):
+
+| Source / variant | Wall s | Peak KiB | Max sampled anonymous KiB | Threads |
+| --- | ---: | ---: | ---: | ---: |
+| slow45 baseline | 22.769 | 448,628 | 413,212 | 46 |
+| queue8 | 21.972 | 431,612 | 394,480 | 46 |
+| filter1 | 21.450 | 432,368 | 394,316 | 45 |
+| output1 | 22.762 | 445,628 | 413,020 | 46 |
+| baseline repeat | 23.172 | 389,048 | 356,360 | 46 |
+| H26490 baseline | 61.775 | 417,352 | 381,224 | 47 |
+| queue8 | 64.301 | 438,016 | 400,920 | 47 |
+| filter1 | 65.295 | 437,912 | 400,256 | 45 |
+| output1 | 67.212 | 417,168 | 379,888 | 47 |
+| baseline repeat | 61.783 | 439,048 | 400,920 | 47 |
+
+Every variation's memory peak sits inside or very near the identical-recipe baseline spread; none shows a consistent meaningful saving across both sources. On H264 all three variants were slower. File-backed sampled process RSS stayed near32–33 MiB; most observed RSS is anonymous allocations, not mapped file pages. This does not independently identify exact encoder allocation types or whole-cgroup page cache. Slow45 same-command peak spread 58.2MiB, H26421.2MiB, reinforcing that a single run is insufficient. Reject queue/filter/output-thread changes as a general LP2 optimization.
+
+Current main Dockerfile already sets `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, `MALLOC_MMAP_THRESHOLD_=131072`. The local pinned dynamic executable links glibc (lab Debian 2.41), and previous local traces lacked those environment settings, so the next paired neutral control deliberately replicates those exact allocator variables and compares arena1 vs arena2/no-override on the same lab host. This is not a Docker edit or Railway measurement. Do not infer production memory safety from local allocator results alone.

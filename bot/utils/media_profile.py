@@ -635,8 +635,11 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
                 "comparison": (
                     "18s, 24s and 60s 30fps tests: mini-GOP16 LP2 saved 53–77 MiB "
                     "and 2–6% output size versus ordinary HQ LP2 with similar time. "
-                    "60s mixed test: 52% less time and 7% smaller than x265. "
-                    "No paired sample lost >2 VMAF points versus HQ, not a guarantee versus x265."
+                    "No paired sample lost >2 VMAF points versus HQ, not a guarantee versus x265. "
+                    "180s mixed LP1: 46% less time and 7% smaller than x265; "
+                    "one of 900 paired samples lost >2 VMAF points. "
+                    "LP1 used 158 MiB less peak RSS and 5% less time than LP2 "
+                    "with equal size and sampled quality in that test."
                 ),
             },
         ]

@@ -1111,6 +1111,318 @@ _KVS_FALLBACK_DOMAINS = (
     "erothots.is",
     "xxbrits.com",
     "xxbrits.tv",
+    # Wave 9 live-verified non-builtin adult tube/KVS hosts and flat mirrors.
+    *"""
+    101gaytwinks.com 18chinesehentai.live 18prontube.live 18pussy.porn 18tube.cc 18tube.me
+    18tube.org 18tube.pro 18tube.sex 18tube.tv 18tube.vip 1asiporno.top 1fetish.org
+    1glamour.com 1porn.org 1sylviasaint.com 1tbporno.com 1xxxpics.com 21sextury.cc
+    24porno.video 3dhentai.org 44sex.com 4kporno.xxx 6porn.cc 91porny.org absoluporn.com
+    absolustreaming.com accessmatures.com actiongirlsxxx.com adultpornothumbs.info
+    adultpornoxxx.info adultsexporno.info adulttimefilms.com adulttimegay.net adulttube.xxx
+    adultvideoshd.com adultworktube.com ahentaitv.com aicartoonporn.pro aifapper.com
+    aifapper.net aifapper.org aigayporntool.com aigeneratedpornvideo.com
+    aiimagetovideoporn.com aishemaleporn.com aivrpornpro.com aixxxtube.com aliengays.com
+    alledepornos.com allhentaigals.com allthingsamateur.com allxhentai.net allxporno.net
+    allxxxsite.com alt-fickt-jung.com alterotic.com altyaziliporno.org amateuralluretube.com
+    amateurbigsex.com amateurfapper.com amateurgalore.net amateurgirlfriends.net
+    amateurgirlsvideos.net amateurguysfuck.com amateurhd.com amateurjav.com
+    amateurmasturbations.com amateurmex.com amateurpussytube.com amateurs-next-door.com
+    amateurscrush.com amateursex.win amateursexvidz.com amateursubs.com amateursxxx.porn
+    amateurvids.net amateurwivesvideos.com amateurxxx.one amature.cc amazingfilms.com
+    amercanporno.info amoursextube.com analbigass.vip analcave.com analcreampie.net
+    analfuckvidz.com analporn.me analporn.tv analpornobaza.fans analporntubes.com
+    analsexvideos.xxx analsexvids.com analvideogif.com analvids.net angienoirfilms.com
+    animatedpornoclip.info animefreehentai.com animehentaivideos.xxx animeporn.me
+    animeporn.org animeporn.red animeporn.xxx animesex.me animexvideos.com.es
+    anonvault.video anothergaymovie.com antarvasnapornvideos.com aphera.co arabsex.xxx
+    arabsexvideo.net arabshentai.net arabxn.sex araby69.com arabysexy.com area51.porn
+    armenian-porn.cc armporno.cc arquivoporno.com.br arteya.xxx asianboobsvideos.com
+    asianclips.com asiancutie.vip asiangay.vip asianpornfilms.com asianporntubes.com
+    asianrawvideo.com asianshemaletube.net asianss.com asiporno.click asiporno.com
+    asiporno5.top ass-hole.vip ass-parade-sex.info assstretching.vip assvideogif.com
+    atube.sex atube.xxx auntyxxxvideos.com autoerotic-asphyxiation.com av911.tv
+    avantajados.com avideos.xxx avjav.bz axothots.com azersex.top azmen.com aznude.co
+    azwakeboardassoc.com babelka.com babesbang.com baddietube.com badjav.com
+    badmilfstube.com balkanjizz.com banned.porn barebackplus.com bbcpornonly.com
+    bbcuckold.com bbwporn.sex bbwvideos.cc bdsexvideo.com bdsmculture.com bdsmkings.com
+    bdsmporn.one bdsmporn.top bdsmporndeals.com bdsmsextapes.com bdsmstreak.net
+    bdsmtubevids.com bdsmxxx.net beachvoyeurclips.com bearporn.top beauties.xxx
+    bedroom-amateurgirls.com beegvideoshd.net bemefi.com bemyhole.com benefitmonkey.com
+    beriporno.ru beriporno.xyz bestgayporn.com.es besthentaivideoworld.com
+    bestmalevideos.com bestpornflix.com bestpornweb.site bestvideoporntube.com
+    bestvrporn.net between-legs.com bezmaksasporno.com bffstube.com bfvideo.co bigassporn.me
+    bigasstubes.com bigblackcockvidz.com bigboobs.xxx bigbootyporn.tv bigcockstubehd.com
+    biggaysingdublin.com biggestmaturetube.com biglesbiantits.org bigsexvideos.com
+    bigtitsporntubes.com bigtitsraw.com bigtitsroundassmovies.com bigtittytube.com
+    bingato.com bisexualpornhdtube.com bitolgayasor.com bjraw.com bjtube.info
+    blackasspornclips.com blackbrazilianshemales.com blackcholly.com blackfused.com
+    blackgay.top blackgay.tube blackgaypersonals.net blackmaturevideos.com
+    blackonblackcrimetube.com blackpaybacktube.com blackporn24.com blackrawed.com
+    blackshemalesonly.com bladowxxx.com blondesexvidz.com blowjobit.pro blowjobporn.top
+    blowjobporntubes.com blowvr.com boafoda.porn bokepboz.co bokepboz.com bokepboz.mom
+    bokepboz.net bokepboz.org bokepboz.tv bokepboz.vip bokephq.cc bokephq.co bokephq.com
+    bokephq.live bokephq.net bokephq.org bokephq.tv bokepi.com bokepkamu.com bokepud.in
+    bondagevideoz.com boobalicious.info boobvideogif.com boppingbabes.com brasilhentai.club
+    bravopornos.com breedmaterial.com britishgrannyfuck.com brunettesexvidz.com
+    brutaljav.com brutalporn.tv bubbaporn.com bubblebutt.tv bubbleclips.com bubbleclips.net
+    bubbleclips.org bucetaflix.com bucetaflix.site bucetinhas.net buddyporn.com
+    bulkyoutube.com bunnylust.com busgay.com bustylatina.net buttfuckingbunch.com
+    buzzporn.video bwcporn.top bwlesbians.com caldamoglie.com callmehot.com
+    canadagayrealestateagent.com cartoonporno.art cartoonporno.cc cartoonporno.net
+    cartoonporno.sbs cartoonporno.xxx cartoonpornz.com cartoonprn.com cat3movie.club
+    caucasian.xxx cavporn.com celebritytube.com celebvideos.net cenasporno.com chaosgay.com
+    charlesnewmandesigner.com chechenporno.pro cherrygasp.com chilenateca.com chillfap.com
+    chinasexgirls.com chinasexmovies.live chinatube.com.es chinaxvideos.com.es
+    chinesebdsm.com.es chinesegay.vip chubbyboobstube.com cinemaporntv.com clickamateur.com
+    clickto.money clip2vip.co cliphotss.com clipspornofrais.com clipsxxx.wtf clipxvk.com
+    clubblue.xyz cmilf.com cnporno.com collegeporn.xxx collegerula.com
+    colombiancastingcouch.com coprofap.com cordobagay.ar cordobagay.com.ar
+    cosplaypornvideos.com cosplaythots.com crankers.com creamgangs.com creampiedasians.com
+    crossdresserhub.com cuckoldinterracialporn.com cuckonly.com cumshotsexvidz.com
+    cumsluts.vip curebdsm.com customfetishclips.com czechdeviant.com czechgays.com
+    dachix.com daddies.top daddygaymovies.com daftxxxtube.com dailyhotshots.com
+    dailyxporno.com darwintube.com datamovs.com deadlockhentai.com deepthroattube.org
+    deluxepornstarmovies.com desi-xnxx.cc desi.kim desi.net desibee.org desibf.net
+    desichudai.org desifakesedit.work desifap.net desijerk.com desikamababa.com
+    desimms.com.co desinx.com desiporn.com.co desipornvideo.net desipornvideos.xyz
+    desisex.cloud desisex.top desisexclips.net desisexvdo.com desivideo.net desivideo.us
+    desiwebporn.com desixxn.com desixxx.biz desixxxvideo.com desixxxvideos.cc
+    desixxxzone.com detentiongirls.tube deutsche.video deutschpornokino.com devildommes.com
+    dhdtube.com diaryofamilfpage.com dickflixxx.com dilfgayporn.com dirtyee.com
+    dirtyrhino.com dirtyship.com dojki.tube domfap.net dominam.com domsexy.com donkparty.com
+    donna-nuda.it donsfreeporn.com dontwatchporn.pro doodhwali.com dpfanatics.tube
+    dpporntube.com ducksfeetlinks.com dvdgayporn.com dykedtube.com ebalkino.org ebasos.club
+    ebasos.com ebasos.net ebonyassclips.com ebonysexmovies.com ebonyuncut.com ebuchka.cc
+    ebumku.com ebun.tv ecoporno.cc ecoporno.ru ecoporno.top efukt.net efukt.org
+    einpornodeutsche.com eispop.com elitepornos.com emogay.com empflix.cc empireamateur.com
+    enjoyx.com enjoyx.me enstagirls.com epornerhd.com eroasmr.com erodama.fyi erogarga.cc
+    eromeporno.com erostreaming.com erothots1.com eroticaphd.com eroticasearch.net
+    eroticax.org eroticbeauties.com eroticen.com eroticen.net eroticen.pro eroticezine.com
+    erotichentaihub.com eroticheseks.nl erotichna.com erotichna.live eroticmv.cc eroticmv.me
+    erotictube.com.br eroticwifes.com erotik-von-nebenan.com erotika.nl erotikashow.hu
+    erotikkoleksiyon.com erotique.nu erotischekontakte.org errrotica.com esvideosporno.com
+    eveningerotica.com evilerotic.com evvivaporno.com excluzilla.com experiencedmom.vip
+    extbdsm.com extreme.adult facefuckingtube.com fagalicious.com fansex.cc fansporno.com
+    fantasygf.com fantasygf.net fantasygf.org fapabelno.com fapabelno.org fapadise.com
+    fapdump.com fapdungeon.com fapello.pics fapfappy.tv fapforher.com fapguru.name
+    fapguru.one fapguru.pro faphaven.com faplane.com fapmansion.com fapnut.com fapnut.net
+    faponhd.net fappis.com fapreel.com fapreels.com faptape.com faptuary.com fapups.com
+    fapwiz.com fapyou.com fastmobilporno.info favoritexxxvideos.com fayneporno.com fcjav.com
+    feetfootporn.com femdomtube.de femdomvideos.co femdomxtube.com femdomxvideos.com
+    femmenue.live fetish-maniac.club fetish4all.com fetishblue.com fetishfights.com
+    fetishjob.net fetishpond.com fetishporntubes.com fetishsexpics.info fetishsexvidz.com
+    fetishxxx.tube fetishxxxtu.be fetishxxxtube.de fetishz.com fightjav.com filmadult.org
+    filmep.com filmesporno.blog filmesporno.co filmesporno.tv filmikiporno.tv filmnudes.com
+    filmx.info filmyfantasy.com filmyporno.tv filmyxxx.pl first-time-sex.com
+    firstvideobabes.com fjbtube.com flashyvideos.com fleshed.net flixjunkie.com fnxtube.com
+    folieporno.com foot-fetish.club footfetishforfree.com footfetishgifs.com
+    footfetishts.com footgoon.com footjobtube.com.es footsiebabes.tube foroporno.com
+    forzaporno.com francetubersex.com freddiesworld.co.uk free18porn.tv
+    freecumshothdtube.com freeczech.com freefemdomhdtube.com freeflashpornmovie.com
+    freeflashpornmovies.com freeflashpornmovies.net freeflashpornvideo.com
+    freeflashpornvideo.net freeflashpornvideos.net freegaypornvideos.org freehdvideos.xxx
+    freehqpornmovies.com freemature.tube freeporn-tube.com freepornfox.com freepornhot.com
+    freepornmovies.biz freepornok.com freepornvideos.com.es freesexvideos.xxx
+    freesexvideosonline.info freeuseporn.com freevideo.to freexxxvideo.ru freexxxvideo.win
+    freexxxvideos.cc freshfreepornvideos.com freshporno.org frpornosexe.com ftmfetish.com
+    ftmplus.com fucked1tube.pro fuckedtubexxxcn.com fucking-now.com fuckpornwatch.com
+    full-hentai.net fullmovies.xxx fullporn.xxx fullpornvideos.xxx funnypornomovie.info
+    fuqster.com furbooru.com fussfetisch.io futanari.vip futatube.com fyptt.com fyxporn.co
+    fyxstream.cc galacticbabes.com galacticsluts.com gapingbutt.com garotaporno.com
+    gay-bareback.biz gay0day.net gayadpros.com gayamericanporn.com gayasian.net
+    gayasiananime.com gaybangtube.com gaybears.xyz gaybisexporn.com gaybullies.com
+    gaycelebstube.com gaychannel.one gayclub.cc gaycocks.org gaycruisingporn.com
+    gaydickclip.com gaydisruption.com gayditt.com gaydongtube.com gayeroticmedia.com
+    gayexam.com gayfap.net gayfetishxxx.com gayflood.com gayfolksmovement.org gayforfans.eu
+    gayforfans.men gayforfans.tv gayforfans.uk gayforfans.xxx gayfrenchkiss.fr
+    gayfucktube.click gayfuckvideos.click gayhardfuck.com gayhardtube.com gayhaus.com
+    gayhits.com gayhomepics.com gayhomestays.com gayhub.com gayhub.porn gayinsitges.com
+    gayisex.com gayjack.com gayjavu.com gaylatinleche.com gaymalebdsm.net gaymentality.com
+    gaymoka.com gaymonstercocks.net gaymuscle.xyz gaynetwork.com gaynewengland.net
+    gaynudes.fr gayoh.com gaypad.net gaypersonalss.org gayporn.de gayporn1hdxxx.pro
+    gaypornarchive.com gaypornbuddies.com gayporncorner.com gaypornflicks.com
+    gaypornforiphone.com gaypornhd.xxx gaypornhdin.com gayporno.blog gayporno.pics
+    gayporno.tv gaypornonline.com gaypornstarstube.xxx gaypornvideo.org gaypornvideo.xxx
+    gaypornvideos.club gayqueer.com gayqx.com gayrection.com gayrhodeislandsingles.com
+    gayrideger.com gaysandtwinks.com gaysass.com gaysex.com.es gaysexhd.net gaysize.fr
+    gaysmovie.com gayssingles.org gaytherapies.com gaythrills.com gaytrades.com gaytube.fyi
+    gaytube.net gaytube.tube gaytube.tv gaytube.xxx gaytubecock.com gaytubenude.com
+    gayvd.com gayvideos.com.es gayvideosnetwork.com gayvideosxxx.com gayvids.tv
+    gayvisiontube.com gaywarwick.com gayweddingguide.net gayweddingsdj.com gaywellington.org
+    gayxo.co gayxps.com gayxx.net geile-deutsche-pornos.com geilefilmpjes.eu
+    geilegratisporno.com genshinimpact-hentai.com germanpornos.com germanpornos.de
+    gettubetv.com gfycatporn.com ghettogaggerstube.com giantess.porn giantess.video
+    giantesspornvideos.com gifmilf.com gifsporno.com gig.sex gigasextube.com girdlemilfs.com
+    girlesonly.com girlsfapping.com girlsofdesire.org girlspoopingtube.com girlswholie.tube
+    glamcore.xxx gloryholeswallow.com gloryholeswallow.net glowingdesires.com gogay.net
+    goindian2.com goloeporno.name goodporno.net goonity.com gorgeoushentai.com goroporn.com
+    gotanynudes.com gotanynudes.tv gothvamps.com gotrizzma.com gozarxxx.com gozaxxx.com
+    grahamcluley.com grannychannel.com grannyfever.com grannymilfporn.com
+    grannytubeclips.com grannyvsbbc.com grannywildporn.com gratis-sex.tv gratiskutjes.nl
+    gratisneukenin.nl gratispornofilme.org gratiszeiger.com gratuit.xxx growbokep.co
+    gsexytrans.com.br gtflix.cz gtflix.tv guiagaycolombia.com gujaratixxxvideos.com
+    gulfsexx.com halloporno.com handjobdom.com handjobporn.top handjobsexmovies.com
+    hardcore-fuck.info hardcoregaytubeporn.com hardcorehdtube.com hardcorepartyingmovies.com
+    hardcoresexvidz.com hardporn.tube hardpornlinks.com hardrawsex.com hardwerk.com
+    hcavideos.com hclips.net hd-pornos.net hd-pornos.tv hdgayporntube.com
+    hdindianxvideos.com hdporn.gg hdporn.hu hdporn.org hdporn.watch hdporn6.com hdporn92.com
+    hdporn92.to hdporner.org hdpornos.net hdsvideo.com hdtnaflix.com hdtube.sex
+    hdtubexxx.net hdvideosite.com heartvids.com heavyfetish.fans hentai-cosplay-xxx.com
+    hentai-vip.com hentai.yoga hentai24h.tv hentai3d.vip hentai4k.com hentaianimeporn.com
+    hentaianimezone.com hentaibaza.com hentaicos.com hentaienglish.com hentaiera.com
+    hentaiera.xxx hentaieye.com hentaifox.com hentaifu.net hentaigem.com hentaileague.com
+    hentaimore.com hentaimuse.com hentaipassword.com hentaipic.com hentaisenpai.net
+    hentaisenpai.org hentaisub.tv hentaisx.com hentaitoon.tv hentaivc.blog hentaivui.net
+    hentaixxx.com.es hentaixxxmanga.net hentaiz.mobi hentaiz.tube hentay.co hentsex.com
+    henvids.com herehottube.com herfirstlesbiansex.com heroero.com hetesexvideos.nl
+    heydouga.com heygayporn.com hijabporn.vip hindibfclips.com hindibfvideos.com
+    hindisexxvideos.xyz hip.porn hiperotica.com historicbondage.com historicerotica.net
+    hobybuchanon.com hoesporntube.com hohovideos.com hollandseporno.com homemade.adult
+    homemadeanalporn.com homemadegaymovies.com homemadesexvidz.com homepornfun.com
+    hornyfans.to hornyfap.net hornyfap.tv hornygaymovies.com hornymilfs.info hornysharks.com
+    horriblevideos.com horrorsex.net horrorvamps.com hot-cartoon.com hot-matures.com
+    hot-matures.tv hotbabeserotica.com hotbabesinstockings.com hotbabessexy.com
+    hotdesikahani.com hotdesivideos.com hotexboyfriend.com hotgayflicks.com hotgaysex.pics
+    hotgayvideos.com hotgfvideos.com hotlesbain.net hotlush.com hotmilfmoms.info
+    hotmilfs.sex hotmilfzone.com hotpornclips.com hotsouthindiansex.com hottrans.vip
+    hottube.cc hotxxxpics.net ibradome.com igayporn.com igaytube.tv ilikegays.com
+    illegallyblondes.com indianporn360.com indianpornxx.com indiansexmovies.club
+    indiansexvideo.xxx ingyenporno.eu instagrammerin.de instragrameuse.fr
+    interactiveporn.porn interracialporn.tv irlsluts.com istudiosg.com janacovanude.com
+    japaneseporn.xxx japangaysex.com japanporn.tv japanpornvideos.com javenglish.cc
+    javgifz.com javhd.com javhd.net javhub.com javplayer.org javsiri.com javtube.org
+    javuncensored.tv javuncensored.vip javvideos.com javx.cc jeena.net jerkdolls.com
+    jeuxdesexeenligne.com jiuselu72.com jiuselu74.com jockpack.com jockporn.top justporn.cc
+    justporn.vip justsext.com justswallows.live justthegays.cc justthegays.me
+    justthegays.porn justthegays.sex justthegays.tube justthegays.xxx kantotflix.ph
+    kantotflix.tv karlikporno.com katestube.net katorsex.me kavkazporn.org kayatan.cx
+    kayatan.org kellyfind.co kellyfind.net kif.tube kingbokep.cc kingbokep.com kingbokep.pro
+    kingbokep.tv kitanalure.xxx klaymour.xxx krossdressing.com kutombana.video kzpizda.cc
+    ladyboy.kim lalamasa.cc lalamasa.com lalamasa.mobi lalamasa.net lalamasa.org lapippa.com
+    latinahomemade.com latinx.me lbfmaddiction.com lechetube.net legalporn.porn
+    legalporn.xxx legalporno.movie legalporno.porn legalporno.sex legalporno.tv
+    legalporno.video lesbenpornos.tv lesbi.xxx lesbian-tube.tv lesbianlustvideos.com
+    lesbianraw.com lesbianvideotubes.com leslez.com lezcuties.tube lezkey.com libertines.me
+    lootedpinay.com loufeng1.com loveporn.xxx lucasentertainment.com luckyhumpers.com
+    lustlounge.live lustreels.net lustreels.tube lustylist.com lxtube.com m-porn.xxx
+    maalmasti.com made.porn malay.sex maleserve.tv manebooru.com manebooru.net manebooru.org
+    mangahentai.blog manurefetish.com marilynchambersxxx.com mastibaba.com mastibaba.site
+    mature.porn mature.sex mature.xxx maturemomspornxxx.com matureporntube.tv
+    maturepornvideos1xxx.pro maturepornxxxsexvideo.com maturesvr.com
+    maturevideosexpornxxx.com maturexxxsexvideos.com mclassbrasil.com.br megamilftube.com
+    mein.sex mencelebrities.com mhentai.vip miasfeet.com middleeastporn.vip milf.kim
+    milfaffection.com milfclit.com milfcoaching.com milfdedicated.com milfdp.com milfnut.com
+    milfnut.vip milfonly.com milfsex.tv milkgay.com mixedwrestling.com mixedwrestling.video
+    mommahorny.com momporn.net mompov.porn moms.xxx momzr.com monporno.fr mostlyboobs.com
+    mulherespeladasvip.com multporn.com multporn.net mydesixxx5.com myebonygf.com
+    mylesbogf.com myporn.tube myporntape.com myxxx.tube myxxx.vip myxxxstars.com
+    mzansitok.com nachovideo.com nacktefrauen360.de naijauncut.com naijaxx.com
+    nakedmilfs.net nakedmusclegirls.com nakedonthestreets.com napiszex.com nastycarsex.com
+    nederporn.tv needgayporn.com neporn.cc neswangy.to nevyda.com newporn.pro nextporn.com
+    no-limits.biz nobita.me nohandsbj.vip nomonkey.biz noodlemagazine.net nude-milf.info
+    nudebabes.tube nudeceleb.video nudecelebgifs.com nudeleted.com nudes7.com nudeshare.cc
+    nudeshare.com nudewomenpics.net nunuporn.com nworship.com ohgirlfriend.com okayporno.one
+    oldcocksarea.com olderfinger.com oldermommy.com olderwanker.com oldnanny.com omasex.tv
+    omegleporn.me onlydudes.tv onlygay.tv onlyhentaistuff.com onlyhindisex.com onlypmv.com
+    oolveris.com oppaibby.video otakufans.co overpornwatch.com painfulvideo.co
+    pampaporno.com pantyhose4u.net pantyhosepinups.com paulstamatiou.com pawg.porn pawg.xxx
+    pawgvideo.com picanteca.com pinayhunter.org pinaykantot.cc pinaykantot.com
+    pinaysource.tv pinklov.com pinuderest.com pissvids.com planetsluts.com playporn.xxx
+    podjav.com podjav.tv pomporn.com porcore.com porn-coupons.net porn-hd.xxx
+    porn-video-clips.net porn15s.com porn3dx.com porn4days.biz porn4days.cc porn4days.com
+    porn4days.net porn4days.org porn4days.pw porn4days.red porn6.vip porn67.com pornaar.com
+    pornafilm.net pornbeurette.com pornbl.com pornbolt.com pornborne.com pornbts.com
+    pornbub62.com pornbus.com pornbusy.com porncastle.com pornclips.top pornclipshd.com
+    porncorporation.com porncoupons.org pornd.cc pornd.pro porndaily.video porndr.asia
+    porndr.tv pornenix.net porner.xxx pornfidelity.co pornfidelity.com pornfidelity.org
+    porngifs.tv porngosh.com porngutter.com pornhd8k.co pornhd8k.com.co pornhomemade.com
+    pornhubxxl.com pornid.pro pornmaturetube.tv pornmonde.com pornmovies2.net pornmz.com
+    pornmz.net porno-bomba.net porno-public.cc porno-report.com porno-rus.com
+    porno-zhena.today porno.lease porno.vegas porno1.hu porno1.pro porno1.sex porno1.video
+    porno24.to porno365.cv porno365.sexy porno666.link pornoafricano.net pornoanal.top
+    pornoara.cc pornobomba.club pornobomba.me pornobomba.net pornobrasil.xxx
+    pornobrasileiro.tv pornocast.vip pornoculonas.net pornocurto.com pornodevki.com
+    pornodor.vip pornoente.com pornoente.tv pornofaresi.com pornografiya.net
+    pornografiya.top pornogratis.fun pornogratis.vip pornohub.hu pornojet.pl pornok.hu
+    pornokino.tv pornokura.ro pornoland.cc pornole.tv pornolegendado.net pornolegendado.org
+    pornolegendado.vip pornolena.net pornomadina.org pornomax.hu pornomonster.com
+    pornooblako.com pornooblako.space pornopark.de pornopicanton.com pornoplus.nl
+    pornorak.cc pornorak.com pornorama.porn pornorama.xxx pornososki.com pornotrans.net
+    pornotrans.xxx pornotribune.com pornotube.sk pornotumblr.com pornotut.cc pornouz.pro
+    pornouzz.com pornovidea.sk pornovzad.xyz pornoweb.hu pornox.hu pornoxota.blog
+    pornoxxx.gr pornoz.cz pornozinho.xxx pornplays.com pornsearchtube.com pornshui.com
+    porntester.com porntok.io pornvideohub.sex pornvideos.is pornvideos.xxx pornworld.to
+    pornxp.co pornxp.ph pornxp.vip pornxvideosbr.com pornxxxhd.cc pornxxxvideos.cc
+    pornxxxvideos.net povjp.net pregnant-porn-videos.com prendiporno.tv privatesextube.vip
+    prndot.com prop8isgay.com prostoporno.fun prostoporno.net prostoporno.red
+    prostoporno.tube ps-videos.com ps-videos.net ps-videos.org ps-videos.vip pubjav.com
+    puffynetwork.com puffynipples.video punci.tv puremature.tv pussiesgif.com qep.me
+    quadrinhoseroticos.com.br queercrush.com quinn69.com r18hub.cc r18hub.com rahaporn.com
+    rapbeh.cc rawdicks.com realamateurporntube.com realxgirls.com recordbate.cc
+    reelsmunkey.com reviewshemales.com roidedgoon.com rossoporn.com roughfacials.com
+    ru2videos.com rubias19.com rubias19.tv rubsticks.com rudeguyz.com ruhub.me rule34.com.co
+    rule34vault.com rule34vault.xxx rule34video.co rule34video.io ruporn.xxx rusporno-tv.com
+    rusporno.one rusporno.rest russianporno.tv russkoe-porno.xxx russkoe.xxx
+    russkoeporno24.casa russkoeporno24.cc savitabhabhivideos.com se.video seexux.com
+    seksvideo.org semyana.club semyanaes.top senepornobabi.com sex-4-you-wifes.com
+    sex-hd.xxx sex-pornoclub.com sex-simulator.net sexbaba.co sexfilme.xxx
+    sexfilmekostenlos.top sexfilmsnl.nl sexgifs.tv sexgirlpron.live sexic.net sexividio.fun
+    sexjk.com sexlist.tv sexmaturetube.tv sexpebune.net sexsq.com sexvid.me sexy-egirls.com
+    sexy-egirls.tv sexy-streaming.com sexyandfunny.com sexychinaporngirls.click sexyhub.org
+    sexymeet.tv sexyvideo.com.co sexyxxxmovies.pro sezozz.com sfmcompile.com
+    shareanynudes.com sharedcreamed.com sharedpussy.com sheeshfans.com shemalegape.com
+    shemaleheaven.xxx shemalekeiraverga.com shemales.porn shemalesfucked.com shesbed.com
+    shodka.net shofsex.com silkengirl.net silverdaddies.porn slutchallenge.com smutindia.com
+    smutindia.net socialmediagirls.com software-fuer-engagierte.de soloq.xxx some.porn
+    sosalkino.pw sosveta.com spacexxx.com spankingtube.com spankwire1.com spicy-box.com
+    spicy-box.net spicygay.com sporno.cc sporno.net spornof.pro starjerk.com stickamvids.net
+    streetvideos.com strip2.in strip2.me studfist.fans suckmevr.com superhentai.blog
+    superporn.me svideos.xxx swallowbay.com sweetlicious.net szex.me szex.tube
+    szexfilmek.com tableterotica.com tamilsexvdo.com taxi69.com tbjav.com tenshigao.com
+    terrorhouse.com tgirls.com tgtsporn.com the-joi-database.com thecuckoldporn.com
+    thehun.com thepornator.com theshocker.xxx thethothub.com thethothub.top thetittyfuck.com
+    thickasshole.com thirsthub.cc thisxvideos.com thotchicks.com thotchicks.video
+    thothd.com.co thots.cc thots.tv thotsking.com throatpie.vip tiashorts.com tikporno.blog
+    tikporno.net tikporno.tv tiksexo.com tikxvideo.com tikxvideo.net tikxvideos.com
+    tikxvideos.net tinyavideo.com titanmen.info titsintops.com tokfap.com topgayxxx.com
+    toptubeporn.com trahkino.cc trahkino.com trahkino.net trahkino.tube trahkino.tv
+    trailertrashtv.com transevil.com transfixed.tube transporn.top transtube.tv transvids.tv
+    transxxxtu.be trendyfap.com trixxx.hu tryboobs.com tsthots.com tube-porno-mature.com
+    tubeofmatureporn.com tubepornlist.net tubesex.cc tubev.pro tubevs.pro tubezzz.net
+    tukif.com tukif.porn turkporno.com tushanal.com twinkporntubehd.com twunkporn.top
+    txxx.tv txxx.video tynkl.net uiporn.net ukporn.xxx ulmf.org ultrahorny.com
+    ultrathots.com uncensored-hentai.top updatedpornsites.com uplust.com uplust.net
+    uplust.org urdesi.com urduchudai.com uzbekcha.cc uzbporno.com uzporn.pro
+    valoranthentai.net vazounudes.com velocityxfilms.com vid2porn.com videoamateur.cc
+    videobabes.club videocelebs.com videocelebs.net videocelebs.org videohive.net
+    videomanysex.com videomatureporntube.com videomonstr.com videoporno.cc videopornogay.xxx
+    videopornoitaliani.com videospornocolombiano.com videospornotrans.com videotxxx.com
+    videoupornia.com vidtube.tv vidway.com viewmature.com villagesexvideos3.com
+    vintagecuties.com viralchut.com viralthots.tv viralxxxporn.com viralxxxporn.net
+    viralxxxporn.tv vireopub.org virgingaysecrets.com vkusnyaha.com vkuvk.com vkuvk.net
+    voglioporno.cc voyeurmonkey.org voyeurmonkeyamateurs.com voyeurmonkeyvideos.com
+    vrbgay.com vrbtrans.com vrlatina.com vrpornlist.com vsexi.net w1mp.com wa9k.com
+    wankitnow.com wankoz.com watchersweb.com watchporn.co weliketosuck.com wetvibe.com
+    whornyfilms.com wickedsick.tv wifetube.xxx wild-gay-college-parties.com willie.nl
+    wmaf.me wrecked.tube x-tg.tube x-x-x.tube x1080hd.com xbondage.porn xerotica.com
+    xfemboy.com xgluz.com xhand.com xhentaitube.com xhomealone.com xisiso.com xlecx.com
+    xmegadrive.me xmissy.com xmoviesforyou.top xn--3dsq7teoyo9d.com xn--94qy09a6nz5ui.com
+    xn--porn-tqa.net xnxarb.com xnxxfr.com xnxxhindi.com xnxxxvideosxxx.com xorgasmo.com
+    xorgasmo.net xpaja.net xporn.tube xporno.pl xstream.cc xtok.cc xtorjack.cc xtorjack.me
+    xtvporn.com xv-ru.net xvideo.gratis xvideos-xxx.net xvideos.do xvideos10.blog
+    xvideos2.cc xvideosamadores.com xvideosbr.blog xvideoshd.tv xvideosonly.net
+    xvideosonly.vip xvideosprive.net xvids247.com xvix.eu xxthots.com xxx-galaxy.com
+    xxx-gay.club xxx-scifi.com xxxalien.com xxxalienbabes.com xxxaliengirls.com
+    xxxcinema.tube xxxculonas.net xxxdarkworld.com xxxdata.net xxxfashionmodels.com
+    xxxfetish.tube xxxfetishbabes.com xxxfetishstars.com xxxgalactic.com xxxgothgirls.com
+    xxxmaturesexporntube.com xxxmoviesonline.com xxxnu.com xxxpawn.xxx xxxperuana.com
+    xxxporner.com xxxpornstar.org xxxpornvideox.com xxxratedonline.com xxxsatanic.com
+    xxxsextube.tv xxxspacebabes.com xxxspacechicks.com xxxspacegirls.net xxxsylviasaint.com
+    xxxterror.com xxxvamp.com xxxvampire.com xxxvdo.org xxxvdo.vip xxxvideo.boo
+    xxxvideos.asia xxxvideos.blog xxxvideos.porn xxxwwwcom.com xxxx4k.com xxxx8k.com
+    xyi.mobi y3dfhentai.vip yesporn.cc yespornplease.xxx youperv.com yourlust.com
+    yourporndump.com youxxxtube.net yummyporntube.com zagruz.tv zenra.co zoompussy.com
+    """.split(),
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
@@ -1296,6 +1608,18 @@ def _kvs_decode_stdlib(video_url: str, license_code: str) -> str:
         gf_idx = urlparts.index("get_file")
         if gf_idx + 2 < len(urlparts):
             hash_idx = gf_idx + 2
+        if len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
+            for cand_idx in range(gf_idx + 1, min(len(urlparts), gf_idx + 5)):
+                seg = urlparts[cand_idx]
+                if len(seg) >= 32 and all(ch in "0123456789abcdefABCDEF" for ch in seg[:32]):
+                    hash_idx = cand_idx
+                    break
+    elif len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
+        for cand_idx in range(1, min(len(urlparts), 6)):
+            seg = urlparts[cand_idx]
+            if len(seg) >= 32 and all(ch in "0123456789abcdefABCDEF" for ch in seg[:32]):
+                hash_idx = cand_idx
+                break
     if len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
         return raw
     license_values = [int(ch) for ch in lc]
@@ -1437,7 +1761,7 @@ _SPA_WINDOW_STATE_RE = re.compile(
     re.IGNORECASE,
 )
 _CONFIG_ENDPOINT_LITERAL_RE = re.compile(
-    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/embed/config)[^'"\s<>]{0,256})['"]""",
+    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/player_config|/video_config|/get_video(?:\.php|\?)|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/ajax/player|/embed/config)[^'"\s<>]{0,256})['"]""",
     re.IGNORECASE,
 )
 _SKIP_CONFIG_PATH_RE = re.compile(
@@ -1742,11 +2066,25 @@ def _is_same_origin(base_url: str, cand_url: str) -> bool:
     return b_port == c_port
 
 
+_PREVIEW_CONTAINER_RE = re.compile(
+    r"(?:^|[\s_-])(?:thumb_?vid(?:eo)?s?|thumb(?:s)?[-_](?:list|grid|block|card|item|video)|"
+    r"video[-_](?:thumb(?:s)?|preview)|hover[-_]video|preview[-_]video|"
+    r"related[-_]videos?|recommended[-_]videos?|suggested[-_]videos?|"
+    r"mediabook|teaser[-_]video|trailer[-_]video)(?:$|[\s_-])",
+    re.IGNORECASE,
+)
+_PREVIEW_CONTAINER_TAGS = frozenset({"div", "section", "article", "aside", "li", "a", "figure", "span"})
+
+
 class _Html5MediaParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.sources: list[dict[str, Any]] = []
         self.iframes: list[str] = []
+        self.srcdoc_blocks: list[str] = []
+        self.embed_urls: list[str] = []
+        self.microdata_videos: list[str] = []
+        self.microdata_duration: str = ""
         self.json_ld_blocks: list[str] = []
         self.next_data_blocks: list[str] = []
         self.config_urls: list[str] = []
@@ -1761,10 +2099,28 @@ class _Html5MediaParser(HTMLParser):
         self._cur_ld: list[str] = []
         self._cur_next: list[str] = []
         self._cur_next_bytes = 0
+        self._preview_stack: list[tuple[str, bool]] = []
+        self._preview_depth = 0
+        self.saw_preview_tag = False
+
+    def _is_preview_attrs(self, ad: dict[str, str]) -> bool:
+        for attr_k in ("data-preview", "data-hover", "data-mediabook", "data-thumb-video"):
+            val = ad.get(attr_k, "").lower()
+            if val and val not in ("0", "false", "no"):
+                return True
+        cls_id = f"{ad.get('class', '')} {ad.get('id', '')}".strip()
+        if cls_id and _PREVIEW_CONTAINER_RE.search(cls_id):
+            return True
+        return False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
         ad = {k.lower(): (v or "").strip() for k, v in attrs}
+        if tag_l in _PREVIEW_CONTAINER_TAGS and len(self._preview_stack) < 256:
+            is_prev = self._is_preview_attrs(ad)
+            self._preview_stack.append((tag_l, is_prev))
+            if is_prev:
+                self._preview_depth += 1
         if tag_l == "title":
             self._in_title = True
         elif tag_l == "script":
@@ -1782,18 +2138,41 @@ class _Html5MediaParser(HTMLParser):
                 isrc = ad.get("src") or ad.get("data-src") or ad.get("data-lazy-src") or ""
                 if isrc and not isrc.lower().startswith(("about:", "javascript:", "data:", "blob:")):
                     self.iframes.append(isrc)
-        elif tag_l == "meta":
-            prop = (ad.get("property") or ad.get("name") or "").lower()
-            content = ad.get("content") or ""
-            if not content:
-                return
-            if prop == "og:title" and not self.og_title:
-                self.og_title = content
-            elif prop == "og:image" and not self.og_thumb:
-                self.og_thumb = content
-            elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
-                self.og_videos.append(content)
-        elif tag_l in ("video", "source", "div", "section", "main"):
+            srcdoc = ad.get("srcdoc") or ""
+            if (
+                srcdoc
+                and self._preview_depth == 0
+                and len(self.srcdoc_blocks) < 4
+                and len(srcdoc) <= 131_072
+            ):
+                self.srcdoc_blocks.append(srcdoc)
+        elif tag_l in ("meta", "link"):
+            itemprop = ad.get("itemprop", "").lower()
+            val = ad.get("content") or (ad.get("href") if tag_l == "link" else "") or ""
+            if itemprop and val:
+                if itemprop == "contenturl" and len(self.microdata_videos) < 16:
+                    self.microdata_videos.append(val)
+                elif itemprop == "embedurl" and len(self.embed_urls) < 12:
+                    if not val.lower().startswith(("about:", "javascript:", "data:", "blob:")):
+                        self.embed_urls.append(val)
+                elif itemprop == "thumbnailurl" and not self.og_thumb and val.startswith(("http://", "https://")):
+                    self.og_thumb = val
+                elif itemprop == "name" and not self.og_title:
+                    self.og_title = val
+                elif itemprop == "duration" and not self.microdata_duration:
+                    self.microdata_duration = val
+            if tag_l == "meta":
+                prop = (ad.get("property") or ad.get("name") or "").lower()
+                content = ad.get("content") or ""
+                if not content:
+                    return
+                if prop == "og:title" and not self.og_title:
+                    self.og_title = content
+                elif prop == "og:image" and not self.og_thumb:
+                    self.og_thumb = content
+                elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
+                    self.og_videos.append(content)
+        elif tag_l in ("video", "video-js", "source", "div", "section", "main"):
             for cfg_attr in ("data-config", "data-player-url", "data-video-config", "data-ajax-url"):
                 cval = ad.get(cfg_attr) or ""
                 if not cval:
@@ -1802,30 +2181,45 @@ class _Html5MediaParser(HTMLParser):
                     self.videojs_configs.append(cval)
                 elif len(self.config_urls) < 8 and not cval.lower().startswith(("javascript:", "data:", "blob:")):
                     self.config_urls.append(cval)
-            if tag_l == "video":
-                for cfg_attr in ("data-setup", "data-options", "data-plyr-config", "data-player-config"):
+            if tag_l in ("video", "video-js", "div"):
+                for cfg_attr in ("data-setup", "data-options", "data-plyr-config", "data-player-config", "data-mejsoptions"):
                     setup = ad.get(cfg_attr) or ""
                     if setup.startswith("{") and len(setup) <= 65536:
                         self.videojs_configs.append(setup)
-            if tag_l not in ("video", "source"):
+            in_preview = self._preview_depth > 0 or self._is_preview_attrs(ad)
+            if tag_l not in ("video", "video-js", "source"):
                 if len(self.sources) >= 24:
                     return
                 div_src = (
                     ad.get("data-video-url")
+                    or ad.get("data-video-source")
                     or ad.get("data-hls")
+                    or ad.get("data-hls-url")
+                    or ad.get("data-m3u8")
                     or ad.get("data-mp4")
+                    or ad.get("data-mp4-url")
+                    or ad.get("data-src-hd")
+                    or ad.get("data-src-sd")
                     or ad.get("data-webm")
+                    or ad.get("data-stream")
+                    or ad.get("data-source")
                     or ""
                 )
+                if not div_src and ad.get("data-url"):
+                    du = ad["data-url"].lower()
+                    if any(ext in du for ext in (".mp4", ".m3u8", ".mpd", ".webm", "get_file")):
+                        div_src = ad["data-url"]
                 if not div_src:
                     return
-                if ad.get("data-preview") and ad.get("data-preview", "").lower() not in ("0", "false", "no"):
+                if in_preview:
+                    self.saw_preview_tag = True
                     return
                 self.sources.append(
                     {
                         "url": div_src,
                         "type": ad.get("type", ""),
-                        "fluid_hd": "data-fluid-hd" in ad,
+                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "rank": 2,
                         "label": (
                             ad.get("data-res")
                             or ad.get("data-label")
@@ -1839,25 +2233,35 @@ class _Html5MediaParser(HTMLParser):
             src_type = ad.get("type", "")
             if src_type.lower().startswith("image/"):
                 return
-            if ad.get("data-preview") and ad.get("data-preview", "").lower() not in ("0", "false", "no"):
+            if in_preview:
+                self.saw_preview_tag = True
                 return
-            src = (
+            primary_src = (
                 ad.get("src")
                 or ad.get("data-src")
                 or ad.get("data-video-url")
+                or ad.get("data-video-source")
                 or ad.get("data-file")
                 or ad.get("data-mp4")
+                or ad.get("data-mp4-url")
                 or ad.get("data-hls")
+                or ad.get("data-hls-url")
+                or ad.get("data-m3u8")
+                or ad.get("data-src-hd")
+                or ad.get("data-src-sd")
                 or ad.get("data-webm")
-                or ad.get("data-video")
+                or ad.get("data-stream")
                 or ""
             )
+            src_rank = 2 if primary_src else 0
+            src = primary_src or ad.get("data-video") or ""
             if src:
                 self.sources.append(
                     {
                         "url": src,
                         "type": src_type,
-                        "fluid_hd": "data-fluid-hd" in ad,
+                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "rank": src_rank,
                         "label": (
                             ad.get("label")
                             or ad.get("title")
@@ -1874,6 +2278,14 @@ class _Html5MediaParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         tag_l = tag.lower()
+        if tag_l in _PREVIEW_CONTAINER_TAGS and self._preview_stack:
+            for idx in range(len(self._preview_stack) - 1, -1, -1):
+                if self._preview_stack[idx][0] == tag_l:
+                    for _, was_prev in self._preview_stack[idx:]:
+                        if was_prev and self._preview_depth > 0:
+                            self._preview_depth -= 1
+                    del self._preview_stack[idx:]
+                    break
         if tag_l == "title":
             self._in_title = False
         elif tag_l == "script":
@@ -2018,24 +2430,46 @@ def _walk_json_media_and_embeds(
     return media_items, embed_urls, config_urls, meta
 
 
-def _collect_json_ld_embed_urls(parser: _Html5MediaParser) -> list[str]:
-    embeds: list[str] = []
-    for block in parser.json_ld_blocks:
+def _iter_json_ld_video_nodes(blocks: list[str], *, max_nodes: int = 80, max_depth: int = 3) -> list[dict[str, Any]]:
+    """Bounded iterative walker finding schema.org VideoObject nodes in JSON-LD blocks."""
+    out: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    stack: list[tuple[Any, int]] = []
+    for block in blocks[:8]:
         try:
             obj = json.loads(block)
         except ValueError:
             continue
-        objs = obj if isinstance(obj, list) else [obj]
-        for entry in objs:
-            if not isinstance(entry, dict):
-                continue
-            graph = entry.get("@graph")
-            nodes = list(graph) if isinstance(graph, list) else [entry]
-            for node in nodes:
-                if isinstance(node, dict) and "video" in str(node.get("@type") or "").lower():
-                    eu = node.get("embedUrl")
-                    if isinstance(eu, str) and eu.strip():
-                        embeds.append(eu.strip())
+        stack.append((obj, 0))
+    visited = 0
+    while stack and visited < max_nodes:
+        cur, depth = stack.pop()
+        visited += 1
+        if id(cur) in seen_ids:
+            continue
+        seen_ids.add(id(cur))
+        if isinstance(cur, list):
+            for item in reversed(cur[:32]):
+                if isinstance(item, (dict, list)) and depth <= max_depth:
+                    stack.append((item, depth))
+        elif isinstance(cur, dict):
+            tval = str(cur.get("@type") or "").lower()
+            if "video" in tval:
+                out.append(cur)
+            if depth < max_depth:
+                for nested_k in ("@graph", "mainEntity", "video", "subjectOf", "hasPart", "itemListElement"):
+                    nval = cur.get(nested_k)
+                    if isinstance(nval, (dict, list)):
+                        stack.append((nval, depth + 1))
+    return out
+
+
+def _collect_json_ld_embed_urls(parser: _Html5MediaParser) -> list[str]:
+    embeds: list[str] = []
+    for node in _iter_json_ld_video_nodes(parser.json_ld_blocks):
+        eu = node.get("embedUrl")
+        if isinstance(eu, str) and eu.strip():
+            embeds.append(eu.strip())
     return embeds
 
 
@@ -2073,9 +2507,9 @@ def _collect_spa_state(
 
 
 _PREVIEW_MEDIA_URL_RE = re.compile(
-    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|trailer|trailers|teaser|teasers|storyboard|storyboards|sprites)/|heatmap_preview|"
-    r"/(?:thumb(?:_vid|nail)?|preview|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
-    r"[_-](?:preview|trailer|teaser)\d*p?\.(?:mp4|webm|m3u8)|"
+    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|vpreview|hover|mediabook|clip_thumb|thumb_?vid(?:eo)?s?|trailer|trailers|teaser|teasers|storyboard|storyboards|sprites)/|heatmap_preview|"
+    r"/(?:thumb(?:_?vid(?:eo)?s?|nail)?|mini[_-]?preview|preview(?:[_-](?:hover|clip|video))?|hover[_-](?:preview|video)|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
+    r"[_-](?:thumb[_-]?vid|preview(?:[_-]?(?:clip|hover))?|hover[_-]?preview|trailer|teaser)\d*p?\.(?:mp4|webm|m3u8)|"
     r"_pr\d+\.(?:mp4|webm|m3u8)|^https?://preview\.|"
     r"faphouse\.com/.*(?:trailer|preview)|cdn\.faphouse)",
     re.IGNORECASE,
@@ -2104,7 +2538,10 @@ _SKIP_IFRAME_RE = re.compile(
     r"creative\.|banner|/ads?/|/spot/|/promo/)",
     re.IGNORECASE,
 )
-_EMBED_HINT_RE = re.compile(r"(?:/embed/|/embed\?|/player/|/e/|/v/\w)", re.IGNORECASE)
+_EMBED_HINT_RE = re.compile(
+    r"(?:/embed/|/embed\?|/embed\.php|/player/|/player\.php|/iframe/|/vplay/|/e/|/v/\w)",
+    re.IGNORECASE,
+)
 _KVS_VIDEO_ID_PATH_RE = re.compile(r"^/(?:[a-z]{2}/)?videos?/(\d{2,12})(?:/|$)", re.IGNORECASE)
 _EXPLICIT_RES_P_RE = re.compile(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", re.IGNORECASE)
 _LEAF_KNOWN_HEIGHT_RE = re.compile(
@@ -2112,7 +2549,7 @@ _LEAF_KNOWN_HEIGHT_RE = re.compile(
     re.IGNORECASE,
 )
 _KVS_VAR_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(video_(?:url|alt_url(?:_?\d+)?)(?:_hd)?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
+    r"""(?<![A-Za-z0-9_])(video_(?:hls_url|url\d*|alt_url(?:_?\d+)?)(?:_(?:hd|sd|fhd|4k|hls|\d{3,4}p))?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
 )
 _KVS_BLOCK_INIT_RE = re.compile(
     r"""(?:kt_player\s*\([^)]*?,\s*|var\s+(?:flashvars|kvs_player)\s*=\s*|window\.(?:flashvars|kvs_player)\s*=\s*)\{""",
@@ -2120,27 +2557,29 @@ _KVS_BLOCK_INIT_RE = re.compile(
 )
 _JW_SETUP_RE = re.compile(r"""jwplayer\s*\([^)]{0,120}\)\s*\.setup\s*\(\s*\{""", re.IGNORECASE)
 _FLUID_INIT_RE = re.compile(r"""fluidPlayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
-_VIDEOJS_INIT_RE = re.compile(r"""videojs\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_VIDEOJS_INIT_RE = re.compile(r"""videojs(?:\.getPlayer)?\s*\([^,)]+,\s*\{""", re.IGNORECASE)
 _CLAPPR_INIT_RE = re.compile(r"""Clappr\.Player\s*\(\s*\{""", re.IGNORECASE)
 _DPLAYER_INIT_RE = re.compile(r"""new\s+DPlayer\s*\(\s*\{""", re.IGNORECASE)
 _ARTPLAYER_INIT_RE = re.compile(r"""new\s+Artplayer\s*\(\s*\{""", re.IGNORECASE)
 _FLOWPLAYER_INIT_RE = re.compile(r"""flowplayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_MEJS_INIT_RE = re.compile(r"""new\s+MediaElementPlayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_PLYR_INIT_RE = re.compile(r"""new\s+Plyr\s*\([^,)]+,\s*\{""", re.IGNORECASE)
 _PLYR_SOURCE_RE = re.compile(r"""\.source\s*=\s*\{""", re.IGNORECASE)
 _HLS_LOAD_SOURCE_RE = re.compile(
-    r"""loadSource\s*\(\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]\s*\)""",
+    r"""loadSource\s*\(\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]\s*\)""",
     re.IGNORECASE,
 )
 _PLAYER_SRC_CALL_RE = re.compile(
-    r"""\.src\s*\(\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]\s*\)""",
+    r"""\.src\s*\(\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]\s*\)""",
     re.IGNORECASE,
 )
 _CMS_MEDIA_ASSIGN_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|src_hd|src_sd|source_url|video_hd|video_sd|webm_url|file_hd|file_sd|hls[234]|direct_url|play_url|video_src)['"]?\s*[:=]\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]""",
+    r"""(?<![A-Za-z0-9_])(mp4_url(?:_hd|_sd)?|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|src_hd|src_sd|src_(?:1080|720|480|360)p|source_url|source_mp4|video_hd|video_sd|video_mp4|video_webm|video_file|file_url|file_hd|file_sd|file_(?:1080|720|480|360)p|video_(?:1080|720|480|360|240)p|video_fhd|video_4k|webm_url|m3u8_url|dash_url|mpd_url|hls_src|hls_playlist|playlist_url|mp4_hd|mp4_sd|html5_src|vsrc|videoSrc|hls[234]|direct_url|play_url|video_src)['"]?\s*[:=]\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_SOURCE_OBJ_RE = re.compile(r"\{[^{}]{10,1200}\}")
 _PLAYER_URL_FIELD_RE = re.compile(
-    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|contentUrl|hls[234]?|backup|direct_url|download_url|play_url|file_url|video_src)['"]?\s*:\s*['"]((?:https?:|//|/)[^'"]{4,1024})['"]""",
+    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|contentUrl|m3u8_url|dash_url|mpd_url|video_file|file_url|source_mp4|hls_src|hls[234]?|backup|direct_url|download_url|play_url|video_src|videoSrc)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_TYPE_FIELD_RE = re.compile(r"""['"]?type['"]?\s*:\s*['"]([^'"]{2,64})['"]""", re.IGNORECASE)
@@ -2160,7 +2599,13 @@ _DIRECT_MEDIA_LITERAL_RE = re.compile(
     r"""['"](https?:(?://|\\\/\\\/)(?:[^'"\s<>\\]|\\/)+\.(?:m3u8|mpd|mp4|webm)(?:\?(?:[^'"\s<>\\]|\\/)*)?)['"]""",
     re.IGNORECASE,
 )
-_CMS_HIGH_RANK_KEYS = frozenset({"hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "hls4", "hls2"})
+_CMS_HIGH_RANK_KEYS = frozenset(
+    {
+        "hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "mp4_hd",
+        "mp4_url_hd", "video_1080p", "video_fhd", "video_4k", "file_1080p",
+        "src_1080p", "hls4", "hls2",
+    }
+)
 
 
 def _is_preview_media_url(url: str) -> bool:
@@ -2256,6 +2701,9 @@ def extract_embed_iframe_candidates(
     for iframe_src in parser.iframes:
         _consider(iframe_src, 2)
 
+    for md_embed in parser.embed_urls:
+        _consider(md_embed, 2)
+
     for ld_embed in _collect_json_ld_embed_urls(parser):
         _consider(ld_embed, 2)
 
@@ -2313,6 +2761,8 @@ def _safe_height_int(raw: Any) -> int:
 def _extract_html5_or_kvs_detail(
     page_html: str,
     page_url: str,
+    *,
+    _allow_srcdoc: bool = True,
 ) -> tuple[dict[str, Any], PermissionError | None, bool]:
     """Extract playable public media URLs, recording any SSRF block and preview-only hit."""
     parser = _Html5MediaParser()
@@ -2401,15 +2851,20 @@ def _extract_html5_or_kvs_detail(
         rank_by_url[full_u] = eff_rank
 
     def _scan_kvs_block(block_text: str, default_lc: str) -> None:
-        m_blc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", block_text)
+        m_blc = re.search(r"""license_code\\?['"]?\s*\]?\s*[:=]\s*\\?['"]([^'"\\]+)\\?['"]""", block_text)
         eff_lc = m_blc.group(1) if m_blc else default_lc
         for m in _KVS_VAR_RE.finditer(block_text):
             key, raw_val = m.group(1), m.group(2)
-            if not raw_val or raw_val.startswith(("function/1", "#")) or raw_val in ("0", "1"):
+            norm_val = _unescape_html_url(raw_val).strip().replace(r"\/", "/")
+            if not norm_val or norm_val.startswith(("function/1", "#")) or norm_val in ("0", "1"):
                 continue
-            decoded = decode_kvs_url(raw_val, eff_lc) if raw_val.startswith("function/0/") else raw_val
+            decoded = decode_kvs_url(norm_val, eff_lc) if norm_val.startswith("function/0/") else norm_val
             text_m = re.search(rf"""(?<![A-Za-z0-9_]){re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", block_text)
             lbl = text_m.group(1) if text_m else ""
+            if not lbl:
+                m_kl = re.search(r"(?:_(\d{3,4}p)|_(4k))$", key, re.IGNORECASE)
+                if m_kl:
+                    lbl = "2160p" if m_kl.group(2) else m_kl.group(1)
             _add(decoded, label=lbl, source_rank=3)
 
     def _scan_player_config_chunk(chunk: str, *, skip_blocks: tuple[str, ...] = (), rank: int = 2) -> None:
@@ -2446,14 +2901,14 @@ def _extract_html5_or_kvs_detail(
                 source_rank=rank,
             )
         for dm in re.finditer(
-            r"""['"]?(?:source|url)['"]?\s*:\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]""",
+            r"""['"]?(?:source|url|file|src)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]""",
             cleaned,
             re.IGNORECASE,
         ):
             _add(dm.group(1), source_rank=rank)
 
     # 1. KVS kt_player / kvs_player / flashvars blocks (ranked above JSON-LD/HTML5)
-    m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", scan_corpus)
+    m_lc = re.search(r"""license_code\\?['"]?\s*\]?\s*[:=]\s*\\?['"]([^'"\\]+)\\?['"]""", scan_corpus)
     license_code = m_lc.group(1) if m_lc else ""
     for bm in _KVS_BLOCK_INIT_RE.finditer(scan_corpus):
         block = _extract_balanced_obj(scan_corpus, bm.end() - 1)
@@ -2461,60 +2916,54 @@ def _extract_html5_or_kvs_detail(
             _scan_kvs_block(block, license_code)
     _scan_kvs_block(scan_corpus, license_code)
 
-    # 2. JSON-LD VideoObject (contentUrl + encoding/associatedMedia + direct-media embedUrl)
-    for block in parser.json_ld_blocks:
-        try:
-            obj = json.loads(block)
-        except ValueError:
-            continue
-        objs = obj if isinstance(obj, list) else [obj]
-        for entry in objs:
-            if not isinstance(entry, dict):
-                continue
-            graph = entry.get("@graph")
-            candidates = list(graph) if isinstance(graph, list) else [entry]
-            for node in candidates:
-                if not isinstance(node, dict):
-                    continue
-                if "video" in str(node.get("@type") or "").lower():
-                    if node.get("contentUrl"):
-                        _add(str(node["contentUrl"]), source_rank=2)
-                    for media_key in ("encoding", "associatedMedia"):
-                        media_items = node.get(media_key)
-                        items = media_items if isinstance(media_items, list) else [media_items] if isinstance(media_items, dict) else []
-                        for item in items:
-                            if isinstance(item, dict) and item.get("contentUrl"):
-                                _add(
-                                    str(item["contentUrl"]),
-                                    mime=str(item.get("encodingFormat") or ""),
-                                    height=_safe_height_int(item.get("height")),
-                                    source_rank=2,
-                                )
-                    if node.get("embedUrl"):
-                        _add(str(node["embedUrl"]), source_rank=1)
-                    if not title and node.get("name"):
-                        title = str(node["name"]).strip()
-                    if not thumb:
-                        tn = node.get("thumbnailUrl")
-                        if isinstance(tn, str) and tn.startswith(("http://", "https://")):
-                            thumb = tn
-                        elif isinstance(tn, list):
-                            for t_item in tn:
-                                if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
-                                    thumb = t_item
-                                    break
-                    if duration is None and isinstance(node.get("duration"), str):
-                        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
-                        if dm:
-                            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+    # 2. JSON-LD VideoObject (including nested @graph / mainEntity / video / hasPart / itemListElement)
+    for node in _iter_json_ld_video_nodes(parser.json_ld_blocks):
+        if node.get("contentUrl"):
+            _add(str(node["contentUrl"]), source_rank=2)
+        for media_key in ("encoding", "associatedMedia"):
+            media_items = node.get(media_key)
+            items = media_items if isinstance(media_items, list) else [media_items] if isinstance(media_items, dict) else []
+            for item in items:
+                if isinstance(item, dict) and item.get("contentUrl"):
+                    _add(
+                        str(item["contentUrl"]),
+                        mime=str(item.get("encodingFormat") or ""),
+                        height=_safe_height_int(item.get("height")),
+                        source_rank=2,
+                    )
+        if node.get("embedUrl"):
+            _add(str(node["embedUrl"]), source_rank=1)
+        if not title and node.get("name"):
+            title = str(node["name"]).strip()
+        if not thumb:
+            tn = node.get("thumbnailUrl")
+            if isinstance(tn, str) and tn.startswith(("http://", "https://")):
+                thumb = tn
+            elif isinstance(tn, list):
+                for t_item in tn:
+                    if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
+                        thumb = t_item
+                        break
+        if duration is None and isinstance(node.get("duration"), str):
+            dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
+            if dm:
+                duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
 
-    # 3. HTML5 <video> / <source> (FluidPlayer data-fluid-hd, Video.js data-setup, Plyr data-options)
+    # 2b. HTML Microdata (`<meta itemprop="contentUrl">` / `<link itemprop="contentUrl">`)
+    for md_vid in parser.microdata_videos:
+        _add(md_vid, source_rank=2)
+    if duration is None and parser.microdata_duration:
+        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", parser.microdata_duration.strip())
+        if dm:
+            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+
+    # 3. HTML5 <video> / <video-js> / <source> (FluidPlayer data-fluid-hd, Video.js data-setup, Plyr/MediaElement options)
     for src in parser.sources:
         _add(
             src["url"],
             label=src["label"],
             mime=src["type"],
-            source_rank=2,
+            source_rank=int(src.get("rank", 2)),
             hd_hint=bool(src.get("fluid_hd")),
         )
     for setup_json in parser.videojs_configs:
@@ -2568,7 +3017,7 @@ def _extract_html5_or_kvs_detail(
     for raw_spa in spa_raw_chunks:
         _scan_player_config_chunk(raw_spa, skip_blocks=tuple(_SPA_SKIP_KEYS), rank=2)
 
-    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer / Plyr blocks
+    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer / MediaElement / Plyr blocks
     for pat, skip_keys in (
         (_JW_SETUP_RE, ("advertising", "related", "tracks", "captions", "sharing")),
         (_FLUID_INIT_RE, ("vastOptions", "adList", "miniPlayer")),
@@ -2577,6 +3026,8 @@ def _extract_html5_or_kvs_detail(
         (_DPLAYER_INIT_RE, ("danmaku", "subtitle", "highlight")),
         (_ARTPLAYER_INIT_RE, ("subtitle", "thumbnails", "highlight", "plugins")),
         (_FLOWPLAYER_INIT_RE, ("ima", "ads", "vast", "analytics")),
+        (_MEJS_INIT_RE, ("ads", "vast", "features")),
+        (_PLYR_INIT_RE, ("ads", "previewThumbnails", "tracks")),
         (_PLYR_SOURCE_RE, ("ads", "previewThumbnails", "tracks")),
     ):
         for bm in pat.finditer(scan_corpus):
@@ -2590,8 +3041,12 @@ def _extract_html5_or_kvs_detail(
     for sm in _PLAYER_SRC_CALL_RE.finditer(scan_corpus):
         _add(sm.group(1), source_rank=3)
 
-    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, XFS, Plyr, etc.)
-    _scan_player_config_chunk(scan_corpus, skip_blocks=("vastOptions", "advertising", "adList"), rank=2)
+    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, TubeAce, AdultScriptPro, XFS, Plyr, etc.)
+    _scan_player_config_chunk(
+        scan_corpus,
+        skip_blocks=("vastOptions", "advertising", "adList", "related", "recommendations", "suggested"),
+        rank=2,
+    )
 
     # 6. Bounded base64, hex-escaped, and reverse-string obfuscated media URL literals (SSRF-validated inside _add)
     for b64_url in _extract_atob_media_urls(scan_corpus):
@@ -2611,6 +3066,30 @@ def _extract_html5_or_kvs_detail(
         if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
             _add(cand, source_rank=1)
 
+    # 9. Non-recursive bounded `<iframe srcdoc="...">` fallback (WP-Script FluidPlayer/DPlayer wrappers)
+    if _allow_srcdoc and parser.srcdoc_blocks and (not formats or max(rank_by_url.values(), default=0) <= 1):
+        for sd_html in parser.srcdoc_blocks[:4]:
+            sd_ext, sd_ssrf, sd_prev = _extract_html5_or_kvs_detail(sd_html, page_url, _allow_srcdoc=False)
+            if sd_ssrf is not None and blocked_ssrf is None:
+                blocked_ssrf = sd_ssrf
+            if sd_prev:
+                saw_preview_media = True
+            for sfmt in sd_ext.get("formats") or ():
+                if isinstance(sfmt, dict) and sfmt.get("url"):
+                    _add(
+                        str(sfmt["url"]),
+                        height=int(sfmt.get("height") or 0),
+                        source_rank=2,
+                    )
+            if not title and sd_ext.get("title"):
+                title = str(sd_ext["title"])
+            if not thumb and sd_ext.get("thumbnail"):
+                thumb = str(sd_ext["thumbnail"])
+            if duration is None and sd_ext.get("duration") is not None:
+                duration = sd_ext["duration"]
+            if formats:
+                break
+
     formats.sort(
         key=lambda f: (
             int(f.get("height") or 0),
@@ -2621,7 +3100,7 @@ def _extract_html5_or_kvs_detail(
     return (
         {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats},
         blocked_ssrf,
-        saw_preview_media and not formats,
+        (saw_preview_media or parser.saw_preview_tag) and not formats,
     )
 
 
@@ -3506,8 +3985,7 @@ def _match_kvs_fallback_host(url: str) -> str | None:
 
 class KvsHtml5AdapterIE(InfoExtractor):
     IE_NAME = "kvs:html5"
-    _HOSTS_RE = "|".join(re.escape(d) for d in _KVS_FALLBACK_DOMAINS)
-    _VALID_URL = rf"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>{_HOSTS_RE})/(?P<path>.+)"
+    _VALID_URL = r"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/(?P<path>.+)"
 
     @classmethod
     def suitable(cls, url: str) -> bool:

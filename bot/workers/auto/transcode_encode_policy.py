@@ -48,6 +48,7 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
             _sh = int((ctx._src_meta or {}).get("height") or 0)
             cmd, _cg_note = await tc.asyncio.to_thread(
                 tc.apply_cgroup_tune, cmd, src_width=_sw, src_height=_sh,
+                src_codec=(ctx._src_meta or {}).get("vcodec"), src_fps=(ctx._src_meta or {}).get("fps"),
                 pix_fmt=(ctx._src_meta or {}).get("pix_fmt"), bit_depth=(ctx._src_meta or {}).get("bit_depth"),
                 decisions=ctx.decisions if isinstance(ctx.decisions, dict) else None,
             )

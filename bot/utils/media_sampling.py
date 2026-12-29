@@ -18,7 +18,7 @@ _IDET_CACHE: OrderedDict[tuple, bool] = OrderedDict()
 _IDET_CACHE_MAX = 32
 
 
-async def run(*args, timeout=15, probe=False, required=False, encode_sample=False):
+async def run(*args, timeout=15, probe=False, required=False, encode_sample=False, av1_probe_floor=None):
     from bot.config import _bot
 
     async with asyncio.timeout(timeout), _SLOT:
@@ -31,6 +31,10 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
             minimum_mb = getattr(_bot, "sampling_min_free_ram_mb", 128)
             if encode_sample:
                 require_encode_probe_headroom(mem, minimum_mb)
+                if av1_probe_floor is not None:
+                    from bot.utils.av1_probe_admission import require_fresh_av1_probe_headroom
+
+                    await require_fresh_av1_probe_headroom(av1_probe_floor)
             elif avail_b < minimum_mb * 1024**2:
                 raise RuntimeError("Insufficient headroom for media sampling")
         base = (
@@ -313,7 +317,14 @@ async def sample(cmd, out, dest, start, length):
             args.extend(["-svtav1-params", "lp=1:lookahead=8"])
     if "libx264" in args or "libx264rgb" in args:
         args.extend(["-rc-lookahead", "8"])
-    await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120, encode_sample=True)
+    probe_args = ["-ss", start, *args, "-t", length, "-threads", 1, "-y", dest]
+    if "libsvtav1" in args:
+        from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+
+        bounded, floor = await prepare_av1_optional_probe(["ffmpeg", "-threads:v", "1", *probe_args])
+        await run(*bounded[1:], timeout=120, encode_sample=True, av1_probe_floor=floor)
+    else:
+        await run(*probe_args, timeout=120, encode_sample=True)
     return (await file_io(os.stat, dest)).st_size * 8 / length
 
 

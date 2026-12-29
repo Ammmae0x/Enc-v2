@@ -364,6 +364,10 @@ async def _run_probe_slices(
             if tune_budget is not None:
                 limit, vcpus = tune_budget
                 argv, _ = apply_cgroup_tune(argv, cgroup_mem_bytes=limit, cgroup_vcpus=vcpus)
+            if "libsvtav1" in argv:
+                from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+
+                argv, _ = await prepare_av1_optional_probe(argv)
             argv = apply_ffmpeg_nice_args(argv)
             async def operation():
                 return await run_subprocess_exec(argv, timeout=timeout_per_slice)

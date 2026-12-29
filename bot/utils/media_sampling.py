@@ -311,10 +311,15 @@ async def sample(cmd, out, dest, start, length):
         else:
             args.extend(["-x265-params", params])
     if "libsvtav1" in args:
-        if "-svtav1-params" in args:
-            args[args.index("-svtav1-params") + 1] += ":lp=1:lookahead=8"
-        else:
-            args.extend(["-svtav1-params", "lp=1:lookahead=8"])
+        from bot.workers.encoders.encode_cmd import bound_svtav1_probe_params
+
+        positions = [i for i, arg in enumerate(args) if arg == "-svtav1-params"]
+        if not positions:
+            args.extend(["-svtav1-params", bound_svtav1_probe_params()])
+        for i in positions:
+            if i + 1 >= len(args) or args[i + 1].startswith("-"):
+                raise ValueError("Missing SVT sample parameters")
+            args[i + 1] = bound_svtav1_probe_params(args[i + 1])
     if "libx264" in args or "libx264rgb" in args:
         args.extend(["-rc-lookahead", "8"])
     probe_args = ["-ss", start, *args, "-t", length, "-threads", 1, "-y", dest]

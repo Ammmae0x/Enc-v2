@@ -60,7 +60,7 @@ async fn probe(dir: &Path, name: &str, gov: &mut Governor) -> Result<Value> {
     let mut cmd = command(dir, "ffprobe");
     cmd.args([
         "-show_entries",
-        "stream=index,codec_name,codec_type,width,height,pix_fmt:format=duration,size",
+        "stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,color_primaries,color_space,field_order,channels:format=duration,size",
         "-of",
         "json",
         name,
@@ -77,7 +77,11 @@ fn video(v: &Value) -> Result<&Value> {
         .find(|s| s["codec_type"] == "video")
         .context("no video")
 }
-pub async fn execute(dir: &Path, r: Recipe) -> Result<Value> {
+pub async fn execute(dir: &Path, recipe: Recipe) -> Result<Value> {
+    execute_studio(dir, recipe, None).await
+}
+
+pub async fn execute_studio(dir: &Path, r: Recipe, options: Option<&Value>) -> Result<Value> {
     let mut gov = Governor::default();
     let start = Instant::now();
     for name in ["input", "logo.png", "subs.srt"] {
@@ -88,6 +92,39 @@ pub async fn execute(dir: &Path, r: Recipe) -> Result<Value> {
     let input = File::open(dir.join("input"))?;
     let pre = probe(dir, "input", &mut gov).await.context("input probe")?;
     let source = video(&pre)?;
+    let studio = options
+        .map(|options| {
+            let mut settings = options
+                .as_object()
+                .context("studio options must be an object")?
+                .clone();
+            // Probe the input before planning. Track selection and output dimensions
+            // are owned by the recipe in this launcher.
+            settings.insert("profile".into(), source.clone());
+            settings.insert(
+                "interlaced_detected".into(),
+                json!(matches!(
+                    source["field_order"].as_str(),
+                    Some("tt" | "bb" | "tb" | "bt")
+                )),
+            );
+            settings.remove("scale_filter");
+            settings.remove("audio_streams");
+            settings.remove("subtitle_streams");
+            if let Some(track) = pre["streams"].as_array().and_then(|streams| {
+                streams
+                    .iter()
+                    .find(|stream| stream["codec_type"] == "audio")
+            }) {
+                settings.insert("channels".into(), track["channels"].clone());
+            } else {
+                settings.remove("channels");
+                settings.remove("dialogue_boost_downmix");
+                settings.remove("loudness_profile");
+            }
+            crate::studio::StudioPlan::build(&Value::Object(settings))
+        })
+        .transpose()?;
     let w = source["width"].as_u64().context("width")? as u32;
     let h = source["height"].as_u64().context("height")? as u32;
     ensure!((2..=8192).contains(&w) && (2..=8192).contains(&h) && r.crf <= 51 && r.height >= 2);
@@ -127,7 +164,17 @@ pub async fn execute(dir: &Path, r: Recipe) -> Result<Value> {
         "-i",
         "input",
     ]);
-    let mut graph = format!("[0:v:0]crop={cw}:{ch}:{x}:{y},scale={ow}:{oh},setsar=1");
+    let mut graph = format!("[0:v:0]crop={cw}:{ch}:{x}:{y}");
+    if let Some(studio) = &studio {
+        for filter in studio.video_filters() {
+            graph.push(',');
+            graph.push_str(filter);
+        }
+        if !studio.audio_filters().is_empty() {
+            c.args(["-af", &studio.audio_filters().join(","), "-b:a", "192k"]);
+        }
+    }
+    graph.push_str(&format!(",scale={ow}:{oh},setsar=1"));
     if r.logo {
         c.args([
             "-protocol_whitelist",

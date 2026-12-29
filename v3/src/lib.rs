@@ -11,6 +11,7 @@ pub mod ops;
 pub mod process;
 pub mod projection;
 pub mod session;
+pub mod studio;
 pub mod telegram;
 pub mod telegram_media;
 pub mod web;

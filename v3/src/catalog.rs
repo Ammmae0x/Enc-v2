@@ -97,6 +97,11 @@ impl Catalog {
         }
         match (group, op) {
             ("settings", "") => return self.update(d),
+            ("studio", "plan") => {
+                return crate::studio::StudioPlan::build(d)
+                    .map(|plan| plan.response())
+                    .map_err(|_| S::BAD_REQUEST);
+            }
             ("settings", "profile") => {
                 let name = d["profile"].as_str().ok_or(S::BAD_REQUEST)?;
                 return self.update(&DEFAULTS["profile_details"][name]);

@@ -1,8 +1,8 @@
 use enc_v3::{
-    encode::{Codec, Recipe, execute},
+    encode::{Codec, Recipe, execute_studio},
     governor::Governor,
 };
-use std::path::Path;
+use std::{io::Read, path::Path};
 fn cpu() -> i64 {
     let mut t = libc::timespec {
         tv_sec: 0,
@@ -24,7 +24,18 @@ async fn main() -> anyhow::Result<()> {
         g.tick(Path::new("/sys/fs/cgroup"))?;
         ticks.push(cpu() - t);
     }
-    let mut data = execute(
+    let studio = std::env::args_os()
+        .nth(2)
+        .map(|path| {
+            let mut input = Vec::new();
+            std::fs::File::open(path)?
+                .take(16385)
+                .read_to_end(&mut input)?;
+            anyhow::ensure!(input.len() <= 16384, "studio options limit");
+            Ok::<_, anyhow::Error>(serde_json::from_slice(&input)?)
+        })
+        .transpose()?;
+    let mut data = execute_studio(
         Path::new("."),
         Recipe {
             codec: match std::env::args().nth(1).as_deref() {
@@ -41,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
             gallery: true,
             trim: Some((1, 5)),
         },
+        studio.as_ref(),
     )
     .await?;
     data["tick_ns"] = serde_json::json!(ticks);

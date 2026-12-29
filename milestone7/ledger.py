@@ -94,6 +94,34 @@ flex_tools_callback history_stats_callback autorule_proposal_callback queue_view
 qfilter_actions_callback dup_force_enqueue_callback yt_collection_callback fallback_callback_handler
 """.split()
 )
+implemented_callback_parts.update(
+    {
+        "download_button_callback",
+        "cancel_turn_callback",
+        "estimator_callback",
+        "retry_job_callback",
+        "overflow_callback_router",
+    }
+)
+# Delegate expressions pass their payload through the same bounded panel codec.
+delegates = {"cb_data", "safe_cb", "value", "cb", "data", "self.callback_data"}
+panel_actions = (
+    "pre_ins_",
+    "pre_del_",
+    "trk_x_",
+    "trk_p_",
+    "trk_m_",
+    "trk_s_",
+    "trk_q_",
+    "stl_w_",
+    "rjob_c_",
+    "rjob_m_",
+    "rjob_p_",
+    "crfe_",
+    "flex_ab_",
+)
+settings_contract = load("milestone3/settings.json")["values"]
+
 verified_routes = {
     ("POST", "/api/queue/upload_aux"): "parity/continuous_http.py",
     ("POST", "/api/queue/bulk"): "parity/continuous_http.py",
@@ -116,13 +144,13 @@ def add(item, line, owner):
     if title.startswith("Command"):
         assert item[3] == contracts["commands"][label][0]
         if item[3] in implemented_command_parts:
-            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
+            state, evidence = "EFFECT_PARTIAL", "parity/CLOSING.md"
         else:
             state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("Callback"):
         assert owner.rsplit("::", 1)[1] == contracts["callbacks"][counts[title]][2]
         if owner.rsplit("::", 1)[1] in implemented_callback_parts:
-            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
+            state, evidence = "EFFECT_PARTIAL", "parity/CLOSING.md"
         else:
             state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("Button"):
@@ -214,7 +242,17 @@ def add(item, line, owner):
             }
         )
         if partial:
-            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
+            state, evidence = "EFFECT_PARTIAL", "parity/CLOSING.md"
+        elif template in delegates:
+            state, evidence = "DELEGATE_PARTIAL", "v3/src/interactions.rs"
+        elif (
+            payload.startswith(panel_actions)
+            or payload in {"dsk_dl", "fail_clr_perm"}
+            or template == "make_callback_data('skip', _id)"
+        ):
+            state, evidence = "EFFECT_PARTIAL", "v3/src/interactions.rs"
+    elif title.startswith("Runtime settings") and label in settings_contract:
+        state, evidence = "SETTINGS_ROUNDTRIP", "parity/continuous_http.py"
     elif title.startswith("HTTP"):
         result = routes[label, item[1]]
         state, evidence = (
@@ -290,7 +328,7 @@ artifact = dict(
     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
     release="BLOCKED",
     wave9_registry_domains=len(policies),
-    extraction_source="d34b33aa",
+    extraction_source="7c25ee6d",
     alternate_http_smoke={
         "torrent_upload": "parity/continuous_http.py",
         "transient_retry": "parity/continuous_http.py",
@@ -324,6 +362,47 @@ artifact = dict(
     summary=summary,
     rows=rows,
 )
+
+
+def inventory():
+    lines = [
+        "# Handler and open obligation inventory",
+        "",
+        "Partial means that a path exists. A delegate has bounded payload handling. Neither label certifies V2 equivalence. See [qualification](CLOSING.md).",
+        "",
+    ]
+    for section in counts:
+        group = [r for r in rows if r["section"] == section]
+        if not section.startswith(("Command", "Callback", "Button", "HTTP")):
+            group = [r for r in group if r["status"] == "OPEN"]
+        if not group:
+            continue
+        lines.extend([f"## {section}", ""])
+        for status in sorted({r["status"] for r in group}):
+            lines.extend([f"### {status}", ""])
+            for r in group:
+                if r["status"] != status:
+                    continue
+                fields = r["fields"]
+                name = fields[0]
+                if section.startswith("Command"):
+                    name += f" → {r['owner']}"
+                elif section.startswith("Callback"):
+                    name = r["owner"]
+                elif section.startswith("Button"):
+                    name = f"{fields[1]} in {name}"
+                elif section.startswith("HTTP"):
+                    name += f" {fields[1]}"
+                lines.append(f"- `{name}`")
+            lines.append("")
+    return "\n".join(lines)
+
+
+index = root / "parity/OPEN_ITEMS.md"
+if "--check" in sys.argv:
+    assert index.read_text() == inventory(), "stale inventory"
+else:
+    index.write_text(inventory())
 output = Path(__file__).with_name("coverage.json")
 data = json.dumps(artifact, ensure_ascii=False, indent=1) + "\n"
 if "--check" in sys.argv:

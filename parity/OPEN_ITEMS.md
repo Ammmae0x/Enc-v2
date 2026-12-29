@@ -1,6 +1,6 @@
-# Offline evidence by handler
+# Handler and open obligation inventory
 
-Partial marks a code path, not a complete V2 differential test. See [qualification](WAVE9.md) for test scope.
+Partial means that a path exists. A delegate has bounded payload handling. Neither label certifies V2 equivalence. See [qualification](CLOSING.md).
 
 ## Command names and aliases
 
@@ -117,10 +117,12 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 
 ### EFFECT_PARTIAL
 
+- `telegram::callbacks::download_button_callback`
 - `telegram::callbacks::v_info`
 - `telegram::callbacks::back`
 - `telegram::callbacks::dl_stat`
 - `telegram::callbacks::upload_button_callback`
+- `telegram::callbacks::cancel_turn_callback`
 - `telegram::callbacks::stats`
 - `telegram::callbacks::pres`
 - `telegram::callbacks::skip_jobs`
@@ -134,8 +136,10 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `telegram::callbacks::preview_actions_callback`
 - `telegram::callbacks::crftest_apply_callback`
 - `telegram::callbacks::crftest_dismiss_callback`
+- `telegram::callbacks::estimator_callback`
 - `telegram::callbacks::tracks_picker_callback`
 - `telegram::callbacks::disk_tools_callback`
+- `telegram::callbacks::retry_job_callback`
 - `telegram::callbacks::failed_jobs_callback`
 - `telegram::callbacks::preset_tools_callback`
 - `telegram::callbacks::stall_watchdog_callback`
@@ -153,17 +157,24 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `telegram::callbacks::approval`
 - `telegram::callbacks::health_panel_callback`
 - `telegram::callbacks::noop_callback`
+- `telegram::callbacks::overflow_callback_router`
 - `telegram::callbacks::fallback_callback_handler`
 
-### FILTER_ONLY
-
-- `telegram::callbacks::download_button_callback`
-- `telegram::callbacks::cancel_turn_callback`
-- `telegram::callbacks::estimator_callback`
-- `telegram::callbacks::retry_job_callback`
-- `telegram::callbacks::overflow_callback_router`
-
 ## Button data expressions including dynamic delegates
+
+### DELEGATE_PARTIAL
+
+- `cb_data in bot/utils/msg_utils.py:556`
+- `safe_cb in bot/utils/msg_utils.py:465`
+- `safe_cb in bot/utils/msg_utils.py:1114`
+- `safe_cb in bot/utils/msg_utils.py:487`
+- `value in bot/utils/pyro_compat.py:69`
+- `cb in bot/utils/queue_utils.py:1106`
+- `data in bot/utils/ui_utils.py:288`
+- `data in bot/utils/ui_utils.py:290`
+- `data in bot/workers/downloaders/download_metadata.py:7`
+- `data in bot/workers/downloaders/download_metadata.py:11`
+- `self.callback_data in bot/workers/uploaders/upload.py:743`
 
 ### EFFECT_PARTIAL
 
@@ -186,6 +197,8 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `'pre_ref' in bot/utils/preset_utils.py:590`
 - `'pre_x' in bot/utils/preset_utils.py:591`
 - `f'pre_use_{nm}' in bot/utils/preset_utils.py:573`
+- `f'pre_ins_{nm}' in bot/utils/preset_utils.py:578`
+- `f'pre_del_{nm}' in bot/utils/preset_utils.py:579`
 - `f'flex_q_{action}_{target}_{number}_{rev}' in bot/utils/quarantine_utils.py:194`
 - `'qm_open_1' in bot/utils/queue_utils.py:789`
 - `f'qm_open_1_{cur_page}' in bot/utils/queue_utils.py:791`
@@ -209,7 +222,14 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `f'qm_sel_{tok}_{page}' in bot/utils/queue_utils.py:1090`
 - `f'qpage_{cur_page}' in bot/utils/queue_utils.py:809`
 - `'hlth_ref' in bot/utils/telemetry.py:1344`
+- `f'trk_x_{token}' in bot/utils/track_utils.py:341`
 - `f"trk_t_{token}_{st['index']}" in bot/utils/track_utils.py:312`
+- `f'trk_p_{token}_{page - 1}' in bot/utils/track_utils.py:326`
+- `f'trk_p_{token}_{page + 1}' in bot/utils/track_utils.py:328`
+- `f'trk_m_{token}' in bot/utils/track_utils.py:333`
+- `f'trk_s_{token}' in bot/utils/track_utils.py:334`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:338`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:340`
 - `f'web_{action}_{key}' in bot/web/auth.py:124`
 - `'hst_chart_all' in bot/workers/auto/transcode_delivery.py:541`
 - `'dsk_tmp' in bot/workers/auto/transcode_delivery.py:546`
@@ -227,15 +247,21 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `f'skip{w}' in bot/workers/encoders/encode.py:287`
 - `f'stl_r_{cb_tok}' in bot/workers/encoders/encode.py:738`
 - `f'stl_s_{cb_tok}' in bot/workers/encoders/encode.py:739`
+- `f'stl_w_{cb_tok}' in bot/workers/encoders/encode.py:741`
 - `f'ar_apply_{token}' in bot/workers/handlers/automation.py:561`
 - `f'ar_cancel_{token}' in bot/workers/handlers/automation.py:562`
+- `f'rjob_c_{token}' in bot/workers/handlers/e_callbacks.py:936`
+- `f'rjob_m_{token}' in bot/workers/handlers/e_callbacks.py:937`
+- `f'rjob_p_{token}' in bot/workers/handlers/e_callbacks.py:938`
 - `'hst_w_all' in bot/workers/handlers/media_tools.py:412`
 - `'hst_rec' in bot/workers/handlers/media_tools.py:413`
 - `'dsk_tmp' in bot/workers/handlers/media_tools.py:581`
+- `'dsk_dl' in bot/workers/handlers/media_tools.py:582`
 - `'dsk_ref' in bot/workers/handlers/media_tools.py:585`
 - `'dsk_x' in bot/workers/handlers/media_tools.py:586`
 - `'fail_retry_trans' in bot/workers/handlers/media_tools.py:986`
 - `'fail_all' in bot/workers/handlers/media_tools.py:989`
+- `'fail_clr_perm' in bot/workers/handlers/media_tools.py:996`
 - `'fail_clr' in bot/workers/handlers/media_tools.py:999`
 - `'fail_list' in bot/workers/handlers/media_tools.py:1005`
 - `'fail_x' in bot/workers/handlers/media_tools.py:1006`
@@ -243,8 +269,11 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `'hst_rec' in bot/workers/handlers/media_tools.py:438`
 - `f'crfa_{crf_val}' in bot/workers/handlers/media_trim.py:310`
 - `'crfd' in bot/workers/handlers/media_trim.py:316`
+- `f'crfe_{tok}_{key}' in bot/workers/handlers/media_trim.py:238`
+- `f'crfe_{tok}_skip' in bot/workers/handlers/media_trim.py:241`
 - `'crfd' in bot/workers/handlers/media_trim.py:242`
 - `'crfd' in bot/workers/handlers/media_trim.py:246`
+- `'flex_ab_' + token in bot/workers/handlers/media_visuals.py:523`
 - `f'ytc_all_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:529`
 - `f'ytc_10_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:538`
 - `f'ytc_no_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:541`
@@ -257,6 +286,7 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `f'qv_top_{token}' in bot/workers/handlers/queue_views.py:475`
 - `f'qv_del_{token}' in bot/workers/handlers/queue_views.py:476`
 - `f'qv_open_{name}' in bot/workers/handlers/queue_views.py:427`
+- `make_callback_data('skip', _id) in bot/workers/handlers/rebut.py:1302`
 - `f'cfg_tab_{t}' in bot/workers/handlers/settings.py:715`
 - `'cfg_i_maintenance_0' in bot/workers/handlers/settings.py:598`
 - `'cfg_i_video_0' in bot/workers/handlers/settings.py:600`
@@ -311,39 +341,6 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `'icmd_all' in bot/workers/handlers/stuff.py:566`
 - `'ihelp' in bot/workers/handlers/stuff.py:567`
 - `'icommands' in bot/workers/handlers/stuff.py:310`
-
-### OPEN
-
-- `cb_data in bot/utils/msg_utils.py:556`
-- `safe_cb in bot/utils/msg_utils.py:465`
-- `safe_cb in bot/utils/msg_utils.py:1114`
-- `safe_cb in bot/utils/msg_utils.py:487`
-- `f'pre_ins_{nm}' in bot/utils/preset_utils.py:578`
-- `f'pre_del_{nm}' in bot/utils/preset_utils.py:579`
-- `value in bot/utils/pyro_compat.py:69`
-- `cb in bot/utils/queue_utils.py:1106`
-- `f'trk_x_{token}' in bot/utils/track_utils.py:341`
-- `f'trk_p_{token}_{page - 1}' in bot/utils/track_utils.py:326`
-- `f'trk_p_{token}_{page + 1}' in bot/utils/track_utils.py:328`
-- `f'trk_m_{token}' in bot/utils/track_utils.py:333`
-- `f'trk_s_{token}' in bot/utils/track_utils.py:334`
-- `f'trk_q_{token}' in bot/utils/track_utils.py:338`
-- `f'trk_q_{token}' in bot/utils/track_utils.py:340`
-- `data in bot/utils/ui_utils.py:288`
-- `data in bot/utils/ui_utils.py:290`
-- `data in bot/workers/downloaders/download_metadata.py:7`
-- `data in bot/workers/downloaders/download_metadata.py:11`
-- `f'stl_w_{cb_tok}' in bot/workers/encoders/encode.py:741`
-- `f'rjob_c_{token}' in bot/workers/handlers/e_callbacks.py:936`
-- `f'rjob_m_{token}' in bot/workers/handlers/e_callbacks.py:937`
-- `f'rjob_p_{token}' in bot/workers/handlers/e_callbacks.py:938`
-- `'dsk_dl' in bot/workers/handlers/media_tools.py:582`
-- `'fail_clr_perm' in bot/workers/handlers/media_tools.py:996`
-- `f'crfe_{tok}_{key}' in bot/workers/handlers/media_trim.py:238`
-- `f'crfe_{tok}_skip' in bot/workers/handlers/media_trim.py:241`
-- `'flex_ab_' + token in bot/workers/handlers/media_visuals.py:523`
-- `make_callback_data('skip', _id) in bot/workers/handlers/rebut.py:1302`
-- `self.callback_data in bot/workers/uploaders/upload.py:743`
 
 ## HTTP surface including implicit HEAD
 
@@ -509,3 +506,602 @@ Partial marks a code path, not a complete V2 differential test. See [qualificati
 - `POST /api/rss/delete`
 - `POST /api/rss/toggle`
 - `POST /api/settings/profile`
+
+## Environment, sample, build and child keys
+
+### OPEN
+
+- `ADAPTIVE_CRF_MODE`
+- `ALLOW_ACTION`
+- `ALWAYS_DEPLOY_LATEST`
+- `ALWAYS_UPDATE_PY_REQ`
+- `API_HASH`
+- `APP_ID`
+- `ARIA2_DL_TIMEOUT`
+- `ARIA2_PORT`
+- `AUTOSUB_BACKEND`
+- `AUTOSUB_LOW_RAM_MODEL`
+- `AUTOSUB_LOW_RAM_STAGED_VAD`
+- `AUTOSUB_MAX_DURATION`
+- `AUTOSUB_MEMORY_MIB`
+- `AUTOSUB_MODEL`
+- `AUTOSUB_MODEL_REV`
+- `AUTOSUB_TINY_MODEL_REV`
+- `AUTOSUB_ULTRA_MODEL`
+- `AUTOSUB_ULTRA_VAD_MODEL`
+- `AUTOSUB_ULTRA_WHISPER_CLI`
+- `AUTOSUB_VAD_MODEL`
+- `AUTOSUB_WHISPER_CLI`
+- `AUTO_CGROUP_TUNE`
+- `AUTO_CONTENT_TUNE`
+- `AUTO_CROP`
+- `AUTO_SAMPLE`
+- `AUTO_SAMPLE_ARGS`
+- `AUTO_SAMPLE_MIN_DURATION`
+- `AUTO_SHEET`
+- `AUTO_SPLIT_2GB`
+- `BLOAT_GUARD`
+- `BOT_TOKEN`
+- `CACHE_DL`
+- `CACHE_DL_MAX_ITEMS`
+- `CAP_DECO`
+- `CLEAN_METADATA`
+- `CMD_SUFFIX`
+- `COMPATIBILITY_MODE`
+- `CONTENT_COMPLEXITY_SAMPLE`
+- `CUSTOM_RENAME`
+- `C_LINK`
+- `DAILY_DIGEST_TIME`
+- `DATABASE_URL`
+- `DBNAME`
+- `DEV`
+- `DISK_MIN_FREE_GB`
+- `DISPLAY_TIMEZONE`
+- `DL_STUFF`
+- `DUMP_CHANNEL`
+- `DUMP_LEECH`
+- `DYNO`
+- `ENCODER`
+- `ENCODE_SHM_ENABLED`
+- `ENCODE_SHM_MAX_MB`
+- `ENCODE_WINDOW`
+- `ENC_NSFW_MODEL_PATH`
+- `ENC_NSFW_THOROUGH_MODEL_PATH`
+- `EXTENDED_CAPTIONS`
+- `FBANNER`
+- `FCHANNEL`
+- `FCHANNEL_STAT`
+- `FCODEC`
+- `FFMPEG`
+- `FFMPEG2`
+- `FFMPEG3`
+- `FFMPEG4`
+- `FFMPEG_BUILD_PREFIX`
+- `FFMPEG_NICE`
+- `FFMPEG_RELEASE_TAG`
+- `FFMPEG_SHA256_64`
+- `FFMPEG_SHA256_ARM64`
+- `FFMPEG_VERSION`
+- `FILENAME_AS_CAPTION`
+- `FINISHED_PROGRESS_STR`
+- `FLOOD_SLEEP_THRESHOLD`
+- `FSTICKER`
+- `HDR_MODE`
+- `HW_SW_FALLBACK`
+- `INTER_JOB_COOLDOWN_SEC`
+- `LARGER_OUTPUT_POLICY`
+- `LOCK_ON_STARTUP`
+- `LOGS_IN_CHANNEL`
+- `LOG_CHANNEL`
+- `LOG_LEVEL`
+- `LOG_VERBOSE`
+- `MALLOC_ARENA_MAX`
+- `MALLOC_MMAP_THRESHOLD_`
+- `MALLOC_TRIM_THRESHOLD_`
+- `MAX_CONCURRENT_TRANSMISSIONS`
+- `MAX_HISTORY_RECORDS`
+- `MAX_OUTPUT_RATIO`
+- `MI_IN_CAPTION`
+- `MKL_NUM_THREADS`
+- `MUX_ARGS`
+- `NIGHT_PRESET_NAME`
+- `NIGHT_WINDOW`
+- `NO_BANNER`
+- `NO_TEMP_PM`
+- `NUMEXPR_NUM_THREADS`
+- `OMP_NUM_THREADS`
+- `OPENBLAS_NUM_THREADS`
+- `OVR`
+- `OWNER`
+- `PIPELINE_OVERLAP`
+- `PIP_DISABLE_PIP_VERSION_CHECK`
+- `PIP_NO_CACHE_DIR`
+- `PODI`
+- `PORT`
+- `PROGRESS_DEDUPLICATE`
+- `PROGRESS_DROP_STALE_UPDATES`
+- `PROGRESS_FORCE_FINAL_UPDATE`
+- `PROGRESS_INITIAL_DELAY`
+- `PROGRESS_MIN_PERCENT_DIFF`
+- `PROGRESS_UPDATE_INTERVAL`
+- `PYTHONDONTWRITEBYTECODE`
+- `PYTHONUNBUFFERED`
+- `QBIT_DL_TIMEOUT`
+- `QBIT_PORT`
+- `QBIT_PORT2`
+- `QBIT_TIMEOUT`
+- `QUEUE_SCHEDULER`
+- `QUIET_DASHBOARD`
+- `QUIET_MODE`
+- `RAILWAY_ENVIRONMENT`
+- `RAILWAY_PROJECT_ID`
+- `RAILWAY_PUBLIC_DOMAIN`
+- `RAILWAY_SERVICE_ID`
+- `RELEASER`
+- `REPORT_FAILED`
+- `REPORT_FAILED_DL`
+- `REPORT_FAILED_ENC`
+- `REUSE_EXACT_VARIANT`
+- `RSS_CHAT`
+- `RSS_DELAY`
+- `RSS_DIRECT`
+- `SHOW_FINISH_CLOCK`
+- `SMART_AUDIO_POLICY`
+- `SMART_REMUX_IF_MATCH`
+- `SMART_REMUX_MAX_HEIGHT`
+- `SMART_REMUX_MAX_KBPS`
+- `SMART_SKIP_AV1_BPPF`
+- `SMART_SKIP_CROSS_CODEC`
+- `SMART_SKIP_EFFICIENT`
+- `SMART_SKIP_H264_BPPF`
+- `SMART_SKIP_HEVC_BPPF`
+- `SMART_SKIP_MIN_SAVINGS_PCT`
+- `SMART_THUMB`
+- `STALL_TIMEOUT_SEC`
+- `TELEGRAM_CONTROL_BURST_LIMIT`
+- `TELEGRAM_CONTROL_JITTER`
+- `TELEGRAM_CONTROL_MIN_INTERVAL`
+- `TELEGRAM_DOWNLOAD_CONCURRENCY`
+- `TELEGRAM_GETFILE_ADAPTIVE`
+- `TELEGRAM_GETFILE_CONCURRENCY`
+- `TELEGRAM_GETFILE_IDLE_DECAY_SECONDS`
+- `TELEGRAM_GETFILE_MAX_INTERVAL`
+- `TELEGRAM_GETFILE_MIN_INTERVAL`
+- `TELEGRAM_GETFILE_RECOVERY_STREAK`
+- `TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL`
+- `TELEGRAM_MIN_REQUEST_INTERVAL`
+- `TELEGRAM_PROGRESS_MIN_INTERVAL`
+- `TELEGRAM_REQUEST_JITTER`
+- `TELEGRAM_UPLOAD_CONCURRENCY`
+- `TELEGRAPH_API`
+- `TELEGRAPH_AUTHOR`
+- `TEMP_USERS`
+- `TERM`
+- `TG_DL_CLIENT`
+- `TG_UL_CLIENT`
+- `THUMBNAIL`
+- `TRUSTED_PROXIES`
+- `TURBO_API_KEY`
+- `TURBO_FOLDER_ID`
+- `TURBO_FOLDER_NAME`
+- `TZ`
+- `UN_FINISHED_PROGRESS_STR`
+- `UPLOAD_AS_VIDEO`
+- `UPLOAD_MODE`
+- `UPLOAD_TARGETS`
+- `UPLOAD_VIDEO_AS_SPOILER`
+- `UPSTREAM_BRANCH`
+- `UPSTREAM_REPO`
+- `USE_ANILIST`
+- `USE_CAPTION`
+- `WEB_DASHBOARD_ENABLED`
+- `WEB_DASHBOARD_PORT`
+- `WEB_DASHBOARD_TOKEN`
+- `WHISPER_CPP_REV`
+- `WHISPER_TINY_GGML_REV`
+- `WHISPER_VAD_REV`
+- `WORKERS`
+- `WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT`
+- `WZGRAM_PEER_CACHE`
+- `WZGRAM_UPLOAD_POOL_BOT`
+- `WZGRAM_UPLOAD_RATE_BOT`
+- `YTDLP_BUFFER_SIZE`
+- `YTDLP_COOKIES_FILE`
+- `YTDLP_EXTRA_HEADERS`
+- `YTDLP_HTTP_CHUNK_SIZE`
+- `YTDLP_RANGE_CONNECTIONS`
+- `YTDLP_RANGE_THRESHOLD_BYTES`
+- `YTDLP_REFERER`
+- `YTDLP_STALL_TIMEOUT_S`
+- `YTDLP_USER_AGENT`
+
+## Initialized Config attributes
+
+### OPEN
+
+- `ADAPTIVE_CRF_MODE`
+- `ADL_TIMEOUT`
+- `ALLOW_ACTION`
+- `ALWAYS_DEPLOY_LATEST`
+- `API_HASH`
+- `APP_ID`
+- `ARIA2_PORT`
+- `AUTO_CGROUP_TUNE`
+- `AUTO_CONTENT_TUNE`
+- `AUTO_CROP`
+- `AUTO_SAMPLE`
+- `AUTO_SAMPLE_ARGS`
+- `AUTO_SAMPLE_MIN_DURATION`
+- `AUTO_SHEET`
+- `AUTO_SPLIT_2GB`
+- `BLOAT_GUARD`
+- `BOT_TOKEN`
+- `CACHE_DL`
+- `CACHE_DL_MAX_ITEMS`
+- `CAP_DECO`
+- `CLEAN_METADATA`
+- `CMD_SUFFIX`
+- `COMP_MODE`
+- `CONTENT_COMPLEXITY_SAMPLE`
+- `CUSTOM_RENAME`
+- `C_LINK`
+- `DAILY_DIGEST_TIME`
+- `DATABASE_URL`
+- `DBNAME`
+- `DEV`
+- `DISK_MIN_FREE_GB`
+- `DISPLAY_TIMEZONE`
+- `DL_STUFF`
+- `DUMP_CHANNEL`
+- `DUMP_LEECH`
+- `DYNO`
+- `ENCODER`
+- `ENCODE_SHM_ENABLED`
+- `ENCODE_SHM_MAX_MB`
+- `ENCODE_WINDOW`
+- `EXT_CAP`
+- `FBANNER`
+- `FCHANNEL`
+- `FCHANNEL_STAT`
+- `FCODEC`
+- `FFMPEG`
+- `FFMPEG2`
+- `FFMPEG3`
+- `FFMPEG4`
+- `FFMPEG_NICE`
+- `FINISHED_PROGRESS_STR`
+- `FL_CAP`
+- `FSTICKER`
+- `FS_THRESHOLD`
+- `HDR_MODE`
+- `HW_SW_FALLBACK`
+- `INTER_JOB_COOLDOWN_SEC`
+- `IS_RAILWAY`
+- `LARGER_OUTPUT_POLICY`
+- `LOCK_ON_STARTUP`
+- `LOGS_IN_CHANNEL`
+- `LOG_CHANNEL`
+- `LOG_LEVEL`
+- `LOG_VERBOSE`
+- `MAX_CONCURRENT_TRANSMISSIONS`
+- `MAX_HISTORY_RECORDS`
+- `MAX_OUTPUT_RATIO`
+- `MI_CAP`
+- `MUX_ARGS`
+- `NIGHT_PRESET_NAME`
+- `NIGHT_WINDOW`
+- `NO_BANNER`
+- `NO_TEMP_PM`
+- `OVR`
+- `OWNER`
+- `PAUSE_ON_DL_INFO`
+- `PIPELINE_OVERLAP`
+- `PROGRESS_DEDUPLICATE`
+- `PROGRESS_DROP_STALE_UPDATES`
+- `PROGRESS_FORCE_FINAL_UPDATE`
+- `PROGRESS_INITIAL_DELAY`
+- `PROGRESS_MIN_PERCENT_DIFF`
+- `PROGRESS_UPDATE_INTERVAL`
+- `QBIT_PORT`
+- `QBIT_PORT2`
+- `QBIT_TIMEOUT`
+- `QDL_TIMEOUT`
+- `QUEUE_SCHEDULER`
+- `QUIET_DASHBOARD`
+- `QUIET_MODE`
+- `RELEASER`
+- `REPORT_FAILED`
+- `REPORT_FAILED_DL`
+- `REPORT_FAILED_ENC`
+- `REUSE_EXACT_VARIANT`
+- `RSS_CHAT`
+- `RSS_DELAY`
+- `RSS_DIRECT`
+- `SHOW_FINISH_CLOCK`
+- `SMART_AUDIO_POLICY`
+- `SMART_REMUX_IF_MATCH`
+- `SMART_REMUX_MAX_HEIGHT`
+- `SMART_REMUX_MAX_KBPS`
+- `SMART_SKIP_AV1_BPPF`
+- `SMART_SKIP_CROSS_CODEC`
+- `SMART_SKIP_EFFICIENT`
+- `SMART_SKIP_H264_BPPF`
+- `SMART_SKIP_HEVC_BPPF`
+- `SMART_SKIP_MIN_SAVINGS_PCT`
+- `SMART_THUMB`
+- `STALL_TIMEOUT_SEC`
+- `TELEGRAM_CONTROL_BURST_LIMIT`
+- `TELEGRAM_CONTROL_JITTER`
+- `TELEGRAM_CONTROL_MIN_INTERVAL`
+- `TELEGRAM_DOWNLOAD_CONCURRENCY`
+- `TELEGRAM_GETFILE_ADAPTIVE`
+- `TELEGRAM_GETFILE_CONCURRENCY`
+- `TELEGRAM_GETFILE_MAX_INTERVAL`
+- `TELEGRAM_GETFILE_MIN_INTERVAL`
+- `TELEGRAM_GETFILE_RECOVERY_STREAK`
+- `TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL`
+- `TELEGRAM_MIN_REQUEST_INTERVAL`
+- `TELEGRAM_PROGRESS_MIN_INTERVAL`
+- `TELEGRAM_REQUEST_JITTER`
+- `TELEGRAM_UPLOAD_CONCURRENCY`
+- `TELEGRAPH_API`
+- `TELEGRAPH_AUTHOR`
+- `TEMP_USER`
+- `TG_DL_CLIENT`
+- `TG_UL_CLIENT`
+- `THUMB`
+- `TURBO_API_KEY`
+- `TURBO_FOLDER_ID`
+- `TURBO_FOLDER_NAME`
+- `UAV`
+- `UN_FINISHED_PROGRESS_STR`
+- `UPLOAD_MODE`
+- `UPLOAD_TARGETS`
+- `USE_ANILIST`
+- `USE_CAPTION`
+- `UVS`
+- `WEB_DASHBOARD_ENABLED`
+- `WEB_DASHBOARD_PORT`
+- `WEB_DASHBOARD_TOKEN`
+- `WORKERS`
+
+## Runtime settings and intelligence defaults
+
+### OPEN
+
+- `adaptive_crf_mode`
+- `auto_cgroup_tune`
+- `auto_sample_min_duration`
+- `auto_split_2gb`
+- `cache_dl`
+- `cache_dl_max_items`
+- `caption_template`
+- `classifier_overrides`
+- `clean_filename_enabled`
+- `clean_metadata`
+- `digest_time`
+- `disk_min_free_gb`
+- `ffmpeg_nice`
+- `getfile_adaptive`
+- `getfile_concurrency`
+- `hdr_mode`
+- `inter_job_cooldown_sec`
+- `larger_output_policy`
+- `max_output_ratio`
+- `night_preset_name`
+- `night_window`
+- `pipeline_overlap`
+- `quiet_dashboard`
+- `reuse_exact_variant`
+- `smart_audio_policy`
+- `smart_thumb`
+- `spoiler_mode`
+- `stall_timeout_sec`
+- `track_policy`
+- `upload_as_video`
+- `upload_targets`
+- `use_anilist`
+- `use_caption`
+- `version2`
+
+## Module and worker stage crosswalk including helper symbols
+
+### OPEN
+
+- `bot/__init__.py`
+- `bot/__main__.py`
+- `bot/config.py`
+- `bot/fun/__init__.py`
+- `bot/fun/emojis.py`
+- `bot/fun/quips.py`
+- `bot/fun/quotes.py`
+- `bot/fun/stuff.py`
+- `bot/others/__init__.py`
+- `bot/others/exceptions.py`
+- `bot/others/shibboleth.py`
+- `bot/startup/__init__.py`
+- `bot/startup/after.py`
+- `bot/startup/before.py`
+- `bot/utils/__init__.py`
+- `bot/utils/adaptive_brain.py`
+- `bot/utils/alerts_hub.py`
+- `bot/utils/analytics_utils.py`
+- `bot/utils/ani_utils.py`
+- `bot/utils/audio_utils.py`
+- `bot/utils/autorule_utils.py`
+- `bot/utils/autosub_utils.py`
+- `bot/utils/backup_utils.py`
+- `bot/utils/batch_utils.py`
+- `bot/utils/bot_commands.py`
+- `bot/utils/bot_utils.py`
+- `bot/utils/callback_protocol.py`
+- `bot/utils/caption_template.py`
+- `bot/utils/compare_utils.py`
+- `bot/utils/content_classifier.py`
+- `bot/utils/content_profiler.py`
+- `bot/utils/convex_hull.py`
+- `bot/utils/db_utils.py`
+- `bot/utils/deployment_revision.py`
+- `bot/utils/download_utils.py`
+- `bot/utils/encode_ram_governor.py`
+- `bot/utils/encode_ram_state.py`
+- `bot/utils/encode_staging.py`
+- `bot/utils/engine_adapters.py`
+- `bot/utils/ffmpeg_errors.py`
+- `bot/utils/file_io.py`
+- `bot/utils/filehost_extractors.py`
+- `bot/utils/frame_selection.py`
+- `bot/utils/history_utils.py`
+- `bot/utils/host_circuit_breaker.py`
+- `bot/utils/host_telemetry.py`
+- `bot/utils/http_pool.py`
+- `bot/utils/intel_settings.py`
+- `bot/utils/job_timeline.py`
+- `bot/utils/journal_utils.py`
+- `bot/utils/local_db_utils.py`
+- `bot/utils/log_console.py`
+- `bot/utils/log_utils.py`
+- `bot/utils/media_naming.py`
+- `bot/utils/media_profile.py`
+- `bot/utils/media_registry.py`
+- `bot/utils/media_report_store.py`
+- `bot/utils/media_sampling.py`
+- `bot/utils/media_studio_pipeline.py`
+- `bot/utils/media_timing.py`
+- `bot/utils/memory_forensics.py`
+- `bot/utils/msg_utils.py`
+- `bot/utils/nsfw_visual.py`
+- `bot/utils/nsfw_visual_worker.py`
+- `bot/utils/os_utils.py`
+- `bot/utils/persistence_compat.py`
+- `bot/utils/pornhub_extractor.py`
+- `bot/utils/preprocess_studio.py`
+- `bot/utils/preset_utils.py`
+- `bot/utils/preview_sources.py`
+- `bot/utils/probe_memory.py`
+- `bot/utils/process_lifecycle.py`
+- `bot/utils/public_http.py`
+- `bot/utils/pyro_compat.py`
+- `bot/utils/quality_utils.py`
+- `bot/utils/quarantine_utils.py`
+- `bot/utils/queue_intel.py`
+- `bot/utils/queue_query.py`
+- `bot/utils/queue_scheduler.py`
+- `bot/utils/queue_utils.py`
+- `bot/utils/rss_utils.py`
+- `bot/utils/sample_utils.py`
+- `bot/utils/screenshot_utils.py`
+- `bot/utils/sheet_utils.py`
+- `bot/utils/smart_ops.py`
+- `bot/utils/sqlite_state.py`
+- `bot/utils/storyboard.py`
+- `bot/utils/sub_utils.py`
+- `bot/utils/target_size.py`
+- `bot/utils/telemetry.py`
+- `bot/utils/tg_gate.py`
+- `bot/utils/time_utils.py`
+- `bot/utils/track_utils.py`
+- `bot/utils/transfer_watchdog.py`
+- `bot/utils/ui_utils.py`
+- `bot/utils/video_filters.py`
+- `bot/utils/video_intel.py`
+- `bot/utils/visual_scan_policy.py`
+- `bot/utils/watermark_utils.py`
+- `bot/utils/web_subs.py`
+- `bot/utils/webhook_utils.py`
+- `bot/utils/workflow_engine.py`
+- `bot/utils/wrapped_report.py`
+- `bot/utils/ytdlp_utils.py`
+- `bot/utils/ytdlp_worker.py`
+- `bot/web/__init__.py`
+- `bot/web/api.py`
+- `bot/web/api_overview.py`
+- `bot/web/api_queue_actions.py`
+- `bot/web/api_queue_view.py`
+- `bot/web/auth.py`
+- `bot/web/intake.py`
+- `bot/web/intake_rss.py`
+- `bot/web/intake_uploads.py`
+- `bot/web/intake_urls.py`
+- `bot/web/media.py`
+- `bot/web/ops.py`
+- `bot/web/ops_backup.py`
+- `bot/web/ops_catalog.py`
+- `bot/web/ops_history.py`
+- `bot/web/ops_queue.py`
+- `bot/web/progress.py`
+- `bot/web/queue_bulk.py`
+- `bot/web/rbac.py`
+- `bot/web/security.py`
+- `bot/web/server.py`
+- `bot/web/telegram_webapp.py`
+- `bot/workers/__init__.py`
+- `bot/workers/auto/__init__.py`
+- `bot/workers/auto/job_control.py`
+- `bot/workers/auto/maintenance.py`
+- `bot/workers/auto/pipeline.py`
+- `bot/workers/auto/pipeline_context.py`
+- `bot/workers/auto/schedule.py`
+- `bot/workers/auto/stage3_previews.py`
+- `bot/workers/auto/status.py`
+- `bot/workers/auto/transcode.py`
+- `bot/workers/auto/transcode_delivery.py`
+- `bot/workers/auto/transcode_download.py`
+- `bot/workers/auto/transcode_encode.py`
+- `bot/workers/auto/transcode_encode_calibration.py`
+- `bot/workers/auto/transcode_encode_exec.py`
+- `bot/workers/auto/transcode_encode_policy.py`
+- `bot/workers/auto/transcode_ladder.py`
+- `bot/workers/auto/transcode_post.py`
+- `bot/workers/auto/transcode_prep.py`
+- `bot/workers/auto/transcode_retry.py`
+- `bot/workers/auto/transcode_state.py`
+- `bot/workers/downloaders/__init__.py`
+- `bot/workers/downloaders/dl_cache.py`
+- `bot/workers/downloaders/dl_helpers.py`
+- `bot/workers/downloaders/dl_prefetch.py`
+- `bot/workers/downloaders/dl_torrent.py`
+- `bot/workers/downloaders/dl_transfer.py`
+- `bot/workers/downloaders/download.py`
+- `bot/workers/downloaders/download_direct.py`
+- `bot/workers/downloaders/download_dispatch.py`
+- `bot/workers/downloaders/download_metadata.py`
+- `bot/workers/downloaders/download_progress.py`
+- `bot/workers/downloaders/download_ytdlp.py`
+- `bot/workers/encoders/__init__.py`
+- `bot/workers/encoders/encode.py`
+- `bot/workers/encoders/encode_cmd.py`
+- `bot/workers/encoders/encode_fallback.py`
+- `bot/workers/encoders/encode_progress.py`
+- `bot/workers/handlers/__init__.py`
+- `bot/workers/handlers/automation.py`
+- `bot/workers/handlers/e_callbacks.py`
+- `bot/workers/handlers/manage.py`
+- `bot/workers/handlers/manage_diag.py`
+- `bot/workers/handlers/manage_lifecycle.py`
+- `bot/workers/handlers/manage_rss.py`
+- `bot/workers/handlers/media_streams.py`
+- `bot/workers/handlers/media_tools.py`
+- `bot/workers/handlers/media_trim.py`
+- `bot/workers/handlers/media_visuals.py`
+- `bot/workers/handlers/queue.py`
+- `bot/workers/handlers/queue_backup.py`
+- `bot/workers/handlers/queue_bulk.py`
+- `bot/workers/handlers/queue_enqueue.py`
+- `bot/workers/handlers/queue_enqueue_admission.py`
+- `bot/workers/handlers/queue_enqueue_collection.py`
+- `bot/workers/handlers/queue_enqueue_handlers.py`
+- `bot/workers/handlers/queue_enqueue_parse.py`
+- `bot/workers/handlers/queue_views.py`
+- `bot/workers/handlers/rebut.py`
+- `bot/workers/handlers/settings.py`
+- `bot/workers/handlers/stuff.py`
+- `bot/workers/uploaders/__init__.py`
+- `bot/workers/uploaders/coordinator.py`
+- `bot/workers/uploaders/dump.py`
+- `bot/workers/uploaders/gallery.py`
+- `bot/workers/uploaders/turbo.py`
+- `bot/workers/uploaders/upload.py`
+- `update.py`
+- `scripts/transcribe_video.py`
+- `encode_banned.py`

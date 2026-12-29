@@ -1,8 +1,8 @@
 {
- "source_sha256": "bd02374f02311b1d41f5309cf130ce1a31584d9e60682b67b75a03ea082abc26",
+ "source_sha256": "82ab5cb9ad791bf2e31fef48ca8ee77cc800fc69c9ddfeff2cdaadf85a503b48",
  "release": "BLOCKED",
  "wave9_registry_domains": 5639,
- "extraction_source": "d34b33aa",
+ "extraction_source": "7c25ee6d",
  "alternate_http_smoke": {
   "torrent_upload": "parity/continuous_http.py",
   "transient_retry": "parity/continuous_http.py"
@@ -56,9 +56,8 @@
   "Registry root URL tier tier5_pixeldrain": 3
  },
  "summary": {
-  "EFFECT_PARTIAL": 287,
-  "FILTER_ONLY": 5,
-  "OPEN": 714,
+  "EFFECT_PARTIAL": 311,
+  "DELEGATE_PARTIAL": 11,
   "ROUTE_ONLY": 105,
   "OFFLINE_PATH_PARTIAL": 40,
   "OFFLINE_PATH_VERIFIED": 9,
@@ -66,6 +65,8 @@
   "ASSET_ONLY": 29,
   "LOADED_ONLY": 18,
   "STORAGE_FIXTURE": 51,
+  "OPEN": 579,
+  "SETTINGS_ROUNDTRIP": 105,
   "INVENTORY_ONLY": 1755,
   "POLICY_ONLY": 3073
  },
@@ -82,7 +83,7 @@
    ],
    "owner": "telegram::commands::start",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -96,7 +97,7 @@
    ],
    "owner": "telegram::commands::up",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -110,7 +111,7 @@
    ],
    "owner": "telegram::commands::help_",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -124,7 +125,7 @@
    ],
    "owner": "telegram::commands::getthumb",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -138,7 +139,7 @@
    ],
    "owner": "telegram::commands::del_thumb",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -152,7 +153,7 @@
    ],
    "owner": "telegram::commands::status",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -166,7 +167,7 @@
    ],
    "owner": "telegram::commands::health_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -180,7 +181,7 @@
    ],
    "owner": "telegram::commands::restart",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -194,7 +195,7 @@
    ],
    "owner": "telegram::commands::nuke",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -208,7 +209,7 @@
    ],
    "owner": "telegram::commands::update2",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -222,7 +223,7 @@
    ],
    "owner": "telegram::commands::clean",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -236,7 +237,7 @@
    ],
    "owner": "telegram::commands::clean",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -250,7 +251,7 @@
    ],
    "owner": "telegram::commands::clearqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -264,7 +265,7 @@
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -278,7 +279,7 @@
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -292,7 +293,7 @@
    ],
    "owner": "telegram::commands::temp_auth",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -306,7 +307,7 @@
    ],
    "owner": "telegram::commands::temp_unauth",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -320,7 +321,7 @@
    ],
    "owner": "telegram::commands::allowgroupenc",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -334,7 +335,7 @@
    ],
    "owner": "telegram::commands::discap",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -348,7 +349,7 @@
    ],
    "owner": "telegram::commands::version2",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -362,7 +363,7 @@
    ],
    "owner": "telegram::commands::filter_",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -376,7 +377,7 @@
    ],
    "owner": "telegram::commands::vfilter",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -390,7 +391,7 @@
    ],
    "owner": "telegram::commands::rmfilter",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -404,7 +405,7 @@
    ],
    "owner": "telegram::commands::set_mux_args",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -418,7 +419,7 @@
    ],
    "owner": "telegram::commands::get_mux_args",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -432,7 +433,7 @@
    ],
    "owner": "telegram::commands::check",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -446,7 +447,7 @@
    ],
    "owner": "telegram::commands::change",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -460,7 +461,7 @@
    ],
    "owner": "telegram::commands::reffmpeg",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -474,7 +475,7 @@
    ],
    "owner": "telegram::commands::pause",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -488,7 +489,7 @@
    ],
    "owner": "telegram::commands::pause",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -502,7 +503,7 @@
    ],
    "owner": "telegram::commands::pauseafter",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -516,7 +517,7 @@
    ],
    "owner": "telegram::commands::rss_handler",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -530,7 +531,7 @@
    ],
    "owner": "telegram::commands::enleech",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -544,7 +545,7 @@
    ],
    "owner": "telegram::commands::enleech",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -558,7 +559,7 @@
    ],
    "owner": "telegram::commands::enleech2",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -572,7 +573,7 @@
    ],
    "owner": "telegram::commands::enleech2",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -586,7 +587,7 @@
    ],
    "owner": "telegram::commands::en_list",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -600,7 +601,7 @@
    ],
    "owner": "telegram::commands::enselect",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -614,7 +615,7 @@
    ],
    "owner": "telegram::commands::enselect",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -628,7 +629,7 @@
    ],
    "owner": "telegram::commands::addqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -642,7 +643,7 @@
    ],
    "owner": "telegram::commands::addqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -656,7 +657,7 @@
    ],
    "owner": "telegram::commands::ladder_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -670,7 +671,7 @@
    ],
    "owner": "telegram::commands::getminfo",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -684,7 +685,7 @@
    ],
    "owner": "telegram::commands::getminfo",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -698,7 +699,7 @@
    ],
    "owner": "telegram::commands::en_download",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -712,7 +713,7 @@
    ],
    "owner": "telegram::commands::en_download",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -726,7 +727,7 @@
    ],
    "owner": "telegram::commands::en_upload",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -740,7 +741,7 @@
    ],
    "owner": "telegram::commands::en_upload",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -754,7 +755,7 @@
    ],
    "owner": "telegram::commands::en_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -768,7 +769,7 @@
    ],
    "owner": "telegram::commands::en_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -782,7 +783,7 @@
    ],
    "owner": "telegram::commands::en_mux",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -796,7 +797,7 @@
    ],
    "owner": "telegram::commands::sample_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -810,7 +811,7 @@
    ],
    "owner": "telegram::commands::sample_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -824,7 +825,7 @@
    ],
    "owner": "telegram::commands::sample_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -838,7 +839,7 @@
    ],
    "owner": "telegram::commands::crftest_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -852,7 +853,7 @@
    ],
    "owner": "telegram::commands::trim_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -866,7 +867,7 @@
    ],
    "owner": "telegram::commands::split_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -880,7 +881,7 @@
    ],
    "owner": "telegram::commands::tracks_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -894,7 +895,7 @@
    ],
    "owner": "telegram::commands::diff_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -908,7 +909,7 @@
    ],
    "owner": "telegram::commands::norm_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -922,7 +923,7 @@
    ],
    "owner": "telegram::commands::hardsub_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -936,7 +937,7 @@
    ],
    "owner": "telegram::commands::compare_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -950,7 +951,7 @@
    ],
    "owner": "telegram::commands::digest_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -964,7 +965,7 @@
    ],
    "owner": "telegram::commands::abtest_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -978,7 +979,7 @@
    ],
    "owner": "telegram::commands::probe_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -992,7 +993,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1006,7 +1007,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1020,7 +1021,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1034,7 +1035,7 @@
    ],
    "owner": "telegram::commands::disk_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1048,7 +1049,7 @@
    ],
    "owner": "telegram::commands::quiet_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1062,7 +1063,7 @@
    ],
    "owner": "telegram::commands::failed_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1076,7 +1077,7 @@
    ],
    "owner": "telegram::commands::preset_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1090,7 +1091,7 @@
    ],
    "owner": "telegram::commands::window_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1104,7 +1105,7 @@
    ],
    "owner": "telegram::commands::sheet_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1118,7 +1119,7 @@
    ],
    "owner": "telegram::commands::web_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1132,7 +1133,7 @@
    ],
    "owner": "telegram::commands::dashboard_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1146,7 +1147,7 @@
    ],
    "owner": "telegram::commands::wrapped_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1160,7 +1161,7 @@
    ],
    "owner": "telegram::commands::settings_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1174,7 +1175,7 @@
    ],
    "owner": "telegram::commands::spoiler_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1188,7 +1189,7 @@
    ],
    "owner": "telegram::commands::watermark_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1202,7 +1203,7 @@
    ],
    "owner": "telegram::commands::testcmd_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1216,7 +1217,7 @@
    ],
    "owner": "telegram::commands::autorule_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1230,7 +1231,7 @@
    ],
    "owner": "telegram::commands::webhook_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1244,7 +1245,7 @@
    ],
    "owner": "telegram::commands::capfmt_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1258,7 +1259,7 @@
    ],
    "owner": "telegram::commands::cleanname_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1272,7 +1273,7 @@
    ],
    "owner": "telegram::commands::fc_forward",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1286,7 +1287,7 @@
    ],
    "owner": "telegram::commands::fc_forward",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1300,7 +1301,7 @@
    ],
    "owner": "telegram::commands::en_airing",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1314,7 +1315,7 @@
    ],
    "owner": "telegram::commands::en_anime",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1328,7 +1329,7 @@
    ],
    "owner": "telegram::commands::custom_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1342,7 +1343,7 @@
    ],
    "owner": "telegram::commands::auto_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1356,7 +1357,7 @@
    ],
    "owner": "telegram::commands::v_auto_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1370,7 +1371,7 @@
    ],
    "owner": "telegram::commands::del_auto_rename",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1384,7 +1385,7 @@
    ],
    "owner": "telegram::commands::listqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1398,7 +1399,7 @@
    ],
    "owner": "telegram::commands::promote_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1412,7 +1413,7 @@
    ],
    "owner": "telegram::commands::sort_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1426,7 +1427,7 @@
    ],
    "owner": "telegram::commands::move_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1440,7 +1441,7 @@
    ],
    "owner": "telegram::commands::qplan_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1454,7 +1455,7 @@
    ],
    "owner": "telegram::commands::qfilter_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1468,7 +1469,7 @@
    ],
    "owner": "telegram::commands::qbulk_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1482,7 +1483,7 @@
    ],
    "owner": "telegram::commands::qundo_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1496,7 +1497,7 @@
    ],
    "owner": "telegram::commands::qexport_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1510,7 +1511,7 @@
    ],
    "owner": "telegram::commands::qimport_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1524,7 +1525,7 @@
    ],
    "owner": "telegram::commands::edit_batch",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1538,7 +1539,7 @@
    ],
    "owner": "telegram::commands::edit_batch",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Command names and aliases",
@@ -1552,7 +1553,7 @@
    ],
    "owner": "telegram::commands::getlogs",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1563,8 +1564,8 @@
     "telegram::callbacks::download_button_callback"
    ],
    "owner": "telegram::callbacks::download_button_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1576,7 +1577,7 @@
    ],
    "owner": "telegram::callbacks::v_info",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1588,7 +1589,7 @@
    ],
    "owner": "telegram::callbacks::back",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1600,7 +1601,7 @@
    ],
    "owner": "telegram::callbacks::dl_stat",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1612,7 +1613,7 @@
    ],
    "owner": "telegram::callbacks::upload_button_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1623,8 +1624,8 @@
     "telegram::callbacks::cancel_turn_callback"
    ],
    "owner": "telegram::callbacks::cancel_turn_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1636,7 +1637,7 @@
    ],
    "owner": "telegram::callbacks::stats",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1648,7 +1649,7 @@
    ],
    "owner": "telegram::callbacks::pres",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1660,7 +1661,7 @@
    ],
    "owner": "telegram::callbacks::skip_jobs",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1672,7 +1673,7 @@
    ],
    "owner": "telegram::callbacks::skip",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1684,7 +1685,7 @@
    ],
    "owner": "telegram::callbacks::epause_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1696,7 +1697,7 @@
    ],
    "owner": "telegram::callbacks::eresume_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1708,7 +1709,7 @@
    ],
    "owner": "telegram::callbacks::ihelp_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1720,7 +1721,7 @@
    ],
    "owner": "telegram::callbacks::icommands_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1732,7 +1733,7 @@
    ],
    "owner": "telegram::callbacks::beck_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1744,7 +1745,7 @@
    ],
    "owner": "telegram::callbacks::turn_page_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1756,7 +1757,7 @@
    ],
    "owner": "telegram::callbacks::preview_actions_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1768,7 +1769,7 @@
    ],
    "owner": "telegram::callbacks::crftest_apply_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1780,7 +1781,7 @@
    ],
    "owner": "telegram::callbacks::crftest_dismiss_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1791,8 +1792,8 @@
     "telegram::callbacks::estimator_callback"
    ],
    "owner": "telegram::callbacks::estimator_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1804,7 +1805,7 @@
    ],
    "owner": "telegram::callbacks::tracks_picker_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1816,7 +1817,7 @@
    ],
    "owner": "telegram::callbacks::disk_tools_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1827,8 +1828,8 @@
     "telegram::callbacks::retry_job_callback"
    ],
    "owner": "telegram::callbacks::retry_job_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1840,7 +1841,7 @@
    ],
    "owner": "telegram::callbacks::failed_jobs_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1852,7 +1853,7 @@
    ],
    "owner": "telegram::callbacks::preset_tools_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1864,7 +1865,7 @@
    ],
    "owner": "telegram::callbacks::stall_watchdog_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1876,7 +1877,7 @@
    ],
    "owner": "telegram::callbacks::confirm_yes_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1888,7 +1889,7 @@
    ],
    "owner": "telegram::callbacks::confirm_no_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1900,7 +1901,7 @@
    ],
    "owner": "telegram::callbacks::flex_tools_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1912,7 +1913,7 @@
    ],
    "owner": "telegram::callbacks::settings_panel_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1924,7 +1925,7 @@
    ],
    "owner": "telegram::callbacks::queue_manage_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1936,7 +1937,7 @@
    ],
    "owner": "telegram::callbacks::history_stats_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1948,7 +1949,7 @@
    ],
    "owner": "telegram::callbacks::autorule_proposal_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1960,7 +1961,7 @@
    ],
    "owner": "telegram::callbacks::queue_view_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1972,7 +1973,7 @@
    ],
    "owner": "telegram::callbacks::qfilter_actions_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1984,7 +1985,7 @@
    ],
    "owner": "telegram::callbacks::dup_force_enqueue_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1996,7 +1997,7 @@
    ],
    "owner": "telegram::callbacks::yt_collection_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2008,7 +2009,7 @@
    ],
    "owner": "telegram::callbacks::approval",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2020,7 +2021,7 @@
    ],
    "owner": "telegram::callbacks::health_panel_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2032,7 +2033,7 @@
    ],
    "owner": "telegram::callbacks::noop_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2043,8 +2044,8 @@
     "telegram::callbacks::overflow_callback_router"
    ],
    "owner": "telegram::callbacks::overflow_callback_router",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2056,7 +2057,7 @@
    ],
    "owner": "telegram::callbacks::fallback_callback_handler",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2068,7 +2069,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2080,7 +2081,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2092,7 +2093,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2104,7 +2105,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2116,7 +2117,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2128,7 +2129,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2140,7 +2141,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2152,7 +2153,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2164,7 +2165,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2176,7 +2177,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2188,7 +2189,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2200,7 +2201,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2212,7 +2213,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2224,7 +2225,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2236,7 +2237,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2248,7 +2249,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2259,8 +2260,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2271,8 +2272,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2283,8 +2284,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2295,8 +2296,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2308,7 +2309,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2320,7 +2321,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2332,7 +2333,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2343,8 +2344,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2355,8 +2356,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2367,8 +2368,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2380,7 +2381,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2392,7 +2393,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2404,7 +2405,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2416,7 +2417,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2428,7 +2429,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2440,7 +2441,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2452,7 +2453,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2464,7 +2465,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2476,7 +2477,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2488,7 +2489,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2500,7 +2501,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2512,7 +2513,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2524,7 +2525,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2535,8 +2536,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2548,7 +2549,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2560,7 +2561,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2572,7 +2573,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2584,7 +2585,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2596,7 +2597,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2608,7 +2609,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2620,7 +2621,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2632,7 +2633,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2644,7 +2645,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2656,7 +2657,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2667,8 +2668,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2680,7 +2681,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2691,8 +2692,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2703,8 +2704,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2715,8 +2716,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2727,8 +2728,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2739,8 +2740,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2751,8 +2752,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2763,8 +2764,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2775,8 +2776,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2788,7 +2789,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2800,7 +2801,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2812,7 +2813,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2824,7 +2825,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2836,7 +2837,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2847,8 +2848,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2859,8 +2860,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2872,7 +2873,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2884,7 +2885,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2896,7 +2897,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2908,7 +2909,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2920,7 +2921,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2932,7 +2933,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2944,7 +2945,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2956,7 +2957,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2968,7 +2969,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2980,7 +2981,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2992,7 +2993,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3004,7 +3005,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3015,8 +3016,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3028,7 +3029,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3040,7 +3041,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3051,8 +3052,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3063,8 +3064,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3075,8 +3076,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3088,7 +3089,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3100,7 +3101,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3112,7 +3113,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3123,8 +3124,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3136,7 +3137,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3148,7 +3149,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3160,7 +3161,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3172,7 +3173,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3183,8 +3184,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3196,7 +3197,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3208,7 +3209,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3220,7 +3221,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3232,7 +3233,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3244,7 +3245,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3256,7 +3257,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3268,7 +3269,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3279,8 +3280,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3291,8 +3292,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3304,7 +3305,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3316,7 +3317,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3327,8 +3328,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3340,7 +3341,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3352,7 +3353,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3364,7 +3365,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3376,7 +3377,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3388,7 +3389,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3400,7 +3401,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3412,7 +3413,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3424,7 +3425,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3436,7 +3437,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3448,7 +3449,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3460,7 +3461,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3472,7 +3473,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3483,8 +3484,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3496,7 +3497,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3508,7 +3509,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3520,7 +3521,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3532,7 +3533,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3544,7 +3545,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3556,7 +3557,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3568,7 +3569,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3580,7 +3581,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3592,7 +3593,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3604,7 +3605,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3616,7 +3617,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3628,7 +3629,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3640,7 +3641,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3652,7 +3653,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3664,7 +3665,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3676,7 +3677,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3688,7 +3689,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3700,7 +3701,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3712,7 +3713,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3724,7 +3725,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3736,7 +3737,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3748,7 +3749,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3760,7 +3761,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3772,7 +3773,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3784,7 +3785,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3796,7 +3797,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3808,7 +3809,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3820,7 +3821,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3832,7 +3833,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3844,7 +3845,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3856,7 +3857,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3868,7 +3869,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3880,7 +3881,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3892,7 +3893,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3904,7 +3905,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3916,7 +3917,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3928,7 +3929,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3940,7 +3941,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3952,7 +3953,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3964,7 +3965,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3976,7 +3977,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3988,7 +3989,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4000,7 +4001,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4012,7 +4013,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4024,7 +4025,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4036,7 +4037,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4048,7 +4049,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4060,7 +4061,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4072,7 +4073,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4084,7 +4085,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4096,7 +4097,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4108,7 +4109,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4120,7 +4121,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4132,7 +4133,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "parity/WAVE9.md"
+   "evidence": "parity/CLOSING.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4143,8 +4144,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "DELEGATE_PARTIAL",
+   "evidence": "v3/src/interactions.rs"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -10822,8 +10823,8 @@
     "adaptive_min_ssim_floor"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10832,8 +10833,8 @@
     "adaptive_per_title_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10842,8 +10843,8 @@
     "adaptive_probe_slices"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10852,8 +10853,8 @@
     "alerts_hub_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10862,8 +10863,8 @@
     "anilist_video_cover"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10872,8 +10873,8 @@
     "anomaly_alerts_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10882,8 +10883,8 @@
     "audio_lang_filter"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10892,8 +10893,8 @@
     "auto_backup_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10902,8 +10903,8 @@
     "auto_backup_interval_hours"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10922,8 +10923,8 @@
     "auto_content_tune"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10932,8 +10933,8 @@
     "auto_crop"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10942,8 +10943,8 @@
     "auto_deinterlace"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10952,8 +10953,8 @@
     "auto_edge_trim"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10962,8 +10963,8 @@
     "auto_quality_check"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10972,8 +10973,8 @@
     "auto_quality_retry"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10982,8 +10983,8 @@
     "auto_rotation_fix"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -10992,8 +10993,8 @@
     "auto_sample"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11012,8 +11013,8 @@
     "auto_sheet"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11032,8 +11033,8 @@
     "auto_visual_diff"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11042,8 +11043,8 @@
     "bloat_guard"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11082,8 +11083,8 @@
     "chapter_skip_frames"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11102,8 +11103,8 @@
     "classifier_visual_probe"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11132,8 +11133,8 @@
     "contact_sheet_source"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11142,8 +11143,8 @@
     "content_classifier_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11152,8 +11153,8 @@
     "content_complexity_sample"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11162,8 +11163,8 @@
     "day_night_heavy_mb"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11172,8 +11173,8 @@
     "day_night_size_split"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11202,8 +11203,8 @@
     "edge_trim_max_pct"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11242,8 +11243,8 @@
     "hd_photo_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11252,8 +11253,8 @@
     "hd_video_cover"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11272,8 +11273,8 @@
     "hw_sw_fallback"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11292,8 +11293,8 @@
     "job_timeline_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11312,8 +11313,8 @@
     "low_bitrate_1080p_kbps"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11322,8 +11323,8 @@
     "low_bitrate_480p_kbps"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11332,8 +11333,8 @@
     "low_bitrate_4k_kbps"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11342,8 +11343,8 @@
     "low_bitrate_720p_kbps"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11352,8 +11353,8 @@
     "low_bitrate_codecs"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11372,8 +11373,8 @@
     "min_ssim_threshold"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11402,8 +11403,8 @@
     "nsfw_visual_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11412,8 +11413,8 @@
     "oom_codec_fallback"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11422,8 +11423,8 @@
     "orphan_cleanup_interval_hours"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11442,8 +11443,8 @@
     "post_encode_sanity_gate"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11452,8 +11453,8 @@
     "prefetch_max_ram_pct"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11462,8 +11463,8 @@
     "preserve_color_tags"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11472,8 +11473,8 @@
     "quality_guard_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11482,8 +11483,8 @@
     "quality_max_retries"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11492,8 +11493,8 @@
     "quality_min_crf"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11502,8 +11503,8 @@
     "quality_retry_crf_step"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11512,8 +11513,8 @@
     "quality_ssim_threshold"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11522,8 +11523,8 @@
     "quarantine_max_failures"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11532,8 +11533,8 @@
     "queue_dedup_dur_tol_sec"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11542,8 +11543,8 @@
     "queue_dedup_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11552,8 +11553,8 @@
     "queue_dedup_scope"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11562,8 +11563,8 @@
     "queue_dedup_size_tol_pct"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11572,8 +11573,8 @@
     "queue_scheduler"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11582,8 +11583,8 @@
     "quick_wins_fairness_streak"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11592,8 +11593,8 @@
     "quick_wins_first"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11602,8 +11603,8 @@
     "quick_wins_max_mb"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11622,8 +11623,8 @@
     "quiet_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11632,8 +11633,8 @@
     "rbac_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11652,8 +11653,8 @@
     "sample_crf_max_delta"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11662,8 +11663,8 @@
     "sample_crf_min_delta"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11672,8 +11673,8 @@
     "sample_crf_min_duration"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11682,8 +11683,8 @@
     "sample_crf_profile"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11692,8 +11693,8 @@
     "sample_crf_tuner"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11702,8 +11703,8 @@
     "sampling_min_free_ram_mb"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11712,8 +11713,8 @@
     "sanity_duration_tol_pct"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11722,8 +11723,8 @@
     "screenshot_source"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11732,8 +11733,8 @@
     "series_grouping_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11742,8 +11743,8 @@
     "smart_audio_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11762,8 +11763,8 @@
     "smart_auto_thumb_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11772,8 +11773,8 @@
     "smart_fps_cap"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11782,8 +11783,8 @@
     "smart_fps_max"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11792,8 +11793,8 @@
     "smart_frame_avoid_black"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11802,8 +11803,8 @@
     "smart_low_bitrate_bypass"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11812,8 +11813,8 @@
     "smart_remux"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11822,8 +11823,8 @@
     "smart_skip_av1_bppf"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11832,8 +11833,8 @@
     "smart_skip_cross_codec"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11842,8 +11843,8 @@
     "smart_skip_efficient"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11852,8 +11853,8 @@
     "smart_skip_h264_bppf"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11862,8 +11863,8 @@
     "smart_skip_hevc_bppf"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11872,8 +11873,8 @@
     "smart_skip_min_savings_pct"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11912,8 +11913,8 @@
     "storyboard_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11922,8 +11923,8 @@
     "stream_faststart_gop"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11932,8 +11933,8 @@
     "studio_auto_chapters"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11942,8 +11943,8 @@
     "studio_auto_sub_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11952,8 +11953,8 @@
     "studio_denoise_preset"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11962,8 +11963,8 @@
     "studio_dialogue_boost_downmix"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11972,8 +11973,8 @@
     "studio_hdr_tonemap_mode"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11982,8 +11983,8 @@
     "studio_loudness_profile"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -11992,8 +11993,8 @@
     "studio_track_hygiene"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12002,8 +12003,8 @@
     "subtitle_hygiene"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12012,8 +12013,8 @@
     "subtitle_lang_filter"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12022,8 +12023,8 @@
     "telegram_webapp_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12092,8 +12093,8 @@
     "visual_diff_delivery"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12102,8 +12103,8 @@
     "visual_diff_frames"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12112,8 +12113,8 @@
     "visual_diff_hd"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12122,8 +12123,8 @@
     "visual_diff_log_channel"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12132,8 +12133,8 @@
     "visual_diff_spoiler"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12142,8 +12143,8 @@
     "visual_restore"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12152,8 +12153,8 @@
     "workflow_engine_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12162,8 +12163,8 @@
     "wrapped_report_enabled"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12172,8 +12173,8 @@
     "ytdlp_concurrent_fragments"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12182,8 +12183,8 @@
     "ytdlp_default_quality"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Runtime settings and intelligence defaults",
@@ -12192,8 +12193,8 @@
     "ytdlp_max_playlist_items"
    ],
    "owner": "config::settings",
-   "status": "OPEN",
-   "evidence": null
+   "status": "SETTINGS_ROUNDTRIP",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "Module and worker stage crosswalk including helper symbols",

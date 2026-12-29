@@ -81,6 +81,44 @@ async def execute_attempts(ctx, cmd):
     return cmd, stdout, stderr
 
 
+async def _reject_unsafe_native_av1(ctx, cmd, profile):
+    """Fail a proven unsafe launch before allocating an encoder process."""
+    if not isinstance(cmd, (list, tuple)) or "libsvtav1" not in cmd:
+        return False
+    if getattr(tc._bot, "shutting_down", False):
+        return False
+    from bot.utils.av1_admission import native_uhd_av1_block_reason
+    from bot.utils.telemetry import read_container_memory
+
+    try:
+        memory = await tc.asyncio.to_thread(read_container_memory, require_explicit_limit=True)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    reason = native_uhd_av1_block_reason(cmd, profile, memory)
+    if not reason:
+        return False
+    tc.LOGS.warning("[av1_ram_preflight] %s", reason)
+    ctx.decisions["av1_ram_preflight"] = reason
+    notices = (ctx.msg_t or ctx.msg_p, ctx.op)
+    for target in notices:
+        if target:
+            try:
+                await tc.edit_message(
+                    target, f"<b>AV1 memory preflight</b>\n{tc.html_escape(reason)}",
+                    force=True, min_interval=0.0, parse_mode="html",
+                )
+            except Exception:
+                # Notification failures cannot turn a blocked launch into OOM.
+                pass
+    await tc.record_failure(
+        ctx.queue_id, ctx.name, reason, job_val=ctx.job_val,
+        timeline_job_id=ctx._id, err_type="ENCODER_ERROR", notices=notices,
+    )
+    tc._record_quiet_job_outcome(ok=False)
+    await tc.retire_job(ctx)
+    return True
+
+
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.utils.journal_utils import (
@@ -1240,6 +1278,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     )
                     tc._record_quiet_job_outcome(ok=False)
                 await tc.retire_job(ctx)
+                return
+
+            if await _reject_unsafe_native_av1(ctx, cmd, profile):
                 return
 
             exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]

@@ -116,6 +116,7 @@ async def metrics(
     *,
     src_crop: str | None = None,
     src_tonemap: str | None = None,
+    include_windows: bool = False,
 ):
     if d <= 0:
         raise ValueError("Missing duration")
@@ -195,10 +196,18 @@ async def metrics(
             measured[t] = (s, p)
             scores.append(measured[t])
     psnr = mean(p for _, p in scores)
-    return {
+    result = {
         "ssim": round(mean(s for s, _ in scores), 6),
         "psnr": round(psnr, 3) if math.isfinite(psnr) else "inf",
     }
+    if include_windows:
+        # Keep only distinct measured spans, keyed by source seek and
+        # duration. Their microsecond precision matches FFmpeg time units.
+        result["ssim_windows"] = tuple(
+            (round(source_start + t, 6), round(length, 6), score[0])
+            for t, score in measured.items()
+        )
+    return result
 
 
 async def measure_and_retry(src, out, d, info, s, cmd, execute):

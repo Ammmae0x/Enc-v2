@@ -56,6 +56,7 @@ async def test_real_av1_comparison_reports_tradeoffs_against_current(tmp_path):
     assert any(line.startswith(name + " · ") and line.count("%") == 2
                for line in report.splitlines())
     assert "not a full encode" in report
+    assert name + " · worst window ΔSSIM " in report
 
 
 def test_comparison_does_not_confuse_efficiency_with_matching_baseline():
@@ -80,3 +81,37 @@ def test_comparison_does_not_confuse_efficiency_with_matching_baseline():
     assert all("Vs current sample" not in row for row in unavailable)
     no_baseline = _preset_sample_summary(samples[1:], length=15, current_requested=False)
     assert all("Current sample unavailable" not in row for row in no_baseline)
+
+
+def test_comparison_requires_every_aligned_window_for_fidelity_claim():
+    from bot.utils.media_sampling import _preset_sample_summary
+
+    samples = [
+        ("current", 0.95, 1.0, 1000),
+        ("uneven", 0.96, 1.3, 800),
+        ("consistent", 0.95, 1.2, 900),
+        ("shorter", 0.99, 1.4, 700),
+    ]
+    windows = [
+        ((0.0, 5.0, 0.94), (8.0, 5.0, 0.96)),
+        ((0.0, 5.0, 0.99), (8.0, 5.0, 0.93)),
+        ((0.0, 5.0, 0.94), (8.0, 5.0, 0.96)),
+        ((0.0, 5.0, 0.99), (7.0, 5.0, 0.99)),
+    ]
+    lines = _preset_sample_summary(samples, length=15, current_requested=True,
+                                   window_scores=windows)
+    assert "uneven · worst window ΔSSIM -0.030000" in lines
+    assert "consistent · worst window ΔSSIM +0.000000" in lines
+    assert "shorter · aligned windows unavailable" in lines
+    assert "Not worse across aligned sample windows, speed and size · consistent" in lines
+    assert not any("Not worse on all three sample metrics" in line for line in lines)
+
+
+def test_comparison_missing_window_evidence_is_not_a_quality_match():
+    from bot.utils.media_sampling import _preset_sample_summary
+
+    samples = [("current", 0.95, 1.0, 1000), ("missing", 0.99, 2.0, 500)]
+    lines = _preset_sample_summary(samples, length=15, current_requested=True,
+                                   window_scores=[None, None])
+    assert "missing · aligned windows unavailable" in lines
+    assert "No alternative matched all aligned sample windows, speed and size." in lines

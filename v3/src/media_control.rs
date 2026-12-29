@@ -18,7 +18,7 @@ use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
 #[derive(Clone)]
 struct Attempt {
-    job:Option<String>,
+    job: Option<String>,
     id: String,
     workspace: PathBuf,
     group: Control,
@@ -41,7 +41,7 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct MediaControl {
-    job:Option<String>,
+    job: Option<String>,
     state: Arc<Mutex<Inner>>,
     frame_slot: Arc<Semaphore>,
 }
@@ -49,7 +49,8 @@ pub struct MediaControl {
 impl Default for MediaControl {
     fn default() -> Self {
         Self {
-            job:None,state: Default::default(),
+            job: None,
+            state: Default::default(),
             frame_slot: Arc::new(Semaphore::new(1)),
         }
     }
@@ -85,12 +86,24 @@ impl Drop for Registration {
 }
 
 impl MediaControl {
-    pub fn for_job(&self,key:String)->Self{ Self{job:Some(key),..self.clone()} }
-    pub async fn cancel_owned(&self,job:&str,data:&Value)->Result<(),S>{
-      if data["confirm"]!=true||data.get("requeue").is_some_and(|v|!v.is_boolean())||data.get("id").is_some_and(|v|!v.is_string()){return Err(S::BAD_REQUEST)}
-      let a=self.active(data["id"].as_str()).map_err(|_|S::CONFLICT)?;
-      if a.job.as_deref()!=Some(job)||!a.group.send(ProcessAction::Cancel).await{return Err(S::CONFLICT)}
-      Ok(())
+    pub fn for_job(&self, key: String) -> Self {
+        Self {
+            job: Some(key),
+            ..self.clone()
+        }
+    }
+    pub async fn cancel_owned(&self, job: &str, data: &Value) -> Result<(), S> {
+        if data["confirm"] != true
+            || data.get("requeue").is_some_and(|v| !v.is_boolean())
+            || data.get("id").is_some_and(|v| !v.is_string())
+        {
+            return Err(S::BAD_REQUEST);
+        }
+        let a = self.active(data["id"].as_str()).map_err(|_| S::CONFLICT)?;
+        if a.job.as_deref() != Some(job) || !a.group.send(ProcessAction::Cancel).await {
+            return Err(S::CONFLICT);
+        }
+        Ok(())
     }
     pub fn register(
         &self,
@@ -101,7 +114,8 @@ impl MediaControl {
         let mut state = self.state.lock().unwrap();
         ensure!(state.active.is_none(), "encoder already registered");
         let id = format!("{:032x}", rand::random::<u128>());
-        state.active = Some(Attempt { job:self.job.clone(),
+        state.active = Some(Attempt {
+            job: self.job.clone(),
             id: id.clone(),
             workspace: workspace.canonicalize()?,
             group: control,
@@ -341,4 +355,32 @@ async fn controls_only_the_current_registered_process_group() -> Result<()> {
     drop(registration);
     assert_eq!(media.identify(), Value::Null);
     Ok(())
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    #[tokio::test]
+    async fn cancellation_requires_the_same_attempt_and_queue_owner() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let media = MediaControl::default();
+        let child = Group::spawn(Command::new("sleep").arg("20"), Duration::from_secs(25))?;
+        let _guard = media
+            .for_job("queue-a".into())
+            .register(d.path(), child.control(), 0.)?;
+        let request = json!({"id":media.identify(),"confirm":true,"requeue":true});
+        assert_eq!(
+            media.cancel_owned("queue-b", &request).await,
+            Err(S::CONFLICT)
+        );
+        assert_eq!(
+            media
+                .cancel_owned("queue-a", &json!({"id":"old","confirm":true}))
+                .await,
+            Err(S::CONFLICT)
+        );
+        assert!(media.cancel_owned("queue-a", &request).await.is_ok());
+        assert!(!child.finish(false).await?.success());
+        Ok(())
+    }
 }

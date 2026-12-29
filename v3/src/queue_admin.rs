@@ -50,7 +50,17 @@ pub fn managed_path(path: &str, write: bool) -> bool {
     if write {
         matches!(
             path,
-            "/api/queue/bulk"
+            "/api/queue/pause"
+                | "/api/queue/resume"
+                | "/api/queue/pause_after_current"
+                | "/api/queue/preset"
+                | "/api/queue/remove"
+                | "/api/queue/move"
+                | "/api/queue/promote"
+                | "/api/queue/clear_idle"
+                | "/api/queue/bulk_remove"
+                | "/api/queue/sort"
+                | "/api/queue/bulk"
                 | "/api/queue/enqueue"
                 | "/api/queue/enqueue_bulk"
                 | "/api/quarantine/replay"
@@ -132,42 +142,59 @@ pub fn quarantine_view(head: &Manifest) -> Value {
 }
 
 impl QueueAdmin {
-    pub async fn restore_settings(db:&State,web:&Shared)->Result<(),S>{
-        let head=db.local.current().await.map_err(unavailable)?;
-        let overrides=logical_value(db,&head,"overrides").await?;
-        let mut staged=crate::catalog::Catalog::default();
-        if let Some(map)=overrides.as_object(){
-          for (key,v) in map{if crate::catalog::DEFAULTS["values"].get(key).is_some(){staged.settings.insert(key.clone(),v.clone());}}
+    pub async fn restore_settings(db: &State, web: &Shared) -> Result<(), S> {
+        let head = db.local.current().await.map_err(unavailable)?;
+        let overrides = logical_value(db, &head, "overrides").await?;
+        let mut staged = crate::catalog::Catalog::default();
+        if let Some(map) = overrides.as_object() {
+            for (key, v) in map {
+                if crate::catalog::DEFAULTS["values"].get(key).is_some() {
+                    staged.settings.insert(key.clone(), v.clone());
+                }
+            }
         }
-        web.lock().unwrap().catalog.settings=staged.settings;
+        web.lock().unwrap().catalog.settings = staged.settings;
         Ok(())
     }
 
     pub async fn run(&mut self, db: &mut State, web: &Shared, command: Command) -> Reply {
         let head = db.local.current().await.map_err(unavailable)?;
         match command.path.as_str() {
-            "/api/settings"|"/api/settings/profile"=>{
-                let mut overrides=logical_value(db,&head,"overrides").await?;
-                if overrides.is_null(){overrides=json!({})}
-                let map=overrides.as_object_mut().ok_or(S::CONFLICT)?;
-                let mut staged=crate::catalog::Catalog::default();
-                for (k,v) in map.iter(){
-                    if crate::catalog::DEFAULTS["values"].get(k).is_some(){staged.settings.insert(k.clone(),v.clone());}
+            "/api/settings" | "/api/settings/profile" => {
+                let mut overrides = logical_value(db, &head, "overrides").await?;
+                if overrides.is_null() {
+                    overrides = json!({})
                 }
-                let changes=if command.path.ends_with("profile"){&crate::catalog::DEFAULTS["profile_details"][command.body["profile"].as_str().ok_or(S::BAD_REQUEST)?]}else{&command.body};
-                let response=staged.update(changes)?;
+                let map = overrides.as_object_mut().ok_or(S::CONFLICT)?;
+                let mut staged = crate::catalog::Catalog::default();
+                for (k, v) in map.iter() {
+                    if crate::catalog::DEFAULTS["values"].get(k).is_some() {
+                        staged.settings.insert(k.clone(), v.clone());
+                    }
+                }
+                let changes = if command.path.ends_with("profile") {
+                    &crate::catalog::DEFAULTS["profile_details"]
+                        [command.body["profile"].as_str().ok_or(S::BAD_REQUEST)?]
+                } else {
+                    &command.body
+                };
+                let response = staged.update(changes)?;
                 map.extend(staged.settings.clone());
-                write_store(db,web,"overrides",&overrides).await?;
-                web.lock().unwrap().catalog.settings=staged.settings;
+                write_store(db, web, "overrides", &overrides).await?;
+                web.lock().unwrap().catalog.settings = staged.settings;
                 Ok(response)
             }
-            "/api/encode/cancel"=>{
-                let key=head.control.active.ok_or(S::CONFLICT)?;
-                let media=web.lock().unwrap().media();
-                media.cancel_owned(&key,&command.body).await?;
-                let requeue=command.body["requeue"]==true;
-                let action=if requeue{Action::Release{key}}else{Action::Complete{key}};
-                let revision=mutate(db,web,action).await.map_err(unavailable)?;
+            "/api/encode/cancel" => {
+                let key = head.control.active.ok_or(S::CONFLICT)?;
+                let media = web.lock().unwrap().media();
+                media.cancel_owned(&key, &command.body).await?;
+                let requeue = command.body["requeue"] == true;
+                let action = if requeue {
+                    Action::Release { key }
+                } else {
+                    Action::Complete { key }
+                };
+                let revision = mutate(db, web, action).await.map_err(unavailable)?;
                 Ok(json!({"ok":true,"action":"cancel","requeue":requeue,"revision":revision}))
             }
             "/api/queue/bulk" => self.bulk(db, web, head, command).await,
@@ -179,30 +206,95 @@ impl QueueAdmin {
             | "/api/quarantine/replay_all"
             | "/api/quarantine/clear"
             | "/api/quarantine/clear_all" => self.quarantine(db, web, head, command).await,
-            "/api/queue/upload_aux"|"/api/queue/configure" => {
-                let configure=command.path.ends_with("configure");
+            "/api/queue/pause"
+            | "/api/queue/resume"
+            | "/api/queue/pause_after_current"
+            | "/api/queue/remove"
+            | "/api/queue/move"
+            | "/api/queue/promote"
+            | "/api/queue/clear_idle"
+            | "/api/queue/bulk_remove"
+            | "/api/queue/sort" => queue_edit(db, web, &head, &command).await,
+            "/api/queue/upload_aux" | "/api/queue/configure" | "/api/queue/preset" => {
+                let configure = !command.path.ends_with("upload_aux");
                 let body = command.body;
                 let mode = body["mode"].as_str().unwrap_or("softsub");
                 if !matches!(mode, "softsub" | "hardsub") {
                     return Err(S::BAD_REQUEST);
                 }
                 if body.get("revision").is_some()
-                    && body["revision"].as_i64().or_else(||body["revision"].as_str()?.parse::<i64>().ok())
+                    && body["revision"]
+                        .as_i64()
+                        .or_else(|| body["revision"].as_str()?.parse::<i64>().ok())
                         != Some(head.generation)
                 {
                     return Err(S::CONFLICT);
                 }
-                let id = body["job_id"].as_str().or_else(||body["id"].as_str()).ok_or(S::BAD_REQUEST)?;
-                let options=if configure{
-                    if body.get("revision").is_none(){return Err(S::CONFLICT)}
-                    let mut opts=body.get("options").unwrap_or(&body).as_object().cloned().ok_or(S::BAD_REQUEST)?;
-                    for field in ["id","revision","job_id"]{opts.remove(field);}
-                    if opts.is_empty()||opts.keys().any(|k|!matches!(k.as_str(),"studio"|"trim_from"|"trim_to"|"crop"|"audio_map"|"sub_map"|"preset"|"subtitle_mode")){return Err(S::BAD_REQUEST)}
-                    let opts=Value::Object(opts);
-                    if !opts["studio"].is_null()&&!opts["studio"].is_object(){return Err(S::BAD_REQUEST)}
-                    crate::encode::from_metadata(&opts).map_err(|_|S::BAD_REQUEST)?;
+                let id = body["job_id"]
+                    .as_str()
+                    .or_else(|| body["id"].as_str())
+                    .ok_or(S::BAD_REQUEST)?;
+                let options = if configure {
+                    if body.get("revision").is_none() {
+                        return Err(S::CONFLICT);
+                    }
+                    let mut opts = body
+                        .get("options")
+                        .unwrap_or(&body)
+                        .as_object()
+                        .cloned()
+                        .ok_or(S::BAD_REQUEST)?;
+                    for field in ["id", "revision", "job_id"] {
+                        opts.remove(field);
+                    }
+                    if opts.is_empty()
+                        || opts.keys().any(|k| {
+                            !matches!(
+                                k.as_str(),
+                                "studio"
+                                    | "trim_from"
+                                    | "trim_to"
+                                    | "crop"
+                                    | "audio_map"
+                                    | "sub_map"
+                                    | "preset"
+                                    | "subtitle_mode"
+                                    | "ladder"
+                                    | "rename"
+                                    | "target_size"
+                                    | "spoiler"
+                                    | "auto_sub_mode"
+                                    | "auto_sub_profile"
+                            )
+                        })
+                    {
+                        return Err(S::BAD_REQUEST);
+                    }
+                    let mut opts = Value::Object(opts);
+                    crate::intake_options::normalize(&mut opts)?;
+                    if opts["rename"] == "" {
+                        opts["rename"] = Value::Null
+                    } else if !opts["rename"].is_null() {
+                        local_name(&opts, "")?;
+                    }
+                    if opts["preset"] == "" {
+                        opts["preset"] = Value::Null
+                    } else if !opts["preset"].is_null()
+                        && !opts["preset"]
+                            .as_str()
+                            .is_some_and(|s| web.lock().unwrap().has_preset(s))
+                    {
+                        return Err(S::BAD_REQUEST);
+                    }
+
+                    if !opts["studio"].is_null() && !opts["studio"].is_object() {
+                        return Err(S::BAD_REQUEST);
+                    }
+                    crate::encode::from_metadata(&opts).map_err(|_| S::BAD_REQUEST)?;
                     opts
-                }else{json!({"subtitle_mode":mode,"subtitle_asset":body["file"]})};
+                } else {
+                    json!({"subtitle_mode":mode,"subtitle_asset":body["file"]})
+                };
                 let keys: Vec<String> = sqlx::query_scalar(
                     "SELECT key FROM jobs WHERE epoch=? ORDER BY pos LIMIT 25001",
                 )
@@ -848,13 +940,36 @@ impl QueueAdmin {
         } else {
             vec![data["url"].clone()]
         };
-        if data["yt"].as_bool() == Some(true)
-            || data["collection"] == true
-            || data.get("ladder").is_some()
-            || data.get("target_size").is_some()
-        {
-            return Err(S::NOT_IMPLEMENTED);
+        let mut extra = json!({});
+        for field in ["ladder", "target_size"] {
+            if let Some(v) = data.get(field) {
+                extra[field] = v.clone();
+            }
         }
+        crate::intake_options::normalize(&mut extra)?;
+        let collection = data["collection"] == true || data["expand_collections"] == true;
+        let urls = if collection {
+            if bulk || data["yt"] == false {
+                return Err(S::BAD_REQUEST);
+            }
+            let result = crate::extract::extract(
+                std::path::Path::new("python3"),
+                std::path::Path::new("milestone4/worker.py"),
+                data["url"].as_str().ok_or(S::BAD_REQUEST)?,
+            )
+            .await
+            .map_err(|_| S::BAD_GATEWAY)?;
+            result["entries"]
+                .as_array()
+                .filter(|a| (1..=100).contains(&a.len()))
+                .ok_or(S::BAD_GATEWAY)?
+                .iter()
+                .map(|v| v["url"].clone())
+                .collect()
+        } else {
+            urls
+        };
+        let mut mode = "direct";
         for field in ["yt", "allow_duplicate"] {
             if data.get(field).is_some_and(|v| !v.is_boolean()) {
                 return Err(S::BAD_REQUEST);
@@ -898,6 +1013,28 @@ impl QueueAdmin {
                 continue;
             }
             let name = local_name(data, url.path())?;
+            let yt = !collection
+                && data["yt"]
+                    .as_bool()
+                    .unwrap_or_else(|| url.domain().and_then(ingress::policy).is_some());
+            let mut meta = extra.clone();
+            if yt {
+                mode = "ytdlp";
+                meta["yt_height"] = crate::intake_options::quality(&data["quality"])?;
+                meta["yt_url"] = json!(url.as_str());
+            }
+            meta["source"] = json!("web");
+            meta["priority"] = json!(1);
+            meta["source_chat_id"] = json!(command.owner);
+            meta["source_url"] = json!(url.as_str());
+            meta["force_dup"] = json!(allow_duplicate);
+            if let Some(preset) = preset {
+                meta["preset"] = json!(preset);
+            }
+            if let Some(id) = dedup::url_key(url.as_str()) {
+                meta["file_unique_id"] = json!(id);
+            }
+            let engine = if yt { "yt-dlp" } else { "aria2" };
             let key = json!([
                 "tuple",
                 [
@@ -908,18 +1045,34 @@ impl QueueAdmin {
             .to_string();
             ids.push(display_id(&key).ok_or(S::INTERNAL_SERVER_ERROR)?);
             names.push(name.clone());
-            entries.push(Entry{
+            entries.push(Entry {
                 key,
-                entry:json!(["list",[name,["tuple",[command.owner,null]],
-                    ["tuple",[null,null,["tuple",["aria2","None"]],null,["tuple",[true,url.as_str()]]]]]]).to_string(),
-                metadata:Some(encode(&json!({"preset":preset,"force_dup":allow_duplicate,"source_url":url.as_str()})).to_string()),
-                batch:None,
+                entry: json!([
+                    "list",
+                    [
+                        name,
+                        ["tuple", [command.owner, null]],
+                        [
+                            "tuple",
+                            [
+                                null,
+                                null,
+                                ["tuple", [engine, "None"]],
+                                null,
+                                ["tuple", [true, url.as_str()]]
+                            ]
+                        ]
+                    ]
+                ])
+                .to_string(),
+                metadata: Some(encode(&meta).to_string()),
+                batch: None,
             });
         }
-        if !bulk && skipped != 0 {
+        if !bulk && !collection && skipped != 0 {
             return Ok(
                 json!({"ok":true,"duplicate":true,"enqueued":0,"duplicates_skipped":1,
-                "detected_mode":"direct","revision":head.generation,"name":null,
+                "detected_mode":mode,"revision":head.generation,"name":null,
                 "message":"Duplicate URL skipped (already in queue or history)."}),
             );
         }
@@ -931,7 +1084,7 @@ impl QueueAdmin {
                 .map_err(unavailable)?
         };
         Ok(
-            json!({"ok":true,"detected_mode":"direct","collection":false,"enqueued":ids.len(),
+            json!({"ok":true,"detected_mode":mode,"collection":collection,"enqueued":ids.len(),
             "id":ids.first(),"ids":ids,"duplicates_skipped":skipped,"name":names.first(),"revision":revision,"preset":preset}),
         )
     }
@@ -958,7 +1111,12 @@ impl QueueAdmin {
     }
 }
 
-pub(crate) async fn write_store(db: &mut State, web: &Shared, store: &str, value: &Value) -> Result<(), S> {
+pub(crate) async fn write_store(
+    db: &mut State,
+    web: &Shared,
+    store: &str,
+    value: &Value,
+) -> Result<(), S> {
     mutate(
         db,
         web,
@@ -987,6 +1145,117 @@ pub(crate) async fn logical_value(db: &State, head: &Manifest, store: &str) -> R
             .map_err(unavailable)
     })
     .unwrap_or(Ok(Value::Null))
+}
+
+async fn queue_edit(db: &mut State, web: &Shared, head: &Manifest, command: &Command) -> Reply {
+    let d = &command.body;
+    let op = command.path.rsplit('/').next().unwrap_or_default();
+    let mut removed = 0;
+    let action = match op {
+        "pause" => Action::Pause,
+        "resume" => Action::Resume,
+        "pause_after_current" => {
+            if d["enabled"].as_bool().ok_or(S::BAD_REQUEST)? {
+                Action::Arm
+            } else {
+                Action::Disarm
+            }
+        }
+        _ if d["revision"].as_i64() != Some(head.generation) => return Err(S::CONFLICT),
+        "sort" => {
+            let mode = d["by"]
+                .as_str()
+                .or_else(|| d["mode"].as_str())
+                .unwrap_or("natural");
+            let order = d["order"].as_str().unwrap_or("asc");
+            if !matches!(order, "asc" | "desc")
+                || !matches!(
+                    mode,
+                    "natural" | "name" | "series" | "dur" | "duration" | "size" | "pri"
+                )
+            {
+                return Err(S::BAD_REQUEST);
+            }
+            Action::Sort {
+                mode: mode.into(),
+                descending: order == "desc",
+                now: now(),
+            }
+        }
+        _ => {
+            let mut c = db.local.readers.acquire().await.map_err(unavailable)?;
+            let protected = pinned(&mut c, head).await.map_err(unavailable)?;
+            let rows: Vec<String> =
+                sqlx::query_scalar("SELECT key FROM jobs WHERE epoch=? ORDER BY pos LIMIT 25001")
+                    .bind(&head.epoch)
+                    .fetch_all(&mut *c)
+                    .await
+                    .map_err(unavailable)?;
+            drop(c);
+            let ids = match op {
+                "clear_idle" if d["confirm"] == true => None,
+                "clear_idle" => return Err(S::BAD_REQUEST),
+                "bulk_remove" => Some(
+                    d["ids"]
+                        .as_array()
+                        .filter(|a| (1..=5000).contains(&a.len()))
+                        .ok_or(S::BAD_REQUEST)?
+                        .iter()
+                        .map(|v| v.as_str().ok_or(S::BAD_REQUEST))
+                        .collect::<Result<BTreeSet<_>, _>>()?,
+                ),
+                _ => Some(BTreeSet::from([d["id"].as_str().ok_or(S::BAD_REQUEST)?])),
+            };
+            let mut keys = vec![];
+            let mut position = 0;
+            for (i, k) in rows.iter().enumerate() {
+                if protected.contains(k) || head.control.owns(k) {
+                    continue;
+                }
+                if ids
+                    .as_ref()
+                    .is_none_or(|set| display_id(k).is_some_and(|id| set.contains(id.as_str())))
+                {
+                    keys.push(k.clone());
+                    position = i;
+                }
+            }
+            if ids.is_some_and(|set| set.len() != keys.len()) || keys.len() > 5000 {
+                return Err(S::CONFLICT);
+            }
+            if keys.is_empty() {
+                return Ok(json!({"ok":true,"removed":0,"revision":head.generation}));
+            }
+            match op {
+                "move" => {
+                    let to = match d["direction"].as_str() {
+                        Some("up") => position.checked_sub(1),
+                        Some("down") => Some(position + 1),
+                        _ => return Err(S::BAD_REQUEST),
+                    }
+                    .filter(|&i| i < rows.len() && !protected.contains(&rows[i]))
+                    .ok_or(S::CONFLICT)?;
+                    Action::Move {
+                        key: keys.remove(0),
+                        to,
+                    }
+                }
+                "promote" => Action::Bulk {
+                    keys,
+                    kind: "top".into(),
+                    now: now(),
+                    mode: Mode::Fifo,
+                    value: Value::Null,
+                },
+                _ => {
+                    removed = keys.len();
+                    Action::ClearPending { keys, now: now() }
+                }
+            }
+        }
+    };
+    let revision = mutate(db, web, action).await.map_err(unavailable)?;
+    Ok(json!({"ok":true,"revision":revision,"removed":removed}))
 }
 
 async fn snapshot_items(db: &State, head: &Manifest) -> Result<Vec<Value>, S> {

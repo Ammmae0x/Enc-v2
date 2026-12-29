@@ -22,6 +22,27 @@ route_file = "parity/authorization-continuous.json"
 routes = {(m, p): roles for m, p, _, roles in load(route_file)}
 previous = {(m, p): roles for m, p, _, roles in load("parity/authorization.json")}
 implemented_command_parts = {
+    "cancel_active_encode_cmd",
+    "dashboard_cmd",
+    "digest_cmd",
+    "disk_cmd",
+    "getlogs",
+    "getminfo",
+    "health_cmd",
+    "history_cmd",
+    "preset_cmd",
+    "probe_cmd",
+    "promote_queue",
+    "qfilter_cmd",
+    "qplan_cmd",
+    "quiet_cmd",
+    "settings_cmd",
+    "tracks_cmd",
+    "trim_cmd",
+    "version2",
+    "web_cmd",
+    "webhook_cmd",
+    "wrapped_cmd",
     "addqueue",
     "clearqueue",
     "failed_cmd",
@@ -40,8 +61,26 @@ implemented_command_parts = {
     "temp_unauth",
     "up",
 }
-implemented_callback_parts = {"epause_callback", "eresume_callback", "noop_callback"}
+implemented_callback_parts = {
+    "approval",
+    "beck_callback",
+    "disk_tools_callback",
+    "failed_jobs_callback",
+    "health_panel_callback",
+    "icommands_callback",
+    "ihelp_callback",
+    "queue_manage_callback",
+    "settings_panel_callback",
+    "turn_page_callback",
+    "epause_callback",
+    "eresume_callback",
+    "noop_callback",
+}
 verified_routes = {
+    ("POST", "/api/ops/cleanup"): "parity/continuous_http.py",
+    ("POST", "/api/ops/tracemalloc"): "parity/continuous_http.py",
+    ("POST", "/api/queue/configure"): "parity/continuous_http.py",
+    ("POST", "/api/settings"): "parity/continuous_http.py",
     ("POST", "/api/queue/drain"): "parity/dashboard-writes.py",
     ("POST", "/api/queue/dedup"): "parity/dashboard-writes.py",
     ("POST", "/api/ops/host_health/reset"): "parity/gate.txt",
@@ -135,11 +174,12 @@ for n, line in enumerate(source.splitlines(), 1):
 assert expected == counts, [
     (s, expected[s], n) for s, n in counts.items() if n != expected[s]
 ]
-assert len(routes) == 154 and len(policies) == 3073 and len(adapters) == 18
+assert len(routes) == 154 and len(policies) == 3774 and len(adapters) == 18
 summary = Counter(row["status"] for row in rows)
 artifact = dict(
     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
     release="BLOCKED",
+    wave7_registry_domains=len(policies),
     gates={
         "telegram": "PENDING_LIVE_VERIFICATION",
         "fedora42": "ENV_BLOCKED",

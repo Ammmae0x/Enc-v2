@@ -14,6 +14,10 @@ pub fn digest(s: impl AsRef<[u8]>) -> String {
 }
 #[derive(Serialize, Default)]
 pub struct Row {
+    #[serde(skip)]
+    pub(crate) duplicate_keys: Vec<String>,
+    #[serde(skip)]
+    pub(crate) force_duplicate: bool,
     pub position: usize,
     pub source_kind: String,
     pub source_host: Option<String>,
@@ -59,6 +63,8 @@ impl Row {
         };
         Self {
             position,
+            duplicate_keys: enc_state::queue::dedup::keys(entry, m),
+            force_duplicate: enc_state::queue::scheduler::truth(&m["force_dup"]),
             source_kind: kind.into(),
             source_host: (!host.is_empty()).then_some(host),
             target_size: m["target_size"].clone(),
@@ -68,7 +74,7 @@ impl Row {
             subtitle_mode: m["subtitle_mode"].clone(),
             auto_sub_mode: m["auto_sub_mode"].clone(),
             auto_sub_profile: m["auto_sub_profile"].clone(),
-            rename: entry[2].get(3).unwrap_or(&m["rename"]).clone(),
+            rename: m.get("rename").unwrap_or(&entry[2][3]).clone(),
             id: digest(repr)[..24].into(),
             name: entry[0].as_str().unwrap_or_default().into(),
             active,

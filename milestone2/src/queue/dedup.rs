@@ -132,7 +132,7 @@ pub fn url_key(raw: &str) -> Option<String> {
     }
     Some(format!("yturl:{}", &hex(canonical.as_bytes())[..20]))
 }
-fn keys(item: &V, m: &V) -> Vec<String> {
+pub fn keys(item: &V, m: &V) -> Vec<String> {
     let mut out = Vec::new();
     let uid = text(&m["file_unique_id"]).trim();
     if !uid.is_empty() {

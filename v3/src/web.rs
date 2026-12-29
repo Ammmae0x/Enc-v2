@@ -220,7 +220,9 @@ impl Web {
             slots: Arc::new(Semaphore::new(8)),
         }
     }
-    pub fn set_workspace(&mut self,path:&std::path::Path){self.workspace=Some(path.to_owned());}
+    pub fn set_workspace(&mut self, path: &std::path::Path) {
+        self.workspace = Some(path.to_owned());
+    }
     pub fn media(&self) -> crate::media_control::MediaControl {
         self.media.clone()
     }
@@ -296,15 +298,31 @@ impl Web {
         }
         self.logs.push_back(entry);
     }
-    pub(crate) fn login_decision(&mut self,key:&str,allow:bool)->bool{
-        if !self.pending.as_ref().is_some_and(|(id,_,time,_)|id==key&&time.elapsed().as_secs()<300){return false}
-        if allow{self.approve(key)}else{self.pending=None}
+    pub(crate) fn login_decision(&mut self, key: &str, allow: bool) -> bool {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|(id, _, time, _)| id == key && time.elapsed().as_secs() < 300)
+        {
+            return false;
+        }
+        if allow {
+            self.approve(key)
+        } else {
+            self.pending = None
+        }
         true
     }
-    pub(crate) fn log_summary(&self)->String{
-        format!("{} requests, {} recent errors",self.log_sequence,self.errors.len())
+    pub(crate) fn log_summary(&self) -> String {
+        format!(
+            "{} requests, {} recent errors",
+            self.log_sequence,
+            self.errors.len()
+        )
     }
-    pub(crate) fn origin(&self)->String{self.access.origin.clone()}
+    pub(crate) fn origin(&self) -> String {
+        self.access.origin.clone()
+    }
     pub fn approve(&mut self, id: &str) {
         if let Some((key, _, time, flag)) = &mut self.pending
             && key == id
@@ -314,7 +332,8 @@ impl Web {
         }
     }
     pub fn refresh_control(&mut self, h: &enc_state::storage::Manifest) {
-        self.queue.draining=h.control.draining;self.queue.paused = h.control.paused;
+        self.queue.draining = h.control.draining;
+        self.queue.paused = h.control.paused;
         self.queue.armed = h.control.pause_after_current;
         self.queue.invalidate();
         self.queue.revision = h.generation as u64;
@@ -515,10 +534,22 @@ impl Web {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        if self.queue_writer.is_some()&&(p=="/api/encode/cancel"||p=="/api/queue/configure"||write&&matches!(p,"/api/settings"|"/api/settings/profile")){
-            let mut deferred=Response::new(axum::body::Body::empty());
-            deferred.extensions_mut().insert(QueueWrite::Managed(crate::queue_admin::Command{path:p.into(),body:data,actor:sid,role,owner:self.access.owner}));
-            return Ok(deferred)
+        if self.queue_writer.is_some()
+            && (p == "/api/encode/cancel"
+                || p == "/api/queue/configure"
+                || write && matches!(p, "/api/settings" | "/api/settings/profile"))
+        {
+            let mut deferred = Response::new(axum::body::Body::empty());
+            deferred
+                .extensions_mut()
+                .insert(QueueWrite::Managed(crate::queue_admin::Command {
+                    path: p.into(),
+                    body: data,
+                    actor: sid,
+                    role,
+                    owner: self.access.owner,
+                }));
+            return Ok(deferred);
         }
         if matches!(
             p,
@@ -629,7 +660,17 @@ impl Web {
             }
             if !matches!(
                 p,
-                "/api/quarantine"
+                "/api/queue/pause"
+                    | "/api/queue/resume"
+                    | "/api/queue/pause_after_current"
+                    | "/api/queue/preset"
+                    | "/api/queue/remove"
+                    | "/api/queue/move"
+                    | "/api/queue/promote"
+                    | "/api/queue/clear_idle"
+                    | "/api/queue/bulk_remove"
+                    | "/api/queue/sort"
+                    | "/api/quarantine"
                     | "/api/ops/memory/reclaim"
                     | "/api/adaptive"
                     | "/api/adaptive/decide"
@@ -711,7 +752,14 @@ impl Web {
  }else{
  let mut seen=std::collections::BTreeSet::new();
  let before=self.queue.rows.len();
- self.queue.rows.retain(|r|seen.insert(r.id.clone())||r.active);
+ let queue=!matches!(self.catalog.dedup_scope(),"history"|"history_only");
+ if queue{
+ for row in self.queue.rows.iter().filter(|r|r.active){seen.extend(row.duplicate_keys.iter().cloned())}
+ self.queue.rows.retain(|r|{
+ if !r.active&&!r.force_duplicate&&r.duplicate_keys.iter().any(|k|seen.contains(k)){return false}
+ seen.extend(r.duplicate_keys.iter().cloned());true
+ });
+ }
  let removed=before-self.queue.rows.len();
  if removed>0{for(i,row)in self.queue.rows.iter_mut().enumerate(){row.position=i+1}self.queue.invalidate();}
  json!({"ok":true,"removed":removed,"revision":self.queue.revision})
@@ -744,20 +792,42 @@ async fn dispatch(
         )
     };
     let mut response = match result {
-        Ok(mut response) if response.extensions().get::<crate::diagnostics::Job>().is_some()=>{
- use crate::diagnostics::{Job,cleanup,probe};
- match response.extensions_mut().remove::<Job>().unwrap(){
- Job::Cleanup(root)=>{
- static LOCK:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
- match LOCK.try_lock(){
- Ok(guard)=>match tokio::task::spawn_blocking(move||{let _guard=guard;cleanup(&root)}).await{
- Ok(Ok(report))=>Json(report).into_response(),_=>S::SERVICE_UNAVAILABLE.into_response()},
- Err(_)=>S::CONFLICT.into_response()
- }
- },
- Job::Probe(mode)=>Json(probe(&mode,||{let web=shared.lock().unwrap(); !web.queue.draining&&(web.queue.paused||web.queue.rows.is_empty())&&web.media.identify().is_null()&&!web.queue.rows.iter().any(|r|r.active)}).await).into_response()
- }
- }
+        Ok(mut response)
+            if response
+                .extensions()
+                .get::<crate::diagnostics::Job>()
+                .is_some() =>
+        {
+            use crate::diagnostics::{Job, cleanup, probe};
+            match response.extensions_mut().remove::<Job>().unwrap() {
+                Job::Cleanup(root) => {
+                    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+                    match LOCK.try_lock() {
+                        Ok(guard) => match tokio::task::spawn_blocking(move || {
+                            let _guard = guard;
+                            cleanup(&root)
+                        })
+                        .await
+                        {
+                            Ok(Ok(report)) => Json(report).into_response(),
+                            _ => S::SERVICE_UNAVAILABLE.into_response(),
+                        },
+                        Err(_) => S::CONFLICT.into_response(),
+                    }
+                }
+                Job::Probe(mode) => Json(
+                    probe(&mode, || {
+                        let web = shared.lock().unwrap();
+                        !web.queue.draining
+                            && (web.queue.paused || web.queue.rows.is_empty())
+                            && web.media.identify().is_null()
+                            && !web.queue.rows.iter().any(|r| r.active)
+                    })
+                    .await,
+                )
+                .into_response(),
+            }
+        }
         Ok(mut response) if response.extensions().get::<HistoryRead>().is_some() => {
             let request = response
                 .extensions_mut()
@@ -981,6 +1051,36 @@ mod tests {
             ),
             rx,
         )
+    }
+    #[tokio::test]
+    async fn standalone_control_preserves_active_and_forced_duplicates() {
+        let (mut w, _) = web();
+        let mut headers = HeaderMap::new();
+        for (k, v) in [
+            ("authorization", "Bearer test"),
+            ("origin", "https://fixture.invalid"),
+            ("x-enc-dashboard", "1"),
+        ] {
+            headers.insert(k, v.parse().unwrap());
+        }
+        for i in 0..3 {
+            w.queue.rows.push(crate::projection::Row::from_job(
+                i + 1,
+                &i.to_string(),
+                &json!(["item"]),
+                &json!({"file_unique_id":"same","force_dup":i==2}),
+                "queued",
+                i == 0,
+            ));
+        }
+        for route in ["/api/queue/dedup", "/api/queue/drain"] {
+            let r = w
+                .handle(&Method::POST, &route.parse().unwrap(), &headers, b"{}")
+                .unwrap();
+            assert_eq!(r.status(), S::OK);
+        }
+        assert_eq!(w.queue.rows.len(), 2);
+        assert!(w.queue.rows[0].active && w.queue.rows[1].force_duplicate && w.queue.draining);
     }
     #[test]
     fn origin_and_one_time_code() {

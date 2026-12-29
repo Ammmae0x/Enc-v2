@@ -553,6 +553,14 @@ impl Action {
                                 | "subtitle_asset"
                                 | "preset"
                                 | "studio"
+                                | "target_size"
+                                | "target_size_bytes"
+                                | "target_size_label"
+                                | "ladder"
+                                | "rename"
+                                | "spoiler"
+                                | "auto_sub_mode"
+                                | "auto_sub_profile"
                         ) && value.to_string().len()
                             <= if field == "subtitle_asset" {
                                 1400000

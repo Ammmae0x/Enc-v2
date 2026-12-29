@@ -92,13 +92,30 @@ try:
         },
     )
     assert request("POST", "/api/ops/cleanup", {})["reclaimed_bytes"] == 0
-    assert request("POST", "/api/settings/nsfw-test", {"mode":"balanced"})["status"] == "busy"
+    assert (
+        request("POST", "/api/settings/nsfw-test", {"mode": "balanced"})["status"]
+        == "busy"
+    )
     for action in ("start", "snapshot", "stop"):
         assert request("POST", "/api/ops/tracemalloc", {"action": action})["ok"]
     assert reviewed["count"] == 1
     result = request("POST", "/api/queue/bulk", {"review": reviewed["review"]})
     assert result["affected"] == 1
     request("POST", "/api/queue/bulk", {"review": reviewed["review"]}, want=409)
+
+    queue = request("GET", "/api/queue")
+    change = {
+        "id": queue["items"][3]["id"],
+        "revision": queue["revision"],
+        "studio": {"height": 480},
+        "trim_from": 0,
+        "trim_to": 9,
+        "ladder": "720p,480p",
+        "target_size": "tg2g",
+    }
+    assert request("POST", "/api/queue/configure", change)["ok"]
+    request("POST", "/api/queue/configure", change, want=409)
+    assert request("GET", "/api/queue")["items"][3]["ladder"] == [720, 480]
 
     backup = json.loads(gzip.decompress(request("GET", "/api/backup/download")))
     assert backup["schema"] == "enc_v2_backup" and len(backup["queue"]) == 4

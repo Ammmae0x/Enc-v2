@@ -38,19 +38,20 @@ struct StoredReceipt {
     receipt: Receipt,
 }
 
-fn destination(d:Destination<'_>)->Result<(&'static str,Target)>{
-        let (channel, target) = match d {
-            Destination::Telegram(peer) => (
-                "telegram",
-                Target::Telegram(
-                    peer.id
-                        .bot_api_dialog_id()
-                        .ok_or_else(|| anyhow::anyhow!("invalid delivery peer"))?,
-                ),
+fn destination(d: Destination<'_>) -> Result<(&'static str, Target)> {
+    let (channel, target) = match d {
+        Destination::Telegram(peer) => (
+            "telegram",
+            Target::Telegram(
+                peer.id
+                    .bot_api_dialog_id()
+                    .ok_or_else(|| anyhow::anyhow!("invalid delivery peer"))?,
             ),
-            Destination::Turbo(_, folder) => ("turbo", Target::Turbo(folder)),
-        };
-Ok((channel,target))}
+        ),
+        Destination::Turbo(_, folder) => ("turbo", Target::Turbo(folder)),
+    };
+    Ok((channel, target))
+}
 pub struct Coordinator<'a, T> {
     pub transport: &'a T,
     pub store: &'a BotSession,
@@ -58,18 +59,40 @@ pub struct Coordinator<'a, T> {
 impl<T: Transport> Coordinator<'_, T> {
     // A cancelled HTTP/RPC request can have reached its destination. Only an
     // explicit provider check may authorize another attempt in this case.
-    pub async fn reconcile(&self,job:&str,d:Destination<'_>,confirmed:Option<Receipt>)->Result<()>{
-        let(channel,target)=destination(d)?;
-        let pending=format!("uncertain:{}",serde_json::to_string(&target)?);
-        let db=&self.store.db;
-        let result=if let Some(receipt)=confirmed{
-            ensure!(matches!((&target,&receipt),(Target::Telegram(_),Receipt::Telegram{message}) if *message>0)||matches!((&target,&receipt),(Target::Turbo(_),Receipt::Turbo(r)) if !r.video_id.is_empty()));
-            let value=serde_json::to_string(&StoredReceipt{target,receipt})?;
-            sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=? AND receipt=?").bind(value).bind(job).bind(channel).bind(pending).execute(db).await?
-        }else{
-            sqlx::query("DELETE FROM receipts WHERE job=? AND dest=? AND receipt=?").bind(job).bind(channel).bind(pending).execute(db).await?
+    pub async fn reconcile(
+        &self,
+        job: &str,
+        d: Destination<'_>,
+        confirmed: Option<Receipt>,
+    ) -> Result<()> {
+        let (channel, target) = destination(d)?;
+        let pending = format!("uncertain:{}", serde_json::to_string(&target)?);
+        let db = &self.store.db;
+        let result = if let Some(receipt) = confirmed {
+            ensure!(
+                matches!((&target,&receipt),(Target::Telegram(_),Receipt::Telegram{message}) if *message>0)
+                    || matches!((&target,&receipt),(Target::Turbo(_),Receipt::Turbo(r)) if !r.video_id.is_empty())
+            );
+            let value = serde_json::to_string(&StoredReceipt { target, receipt })?;
+            sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=? AND receipt=?")
+                .bind(value)
+                .bind(job)
+                .bind(channel)
+                .bind(pending)
+                .execute(db)
+                .await?
+        } else {
+            sqlx::query("DELETE FROM receipts WHERE job=? AND dest=? AND receipt=?")
+                .bind(job)
+                .bind(channel)
+                .bind(pending)
+                .execute(db)
+                .await?
         };
-        ensure!(result.rows_affected()==1,"no matching uncertain delivery");
+        ensure!(
+            result.rows_affected() == 1,
+            "no matching uncertain delivery"
+        );
         Ok(())
     }
 
@@ -80,8 +103,8 @@ impl<T: Transport> Coordinator<'_, T> {
         d: Destination<'_>,
         stop: &CancellationToken,
     ) -> Result<Receipt> {
-        let (channel,target)=destination(d)?;
-        let uncertain=format!("uncertain:{}",serde_json::to_string(&target)?);
+        let (channel, target) = destination(d)?;
+        let uncertain = format!("uncertain:{}", serde_json::to_string(&target)?);
         let db = &self.store.db;
         sqlx::query("CREATE TABLE IF NOT EXISTS receipts(job TEXT,dest TEXT,receipt TEXT,PRIMARY KEY(job,dest))").execute(db).await?;
         ensure!(!stop.is_cancelled(), "cancelled");
@@ -133,12 +156,18 @@ impl<T: Transport> Coordinator<'_, T> {
                         && i < 2
                     {
                         tokio::select! {_=stop.cancelled()=>{
-                            sqlx::query("DELETE FROM receipts WHERE job=? AND dest=? AND receipt IS NULL").bind(job).bind(channel).execute(db).await?;
-                            anyhow::bail!("cancelled")},_=tokio::time::sleep(Duration::from_secs(wait.0<<i))=>{}}
+                        sqlx::query("DELETE FROM receipts WHERE job=? AND dest=? AND receipt IS NULL").bind(job).bind(channel).execute(db).await?;
+                        anyhow::bail!("cancelled")},_=tokio::time::sleep(Duration::from_secs(wait.0<<i))=>{}}
                     } else {
-                        if e.is::<turbo::Retry>(){
-                            sqlx::query("DELETE FROM receipts WHERE job=? AND dest=? AND receipt IS NULL").bind(job).bind(channel).execute(db).await?;
-                        }else{
+                        if e.is::<turbo::Retry>() {
+                            sqlx::query(
+                                "DELETE FROM receipts WHERE job=? AND dest=? AND receipt IS NULL",
+                            )
+                            .bind(job)
+                            .bind(channel)
+                            .execute(db)
+                            .await?;
+                        } else {
                             sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=? AND receipt IS NULL").bind(&uncertain).bind(job).bind(channel).execute(db).await?;
                         }
                         return Err(e);
@@ -188,28 +217,61 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     #[tokio::test]
-    async fn cancelled_rpc_requires_target_specific_reconciliation()->Result<()>{
+    async fn cancelled_rpc_requires_target_specific_reconciliation() -> Result<()> {
         struct Slow(CancellationToken);
-        impl Transport for Slow{async fn call(&self,_:Request)->Result<i32>{self.0.cancel();std::future::pending().await}}
-        let dir=tempfile::tempdir()?;
-        let store=BotSession::open(&dir.path().join("session")).await?;
-        let stop=CancellationToken::new();
-        let transport=Slow(stop.clone());
-        let c=Coordinator{store:&store,transport:&transport};
-        let d=Destination::Telegram(grammers_session::types::PeerId::user(42).unwrap().to_ambient_ref());
-        for job in ["absent","accepted"]{
-            let token=CancellationToken::new();
-            let slow=Slow(token.clone());
-            let attempt=Coordinator{store:&store,transport:&slow};
-            assert!(attempt.once(job,dir.path(),d,&token).await.is_err());
-            assert!(c.reconcile(job,Destination::Turbo("fixture",None),None).await.is_err());
-            c.reconcile(job,d,(job=="accepted").then_some(Receipt::Telegram{message:45})).await?;
+        impl Transport for Slow {
+            async fn call(&self, _: Request) -> Result<i32> {
+                self.0.cancel();
+                std::future::pending().await
+            }
         }
-        let fake=Fake(0.into());
-        let sender=Coordinator{store:&store,transport:&fake};
-        assert_eq!(sender.once("accepted",dir.path(),d,&stop).await?,Receipt::Telegram{message:45});
-        assert_eq!(sender.once("absent",dir.path(),d,&stop).await?,Receipt::Telegram{message:33});
-        assert_eq!(fake.0.load(Ordering::Relaxed),1);
+        let dir = tempfile::tempdir()?;
+        let store = BotSession::open(&dir.path().join("session")).await?;
+        let stop = CancellationToken::new();
+        let transport = Slow(stop.clone());
+        let c = Coordinator {
+            store: &store,
+            transport: &transport,
+        };
+        let d = Destination::Telegram(
+            grammers_session::types::PeerId::user(42)
+                .unwrap()
+                .to_ambient_ref(),
+        );
+        for job in ["absent", "accepted"] {
+            let token = CancellationToken::new();
+            let slow = Slow(token.clone());
+            let attempt = Coordinator {
+                store: &store,
+                transport: &slow,
+            };
+            assert!(attempt.once(job, dir.path(), d, &token).await.is_err());
+            assert!(
+                c.reconcile(job, Destination::Turbo("fixture", None), None)
+                    .await
+                    .is_err()
+            );
+            c.reconcile(
+                job,
+                d,
+                (job == "accepted").then_some(Receipt::Telegram { message: 45 }),
+            )
+            .await?;
+        }
+        let fake = Fake(0.into());
+        let sender = Coordinator {
+            store: &store,
+            transport: &fake,
+        };
+        assert_eq!(
+            sender.once("accepted", dir.path(), d, &stop).await?,
+            Receipt::Telegram { message: 45 }
+        );
+        assert_eq!(
+            sender.once("absent", dir.path(), d, &stop).await?,
+            Receipt::Telegram { message: 33 }
+        );
+        assert_eq!(fake.0.load(Ordering::Relaxed), 1);
         Ok(())
     }
     struct Fake(AtomicU32);

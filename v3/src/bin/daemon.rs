@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
     let start = Instant::now();
     let allow_dashboard_writes = std::env::args().nth(2).as_deref() == Some("--dashboard-writes");
     let media_workspace = std::env::args_os().nth(3).map(std::path::PathBuf::from);
-    let mut claimed=None;
+    let mut claimed = None;
     let mut media_task: Option<tokio::task::JoinHandle<anyhow::Result<serde_json::Value>>> = None;
     let mut term = signal(SignalKind::terminate())?;
     let dir = tempfile::tempdir()?;
@@ -107,7 +107,9 @@ async fn main() -> Result<()> {
         },
         snapshot(&db).await?,
     )));
-    web.lock().unwrap().set_workspace(media_workspace.as_deref().unwrap_or(dir.path()));
+    web.lock()
+        .unwrap()
+        .set_workspace(media_workspace.as_deref().unwrap_or(dir.path()));
     let (close, closed) = oneshot::channel();
     let (writer, mut writes) = mpsc::channel::<enc_v3::web::QueueRequest>(8);
     let app = if allow_dashboard_writes {
@@ -149,10 +151,10 @@ async fn main() -> Result<()> {
             }
             line=rx.recv()=>match line{None=>break,Some(s)=>s}
         };
-        if let Some(data)=line.strip_prefix("callback "){
-            let reply=effects.button(&mut db,&web,&mut admin,101,data).await;
-            println!("{}",json!({"reply":reply.ok().flatten()}));
-            continue
+        if let Some(data) = line.strip_prefix("callback ") {
+            let reply = effects.button(&mut db, &web, &mut admin, 101, data).await;
+            println!("{}", json!({"reply":reply.ok().flatten()}));
+            continue;
         }
         if let Some(text) = line.strip_prefix("telegram ") {
             let reply = effects.command(&mut db, &web, &mut admin, 101, text).await;
@@ -192,27 +194,52 @@ async fn main() -> Result<()> {
             let head = recovered.hydrate().await?;
             ensure!(head == h);
             db = recovered;
-            enc_v3::queue_admin::QueueAdmin::restore_settings(&db,&web).await.map_err(|_|anyhow::anyhow!("settings restoration failed"))?;
+            enc_v3::queue_admin::QueueAdmin::restore_settings(&db, &web)
+                .await
+                .map_err(|_| anyhow::anyhow!("settings restoration failed"))?;
             let q = snapshot(&db).await?;
             web.lock().unwrap().replace(q);
             json!({"restored":head.generation,"paused":head.control.paused})
-        } else if matches!(line.as_str(),"start-local-encode"|"start-queue-encode") {
+        } else if matches!(line.as_str(), "start-local-encode" | "start-queue-encode") {
             match &media_workspace {
                 Some(directory) if media_task.is_none() => {
                     let directory = directory.clone();
-                    let mut media=web.lock().unwrap().media();
-                    let mut metadata=serde_json::Value::Null;
-                    if line=="start-queue-encode"{
-                        if mutate(&mut db,&web,Action::Claim{now,options:Default::default()}).await.is_err(){println!("{}",json!({"error":"no eligible job"}));continue}
-                        let active=db.local.current().await?;
-                        let key=active.control.active.unwrap();
+                    let mut media = web.lock().unwrap().media();
+                    let mut metadata = serde_json::Value::Null;
+                    if line == "start-queue-encode" {
+                        if mutate(
+                            &mut db,
+                            &web,
+                            Action::Claim {
+                                now,
+                                options: Default::default(),
+                            },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            println!("{}", json!({"error":"no eligible job"}));
+                            continue;
+                        }
+                        let active = db.local.current().await?;
+                        let key = active.control.active.unwrap();
                         let raw:Option<String>=sqlx::query_scalar("SELECT value FROM records WHERE epoch=? AND store='queue_meta' AND key=?").bind(active.epoch).bind(&key).fetch_optional(&db.local.readers).await?;
-                        if let Some(raw)=raw{metadata=enc_state::queue::scheduler::plain(&serde_json::from_str(&raw)?);}
-                        claimed=Some(key.clone());media=media.for_job(key);
+                        if let Some(raw) = raw {
+                            metadata =
+                                enc_state::queue::scheduler::plain(&serde_json::from_str(&raw)?);
+                        }
+                        claimed = Some(key.clone());
+                        media = media.for_job(key);
                     }
-                    media_task=Some(tokio::spawn(async move{
-                        let (recipe,opts)=enc_v3::encode::from_metadata(&metadata)?;
-                        enc_v3::encode::execute_observed(&directory,recipe,Some(&opts),Some(&media)).await
+                    media_task = Some(tokio::spawn(async move {
+                        let (recipe, opts) = enc_v3::encode::from_metadata(&metadata)?;
+                        enc_v3::encode::execute_observed(
+                            &directory,
+                            recipe,
+                            Some(&opts),
+                            Some(&media),
+                        )
+                        .await
                     }));
                     json!({"started":true})
                 }
@@ -221,8 +248,19 @@ async fn main() -> Result<()> {
         } else if line == "local-encode-status" {
             if media_task.as_ref().is_some_and(|job| job.is_finished()) {
                 let result = media_task.take().unwrap().await?;
-                if let Some(key)=claimed.take()&&h.control.active.as_ref()==Some(&key){
-                    mutate(&mut db,&web,if result.is_ok(){Action::Deliver{key}}else{Action::Release{key}}).await?;
+                if let Some(key) = claimed.take()
+                    && h.control.active.as_ref() == Some(&key)
+                {
+                    mutate(
+                        &mut db,
+                        &web,
+                        if result.is_ok() {
+                            Action::Deliver { key }
+                        } else {
+                            Action::Release { key }
+                        },
+                    )
+                    .await?;
                 }
                 json!({"done":true,"ok":result.is_ok()})
             } else {
@@ -279,12 +317,18 @@ async fn allow_queue_writes(
             "/api/queue/drain"
                 | "/api/queue/dedup"
                 | "/api/ops/clear_logs"
-                | "/api/ops/cleanup" | "/api/ops/tracemalloc" | "/api/settings/nsfw-test" | "/api/studio/plan"
+                | "/api/ops/cleanup"
+                | "/api/ops/tracemalloc"
+                | "/api/settings/nsfw-test"
+                | "/api/studio/plan"
                 | "/api/ops/clear_errors"
                 | "/api/ops/host_health/reset"
                 | "/api/encode/pause"
                 | "/api/encode/resume"
-                | "/api/encode/cancel" | "/api/queue/configure" | "/api/settings" | "/api/settings/profile"
+                | "/api/encode/cancel"
+                | "/api/queue/configure"
+                | "/api/settings"
+                | "/api/settings/profile"
                 | "/api/backup/restore"
                 | "/api/queue/upload_aux"
                 | "/api/queue/probe_url"

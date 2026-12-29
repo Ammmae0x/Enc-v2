@@ -106,6 +106,9 @@ WAVE9_TIER1_MIRROR_DOMAINS: tuple[str, ...] = tuple(
     """.split()
 )
 
+# Live-verified Wave 10 official redirecting mirrors of Tier 1 networks.
+WAVE10_TIER1_MIRROR_DOMAINS: tuple[str, ...] = ("youporngay.com",)
+
 # Tier 1: Primary tube networks & regional/mobile mirrors (built-in yt-dlp + hardened profiles).
 TIER1_TUBE_DOMAINS: tuple[str, ...] = (
     *"""
@@ -131,6 +134,7 @@ TIER1_TUBE_DOMAINS: tuple[str, ...] = (
     xnxx111.com xnxx114.com xnxx115.com xnxx116.com youporn.tube
     """.split(),
     *WAVE9_TIER1_MIRROR_DOMAINS,
+    *WAVE10_TIER1_MIRROR_DOMAINS,
 )
 
 # Live-verified Wave 9 non-KVS adult tube domains and flat mirrors.
@@ -617,6 +621,31 @@ TIER2_TUBE_DOMAINS: tuple[str, ...] = (
     zoig.com zporn.info zteenporn.com erothots.co erothots.is
     """.split(),
     *WAVE9_TIER2_DOMAINS,
+    # Live-verified Wave 10 non-KVS global/Arabic adult tube domains and flat mirrors.
+    *"""
+    13porno.com 2005porn.com 21porner.com 44porno.com allpornhere.com alpenrammler.com
+    alyporn.com amateurgirlfriendporn.net analpetiteass.com arabxn.watch asex.nl
+    azeraseks.online bbwgfporn.com bbwlesbianporn.com blackpornmovies.org bodyxcapes.com
+    britishporn.site bukkakefreeporn.com chubbyfreeporn.com clitlickinglesbianporn.com
+    colonized.net cuckold.red cumshotporntubez.com deporno.net desipapa.cam dollface.video
+    ebonypornmovies.org erotikaweb.hu erotikaweb.net fairytailporn.com fak.xxx fapfans.net
+    filmeporno.tv filmepornox.org filmesporno.net.br filmexxl.org filmexxx.mobi fkbae.com
+    fkbae.to footfetish.kim footjobporntubez.com freeporn.us freesexonvideo.com fucked.tv
+    gayfuror.com gayguyporn.org gaymobilepornvideos.com gayplace.com gayporncartoon.com
+    gaypornformobile.com gayporntwink.org gaysource.com gayxxxtube.de girlfriendpornhd.com
+    grandmaporn.net gratispornosites.nl greekpornovideos.com groupfreeporn.com gtsporn.com
+    gymporn.top hdpornh.com hentai.movie hentaivideos.net hornyraw.com hornywombat.pro
+    hotwife.red house-porn.com igayporn.tv ingyenporno.tv japanies.red javporn24.com
+    jerkporn.top kanaalxxx.nl kosexy.com lesb8.com milfxporn.net mixxxtv.com mobilepartyporn.com
+    moozporn.com nepalisex.one nochesporno.com nylonporntubez.com oiporno.mobi oneporn.mobi
+    onlynuas.com onporno.net pisulis.life pornafilm.de pornmixer.org pornocalcinha.com
+    pornodom.top pornofilmek.tv pornopeak.net pornorusi.org pornwitch.com povbj.com
+    premiumhd.net pussypornhd.com qttube.com racktube.com rimporn.top rummp.com sexalarab.me
+    sexarab.art sexarab.me sexarab.vip sexfilmy9.pl sexpunt.nl sexxxvampires.com sexybunny.cc
+    sluts.kim streetmeatasia.com szexbook.hu szexvideok.me transexporno.com transxxxtube.com
+    transxxxtube.de uflashporn.com videosdesexo.com.br wifewantstoplay.com xaoxoi.com xvds.mobi
+    xxdesire.com xxxarab.org xxxx.click xyzmilfs.com yyporn.net
+    """.split(),
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -699,6 +728,12 @@ TIER3_KVS_DOMAINS: tuple[str, ...] = (
     camwhoresbay.sex xxbrits.com xxbrits.tv
     """.split(),
     *WAVE9_TIER3_DOMAINS,
+    # Live-verified Wave 10 KVS (kt_player) adult tube domains.
+    *"""
+    animehentaixhub.com animeporn.best asiansgif.com camstank.com doublegif.com gayxhub.com
+    gayxxxworld.com javcalientexhub.com javmix.com jopaonline.mobi latinagif.com mengem.com
+    nenyda.com nezyda.com nuderole.com trannygem.com youxxxtube.de
+    """.split(),
 )
 
 # Tier 4: Short-form clip, GIF-to-video, mainstream, open-video & social video hosts.
@@ -1218,6 +1253,10 @@ TIER4_SOCIAL_DOMAINS: tuple[str, ...] = tuple(
     pinterest.fr pinterest.ie pinterest.it pinterest.jp pinterest.nl pinterest.nz
     pinterest.ph pinterest.pt pinterest.ru sfba.social sooplive.co.kr techhub.social
     vimeopro.com watch.owncast.online
+    aljazeera.com asharq.com bnt.bg br.de camara.leg.br ccma.cat cgtn.com cultura.uol.com.br
+    ebc.com.br emaratalyoum.com ertflix.gr euronews.com euronews.info euronews.net euronews.org
+    fuyin.tv mdr.de moviepilot.de retroflix.org ruv.is skynewsarabia.com trtworld.com
+    tv2lorry.dk tvcultura.com.br wdr.de
     """.split()
 )
 
@@ -1316,6 +1355,25 @@ WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS = (
     "videos.cern.ch",
 )
 
+# Wave 10 live-verified public federated PeerTube instances (non-NSFW, magic-byte verified).
+WAVE10_PEERTUBE_DOMAINS: tuple[str, ...] = ("peertube.semweb.pro",)
+
+# Wave 10 live-verified legal public TV, community radio, open-source & indie Owncast HLS instances.
+WAVE10_OWNCAST_DOMAINS: tuple[str, ...] = tuple(
+    """
+    admin.mcoctv.us arena.bawnet.io leighton.prcht.host live.anna.nyc live.beat-zentrale.de
+    live.bollenstreekomroep.nl live.gmpclive.com live.iolambc.com live.junglekitten.nl
+    live.omroepnet.nl live.rokjok.fm live.smittystream.com live.thegummiway.com
+    liverobradio204.com online.geyetv.com otcs.minuspoint.com owncast.leshkov.su
+    owncast.zalasur.media owncast3.zuidwest.cloud rtv.opensalerno.it sheridanmedia.tv
+    stream.cosigo.io stream.flash-radio.de stream.ijmond360.it stream.kdlc.click
+    stream.schwwaaa.net stream.unusualart.net streamlive.ntrx.top telebulbo.sinistraverso.org
+    tv.channel62online.com tv.kittiwake-radio.eu tv.nilustv.com tv.sleutelstad.nl
+    tvrestaurandovidas.ovalcast.com video.lpam.be video.noderunnersradio.com watch.chiptune.fm
+    watch.stevensonmediagroup.ca watch.vapor.fm
+    """.split()
+)
+
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
 TIER5_FILEHOST_DOMAINS = (
     *GOFILE_DOMAINS,
@@ -1339,6 +1397,9 @@ TIER5_FILEHOST_DOMAINS = (
     *WAVE8A_OWNCAST_DOMAINS,
     *WAVE8A_MEDIACMS_DOMAINS,
     *WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS,
+    # Live-verified Wave 10 expansion (PeerTube, Owncast)
+    *WAVE10_PEERTUBE_DOMAINS,
+    *WAVE10_OWNCAST_DOMAINS,
 )
 
 BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
@@ -1856,6 +1917,12 @@ _MIRROR_MAP: dict[str, str] = {
     xorgasmo.net=xorgasmo.com xtapes.to=pornhub.com xtorjack.cc=xtorjack.me
     xvideoshd.tv=pornhd.sex xxx-gay.club=xxxi.porn xxxperuana.com=inxxx.com
     xyi.mobi=rusoska.com youpornos.tv=youporn.com yourporno.co=youporn.com
+    arabxn.watch=shofsex.com ccma.cat=3cat.cat erotikaweb.net=erotikaweb.hu
+    euronews.info=euronews.com euronews.net=euronews.com euronews.org=euronews.com
+    fkbae.com=fkbae.to gayfuror.com=superporn.com house-porn.com=house.porn
+    sexalarab.me=sexarab.art sexarab.me=sexarab.art sexfilmy9.pl=sexvideo9.com
+    transxxxtube.com=transxxxtu.be tvcultura.com.br=cultura.uol.com.br
+    youporngay.com=youporn.com
     """.split()),
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
@@ -2173,6 +2240,17 @@ _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("pornooblako.space", "tier2_tube", "https://vip.pornooblako.space"),
     ("pussiesgif.com", "tier3_kvs", "https://pussiesgif.com"),
     ("xmoviesforyou.top", "tier2_tube", "https://xmoviesforyou.top"),
+    # Wave 10 live-verified Referer/Origin-required hosts (empirical With-vs-Without probe; all sustained rc=4)
+    ("asiansgif.com", "tier3_kvs", "https://asiansgif.com"),
+    ("doublegif.com", "tier3_kvs", "https://doublegif.com"),
+    ("hentai.movie", "tier2_tube", "https://hentai.movie"),
+    ("javcalientexhub.com", "tier3_kvs", "https://javcalientexhub.com"),
+    ("latinagif.com", "tier3_kvs", "https://latinagif.com"),
+    ("nenyda.com", "tier3_kvs", "https://nenyda.com"),
+    ("nezyda.com", "tier3_kvs", "https://nezyda.com"),
+    ("pornwitch.com", "tier2_tube", "https://pornwitch.com"),
+    ("streetmeatasia.com", "tier2_tube", "https://streetmeatasia.com"),
+    ("youxxxtube.de", "tier3_kvs", "https://youxxxtube.de"),
 )
 _REQUIRED_REFERER_MAP: dict[str, tuple[str, str]] = {
     _d: (_t, _o) for _d, _t, _o in _REQUIRED_REFERER_POLICIES
@@ -2652,8 +2730,8 @@ for _live_dom in (
 ):
     _POLICY_MAP[_live_dom] = _LIVE_VOD_HLS_POLICY
 _POLICY_MAP["cam4.com"] = _ADULT_CAM_HLS_POLICY
-# Wave 8a live-verified public Owncast and Brighteon HLS hosts capped safely at rc=2, cf=4.
-for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, "brighteon.com"):
+# Wave 8a & Wave 10 live-verified public Owncast and Brighteon HLS hosts capped safely at rc=2, cf=4.
+for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, *WAVE10_OWNCAST_DOMAINS, "brighteon.com"):
     _POLICY_MAP[_t5_hls_dom] = _TIER5_HLS_POLICY
 # Sustained benchmarks for dynamic-origin hosts:
 # fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
@@ -2726,6 +2804,11 @@ _POLICY_MAP["xmoviesforyou.top"] = HostPolicy(
     origin="https://xmoviesforyou.top",
     throttle_backoff_s=2.0,
 )
+# Wave 10 live-verified no-Referer HLS overrides (HTTP 200 without Referer vs 403 with; sustained rc=4).
+_TIER2_NO_REF_POLICY = HostPolicy(tier="tier2_tube", range_connections=4, concurrent_fragments=4)
+_POLICY_MAP["kosexy.com"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["milfxporn.net"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["sexybunny.cc"] = _TIER2_NO_REF_POLICY
 _POLICY_MAP["archive.org"] = _ARCHIVE_POLICY
 _POLICY_MAP["erome.com"] = _EROME_POLICY
 for _d in PMVHAVEN_DOMAINS:

@@ -343,8 +343,9 @@ def test_p9_has_a_measured_1080p_admission_range(crf, lp, floor):
         assert lower_measured_av1_parallelism(cmd, HD) is None
 
 
-@pytest.mark.parametrize("profile", [UHD, PORTRAIT_UHD, dict(HD, fps=60),
-                                     dict(HD, vcodec="hevc"), dict(HD, bit_depth=10)])
+@pytest.mark.parametrize("profile", [dict(UHD, vcodec="h264"), dict(PORTRAIT_UHD, vcodec="hevc"),
+                                     dict(HD, fps=60), dict(HD, vcodec="hevc"),
+                                     dict(HD, bit_depth=10)])
 def test_p9_lower_floor_is_not_inferred_for_unmeasured_sources(profile):
     cmd = command(2, 38)
     cmd[cmd.index("-preset") + 1] = "9"
@@ -364,3 +365,46 @@ async def test_p9_late_lp_reduction_preserves_crf_and_preset(monkeypatch):
             assert admitted == lower_measured_av1_parallelism(cmd, HD)
         assert ctx.decisions["ram_minimum_bytes"] == 512 * MIB
         assert ctx.decisions["ram_lp"] == 1
+
+
+UHD10 = dict(UHD, pix_fmt="yuv420p10le", bit_depth=10)
+
+
+@pytest.mark.parametrize("profile,preset,crf,floors", [
+    (UHD, "9", 38, (640, 768)),
+    (PORTRAIT_UHD, "9", 38, (400, 512)),
+    (UHD10, "8", 40, (768, 896)),
+    (UHD10, "9", 38, (768, 896)),
+])
+@pytest.mark.parametrize("lp", [1, 2])
+def test_measured_uhd_p9_and_ten_bit_have_conservative_admission(profile, preset, crf, floors, lp):
+    cmd = command(lp, crf)
+    cmd[cmd.index("-preset") + 1] = preset
+    old = cmd.copy()
+    assert measured_scaled_av1_floor(cmd, profile) == floors[lp - 1] * MIB
+    assert cmd == old
+    if lp == 2:
+        reduced = lower_measured_av1_parallelism(cmd, profile)
+        assert measured_scaled_av1_floor(reduced, profile) == floors[0] * MIB
+        assert reduced[reduced.index("-preset") + 1] == preset
+        assert reduced[reduced.index("-crf") + 1] == str(crf)
+
+
+@pytest.mark.asyncio
+async def test_uhd_ten_bit_does_not_launch_below_conservative_lp1_floor(monkeypatch):
+    ctx = context()
+    cmd = command(1, 40)
+    samples = [memory(700), memory(730)]
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: samples.pop(0))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(dl_helpers, "hold_background_prefetch", hold)
+        retry = AsyncMock(return_value=True)
+        patch.setattr(execution.tc, "schedule_retry", retry)
+        async with execution._admit_measured_av1(ctx, cmd, UHD10) as admitted:
+            assert admitted is None
+        retry.assert_awaited_once()
+        assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map

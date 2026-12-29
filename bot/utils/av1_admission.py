@@ -104,7 +104,7 @@ _MIB = 1024**2
 
 
 def measured_scaled_av1_floor(cmd, profile):
-    """Recognize the exact, measured 8-bit 1080p/UHD to 10-bit 720p AV1 path.
+    """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
     Process RSS on the pinned build ranged from ~350 MiB (1080p LP1)
     to ~533 MiB (UHD LP2). Include headroom for allocation growth and
@@ -119,13 +119,19 @@ def measured_scaled_av1_floor(cmd, profile):
     geometry = (width, height)
     if geometry not in ((1920, 1080), (3840, 2160), (2160, 3840)):
         return None
-    if profile.get("vcodec") not in ("h264", "hevc") or profile.get("pix_fmt") != "yuv420p":
+    source_codec = profile.get("vcodec")
+    depth = profile.get("bit_depth")
+    deep_uhd = (
+        geometry == (3840, 2160) and source_codec == "hevc"
+        and profile.get("pix_fmt") == "yuv420p10le" and depth in (None, 10)
+    )
+    if not deep_uhd and (
+        source_codec not in ("h264", "hevc")
+        or profile.get("pix_fmt") != "yuv420p" or depth not in (None, 8)
+    ):
         return None
     # The portrait downscale was measured from H.264, not HEVC.
-    if geometry == (2160, 3840) and profile.get("vcodec") != "h264":
-        return None
-    depth = profile.get("bit_depth")
-    if depth not in (None, 8):
+    if geometry == (2160, 3840) and source_codec != "h264":
         return None
     fps = profile.get("fps")
     if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
@@ -141,15 +147,24 @@ def measured_scaled_av1_floor(cmd, profile):
     # All measured landscape CRFs 34–42 had similar allocation, and
     # ordinary content tuning can move the chosen CRF by one or two.
     # Preserve the selected quality value; only the admission range changes.
-    crfs = {"38", "39", "40"} if geometry == (2160, 3840) else {str(q) for q in range(34, 43)}
+    crfs = (
+        {str(q) for q in range(38, 43)}
+        if deep_uhd else {"38", "39", "40"} if geometry == (2160, 3840)
+        else {str(q) for q in range(34, 43)}
+    )
     quality = values("-crf")
     preset = values("-preset")
     if preset == ["9"]:
-        # P9/CRF38 was also measured on 1080p H.264 at 24–30 fps
-        # over 60 seconds. Preserve the user's CRF (including ordinary
-        # sample-tuning deltas), but don't extrapolate the lower memory
-        # requirement to an unverified source geometry or codec.
-        if geometry != (1920, 1080) or profile.get("vcodec") != "h264":
+        # P9/CRF38 has a one-minute 1080p H.264 measurement, plus
+        # shorter neutral UHD HEVC 8/10-bit and portrait H.264 tests.
+        # The latter retain conservative UHD margins; no lower boost
+        # threshold is inferred for those sources.
+        measured_codecs = {
+            (1920, 1080): "h264",
+            (3840, 2160): "hevc",
+            (2160, 3840): "h264",
+        }
+        if source_codec != measured_codecs[geometry]:
             return None
         crfs = {str(q) for q in range(36, 42)}
     elif preset != ["8"]:
@@ -198,7 +213,12 @@ def measured_scaled_av1_floor(cmd, profile):
     if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
-    if preset == ["9"]:
+    if deep_uhd:
+        # 10-bit UHD decoder surfaces increased the P8 test peak to
+        # ~546 MiB at LP1 and ~627 MiB at LP2. P9 was lower, but use the
+        # same cushion until longer UHD runs establish a tighter bound.
+        return (768, 896)[lp - 1] * _MIB
+    if preset == ["9"] and geometry == (1920, 1080):
         # Peak ~270 MiB (LP1) and ~421 MiB (LP2) in the one-minute
         # synthetic comparison. Keep >200 MiB of additional headroom.
         return (512, 640)[lp - 1] * _MIB

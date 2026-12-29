@@ -57,7 +57,13 @@ def av1_probe_memory_floor(argv, profile):
         # The measured native-UHD SVT build exceeded 1.2 GiB even for
         # a one-second input. An optional sample is not worth that risk.
         raise RuntimeError("AV1 sample skipped: native/high-resolution geometry exceeds verified probe budget")
-    if out_w * out_h > 1280 * 720:
+    depth = profile.get("bit_depth")
+    fmt = str(profile.get("pix_fmt") or "").lower()
+    high_bit_depth = (type(depth) is int and depth > 8) or (
+        fmt not in ("nv12", "nv21") and any(n in fmt for n in ("10", "12", "14", "16"))
+    )
+    if out_w * out_h > 1280 * 720 or (w * h > 1920 * 1080 and high_bit_depth):
+        # 10-bit UHD decoding costs more even when the output is only 720p.
         return 768 * _MIB
     return (512 if w * h <= 1920 * 1080 else 640) * _MIB
 

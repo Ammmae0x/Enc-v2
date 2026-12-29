@@ -288,3 +288,14 @@ An end-to-end local lab harness then used the research modules together: high/lo
 | H2648 1080p30 90s mixed contrast | 1/5 | 19.578 | rejected by 2 weak frames; locally improved mean/window scores alone would hide the loss |
 
 All tested independent reference and encoded PTS checks passed prior to metric computation. For H2648, low extreme 35s selection revealed weak frames at the first test; the full baseline comparison was already known to exhibit 136 weak frames. Peak individual process RSS across the harness ranged roughly 361–372 MiB (369–381 thousand KiB); this excludes bot state, page cache and other processes and is not Railway headroom. The positive control's total measured overhead implies an optimistic break-even about 575s (~9.6 minutes), not a promise of amortization in production. A research result must not auto-enable AV1; no deployment or merge.
+
+### Probe cost and throughput: falsifying optimistic extrapolation
+
+Sequential same-host paired encodes at 4/8/12s from one fixed anchor on each of two neutral controls, followed by a full-source repeat with exact full-output byte sizes matching prior results and paired normalized PTS. No concurrent lab processes. Compare measured wall seconds saved per media second and the simple 4→12s differential slope (attempts to remove fixed startup overhead) to actual repeated full-encode savings.
+
+| Source | 4s saving/media s | 8s | 12s | 4→12s slope | Full observed saving/media s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| slow45 | .3875 | .1129 | .2894 | .2404 | .1756 (33.268→25.367s) |
+| fractal36 | .3145 | .3262 | .3375 | .3490 | .2586 (39.140→29.830s) |
+
+Both slopes overestimate full throughput savings by ~35–37%; the raw four-second slow45 estimate overstates by 121%. Even measuring several lengths does not provide a validated lower bound. Different local scene complexity and startup/scheduling variance remain confounded. The repeated slow45 result preserves exact 9,115,998/8,805,577-byte outputs and gives 23.7% faster encode, while fractal36 still fails the size gate regardless of its 23.8% speed. Probe overhead estimates and break-even durations must remain explicitly optimistic, not activation criteria; do not use a one-sample speed estimate to promise whole-video performance. New experiments should use structurally diverse held-out sources and conservative duration/overhead accounting without claiming general guarantees. No production changes.

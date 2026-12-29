@@ -270,3 +270,21 @@ The draft now includes `docs/research/research_av1_pts_witness.py` and its stand
 - The bounded witness on the 3-hour synthetic hidden-motion concat selected 96 timestamps at 2235s, matching the original 60s clip witness at 15s exactly; 957.383ms elapsed (Python peak 14,080KiB, child peak 53,384KiB). A sample 10s before the end also returned 96 timestamps in 314.625ms. Temporary long container removed. This is an independent timestamp scan, not a full long encode.
 - A generated 36s single-long-GOP source requesting a late sample was rejected because decoded pre-roll exceeded the 30s span cap. Missing/invalid coverage is a fallback, not a score.
 - Twelve new offline unit cases passed; combined planner+witness suite **26/26** local tests, exact file readback from draft. Run `python3 -m unittest discover -s docs/research -p 'test_research_av1_*.py' -v`. Both are research tools, not imported into the bot. Hosted CI is separately measured. Need further independent quality comparison with tightly qualified direct-seek references and conservative pipeline memory admission before any suggested runtime integration.
+
+### Integrated neutral probe study: planner → witness → direct encode → strict evidence
+
+The research-only `docs/research/research_av1_sample_gate.py` now checks independently qualified source/output timestamps, exact complete 4s integer-CFR 24/30fps sample cadence, finite metrics, no >2 VMAF-loss frames, nonnegative worst one-second VMAF/SSIM/PSNR-Y deltas, complete unique bounded sample coverage, aggregate output bytes no larger, and measured aggregate sample encode time lower. Missing/incomplete evidence is inconclusive, a genuine local failure rejects immediately, and even complete success is labelled `sampled_thresholds_passed_not_admitted`. VFR/unknown FPS remains unqualified here despite the witness's demonstrated timestamp support. No production memory admission or codec selection is implemented. Eleven new unit cases passed; 37 combined planner/witness/gate tests passed locally, and both new files read back exactly in the draft.
+
+An end-to-end local lab harness then used the research modules together: high/low extrema first according to deviation from median packet window, direct seek instead of FFV1, independent bounded decoded PTS witness, separate filtered reference cadence check, strict output PTS verification with actual mux timebase, sequential single-thread-decode quality evaluation (n_subsample=1), and early rejection. Wall time includes all scanner/witness/reference/encode/metric work and Python overhead. Known full-source outcomes were already measured; no claim of blinded or universal predictive accuracy.
+
+| Neutral control | Samples tested / planned | Total local probe wall s | Result |
+| --- | ---: | ---: | --- |
+| slow45 HEVC10 | 5/5 | 70.338 | sampled thresholds passed, not admitted; 3,820,835 vs 4,020,265 bytes, 12.730 vs 17.023 s sampled encode time, zero weak frames |
+| grid60 HEVC10 | 1/5 | 10.376 | rejected by local quality |
+| motion36 HEVC10 | 1/4 | 15.530 | rejected by local quality |
+| mixed60 HEVC10 | 1/5 | 16.284 | rejected by local quality |
+| hiddenlow60 HEVC10 | 1/5 | 11.192 | rejected by local quality |
+| fractal36 HEVC10 holdout | 5/5 | 90.076 | rejected by aggregate bytes (11,044,923 vs 8,887,177), despite quality thresholds passing |
+| H2648 1080p30 90s mixed contrast | 1/5 | 19.578 | rejected by 2 weak frames; locally improved mean/window scores alone would hide the loss |
+
+All tested independent reference and encoded PTS checks passed prior to metric computation. For H2648, low extreme 35s selection revealed weak frames at the first test; the full baseline comparison was already known to exhibit 136 weak frames. Peak individual process RSS across the harness ranged roughly 369–381 MiB; this excludes bot state, page cache and other processes and is not Railway headroom. The positive control's total measured overhead implies an optimistic break-even about 575s (~9.6 minutes), not a promise of amortization in production. A research result must not auto-enable AV1; no deployment or merge.

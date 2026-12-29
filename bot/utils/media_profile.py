@@ -588,8 +588,12 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
         return None
     if streams[0].get("sample_aspect_ratio") not in (None, "1:1", "N/A"):
         return None
+    from bot.utils.av1_admission import is_hd_hevc10_bt709_source
+
     geometry = (profile.get("width"), profile.get("height"))
     codec, pix, depth = profile.get("vcodec"), profile.get("pix_fmt"), profile.get("bit_depth")
+    deep_hd = is_hd_hevc10_bt709_source(profile)
+
     def unchanged_stock(preset_name):
         entry, builtin = loaded.get(preset_name), builtins.get(preset_name)
         return (isinstance(entry, dict) and isinstance(builtin, dict) and not entry.get("custom")
@@ -643,6 +647,27 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
                 ),
             },
         ]
+    elif deep_hd:
+        if fps < 29.9:
+            return None
+        name = "av1_railway720_hq_lowmem"
+        reason = (
+            "Quality-oriented option for measured 1080p BT.709 HEVC10 near 30fps; "
+            "LP1 uses less RAM. Compare size and fidelity on the actual source."
+        )
+        comparison = (
+            "60s repeated neutral LP1: 42% less time, 2.8% smaller than x265, "
+            "mean VMAF 95.76 vs 94.60; no sampled frame lost >2 VMAF points. "
+            "30s independent test: 5.6% larger, 2/150 sampled frames lost >2 points."
+        )
+        choices = [{
+            "preset": "av1_railway720_fast", "crf": 38, "label": "Speed",
+            "comparison": (
+                "60s repeated neutral LP1: 49% less time, 9.6% smaller, "
+                "but 15/300 sampled frames lost >2 VMAF points. "
+                "30s test: 9/150 such losses. LP2 uses more RAM."
+            ),
+        }]
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
         reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."
         comparison = "60s neutral test: 18% less encode time, 34% smaller, higher mean VMAF at LP1."
@@ -680,10 +705,15 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
             "not a production prediction or every-frame quality guarantee."
         ),
     }
-    if geometry == (1920, 1080):
+    if geometry == (1920, 1080) and codec == "h264":
         result["caveat"] += (
             " An independent 24fps 1080p fixture had lower mean and per-frame VMAF "
             "at P8/40, P9/38 and P8/38; compare quality on the actual source before switching."
+        )
+    elif deep_hd:
+        result["caveat"] += (
+            " HEVC10 results are from two neutral near-30fps fixtures, including one repeated clip; "
+            "compare quality and size on the actual source before switching."
         )
     other_presets = [item for item in choices if unchanged_stock(item["preset"])]
     if other_presets:

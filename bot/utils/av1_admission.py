@@ -255,7 +255,7 @@ def single_av1_video_output(after, profile):
     return True
 
 
-def _hd_hevc10_sdr_source(profile):
+def is_hd_hevc10_bt709_source(profile):
     """Recognize the measured landscape 10-bit BT.709 HEVC source family."""
     if not isinstance(profile, dict):
         return False
@@ -300,7 +300,7 @@ def measured_scaled_av1_floor(cmd, profile):
         geometry == (3840, 2160) and source_codec == "av1"
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
     )
-    deep_hd = _hd_hevc10_sdr_source(profile)
+    deep_hd = is_hd_hevc10_bt709_source(profile)
     if not deep_uhd and not av1_uhd and not deep_hd and (
         source_codec not in ("h264", "hevc")
         or profile.get("pix_fmt") != "yuv420p" or depth not in (None, 8)
@@ -519,7 +519,7 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
     available = small_cgroup_av1_headroom(memory)
     # Adding a foreground HEVC10 HD safety gate does not opt this newly
     # measured source family into additional full-length quality retries.
-    if _hd_hevc10_sdr_source(profile):
+    if is_hd_hevc10_bt709_source(profile):
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"
     floor = measured_scaled_av1_floor(cmd, profile)
     if floor is None:

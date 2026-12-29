@@ -471,6 +471,11 @@ larger than x265 and two of 150 samples lost more than two points.
 P9/38 LP1 took 76.1s, 7.25 MB, mean VMAF 94.87 on the 60s fixture,
 but 15 of 300 sampled frames lost over two points. Neither is a
 universal quality-equivalent replacement; retain x265 when necessary.
+For the verified near-30fps BT.709 1080p HEVC10 source, Media Inspector
+offers HQ lower RAM as the quality-oriented option and Fast as the
+speed-focused alternative, with the adverse size/per-frame findings shown
+alongside the favorable measurements. It does not apply either preset or
+extrapolate this advice to unverified color metadata, HDR or other cadence.
 
 The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
 about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,

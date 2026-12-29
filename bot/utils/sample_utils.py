@@ -1662,6 +1662,24 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
         f"<b>Source:</b> <code>{html_escape(hbs(report['source_size']) if report['source_size'] else 'Unknown')}</code>",
         "<i>(Projected full sizes typically vary ±15–20% by scene complexity.)</i>",
     ]
+    # The worker already records encode-only elapsed time. Surface it
+    # separately from size predictions and avoid a misleading job ETA.
+    sample_duration = report.get("sample_duration")
+    speed_rows = []
+    if type(sample_duration) in (int, float) and math.isfinite(sample_duration) and sample_duration > 0:
+        for row in report["results"]:
+            elapsed = row.get("elapsed_s")
+            if type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed > 0:
+                speed = sample_duration / elapsed
+                if math.isfinite(speed):
+                    speed_rows.append(f"CRF {row['crf']}: {elapsed:.1f}s · {speed:.2f}x")
+    if speed_rows:
+        lines.extend([
+            "",
+            "<b>Sample encode speed:</b>",
+            "<code>" + html_escape("\n".join(speed_rows)) + "</code>",
+            "<i>Measured for the sample; excludes sample preparation, not a full-job ETA.</i>",
+        ])
     return "\n".join(lines)
 
 

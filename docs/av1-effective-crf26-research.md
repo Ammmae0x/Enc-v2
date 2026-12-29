@@ -133,3 +133,13 @@ Independent 60-second native 720p24 HEVC10 low-complexity, full-cadence gradient
 | P9 Q34.25 tune4 QPC2 | 19.275 | 24.191 | 270,072 | 956,293 | 97.599202 | .999431 | 38/30/54 |
 
 Despite about 39% faster encodes, both fail size (+38.7% and +30.9%) and mean/window fidelity. The earlier 45-second result clearly does **not** generalize to all native HEVC10 720p24 sources. A third distinct full-cadence moving-object control will test the higher-complexity source family, not establish a bitrate admission threshold from two clips. Keep x265 fallback; no broad preset admission change.
+
+Third 36-second native 720p24 HEVC10 full-cadence moving-object/contrast/grain fixture (21,728,211 bytes input, SHA256 `815ce20ab7745e103dc8e135173b94fbc4a89d3d9caf6cf6d8259160a1a93d77`), all 864 PTS matched:
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | VMAF | SSIM | Loss >2 frames | Negative VMAF/PSNR/SSIM windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265 CRF26 | 29.275 | 56.000 | 391,076 | 9,093,047 | 96.141496 | .998558 | 0 | 0/0/0 |
+| P9 Q36 tune4 | 24.528 | 28.538 | 278,856 | 9,382,420 | 96.723407 | .998626 | 43 | 1/27/11 |
+| P9 Q34.25 tune4 QPC2 | 26.287 | 30.505 | 278,096 | 10,000,903 | 97.103371 | .998824 | 15 | 0/6/0 |
+
+Q36 is 16.2% faster, 28.7% lower RSS, but 3.18% larger; QPC2 is 10.2% faster, 28.9% lower RSS, 9.98% larger. Both fail the byte/frame-tail criteria. In particular higher input bitrate alone does not establish eligibility: the three distinct sources have materially different rate/distortion behavior. Next evaluate whether small representative sample probes predict full-encode outcomes reliably and account for their total overhead on long videos; do not extrapolate a new production rule solely from these synthetic examples.

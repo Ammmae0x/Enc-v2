@@ -753,3 +753,31 @@ def test_av1_private_preset_override_never_uses_smaller_boost_floor():
     )
     assert row["ram_launch_tier"] == "BALANCED"
     assert "preset=7" in result[result.index("-svtav1-params") + 1]
+
+
+@pytest.mark.parametrize("available,codec,fps,extra,tier,lp", [
+    (639, "h264", 30, "", "BALANCED", 1),
+    (640, "h264", 30, "", "BOOST", 2),
+    (704, "hevc", 30, "", "BALANCED", 1),
+    (704, "h264", 60, "", "BALANCED", 1),
+    (704, "h264", 30, ":tune=0", "BALANCED", 1),
+    (768, "h264", 60, "", "BOOST", 2),
+])
+def test_p9_fast_preset_lower_boost_floor_requires_exact_measured_path(available, codec, fps, extra, tier, lp):
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+    import shlex
+
+    cmd = shlex.split(BUILTIN_PRESETS["av1_railway720_fast"]["command"].format("in.mkv", "out.mkv"))
+    cmd[cmd.index("-svtav1-params") + 1] += extra
+    row = {}
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, src_codec=codec, src_fps=fps,
+        pix_fmt="yuv420p", bit_depth=8, cgroup_vcpus=2,
+        memory=dict(memory(), available_bytes=available * ram.MIB), decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_lp"] == lp
+    assert result[result.index("-crf") + 1] == "38"
+    assert result[result.index("-preset") + 1] == "9"
+    if tier == "BOOST":
+        assert row["ram_minimum_bytes"] == (640 if fps == 30 else 768) * ram.MIB

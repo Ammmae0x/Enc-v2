@@ -10,13 +10,16 @@ from bot.utils.preset_utils import BUILTIN_PRESETS, validate_preset_command
 from bot.workers.encoders.encode_cmd import apply_cgroup_tune
 
 
-@pytest.mark.parametrize(("name", "crf"), [("av1_railway720", "40"), ("av1_railway720_hq", "38")])
-def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf):
+@pytest.mark.parametrize(("name", "crf", "preset"), [
+    ("av1_railway720", "40", "8"), ("av1_railway720_hq", "38", "8"),
+    ("av1_railway720_fast", "38", "9"),
+])
+def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf, preset):
     template = BUILTIN_PRESETS[name]["command"]
     assert validate_preset_command(template)
     cmd = shlex.split(template.format("in.mkv", "out.mkv"))
     assert cmd[cmd.index("-c:v") + 1] == "libsvtav1"
-    assert cmd[cmd.index("-preset") + 1] == "8"
+    assert cmd[cmd.index("-preset") + 1] == preset
     assert cmd[cmd.index("-crf") + 1] == crf
     assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p10le"
     assert cmd[cmd.index("-c:a") + 1] == "copy"
@@ -32,7 +35,7 @@ def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf):
            "stat": {"anon": 100 * 1024**2, "file": 20 * 1024**2},
            "psi": {"some": {"avg10": 0}, "full": {"avg10": 0}}}
     tuned, _ = apply_cgroup_tune(cmd, src_width=1920, src_height=1080,
-                                 pix_fmt="yuv420p", bit_depth=8,
+                                 src_codec="h264", src_fps=30, pix_fmt="yuv420p", bit_depth=8,
                                  cgroup_vcpus=2, memory=mem)
     assert "lp=2:lookahead=10" in tuned
     conservative, _ = apply_cgroup_tune(cmd, src_width=3840, src_height=2160,
@@ -44,7 +47,8 @@ def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
                     reason="FFmpeg required")
-def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path):
+@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_fast"])
+def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path, name):
     ffmpeg = shutil.which("ffmpeg")
     available = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
                                check=True, capture_output=True, text=True, timeout=10)
@@ -57,7 +61,7 @@ def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path):
                     "-c:v", "ffv1", "-pix_fmt", "bgr0", "-c:a", "pcm_s16le",
                     "-threads", "1", str(source)],
                    capture_output=True, check=True, timeout=20)
-    cmd = shlex.split(BUILTIN_PRESETS["av1_railway720"]["command"].format(source, out))
+    cmd = shlex.split(BUILTIN_PRESETS[name]["command"].format(source, out))
     tuned, _ = apply_cgroup_tune(cmd, src_width=161, src_height=91,
                                  cgroup_mem_bytes=1024**3, cgroup_vcpus=2)
     subprocess.run(tuned, capture_output=True, check=True, timeout=25)

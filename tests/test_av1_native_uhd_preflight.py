@@ -19,7 +19,7 @@ def command(*extra, preset="6", pix="yuv420p10le", codec="libsvtav1"):
             "-pix_fmt", pix, *extra, "out.mkv"]
 
 
-@pytest.mark.parametrize("preset", ["6", "8"])
+@pytest.mark.parametrize("preset", ["6", "8", "9", "10"])
 @pytest.mark.parametrize("profile", [SOURCE, {"width": 2160, "height": 3840}])
 @pytest.mark.parametrize("extra", [
     [], ["-svtav1-params", "lp=1:lookahead=8"],
@@ -46,7 +46,7 @@ def test_native_uhd_10bit_svt_blocked_without_rewrite(preset, extra, profile):
     (command(), SOURCE, dict(MEMORY, source="host")),
     (command(codec="libx265"), SOURCE, MEMORY),
     (command(pix="yuv420p"), SOURCE, MEMORY),
-    (command(preset="10"), SOURCE, MEMORY),
+    (command(preset="7"), SOURCE, MEMORY),
     (command("-vf", "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"), SOURCE, MEMORY),
     (command("-vf", "crop=1280:720"), SOURCE, MEMORY),
     (command("-s:v", "1280x720"), SOURCE, MEMORY),
@@ -112,3 +112,113 @@ async def test_scaled_av1_guard_does_not_record_or_retire(monkeypatch):
             ctx, command("-vf", "scale=-2:720"), SOURCE)
         failure.assert_not_awaited()
         retire.assert_not_awaited()
+
+
+@pytest.mark.parametrize("profile,expr", [
+    (SOURCE, "scale=-2:2160"),
+    (SOURCE, "scale=3840:2160:flags=lanczos,hqdn3d=1.2:1.2:4:4"),
+    ({"width": 2160, "height": 3840}, "scale=-2:3840"),
+])
+def test_explicit_native_scale_is_not_mistaken_for_downscale(profile, expr):
+    cmd = command("-vf", expr, preset="8")
+    old = cmd.copy()
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY)
+    assert cmd == old
+
+
+@pytest.mark.parametrize("expr", [
+    "scale=-2:1080,hqdn3d=1.2:1.2:4:4",
+    "scale=-2:720:flags=lanczos",
+    "crop=1280:720,scale=3840:2160",
+    "scale=1920:1080,scale=3840:2160",
+])
+def test_downscaled_or_ambiguous_filter_still_not_blocked(expr):
+    assert native_uhd_av1_block_reason(command("-vf", expr, preset="8"), SOURCE, MEMORY) is None
+
+
+@pytest.mark.asyncio
+async def test_native_ladder_rung_is_stopped_before_encoder_allocation(monkeypatch):
+    from bot.workers.auto.transcode_ladder import apply_ladder_height_to_cmd
+
+    ctx = SimpleNamespace(decisions={}, msg_t=None, msg_p=None, op=None,
+                          queue_id="q", name="neutral", job_val=[], _id="j")
+    base = command("-vf", "scale=-2:720,hqdn3d=1.2:1.2:4:4", preset="8")
+    rung = apply_ladder_height_to_cmd(base, 2160, old_out="out.mkv", new_out="ladder.mkv")
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: MEMORY)
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=False))
+        failure, retire, launch = AsyncMock(), AsyncMock(), AsyncMock()
+        quiet = Mock()
+        patch.setattr(execution.tc, "record_failure", failure)
+        patch.setattr(execution.tc, "retire_job", retire)
+        patch.setattr(execution.tc, "_record_quiet_job_outcome", quiet)
+        patch.setattr(execution.tc, "execute_encode_with_fallback", launch)
+        result = await execution._encode_ladder_rung(ctx, rung, "ladder.mkv", 2160, SOURCE)
+        assert result == "preflight_stopped"
+        launch.assert_not_awaited()
+        failure.assert_awaited_once()
+        retire.assert_awaited_once()
+        quiet.assert_called_once_with(ok=False)
+
+
+@pytest.mark.asyncio
+async def test_1080_av1_ladder_rebudgets_previous_720p_boost(monkeypatch):
+    import shlex
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+    from bot.workers.auto.transcode_ladder import apply_ladder_height_to_cmd
+    from bot.workers.encoders.encode_cmd import apply_cgroup_tune
+
+    profile = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "bit_depth": 8, "fps": 30}
+    mem = dict(MEMORY, available_bytes=800 * 1024**2, pct=20,
+               stat={"anon": 100 * 1024**2, "file": 20 * 1024**2},
+               psi={"some": {"avg10": 0}, "full": {"avg10": 0}})
+    base = shlex.split(BUILTIN_PRESETS["av1_railway720"]["command"].format("in.mkv", "out.mkv"))
+    rung = apply_ladder_height_to_cmd(base, 1080, old_out="out.mkv", new_out="ladder.mkv")
+    ctx = SimpleNamespace(decisions={}, dl="in.mkv", _id="j", sender=None, sender_id=1, msg_t=None,
+                          op=None, input_duration=30)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: mem)
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        patch.setattr(execution.tc, "apply_cgroup_tune", lambda cmd, **kwargs: apply_cgroup_tune(
+            cmd, **kwargs, cgroup_vcpus=2, memory=mem))
+        launched = AsyncMock(return_value=(SimpleNamespace(is_cancelled=True),))
+        patch.setattr(execution.tc, "execute_encode_with_fallback", launched)
+        assert await execution._encode_ladder_rung(ctx, rung, "ladder.mkv", 1080, profile) == "cancelled"
+        actual = launched.call_args.kwargs["cmd"]
+        assert "lp=1:lookahead=8" in actual
+        assert actual[actual.index("-preset") + 1] == "8"
+        assert actual[actual.index("-crf") + 1] == "40"
+        assert actual[actual.index("-vf") + 1] == rung[rung.index("-vf") + 1]
+        assert ctx.decisions["ram_lp"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ladder_preflight_stopped_is_not_converted_into_generic_failure(tmp_path):
+    from bot.workers.auto.transcode_ladder import run_ladder_job
+
+    # This unit tests only status propagation, not media or ffprobe.
+    source = tmp_path / "source.mkv"
+    base_out = str(tmp_path / "out.mkv")
+    encode = AsyncMock(return_value="preflight_stopped")
+    deliver = AsyncMock()
+    checkpoint = Mock()
+    result = await run_ladder_job(
+        dl_path=str(source), requested_rungs=[2160, 720], src_height=2160,
+        base_cmd=command("-vf", "scale=-2:720"), base_out=base_out,
+        base_caption=None, encode_fn=encode, deliver_fn=deliver,
+        checkpoint_fn=checkpoint, completed_rungs=[720],
+    )
+    assert result["status"] == "preflight_stopped"
+    assert result["completed_rungs"] == [720]
+    assert result["all_done"] is False
+    encode.assert_awaited_once()
+    deliver.assert_not_awaited()
+    checkpoint.assert_not_called()
+
+
+def test_native_landscape_p10_is_included_after_measured_svt_clamp_to_p9():
+    reason = native_uhd_av1_block_reason(
+        command("-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=3", preset="10"),
+        SOURCE, MEMORY,
+    )
+    assert reason and "preset 10" in reason

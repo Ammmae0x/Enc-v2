@@ -240,6 +240,69 @@ async def _admit_measured_av1(ctx, cmd, profile):
         yield None
 
 
+async def _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, profile):
+    """Apply AV1 admission after ladder resolution overrides, not before."""
+    is_av1 = isinstance(rung_cmd, (list, tuple)) and "libsvtav1" in rung_cmd
+    profile = profile if isinstance(profile, dict) else {}
+    if is_av1:
+        if getattr(tc._bot, "shutting_down", False):
+            return "shutdown"
+        # The base 720p governor decision is invalid for a rewritten 1080p
+        # or UHD rung. Rebudget the real rung without modifying its quality.
+        if getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)):
+            try:
+                from bot.utils.av1_probe_admission import _sample_geometry
+
+                geometry = _sample_geometry(rung_cmd, profile)
+                output_geometry = ({"out_width": geometry[2], "out_height": geometry[3]}
+                                   if geometry is not None else {})
+                rung_cmd, note = await tc.asyncio.to_thread(
+                    tc.apply_cgroup_tune, rung_cmd,
+                    src_width=int(profile.get("width") or 0), src_height=int(profile.get("height") or 0),
+                    src_codec=profile.get("vcodec"), src_fps=profile.get("fps"),
+                    pix_fmt=profile.get("pix_fmt"), bit_depth=profile.get("bit_depth"),
+                    decisions=ctx.decisions, **output_geometry,
+                )
+                if note:
+                    tc.LOGS.info("[ladder] Rung %sp AV1 RAM bounds: %s", rung_h, note)
+            except (TypeError, ValueError, RuntimeError, OSError):
+                tc.LOGS.debug("[ladder] AV1 rung governor unavailable")
+        if await _reject_unsafe_native_av1(ctx, rung_cmd, profile):
+            return "preflight_stopped"
+
+    # The measured admission handles retry/retirement itself. Signal
+    # that result to the outer ladder so it doesn't report or retire twice.
+    async with _admit_measured_av1(ctx, rung_cmd, profile) as admitted:
+        if admitted is None:
+            return "preflight_stopped"
+        r_enc, *_ = await tc.execute_encode_with_fallback(
+            cmd=admitted,
+            dl=ctx.dl,
+            out=rung_out,
+            enc_id=ctx._id,
+            sender=ctx.sender,
+            sender_id=ctx.sender_id,
+            msg_t=ctx.msg_t,
+            op=ctx.op,
+            input_duration=ctx.input_duration,
+            stime=tc.time.time(),
+            **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+        )
+    if getattr(tc._bot, "shutting_down", False):
+        return "shutdown"
+    if r_enc.is_cancelled:
+        return "cancelled"
+    if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
+        val_ok, val_err = await tc.validate_output_file(
+            rung_out, input_duration=ctx.input_duration, **_picture_validation(ctx)
+        )
+        if not val_ok:
+            tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
+            return "failed"
+        return "ok"
+    return "failed"
+
+
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.utils.journal_utils import (
@@ -1247,33 +1310,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 _lad_base_cap = ""
 
                 async def _lad_encode(rung_cmd, rung_out, rung_h):
-                    r_enc, *_ = await tc.execute_encode_with_fallback(
-                        cmd=rung_cmd,
-                        dl=ctx.dl,
-                        out=rung_out,
-                        enc_id=ctx._id,
-                        sender=ctx.sender,
-                        sender_id=ctx.sender_id,
-                        msg_t=ctx.msg_t,
-                        op=ctx.op,
-                        input_duration=ctx.input_duration,
-                        stime=tc.time.time(),
-                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
-                    )
-                    if getattr(tc._bot, "shutting_down", False):
-                        return "shutdown"
-                    if r_enc.is_cancelled:
-                        return "cancelled"
-                    if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
-                        val_ok, val_err = await tc.validate_output_file(
-                            rung_out, input_duration=ctx.input_duration,
-                            **_picture_validation(ctx)
-                        )
-                        if not val_ok:
-                            tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
-                            return "failed"
-                        return "ok"
-                    return "failed"
+                    return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
                     up_kw = {}
@@ -1334,6 +1371,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 )
                 # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
                 lad_status = lad_res.get("delivery_status") or lad_res.get("status")
+                if lad_status == "preflight_stopped":
+                    return
                 if lad_status == "shutdown":
                     ctx.keep_cached_download = True
                     ctx.keep_journal_ckpt = True

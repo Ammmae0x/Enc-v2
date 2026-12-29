@@ -273,7 +273,8 @@ async def run_ladder_job(
 ) -> dict[str, Any]:
     """Execute a multi-resolution ladder job sequentially over a single downloaded source.
 
-    `encode_fn(rung_cmd, rung_out, height)` must return `"ok"`, `"cancelled"`, `"shutdown"`, or `"failed"`.
+    `encode_fn(rung_cmd, rung_out, height)` returns `"ok"`, `"cancelled"`, `"shutdown"`,
+    `"failed"`, or `"preflight_stopped"` when admission already handled retry/failure.
     `deliver_fn(rung_out, rung_caption, height)` may return `True`, `False`, or a status string
     (`"ok"`, `"shutdown"`, `"cancelled"`, `"upload_retryable"`, `"upload_failed"`).
     """
@@ -298,7 +299,7 @@ async def run_ladder_job(
         )
         try:
             outcome = await encode_fn(rung_cmd, rung_out, rung_h)
-            if outcome in ("cancelled", "shutdown"):
+            if outcome in ("cancelled", "shutdown", "preflight_stopped"):
                 return {
                     "effective_rungs": effective_rungs,
                     "completed_rungs": sorted(completed),

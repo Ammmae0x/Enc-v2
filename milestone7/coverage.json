@@ -1,6 +1,7 @@
 {
- "source_sha256": "aa4770fa46539af4b6851a84477af1501653612ec325f109cb71302ff15c5b3a",
+ "source_sha256": "22108374d90f7495e42ff9e21ad940238dc4cd0236a2a291761c5a2c7fd8ed93",
  "release": "BLOCKED",
+ "wave7_registry_domains": 3774,
  "gates": {
   "telegram": "PENDING_LIVE_VERIFICATION",
   "fedora42": "ENV_BLOCKED",
@@ -9,13 +10,11 @@
   "functional_parity": "OPEN"
  },
  "observed_owner_501": {
+  "at_31a55812": 5,
   "original_dashboard_probe": 47,
   "previous_dashboard_probe": 46,
-  "current_dashboard_probe": 5,
-  "separately_verified_with_durable_writer": [
-   "/api/queue/drain",
-   "/api/queue/dedup"
-  ]
+  "current_dashboard_probe": 0,
+  "separately_verified_with_durable_writer": []
  },
  "counts": {
   "Command names and aliases": 106,
@@ -52,13 +51,12 @@
   "Registry root URL tier tier5_pixeldrain": 3
  },
  "summary": {
-  "EFFECT_PARTIAL": 21,
-  "FILTER_ONLY": 127,
-  "OPEN": 858,
-  "ROUTE_ONLY": 107,
-  "OFFLINE_PATH_PARTIAL": 41,
-  "OFFLINE_PATH_VERIFIED": 3,
-  "UNIMPLEMENTED": 3,
+  "EFFECT_PARTIAL": 91,
+  "FILTER_ONLY": 93,
+  "OPEN": 822,
+  "ROUTE_ONLY": 105,
+  "OFFLINE_PATH_PARTIAL": 42,
+  "OFFLINE_PATH_VERIFIED": 7,
   "PARTIAL": 11,
   "ASSET_ONLY": 29,
   "LOADED_ONLY": 18,
@@ -162,8 +160,8 @@
     "telegram::commands::health_cmd"
    ],
    "owner": "telegram::commands::health_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -260,8 +258,8 @@
     "telegram::commands::cancel_active_encode_cmd"
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -274,8 +272,8 @@
     "telegram::commands::cancel_active_encode_cmd"
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -344,8 +342,8 @@
     "telegram::commands::version2"
    ],
    "owner": "telegram::commands::version2",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -666,8 +664,8 @@
     "telegram::commands::getminfo"
    ],
    "owner": "telegram::commands::getminfo",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -680,8 +678,8 @@
     "telegram::commands::getminfo"
    ],
    "owner": "telegram::commands::getminfo",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -848,8 +846,8 @@
     "telegram::commands::trim_cmd"
    ],
    "owner": "telegram::commands::trim_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -876,8 +874,8 @@
     "telegram::commands::tracks_cmd"
    ],
    "owner": "telegram::commands::tracks_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -946,8 +944,8 @@
     "telegram::commands::digest_cmd"
    ],
    "owner": "telegram::commands::digest_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -974,8 +972,8 @@
     "telegram::commands::probe_cmd"
    ],
    "owner": "telegram::commands::probe_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -988,8 +986,8 @@
     "telegram::commands::history_cmd"
    ],
    "owner": "telegram::commands::history_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1002,8 +1000,8 @@
     "telegram::commands::history_cmd"
    ],
    "owner": "telegram::commands::history_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1016,8 +1014,8 @@
     "telegram::commands::history_cmd"
    ],
    "owner": "telegram::commands::history_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1030,8 +1028,8 @@
     "telegram::commands::disk_cmd"
    ],
    "owner": "telegram::commands::disk_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1044,8 +1042,8 @@
     "telegram::commands::quiet_cmd"
    ],
    "owner": "telegram::commands::quiet_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1072,8 +1070,8 @@
     "telegram::commands::preset_cmd"
    ],
    "owner": "telegram::commands::preset_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1114,8 +1112,8 @@
     "telegram::commands::web_cmd"
    ],
    "owner": "telegram::commands::web_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1128,8 +1126,8 @@
     "telegram::commands::dashboard_cmd"
    ],
    "owner": "telegram::commands::dashboard_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1142,8 +1140,8 @@
     "telegram::commands::wrapped_cmd"
    ],
    "owner": "telegram::commands::wrapped_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1156,8 +1154,8 @@
     "telegram::commands::settings_cmd"
    ],
    "owner": "telegram::commands::settings_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1226,8 +1224,8 @@
     "telegram::commands::webhook_cmd"
    ],
    "owner": "telegram::commands::webhook_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1394,8 +1392,8 @@
     "telegram::commands::promote_queue"
    ],
    "owner": "telegram::commands::promote_queue",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1436,8 +1434,8 @@
     "telegram::commands::qplan_cmd"
    ],
    "owner": "telegram::commands::qplan_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1450,8 +1448,8 @@
     "telegram::commands::qfilter_cmd"
    ],
    "owner": "telegram::commands::qfilter_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Command names and aliases",
@@ -1548,8 +1546,8 @@
     "telegram::commands::getlogs"
    ],
    "owner": "telegram::commands::getlogs",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1704,8 +1702,8 @@
     "telegram::callbacks::ihelp_callback"
    ],
    "owner": "telegram::callbacks::ihelp_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1716,8 +1714,8 @@
     "telegram::callbacks::icommands_callback"
    ],
    "owner": "telegram::callbacks::icommands_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1728,8 +1726,8 @@
     "telegram::callbacks::beck_callback"
    ],
    "owner": "telegram::callbacks::beck_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1740,8 +1738,8 @@
     "telegram::callbacks::turn_page_callback"
    ],
    "owner": "telegram::callbacks::turn_page_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1812,8 +1810,8 @@
     "telegram::callbacks::disk_tools_callback"
    ],
    "owner": "telegram::callbacks::disk_tools_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1908,8 +1906,8 @@
     "telegram::callbacks::settings_panel_callback"
    ],
    "owner": "telegram::callbacks::settings_panel_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -1920,8 +1918,8 @@
     "telegram::callbacks::queue_manage_callback"
    ],
    "owner": "telegram::callbacks::queue_manage_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -2004,8 +2002,8 @@
     "telegram::callbacks::approval"
    ],
    "owner": "telegram::callbacks::approval",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -2016,8 +2014,8 @@
     "telegram::callbacks::health_panel_callback"
    ],
    "owner": "telegram::callbacks::health_panel_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_effects.rs"
   },
   {
    "section": "Callback registrations in source order",
@@ -2244,8 +2242,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2388,8 +2386,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2400,8 +2398,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2412,8 +2410,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2424,8 +2422,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2436,8 +2434,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2460,8 +2458,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2520,8 +2518,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2568,8 +2566,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2580,8 +2578,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2592,8 +2590,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2604,8 +2602,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2616,8 +2614,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2640,8 +2638,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2652,8 +2650,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2784,8 +2782,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3132,8 +3130,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3600,8 +3598,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3612,8 +3610,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3624,8 +3622,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3672,8 +3670,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3696,8 +3694,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3708,8 +3706,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3756,8 +3754,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3804,8 +3802,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3840,8 +3838,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4008,8 +4006,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4032,8 +4030,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4044,8 +4042,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4056,8 +4054,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4068,8 +4066,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4080,8 +4078,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4092,8 +4090,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4104,8 +4102,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4116,8 +4114,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4128,8 +4126,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "v3/src/bot_actions.rs"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -5817,8 +5815,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "ROUTE_ONLY",
-   "evidence": "parity/authorization-continuous.json"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -6077,8 +6075,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "UNIMPLEMENTED",
-   "evidence": "parity/authorization-continuous.json"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -6103,8 +6101,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "UNIMPLEMENTED",
-   "evidence": "parity/authorization-continuous.json"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -6116,8 +6114,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "ROUTE_ONLY",
-   "evidence": "parity/authorization-continuous.json"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -6142,8 +6140,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "UNIMPLEMENTED",
-   "evidence": "parity/authorization-continuous.json"
+   "status": "OFFLINE_PATH_PARTIAL",
+   "evidence": "parity/CONTINUATION.md"
   },
   {
    "section": "Dashboard and Mini App",

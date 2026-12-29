@@ -65,7 +65,6 @@ implemented_callback_parts = {
     "approval",
     "beck_callback",
     "disk_tools_callback",
-    "failed_jobs_callback",
     "health_panel_callback",
     "icommands_callback",
     "ihelp_callback",
@@ -105,6 +104,38 @@ def add(item, line, owner):
             state, evidence = "EFFECT_PARTIAL", "v3/src/bot_effects.rs"
         else:
             state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
+    elif title.startswith("Button"):
+        template = item[1]
+        partial = template in {
+            "'hlth_ref'",
+            "'dsk_ref'",
+            "'ihelp'",
+            "'icommands'",
+            "'beck'",
+            "'noop'",
+            "'qm_open_1'",
+            "'qm_back'",
+            "f'web_{action}_{key}'",
+            "'cfg_tog_quiet_pipeline'",
+            "'cfg_tog_remux_pipeline'",
+            "'cfg_tog_hwfb_pipeline'",
+            "'cfg_tog_sheet_media'",
+            "'cfg_tog_sample_media'",
+            "'cfg_tog_bloat_guards'",
+            "'cfg_tog_autocrop_perf'",
+            "'cfg_tog_sthumb_media'",
+        } or template.startswith(
+            (
+                "f'qpage_{",
+                "f'qm_p_{",
+                "f'qm_open_1_{",
+                "'icmd_",
+                "f'cfg_cycle_",
+                "'cfg_profile_'",
+            )
+        )
+        if partial:
+            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_actions.rs"
     elif title.startswith("HTTP"):
         result = routes[label, item[1]]
         state, evidence = (
@@ -188,6 +219,7 @@ artifact = dict(
         "functional_parity": "OPEN",
     },
     observed_owner_501={
+        "at_31a55812": 5,
         "original_dashboard_probe": sum(
             roles.get("owner") == 501
             for _, _, _, roles in load("milestone3/authorization.json")

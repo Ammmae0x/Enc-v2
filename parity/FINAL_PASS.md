@@ -1,0 +1,21 @@
+# Offline qualification from 31a55812
+
+**Release blocked.** The 154-route standalone replay recorded zero owner 501 responses, down from five. The three previously unhandled routes have real handlers. The standalone router also handles drain and dedup on its disposable queue. The [authorization trace](authorization-continuous.json) includes 21 owner 503 responses for paths requiring a backend. The [durable smoke](continuous_http.py) exercises a subset with the SQLite writer and a disposable loopback Mongo replica. The complete 154-route matrix was only run on the standalone router.
+
+The [ledger](../milestone7/coverage.json) retains the original 6,097 ADR rows. It records seven verified HTTP paths, 42 partial paths and 105 route-only rows. Path verification covers specific tested inputs. Two known alternate requests still explicitly return 501, POST /api/queue/upload_aux with a torrent and POST /api/queue/bulk with retry_transient. The [previous limitations](CONTINUATION.md) on backup sections, history, RSS, quarantine, collection handling, notification delivery and analytics still apply.
+
+## Verified scope and limitations
+
+- Cleanup checks ownership and permissions on the configured workspace, scans at most 1,024 entries and removes only expired single-link regular enc-*.tmp files. It does not recursively sweep all V2 work directories. Allocator snapshots compare glibc heap totals and Linux RSS, with a sampled heap peak. They cannot attribute allocations to individual Python lines. NSFW busy admission was exercised. Ready inference requires local ONNX Runtime and a checksum-pinned model under /opt/enc/models. No model was downloaded.
+- Studio configure, stale revision rejection, ladder and target size metadata, launch recipe parsing, FFmpeg process cancellation ownership and queue configuration read-back were exercised. The private start-queue-encode rehearsal uses an operator-supplied workspace. Completion settlement requires local-encode-status. The complete automatic preview, apply, delivery, cancel and requeue lifecycle remains unverified. Cancellation precedes durable settlement and a failed commit requires recovery.
+- Dual-target replay combined a real loopback multipart TurboViPlay upload and Telegram test transport. A cancelled RPC remains uncertain until an explicit reconciliation records a receipt or confirms absence. This prevents automatic duplicate sends. Automatic provider reconciliation and integration into the production update loop remain open.
+- Telegram effect coverage changed from 18 to 43 partial aliases and three to 12 partial callback registrations. Of 174 button expressions, 36 have some handling and 138 are open. A partial entry can be limited to a single argument or page. Offline settings changes, quiet toggle, queue paging and filtering, health, temporary permissions, pause and Mongo recovery passed. The [open item index](OPEN_ITEMS.md) lists all aliases, handlers, expressions and HTTP paths by status.
+- Read-only fetch advanced origin/main to 13d9f307. The three extraction modules and six test files match the requested 2ee55f64 snapshot. The generated policy set contains 3,774 hosts including all 3,073 prior hosts in the same tiers. The additional 701 hosts are outside the frozen ADR inventory. Policy presence alone does not verify extraction.
+
+## Verification
+
+Rustfmt and strict all-target Clippy passed in all three workspaces. The first V3 Clippy invocation caught an unused import, removed before the successful check. Locked Rust tests passed with 50 in V3, seven in enc-state and four in the release transport probe. All 22 Wave 7 tests passed using a dedicated pytest basetemp after the default parent was absent. No performance or crash campaign was run.
+
+ENV_BLOCKED — One Docker attempt stopped manually after five minutes at Fedora DNF “Updating and loading repositories”. BuildKit reported “failed to solve: Canceled: context canceled”. No HTTP status, image size or FFmpeg version was obtained. This attempt preceded the Wave 7 and final queue commits.
+
+Live Telegram remains PENDING_LIVE_VERIFICATION. The matched cgroup and external 24-hour soak remain open. No production access, deployment, merge or push took place.

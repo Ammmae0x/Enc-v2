@@ -1,0 +1,514 @@
+# Offline coverage by handler
+
+These are evidence classifications from the frozen ADR inventory. The full ledger includes non-handler obligations.
+
+## Command names and aliases
+
+### EFFECT_PARTIAL
+
+- `start → telegram::commands::start`
+- `ping → telegram::commands::up`
+- `help → telegram::commands::help_`
+- `status → telegram::commands::status`
+- `health → telegram::commands::health_cmd`
+- `clear → telegram::commands::clearqueue`
+- `cancel → telegram::commands::cancel_active_encode_cmd`
+- `skip → telegram::commands::cancel_active_encode_cmd`
+- `permit → telegram::commands::temp_auth`
+- `unpermit → telegram::commands::temp_unauth`
+- `v → telegram::commands::version2`
+- `lock → telegram::commands::pause`
+- `pause → telegram::commands::pause`
+- `pauseafter → telegram::commands::pauseafter`
+- `add → telegram::commands::addqueue`
+- `releech → telegram::commands::addqueue`
+- `m → telegram::commands::getminfo`
+- `mediainfo → telegram::commands::getminfo`
+- `trim → telegram::commands::trim_cmd`
+- `tracks → telegram::commands::tracks_cmd`
+- `digest → telegram::commands::digest_cmd`
+- `probe → telegram::commands::probe_cmd`
+- `history → telegram::commands::history_cmd`
+- `estats → telegram::commands::history_cmd`
+- `stats → telegram::commands::history_cmd`
+- `disk → telegram::commands::disk_cmd`
+- `quiet → telegram::commands::quiet_cmd`
+- `failed → telegram::commands::failed_cmd`
+- `preset → telegram::commands::preset_cmd`
+- `web → telegram::commands::web_cmd`
+- `dashboard → telegram::commands::dashboard_cmd`
+- `wrapped → telegram::commands::wrapped_cmd`
+- `settings → telegram::commands::settings_cmd`
+- `webhook → telegram::commands::webhook_cmd`
+- `queue → telegram::commands::listqueue`
+- `top → telegram::commands::promote_queue`
+- `sortq → telegram::commands::sort_queue`
+- `move → telegram::commands::move_queue`
+- `qplan → telegram::commands::qplan_cmd`
+- `qfilter → telegram::commands::qfilter_cmd`
+- `qbulk → telegram::commands::qbulk_cmd`
+- `qundo → telegram::commands::qundo_cmd`
+- `logs → telegram::commands::getlogs`
+
+### FILTER_ONLY
+
+- `showthumb → telegram::commands::getthumb`
+- `delthumb → telegram::commands::del_thumb`
+- `restart → telegram::commands::restart`
+- `nuke → telegram::commands::nuke`
+- `update → telegram::commands::update2`
+- `clean → telegram::commands::clean`
+- `cancelall → telegram::commands::clean`
+- `groupenc → telegram::commands::allowgroupenc`
+- `parse → telegram::commands::discap`
+- `filter → telegram::commands::filter_`
+- `vfilter → telegram::commands::vfilter`
+- `delfilter → telegram::commands::rmfilter`
+- `mset → telegram::commands::set_mux_args`
+- `mget → telegram::commands::get_mux_args`
+- `get → telegram::commands::check`
+- `set → telegram::commands::change`
+- `reset → telegram::commands::reffmpeg`
+- `rss → telegram::commands::rss_handler`
+- `leech → telegram::commands::enleech`
+- `l → telegram::commands::enleech`
+- `qbleech → telegram::commands::enleech2`
+- `ql → telegram::commands::enleech2`
+- `list → telegram::commands::en_list`
+- `select → telegram::commands::enselect`
+- `s → telegram::commands::enselect`
+- `ladder → telegram::commands::ladder_cmd`
+- `download → telegram::commands::en_download`
+- `dl → telegram::commands::en_download`
+- `upload → telegram::commands::en_upload`
+- `ul → telegram::commands::en_upload`
+- `rename → telegram::commands::en_rename`
+- `rn → telegram::commands::en_rename`
+- `mux → telegram::commands::en_mux`
+- `sample → telegram::commands::sample_cmd`
+- `highlights → telegram::commands::sample_cmd`
+- `hl → telegram::commands::sample_cmd`
+- `crftest → telegram::commands::crftest_cmd`
+- `split → telegram::commands::split_cmd`
+- `diff → telegram::commands::diff_cmd`
+- `norm → telegram::commands::norm_cmd`
+- `hardsub → telegram::commands::hardsub_cmd`
+- `compare → telegram::commands::compare_cmd`
+- `abtest → telegram::commands::abtest_cmd`
+- `window → telegram::commands::window_cmd`
+- `sheet → telegram::commands::sheet_cmd`
+- `spoiler → telegram::commands::spoiler_cmd`
+- `wm → telegram::commands::watermark_cmd`
+- `testcmd → telegram::commands::testcmd_cmd`
+- `autorule → telegram::commands::autorule_cmd`
+- `capfmt → telegram::commands::capfmt_cmd`
+- `cleanname → telegram::commands::cleanname_cmd`
+- `fforward → telegram::commands::fc_forward`
+- `forward → telegram::commands::fc_forward`
+- `airing → telegram::commands::en_airing`
+- `anime → telegram::commands::en_anime`
+- `setrename → telegram::commands::custom_rename`
+- `name → telegram::commands::auto_rename`
+- `vname → telegram::commands::v_auto_rename`
+- `delname → telegram::commands::del_auto_rename`
+- `qexport → telegram::commands::qexport_cmd`
+- `qimport → telegram::commands::qimport_cmd`
+- `batch → telegram::commands::edit_batch`
+- `gb → telegram::commands::edit_batch`
+
+## Callback registrations in source order
+
+### EFFECT_PARTIAL
+
+- `telegram::callbacks::epause_callback`
+- `telegram::callbacks::eresume_callback`
+- `telegram::callbacks::ihelp_callback`
+- `telegram::callbacks::icommands_callback`
+- `telegram::callbacks::beck_callback`
+- `telegram::callbacks::turn_page_callback`
+- `telegram::callbacks::disk_tools_callback`
+- `telegram::callbacks::settings_panel_callback`
+- `telegram::callbacks::queue_manage_callback`
+- `telegram::callbacks::approval`
+- `telegram::callbacks::health_panel_callback`
+- `telegram::callbacks::noop_callback`
+
+### FILTER_ONLY
+
+- `telegram::callbacks::download_button_callback`
+- `telegram::callbacks::v_info`
+- `telegram::callbacks::back`
+- `telegram::callbacks::dl_stat`
+- `telegram::callbacks::upload_button_callback`
+- `telegram::callbacks::cancel_turn_callback`
+- `telegram::callbacks::stats`
+- `telegram::callbacks::pres`
+- `telegram::callbacks::skip_jobs`
+- `telegram::callbacks::skip`
+- `telegram::callbacks::preview_actions_callback`
+- `telegram::callbacks::crftest_apply_callback`
+- `telegram::callbacks::crftest_dismiss_callback`
+- `telegram::callbacks::estimator_callback`
+- `telegram::callbacks::tracks_picker_callback`
+- `telegram::callbacks::retry_job_callback`
+- `telegram::callbacks::failed_jobs_callback`
+- `telegram::callbacks::preset_tools_callback`
+- `telegram::callbacks::stall_watchdog_callback`
+- `telegram::callbacks::confirm_yes_callback`
+- `telegram::callbacks::confirm_no_callback`
+- `telegram::callbacks::flex_tools_callback`
+- `telegram::callbacks::history_stats_callback`
+- `telegram::callbacks::autorule_proposal_callback`
+- `telegram::callbacks::queue_view_callback`
+- `telegram::callbacks::qfilter_actions_callback`
+- `telegram::callbacks::dup_force_enqueue_callback`
+- `telegram::callbacks::yt_collection_callback`
+- `telegram::callbacks::overflow_callback_router`
+- `telegram::callbacks::fallback_callback_handler`
+
+## Button data expressions including dynamic delegates
+
+### EFFECT_PARTIAL
+
+- `'hlth_ref' in bot/utils/memory_forensics.py:428`
+- `'qm_open_1' in bot/utils/queue_utils.py:789`
+- `f'qm_open_1_{cur_page}' in bot/utils/queue_utils.py:791`
+- `f'qpage_{prev_p}' in bot/utils/queue_utils.py:796`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:797`
+- `f'qpage_{next_p}' in bot/utils/queue_utils.py:798`
+- `'qm_back' in bot/utils/queue_utils.py:1003`
+- `f'qm_p_{page}' in bot/utils/queue_utils.py:1058`
+- `f'qm_p_{prev_p}' in bot/utils/queue_utils.py:998`
+- `'noop' in bot/utils/queue_utils.py:999`
+- `f'qm_p_{next_p}' in bot/utils/queue_utils.py:1000`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:802`
+- `'qm_back' in bot/utils/queue_utils.py:963`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:809`
+- `'hlth_ref' in bot/utils/telemetry.py:1344`
+- `f'web_{action}_{key}' in bot/web/auth.py:124`
+- `'dsk_ref' in bot/workers/handlers/media_tools.py:585`
+- `'cfg_tog_quiet_pipeline' in bot/workers/handlers/settings.py:744`
+- `'cfg_tog_remux_pipeline' in bot/workers/handlers/settings.py:745`
+- `'cfg_tog_hwfb_pipeline' in bot/workers/handlers/settings.py:748`
+- `'cfg_profile_' + name in bot/workers/handlers/settings.py:652`
+- `'cfg_tog_sample_media' in bot/workers/handlers/settings.py:773`
+- `'cfg_tog_sheet_media' in bot/workers/handlers/settings.py:774`
+- `'cfg_tog_sthumb_media' in bot/workers/handlers/settings.py:782`
+- `f'cfg_cycle_{page}_{key}' in bot/workers/handlers/settings.py:677`
+- `'cfg_tog_bloat_guards' in bot/workers/handlers/settings.py:820`
+- `'cfg_tog_autocrop_perf' in bot/workers/handlers/settings.py:869`
+- `'ihelp' in bot/workers/handlers/stuff.py:247`
+- `'beck' in bot/workers/handlers/stuff.py:311`
+- `'icmd_queue' in bot/workers/handlers/stuff.py:558`
+- `'icmd_media' in bot/workers/handlers/stuff.py:559`
+- `'icmd_config' in bot/workers/handlers/stuff.py:562`
+- `'icmd_admin' in bot/workers/handlers/stuff.py:563`
+- `'icmd_all' in bot/workers/handlers/stuff.py:566`
+- `'ihelp' in bot/workers/handlers/stuff.py:567`
+- `'icommands' in bot/workers/handlers/stuff.py:310`
+
+### OPEN
+
+- `'preview cancel' in bot/utils/batch_utils.py:131`
+- `'preview done' in bot/utils/batch_utils.py:132`
+- `'preview parse' in bot/utils/batch_utils.py:133`
+- `'preview prev' in bot/utils/batch_utils.py:122`
+- `'status 🙆' in bot/utils/batch_utils.py:123`
+- `'preview next' in bot/utils/batch_utils.py:126`
+- `f'cfmy_{token}' in bot/utils/callback_protocol.py:236`
+- `f'cfmn_{token}' in bot/utils/callback_protocol.py:237`
+- `f'hst_w_{k}' in bot/utils/history_utils.py:1267`
+- `'hst_rec' in bot/utils/history_utils.py:1274`
+- `'hst_main' in bot/utils/history_utils.py:1378`
+- `'hst_w_all' in bot/utils/history_utils.py:1379`
+- `'hst_rec' in bot/utils/history_utils.py:1380`
+- `f'hst_chart_{win}' in bot/utils/history_utils.py:1334`
+- `'hst_chart_all' in bot/utils/history_utils.py:1459`
+- `cb_data in bot/utils/msg_utils.py:556`
+- `safe_cb in bot/utils/msg_utils.py:465`
+- `safe_cb in bot/utils/msg_utils.py:1114`
+- `safe_cb in bot/utils/msg_utils.py:487`
+- `'pre_ref' in bot/utils/preset_utils.py:590`
+- `'pre_x' in bot/utils/preset_utils.py:591`
+- `f'pre_use_{nm}' in bot/utils/preset_utils.py:573`
+- `f'pre_ins_{nm}' in bot/utils/preset_utils.py:578`
+- `f'pre_del_{nm}' in bot/utils/preset_utils.py:579`
+- `value in bot/utils/pyro_compat.py:69`
+- `f'flex_q_{action}_{target}_{number}_{rev}' in bot/utils/quarantine_utils.py:194`
+- `f'qm_sel_{tok}_{cur_page}' in bot/utils/queue_utils.py:989`
+- `'qm_close' in bot/utils/queue_utils.py:1004`
+- `f'qm_top_{tok}_{page}' in bot/utils/queue_utils.py:1053`
+- `f'qm_pre_{tok}_{page}' in bot/utils/queue_utils.py:1054`
+- `f'qm_del_{tok}_{page}' in bot/utils/queue_utils.py:1057`
+- `cb in bot/utils/queue_utils.py:1106`
+- `f'qm_setp_{tok}_{page}_-' in bot/utils/queue_utils.py:1113`
+- `f'qm_sel_{tok}_{page}' in bot/utils/queue_utils.py:1114`
+- `f'qm_sel_{tok}_{page}' in bot/utils/queue_utils.py:1090`
+- `f'trk_x_{token}' in bot/utils/track_utils.py:341`
+- `f"trk_t_{token}_{st['index']}" in bot/utils/track_utils.py:312`
+- `f'trk_p_{token}_{page - 1}' in bot/utils/track_utils.py:326`
+- `f'trk_p_{token}_{page + 1}' in bot/utils/track_utils.py:328`
+- `f'trk_m_{token}' in bot/utils/track_utils.py:333`
+- `f'trk_s_{token}' in bot/utils/track_utils.py:334`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:338`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:340`
+- `data in bot/utils/ui_utils.py:288`
+- `data in bot/utils/ui_utils.py:290`
+- `'hst_chart_all' in bot/workers/auto/transcode_delivery.py:541`
+- `'dsk_tmp' in bot/workers/auto/transcode_delivery.py:546`
+- `'fail_all' in bot/workers/auto/transcode_delivery.py:544`
+- `'fail_list' in bot/workers/auto/transcode_delivery.py:550`
+- `data in bot/workers/downloaders/download_metadata.py:7`
+- `data in bot/workers/downloaders/download_metadata.py:11`
+- `f'skip{w}' in bot/workers/encoders/encode.py:265`
+- `f'eresume{w}' in bot/workers/encoders/encode.py:269`
+- `f'epause{w}' in bot/workers/encoders/encode.py:271`
+- `f'jskip{w}' in bot/workers/encoders/encode.py:267`
+- `f'pres{w}' in bot/workers/encoders/encode.py:276`
+- `'stats0' in bot/workers/encoders/encode.py:277`
+- `'stats1' in bot/workers/encoders/encode.py:278`
+- `f'pres{w}' in bot/workers/encoders/encode.py:284`
+- `'stats2' in bot/workers/encoders/encode.py:285`
+- `f'skip{w}' in bot/workers/encoders/encode.py:287`
+- `f'stl_r_{cb_tok}' in bot/workers/encoders/encode.py:738`
+- `f'stl_s_{cb_tok}' in bot/workers/encoders/encode.py:739`
+- `f'stl_w_{cb_tok}' in bot/workers/encoders/encode.py:741`
+- `f'ar_apply_{token}' in bot/workers/handlers/automation.py:561`
+- `f'ar_cancel_{token}' in bot/workers/handlers/automation.py:562`
+- `f'rjob_c_{token}' in bot/workers/handlers/e_callbacks.py:936`
+- `f'rjob_m_{token}' in bot/workers/handlers/e_callbacks.py:937`
+- `f'rjob_p_{token}' in bot/workers/handlers/e_callbacks.py:938`
+- `'hst_w_all' in bot/workers/handlers/media_tools.py:412`
+- `'hst_rec' in bot/workers/handlers/media_tools.py:413`
+- `'dsk_tmp' in bot/workers/handlers/media_tools.py:581`
+- `'dsk_dl' in bot/workers/handlers/media_tools.py:582`
+- `'dsk_x' in bot/workers/handlers/media_tools.py:586`
+- `'fail_retry_trans' in bot/workers/handlers/media_tools.py:986`
+- `'fail_all' in bot/workers/handlers/media_tools.py:989`
+- `'fail_clr_perm' in bot/workers/handlers/media_tools.py:996`
+- `'fail_clr' in bot/workers/handlers/media_tools.py:999`
+- `'fail_list' in bot/workers/handlers/media_tools.py:1005`
+- `'fail_x' in bot/workers/handlers/media_tools.py:1006`
+- `'hst_w_all' in bot/workers/handlers/media_tools.py:437`
+- `'hst_rec' in bot/workers/handlers/media_tools.py:438`
+- `f'crfa_{crf_val}' in bot/workers/handlers/media_trim.py:310`
+- `'crfd' in bot/workers/handlers/media_trim.py:316`
+- `f'crfe_{tok}_{key}' in bot/workers/handlers/media_trim.py:238`
+- `f'crfe_{tok}_skip' in bot/workers/handlers/media_trim.py:241`
+- `'crfd' in bot/workers/handlers/media_trim.py:242`
+- `'crfd' in bot/workers/handlers/media_trim.py:246`
+- `'flex_ab_' + token in bot/workers/handlers/media_visuals.py:523`
+- `f'ytc_all_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:529`
+- `f'ytc_10_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:538`
+- `f'ytc_no_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:541`
+- `f'dupf_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:1533`
+- `f'dupf_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:1631`
+- `f'dupf_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:1562`
+- `f'dupf_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:1592`
+- `f'qf_top_{tok}' in bot/workers/handlers/queue_views.py:321`
+- `f'qf_del_{tok}' in bot/workers/handlers/queue_views.py:324`
+- `f'qv_top_{token}' in bot/workers/handlers/queue_views.py:475`
+- `f'qv_del_{token}' in bot/workers/handlers/queue_views.py:476`
+- `f'qv_open_{name}' in bot/workers/handlers/queue_views.py:427`
+- `make_callback_data('skip', _id) in bot/workers/handlers/rebut.py:1302`
+- `f'cfg_tab_{t}' in bot/workers/handlers/settings.py:715`
+- `'cfg_i_maintenance_0' in bot/workers/handlers/settings.py:598`
+- `'cfg_i_video_0' in bot/workers/handlers/settings.py:600`
+- `'cfg_i_quality_0' in bot/workers/handlers/settings.py:601`
+- `'cfg_i_queue_0' in bot/workers/handlers/settings.py:604`
+- `'cfg_i_profiles_0' in bot/workers/handlers/settings.py:605`
+- `'cfg_tab_pipeline' in bot/workers/handlers/settings.py:693`
+- `'cfg_close' in bot/workers/handlers/settings.py:694`
+- `'cfg_close' in bot/workers/handlers/settings.py:882`
+- `'cfg_tog_wm_pipeline' in bot/workers/handlers/settings.py:749`
+- `'cfg_stp_nightpre_pipeline' in bot/workers/handlers/settings.py:752`
+- `'cfg_stp_nightwin_pipeline' in bot/workers/handlers/settings.py:753`
+- `f'cfg_i_{group}_{n}' in bot/workers/handlers/settings.py:686`
+- `'cfg_stp_screensrc_media' in bot/workers/handlers/settings.py:777`
+- `'cfg_stp_sheetsrc_media' in bot/workers/handlers/settings.py:778`
+- `'cfg_tog_spoiler_media' in bot/workers/handlers/settings.py:781`
+- `'cfg_tog_reusevar_media' in bot/workers/handlers/settings.py:785`
+- `'cfg_tog_cleanmeta_media' in bot/workers/handlers/settings.py:786`
+- `'cfg_stp_smartaudio_media' in bot/workers/handlers/settings.py:787`
+- `'cfg_tog_split2g_uploads' in bot/workers/handlers/settings.py:798`
+- `'cfg_stp_targets_uploads' in bot/workers/handlers/settings.py:799`
+- `'cfg_stp_largerout_guards' in bot/workers/handlers/settings.py:821`
+- `'cfg_stp_acrf_guards' in bot/workers/handlers/settings.py:824`
+- `'cfg_stp_stall_guards' in bot/workers/handlers/settings.py:825`
+- `'cfg_stp_disk_guards' in bot/workers/handlers/settings.py:828`
+- `'cfg_tog_cachedl_perf' in bot/workers/handlers/settings.py:852`
+- `'cfg_tog_uav_perf' in bot/workers/handlers/settings.py:853`
+- `'cfg_stp_nice_perf' in bot/workers/handlers/settings.py:856`
+- `'cfg_stp_cooldown_perf' in bot/workers/handlers/settings.py:857`
+- `'cfg_stp_gfconc_perf' in bot/workers/handlers/settings.py:860`
+- `'cfg_tog_aimd_perf' in bot/workers/handlers/settings.py:861`
+- `'cfg_tog_cgtune_perf' in bot/workers/handlers/settings.py:864`
+- `'cfg_stp_pfmax_perf' in bot/workers/handlers/settings.py:865`
+- `'cfg_stp_hdr_perf' in bot/workers/handlers/settings.py:868`
+- `'cfg_tog_overlap_perf' in bot/workers/handlers/settings.py:873`
+- `self.callback_data in bot/workers/uploaders/upload.py:743`
+
+## HTTP surface including implicit HEAD
+
+### OFFLINE_PATH_PARTIAL
+
+- `HEAD /api/media/{kind:stream|thumb}/{history_id}`
+- `GET /api/media/{kind:stream|thumb}/{history_id}`
+- `HEAD /api/encode/preview`
+- `GET /api/encode/preview`
+- `HEAD /api/encode/compare`
+- `GET /api/encode/compare`
+- `POST /api/queue/upload_aux`
+- `POST /api/backup/restore`
+- `HEAD /api/backup/download`
+- `GET /api/backup/download`
+- `HEAD /api/wrapped.png`
+- `GET /api/wrapped.png`
+- `HEAD /api/history/storyboard/{history_id}`
+- `GET /api/history/storyboard/{history_id}`
+- `HEAD /api/adaptive`
+- `GET /api/adaptive`
+- `HEAD /api/wrapped`
+- `GET /api/wrapped`
+- `HEAD /api/ops/host_health`
+- `GET /api/ops/host_health`
+- `POST /api/webhooks/test`
+- `POST /api/alerts/test`
+- `POST /api/timelines/replay`
+- `POST /api/adaptive/decide`
+- `POST /api/studio/plan`
+- `POST /api/workflows/dry_run`
+- `POST /api/encode/pause`
+- `POST /api/encode/resume`
+- `POST /api/encode/cancel`
+- `POST /api/queue/probe_url`
+- `POST /api/queue/bulk`
+- `POST /api/queue/enqueue`
+- `POST /api/queue/enqueue_bulk`
+- `POST /api/rss/check`
+- `POST /api/quarantine/replay`
+- `POST /api/quarantine/clear`
+- `POST /api/quarantine/replay_all`
+- `POST /api/quarantine/clear_all`
+- `POST /api/ops/clear_errors`
+- `POST /api/ops/clear_logs`
+- `POST /api/ops/memory/reclaim`
+- `POST /api/settings/nsfw-test`
+
+### OFFLINE_PATH_VERIFIED
+
+- `POST /api/queue/dedup`
+- `POST /api/ops/host_health/reset`
+- `POST /api/queue/drain`
+- `POST /api/queue/configure`
+- `POST /api/ops/cleanup`
+- `POST /api/ops/tracemalloc`
+- `POST /api/settings`
+
+### ROUTE_ONLY
+
+- `POST /login/request_code`
+- `POST /login/otp`
+- `HEAD /login/poll`
+- `GET /login/poll`
+- `POST /login/poll`
+- `POST /api/auth/telegram`
+- `HEAD /api/auth/sessions`
+- `GET /api/auth/sessions`
+- `POST /api/auth/revoke`
+- `HEAD /healthz`
+- `GET /healthz`
+- `POST /login`
+- `POST /logout`
+- `HEAD /api/history/export`
+- `GET /api/history/export`
+- `HEAD /api/stream`
+- `GET /api/stream`
+- `HEAD /`
+- `GET /`
+- `HEAD /login`
+- `GET /login`
+- `HEAD /login.css`
+- `GET /login.css`
+- `HEAD /login.js`
+- `GET /login.js`
+- `HEAD /manifest.webmanifest`
+- `GET /manifest.webmanifest`
+- `HEAD /icon.svg`
+- `GET /icon.svg`
+- `HEAD /app.js`
+- `GET /app.js`
+- `HEAD /app.css`
+- `GET /app.css`
+- `HEAD /sw.js`
+- `GET /sw.js`
+- `HEAD /icon-192.png`
+- `GET /icon-192.png`
+- `HEAD /icon-512.png`
+- `GET /icon-512.png`
+- `HEAD /js/{module_path:.*}`
+- `GET /js/{module_path:.*}`
+- `POST /api/history/tags`
+- `HEAD /api/overview`
+- `GET /api/overview`
+- `HEAD /api/analytics`
+- `GET /api/analytics`
+- `HEAD /api/webhooks`
+- `GET /api/webhooks`
+- `HEAD /api/alerts`
+- `GET /api/alerts`
+- `HEAD /api/timelines`
+- `GET /api/timelines`
+- `HEAD /api/workflows`
+- `GET /api/workflows`
+- `HEAD /api/keys`
+- `GET /api/keys`
+- `HEAD /api/queue`
+- `GET /api/queue`
+- `HEAD /api/queue/inspect`
+- `GET /api/queue/inspect`
+- `HEAD /api/history`
+- `GET /api/history`
+- `HEAD /api/history/tags`
+- `GET /api/history/tags`
+- `HEAD /api/presets`
+- `GET /api/presets`
+- `HEAD /api/autorules`
+- `GET /api/autorules`
+- `HEAD /api/rss`
+- `GET /api/rss`
+- `HEAD /api/quarantine`
+- `GET /api/quarantine`
+- `HEAD /api/ops`
+- `GET /api/ops`
+- `HEAD /api/ops/memory`
+- `GET /api/ops/memory`
+- `HEAD /api/settings`
+- `GET /api/settings`
+- `POST /api/webhooks/save`
+- `POST /api/webhooks/delete`
+- `POST /api/alerts/save`
+- `POST /api/alerts/delete`
+- `POST /api/workflows/save`
+- `POST /api/workflows/delete`
+- `POST /api/keys/create`
+- `POST /api/keys/revoke`
+- `POST /api/queue/sort`
+- `POST /api/queue/bulk_remove`
+- `POST /api/queue/pause`
+- `POST /api/queue/pause_after_current`
+- `POST /api/queue/resume`
+- `POST /api/queue/promote`
+- `POST /api/queue/move`
+- `POST /api/queue/preset`
+- `POST /api/queue/remove`
+- `POST /api/queue/clear_idle`
+- `POST /api/presets/activate`
+- `POST /api/presets/save`
+- `POST /api/presets/delete`
+- `POST /api/autorules/add`
+- `POST /api/autorules/delete`
+- `POST /api/rss/add`
+- `POST /api/rss/delete`
+- `POST /api/rss/toggle`
+- `POST /api/settings/profile`

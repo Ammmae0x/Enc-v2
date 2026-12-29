@@ -6,10 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use enc_state::{
-    queue::{
-        mutations::Action,
-        scheduler::{Mode, Options, choose},
-    },
+    queue::scheduler::{Mode, Options, choose},
     storage::State,
 };
 use serde_json::{Value, json};

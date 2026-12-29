@@ -1196,9 +1196,9 @@
   "/api/queue/dedup",
   401,
   {
-   "owner": 501,
-   "operator": 501,
-   "admin": 501,
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
    "ingest": 403,
    "viewer": 403
   }
@@ -1268,9 +1268,9 @@
   "/api/queue/drain",
   401,
   {
-   "owner": 501,
-   "operator": 501,
-   "admin": 501,
+   "owner": 200,
+   "operator": 200,
+   "admin": 200,
    "ingest": 403,
    "viewer": 403
   }
@@ -1568,9 +1568,9 @@
   "/api/ops/cleanup",
   401,
   {
-   "owner": 501,
+   "owner": 200,
    "operator": 403,
-   "admin": 501,
+   "admin": 200,
    "ingest": 403,
    "viewer": 403
   }
@@ -1592,9 +1592,9 @@
   "/api/ops/tracemalloc",
   401,
   {
-   "owner": 501,
+   "owner": 400,
    "operator": 403,
-   "admin": 501,
+   "admin": 400,
    "ingest": 403,
    "viewer": 403
   }
@@ -1628,9 +1628,9 @@
   "/api/settings/nsfw-test",
   401,
   {
-   "owner": 501,
+   "owner": 400,
    "operator": 403,
-   "admin": 501,
+   "admin": 400,
    "ingest": 403,
    "viewer": 403
   }

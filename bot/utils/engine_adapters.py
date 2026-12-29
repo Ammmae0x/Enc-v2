@@ -13,6 +13,7 @@ import ipaddress
 import json
 import re
 import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -1448,11 +1449,50 @@ _KVS_FALLBACK_DOMAINS = (
     transxxxtube.com transxxxtube.de uflashporn.com videosdesexo.com.br wifewantstoplay.com
     xaoxoi.com xvds.mobi xxdesire.com xxxarab.org xxxx.click xyzmilfs.com youxxxtube.de
     yyporn.net
+    4kpornsite.com adultmovz.com african-porn.net ahpornogratuit.com amateurxxx.cc
+    amazingtrannies.com analsexvideos.cc arabporn.fun arabporn.online arbiter131.com
+    asianmuffin.com asiantitsporno.com barebacktube4u.com bengalifreeporn.com
+    benidormhotmale.com blackporn.fun blowjobanime.com blowjobclips.com bollywoodvideosex.com
+    britishporn.net bustyporn32g.com captionsporn.com chat-gay.org chinasexvideos.net
+    chubbyelders.com cmnm.homosexuals.ws coozeporn.com cuckclean.com cuckold.net
+    cumshotsluts.com cumtapes.com darkway.com deepinass.com desipornvideos.cc deutschporno.net
+    disonesta.com dojki.tv e621.xyz ebonytgirlmodels.com faphdporn.cc fapnfuck.com
+    fapwise.com fatxxxtube.com fetish-stars.com filmexxx.com freeporn.cab freeporn.cafe
+    freeporn.ooo freesexvideos.tv freeshemalepornclips.com freetrannymobileporn.com
+    freetsvideos.com fuckamouth.com fullxxxvideo.net fuq.one gaymedics.com gaynudes.co
+    gayporn.fm gayporntube.cc gaypornvideos.tv gayvrporno.com german-porno-kostenlos.com
+    gifinterracial.com hdgays.net hdporn.love hdpornwow.com hentailand.tv hentaisexvideos.com
+    hentaverse.com hindiporn.net homemadetapes.com hotnewbabes.com hotpussy.win hqporners.xyz
+    hugetitswomen.com hunk.ws intimatefilm.com japan-whores.com javhd.cc javhd.live javhd.pro
+    javhd.video javhdz.tv javmail.net javporn.pro jokes.xxx justporn.com kissuz.top kompozme.top
+    ladyboygirlfriend.com latinasexmovies.com libraryerotica.com like-em-straight.com
+    lospornos.com magyarporno.tv malayporn.co mamochki.net massageporn.top mazaliporno.com
+    meishiav.com milfporno.nl moannest.com mobilepornmp4.com moregayvideo.com musclemen.top
+    mybeegporn.com naprivat.net nastyasiansluts.com nebyda.com nepaliporn.video
+    nlsexfilmpjes.com nsfw.la nsfw.menu omgjav.com onlinestars.net pawgsonly.com pinayporn.xxx
+    pinaysex.net pinayum.com.ph playav.tv porm.cc porncliphub.com porndox.com
+    porndudecasting.com pornfans.org porngayclips.com pornjitt.net pornmovies.name
+    pornmoviessite.com porno.szex.hu porno7.xxx pornocarioca.xxx pornodeutsch.me pornoizle.co
+    pornokaef.net pornokaz.com pornolla.com pornomilfy.com pornomira.net pornopika.info
+    pornostart.hu pornova.org pornozot.com pornsexies.com porntrex.porn pornua.net pornuz.ru
+    pornvideosfans.com pornxxx.fun porrn.tv pporn.pro rawcouples.com rubberhotties.com
+    rusex.online russkoeporno.net sex-movies.xyz sexclipz.com sexmovies.tube sexon.info
+    sextop1.us sexvideos.ink sexxxx.love sexyporn.ooo sexyxxx.ooo shemalepornclips.com
+    shemales.com silvergay.com sky.porn spicier.com studporn.top swagxxx.com sweetblowjob.com
+    theartofhandjobs.com thepornbuttler.com tranny6.com trannyplex.com trueporner.com
+    tsmovies.com tubepornhot.com twinkmpegs.com twinksmania.com twinkstube4u.com
+    twodicksinhisass.com ultrahdporn.tv vanillababes.com velvetmature.com vkusnoporno.com
+    wankyjob.com webtubegay.com wetlesbians.com wifesharetube.com world-gay.com wowhdporn.com
+    xdporner.com xgirls.agency xmatures.com xmilf.cc xv-sex.com xvideobr.com xxx.tax
+    xxxclipstube.com xxxdump.nl xxxfree.pro xxxgif.net xxxhindivideo.mobi xxxme.net xxxpornhd.cc
+    xxxpub.org xxxscifi.com xxxx.cafe xxxx.show youxxxtube.dk youxxxtube.es youxxxtube.it
+    youxxxtube.nl youxxxtube.pl youxxxtube.se yunofap.com
     """.split(),
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_JSON_BYTES = 256 * 1024
+MAX_MPD_BYTES = 256 * 1024
 MIN_PROGRESSIVE_MEDIA_BYTES = 500 * 1024
 GENERIC_FALLBACK_TIMEOUT_S = 15.0
 _GENERIC_ERROR_READ_BYTES = 32 * 1024
@@ -1480,6 +1520,18 @@ _NO_REFERER_DOMAINS: frozenset[str] = frozenset(
         "kosexy.com",
         "milfxporn.net",
         "sexybunny.cc",
+        # Wave 11 empirical no-Referer overrides (HTTP 200/206 without Referer vs 403 with)
+        "acmilan.com",
+        "chinasexvideos.net",
+        "fuq.one",
+        "gzt.com",
+        "hotpussy.win",
+        "iltirreno.it",
+        "massageporn.top",
+        "pinaysex.net",
+        "xmilf.cc",
+        "xv-sex.com",
+        "yenisafak.com",
     }
 )
 
@@ -1791,7 +1843,7 @@ _SPA_WINDOW_STATE_RE = re.compile(
     re.IGNORECASE,
 )
 _CONFIG_ENDPOINT_LITERAL_RE = re.compile(
-    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/player_config|/video_config|/get_video(?:\.php|\?)|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/ajax/player|/embed/config)[^'"\s<>]{0,256})['"]""",
+    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/player_config|/player/json|/video_config|/video/embed/config|/get_video(?:\.php|\?)|/get_player(?:\.php|\?)|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/ajax/get_video|/ajax/player|/embed/config)[^'"\s<>]{0,256})['"]""",
     re.IGNORECASE,
 )
 _SKIP_CONFIG_PATH_RE = re.compile(
@@ -1835,22 +1887,34 @@ _SPA_MEDIA_KEYS = frozenset(
         "content_url",
         "videourl",
         "video_url",
+        "videosrc",
+        "video_src",
+        "video_hd",
+        "video_sd",
         "hlsurl",
         "hls_url",
         "mp4url",
         "mp4_url",
         "webmurl",
         "webm_url",
+        "dashurl",
+        "dash_url",
+        "mpdurl",
+        "mpd_url",
         "streamurl",
         "stream_url",
         "mediaurl",
         "media_url",
         "playbackurl",
         "playback_url",
+        "playurl",
+        "play_url",
         "manifesturl",
         "manifest_url",
         "sourceurl",
         "source_url",
+        "source_hd",
+        "source_sd",
         "directurl",
         "direct_url",
         "downloadurl",
@@ -1860,6 +1924,8 @@ _SPA_MEDIA_KEYS = frozenset(
         "url",
         "hd_url",
         "sd_url",
+        "hdurl",
+        "sdurl",
         "hls",
         "hls2",
         "hls3",
@@ -2122,9 +2188,14 @@ class _Html5MediaParser(HTMLParser):
         self.videojs_configs: list[str] = []
         self.og_title = ""
         self.og_thumb = ""
+        self.fallback_thumb = ""
+        self.meta_duration = ""
         self.og_videos: list[str] = []
         self.title_parts: list[str] = []
+        self.h1_parts: list[str] = []
         self._in_title = False
+        self._in_h1 = False
+        self._h1_done = False
         self._in_json_ld = False
         self._in_next_data = False
         self._cur_ld: list[str] = []
@@ -2159,6 +2230,8 @@ class _Html5MediaParser(HTMLParser):
                         self.preview_urls.add(pval)
         if tag_l == "title":
             self._in_title = True
+        elif tag_l == "h1" and not self._h1_done and self._preview_depth == 0:
+            self._in_h1 = True
         elif tag_l == "script":
             stype = ad.get("type", "").lower()
             sid = ad.get("id", "")
@@ -2202,10 +2275,16 @@ class _Html5MediaParser(HTMLParser):
                 content = ad.get("content") or ""
                 if not content:
                     return
-                if prop == "og:title" and not self.og_title:
-                    self.og_title = content
-                elif prop == "og:image" and not self.og_thumb:
-                    self.og_thumb = content
+                if prop in ("og:title", "twitter:title", "title") and not self.og_title:
+                    if prop == "og:title" or not self.og_title:
+                        self.og_title = content
+                elif prop in ("og:image:secure_url", "og:image"):
+                    if not self.og_thumb:
+                        self.og_thumb = content
+                elif prop in ("twitter:image", "twitter:image:src") and not self.fallback_thumb:
+                    self.fallback_thumb = content
+                elif prop in ("video:duration", "og:video:duration") and not self.meta_duration:
+                    self.meta_duration = content
                 elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
                     self.og_videos.append(content)
         elif tag_l in ("video", "video-js", "source", "div", "section", "main"):
@@ -2223,6 +2302,11 @@ class _Html5MediaParser(HTMLParser):
                     if setup.startswith("{") and len(setup) <= 65536:
                         self.videojs_configs.append(setup)
             in_preview = self._preview_depth > 0 or self._is_preview_attrs(ad)
+            if tag_l in ("video", "video-js") and not in_preview and not self.fallback_thumb:
+                poster = ad.get("poster") or ad.get("data-poster") or ""
+                if poster and not poster.lower().startswith(("data:", "blob:", "javascript:")):
+                    self.fallback_thumb = poster
+            raw_size_attr = ad.get("data-size-bytes") or ad.get("data-filesize") or ad.get("data-bytes") or ""
             if tag_l not in ("video", "video-js", "source"):
                 if len(self.sources) >= 24:
                     return
@@ -2230,17 +2314,27 @@ class _Html5MediaParser(HTMLParser):
                     ad.get("data-video-url")
                     or ad.get("data-video-source")
                     or ad.get("data-video-src")
+                    or ad.get("data-video-hd")
                     or ad.get("data-hls")
                     or ad.get("data-hls-url")
                     or ad.get("data-hls-src")
                     or ad.get("data-m3u8")
+                    or ad.get("data-dash")
+                    or ad.get("data-dash-url")
+                    or ad.get("data-dash-src")
+                    or ad.get("data-mpd")
                     or ad.get("data-mp4")
                     or ad.get("data-mp4-url")
                     or ad.get("data-mp4-src")
+                    or ad.get("data-src-1080p")
+                    or ad.get("data-src-720p")
                     or ad.get("data-src-hd")
                     or ad.get("data-source-hd")
+                    or ad.get("data-file-hd")
                     or ad.get("data-src-sd")
                     or ad.get("data-source-sd")
+                    or ad.get("data-video-sd")
+                    or ad.get("data-file-sd")
                     or ad.get("data-webm")
                     or ad.get("data-stream")
                     or ad.get("data-source")
@@ -2252,23 +2346,37 @@ class _Html5MediaParser(HTMLParser):
                         div_src = ad["data-url"]
                 if not div_src:
                     return
-                if in_preview:
+                if in_preview or (
+                    raw_size_attr
+                    and is_decoy_media_size(raw_size_attr, is_manifest=any(x in div_src.lower() for x in (".m3u8", ".mpd")))
+                ):
                     self.saw_preview_tag = True
                     if len(self.preview_urls) < 128:
                         self.preview_urls.add(div_src)
                     return
+                is_hd_attr = (
+                    "data-fluid-hd" in ad
+                    or bool(
+                        ad.get("data-src-hd")
+                        or ad.get("data-source-hd")
+                        or ad.get("data-video-hd")
+                        or ad.get("data-file-hd")
+                        or ad.get("data-src-1080p")
+                        or ad.get("data-src-720p")
+                    )
+                )
                 self.sources.append(
                     {
                         "url": div_src,
                         "type": ad.get("type", ""),
-                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd") or ad.get("data-source-hd")),
+                        "fluid_hd": is_hd_attr,
                         "rank": 2,
                         "label": (
                             ad.get("data-res")
                             or ad.get("data-label")
                             or ad.get("data-quality")
                             or ad.get("data-height")
-                            or ""
+                            or ("1080p" if ad.get("data-src-1080p") else "720p" if ad.get("data-src-720p") else "")
                         ),
                     }
                 )
@@ -2282,7 +2390,9 @@ class _Html5MediaParser(HTMLParser):
                 or ad.get("data-video-url")
                 or ad.get("data-video-source")
                 or ad.get("data-video-src")
+                or ad.get("data-video-hd")
                 or ad.get("data-file")
+                or ad.get("data-file-hd")
                 or ad.get("data-mp4")
                 or ad.get("data-mp4-url")
                 or ad.get("data-mp4-src")
@@ -2290,15 +2400,27 @@ class _Html5MediaParser(HTMLParser):
                 or ad.get("data-hls-url")
                 or ad.get("data-hls-src")
                 or ad.get("data-m3u8")
+                or ad.get("data-dash")
+                or ad.get("data-dash-url")
+                or ad.get("data-dash-src")
+                or ad.get("data-mpd")
+                or ad.get("data-src-1080p")
+                or ad.get("data-src-720p")
                 or ad.get("data-src-hd")
                 or ad.get("data-source-hd")
                 or ad.get("data-src-sd")
                 or ad.get("data-source-sd")
+                or ad.get("data-video-sd")
+                or ad.get("data-file-sd")
                 or ad.get("data-webm")
                 or ad.get("data-stream")
                 or ""
             )
-            if in_preview:
+            if in_preview or (
+                raw_size_attr
+                and primary_src
+                and is_decoy_media_size(raw_size_attr, is_manifest=any(x in primary_src.lower() for x in (".m3u8", ".mpd")))
+            ):
                 self.saw_preview_tag = True
                 prev_cand = primary_src or ad.get("data-video") or ""
                 if prev_cand and len(self.preview_urls) < 128:
@@ -2307,11 +2429,22 @@ class _Html5MediaParser(HTMLParser):
             src_rank = 2 if primary_src else 0
             src = primary_src or ad.get("data-video") or ""
             if src:
+                is_hd_attr = (
+                    "data-fluid-hd" in ad
+                    or bool(
+                        ad.get("data-src-hd")
+                        or ad.get("data-source-hd")
+                        or ad.get("data-video-hd")
+                        or ad.get("data-file-hd")
+                        or ad.get("data-src-1080p")
+                        or ad.get("data-src-720p")
+                    )
+                )
                 self.sources.append(
                     {
                         "url": src,
                         "type": src_type,
-                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "fluid_hd": is_hd_attr,
                         "rank": src_rank,
                         "label": (
                             ad.get("label")
@@ -2322,7 +2455,7 @@ class _Html5MediaParser(HTMLParser):
                             or ad.get("data-quality")
                             or ad.get("data-height")
                             or ad.get("size")
-                            or ""
+                            or ("1080p" if ad.get("data-src-1080p") else "720p" if ad.get("data-src-720p") else "")
                         ),
                     }
                 )
@@ -2339,6 +2472,9 @@ class _Html5MediaParser(HTMLParser):
                     break
         if tag_l == "title":
             self._in_title = False
+        elif tag_l == "h1" and self._in_h1:
+            self._in_h1 = False
+            self._h1_done = True
         elif tag_l == "script":
             if self._in_json_ld:
                 self._in_json_ld = False
@@ -2354,6 +2490,8 @@ class _Html5MediaParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title_parts.append(data)
+        elif self._in_h1 and len(self.h1_parts) < 16:
+            self.h1_parts.append(data)
         elif self._in_json_ld:
             self._cur_ld.append(data)
         elif self._in_next_data:
@@ -2593,7 +2731,7 @@ _SKIP_IFRAME_RE = re.compile(
     re.IGNORECASE,
 )
 _EMBED_HINT_RE = re.compile(
-    r"(?:/embed/|/embed\?|/embed\.php|/player/|/player\.php|/iframe/|/vplay/|/e/|/v/\w)",
+    r"(?:/embed/|/embedframe/|/embed\?|/embed\.php|/player/|/player\.php|/iframe/|/vplay/|/e/|/v/\w)",
     re.IGNORECASE,
 )
 _KVS_VIDEO_ID_PATH_RE = re.compile(r"^/(?:[a-z]{2}/)?videos?/(\d{2,12})(?:/|$)", re.IGNORECASE)
@@ -2603,10 +2741,10 @@ _LEAF_KNOWN_HEIGHT_RE = re.compile(
     re.IGNORECASE,
 )
 _KVS_VAR_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(video_(?:hls_url|url\d*|alt_url(?:_?\d+)?)(?:_(?:hd|sd|fhd|4k|hls|\d{3,4}p))?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
+    r"""(?<![A-Za-z0-9_])(video_(?:hls(?:_url)?|url\d*|alt_url(?:_?\d+)?)(?:_(?:hd|sd|fhd|4k|hls|\d{3,4}p))?)\\?['"]?\s*[:=]\s*\\?['"]([^'"\\]+(?:(?:\\\/|\\u0026|\\u002[fF])[^'"\\]*)*)\\?['"]"""
 )
 _KVS_BLOCK_INIT_RE = re.compile(
-    r"""(?:kt_player\s*\([^)]*?,\s*|var\s+(?:flashvars|kvs_player)\s*=\s*|window\.(?:flashvars|kvs_player)\s*=\s*)\{""",
+    r"""(?:kt_player\s*\([^)]{0,240}?,\s*|(?:var|let|const)\s+(?:flashvars|kvs_player)\s*=\s*|window\.(?:flashvars|kvs_player)\s*=\s*)\{""",
     re.IGNORECASE,
 )
 _JW_SETUP_RE = re.compile(r"""jwplayer\s*\([^)]{0,120}\)\s*\.setup\s*\(\s*\{""", re.IGNORECASE)
@@ -2628,12 +2766,12 @@ _PLAYER_SRC_CALL_RE = re.compile(
     re.IGNORECASE,
 )
 _CMS_MEDIA_ASSIGN_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(mp4_url(?:_hd|_sd)?|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|src_hd|src_sd|src_(?:1080|720|480|360)p|source_url|source_mp4|video_hd|video_sd|video_mp4|video_webm|video_file|file_url|file_hd|file_sd|file_(?:1080|720|480|360)p|video_(?:1080|720|480|360|240)p|video_fhd|video_4k|webm_url|m3u8_url|dash_url|mpd_url|hls_src|hls_playlist|playlist_url|mp4_hd|mp4_sd|html5_src|vsrc|videoSrc|hls[234]|direct_url|play_url|video_src)['"]?\s*[:=]\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]""",
+    r"""(?<![A-Za-z0-9_])(mp4_url(?:_hd|_sd)?|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|src_hd|src_sd|src_(?:1080|720|480|360)p|source_url|source_hd|source_sd|source_mp4|video_hd|video_sd|video_mp4|video_webm|video_file|file_url|file_hd|file_sd|file_(?:1080|720|480|360)p|video_(?:1080|720|480|360|240)p|video_fhd|video_4k|webm_url|m3u8_url|dash_url|mpd_url|dashUrl|mpdUrl|hls_src|hls_playlist|playlist_url|mp4_hd|mp4_sd|html5_src|vsrc|videoSrc|hls[234]|direct_url|play_url|playUrl|video_src)['"]?\s*[:=]\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_SOURCE_OBJ_RE = re.compile(r"\{[^{}]{10,1200}\}")
 _PLAYER_URL_FIELD_RE = re.compile(
-    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|contentUrl|m3u8_url|dash_url|mpd_url|video_file|file_url|source_mp4|hls_src|hls[234]?|backup|direct_url|download_url|play_url|video_src|videoSrc)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"]{4,1024})['"]""",
+    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|contentUrl|m3u8_url|dash_url|mpd_url|dashUrl|mpdUrl|video_file|file_url|source_mp4|source_hd|source_sd|hls_src|hls[234]?|backup|direct_url|download_url|play_url|playUrl|video_src|videoSrc)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_TYPE_FIELD_RE = re.compile(r"""['"]?type['"]?\s*:\s*['"]([^'"]{2,64})['"]""", re.IGNORECASE)
@@ -2643,6 +2781,10 @@ _PLAYER_LABEL_FIELD_RE = re.compile(
 )
 _PLAYER_SIZE_FIELD_RE = re.compile(
     r"""['"]?(?:height|size|res|quality)['"]?\s*:\s*(\d{3,4})(?!\d)""",
+    re.IGNORECASE,
+)
+_PLAYER_FILESIZE_FIELD_RE = re.compile(
+    r"""['"]?(?:filesize|file_size|size_bytes|filesize_bytes|content_length|contentLength|bytes)['"]?\s*:\s*['"]?(\d{1,12})['"]?(?!\d)""",
     re.IGNORECASE,
 )
 _PLAYER_AD_KEY_RE = re.compile(
@@ -2655,7 +2797,7 @@ _DIRECT_MEDIA_LITERAL_RE = re.compile(
 )
 _CMS_HIGH_RANK_KEYS = frozenset(
     {
-        "hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "mp4_hd",
+        "hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "mp4_hd", "source_hd",
         "mp4_url_hd", "video_1080p", "video_fhd", "video_4k", "file_1080p",
         "src_1080p", "hls4", "hls2",
     }
@@ -2839,6 +2981,238 @@ def _encode_iri_url(raw_url: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, ""))
 
 
+_BIDI_CONTROL_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+_MPD_DRM_MARKER_RE = re.compile(
+    r"(?:<(?:[A-Za-z0-9_.-]+:)?ContentProtection\b|"
+    r"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed|"
+    r"urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95|"
+    r"urn:uuid:94ce86fb-07ff-4f43-adb8-93d2fa968ca2|"
+    r"urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b|"
+    r"urn:mpeg:dash:mp4protection|"
+    r"\bcenc:default_kid\b|"
+    r"<(?:[A-Za-z0-9_.-]+:)?(?:pssh|pro)\b|"
+    r"\bskd://)",
+    re.IGNORECASE,
+)
+
+
+def _clean_bidi_title(raw: Any) -> str:
+    """Unescape HTML entities, strip Unicode BiDi/RTL control chars, and collapse whitespace."""
+    cleaned = _BIDI_CONTROL_RE.sub("", html.unescape(str(raw or "")))
+    return " ".join(cleaned.split()).strip()
+
+
+def _parse_duration_any(raw: Any) -> float | None:
+    """Parse ISO-8601 (`PT1H2M3.5S`), `HH:MM:SS` / `MM:SS`, or numeric seconds into bounded float."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if 0.0 < val <= 7 * 86400 else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    m_iso = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$", text, re.IGNORECASE)
+    if m_iso and any(m_iso.groups()):
+        val = int(m_iso.group(1) or 0) * 3600 + int(m_iso.group(2) or 0) * 60 + float(m_iso.group(3) or 0)
+        return val if 0.0 < val <= 7 * 86400 else None
+    m_hms = re.match(r"^(?:(\d{1,3}):)?(\d{1,2}):(\d{2})(?:\.\d+)?$", text)
+    if m_hms:
+        val = int(m_hms.group(1) or 0) * 3600 + int(m_hms.group(2)) * 60 + int(m_hms.group(3))
+        return float(val) if 0 < val <= 7 * 86400 else None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if 0.0 < val <= 7 * 86400 else None
+
+
+def _format_quality_sort_key(fmt: dict[str, Any], rank: int = 1) -> tuple[int, int, int, int, int]:
+    """Ascending sort key (yt-dlp picks last): HD 1080p/720p > clear adaptive master > SD/unknown."""
+    h = int(fmt.get("height") or 0)
+    proto = str(fmt.get("protocol") or "")
+    is_manifest = proto in ("m3u8_native", "http_dash_segments")
+    path_low = urllib.parse.urlsplit(str(fmt.get("url") or "")).path.lower()
+    is_master_hint = is_manifest and any(tok in path_low for tok in ("master", "playlist", "index", "manifest"))
+    if h >= 720:
+        bucket = 3
+    elif is_manifest and h == 0:
+        bucket = 2
+    elif h > 0:
+        bucket = 1
+    else:
+        bucket = 0
+    return (bucket, h, 1 if is_master_hint else 0, rank, 0 if is_manifest else 1)
+
+
+def _xml_local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _parse_non_drm_mpd(
+    mpd_xml: str,
+    mpd_url: str,
+) -> tuple[list[dict[str, Any]], float | None, bool, bool]:
+    """Parse a public non-DRM MPEG-DASH `.mpd` manifest with pure stdlib.
+
+    Returns `(direct_formats, duration_s, is_drm_blocked, has_segmented_non_drm)`.
+    Rejects any manifest containing DTD/ENTITY declarations or `<ContentProtection`/DRM markers.
+    """
+    text = str(mpd_xml or "").strip()
+    if not text or len(text.encode("utf-8", errors="ignore")) > MAX_MPD_BYTES:
+        return [], None, False, False
+    head_low = text[:2048].lower()
+    if "<!doctype" in head_low or "<!entity" in head_low:
+        return [], None, False, False
+    if _MPD_DRM_MARKER_RE.search(text):
+        return [], None, True, False
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return [], None, False, False
+    if _xml_local(root.tag).lower() != "mpd":
+        return [], None, False, False
+
+    duration_s = _parse_duration_any(root.attrib.get("mediaPresentationDuration"))
+    mpd_base = mpd_url
+    for child in root:
+        if _xml_local(child.tag) == "BaseURL" and (child.text or "").strip():
+            mpd_base = urllib.parse.urljoin(mpd_url, child.text.strip())
+            break
+
+    direct_formats: list[dict[str, Any]] = []
+    has_segmented = False
+    seen_urls: set[str] = set()
+    rep_count = 0
+
+    for period in root:
+        if _xml_local(period.tag) != "Period":
+            continue
+        period_base = mpd_base
+        for p_child in period:
+            if _xml_local(p_child.tag) == "BaseURL" and (p_child.text or "").strip():
+                period_base = urllib.parse.urljoin(mpd_base, p_child.text.strip())
+                break
+        for aset in period:
+            if _xml_local(aset.tag) != "AdaptationSet":
+                continue
+            aset_base = period_base
+            aset_has_seg = False
+            for a_child in aset:
+                ln = _xml_local(a_child.tag)
+                if ln == "BaseURL" and (a_child.text or "").strip():
+                    aset_base = urllib.parse.urljoin(period_base, a_child.text.strip())
+                elif ln in ("SegmentTemplate", "SegmentList"):
+                    aset_has_seg = True
+            aset_mime = str(aset.attrib.get("mimeType") or "").lower()
+            aset_ct = str(aset.attrib.get("contentType") or "").lower()
+            for rep in aset:
+                if _xml_local(rep.tag) != "Representation":
+                    continue
+                rep_count += 1
+                if rep_count > 64:
+                    break
+                rep_base = ""
+                rep_has_seg = aset_has_seg
+                for r_child in rep:
+                    rln = _xml_local(r_child.tag)
+                    if rln == "BaseURL" and (r_child.text or "").strip():
+                        rep_base = urllib.parse.urljoin(aset_base, r_child.text.strip())
+                    elif rln in ("SegmentTemplate", "SegmentList"):
+                        rep_has_seg = True
+                if rep_has_seg or not rep_base:
+                    has_segmented = True
+                    continue
+                cand_u = _encode_iri_url(rep_base)
+                try:
+                    cand_u, _ = _validate_public_http_url(cand_u)
+                except PermissionError:
+                    continue
+                if cand_u in seen_urls or _is_ad_media_url(cand_u):
+                    continue
+                seen_urls.add(cand_u)
+                rep_mime = str(rep.attrib.get("mimeType") or aset_mime).lower()
+                is_audio = aset_ct == "audio" or rep_mime.startswith("audio/")
+                height = 0 if is_audio else _safe_height_int(rep.attrib.get("height"))
+                width = 0 if is_audio else _safe_height_int(rep.attrib.get("width"))
+                bw_raw = rep.attrib.get("bandwidth") or ""
+                tbr = round(int(bw_raw) / 1000.0, 2) if bw_raw.isdigit() and int(bw_raw) > 0 else None
+                codecs = str(rep.attrib.get("codecs") or "").strip()
+                rep_id = str(rep.attrib.get("id") or len(direct_formats))
+                ext = _ext_from_name(cand_u, rep_mime, default="m4a" if is_audio else "mp4")
+                fmt: dict[str, Any] = {
+                    "url": cand_u,
+                    "format_id": f"mpd-{rep_id}",
+                    "ext": ext,
+                }
+                if height:
+                    fmt["height"] = height
+                if width:
+                    fmt["width"] = width
+                if tbr is not None:
+                    fmt["tbr"] = tbr
+                if codecs:
+                    if is_audio:
+                        fmt["acodec"] = codecs
+                        fmt["vcodec"] = "none"
+                    else:
+                        fmt["vcodec"] = codecs
+                elif is_audio:
+                    fmt["vcodec"] = "none"
+                direct_formats.append(fmt)
+
+    direct_formats.sort(key=lambda f: _format_quality_sort_key(f, rank=2))
+    return direct_formats, duration_s, False, has_segmented
+
+
+def _fetch_and_parse_mpd_formats(
+    ydl: Any,
+    mpd_url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout_s: float = GENERIC_FALLBACK_TIMEOUT_S,
+) -> tuple[list[dict[str, Any]], bool, bool]:
+    """Fetch a bounded non-DRM `.mpd` manifest with SSRF checks before and after redirects."""
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
+
+    try:
+        clean_mpd, mpd_host = _validate_public_http_url(_encode_iri_url(mpd_url))
+    except PermissionError:
+        return [], False, False
+    req_hdrs = {str(k): str(v) for k, v in (headers or {}).items() if k and v}
+    eff_timeout = max(1.0, min(GENERIC_FALLBACK_TIMEOUT_S, float(timeout_s or GENERIC_FALLBACK_TIMEOUT_S)))
+    resp = None
+    try:
+        req = Request(clean_mpd, headers=req_hdrs, extensions={"timeout": eff_timeout})
+        resp = ydl.urlopen(req)
+        final_mpd = str(getattr(resp, "url", None) or clean_mpd)
+        final_mpd, mpd_fhost = _validate_public_http_url(final_mpd)
+        resp_hdrs = {str(k).lower(): str(v) for k, v in dict(getattr(resp, "headers", None) or {}).items()}
+        _check_js_wall("", mpd_fhost, headers=resp_hdrs)
+        cl_raw = resp_hdrs.get("content-length", "").strip()
+        if cl_raw.isdigit() and int(cl_raw) > MAX_MPD_BYTES:
+            return [], False, False
+        raw_bytes, exceeded = _read_bounded_response(resp, MAX_MPD_BYTES)
+        if exceeded:
+            return [], False, False
+        mpd_text = _decode_html_bytes(raw_bytes, resp_hdrs.get("content-type", ""))
+        _check_js_wall(mpd_text, mpd_fhost, headers=resp_hdrs)
+    except (PermissionError, YdlHTTPError, ExtractorError, OSError, ValueError):
+        return [], False, False
+    finally:
+        if resp is not None:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except (OSError, ValueError):
+                    pass
+    del mpd_host
+    direct_formats, _, is_drm, has_seg = _parse_non_drm_mpd(mpd_text, final_mpd)
+    return direct_formats, is_drm, has_seg
+
+
 def _extract_html5_or_kvs_detail(
     page_html: str,
     page_url: str,
@@ -2863,9 +3237,19 @@ def _extract_html5_or_kvs_detail(
             rejected_spa_urls.add(_encode_iri_url(urllib.parse.urljoin(page_url, p_norm)))
     blocked_ssrf: PermissionError | None = None
     saw_preview_media = False
-    title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
-    thumb = parser.og_thumb if parser.og_thumb.startswith(("http://", "https://")) else ""
-    duration: float | None = None
+    raw_title = (
+        parser.og_title
+        or " ".join("".join(parser.title_parts).split())
+        or " ".join("".join(parser.h1_parts).split())
+    )
+    title = _clean_bidi_title(raw_title)
+    thumb_raw = parser.og_thumb or parser.fallback_thumb
+    thumb = ""
+    if thumb_raw and not thumb_raw.lower().startswith(("data:", "blob:", "javascript:")):
+        cand_thumb = _encode_iri_url(urllib.parse.urljoin(page_url, _unescape_html_url(thumb_raw).strip()))
+        if cand_thumb.startswith(("http://", "https://")):
+            thumb = cand_thumb
+    duration: float | None = _parse_duration_any(parser.meta_duration)
 
     def _add(
         raw_url: str,
@@ -2940,7 +3324,7 @@ def _extract_html5_or_kvs_detail(
         eff_lc = m_blc.group(1) if m_blc else default_lc
         for m in _KVS_VAR_RE.finditer(block_text):
             key, raw_val = m.group(1), m.group(2)
-            norm_val = _unescape_html_url(raw_val).strip().replace(r"\/", "/")
+            norm_val = _unescape_html_url(raw_val).strip().replace(r"\/", "/").replace(r"\u0026", "&").replace(r"\u002F", "/")
             if not norm_val or norm_val.startswith(("function/1", "#")) or norm_val in ("0", "1"):
                 continue
             decoded = decode_kvs_url(norm_val, eff_lc) if norm_val.startswith("function/0/") else norm_val
@@ -2953,6 +3337,7 @@ def _extract_html5_or_kvs_detail(
             _add(decoded, label=lbl, source_rank=3)
 
     def _scan_player_config_chunk(chunk: str, *, skip_blocks: tuple[str, ...] = (), rank: int = 2) -> None:
+        nonlocal saw_preview_media
         cleaned = _strip_js_named_blocks(chunk, skip_blocks) if skip_blocks else chunk
         # Direct `source: '...'` / `url: '...'` top-level keys inside Clappr / Artplayer / DPlayer configs.
         for am in _CMS_MEDIA_ASSIGN_RE.finditer(cleaned):
@@ -2975,11 +3360,19 @@ def _extract_html5_or_kvs_detail(
             um = _PLAYER_URL_FIELD_RE.search(sub)
             if not um:
                 continue
+            cand_u = um.group(1)
+            fm_bytes = _PLAYER_FILESIZE_FIELD_RE.search(sub)
+            if fm_bytes and is_decoy_media_size(
+                fm_bytes.group(1),
+                is_manifest=any(ext in cand_u.lower() for ext in (".m3u8", ".mpd")),
+            ):
+                saw_preview_media = True
+                continue
             tm = _PLAYER_TYPE_FIELD_RE.search(sub)
             lm = _PLAYER_LABEL_FIELD_RE.search(sub)
             sm = _PLAYER_SIZE_FIELD_RE.search(sub)
             _add(
-                um.group(1),
+                cand_u,
                 label=lm.group(1) if lm else "",
                 mime=tm.group(1) if tm else "",
                 height=_safe_height_int(sm.group(1)) if sm else 0,
@@ -3019,28 +3412,24 @@ def _extract_html5_or_kvs_detail(
         if node.get("embedUrl"):
             _add(str(node["embedUrl"]), source_rank=1)
         if not title and node.get("name"):
-            title = str(node["name"]).strip()
+            title = _clean_bidi_title(node["name"])
         if not thumb:
             tn = node.get("thumbnailUrl")
             if isinstance(tn, str) and tn.startswith(("http://", "https://")):
-                thumb = tn
+                thumb = _encode_iri_url(tn)
             elif isinstance(tn, list):
                 for t_item in tn:
                     if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
-                        thumb = t_item
+                        thumb = _encode_iri_url(t_item)
                         break
-        if duration is None and isinstance(node.get("duration"), str):
-            dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
-            if dm:
-                duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+        if duration is None and node.get("duration") is not None:
+            duration = _parse_duration_any(node.get("duration"))
 
     # 2b. HTML Microdata (`<meta itemprop="contentUrl">` / `<link itemprop="contentUrl">`)
     for md_vid in parser.microdata_videos:
         _add(md_vid, source_rank=2)
     if duration is None and parser.microdata_duration:
-        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", parser.microdata_duration.strip())
-        if dm:
-            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+        duration = _parse_duration_any(parser.microdata_duration)
 
     # 3. HTML5 <video> / <video-js> / <source> (FluidPlayer data-fluid-hd, Video.js data-setup, Plyr/MediaElement options)
     for src in parser.sources:
@@ -3176,14 +3565,13 @@ def _extract_html5_or_kvs_detail(
                 break
 
     formats.sort(
-        key=lambda f: (
-            int(f.get("height") or 0),
+        key=lambda f: _format_quality_sort_key(
+            f,
             rank_by_url.get(str(f.get("url") or ""), 1),
-            1 if (int(f.get("height") or 0) == 0 and f.get("protocol") == "m3u8_native") else (0 if f.get("protocol") == "m3u8_native" else 1),
         )
     )
     return (
-        {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats},
+        {"title": _clean_bidi_title(title)[:200], "thumbnail": thumb, "duration": duration, "formats": formats},
         blocked_ssrf,
         (saw_preview_media or parser.saw_preview_tag) and not formats,
     )
@@ -3243,9 +3631,9 @@ def _extract_from_config_response(
                 if h:
                     fmt["height"] = h
                 formats.append(fmt)
-            formats.sort(key=lambda f: int(f.get("height") or 0))
+            formats.sort(key=lambda f: _format_quality_sort_key(f, rank=2))
             return (
-                {"title": str(meta.get("title") or "")[:200], "thumbnail": "", "duration": None, "formats": formats},
+                {"title": _clean_bidi_title(meta.get("title") or "")[:200], "thumbnail": "", "duration": None, "formats": formats},
                 blocked_ssrf,
                 saw_preview and not formats,
                 embed_cands,
@@ -3281,14 +3669,39 @@ def _expand_manifest_formats(
     *,
     headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Expand any `.mpd` DASH manifest entries via `ie._extract_mpd_formats()`."""
+    """Expand non-DRM `.mpd` DASH manifests safely, rejecting any DRM-protected manifest outright."""
     expanded: list[dict[str, Any]] = []
     req_headers = dict(headers or {})
+    ydl = getattr(ie, "_downloader", None)
+    custom_mpd_mock = (
+        "_extract_mpd_formats" in getattr(ie, "__dict__", {})
+        or type(ie)._extract_mpd_formats is not InfoExtractor._extract_mpd_formats
+    )
+    can_stdlib_fetch = (
+        not custom_mpd_mock
+        and ydl is not None
+        and callable(getattr(ydl, "urlopen", None))
+    )
     for fmt in formats:
         src_url = str(fmt.get("url") or "")
         path_low = urllib.parse.urlsplit(src_url).path.lower()
         is_mpd = fmt.get("protocol") == "http_dash_segments" or path_low.endswith(".mpd")
         if is_mpd and src_url:
+            if can_stdlib_fetch:
+                direct_mpd_fmts, is_drm, has_seg = _fetch_and_parse_mpd_formats(
+                    ydl,
+                    src_url,
+                    headers=req_headers,
+                )
+                if is_drm:
+                    continue
+                if direct_mpd_fmts:
+                    for mfmt in direct_mpd_fmts:
+                        if req_headers and not mfmt.get("http_headers"):
+                            mfmt = {**mfmt, "http_headers": dict(req_headers)}
+                        expanded.append(mfmt)
+                    if not has_seg:
+                        continue
             mpd_fmts = ie._extract_mpd_formats(
                 src_url,
                 video_id,

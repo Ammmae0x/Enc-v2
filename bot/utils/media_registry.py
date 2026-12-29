@@ -109,6 +109,14 @@ WAVE9_TIER1_MIRROR_DOMAINS: tuple[str, ...] = tuple(
 # Live-verified Wave 10 official redirecting mirrors of Tier 1 networks.
 WAVE10_TIER1_MIRROR_DOMAINS: tuple[str, ...] = ("youporngay.com",)
 
+# Live-verified Wave 11 official redirecting mirrors of Tier 1 networks.
+WAVE11_TIER1_MIRROR_DOMAINS: tuple[str, ...] = tuple(
+    """
+    biqle.org red-tube.net red-tube.org red-tube.pl redtube.cz redtubehd.net redtuber.pl
+    redtubes.fr xhamster1.online youporngay.org
+    """.split()
+)
+
 # Tier 1: Primary tube networks & regional/mobile mirrors (built-in yt-dlp + hardened profiles).
 TIER1_TUBE_DOMAINS: tuple[str, ...] = (
     *"""
@@ -135,6 +143,7 @@ TIER1_TUBE_DOMAINS: tuple[str, ...] = (
     """.split(),
     *WAVE9_TIER1_MIRROR_DOMAINS,
     *WAVE10_TIER1_MIRROR_DOMAINS,
+    *WAVE11_TIER1_MIRROR_DOMAINS,
 )
 
 # Live-verified Wave 9 non-KVS adult tube domains and flat mirrors.
@@ -646,6 +655,36 @@ TIER2_TUBE_DOMAINS: tuple[str, ...] = (
     transxxxtube.de uflashporn.com videosdesexo.com.br wifewantstoplay.com xaoxoi.com xvds.mobi
     xxdesire.com xxxarab.org xxxx.click xyzmilfs.com yyporn.net
     """.split(),
+    # Live-verified Wave 11 non-KVS adult tube domains and flat mirrors.
+    *"""
+    adultmovz.com african-porn.net amazingtrannies.com arabporn.online arbiter131.com
+    asiantitsporno.com barebacktube4u.com bengalifreeporn.com benidormhotmale.com
+    blowjobanime.com blowjobclips.com bollywoodvideosex.com britishporn.net bustyporn32g.com
+    captionsporn.com chat-gay.org chinasexvideos.net chubbyelders.com cmnm.homosexuals.ws
+    cuckclean.com cuckold.net cumshotsluts.com cumtapes.com deepinass.com deutschporno.net
+    disonesta.com dojki.tv e621.xyz ebonytgirlmodels.com faphdporn.cc fapnfuck.com fapwise.com
+    fatxxxtube.com fetish-stars.com filmexxx.com freeshemalepornclips.com
+    freetrannymobileporn.com freetsvideos.com fuckamouth.com fullxxxvideo.net fuq.one
+    gaymedics.com gaynudes.co gayporn.fm gayvrporno.com german-porno-kostenlos.com hdgays.net
+    hdpornwow.com hentailand.tv hentaisexvideos.com hentaverse.com hindiporn.net
+    homemadetapes.com hotnewbabes.com hotpussy.win hugetitswomen.com hunk.ws intimatefilm.com
+    javhd.cc javhd.live javhd.pro javhd.video javhdz.tv javmail.net javporn.pro jokes.xxx
+    kissuz.top kompozme.top ladyboygirlfriend.com like-em-straight.com lospornos.com
+    magyarporno.tv mamochki.net massageporn.top mazaliporno.com meishiav.com milfporno.nl
+    mobilepornmp4.com moregayvideo.com musclemen.top naprivat.net nepaliporn.video omgjav.com
+    pinayporn.xxx pinaysex.net pinayum.com.ph playav.tv porncliphub.com porngayclips.com
+    pornjitt.net porno.szex.hu pornocarioca.xxx pornoizle.co pornokaef.net pornokaz.com
+    pornomilfy.com pornostart.hu pornova.org pornozot.com pornsexies.com porntrex.porn
+    pornua.net pornuz.ru pporn.pro rawcouples.com rubberhotties.com rusex.online
+    russkoeporno.net sexclipz.com sexon.info sextop1.us shemalepornclips.com shemales.com
+    silvergay.com sky.porn spicier.com studporn.top swagxxx.com sweetblowjob.com
+    theartofhandjobs.com thepornbuttler.com tranny6.com tsmovies.com tubepornhot.com
+    twinkmpegs.com twinksmania.com twinkstube4u.com twodicksinhisass.com ultrahdporn.tv
+    vanillababes.com velvetmature.com vkusnoporno.com webtubegay.com wetlesbians.com
+    wifesharetube.com world-gay.com wowhdporn.com xdporner.com xmatures.com xmilf.cc xv-sex.com
+    xvideobr.com xxxclipstube.com xxxdump.nl xxxfree.pro xxxgif.net xxxhindivideo.mobi xxxme.net
+    xxxpornhd.cc xxxscifi.com yunofap.com
+    """.split(),
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -733,6 +772,21 @@ TIER3_KVS_DOMAINS: tuple[str, ...] = (
     animehentaixhub.com animeporn.best asiansgif.com camstank.com doublegif.com gayxhub.com
     gayxxxworld.com javcalientexhub.com javmix.com jopaonline.mobi latinagif.com mengem.com
     nenyda.com nezyda.com nuderole.com trannygem.com youxxxtube.de
+    """.split(),
+    # Live-verified Wave 11 KVS (kt_player) adult tube domains.
+    *"""
+    4kpornsite.com ahpornogratuit.com amateurxxx.cc analsexvideos.cc arabporn.fun
+    asianmuffin.com blackporn.fun coozeporn.com darkway.com desipornvideos.cc
+    freeporn.cab freeporn.cafe freeporn.ooo freesexvideos.tv gayporntube.cc gaypornvideos.tv
+    gifinterracial.com hdporn.love hqporners.xyz japan-whores.com justporn.com
+    latinasexmovies.com libraryerotica.com malayporn.co moannest.com mybeegporn.com
+    nastyasiansluts.com nebyda.com nlsexfilmpjes.com nsfw.la nsfw.menu onlinestars.net
+    pawgsonly.com porm.cc porndox.com porndudecasting.com pornfans.org pornmovies.name
+    pornmoviessite.com porno7.xxx pornodeutsch.me pornolla.com pornomira.net pornopika.info
+    pornvideosfans.com pornxxx.fun porrn.tv sex-movies.xyz sexmovies.tube sexvideos.ink
+    sexxxx.love sexyporn.ooo sexyxxx.ooo trannyplex.com trueporner.com wankyjob.com
+    xgirls.agency xxx.tax xxxpub.org xxxx.cafe xxxx.show youxxxtube.dk youxxxtube.es
+    youxxxtube.it youxxxtube.nl youxxxtube.pl youxxxtube.se
     """.split(),
 )
 
@@ -1257,6 +1311,154 @@ TIER4_SOCIAL_DOMAINS: tuple[str, ...] = tuple(
     ebc.com.br emaratalyoum.com ertflix.gr euronews.com euronews.info euronews.net euronews.org
     fuyin.tv mdr.de moviepilot.de retroflix.org ruv.is skynewsarabia.com trtworld.com
     tv2lorry.dk tvcultura.com.br wdr.de
+    1.ard.de 1011now.com 1045radiolatina.com 12onyourside.com 13abc.com 14news.com 1fl.li
+    20minutes.fr 20minutes.tv 24pharte.ro 25newsnow.com 2news.com 2stv.net 360.ru 360tv.ru
+    3catinfo.cat 3xl.cat 5mbs.com 8tv.info 91fm.co.il 986charivari.de 9jumpin.com.au 9now.com.au
+    a9.com.tr aajtak.in aajtak.intoday.in abc.pr abc11.com abc57.com abc7ny.com
+    abcactionnews.com abcnews.com abcnews.com.np acadiananewsfirst.com acikders.ulakbim.gov.tr
+    acmilan.com acn.cat actualidad-rt.com actualidad.rt.com adhadhu.com adjaratv.ge adr.tv
+    agpgabon.ga ahlulbayt.co.uk ajaratv.ge albany.edu alfatv.ba alphatv.gr altaicholmon.ru
+    altenburg.tv amcchannels.es animaxtv.co.kr annecyfestival.com antena3internacional.com
+    antena7.com.do antofagasta.tv ap.org ard-hauptstadtstudio.de ard.de as.com
+    asharqbusiness.com asiaplus.news aspenfilm.org aspor.com.tr atafootball.com
+    atreseries.atresmedia.com atresmediainternacional.com atv.az atv.pe au.news.yahoo.com
+    auburnpub.com azfamily.com azharitv.net azmedien.ch babel.ua badenerzeitung.at
+    bailriggfm.co.uk baku.tv balkantrip.tv baltimorewitness.org baltnews.com banbye.com
+    bangla.aajtak.in barbadosbydrone.com bayern1.de bayern2.de bbcarabic.com beatdigital.mx
+    beatricedailysun.com becon.tv bestfm.com.my betheltv.tv bfmbusiness.com bharat24live.com
+    biografilm.it bismarcktribune.com bithabitat.barcelona biznes.interia.pl blackhillsfox.com
+    bloomberght.com bloombergradio.com bnr.bg boston.cbslocal.com br-schlager.de br-tvr.ru
+    bremeneins.de bremenvier.de bremenzwei.de brindisireport.it bt.dk btn.co.kr buffalonews.com
+    bundesheer.at burda.cz burdamediaextra.cz bursatv.com.tr bw-future.tv c9n.com.py
+    cacciaepesca.tv cadena.com.br canal-i.com canal10.com.ni canal11.uy canal12.com.sv
+    canal27.org canal32.fr canal5.cl canalhollywood.es canalmarkket.com.br canaln.pe
+    canalplusgroup.com cardoterror.cat cbcmusic.ca cbs.co.kr cbs.com cbs58.com cbsdfw.com
+    cbsmiami.com cbsnewyork.com cchv.cl cctv10.cntv.cn cctv12.cntv.cn cctv14.cntv.cn
+    cctv4asia.cntv.cn cen.acs.org channel4.ru chapintv.com chmedia.ch cineuropa.gal cinoche.com
+    citizen.com cjoy.com ckaj.org cklbradio.com cleveland19.com click2houston.com
+    clickondetroit.com clickorlando.com cmusic.stingray.com cnbctv18.com cnnbrasil.com.br
+    columbustelegram.com commonwealthtimes.org cope.es copenhagencontemporary.org
+    country.stingray.com countrytv.co.nz crowdbunker.com cruise1323.com.au ctv.by cultura.udp.cl
+    culturadigital.udp.cl cwphilly.cbslocal.com cwpittsburgh.cbslocal.com
+    cwsanfrancisco.cbslocal.com d.repubblica.it dailyprogress.com dalmartv.com davuniversity.org
+    deepto.tv dehir.hu democratherald.com denver.cbslocal.com deutschlandkurier.de
+    dfw.cbslocal.com diariodeavisos.com diariodeavisos.elespanol.com diariodejerez.es
+    die-neue-welle.de digital.rozhlas.cz digitalspy.com discoradio.it dn.se dokusat.de
+    dokweb.net donau3fm.de dordognelibre.fr dothaneagle.com doverie-tv.ru drtalks.com dt.no
+    dtvamerica.com ducktv.tv dunyatv.az eba.gov.tr ebonylifetv.com ecartelera.com
+    ecartelera.com.mx edge-sport.de einslive.de eldoce.tv elektro.at elhorizonte.mx
+    elsecinema.com elsharq.tv elzenit.com enachannel.gr epirustv1.eu epunyanagari.com
+    esports1.de ethnicchannels.com etv.err.ee etv2.err.ee eub.no euronews.es euronews.jp
+    euronewsagency.uk europa2.sk europaplustv.com eveo.fi evropa2.cz fanta-tv.com
+    fantasysportsnetwork.com fashiontv.com fem3.hu festival-automne.com festival-deauville.com
+    festivalcinema.ca festivalmeudon.org ffeq.ca ffh.de fibwi.live ficcifestival.com fifdh.org
+    film-makerscoop.com filstalwelle.de finfly.news firstalert4.com fix-foxi.com
+    flavournetwork.ca flowerstv.in fnx.org folkebladet.no fondationnext.com formulatv.com
+    fotogramas.es fox26houston.com fox29.com fox32chicago.com fox34.com fox35orlando.com
+    fox4news.com fox50.com fox5vegas.com fox8live.com foxbusiness.com foxcarolina.com
+    foxsyracuse.com fpn.bg.ac.rs fredericksburg.com freefm.org.nz freezfm.nl fresh927.com.au
+    fronteradigital.com.ve fsfe.org ftv.com fuentesinformadas.com funradio.be fuse.tv g1.com.br
+    g4food.ro g4media.ro gabontelevisions.ga gazetaby.com gazetefutbol.de
+    gazettetimes.com gaztea.eus gbnews.com genctv.tv gigantes.uy gjengangeren.no globalnews.ca
+    globalpost.com globaltimes.cn globegazette.com globointernacional.globo.com
+    globopop.globo.com glyptoteket.dk godanriver.com gold1323.com.au golica.si
+    goodmorningamerica.com gracenation.ng gray.tv graymedia.com grist.org grupa-asta.pl gzt.com
+    ha-halden.no haberturk.com habitattv.com.tr halabtodaytv.net harmonyfm.de
+    hc2broadcasting.com helenair.com herald-review.com heraldcourier.com hhgt.at hidabroot.org
+    hillsong.com hiqff.de historicfilms.com hitfm.ru hitradio-ohr.de hits.stingray.com hln.be
+    hoiabc.com hometownstations.com hornbilltv.com hse24.de hsn.com huelva24.com ib3.org
+    ibctv.us iconcerts.stingray.com ideal.es idjtv.com iffm.com.au ifi.ie igfm.sn
+    ihlashaberajansi.com.tr ikobengkulu.com ikon.it ilgiornale.it iltirreno.it iltv.tv
+    imaginefilmfestival.nl imn.iq inchieste.repubblica.it indiatodayhindi.com indiatodayne.in
+    inews.co.uk informpskov.ru islamchannel.tv israelfilmfestival.com italpress.com itfs.de
+    iz.ru izauratv.hu jedensvet.cz jetfm.fr journalnow.com journalstar.com jurnalfm.md
+    jurnaltv.md jxpress.net kacs.org kait8.com kalb.com kamemetv.co.ke kanald.com.tr kanald.ro
+    kanald2.ro kanalt.com kast1370.com kata1340.com kathimerini.gr kazpravda.kz kbnj.org
+    kbnl.org kbtx.com kcrefm.com kcrg.com kearneyhub.com kedoam.com kelaam.com keyc.com
+    kidsnetwork.tv kinedok.net kinowelt.tv kiraka.de kissfm.ro kisskissitalia.it kisstv.ro
+    klcs.org kltv.com knesset.tv knoe.com knog.org kolotv.com komu.com kotatv.com kpbs.org
+    kplctv.com kq2.com kqed.org krdo.com krgv.com kscetv.com ksla.com kswt.com ktvn.com
+    kultura.by kunsten.dk kuriakos-tv.com kvf.fo kvia.com kwch.com kxii.com ky3.com kyma.com
+    lavozdemaipu.cl leotv.cz lepoint.cd leprogres.fr lesarcs-filmfest.com lesnumeriques.com
+    lifechristian.tv liherald.com lilotv.de linktv.org listapad.org live.daserste.de
+    live5news.com liverpoolfc.com livetv24.tv lnt.ma localeyes.dk longisland.news12.com
+    lopinion.ma lorini.net loud.stingray.com ltn.com.tw lux.fm m1tv.ru madison.com mako.co.il
+    makusi.eus malayalam.indiatoday.in marcellusnews.com maremetraggio.com
+    martinsvillebulletin.com matv.ca max-cbc-radio-canada.ca maxtv.ch mbc.mw mcdowellnews.com
+    mdrjump.de media.rtvc.gov.co mega.atresmedia.com melody.tv meltemtv.com.tr
+    meteo.sky.it mgronline.com micgenero.com missoulian.com montagnetv.com
+    mooresvilletribune.com moziplusztv.hu mskagency.ru mta.tv muestracinemujereszgz.org
+    multicultura.com.br museumtv.art music.stingray.com muz1.tv muzzone.tv mwenetworks.pl mx.dk
+    my20houston.com my29tv.com myfox23.com myfoxchicago.com myfoxdfw.com myfoxlubbock.com
+    myfoxorlando.com myfoxphilly.com mylubbocktv.com mymichianatv.com mynetworktv.com
+    mysuncoast.com n24doku.de nab.no napavalleyregister.com nbcconnecticut.com
+    nbclosangeles.com nbcmiami.com nbcnewyork.com nbcphiladelphia.com nbcsandiego.com
+    nbcwashington.com ncn21.com ndr1niedersachsen.de ndr2.de ndrfernsehen.de ndrinfo.de
+    ndrkultur.de neox.atresmedia.com nepatoguskinas.lt nerdstar.de net.hr netny.net netny.tv
+    netzpolitik.org newjersey.news12.com news12.com news4jax.com newsadvance.com
+    newschannel10.com newschannel5.com newschannel6now.com newsjournal.com.ng newstvindia.in
+    newyddion.s4c.cymru nexpanama.com niederbayerntv.de nnc.mx noblad.no nonpareilonline.com
+    nos.nl notigram.com nou.edu.ng nova.te.ua novela.tv noviglas.eu npokennis.nl nrtv.ch ntd.com
+    ntv.co.ug ntv.pe ntvkenya.co.ke nychorrorfest.com odisseia.pt oesterreichprogramm.at
+    off-courts.com okmq.de okto.tv ondacero.es ondemand.laprovinciaunicatv.it one.ard.de
+    onetvasia.com onlinepc.ch opiniatimisoarei.ro orain.eus oriobranco.net oromartv.com
+    oteuamc.tv otv.de oudaily.com oyetv.com.pa ozodi.org p3.no palmaresadisq.stingray.com
+    pantagraph.com pctipp.ch peoplesdaily.pdnews.cn philadelphia.cbslocal.com
+    pittsburgh.cbslocal.com plagefm.fr planeta.es planetradio.de play.mrt.com.mk playmelilla.es
+    ploustv.com polar.cz polonia1.tv portalunico.com portutv.com power88lv.com pragnews.com
+    pratidintime.com premiersplans.org pressofatlanticcity.com prime1tv.com primocanale.it
+    protv.md pxsports.com qazaqstan.tv qazsporttv.kz qconline.com qonaevtv.kz qtv.qa querfunk.de
+    quince.ucr.ac.cr r-a.no raajje.mv rablad.no radio-bamberg.de radio-fmr.net radio-oberland.de
+    radio10.nl radioaleluya.org radiocorax.de radioeins.com radiofm1.ch radiogrischa.ch
+    radioholiday.it radiokbnr.org radiomargeride.com radiomayak.ru radiopaloma.de radioplay.se
+    radiorus.ru radiosvoboda.org radioton.de radiovesti.ru radiovision.net rajtv.tv rajtvnet.in
+    ravallirepublic.com rbe.it rbstv.com.br rds.it reason.com reds.com refresher.sk reggiotv.it
+    rete8.it retro.stingray.com rferl.org rge.co.il richmond.com rigfm.fr rittv.com.br
+    rivercountry.newschannelnebraska.com rmcsport.tv roanoke.com rockfordnewsfirst.com
+    romanian.cri.cn rossaprimavera.ru rozhlas.sk rri.co.id rtl.it rtpa.es rts.com.ec rtvslo.si
+    russia2.tv sacramento.cbslocal.com safaritvchannel.com saharamedias.net salto.nl
+    samoaobserver.ws sanfrancisco.cbslocal.com satsaid.com.ar saudigazette.com.sa sdgs.un.org
+    setantasports.com sextavision.cl sfstandard.com shalomsuriname.com shayantv.ru
+    silverscreenclassics.com sita.sk skyuno.it smaalenene.no smc.ae smotrim.ru snt.com.py
+    so.arte solabladet.no sovsekretno.tv spektr.press sport.trueid.net sport1.de sport1.lt
+    sportdigital.de sportsgridradio.com spreitenbach.ch sputnik.by stampmedia.be standard.co.uk
+    star.gr starexponent.com start.sportdigital.de stdaily.com steamcommunity.com stingray.com
+    stirileprotv.ro storyful.com strongtowerradio.org studio100.com subela.cl
+    sumandocomunicacion.es supertoons.bg supertv2.hu sutelemundo20.com swr3.de tampabay28.com
+    tanea.gr taraf.tv tctelevision.com tebeo.bzh tebesud.bzh tele5.pl telebaern.ch telebasel.ch
+    telegold.de telemantova.it telemillevaches.net telemundo31.com telemundo49.com
+    telemundo51.com telemundoamarillo.com telemundoatlanta.com telemundocentraltexas.com
+    telemundolasvegas.com telemundonewmexico.com telemundonuevomexico.com telemundopr.com
+    telemundosanantonio.com telenord.it telenorte.cl telenuovo.it telepacifico.com
+    telesardegna.it telesud.com teleticaradio.com teletutto.it teleunica.tv televigo.com
+    televizija5.ba telewizja.silvertv.pl telewizjanaziemna.pl telexitos.com telly.cz tg24.sky.it
+    the-decoder.com the-decoder.de theaibs.tv thecw25.com thenationaldesk.com thesportstak.com
+    thestart.com.au thetandd.com thevermontstandard.com tjournal.ru tl7.fr tn.com.ar
+    tnawrestling.com tnt-online.ru tnt4.ru toiduman.kz toyokeizai.net trcgiornale.it
+    trentinotv.it trib.com trondheim24.no trtbelgesel.com tuamc.tv tulip-tv.co.jp tulsaworld.com
+    tv-mittelrhein.de tv.a11.cz tv.haberturk.com tv.idnes.cz tv.partizani.al tv1.nachrichten.at
+    tv2.hu tv2bornholm.dk tv2play.hu tv31.net tv8.md tv9.co.id tvalfa.ba tvarapuan.com.br
+    tvbrno1.cz tvc.com.ec tvci.com.br tvcine.pt tvdugaplus.com tve.uepg.br tveins.at tvinet.cl
+    tvk.gov.kh tvmar.tv tvmelilla.es tvo.me tvone.tv tvouronegro.com.br tvpetrovec.com tvrain.tv
+    tvrmoldova.md tvtours.fr tvtoya.pl tvufg.org.br tvunisantos.com.br twitchy.com u24.gov.ua
+    uab.media uctv.tv uha.com.tr ulizaportal.jp unidadeditorial.es unifetv.com
+    unpoingcestcourt.com unserradio.de upn.com uppermichiganssource.com urbanbeatz.tv uson.mx
+    valdeloire.tv valleynewslive.com valleynewstoday.com varingen.no veo7.com
+    verdensbedstenyheder.dk vert.eco veseljak.svet24.si vesti42.ru viaplay.no viaplaytv.fi
+    vibe.stingray.com vidartv.es video.noviny.sk videolina.it vietnammedia.vnanet.vn vilaweb.cat
+    visoon.de vitap.ac.in vivelacinq.fr vizionplus.tv vnatv.com voaafrica.com voachinese.com
+    voakorea.com vodkhmer.news volksmusik.tv voxtv.cz vsd.fr vtv.com.hn waarmedia.com wabi.tv
+    waff.com wagmtv.com walb.com walla.co.il warnertv.pl watchfox29.com water-planet.tv
+    wbay.com wbbjtv.com wbko.com wbna21.com wbng.com wbrc.com wbtv.com wcax.com wcjb.com
+    wcov.com wctv.tv wdam.com wdbj7.com wdr3.de wdr4.de wdr5.de wdtv.com weau.com wect.com
+    wedotv.com welt.de westernmassnews.com wetter.com wevv.com wfie.com wflx.com wfsb.com
+    wgem.com whowatch.tv whsv.com wibw.com wildertv.uk wildfm.nl wilx.com wink.ru
+    winonadailynews.com wiscnews.com wistv.com witn.com wjhg.com wkyt.com wlbt.com wlfi.com
+    wlox.com wltz.com wmbfnews.com wmtv15news.com wndu.com wnem.com wowt.com wpganews.com
+    wpsdlocal6.com wptv.com wral.com wrdw.com wsaw.com wsaz.com wsfa.com wsls.com wsmv.com
+    wt1.at wtva.com wtvm.com wtvy.com wvlt.tv wvva.com wwnytv.com wwnytv.net wxtx.com xmo.tv
+    yeniasir.com.tr yenisafak.com yiddish24.com yirmidort.tv yorknewstimes.com zaroktv.com.tr
+    zdfkultur.de zenebutik.tv zhizn.ru ziggosport.nl zitata.tv zixun.hunantv.com zona.com.br
     """.split()
 )
 
@@ -1374,6 +1576,45 @@ WAVE10_OWNCAST_DOMAINS: tuple[str, ...] = tuple(
     """.split()
 )
 
+# Wave 11 live-verified public federated PeerTube instances (non-NSFW, magic-byte verified).
+WAVE11_PEERTUBE_DOMAINS: tuple[str, ...] = tuple(
+    """
+    live.tvabierta.net loquendotv.net my-sunshine.video peertube.boooks.lol play.kryta.app
+    stream.jurnalfm.md tube.diadom.net v0.trm.md video.gyt.is video.typica.us
+    videos.tfcconnection.org
+    """.split()
+)
+
+# Wave 11 live-verified legal public TV, community radio, open-source & indie Owncast HLS instances.
+WAVE11_OWNCAST_DOMAINS: tuple[str, ...] = tuple(
+    """
+    2underground.com beeld.hethapsishuis.nl cassperialtv.cyrustechnologies.ca
+    cast.maverick-hq.org cast.piwalker.net cast.samsai.eu direct.artemare.fr
+    directo.calvobarbablanca.es easybroadcast.de live.4o1x5.dev live.88x31.app live.angoule.me
+    live.away.video live.azeemhussein.com live.dl5ven.de live.dlsloop.tv live.enoent.one
+    live.etrusci.org live.expiredpopsicle.com live.fdavdayton.org live.fogpointradio.com
+    live.gngr.fail live.gongo.tv live.gosnalban.com live.heikmike.com live.hurjala.fi
+    live.kitsunech.jp.net live.liftedpixel.net live.literalgrill.com live.mosskoi.com
+    live.neris.zip live.northsidemobile.org live.nudlan.is live.nudoragon.com live.otternet.se
+    live.phoenixcrew2025.org live.sekyvp.com live.simontv.org live.sockpuppet.band
+    live.srxnet.xyz live.substreemz.com live.thaspotonthago.com live.theaardvark.co.uk
+    live.theindiebeat.fm live.themakerdad.com live.thistleandmoss.org live.timothycreates.com
+    live.uaena.info live.yeicee.com live2.beat-zentrale.de livestream.elbethelpbc.com
+    lordg6.onjase.quebec metalpoet.stream noiseblock.live owncast.afterswim.org
+    owncast.blindskeleton.one owncast.cdrom.tokyo owncast.flaemingradio.de owncast.june.ie
+    owncast.mlemrecords.com owncast.n8fq.org owncast.nullrequest.com owncast.satumaja.fi
+    owncast.scrubbles.tech owncast.scwtvlive.com owncast.swe-cloud.de parachutelive.tv
+    radio67tv.tvabierta.net shaknunic.live.retrospection.jp.net silo.ffmuc.net
+    stream.anovelconcept.net stream.box464.com stream.bykow.cc stream.djdarren.site
+    stream.fl86.org stream.getcloud.info stream.klay.moe stream.kylebronsdon.art
+    stream.labr.online stream.mxtthxw.art stream.nabulator.com stream.nek0.eu
+    stream.radiohoogeveen.nl stream.repeatro.de stream.steele.blue stream.synduckate.yachts
+    tavlive.com tele.kenobit.it tv.aethernaut.eu tv.andinastereoonline.com
+    tv.justgospelrtv.co.za tv.schenklradio.de tv.sprnva.com video.myocci.net
+    video.radio-dragon-flame.com watch.almahexbla.de webtv.espaces.media wherepixels.com
+    """.split()
+)
+
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
 TIER5_FILEHOST_DOMAINS = (
     *GOFILE_DOMAINS,
@@ -1400,6 +1641,9 @@ TIER5_FILEHOST_DOMAINS = (
     # Live-verified Wave 10 expansion (PeerTube, Owncast)
     *WAVE10_PEERTUBE_DOMAINS,
     *WAVE10_OWNCAST_DOMAINS,
+    # Live-verified Wave 11 expansion (PeerTube, Owncast)
+    *WAVE11_PEERTUBE_DOMAINS,
+    *WAVE11_OWNCAST_DOMAINS,
 )
 
 BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
@@ -1923,6 +2167,59 @@ _MIRROR_MAP: dict[str, str] = {
     sexalarab.me=sexarab.art sexarab.me=sexarab.art sexfilmy9.pl=sexvideo9.com
     transxxxtube.com=transxxxtu.be tvcultura.com.br=cultura.uol.com.br
     youporngay.com=youporn.com
+    1.ard.de=ardmediathek.de 20minutes.tv=20minutes.fr 360tv.ru=360.ru 3catinfo.cat=3cat.cat
+    3xl.cat=3cat.cat 9jumpin.com.au=9now.com.au aajtak.intoday.in=aajtak.in
+    abcactionnews.com=tampabay28.com actualidad.rt.com=actualidad-rt.com adjaratv.ge=ajaratv.ge
+    ard-hauptstadtstudio.de=ard.de azmedien.ch=chmedia.ch bayern1.de=br.de bayern2.de=br.de
+    bbcarabic.com=bbc.com bfmbusiness.com=bfmtv.com biqle.org=redtube.com
+    blackhillsfox.com=kotatv.com boston.cbslocal.com=cbsnews.com br-schlager.de=br.de
+    burda.cz=burdamediaextra.cz canalhollywood.es=amcchannels.es cbcmusic.ca=cbc.ca
+    cbsdfw.com=cbsnews.com cbsmiami.com=cbsnews.com cbsnewyork.com=cbsnews.com
+    cctv10.cntv.cn=tv.cctv.com cctv12.cntv.cn=tv.cctv.com cctv14.cntv.cn=tv.cctv.com
+    cctv4asia.cntv.cn=tv.cctv.com cjoy.com=globalnews.ca cmusic.stingray.com=stingray.com
+    cooksillustrated.com=americastestkitchen.com country.stingray.com=stingray.com
+    cruise1323.com.au=gold1323.com.au cwphilly.cbslocal.com=cbsnews.com
+    cwpittsburgh.cbslocal.com=cbsnews.com cwsanfrancisco.cbslocal.com=cbsnews.com
+    denver.cbslocal.com=cbsnews.com dfw.cbslocal.com=cbsnews.com
+    diariodeavisos.com=diariodeavisos.elespanol.com dtvamerica.com=hc2broadcasting.com
+    e621.xyz=e621.net edge-sport.de=start.sportdigital.de einslive.de=wdr.de
+    esports1.de=sport1.de etv.err.ee=jupiter.err.ee etv2.err.ee=jupiter.err.ee
+    euronews.es=euronews.com euronews.jp=euronews.com
+    fantasysportsnetwork.com=sportsgridradio.com fem3.hu=tv2play.hu fox50.com=wral.com
+    ftv.com=fashiontv.com g1.com.br=g1.globo.com gayboystube.com=gayporntube.com
+    globointernacional.globo.com=globoplay.globo.com golica.si=veseljak.svet24.si
+    gray.tv=graymedia.com hits.stingray.com=stingray.com hoiabc.com=25newsnow.com
+    hornyfap.com=hornyfap.tv hse24.de=hse.de iconcerts.stingray.com=stingray.com
+    izauratv.hu=tv2play.hu javhd.pro=javhdz.tv javhd.video=javhd.com kiraka.de=wdrmaus.de
+    kisstv.ro=kissfm.ro kscetv.com=lifechristian.tv kswt.com=kyma.com ktvn.com=2news.com
+    linktv.org=pbssocal.org live.daserste.de=ardmediathek.de loud.stingray.com=stingray.com
+    mdrjump.de=mdr.de meteo.sky.it=tg24.sky.it moziplusztv.hu=tv2play.hu
+    multicultura.com.br=cultura.uol.com.br music.stingray.com=stingray.com muz1.tv=m1tv.ru
+    mx.dk=bt.dk my20houston.com=fox26houston.com my29tv.com=fox29.com myfox23.com=wdam.com
+    myfoxchicago.com=fox32chicago.com myfoxdfw.com=fox4news.com myfoxlubbock.com=fox34.com
+    myfoxorlando.com=fox35orlando.com myfoxphilly.com=fox29.com mylubbocktv.com=fox34.com
+    mymichianatv.com=abc57.com n24doku.de=welt.de ncn21.com=rivercountry.newschannelnebraska.com
+    ndr1niedersachsen.de=ndr.de ndr2.de=ndr.de ndrfernsehen.de=ndr.de ndrinfo.de=ndr.de
+    ndrkultur.de=ndr.de netny.net=netny.tv news12.com=longisland.news12.com
+    odisseia.pt=oteuamc.tv one.ard.de=ardmediathek.de onlinepc.ch=pctipp.ch p3.no=nrk.no
+    palmaresadisq.stingray.com=stingray.com philadelphia.cbslocal.com=cbsnews.com
+    pittsburgh.cbslocal.com=cbsnews.com playmelilla.es=tvmelilla.es pornozot.com=superporn.com
+    radiomayak.ru=smotrim.ru radiorus.ru=smotrim.ru radiovesti.ru=smotrim.ru
+    rajtv.tv=rajtvnet.in rbstv.com.br=globoplay.globo.com red-tube.net=redtube.com
+    red-tube.org=redtube.com red-tube.pl=redtube.com reds.com=mlb.com redtube.cz=redtube.com
+    redtubehd.net=redtube.com redtuber.pl=redtube.com redtubes.fr=redtube.com
+    retro.stingray.com=stingray.com rozhlas.sk=stvr.sk russia2.tv=smotrim.ru
+    sacramento.cbslocal.com=cbsnews.com sanfrancisco.cbslocal.com=cbsnews.com
+    skyuno.it=tg24.sky.it so.arte=arte.tv sportdigital.de=start.sportdigital.de
+    supertv2.hu=tv2play.hu tebesud.bzh=tebeo.bzh telebaern.ch=telebaern.tv
+    telemundonewmexico.com=telemundonuevomexico.com teleunica.tv=ondemand.laprovinciaunicatv.it
+    telewizjanaziemna.pl=tvp.pl thecw25.com=abc57.com tuamc.tv=amcchannels.es tv2.hu=tv2play.hu
+    tvalfa.ba=alfatv.ba tveins.at=tv1.nachrichten.at tvtours.fr=valdeloire.tv upn.com=cbs.com
+    vibe.stingray.com=stingray.com watchfox29.com=kplctv.com wcov.com=wsfa.com wdr3.de=wdr.de
+    wdr4.de=wdr.de wdr5.de=wdr.de wevv.com=14news.com wfie.com=14news.com wltz.com=wtvm.com
+    wwnytv.net=wwnytv.com wxtx.com=wtvm.com xhamster1.online=xhamster.com
+    youporngay.org=youporn.com zdfkultur.de=zdf.de zenebutik.tv=tv2play.hu
+    zixun.hunantv.com=mgtv.com
     """.split()),
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
@@ -2251,6 +2548,25 @@ _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("pornwitch.com", "tier2_tube", "https://pornwitch.com"),
     ("streetmeatasia.com", "tier2_tube", "https://streetmeatasia.com"),
     ("youxxxtube.de", "tier3_kvs", "https://youxxxtube.de"),
+    # Wave 11 live-verified Referer/Origin-required hosts (explicit HTTP 403 w/o Referer; sustained rc=4)
+    ("arabporn.fun", "tier3_kvs", "https://arabporn.fun"),
+    ("asiantitsporno.com", "tier2_tube", "https://asiantitsporno.com"),
+    ("europaplustv.com", "tier4_social", "https://europaplustv.com"),
+    ("gifinterracial.com", "tier3_kvs", "https://gifinterracial.com"),
+    ("graymedia.com", "tier4_social", "https://graymedia.com"),
+    ("javhdz.tv", "tier2_tube", "https://javhdz.tv"),
+    ("lavozdemaipu.cl", "tier4_social", "https://lavozdemaipu.cl"),
+    ("omgjav.com", "tier2_tube", "https://omgjav.com"),
+    ("pinayporn.xxx", "tier2_tube", "https://pinayporn.xxx"),
+    ("sovsekretno.tv", "tier4_social", "https://sovsekretno.tv"),
+    ("yiddish24.com", "tier4_social", "https://yiddish24.com"),
+    ("youxxxtube.dk", "tier3_kvs", "https://youxxxtube.dk"),
+    ("youxxxtube.es", "tier3_kvs", "https://youxxxtube.es"),
+    ("youxxxtube.it", "tier3_kvs", "https://youxxxtube.it"),
+    ("youxxxtube.nl", "tier3_kvs", "https://youxxxtube.nl"),
+    ("youxxxtube.pl", "tier3_kvs", "https://youxxxtube.pl"),
+    ("youxxxtube.se", "tier3_kvs", "https://youxxxtube.se"),
+    ("zhizn.ru", "tier4_social", "https://zhizn.ru"),
 )
 _REQUIRED_REFERER_MAP: dict[str, tuple[str, str]] = {
     _d: (_t, _o) for _d, _t, _o in _REQUIRED_REFERER_POLICIES
@@ -2731,7 +3047,7 @@ for _live_dom in (
     _POLICY_MAP[_live_dom] = _LIVE_VOD_HLS_POLICY
 _POLICY_MAP["cam4.com"] = _ADULT_CAM_HLS_POLICY
 # Wave 8a & Wave 10 live-verified public Owncast and Brighteon HLS hosts capped safely at rc=2, cf=4.
-for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, *WAVE10_OWNCAST_DOMAINS, "brighteon.com"):
+for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, *WAVE10_OWNCAST_DOMAINS, *WAVE11_OWNCAST_DOMAINS, "brighteon.com"):
     _POLICY_MAP[_t5_hls_dom] = _TIER5_HLS_POLICY
 # Sustained benchmarks for dynamic-origin hosts:
 # fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
@@ -2809,6 +3125,24 @@ _TIER2_NO_REF_POLICY = HostPolicy(tier="tier2_tube", range_connections=4, concur
 _POLICY_MAP["kosexy.com"] = _TIER2_NO_REF_POLICY
 _POLICY_MAP["milfxporn.net"] = _TIER2_NO_REF_POLICY
 _POLICY_MAP["sexybunny.cc"] = _TIER2_NO_REF_POLICY
+# Wave 11 live-verified no-Referer overrides (HTTP 200/206 without Referer vs 403 with; sustained rc=4).
+_POLICY_MAP["chinasexvideos.net"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["fuq.one"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["hotpussy.win"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["massageporn.top"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["pinaysex.net"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["xmilf.cc"] = _TIER2_NO_REF_POLICY
+_POLICY_MAP["xv-sex.com"] = _TIER2_NO_REF_POLICY
+_TIER4_NO_REF_POLICY = HostPolicy(tier="tier4_social", range_connections=4, concurrent_fragments=4)
+_POLICY_MAP["acmilan.com"] = _TIER4_NO_REF_POLICY
+_POLICY_MAP["gzt.com"] = _TIER4_NO_REF_POLICY
+_POLICY_MAP["iltirreno.it"] = _TIER4_NO_REF_POLICY
+_POLICY_MAP["yenisafak.com"] = _TIER4_NO_REF_POLICY
+# Wave 11 empirical rc=2 overrides (HTTP 429 burst throttle on radiovision.net; partial HLS on sextavision.cl/sportsgridradio.com).
+_TIER4_RC2_POLICY = HostPolicy(tier="tier4_social", range_connections=2, concurrent_fragments=4, throttle_backoff_s=2.0)
+_POLICY_MAP["radiovision.net"] = _TIER4_RC2_POLICY
+_POLICY_MAP["sextavision.cl"] = _TIER4_RC2_POLICY
+_POLICY_MAP["sportsgridradio.com"] = _TIER4_RC2_POLICY
 _POLICY_MAP["archive.org"] = _ARCHIVE_POLICY
 _POLICY_MAP["erome.com"] = _EROME_POLICY
 for _d in PMVHAVEN_DOMAINS:

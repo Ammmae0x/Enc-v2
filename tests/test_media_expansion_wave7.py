@@ -112,14 +112,14 @@ def test_wave7_registry_disjoint_valid_hostnames_and_counts():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 5849
-    assert len(mr.TIER1_TUBE_DOMAINS) == 242
-    assert len(mr.TIER2_TUBE_DOMAINS) == 2739
-    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 2981
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 7118
+    assert len(mr.TIER1_TUBE_DOMAINS) == 252
+    assert len(mr.TIER2_TUBE_DOMAINS) == 2890
+    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 3142
     assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) >= 1200
-    assert len(mr.TIER3_KVS_DOMAINS) == 388
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2306
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 174
+    assert len(mr.TIER3_KVS_DOMAINS) == 455
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 3238
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 283
     assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
     assert mr.BALBUMS_DOMAINS == fe.BALBUMS_DOMAINS
     assert len(mr.BUNKR_DOMAINS) == 31
@@ -178,7 +178,7 @@ def test_wave7_mirror_map_flat_and_new_official_mirrors():
             assert target not in mr._MIRROR_MAP or mr._MIRROR_MAP[target] == target, (
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
-    assert len(mr._MIRROR_MAP) == 764
+    assert len(mr._MIRROR_MAP) == 924
 
     expected_mirrors = {
         "perfectgirls.net": "perfectgirls.xxx",
@@ -391,9 +391,9 @@ def test_wave7_clappr_dplayer_artplayer_flowplayer_avs_mechbunny_and_ad_skip():
 
 
 def test_wave7_kvs_fallback_and_header_policies():
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 2869
-    assert len(mr._REQUIRED_REFERER_POLICIES) == 98
-    assert len(ea._NO_REFERER_DOMAINS) == 8
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 3087
+    assert len(mr._REQUIRED_REFERER_POLICIES) == 116
+    assert len(ea._NO_REFERER_DOMAINS) == 19
     for host in ("zenporn.com", "pornwereld.com", "pornditt.com", "pvideo.cz", "watch.porn"):
         assert host in ea._NO_REFERER_DOMAINS
         pol = mr.get_host_policy(f"https://{host}/video/1")

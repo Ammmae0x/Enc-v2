@@ -38,6 +38,15 @@ pub struct VideoAlbum {
     pub height: i32,
     pub duration: std::time::Duration,
 }
+pub struct HistoryRequest {
+    pub message: i32,
+    pub thumbnail: bool,
+    pub head: bool,
+    pub range: Option<String>,
+    pub download: bool,
+    pub compatible: bool,
+}
+
 pub enum Request {
     Login {
         token: String,
@@ -116,9 +125,9 @@ impl Telegram {
     pub async fn history_response(
         &self,
         peer: PeerRef,
-        request: crate::web::HistoryRequest,
+        request: HistoryRequest,
     ) -> axum::response::Response {
-        let crate::web::HistoryRequest {
+        let HistoryRequest {
             message,
             thumbnail,
             head,

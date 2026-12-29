@@ -1,0 +1,145 @@
+"""Run the route inventory and exercise the durable effects in the disposable daemon."""
+
+import argparse
+import gzip
+import http.client
+import importlib.util
+import json
+from pathlib import Path
+import secrets
+import select
+import signal
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument("--out", type=Path, required=True)
+parser.add_argument("--scan-only", action="store_true")
+args = parser.parse_args()
+
+spec = importlib.util.spec_from_file_location("replay", root / "milestone3/replay.py")
+replay = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(replay)
+replay.BINARY = root / "milestone2/target/debug/dashboard"
+observations = []
+for offset in range(0, len(replay.ROUTES), 18):
+    observations.extend(
+        replay.run(
+            lambda proc: replay.replay(proc, replay.ROUTES[offset : offset + 18])
+        )
+    )
+assert len(observations) == 154
+args.out.write_text(json.dumps(observations, indent=1) + "\n")
+missing = [
+    (method, path)
+    for method, path, _, roles in observations
+    if roles.get("owner") == 501
+]
+print(f"154 routes exercised, {len(missing)} standalone 501 responses")
+for method, path in missing:
+    print(method, path)
+if args.scan_only:
+    raise SystemExit()
+
+key = secrets.token_hex(32)
+proc = subprocess.Popen(
+    [root / "milestone2/target/debug/daemon", "4", "--dashboard-writes"],
+    env={},
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    text=True,
+)
+try:
+
+    def send(command):
+        print(command, file=proc.stdin, flush=True)
+        assert select.select([proc.stdout], [], [], 20)[0]
+        return json.loads(proc.stdout.readline())
+
+    site = send(key)["origin"]
+    client = http.client.HTTPConnection(site.removeprefix("http://"), timeout=10)
+
+    def request(method, path, body=None, content_type="application/json", want=200):
+        if isinstance(body, dict):
+            body = json.dumps(body).encode()
+        client.request(
+            method,
+            path,
+            body=body,
+            headers={
+                "Authorization": "Bearer " + key,
+                "X-Enc-Dashboard": "1",
+                "Origin": site,
+                "Content-Type": content_type,
+            },
+        )
+        response = client.getresponse()
+        data = response.read()
+        assert response.status == want, (method, path, response.status, data[:100])
+        if response.headers.get_content_type() == "application/json":
+            return json.loads(data)
+        return data
+
+    overview = request("GET", "/api/overview")
+    reviewed = request(
+        "POST",
+        "/api/queue/bulk",
+        {
+            "action": "pause",
+            "revision": overview["revision"],
+            "filters": {"q": "fixture-2"},
+        },
+    )
+    assert reviewed["count"] == 1
+    result = request("POST", "/api/queue/bulk", {"review": reviewed["review"]})
+    assert result["affected"] == 1
+    request("POST", "/api/queue/bulk", {"review": reviewed["review"]}, want=409)
+
+    backup = json.loads(gzip.decompress(request("GET", "/api/backup/download")))
+    assert backup["schema"] == "enc_v2_backup" and len(backup["queue"]) == 4
+    new = {
+        "schema": "enc_v2_backup",
+        "version": 1,
+        "queue": [
+            {
+                "queue_id": [1, 99],
+                "queue_id_is_tuple": True,
+                "entry": [
+                    "restored.mkv",
+                    [101, None],
+                    [None, None, ["tg", ""], None, [False, None]],
+                ],
+            }
+        ],
+    }
+    parts = [
+        b'Content-Disposition: form-data; name="file"; filename="fixture.json"\r\n\r\n'
+        + json.dumps(new).encode(),
+        b'Content-Disposition: form-data; name="mode"\r\n\r\nmerge',
+        b'Content-Disposition: form-data; name="dry_run"\r\n\r\nfalse',
+        b'Content-Disposition: form-data; name="confirm"\r\n\r\ntrue',
+    ]
+    body = (
+        b"".join(b"--fixture\r\n" + part + b"\r\n" for part in parts)
+        + b"--fixture--\r\n"
+    )
+    result = request(
+        "POST", "/api/backup/restore", body, "multipart/form-data; boundary=fixture"
+    )
+    assert result["summary"]["queue_added"] == 1
+    assert request("GET", "/api/overview")["queue_size"] == 5
+    assert "Saved" in send("telegram /permit_m1 314159")["reply"]
+    assert "Saved" in send("telegram /pause_m1 0")["reply"]
+    assert "paused" in send("telegram /pause_m1")["reply"]
+    assert send("rehydrate")["restored"] >= 5
+    assert request("GET", "/api/overview")["queue_size"] == 5
+    assert request("GET", "/api/overview")["paused"]
+    print(
+        "Durable review, one-time execution, backup/restore, Telegram permissions and pause, and Mongo hydration passed"
+    )
+    client.close()
+finally:
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+    assert proc.returncode == 0, proc.returncode

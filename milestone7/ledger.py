@@ -18,7 +18,29 @@ source = (root / "ARCHITECTURE_V3.md").read_text()
 contracts = load("milestone1/contracts.json")
 policies = load("milestone4/policies.json")
 adapters = load("milestone7/worker.json")[0]["result"]["adapters"]
-routes = {(m, p): roles for m, p, _, roles in load("parity/authorization.json")}
+route_file = "parity/authorization-continuous.json"
+routes = {(m, p): roles for m, p, _, roles in load(route_file)}
+previous = {(m, p): roles for m, p, _, roles in load("parity/authorization.json")}
+implemented_command_parts = {
+    "addqueue",
+    "clearqueue",
+    "failed_cmd",
+    "help_",
+    "listqueue",
+    "listqueuep",
+    "move_queue",
+    "pause",
+    "pauseafter",
+    "qbulk_cmd",
+    "qundo_cmd",
+    "sort_queue",
+    "start",
+    "status",
+    "temp_auth",
+    "temp_unauth",
+    "up",
+}
+implemented_callback_parts = {"epause_callback", "eresume_callback", "noop_callback"}
 verified_routes = {
     ("POST", "/api/queue/drain"): "parity/dashboard-writes.py",
     ("POST", "/api/queue/dedup"): "parity/dashboard-writes.py",
@@ -34,18 +56,28 @@ def add(item, line, owner):
     evidence = None
     if title.startswith("Command"):
         assert item[3] == contracts["commands"][label][0]
-        state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
+        if item[3] in implemented_command_parts:
+            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_effects.rs"
+        else:
+            state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("Callback"):
         assert owner.rsplit("::", 1)[1] == contracts["callbacks"][counts[title]][2]
-        state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
+        if owner.rsplit("::", 1)[1] in implemented_callback_parts:
+            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_effects.rs"
+        else:
+            state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("HTTP"):
         result = routes[label, item[1]]
         state, evidence = (
             ("UNIMPLEMENTED" if result.get("owner") == 501 else "ROUTE_ONLY"),
-            "parity/authorization.json",
+            route_file,
         )
         if (label, item[1]) in verified_routes:
             state, evidence = "OFFLINE_PATH_VERIFIED", verified_routes[label, item[1]]
+        elif (
+            previous[label, item[1]].get("owner") == 501 and result.get("owner") != 501
+        ):
+            state, evidence = "OFFLINE_PATH_PARTIAL", "parity/CONTINUATION.md"
     elif title.startswith("Browser"):
         assert (root / label).is_file()
         state, evidence = "ASSET_ONLY", "v3/src/assets.rs"
@@ -119,6 +151,9 @@ artifact = dict(
         "original_dashboard_probe": sum(
             roles.get("owner") == 501
             for _, _, _, roles in load("milestone3/authorization.json")
+        ),
+        "previous_dashboard_probe": sum(
+            roles.get("owner") == 501 for roles in previous.values()
         ),
         "current_dashboard_probe": sum(
             roles.get("owner") == 501 for roles in routes.values()

@@ -1,7 +1,6 @@
 use crate::process::{Control, Group, ProcessAction};
 use anyhow::{Result, ensure};
 use axum::{
-    Json,
     http::StatusCode as S,
     response::{IntoResponse, Response},
 };

@@ -223,15 +223,15 @@ impl Condition {
                                     .cmp(&text(expected).to_lowercase()),
                             )
                         };
-                        match (op, order) {
+                        matches!(
+                            (op, order),
                             ("==", Some(Ordering::Equal))
-                            | ("!=", Some(Ordering::Less | Ordering::Greater))
-                            | (">", Some(Ordering::Greater))
-                            | ("<", Some(Ordering::Less))
-                            | (">=", Some(Ordering::Greater | Ordering::Equal))
-                            | ("<=", Some(Ordering::Less | Ordering::Equal)) => true,
-                            _ => false,
-                        }
+                                | ("!=", Some(Ordering::Less | Ordering::Greater))
+                                | (">", Some(Ordering::Greater))
+                                | ("<", Some(Ordering::Less))
+                                | (">=", Some(Ordering::Greater | Ordering::Equal))
+                                | ("<=", Some(Ordering::Less | Ordering::Equal))
+                        )
                     }
                 };
                 Ok(test)

@@ -2,6 +2,7 @@
 use crate::{
     assets::asset,
     projection::{Queue, digest},
+    telegram::HistoryRequest,
 };
 use axum::{
     Json, Router,
@@ -147,15 +148,6 @@ pub enum QueueWrite {
 pub struct QueueRequest {
     pub action: QueueWrite,
     pub reply: oneshot::Sender<Result<V, S>>,
-}
-
-pub struct HistoryRequest {
-    pub message: i32,
-    pub thumbnail: bool,
-    pub head: bool,
-    pub range: Option<String>,
-    pub download: bool,
-    pub compatible: bool,
 }
 
 #[derive(Clone)]

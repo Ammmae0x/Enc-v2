@@ -93,7 +93,7 @@ impl Row {
                     "status" => v == "all" || v == &self.stage || v == "protected" && self.active,
                     "preset" => v == self.preset.as_str().unwrap_or("default"),
                     "priority" => {
-                        v == self
+                        *v == self
                             .priority
                             .as_str()
                             .map(str::to_owned)

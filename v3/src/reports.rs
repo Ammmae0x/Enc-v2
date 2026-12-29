@@ -317,7 +317,7 @@ fn storyboard_ppm(id: &str) -> Vec<u8> {
         card.text(x + 4, 41, "NO CACHED FRAME", 1, [226, 232, 240]);
     }
     let mut ppm = b"P6\n960 90\n255\n".to_vec();
-    for scanline in card.0[..STRIDE * 90].chunks_exact(STRIDE) {
+    for scanline in card.0[..STRIDE * 90].as_chunks::<STRIDE>().0 {
         ppm.extend_from_slice(&scanline[1..]);
     }
     ppm

@@ -99,13 +99,13 @@ def test_wave6_registry_disjoint_valid_hostnames_and_counts():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3865
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3857
     assert len(mr.TIER1_TUBE_DOMAINS) == 129
-    assert len(mr.TIER2_TUBE_DOMAINS) == 1196
-    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 1325
-    assert len(mr.TIER3_KVS_DOMAINS) == 113
+    assert len(mr.TIER2_TUBE_DOMAINS) == 1198
+    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 1327
+    assert len(mr.TIER3_KVS_DOMAINS) == 115
     assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 146
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 134
     assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
     assert mr.BALBUMS_DOMAINS == fe.BALBUMS_DOMAINS
     assert len(mr.BUNKR_DOMAINS) == 31
@@ -152,7 +152,7 @@ def test_wave6_mirror_map_flat_and_official_mirrors():
             assert target not in mr._MIRROR_MAP or mr._MIRROR_MAP[target] == target, (
                 f"Chained mirror detected: {alias} -> {target} -> {mr._MIRROR_MAP[target]}"
             )
-    assert len(mr._MIRROR_MAP) == 322
+    assert len(mr._MIRROR_MAP) == 323
 
     for domain in ("xhamster.best", "xhstream.com"):
         assert mr.canonicalize_mirror_host(domain) == "xhamster.com"
@@ -287,7 +287,7 @@ def test_wave6_trailer_paywall_and_js_wall_guards():
 
 
 def test_wave6_kvs_fallback_and_header_policies():
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 1053
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 1057
     assert len(mr._REQUIRED_REFERER_POLICIES) == 73
     assert "pornwereld.com" in ea._NO_REFERER_DOMAINS
     assert "zenporn.com" in ea._NO_REFERER_DOMAINS

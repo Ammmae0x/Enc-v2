@@ -1427,6 +1427,9 @@ TIER2_TUBE_DOMAINS = (
     "zoig.com",
     "zporn.info",
     "zteenporn.com",
+    # Wave 8a live-verified public HTML5/Plyr tube and mirror
+    "erothots.co",
+    "erothots.is",
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
@@ -1550,6 +1553,9 @@ TIER3_KVS_DOMAINS = (
     "camwhores.id",
     "camwhoresbay.porn",
     "camwhoresbay.sex",
+    # Wave 8a live-verified public KVS (kt_player) tube and mirror
+    "xxbrits.com",
+    "xxbrits.tv",
 )
 
 # Tier 4: Short-form clip, GIF-to-video, mainstream, open-video & social video hosts.
@@ -3925,28 +3931,16 @@ WAVE8A_MEDIACMS_DOMAINS = (
     "video.ktu.lt",
 )
 
-# Wave 8a live-verified clip hosts, mirrors, academic/public archives, and open video/HLS hosts.
+# Wave 8a live-verified clip hosts, mirrors, and public open-media archives.
 WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS = (
     "brighteon.com",
-    "demo.unified-streaming.com",
-    "devstreaming-cdn.apple.com",
-    "distribution.bbb3d.renderfarming.net",
-    "download.samplelib.com",
     "dubz.co",
     "dubz.link",
     "dubz.live",
     "images.nasa.gov",
-    "interactive-examples.mdn.mozilla.net",
-    "learningcontainer.com",
-    "mirror.aarnet.edu.au",
-    "peach.themazzone.com",
     "peertube.devol.it",
-    "samplelib.com",
-    "test-streams.mux.dev",
-    "test-videos.co.uk",
     "upload.wikimedia.org",
     "videos.cern.ch",
-    "vjs.zencdn.net",
 )
 
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
@@ -4321,11 +4315,12 @@ _MIRROR_MAP: dict[str, str] = {
     "porn300.net": "porn300.com",
     "transfap.org": "transfap.com",
     # Wave 8a live-verified flat official mirror aliases
-    "download.samplelib.com": "samplelib.com",
     "dubz.link": "dubz.co",
     "dubz.live": "dubz.co",
+    "erothots.is": "erothots.co",
     "peertube.devol.it": "peertube.uno",
     "videos.wirtube.de": "wirtube.de",
+    "xxbrits.tv": "xxbrits.com",
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
 

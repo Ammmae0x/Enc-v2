@@ -1106,6 +1106,11 @@ _KVS_FALLBACK_DOMAINS = (
     "mediacms.preyer.net",
     "mediathek-sh.de",
     "video.ktu.lt",
+    # Wave 8a live-verified adult tube/KVS hosts and mirrors (no built-in yt-dlp extractor).
+    "erothots.co",
+    "erothots.is",
+    "xxbrits.com",
+    "xxbrits.tv",
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
@@ -2069,7 +2074,7 @@ def _collect_spa_state(
 
 _PREVIEW_MEDIA_URL_RE = re.compile(
     r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|trailer|trailers|teaser|teasers|storyboard|storyboards|sprites)/|heatmap_preview|"
-    r"/(?:preview|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
+    r"/(?:thumb(?:_vid|nail)?|preview|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
     r"[_-](?:preview|trailer|teaser)\d*p?\.(?:mp4|webm|m3u8)|"
     r"_pr\d+\.(?:mp4|webm|m3u8)|^https?://preview\.|"
     r"faphouse\.com/.*(?:trailer|preview)|cdn\.faphouse)",
@@ -2080,7 +2085,7 @@ _AD_MEDIA_URL_RE = re.compile(
     r"magsrv\.com|pemsrv\.com|twinrd(?:engine|cdn)\.com|adtng\.com|adsterra\.com|"
     r"highperformanceformat\.com|profitabledisplaynetwork\.com|monetag\.com|a-ads\.com|"
     r"ad-?maven\.com|galaksion\.com|richads\.com|bidvertiser\.com|onclkds\.com|"
-    r"revcontent\.com|mgid\.com|taboola\.com|outbrain\.com|"
+    r"revcontent\.com|mgid\.com|taboola\.com|outbrain\.com|growcdnssedge\.com|"
     r"popcash\.net|plugrush\.com|clickadu\.com|hilltopads\.com|propellerads\.com|"
     r"erosadvertising\.com|trafficjunky\.(?:net|com)|juicyads\.com|tsyndicate\.com|"
     r"popads\.net|/(?:vast|vpaid|preroll|midroll|postroll|adserver|adtag|popunder|fakeplayer|decoy|advert)/|"

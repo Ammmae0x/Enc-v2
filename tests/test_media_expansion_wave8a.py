@@ -115,16 +115,39 @@ def test_wave8a_registry_counts_disjoint_and_valid():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3865
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 146
-    assert len(mr.TIER5_FILEHOST_DOMAINS) >= 140
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 3857
+    assert len(mr.TIER1_TUBE_DOMAINS) == 129
+    assert len(mr.TIER2_TUBE_DOMAINS) == 1198
+    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 1327
+    assert len(mr.TIER3_KVS_DOMAINS) == 115
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 134
     assert len(mr.WAVE8A_PEERTUBE_DOMAINS) == 57
     assert len(mr.WAVE8A_OWNCAST_DOMAINS) == 8
     assert len(mr.WAVE8A_MEDIACMS_DOMAINS) == 6
-    assert len(mr.WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS) == 20
+    assert len(mr.WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS) == 8
     assert set(mr.BUNKR_DOMAINS) == set(fe.BUNKR_DOMAINS)
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 1053
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 1057
     assert len(mr._REQUIRED_REFERER_POLICIES) == 73
+
+    # Developer test-stream / sample-video domains removed from Tier 5 must stay absent.
+    for removed_sample in (
+        "samplelib.com",
+        "download.samplelib.com",
+        "learningcontainer.com",
+        "devstreaming-cdn.apple.com",
+        "test-streams.mux.dev",
+        "demo.unified-streaming.com",
+        "interactive-examples.mdn.mozilla.net",
+        "peach.themazzone.com",
+        "test-videos.co.uk",
+        "vjs.zencdn.net",
+        "distribution.bbb3d.renderfarming.net",
+        "mirror.aarnet.edu.au",
+    ):
+        assert removed_sample not in mr.ALL_EXTRACTOR_DOMAINS, (
+            f"Sample domain {removed_sample!r} unexpectedly present"
+        )
 
     # Excluded unsafe/adult/spam/dead/test-excluded domains must stay absent.
     for excluded in (
@@ -147,12 +170,20 @@ def test_wave8a_registry_counts_disjoint_and_valid():
         "pixeldrain.co",
         "filechan.org",
         "vgembed.com",
+        "erothots.com",
+        "erothots.net",
+        "erothots.org",
+        "erothots.cc",
+        "erothots.tv",
+        "xxbrits.co",
+        "xxbrits.net",
     ):
         assert excluded not in mr.ALL_EXTRACTOR_DOMAINS, f"Excluded domain {excluded!r} present"
 
     for h in (
         "videos.cern.ch",
         "images.nasa.gov",
+        "upload.wikimedia.org",
         "dubz.co",
         "dubz.link",
         "dubz.live",
@@ -166,15 +197,22 @@ def test_wave8a_registry_counts_disjoint_and_valid():
         "peertube.devol.it",
         "wirtube.de",
         "videos.wirtube.de",
-        "samplelib.com",
-        "download.samplelib.com",
     ):
         assert h in mr.TIER5_FILEHOST_DOMAINS_SET
         assert mr.classify_host_tier(f"https://{h}/video/1") == "tier5_filehost"
 
+    for h in ("erothots.co", "erothots.is"):
+        assert h in mr.TIER2_TUBE_DOMAINS_SET
+        assert h in ea._KVS_FALLBACK_DOMAINS_SET
+        assert mr.classify_host_tier(f"https://{h}/video/abc/test/") == "tier2_tube"
+    for h in ("xxbrits.com", "xxbrits.tv"):
+        assert h in mr.TIER3_KVS_DOMAINS_SET
+        assert h in ea._KVS_FALLBACK_DOMAINS_SET
+        assert mr.classify_host_tier(f"https://{h}/videos/123/test/") == "tier3_kvs"
+
 
 def test_wave8a_mirror_map_flat_and_canonicalizes():
-    assert len(mr._MIRROR_MAP) == 322
+    assert len(mr._MIRROR_MAP) == 323
     for alias, target in mr._MIRROR_MAP.items():
         assert alias in mr.ALL_EXTRACTOR_DOMAINS
         assert target in mr.ALL_EXTRACTOR_DOMAINS
@@ -183,17 +221,20 @@ def test_wave8a_mirror_map_flat_and_canonicalizes():
             f"Mirror chain detected: {alias} -> {target} -> {chained}"
         )
 
+    assert "download.samplelib.com" not in mr._MIRROR_MAP
     assert mr._MIRROR_MAP["dubz.link"] == "dubz.co"
     assert mr._MIRROR_MAP["dubz.live"] == "dubz.co"
-    assert mr._MIRROR_MAP["download.samplelib.com"] == "samplelib.com"
+    assert mr._MIRROR_MAP["erothots.is"] == "erothots.co"
     assert mr._MIRROR_MAP["peertube.devol.it"] == "peertube.uno"
     assert mr._MIRROR_MAP["videos.wirtube.de"] == "wirtube.de"
+    assert mr._MIRROR_MAP["xxbrits.tv"] == "xxbrits.com"
     for alias, target in (
         ("dubz.link", "dubz.co"),
         ("dubz.live", "dubz.co"),
-        ("download.samplelib.com", "samplelib.com"),
+        ("erothots.is", "erothots.co"),
         ("peertube.devol.it", "peertube.uno"),
         ("videos.wirtube.de", "wirtube.de"),
+        ("xxbrits.tv", "xxbrits.com"),
     ):
         assert mr.canonicalize_mirror_host(alias) == target
     assert mr.canonicalize_dedup_url("https://dubz.link/c/cb3e74") == mr.canonicalize_dedup_url(
@@ -202,6 +243,12 @@ def test_wave8a_mirror_map_flat_and_canonicalizes():
     assert mr.canonicalize_dedup_url("https://dubz.live/c/cb3e74") == mr.canonicalize_dedup_url(
         "https://dubz.co/c/cb3e74"
     )
+    assert mr.canonicalize_dedup_url(
+        "https://erothots.is/video/abc123/clip/"
+    ) == mr.canonicalize_dedup_url("https://erothots.co/video/abc123/clip/")
+    assert mr.canonicalize_dedup_url(
+        "https://xxbrits.tv/videos/30312/sample-clip/"
+    ) == mr.canonicalize_dedup_url("https://www.xxbrits.com/videos/30312/sample-clip/")
 
 
 def test_wave8a_hls_policies_and_lookup_latency():
@@ -227,6 +274,10 @@ def test_wave8a_naming_suffix_strips():
     assert mn.strip_site_branding_suffix("Museum Tour - MediaCMS.io") == "Museum Tour"
     assert mn.strip_site_branding_suffix("Local Broadcast - Mediathek-SH.de") == "Local Broadcast"
     assert mn.strip_site_branding_suffix("Freidenker Talk | WirTube.de") == "Freidenker Talk"
+    assert mn.strip_site_branding_suffix("Creator Clip - EroThots.co") == "Creator Clip"
+    assert mn.strip_site_branding_suffix("Creator Clip | EroThots.is") == "Creator Clip"
+    assert mn.strip_site_branding_suffix("Featured Clip - XXBrits.com") == "Featured Clip"
+    assert mn.strip_site_branding_suffix("Featured Clip | XXBrits.tv") == "Featured Clip"
 
 
 # ---------------------------------------------------------------------------
@@ -483,3 +534,114 @@ def test_track1_ad_decoy_and_min_size_hardening():
     res = ea.extract_html5_or_kvs_sources(html, "https://example.com/watch/clean")
     urls = [f["url"] for f in res["formats"]]
     assert urls == ["https://cdn.example.com/media/real_feature_1080p.mp4"]
+
+
+def test_wave8a_xxbrits_kvs_extraction_filters_cam_ads_and_sets_headers():
+    html = """
+    <html>
+      <head>
+        <title>Sample Feature Video - XXBrits.com</title>
+        <meta property="og:image" content="https://www.xxbrits.com/contents/videos_screenshots/30000/30312/preview.jpg">
+        <script type="application/ld+json">
+          {"@type": "VideoObject", "name": "Sample Feature Video", "duration": "PT2H2M1S",
+           "thumbnailUrl": "https://www.xxbrits.com/contents/videos_screenshots/30000/30312/preview.jpg"}
+        </script>
+      </head>
+      <body>
+        <script>
+          var camAd = "https://edge-hls.growcdnssedge.com/hls/293005984/master/293005984_480p.m3u8";
+          var flashvars = {
+            video_url: 'https://www.xxbrits.com/get_file/1/aaa/30000/30312/30312_480p.mp4/?v-acctoken=tok480',
+            video_url_text: '480p',
+            video_alt_url: 'https://www.xxbrits.com/get_file/1/bbb/30000/30312/30312_720p.mp4/?v-acctoken=tok720',
+            video_alt_url_text: '720p',
+            video_alt_url2: 'https://www.xxbrits.com/?login',
+            video_alt_url2_text: '1080p'
+          };
+        </script>
+      </body>
+    </html>
+    """
+
+    class _FakeXXBritsIE(ea.KvsHtml5AdapterIE):
+        def _download_webpage_handle(self, url_or_request, video_id, *args, **kwargs):
+            return html, SimpleNamespace(
+                url="https://www.xxbrits.com/videos/30312/sample-feature-video/",
+                headers={"Content-Type": "text/html"},
+            )
+
+    ie = _FakeXXBritsIE()
+    assert ie.suitable("https://www.xxbrits.com/videos/30312/sample-feature-video/")
+    assert ie.suitable("https://www.xxbrits.tv/videos/30312/sample-feature-video/")
+    info = ie._real_extract("https://www.xxbrits.com/videos/30312/sample-feature-video/")
+    urls = [f["url"] for f in info["formats"]]
+    assert all("growcdnssedge.com" not in u for u in urls)
+    assert all("?login" not in u for u in urls)
+    assert urls == [
+        "https://www.xxbrits.com/get_file/1/aaa/30000/30312/30312_480p.mp4/?v-acctoken=tok480",
+        "https://www.xxbrits.com/get_file/1/bbb/30000/30312/30312_720p.mp4/?v-acctoken=tok720",
+    ]
+    assert info["formats"][-1]["height"] == 720
+    assert info["duration"] == 7321.0
+    assert info["thumbnail"].startswith("https://www.xxbrits.com/")
+    assert info["http_headers"]["Referer"] == "https://www.xxbrits.com/"
+    assert "User-Agent" in info["http_headers"]
+    assert mn.strip_site_branding_suffix(info["title"]) == "Sample Feature Video"
+
+    pol = mr.get_host_policy("https://www.xxbrits.com/videos/30312/sample-feature-video/")
+    assert pol.tier == "tier3_kvs"
+    assert pol.range_connections == 4
+    assert pol.concurrent_fragments == 6
+
+
+def test_wave8a_erothots_plyr_extraction_filters_thumb_vid_and_sets_headers():
+    html = """
+    <html>
+      <head>
+        <title>Creator Clip - EroThots.co</title>
+        <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@type": "VideoObject",
+            "name": "Creator Clip",
+            "thumbnailUrl": "https://cdn.erocdn.co/sig/s2/video/a/x/abc123/preview.webp",
+            "duration": "PT6M30S",
+            "embedUrl": "https://erothots.co/embed/video/abc123",
+            "contentUrl": "https://cdn.erocdn.co/sig/s2/video/a/x/abc123/abc123_video.mp4"
+          }
+        </script>
+      </head>
+      <body>
+        <video class="v-player" poster="https://cdn.erocdn.co/sig/s2/video/a/x/abc123/preview.webp">
+          <source src="https://cdn.erocdn.co/sig/s2/video/a/x/abc123/abc123_video.mp4" type="video/mp4"/>
+        </video>
+        <div class="player" data-video="https://cdn.erocdn.co/sig/s2/video/w/g/other1/thumb_vid.mp4"></div>
+        <div class="player" data-video="https://cdn.erocdn.co/sig/s2/video/l/s/other2/thumb_vid.mp4"></div>
+      </body>
+    </html>
+    """
+
+    class _FakeErothotsIE(ea.KvsHtml5AdapterIE):
+        def _download_webpage_handle(self, url_or_request, video_id, *args, **kwargs):
+            return html, SimpleNamespace(
+                url="https://erothots.co/video/abc123/creator-clip/",
+                headers={"Content-Type": "text/html"},
+            )
+
+    ie = _FakeErothotsIE()
+    assert ie.suitable("https://erothots.co/video/abc123/creator-clip/")
+    assert ie.suitable("https://erothots.is/video/abc123/creator-clip/")
+    info = ie._real_extract("https://erothots.co/video/abc123/creator-clip/")
+    urls = [f["url"] for f in info["formats"]]
+    assert urls == ["https://cdn.erocdn.co/sig/s2/video/a/x/abc123/abc123_video.mp4"]
+    assert all("thumb_vid.mp4" not in u for u in urls)
+    assert info["duration"] == 390.0
+    assert info["thumbnail"] == "https://cdn.erocdn.co/sig/s2/video/a/x/abc123/preview.webp"
+    assert info["http_headers"]["Referer"] == "https://erothots.co/"
+    assert "User-Agent" in info["http_headers"]
+    assert mn.strip_site_branding_suffix(info["title"]) == "Creator Clip"
+
+    pol = mr.get_host_policy("https://erothots.co/video/abc123/creator-clip/")
+    assert pol.tier == "tier2_tube"
+    assert pol.range_connections == 4
+    assert pol.concurrent_fragments == 6

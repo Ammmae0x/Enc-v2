@@ -1114,6 +1114,26 @@ def crftest_profile_template(name: str) -> str:
     return command
 
 
+def _stock_av1_sample_gop(template: str, meta: dict[str, Any]) -> int | None:
+    """Mirror the enabled streaming GOP for unchanged AV1 recipes at known cadence."""
+    from bot.utils.intel_settings import get_runtime_flag, get_runtime_media_setting
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    if not any(template == BUILTIN_PRESETS[name]["command"]
+               for name in _AV1_CRFTEST_PREVIEW_PROFILES):
+        return None
+    fps = _parse_positive_float(meta.get("fps"))
+    if not fps or not get_runtime_flag("stream_faststart_gop"):
+        return None
+    # /crftest does not apply the full job's optional FPS transform.
+    # Do not infer a matching GOP when that transform would change cadence.
+    if get_runtime_flag("smart_fps_cap"):
+        cap = _parse_positive_float(get_runtime_media_setting("smart_fps_max", 60))
+        if not cap or fps > cap:
+            return None
+    return max(24, round(min(fps, 75.0) * 4))
+
+
 def crftest_quality_options(base_template: str | None) -> tuple[list[int], int]:
     """Return default CRFs and valid upper bound for the sampled encoder.
 
@@ -1489,6 +1509,12 @@ async def run_crftest(
             )
 
         settings = extract_base_encoder_settings(active_template)
+        sample_gop = (
+            _stock_av1_sample_gop(active_template, meta)
+            if "-g" not in settings["extra_v_args"] else None
+        )
+        if sample_gop is not None:
+            settings["extra_v_args"].extend(["-g", str(sample_gop)])
         if preset_override:
             settings["preset"] = map_preset_for_sw_codec(settings["vcodec"], preset_override) if "svtav1" in settings["vcodec"].lower() else preset_override
 
@@ -1662,6 +1688,7 @@ async def run_crftest(
             "preset": settings["preset"],
             "rc_flag": settings["rc_flag"],
             "results": results,
+            **({"sample_gop": sample_gop} if sample_gop is not None else {}),
         }
 
 
@@ -1693,6 +1720,9 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
         f"<b>Source:</b> <code>{html_escape(hbs(report['source_size']) if report['source_size'] else 'Unknown')}</code>",
         "<i>(Projected full sizes typically vary ±15–20% by scene complexity.)</i>",
     ]
+    sample_gop = report.get("sample_gop")
+    if type(sample_gop) is int and 24 <= sample_gop <= 300:
+        lines.append(f"<i>Streaming GOP: {sample_gop} frames in the sample.</i>")
     # The worker already records encode-only elapsed time. Surface it
     # separately from size predictions and avoid a misleading job ETA.
     sample_duration = report.get("sample_duration")

@@ -407,7 +407,10 @@ fidelity is important, or compare Balanced and Fast when file size
 and speed matter more. For the measured UHD HEVC 8-bit source, use the
 dedicated UHD8 profile and keep its lower decoder/thread budget. Run
 `/crftest -profile av1_railway720_hq_lowmem 38` to estimate sample speed
-and size without applying the preset. Sample projections are not
+and size without applying the preset. If streaming GOP is enabled and
+source cadence is known and unchanged, the stock AV1 sample uses the same
+four-second bounded GOP as the encode and reports the frame count.
+Sample projections are not
 measurements of fidelity; review representative scenes and retain the
 existing x265 recipe when the AV1 quality or file size is unacceptable.
 

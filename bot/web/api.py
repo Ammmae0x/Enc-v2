@@ -8,7 +8,8 @@ import json
 import os  # noqa: F401
 import re  # noqa: F401
 import shutil  # noqa: F401
-import time  # noqa: F401
+import time
+from collections import OrderedDict
 from urllib.parse import urlsplit  # noqa: F401
 
 import psutil  # noqa: F401
@@ -177,6 +178,14 @@ def _queue_conditional_payload(payload, since):
     return _PreEncodedJSON({**payload, "snapshot_token": token}, merged_bytes)
 
 
+_queue_page_cache = OrderedDict()
+# Cover one default five-second poll. Dynamic values without a revision
+# counter are reprojected when this fixed window expires.
+_QUEUE_PAGE_CACHE_LIFETIME = 6.0
+_QUEUE_PAGE_CACHE_ENTRIES = 8
+_QUEUE_PAGE_CACHE_MAX_RESPONSE = 64 * 1024
+
+
 async def snapshot(path, query):
     if path == "/api/overview":
         return await asyncio.to_thread(overview)
@@ -204,6 +213,24 @@ async def snapshot(path, query):
             running = job_control.active
             if running is not None and running.stage in ("download", "encode"):
                 stages[running.job.queue_id] = running.stage
+            cache_key = None
+            since = query.get("since")
+            if "page" in query and len(query) <= 12 and all(
+                len(str(part)) <= 512 for item in query.items() for part in item
+            ) and len(cached) <= 16 and len(presets) <= 128 and len(protected) <= 16 and len(stages) <= 16:
+                from bot.utils.queue_scheduler import mode
+
+                cache_key = (
+                    id(_bot.queue), len(_bot.queue), _bot.queue_version,
+                    bool(_bot.paused), bool(getattr(_bot, "pause_after_current", False)),
+                    mode(_bot), tuple(presets), frozenset(cached.items()),
+                    frozenset(protected), frozenset(stages.items()),
+                    tuple((k, v) for k, v in query.items() if k != "since"),
+                )
+                entry = _queue_page_cache.get(cache_key)
+                if since and entry and entry[0] > time.monotonic() and entry[1] == since:
+                    unchanged = {"unchanged": True, "snapshot_token": since}
+                    return _PreEncodedJSON(unchanged, json.dumps(unchanged).encode())
             payload = {
                 "revision": _bot.queue_version,
                 "paused": bool(_bot.paused),
@@ -215,7 +242,14 @@ async def snapshot(path, query):
             }
         # Hash after releasing the worker lock without yielding before the
         # response is built; unchanged polls carry no queue rows over the wire.
-        return _queue_conditional_payload(payload, query.get("since"))
+        response = _queue_conditional_payload(payload, since)
+        if cache_key is not None and len(response.serialized_bytes) <= _QUEUE_PAGE_CACHE_MAX_RESPONSE:
+            _queue_page_cache[cache_key] = (time.monotonic() + _QUEUE_PAGE_CACHE_LIFETIME,
+                                            response["snapshot_token"])
+            _queue_page_cache.move_to_end(cache_key)
+            if len(_queue_page_cache) > _QUEUE_PAGE_CACHE_ENTRIES:
+                _queue_page_cache.popitem(last=False)
+        return response
     if path == "/api/queue/inspect":
         return await inspect_queue_job(query)
     if path == "/api/quarantine":

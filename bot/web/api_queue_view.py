@@ -222,6 +222,22 @@ async def inspect_queue_job(query):
     }
 
 
+def recovery_stage(key, meta, default, now):
+    if meta.get("subtitle_missing"):
+        return "needs_subtitle"
+    if meta.get("host_paused"):
+        return "paused"
+    quarantine = getattr(facade._bot, "quarantine", None)
+    if quarantine and quarantine.get(facade.quarantine_utils.key(key), {}).get("held"):
+        return "held"
+    retry = meta.get("retry")
+    if isinstance(retry, dict):
+        eligible = retry.get("eligible_at")
+        if type(eligible) in (int, float) and eligible > now:
+            return "retrying"
+    return default
+
+
 def _queue_window(query, protected, stages, cached):
     """Project only requested rows, retaining absolute worker positions for actions."""
     from bot.utils.queue_scheduler import job_host, mode
@@ -240,12 +256,19 @@ def _queue_window(query, protected, stages, cached):
     block, block_page, block_end = [], 1, size
     total = 0
     movable = idle = 0
+    recovery_counts = {"needs_subtitle": 0, "held": 0, "retrying": 0}
+    now = facade.time.time()
     for pos, (key, entry) in enumerate(facade._bot.queue.items(), 1):
         meta = facade._bot.queue_meta.get(key)
         if not isinstance(meta, dict):
             meta = {}
         if meta.get("host_paused"):
             stages.setdefault(key, "paused")
+        stage = stages.get(key)
+        if stage is None:
+            stage = recovery_stage(key, meta, "reserved" if key in protected else "queued", now)
+        if stage in recovery_counts:
+            recovery_counts[stage] += 1
         if paged:
             if key in protected:
                 movable = pos
@@ -253,7 +276,6 @@ def _queue_window(query, protected, stages, cached):
                 idle += 1
             if len(hosts) < 256 and (host := job_host(entry, meta)):
                 hosts.add(host)
-            stage = stages.get(key, "reserved" if key in protected else "queued")
             if target and facade.identity(key) != target:
                 continue
             if not matches(entry, meta, stage, query):
@@ -268,12 +290,14 @@ def _queue_window(query, protected, stages, cached):
             # Keep the current block for an anchor or a clamped final page.
             # After a requested page without an anchor, only count matches.
             if anchor or block_page <= page:
-                block.append((pos, key, entry))
+                block.append((pos, key, entry, stage))
             if block_page == page:
                 rows = block
         else:
-            rows.append((pos, key, entry))
+            rows.append((pos, key, entry, stage))
     result = {}
+    if paged or any(recovery_counts.values()):
+        result["recovery_counts"] = recovery_counts
     if paged:
         last_page = max(1, (total + size - 1) // size)
         if page > last_page:
@@ -283,7 +307,7 @@ def _queue_window(query, protected, stages, cached):
                       idle_count=idle, movable_start=movable,
                       queue_total=len(facade._bot.queue), scheduler=mode(facade._bot))
     result["items"] = [
-        _queue_item_view(pos, key, entry, protected, stages, cached.get(key))
-        for pos, key, entry in rows
+        _queue_item_view(pos, key, entry, protected, {key: stage}, cached.get(key))
+        for pos, key, entry, stage in rows
     ]
     return result

@@ -765,6 +765,16 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         else None
     )
     if (ctx._qmeta_job or {}).get("web_subtitle"):
+        from bot.utils.queue_utils import bump_queue_version
+        from bot.utils.web_subs import missing
+
+        if await tc.asyncio.to_thread(missing, ctx._qmeta_job):
+            async with tc.queue_lock:
+                current = tc._bot.queue_meta.get(ctx.queue_id)
+                if current and current.get("web_subtitle") == ctx._qmeta_job["web_subtitle"]:
+                    tc._bot.queue_meta[ctx.queue_id] = dict(current, subtitle_missing=True)
+                    bump_queue_version()
+            return
         ctx._qmeta_job = dict(ctx._qmeta_job, skip=None)
     _ar_skip_mode = (
         str(ctx._qmeta_job.get("skip") or "").strip().lower()

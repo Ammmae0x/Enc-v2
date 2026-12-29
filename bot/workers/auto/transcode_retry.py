@@ -589,6 +589,8 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
 
+    from bot.utils.web_subs import missing
+
     def iter_eligible():
         for q_id, q_val in queue.items():
             row = facade._bot.queue_meta.get(q_id)
@@ -624,6 +626,13 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
                 backend_ready = True
 
             if backend_ready:
+                if isinstance(row, dict) and (row.get("subtitle_missing") or missing(row)):
+                    if (claim or facade.queue_lock.owned_by_current_task()) and not row.get("subtitle_missing"):
+                        facade._bot.queue_meta[q_id] = dict(row, subtitle_missing=True)
+                        from bot.utils.queue_utils import bump_queue_version
+
+                        bump_queue_version()
+                    continue
                 if facade._bot.quarantine:
                     from bot.utils.quarantine_utils import key as quarantine_key
 

@@ -250,11 +250,13 @@ async def attach_subtitle(fields, ext, data):
     path = f"{web_subs.ROOT}/{uuid.uuid4().hex}{ext}"
     async with facade.queue_lock:
         key = api.pending_key(
-            fields.get("job_id"), int(fields.get("revision", facade._bot.queue_version))
+            fields.get("job_id"), int(fields.get("revision", facade._bot.queue_version)),
+            allow_subtitle_recovery=True,
         )
         before = facade.QueueSnapshot()
         old = facade._bot.queue_meta.get(key) or {}
         meta = dict(old, web_subtitle=path, subtitle_mode=mode)
+        meta.pop("subtitle_missing", None)
 
         async def discard_replaced():
             await file_io(web_subs.discard, old)

@@ -102,7 +102,7 @@ async def test_retry_and_early_retire_subtitle_cleanup(monkeypatch, tmp_path):
         _bot, "failed_jobs", [dict(queue_id=qid, job_entry=entry("x"), queue_meta=meta)]
     )
     assert (await media_tools._requeue_failed_jobs())[0] == 1
-    assert _bot.queue_meta[qid] == {"priority": 1}
+    assert _bot.queue_meta[qid] == dict(meta, subtitle_missing=True)
     await asyncio.to_thread(web_subs.store, path, b"sub")
     _bot.queue_meta[qid] = meta
     await transcode.retire_job(NS(queue_id=qid, _qmeta_job=None))

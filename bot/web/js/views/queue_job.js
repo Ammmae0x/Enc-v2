@@ -95,7 +95,7 @@ function updateUploadJobs(state, d) {
   // the options, without a temporary pair array and serialized JSON key.
   let offset = 0, unchanged = true;
   for (const item of items) {
-   if (item.active) continue;
+   if (item.active && item.stage !== "needs_subtitle") continue;
    if (offset >= previous.length || previous[offset] !== item.id || previous[offset + 1] !== item.name) {
     unchanged = false; break;
    }
@@ -108,7 +108,7 @@ function updateUploadJobs(state, d) {
  const pending = [];
  const wanted = new Set();
  for (const item of items) {
-  if (item.active) continue;
+  if (item.active && item.stage !== "needs_subtitle") continue;
   pending.push(item.id, item.name);
   wanted.add(String(item.id));
  }
@@ -185,6 +185,19 @@ function uploadZone(d, previous) {
  mode.onchange = () => { selectedMode = mode.value; };
  const picker = el("input"); picker.type = "file"; picker.accept = ".srt,.ass,.ssa,.vtt,.torrent";
  picker.setAttribute("aria-label", "Upload a subtitle or torrent file");
+ state.chooseSubtitle = (id, requestedMode) => {
+  if (!Array.from(jobs.options).some(option => option.value === String(id))) {
+   jobs.add(new Option("Selected recovery job", id));
+  }
+  jobs.value = id;
+  selectedJob = id;
+  if (requestedMode === "hardsub" || requestedMode === "softsub") {
+   mode.value = requestedMode;
+   selectedMode = requestedMode;
+  }
+  picker.focus();
+  picker.click();
+ };
  let uploading = false;
  async function upload(file) {
   if (!file || uploading) return;

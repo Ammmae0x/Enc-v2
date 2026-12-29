@@ -16,8 +16,16 @@ def matches(entry, meta, stage, filters):
     host = str(filters.get("host", "")).lower().removeprefix("www.")
     if host and host != job_host(entry, meta):
         return False
-    if (filters.get("status") and filters["status"] not in ("all", stage)
-            and (filters["status"] != "protected" or stage in ("queued", "paused"))):
+    status = filters.get("status")
+    if status == "ready":
+        if stage not in ("queued", "reserved"):
+            return False
+    elif status == "waiting":
+        if stage not in ("paused", "retrying", "held", "needs_subtitle", "delivery_pending"):
+            return False
+    elif status and status not in ("all", stage) and (
+        status != "protected" or stage in ("queued", "paused", "retrying", "held", "needs_subtitle")
+    ):
         return False
     if filters.get("preset") and filters["preset"] != (meta.get("preset") or "default"):
         return False
@@ -39,6 +47,7 @@ class Reviews:
 
     async def request(self, data, actor, role):
         from bot.web.api import identity
+        from bot.web.api_queue_view import recovery_stage
         from bot.workers.handlers import media_tools, queue_bulk
 
         now = time.monotonic()
@@ -126,6 +135,7 @@ class Reviews:
                         )
                     )
                 selected = set()
+                wall_now = time.time()
                 for key, entry in _bot.queue.items():
                     meta = _bot.queue_meta.get(key) or {}
                     if not isinstance(meta, dict):
@@ -139,7 +149,7 @@ class Reviews:
                         continue
                     if (op == "pause" and paused) or (op == "resume" and not paused):
                         continue
-                    if matches(entry, meta, "paused" if paused else "queued", filters):
+                    if matches(entry, meta, recovery_stage(key, meta, "queued", wall_now), filters):
                         selected.add(key)
             if len(selected) > 5000:
                 raise web.HTTPBadRequest(reason="Narrow the filter to 5000 jobs")

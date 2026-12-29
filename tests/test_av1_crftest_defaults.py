@@ -204,3 +204,68 @@ async def test_real_named_av1_sample_respects_resource_ceilings(monkeypatch, tmp
             after[after.index('-threads') + 1]) == expected
     assert after[after.index('-crf') + 1] == '38'
     assert after[after.index('-preset') + 1] == '9'
+
+
+@pytest.mark.asyncio
+async def test_real_stock_av1_sample_uses_enabled_streaming_gop(monkeypatch, tmp_path):
+    from bot.utils import intel_settings
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg or not shutil.which('ffprobe'):
+        pytest.skip('FFmpeg required')
+    encoders = subprocess.run([ffmpeg, '-hide_banner', '-encoders'], check=True,
+                              capture_output=True, text=True, timeout=10)
+    if 'libsvtav1' not in encoders.stdout:
+        pytest.skip('SVT-AV1 unavailable on host')
+    source = tmp_path / 'neutral.mkv'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i',
+                    'testsrc2=size=240x136:rate=24:duration=2',
+                    '-c:v', 'libx264', '-threads', '1', str(source)],
+                   check=True, capture_output=True, timeout=15)
+    monkeypatch.setattr(intel_settings, 'get_runtime_flag', lambda key: key == 'stream_faststart_gop')
+    calls = []
+    real_run = sample_utils._run_crftest_encoder
+
+    async def record(argv):
+        calls.append(list(argv))
+        return await real_run(argv)
+
+    monkeypatch.setattr(sample_utils, '_run_crftest_encoder', record)
+    report = await sample_utils.run_crftest(
+        str(source), str(tmp_path / 'work'), [38],
+        BUILTIN_PRESETS['av1_railway720_hq_lowmem']['command'], points=1, clip_s=2,
+    )
+    argv, = calls
+    assert argv[argv.index('-g') + 1] == '96'
+    assert report['sample_gop'] == 96
+    assert 'GOP: 96 frames' in sample_utils.format_crftest_report(report, 'neutral.mkv')
+    assert report['results'][0]['sample_bytes'] > 0
+
+
+@pytest.mark.parametrize(('fps', 'streaming', 'cap_enabled', 'cap', 'expected'), [
+    (24, True, False, 60, 96),
+    (30, True, True, 30, 120),
+    (60, True, False, 30, 240),
+    (120, True, False, 60, 300),
+    (1e308, True, False, 60, 300),
+    (5, True, False, 60, 24),
+    (30, False, False, 60, None),
+    (60, True, True, 30, None),
+    (30, True, True, None, None),
+    (None, True, False, 60, None),
+    (float('nan'), True, False, 60, None),
+])
+def test_stock_sample_gop_matches_known_unchanged_cadence(
+    monkeypatch, fps, streaming, cap_enabled, cap, expected,
+):
+    from bot.utils import intel_settings
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    flags = {'stream_faststart_gop': streaming, 'smart_fps_cap': cap_enabled}
+    monkeypatch.setattr(intel_settings, 'get_runtime_flag', flags.__getitem__)
+    monkeypatch.setattr(intel_settings, 'get_runtime_media_setting', lambda *_: cap)
+    stock = BUILTIN_PRESETS['av1_railway720_fast']['command']
+    assert sample_utils._stock_av1_sample_gop(stock, {'fps': fps}) == expected
+    custom = stock.replace('-preset 9', '-preset 9 -g 48')
+    assert sample_utils._stock_av1_sample_gop(custom, {'fps': fps}) is None

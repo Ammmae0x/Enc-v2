@@ -226,8 +226,9 @@ def single_av1_video_output(after, profile):
 def measured_scaled_av1_floor(cmd, profile):
     """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
-    Process RSS on the pinned build ranged from ~350 MiB (1080p LP1)
-    to ~533 MiB (UHD LP2). Include headroom for allocation growth and
+    Process RSS on the pinned build varied by codec, decoder and LP,
+    from ~270 MiB (1080p P9 LP1) to ~614 MiB (10-bit UHD LP2). Include
+    headroom for allocation growth and
     concurrent pipeline activity. Do not estimate unknown input geometry,
     filters or encoder options.
     """
@@ -245,7 +246,11 @@ def measured_scaled_av1_floor(cmd, profile):
         geometry == (3840, 2160) and source_codec == "hevc"
         and profile.get("pix_fmt") == "yuv420p10le" and depth in (None, 10)
     )
-    if not deep_uhd and (
+    av1_uhd = (
+        geometry == (3840, 2160) and source_codec == "av1"
+        and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
+    )
+    if not deep_uhd and not av1_uhd and (
         source_codec not in ("h264", "hevc")
         or profile.get("pix_fmt") != "yuv420p" or depth not in (None, 8)
     ):
@@ -255,6 +260,8 @@ def measured_scaled_av1_floor(cmd, profile):
         return None
     fps = profile.get("fps")
     if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
+        return None
+    if av1_uhd and not 29.9 <= fps <= 30:
         return None
     from bot.workers.encoders.encode_cmd import _find_ffmpeg_output_pos
 
@@ -307,10 +314,14 @@ def measured_scaled_av1_floor(cmd, profile):
             (3840, 2160): "hevc",
             (2160, 3840): "h264",
         }
-        if source_codec != measured_codecs[geometry]:
-            return None
-        crfs = {str(q) for q in range(36, 42)}
-    elif preset != ["8"]:
+        if av1_uhd:
+            # Only P9/38 on 30fps UHD AV1 input was measured.
+            crfs = {"38"}
+        else:
+            if source_codec != measured_codecs[geometry]:
+                return None
+            crfs = {str(q) for q in range(36, 42)}
+    elif preset != ["8"] or av1_uhd:
         return None
     if len(quality) != 1 or quality[0] not in crfs:
         return None
@@ -357,6 +368,14 @@ def measured_scaled_av1_floor(cmd, profile):
     if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
+    if av1_uhd:
+        # 60s native 4K AV1 input -> 720p P9/38 LP1: ~378 MiB with
+        # decoder1 versus ~453 MiB with decoder2, identical output.
+        # Keep substantial headroom, and a much larger floor for LP2
+        # (only a short test). Never rewrite an explicit decoder choice.
+        if lp == 1:
+            return (640 if dec == ["1"] else 704) * _MIB
+        return 896 * _MIB
     if deep_uhd:
         # 10-bit UHD decoder surfaces increased the P8 test peak to
         # ~546 MiB at LP1 and ~627 MiB at LP2. P9 was lower, but use the

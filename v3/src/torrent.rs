@@ -82,7 +82,12 @@ fn magnet(buf: &[u8]) -> Option<String> {
     if r.pos != buf.len() {
         return None;
     }
-    Some(format!("magnet:?xt=urn:btih:{:x}", Sha1::digest(r.info?)))
+    use std::fmt::Write;
+    let mut s = String::from("magnet:?xt=urn:btih:");
+    for byte in Sha1::digest(r.info?) {
+        write!(s, "{byte:02x}").ok()?
+    }
+    Some(s)
 }
 pub fn parse(filename: &str, bytes: &[u8]) -> Result<Value, S> {
     let name = filename.rsplit_once('.').ok_or(S::BAD_REQUEST)?.0.trim();

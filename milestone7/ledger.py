@@ -61,6 +61,16 @@ implemented_command_parts = {
     "temp_unauth",
     "up",
 }
+implemented_command_parts.update(
+    """
+getthumb del_thumb restart nuke update2 clean allowgroupenc discap filter_ vfilter rmfilter
+set_mux_args get_mux_args check change reffmpeg rss_handler enleech enleech2 en_list enselect
+ladder_cmd en_download en_upload en_rename en_mux sample_cmd crftest_cmd split_cmd diff_cmd
+norm_cmd hardsub_cmd compare_cmd abtest_cmd window_cmd sheet_cmd spoiler_cmd watermark_cmd
+testcmd_cmd autorule_cmd capfmt_cmd cleanname_cmd fc_forward en_airing en_anime custom_rename
+auto_rename v_auto_rename del_auto_rename qexport_cmd qimport_cmd edit_batch
+""".split()
+)
 implemented_callback_parts = {
     "approval",
     "beck_callback",
@@ -75,7 +85,18 @@ implemented_callback_parts = {
     "eresume_callback",
     "noop_callback",
 }
+implemented_callback_parts.update(
+    """
+v_info back dl_stat upload_button_callback stats pres skip_jobs skip preview_actions_callback
+crftest_apply_callback crftest_dismiss_callback tracks_picker_callback failed_jobs_callback
+preset_tools_callback stall_watchdog_callback confirm_yes_callback confirm_no_callback
+flex_tools_callback history_stats_callback autorule_proposal_callback queue_view_callback
+qfilter_actions_callback dup_force_enqueue_callback yt_collection_callback fallback_callback_handler
+""".split()
+)
 verified_routes = {
+    ("POST", "/api/queue/upload_aux"): "parity/continuous_http.py",
+    ("POST", "/api/queue/bulk"): "parity/continuous_http.py",
     ("POST", "/api/ops/cleanup"): "parity/continuous_http.py",
     ("POST", "/api/ops/tracemalloc"): "parity/continuous_http.py",
     ("POST", "/api/queue/configure"): "parity/continuous_http.py",
@@ -95,13 +116,13 @@ def add(item, line, owner):
     if title.startswith("Command"):
         assert item[3] == contracts["commands"][label][0]
         if item[3] in implemented_command_parts:
-            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_effects.rs"
+            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
         else:
             state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("Callback"):
         assert owner.rsplit("::", 1)[1] == contracts["callbacks"][counts[title]][2]
         if owner.rsplit("::", 1)[1] in implemented_callback_parts:
-            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_effects.rs"
+            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
         else:
             state, evidence = "FILTER_ONLY", "milestone1/contracts.json"
     elif title.startswith("Button"):
@@ -134,8 +155,66 @@ def add(item, line, owner):
                 "'cfg_profile_'",
             )
         )
+        payload = template.removeprefix("f").strip("'").strip('"')
+        partial = (
+            partial
+            or payload.startswith(
+                (
+                    "cfg_stp_",
+                    "cfg_tog_",
+                    "cfg_tab_",
+                    "cfg_i_",
+                    "preview ",
+                    "hst_",
+                    "cfmy_",
+                    "cfmn_",
+                    "qm_sel_",
+                    "qm_top_",
+                    "qm_pre_",
+                    "qm_del_",
+                    "qm_setp_",
+                    "qf_top_",
+                    "qf_del_",
+                    "qv_",
+                    "ytc_",
+                    "dupf_",
+                    "epause",
+                    "eresume",
+                    "skip",
+                    "jskip",
+                    "pres{",
+                    "stl_s_",
+                    "stl_r_",
+                    "ar_apply_",
+                    "ar_cancel_",
+                    "trk_t_",
+                    "flex_q_",
+                    "crfa_",
+                    "pre_use_",
+                )
+            )
+            or payload
+            in {
+                "stats0",
+                "stats1",
+                "stats2",
+                "status 🙆",
+                "cfg_close",
+                "qm_close",
+                "fail_list",
+                "fail_all",
+                "fail_retry_trans",
+                "fail_clr",
+                "fail_x",
+                "dsk_tmp",
+                "dsk_x",
+                "pre_x",
+                "pre_ref",
+                "crfd",
+            }
+        )
         if partial:
-            state, evidence = "EFFECT_PARTIAL", "v3/src/bot_actions.rs"
+            state, evidence = "EFFECT_PARTIAL", "parity/WAVE9.md"
     elif title.startswith("HTTP"):
         result = routes[label, item[1]]
         state, evidence = (
@@ -211,6 +290,11 @@ artifact = dict(
     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
     release="BLOCKED",
     wave9_registry_domains=len(policies),
+    extraction_source="d34b33aa",
+    alternate_http_smoke={
+        "torrent_upload": "parity/continuous_http.py",
+        "transient_retry": "parity/continuous_http.py",
+    },
     gates={
         "telegram": "PENDING_LIVE_VERIFICATION",
         "fedora42": "ENV_BLOCKED",

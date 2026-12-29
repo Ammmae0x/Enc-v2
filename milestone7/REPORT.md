@@ -1,6 +1,6 @@
 # Enc-v3 qualification decision
 
-The original qualification measurements below are retained as a baseline. The [latest offline parity run](../parity/FINAL_PASS.md) records the subsequent changes and open obligations.
+The original qualification measurements below are retained as a baseline. The [latest offline parity run](../parity/WAVE9.md) records the subsequent changes and open obligations.
 
 **BLOCKED. Keep V2 authoritative.** The branch contains offline checkpoints for M3 through M7. Successful fixtures do not establish feature parity. No production credential, account, session, database, push, merge or deployment was used. The qualification image defaults to the disconnected rehearsal. Do not route traffic to it.
 

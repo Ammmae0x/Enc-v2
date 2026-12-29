@@ -1,6 +1,6 @@
-# Offline coverage by handler
+# Offline evidence by handler
 
-These are evidence classifications from the frozen ADR inventory. The full ledger includes non-handler obligations.
+Partial marks a code path, not a complete V2 differential test. See [qualification](WAVE9.md) for test scope.
 
 ## Command names and aliases
 
@@ -9,58 +9,23 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `start → telegram::commands::start`
 - `ping → telegram::commands::up`
 - `help → telegram::commands::help_`
-- `status → telegram::commands::status`
-- `health → telegram::commands::health_cmd`
-- `clear → telegram::commands::clearqueue`
-- `cancel → telegram::commands::cancel_active_encode_cmd`
-- `skip → telegram::commands::cancel_active_encode_cmd`
-- `permit → telegram::commands::temp_auth`
-- `unpermit → telegram::commands::temp_unauth`
-- `v → telegram::commands::version2`
-- `lock → telegram::commands::pause`
-- `pause → telegram::commands::pause`
-- `pauseafter → telegram::commands::pauseafter`
-- `add → telegram::commands::addqueue`
-- `releech → telegram::commands::addqueue`
-- `m → telegram::commands::getminfo`
-- `mediainfo → telegram::commands::getminfo`
-- `trim → telegram::commands::trim_cmd`
-- `tracks → telegram::commands::tracks_cmd`
-- `digest → telegram::commands::digest_cmd`
-- `probe → telegram::commands::probe_cmd`
-- `history → telegram::commands::history_cmd`
-- `estats → telegram::commands::history_cmd`
-- `stats → telegram::commands::history_cmd`
-- `disk → telegram::commands::disk_cmd`
-- `quiet → telegram::commands::quiet_cmd`
-- `failed → telegram::commands::failed_cmd`
-- `preset → telegram::commands::preset_cmd`
-- `web → telegram::commands::web_cmd`
-- `dashboard → telegram::commands::dashboard_cmd`
-- `wrapped → telegram::commands::wrapped_cmd`
-- `settings → telegram::commands::settings_cmd`
-- `webhook → telegram::commands::webhook_cmd`
-- `queue → telegram::commands::listqueue`
-- `top → telegram::commands::promote_queue`
-- `sortq → telegram::commands::sort_queue`
-- `move → telegram::commands::move_queue`
-- `qplan → telegram::commands::qplan_cmd`
-- `qfilter → telegram::commands::qfilter_cmd`
-- `qbulk → telegram::commands::qbulk_cmd`
-- `qundo → telegram::commands::qundo_cmd`
-- `logs → telegram::commands::getlogs`
-
-### FILTER_ONLY
-
 - `showthumb → telegram::commands::getthumb`
 - `delthumb → telegram::commands::del_thumb`
+- `status → telegram::commands::status`
+- `health → telegram::commands::health_cmd`
 - `restart → telegram::commands::restart`
 - `nuke → telegram::commands::nuke`
 - `update → telegram::commands::update2`
 - `clean → telegram::commands::clean`
 - `cancelall → telegram::commands::clean`
+- `clear → telegram::commands::clearqueue`
+- `cancel → telegram::commands::cancel_active_encode_cmd`
+- `skip → telegram::commands::cancel_active_encode_cmd`
+- `permit → telegram::commands::temp_auth`
+- `unpermit → telegram::commands::temp_unauth`
 - `groupenc → telegram::commands::allowgroupenc`
 - `parse → telegram::commands::discap`
+- `v → telegram::commands::version2`
 - `filter → telegram::commands::filter_`
 - `vfilter → telegram::commands::vfilter`
 - `delfilter → telegram::commands::rmfilter`
@@ -69,6 +34,9 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `get → telegram::commands::check`
 - `set → telegram::commands::change`
 - `reset → telegram::commands::reffmpeg`
+- `lock → telegram::commands::pause`
+- `pause → telegram::commands::pause`
+- `pauseafter → telegram::commands::pauseafter`
 - `rss → telegram::commands::rss_handler`
 - `leech → telegram::commands::enleech`
 - `l → telegram::commands::enleech`
@@ -77,7 +45,11 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `list → telegram::commands::en_list`
 - `select → telegram::commands::enselect`
 - `s → telegram::commands::enselect`
+- `add → telegram::commands::addqueue`
+- `releech → telegram::commands::addqueue`
 - `ladder → telegram::commands::ladder_cmd`
+- `m → telegram::commands::getminfo`
+- `mediainfo → telegram::commands::getminfo`
 - `download → telegram::commands::en_download`
 - `dl → telegram::commands::en_download`
 - `upload → telegram::commands::en_upload`
@@ -89,18 +61,34 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `highlights → telegram::commands::sample_cmd`
 - `hl → telegram::commands::sample_cmd`
 - `crftest → telegram::commands::crftest_cmd`
+- `trim → telegram::commands::trim_cmd`
 - `split → telegram::commands::split_cmd`
+- `tracks → telegram::commands::tracks_cmd`
 - `diff → telegram::commands::diff_cmd`
 - `norm → telegram::commands::norm_cmd`
 - `hardsub → telegram::commands::hardsub_cmd`
 - `compare → telegram::commands::compare_cmd`
+- `digest → telegram::commands::digest_cmd`
 - `abtest → telegram::commands::abtest_cmd`
+- `probe → telegram::commands::probe_cmd`
+- `history → telegram::commands::history_cmd`
+- `estats → telegram::commands::history_cmd`
+- `stats → telegram::commands::history_cmd`
+- `disk → telegram::commands::disk_cmd`
+- `quiet → telegram::commands::quiet_cmd`
+- `failed → telegram::commands::failed_cmd`
+- `preset → telegram::commands::preset_cmd`
 - `window → telegram::commands::window_cmd`
 - `sheet → telegram::commands::sheet_cmd`
+- `web → telegram::commands::web_cmd`
+- `dashboard → telegram::commands::dashboard_cmd`
+- `wrapped → telegram::commands::wrapped_cmd`
+- `settings → telegram::commands::settings_cmd`
 - `spoiler → telegram::commands::spoiler_cmd`
 - `wm → telegram::commands::watermark_cmd`
 - `testcmd → telegram::commands::testcmd_cmd`
 - `autorule → telegram::commands::autorule_cmd`
+- `webhook → telegram::commands::webhook_cmd`
 - `capfmt → telegram::commands::capfmt_cmd`
 - `cleanname → telegram::commands::cleanname_cmd`
 - `fforward → telegram::commands::fc_forward`
@@ -111,103 +99,73 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `name → telegram::commands::auto_rename`
 - `vname → telegram::commands::v_auto_rename`
 - `delname → telegram::commands::del_auto_rename`
+- `queue → telegram::commands::listqueue`
+- `top → telegram::commands::promote_queue`
+- `sortq → telegram::commands::sort_queue`
+- `move → telegram::commands::move_queue`
+- `qplan → telegram::commands::qplan_cmd`
+- `qfilter → telegram::commands::qfilter_cmd`
+- `qbulk → telegram::commands::qbulk_cmd`
+- `qundo → telegram::commands::qundo_cmd`
 - `qexport → telegram::commands::qexport_cmd`
 - `qimport → telegram::commands::qimport_cmd`
 - `batch → telegram::commands::edit_batch`
 - `gb → telegram::commands::edit_batch`
+- `logs → telegram::commands::getlogs`
 
 ## Callback registrations in source order
 
 ### EFFECT_PARTIAL
 
+- `telegram::callbacks::v_info`
+- `telegram::callbacks::back`
+- `telegram::callbacks::dl_stat`
+- `telegram::callbacks::upload_button_callback`
+- `telegram::callbacks::stats`
+- `telegram::callbacks::pres`
+- `telegram::callbacks::skip_jobs`
+- `telegram::callbacks::skip`
 - `telegram::callbacks::epause_callback`
 - `telegram::callbacks::eresume_callback`
 - `telegram::callbacks::ihelp_callback`
 - `telegram::callbacks::icommands_callback`
 - `telegram::callbacks::beck_callback`
 - `telegram::callbacks::turn_page_callback`
-- `telegram::callbacks::disk_tools_callback`
-- `telegram::callbacks::settings_panel_callback`
-- `telegram::callbacks::queue_manage_callback`
-- `telegram::callbacks::approval`
-- `telegram::callbacks::health_panel_callback`
-- `telegram::callbacks::noop_callback`
-
-### FILTER_ONLY
-
-- `telegram::callbacks::download_button_callback`
-- `telegram::callbacks::v_info`
-- `telegram::callbacks::back`
-- `telegram::callbacks::dl_stat`
-- `telegram::callbacks::upload_button_callback`
-- `telegram::callbacks::cancel_turn_callback`
-- `telegram::callbacks::stats`
-- `telegram::callbacks::pres`
-- `telegram::callbacks::skip_jobs`
-- `telegram::callbacks::skip`
 - `telegram::callbacks::preview_actions_callback`
 - `telegram::callbacks::crftest_apply_callback`
 - `telegram::callbacks::crftest_dismiss_callback`
-- `telegram::callbacks::estimator_callback`
 - `telegram::callbacks::tracks_picker_callback`
-- `telegram::callbacks::retry_job_callback`
+- `telegram::callbacks::disk_tools_callback`
 - `telegram::callbacks::failed_jobs_callback`
 - `telegram::callbacks::preset_tools_callback`
 - `telegram::callbacks::stall_watchdog_callback`
 - `telegram::callbacks::confirm_yes_callback`
 - `telegram::callbacks::confirm_no_callback`
 - `telegram::callbacks::flex_tools_callback`
+- `telegram::callbacks::settings_panel_callback`
+- `telegram::callbacks::queue_manage_callback`
 - `telegram::callbacks::history_stats_callback`
 - `telegram::callbacks::autorule_proposal_callback`
 - `telegram::callbacks::queue_view_callback`
 - `telegram::callbacks::qfilter_actions_callback`
 - `telegram::callbacks::dup_force_enqueue_callback`
 - `telegram::callbacks::yt_collection_callback`
-- `telegram::callbacks::overflow_callback_router`
+- `telegram::callbacks::approval`
+- `telegram::callbacks::health_panel_callback`
+- `telegram::callbacks::noop_callback`
 - `telegram::callbacks::fallback_callback_handler`
+
+### FILTER_ONLY
+
+- `telegram::callbacks::download_button_callback`
+- `telegram::callbacks::cancel_turn_callback`
+- `telegram::callbacks::estimator_callback`
+- `telegram::callbacks::retry_job_callback`
+- `telegram::callbacks::overflow_callback_router`
 
 ## Button data expressions including dynamic delegates
 
 ### EFFECT_PARTIAL
-
-- `'hlth_ref' in bot/utils/memory_forensics.py:428`
-- `'qm_open_1' in bot/utils/queue_utils.py:789`
-- `f'qm_open_1_{cur_page}' in bot/utils/queue_utils.py:791`
-- `f'qpage_{prev_p}' in bot/utils/queue_utils.py:796`
-- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:797`
-- `f'qpage_{next_p}' in bot/utils/queue_utils.py:798`
-- `'qm_back' in bot/utils/queue_utils.py:1003`
-- `f'qm_p_{page}' in bot/utils/queue_utils.py:1058`
-- `f'qm_p_{prev_p}' in bot/utils/queue_utils.py:998`
-- `'noop' in bot/utils/queue_utils.py:999`
-- `f'qm_p_{next_p}' in bot/utils/queue_utils.py:1000`
-- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:802`
-- `'qm_back' in bot/utils/queue_utils.py:963`
-- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:809`
-- `'hlth_ref' in bot/utils/telemetry.py:1344`
-- `f'web_{action}_{key}' in bot/web/auth.py:124`
-- `'dsk_ref' in bot/workers/handlers/media_tools.py:585`
-- `'cfg_tog_quiet_pipeline' in bot/workers/handlers/settings.py:744`
-- `'cfg_tog_remux_pipeline' in bot/workers/handlers/settings.py:745`
-- `'cfg_tog_hwfb_pipeline' in bot/workers/handlers/settings.py:748`
-- `'cfg_profile_' + name in bot/workers/handlers/settings.py:652`
-- `'cfg_tog_sample_media' in bot/workers/handlers/settings.py:773`
-- `'cfg_tog_sheet_media' in bot/workers/handlers/settings.py:774`
-- `'cfg_tog_sthumb_media' in bot/workers/handlers/settings.py:782`
-- `f'cfg_cycle_{page}_{key}' in bot/workers/handlers/settings.py:677`
-- `'cfg_tog_bloat_guards' in bot/workers/handlers/settings.py:820`
-- `'cfg_tog_autocrop_perf' in bot/workers/handlers/settings.py:869`
-- `'ihelp' in bot/workers/handlers/stuff.py:247`
-- `'beck' in bot/workers/handlers/stuff.py:311`
-- `'icmd_queue' in bot/workers/handlers/stuff.py:558`
-- `'icmd_media' in bot/workers/handlers/stuff.py:559`
-- `'icmd_config' in bot/workers/handlers/stuff.py:562`
-- `'icmd_admin' in bot/workers/handlers/stuff.py:563`
-- `'icmd_all' in bot/workers/handlers/stuff.py:566`
-- `'ihelp' in bot/workers/handlers/stuff.py:567`
-- `'icommands' in bot/workers/handlers/stuff.py:310`
-
-### OPEN
 
 - `'preview cancel' in bot/utils/batch_utils.py:131`
 - `'preview done' in bot/utils/batch_utils.py:132`
@@ -224,42 +182,39 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `'hst_rec' in bot/utils/history_utils.py:1380`
 - `f'hst_chart_{win}' in bot/utils/history_utils.py:1334`
 - `'hst_chart_all' in bot/utils/history_utils.py:1459`
-- `cb_data in bot/utils/msg_utils.py:556`
-- `safe_cb in bot/utils/msg_utils.py:465`
-- `safe_cb in bot/utils/msg_utils.py:1114`
-- `safe_cb in bot/utils/msg_utils.py:487`
+- `'hlth_ref' in bot/utils/memory_forensics.py:428`
 - `'pre_ref' in bot/utils/preset_utils.py:590`
 - `'pre_x' in bot/utils/preset_utils.py:591`
 - `f'pre_use_{nm}' in bot/utils/preset_utils.py:573`
-- `f'pre_ins_{nm}' in bot/utils/preset_utils.py:578`
-- `f'pre_del_{nm}' in bot/utils/preset_utils.py:579`
-- `value in bot/utils/pyro_compat.py:69`
 - `f'flex_q_{action}_{target}_{number}_{rev}' in bot/utils/quarantine_utils.py:194`
+- `'qm_open_1' in bot/utils/queue_utils.py:789`
+- `f'qm_open_1_{cur_page}' in bot/utils/queue_utils.py:791`
+- `f'qpage_{prev_p}' in bot/utils/queue_utils.py:796`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:797`
+- `f'qpage_{next_p}' in bot/utils/queue_utils.py:798`
 - `f'qm_sel_{tok}_{cur_page}' in bot/utils/queue_utils.py:989`
+- `'qm_back' in bot/utils/queue_utils.py:1003`
 - `'qm_close' in bot/utils/queue_utils.py:1004`
 - `f'qm_top_{tok}_{page}' in bot/utils/queue_utils.py:1053`
 - `f'qm_pre_{tok}_{page}' in bot/utils/queue_utils.py:1054`
 - `f'qm_del_{tok}_{page}' in bot/utils/queue_utils.py:1057`
-- `cb in bot/utils/queue_utils.py:1106`
+- `f'qm_p_{page}' in bot/utils/queue_utils.py:1058`
 - `f'qm_setp_{tok}_{page}_-' in bot/utils/queue_utils.py:1113`
 - `f'qm_sel_{tok}_{page}' in bot/utils/queue_utils.py:1114`
+- `f'qm_p_{prev_p}' in bot/utils/queue_utils.py:998`
+- `'noop' in bot/utils/queue_utils.py:999`
+- `f'qm_p_{next_p}' in bot/utils/queue_utils.py:1000`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:802`
+- `'qm_back' in bot/utils/queue_utils.py:963`
 - `f'qm_sel_{tok}_{page}' in bot/utils/queue_utils.py:1090`
-- `f'trk_x_{token}' in bot/utils/track_utils.py:341`
+- `f'qpage_{cur_page}' in bot/utils/queue_utils.py:809`
+- `'hlth_ref' in bot/utils/telemetry.py:1344`
 - `f"trk_t_{token}_{st['index']}" in bot/utils/track_utils.py:312`
-- `f'trk_p_{token}_{page - 1}' in bot/utils/track_utils.py:326`
-- `f'trk_p_{token}_{page + 1}' in bot/utils/track_utils.py:328`
-- `f'trk_m_{token}' in bot/utils/track_utils.py:333`
-- `f'trk_s_{token}' in bot/utils/track_utils.py:334`
-- `f'trk_q_{token}' in bot/utils/track_utils.py:338`
-- `f'trk_q_{token}' in bot/utils/track_utils.py:340`
-- `data in bot/utils/ui_utils.py:288`
-- `data in bot/utils/ui_utils.py:290`
+- `f'web_{action}_{key}' in bot/web/auth.py:124`
 - `'hst_chart_all' in bot/workers/auto/transcode_delivery.py:541`
 - `'dsk_tmp' in bot/workers/auto/transcode_delivery.py:546`
 - `'fail_all' in bot/workers/auto/transcode_delivery.py:544`
 - `'fail_list' in bot/workers/auto/transcode_delivery.py:550`
-- `data in bot/workers/downloaders/download_metadata.py:7`
-- `data in bot/workers/downloaders/download_metadata.py:11`
 - `f'skip{w}' in bot/workers/encoders/encode.py:265`
 - `f'eresume{w}' in bot/workers/encoders/encode.py:269`
 - `f'epause{w}' in bot/workers/encoders/encode.py:271`
@@ -272,20 +227,15 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `f'skip{w}' in bot/workers/encoders/encode.py:287`
 - `f'stl_r_{cb_tok}' in bot/workers/encoders/encode.py:738`
 - `f'stl_s_{cb_tok}' in bot/workers/encoders/encode.py:739`
-- `f'stl_w_{cb_tok}' in bot/workers/encoders/encode.py:741`
 - `f'ar_apply_{token}' in bot/workers/handlers/automation.py:561`
 - `f'ar_cancel_{token}' in bot/workers/handlers/automation.py:562`
-- `f'rjob_c_{token}' in bot/workers/handlers/e_callbacks.py:936`
-- `f'rjob_m_{token}' in bot/workers/handlers/e_callbacks.py:937`
-- `f'rjob_p_{token}' in bot/workers/handlers/e_callbacks.py:938`
 - `'hst_w_all' in bot/workers/handlers/media_tools.py:412`
 - `'hst_rec' in bot/workers/handlers/media_tools.py:413`
 - `'dsk_tmp' in bot/workers/handlers/media_tools.py:581`
-- `'dsk_dl' in bot/workers/handlers/media_tools.py:582`
+- `'dsk_ref' in bot/workers/handlers/media_tools.py:585`
 - `'dsk_x' in bot/workers/handlers/media_tools.py:586`
 - `'fail_retry_trans' in bot/workers/handlers/media_tools.py:986`
 - `'fail_all' in bot/workers/handlers/media_tools.py:989`
-- `'fail_clr_perm' in bot/workers/handlers/media_tools.py:996`
 - `'fail_clr' in bot/workers/handlers/media_tools.py:999`
 - `'fail_list' in bot/workers/handlers/media_tools.py:1005`
 - `'fail_x' in bot/workers/handlers/media_tools.py:1006`
@@ -293,11 +243,8 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `'hst_rec' in bot/workers/handlers/media_tools.py:438`
 - `f'crfa_{crf_val}' in bot/workers/handlers/media_trim.py:310`
 - `'crfd' in bot/workers/handlers/media_trim.py:316`
-- `f'crfe_{tok}_{key}' in bot/workers/handlers/media_trim.py:238`
-- `f'crfe_{tok}_skip' in bot/workers/handlers/media_trim.py:241`
 - `'crfd' in bot/workers/handlers/media_trim.py:242`
 - `'crfd' in bot/workers/handlers/media_trim.py:246`
-- `'flex_ab_' + token in bot/workers/handlers/media_visuals.py:523`
 - `f'ytc_all_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:529`
 - `f'ytc_10_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:538`
 - `f'ytc_no_{tok}' in bot/workers/handlers/queue_enqueue_handlers.py:541`
@@ -310,7 +257,6 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `f'qv_top_{token}' in bot/workers/handlers/queue_views.py:475`
 - `f'qv_del_{token}' in bot/workers/handlers/queue_views.py:476`
 - `f'qv_open_{name}' in bot/workers/handlers/queue_views.py:427`
-- `make_callback_data('skip', _id) in bot/workers/handlers/rebut.py:1302`
 - `f'cfg_tab_{t}' in bot/workers/handlers/settings.py:715`
 - `'cfg_i_maintenance_0' in bot/workers/handlers/settings.py:598`
 - `'cfg_i_video_0' in bot/workers/handlers/settings.py:600`
@@ -320,18 +266,27 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `'cfg_tab_pipeline' in bot/workers/handlers/settings.py:693`
 - `'cfg_close' in bot/workers/handlers/settings.py:694`
 - `'cfg_close' in bot/workers/handlers/settings.py:882`
+- `'cfg_tog_quiet_pipeline' in bot/workers/handlers/settings.py:744`
+- `'cfg_tog_remux_pipeline' in bot/workers/handlers/settings.py:745`
+- `'cfg_tog_hwfb_pipeline' in bot/workers/handlers/settings.py:748`
 - `'cfg_tog_wm_pipeline' in bot/workers/handlers/settings.py:749`
 - `'cfg_stp_nightpre_pipeline' in bot/workers/handlers/settings.py:752`
 - `'cfg_stp_nightwin_pipeline' in bot/workers/handlers/settings.py:753`
+- `'cfg_profile_' + name in bot/workers/handlers/settings.py:652`
 - `f'cfg_i_{group}_{n}' in bot/workers/handlers/settings.py:686`
+- `'cfg_tog_sample_media' in bot/workers/handlers/settings.py:773`
+- `'cfg_tog_sheet_media' in bot/workers/handlers/settings.py:774`
 - `'cfg_stp_screensrc_media' in bot/workers/handlers/settings.py:777`
 - `'cfg_stp_sheetsrc_media' in bot/workers/handlers/settings.py:778`
 - `'cfg_tog_spoiler_media' in bot/workers/handlers/settings.py:781`
+- `'cfg_tog_sthumb_media' in bot/workers/handlers/settings.py:782`
 - `'cfg_tog_reusevar_media' in bot/workers/handlers/settings.py:785`
 - `'cfg_tog_cleanmeta_media' in bot/workers/handlers/settings.py:786`
 - `'cfg_stp_smartaudio_media' in bot/workers/handlers/settings.py:787`
+- `f'cfg_cycle_{page}_{key}' in bot/workers/handlers/settings.py:677`
 - `'cfg_tog_split2g_uploads' in bot/workers/handlers/settings.py:798`
 - `'cfg_stp_targets_uploads' in bot/workers/handlers/settings.py:799`
+- `'cfg_tog_bloat_guards' in bot/workers/handlers/settings.py:820`
 - `'cfg_stp_largerout_guards' in bot/workers/handlers/settings.py:821`
 - `'cfg_stp_acrf_guards' in bot/workers/handlers/settings.py:824`
 - `'cfg_stp_stall_guards' in bot/workers/handlers/settings.py:825`
@@ -345,7 +300,49 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `'cfg_tog_cgtune_perf' in bot/workers/handlers/settings.py:864`
 - `'cfg_stp_pfmax_perf' in bot/workers/handlers/settings.py:865`
 - `'cfg_stp_hdr_perf' in bot/workers/handlers/settings.py:868`
+- `'cfg_tog_autocrop_perf' in bot/workers/handlers/settings.py:869`
 - `'cfg_tog_overlap_perf' in bot/workers/handlers/settings.py:873`
+- `'ihelp' in bot/workers/handlers/stuff.py:247`
+- `'beck' in bot/workers/handlers/stuff.py:311`
+- `'icmd_queue' in bot/workers/handlers/stuff.py:558`
+- `'icmd_media' in bot/workers/handlers/stuff.py:559`
+- `'icmd_config' in bot/workers/handlers/stuff.py:562`
+- `'icmd_admin' in bot/workers/handlers/stuff.py:563`
+- `'icmd_all' in bot/workers/handlers/stuff.py:566`
+- `'ihelp' in bot/workers/handlers/stuff.py:567`
+- `'icommands' in bot/workers/handlers/stuff.py:310`
+
+### OPEN
+
+- `cb_data in bot/utils/msg_utils.py:556`
+- `safe_cb in bot/utils/msg_utils.py:465`
+- `safe_cb in bot/utils/msg_utils.py:1114`
+- `safe_cb in bot/utils/msg_utils.py:487`
+- `f'pre_ins_{nm}' in bot/utils/preset_utils.py:578`
+- `f'pre_del_{nm}' in bot/utils/preset_utils.py:579`
+- `value in bot/utils/pyro_compat.py:69`
+- `cb in bot/utils/queue_utils.py:1106`
+- `f'trk_x_{token}' in bot/utils/track_utils.py:341`
+- `f'trk_p_{token}_{page - 1}' in bot/utils/track_utils.py:326`
+- `f'trk_p_{token}_{page + 1}' in bot/utils/track_utils.py:328`
+- `f'trk_m_{token}' in bot/utils/track_utils.py:333`
+- `f'trk_s_{token}' in bot/utils/track_utils.py:334`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:338`
+- `f'trk_q_{token}' in bot/utils/track_utils.py:340`
+- `data in bot/utils/ui_utils.py:288`
+- `data in bot/utils/ui_utils.py:290`
+- `data in bot/workers/downloaders/download_metadata.py:7`
+- `data in bot/workers/downloaders/download_metadata.py:11`
+- `f'stl_w_{cb_tok}' in bot/workers/encoders/encode.py:741`
+- `f'rjob_c_{token}' in bot/workers/handlers/e_callbacks.py:936`
+- `f'rjob_m_{token}' in bot/workers/handlers/e_callbacks.py:937`
+- `f'rjob_p_{token}' in bot/workers/handlers/e_callbacks.py:938`
+- `'dsk_dl' in bot/workers/handlers/media_tools.py:582`
+- `'fail_clr_perm' in bot/workers/handlers/media_tools.py:996`
+- `f'crfe_{tok}_{key}' in bot/workers/handlers/media_trim.py:238`
+- `f'crfe_{tok}_skip' in bot/workers/handlers/media_trim.py:241`
+- `'flex_ab_' + token in bot/workers/handlers/media_visuals.py:523`
+- `make_callback_data('skip', _id) in bot/workers/handlers/rebut.py:1302`
 - `self.callback_data in bot/workers/uploaders/upload.py:743`
 
 ## HTTP surface including implicit HEAD
@@ -358,7 +355,6 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `GET /api/encode/preview`
 - `HEAD /api/encode/compare`
 - `GET /api/encode/compare`
-- `POST /api/queue/upload_aux`
 - `POST /api/backup/restore`
 - `HEAD /api/backup/download`
 - `GET /api/backup/download`
@@ -382,7 +378,6 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 - `POST /api/encode/resume`
 - `POST /api/encode/cancel`
 - `POST /api/queue/probe_url`
-- `POST /api/queue/bulk`
 - `POST /api/queue/enqueue`
 - `POST /api/queue/enqueue_bulk`
 - `POST /api/rss/check`
@@ -397,8 +392,10 @@ These are evidence classifications from the frozen ADR inventory. The full ledge
 
 ### OFFLINE_PATH_VERIFIED
 
+- `POST /api/queue/upload_aux`
 - `POST /api/queue/dedup`
 - `POST /api/ops/host_health/reset`
+- `POST /api/queue/bulk`
 - `POST /api/queue/drain`
 - `POST /api/queue/configure`
 - `POST /api/ops/cleanup`

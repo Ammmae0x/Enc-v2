@@ -65,7 +65,7 @@ fn next(key: &str, current: &V) -> Result<(&'static str, V)> {
 pub(crate) fn mux(raw: &str) -> Result<V> {
     let args = raw.split_whitespace().collect::<Vec<_>>();
     ensure!(args.len() <= 32 && !args.is_empty() && args.len().is_multiple_of(2));
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let (flag, value) = (pair[0], pair[1]);
         ensure!(
             flag.len() < 48

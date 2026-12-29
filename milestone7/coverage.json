@@ -1,7 +1,12 @@
 {
- "source_sha256": "22108374d90f7495e42ff9e21ad940238dc4cd0236a2a291761c5a2c7fd8ed93",
+ "source_sha256": "bd02374f02311b1d41f5309cf130ce1a31584d9e60682b67b75a03ea082abc26",
  "release": "BLOCKED",
- "wave7_registry_domains": 3774,
+ "wave9_registry_domains": 5639,
+ "extraction_source": "d34b33aa",
+ "alternate_http_smoke": {
+  "torrent_upload": "parity/continuous_http.py",
+  "transient_retry": "parity/continuous_http.py"
+ },
  "gates": {
   "telegram": "PENDING_LIVE_VERIFICATION",
   "fedora42": "ENV_BLOCKED",
@@ -51,12 +56,12 @@
   "Registry root URL tier tier5_pixeldrain": 3
  },
  "summary": {
-  "EFFECT_PARTIAL": 91,
-  "FILTER_ONLY": 93,
-  "OPEN": 822,
+  "EFFECT_PARTIAL": 287,
+  "FILTER_ONLY": 5,
+  "OPEN": 714,
   "ROUTE_ONLY": 105,
-  "OFFLINE_PATH_PARTIAL": 42,
-  "OFFLINE_PATH_VERIFIED": 7,
+  "OFFLINE_PATH_PARTIAL": 40,
+  "OFFLINE_PATH_VERIFIED": 9,
   "PARTIAL": 11,
   "ASSET_ONLY": 29,
   "LOADED_ONLY": 18,
@@ -77,7 +82,7 @@
    ],
    "owner": "telegram::commands::start",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -91,7 +96,7 @@
    ],
    "owner": "telegram::commands::up",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -105,7 +110,7 @@
    ],
    "owner": "telegram::commands::help_",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -118,8 +123,8 @@
     "telegram::commands::getthumb"
    ],
    "owner": "telegram::commands::getthumb",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -132,8 +137,8 @@
     "telegram::commands::del_thumb"
    ],
    "owner": "telegram::commands::del_thumb",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -147,7 +152,7 @@
    ],
    "owner": "telegram::commands::status",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -161,7 +166,7 @@
    ],
    "owner": "telegram::commands::health_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -174,8 +179,8 @@
     "telegram::commands::restart"
    ],
    "owner": "telegram::commands::restart",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -188,8 +193,8 @@
     "telegram::commands::nuke"
    ],
    "owner": "telegram::commands::nuke",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -202,8 +207,8 @@
     "telegram::commands::update2"
    ],
    "owner": "telegram::commands::update2",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -216,8 +221,8 @@
     "telegram::commands::clean"
    ],
    "owner": "telegram::commands::clean",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -230,8 +235,8 @@
     "telegram::commands::clean"
    ],
    "owner": "telegram::commands::clean",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -245,7 +250,7 @@
    ],
    "owner": "telegram::commands::clearqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -259,7 +264,7 @@
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -273,7 +278,7 @@
    ],
    "owner": "telegram::commands::cancel_active_encode_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -287,7 +292,7 @@
    ],
    "owner": "telegram::commands::temp_auth",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -301,7 +306,7 @@
    ],
    "owner": "telegram::commands::temp_unauth",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -314,8 +319,8 @@
     "telegram::commands::allowgroupenc"
    ],
    "owner": "telegram::commands::allowgroupenc",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -328,8 +333,8 @@
     "telegram::commands::discap"
    ],
    "owner": "telegram::commands::discap",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -343,7 +348,7 @@
    ],
    "owner": "telegram::commands::version2",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -356,8 +361,8 @@
     "telegram::commands::filter_"
    ],
    "owner": "telegram::commands::filter_",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -370,8 +375,8 @@
     "telegram::commands::vfilter"
    ],
    "owner": "telegram::commands::vfilter",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -384,8 +389,8 @@
     "telegram::commands::rmfilter"
    ],
    "owner": "telegram::commands::rmfilter",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -398,8 +403,8 @@
     "telegram::commands::set_mux_args"
    ],
    "owner": "telegram::commands::set_mux_args",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -412,8 +417,8 @@
     "telegram::commands::get_mux_args"
    ],
    "owner": "telegram::commands::get_mux_args",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -426,8 +431,8 @@
     "telegram::commands::check"
    ],
    "owner": "telegram::commands::check",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -440,8 +445,8 @@
     "telegram::commands::change"
    ],
    "owner": "telegram::commands::change",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -454,8 +459,8 @@
     "telegram::commands::reffmpeg"
    ],
    "owner": "telegram::commands::reffmpeg",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -469,7 +474,7 @@
    ],
    "owner": "telegram::commands::pause",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -483,7 +488,7 @@
    ],
    "owner": "telegram::commands::pause",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -497,7 +502,7 @@
    ],
    "owner": "telegram::commands::pauseafter",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -510,8 +515,8 @@
     "telegram::commands::rss_handler"
    ],
    "owner": "telegram::commands::rss_handler",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -524,8 +529,8 @@
     "telegram::commands::enleech"
    ],
    "owner": "telegram::commands::enleech",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -538,8 +543,8 @@
     "telegram::commands::enleech"
    ],
    "owner": "telegram::commands::enleech",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -552,8 +557,8 @@
     "telegram::commands::enleech2"
    ],
    "owner": "telegram::commands::enleech2",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -566,8 +571,8 @@
     "telegram::commands::enleech2"
    ],
    "owner": "telegram::commands::enleech2",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -580,8 +585,8 @@
     "telegram::commands::en_list"
    ],
    "owner": "telegram::commands::en_list",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -594,8 +599,8 @@
     "telegram::commands::enselect"
    ],
    "owner": "telegram::commands::enselect",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -608,8 +613,8 @@
     "telegram::commands::enselect"
    ],
    "owner": "telegram::commands::enselect",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -623,7 +628,7 @@
    ],
    "owner": "telegram::commands::addqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -637,7 +642,7 @@
    ],
    "owner": "telegram::commands::addqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -650,8 +655,8 @@
     "telegram::commands::ladder_cmd"
    ],
    "owner": "telegram::commands::ladder_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -665,7 +670,7 @@
    ],
    "owner": "telegram::commands::getminfo",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -679,7 +684,7 @@
    ],
    "owner": "telegram::commands::getminfo",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -692,8 +697,8 @@
     "telegram::commands::en_download"
    ],
    "owner": "telegram::commands::en_download",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -706,8 +711,8 @@
     "telegram::commands::en_download"
    ],
    "owner": "telegram::commands::en_download",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -720,8 +725,8 @@
     "telegram::commands::en_upload"
    ],
    "owner": "telegram::commands::en_upload",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -734,8 +739,8 @@
     "telegram::commands::en_upload"
    ],
    "owner": "telegram::commands::en_upload",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -748,8 +753,8 @@
     "telegram::commands::en_rename"
    ],
    "owner": "telegram::commands::en_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -762,8 +767,8 @@
     "telegram::commands::en_rename"
    ],
    "owner": "telegram::commands::en_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -776,8 +781,8 @@
     "telegram::commands::en_mux"
    ],
    "owner": "telegram::commands::en_mux",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -790,8 +795,8 @@
     "telegram::commands::sample_cmd"
    ],
    "owner": "telegram::commands::sample_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -804,8 +809,8 @@
     "telegram::commands::sample_cmd"
    ],
    "owner": "telegram::commands::sample_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -818,8 +823,8 @@
     "telegram::commands::sample_cmd"
    ],
    "owner": "telegram::commands::sample_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -832,8 +837,8 @@
     "telegram::commands::crftest_cmd"
    ],
    "owner": "telegram::commands::crftest_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -847,7 +852,7 @@
    ],
    "owner": "telegram::commands::trim_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -860,8 +865,8 @@
     "telegram::commands::split_cmd"
    ],
    "owner": "telegram::commands::split_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -875,7 +880,7 @@
    ],
    "owner": "telegram::commands::tracks_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -888,8 +893,8 @@
     "telegram::commands::diff_cmd"
    ],
    "owner": "telegram::commands::diff_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -902,8 +907,8 @@
     "telegram::commands::norm_cmd"
    ],
    "owner": "telegram::commands::norm_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -916,8 +921,8 @@
     "telegram::commands::hardsub_cmd"
    ],
    "owner": "telegram::commands::hardsub_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -930,8 +935,8 @@
     "telegram::commands::compare_cmd"
    ],
    "owner": "telegram::commands::compare_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -945,7 +950,7 @@
    ],
    "owner": "telegram::commands::digest_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -958,8 +963,8 @@
     "telegram::commands::abtest_cmd"
    ],
    "owner": "telegram::commands::abtest_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -973,7 +978,7 @@
    ],
    "owner": "telegram::commands::probe_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -987,7 +992,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1001,7 +1006,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1015,7 +1020,7 @@
    ],
    "owner": "telegram::commands::history_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1029,7 +1034,7 @@
    ],
    "owner": "telegram::commands::disk_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1043,7 +1048,7 @@
    ],
    "owner": "telegram::commands::quiet_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1057,7 +1062,7 @@
    ],
    "owner": "telegram::commands::failed_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1071,7 +1076,7 @@
    ],
    "owner": "telegram::commands::preset_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1084,8 +1089,8 @@
     "telegram::commands::window_cmd"
    ],
    "owner": "telegram::commands::window_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1098,8 +1103,8 @@
     "telegram::commands::sheet_cmd"
    ],
    "owner": "telegram::commands::sheet_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1113,7 +1118,7 @@
    ],
    "owner": "telegram::commands::web_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1127,7 +1132,7 @@
    ],
    "owner": "telegram::commands::dashboard_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1141,7 +1146,7 @@
    ],
    "owner": "telegram::commands::wrapped_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1155,7 +1160,7 @@
    ],
    "owner": "telegram::commands::settings_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1168,8 +1173,8 @@
     "telegram::commands::spoiler_cmd"
    ],
    "owner": "telegram::commands::spoiler_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1182,8 +1187,8 @@
     "telegram::commands::watermark_cmd"
    ],
    "owner": "telegram::commands::watermark_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1196,8 +1201,8 @@
     "telegram::commands::testcmd_cmd"
    ],
    "owner": "telegram::commands::testcmd_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1210,8 +1215,8 @@
     "telegram::commands::autorule_cmd"
    ],
    "owner": "telegram::commands::autorule_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1225,7 +1230,7 @@
    ],
    "owner": "telegram::commands::webhook_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1238,8 +1243,8 @@
     "telegram::commands::capfmt_cmd"
    ],
    "owner": "telegram::commands::capfmt_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1252,8 +1257,8 @@
     "telegram::commands::cleanname_cmd"
    ],
    "owner": "telegram::commands::cleanname_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1266,8 +1271,8 @@
     "telegram::commands::fc_forward"
    ],
    "owner": "telegram::commands::fc_forward",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1280,8 +1285,8 @@
     "telegram::commands::fc_forward"
    ],
    "owner": "telegram::commands::fc_forward",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1294,8 +1299,8 @@
     "telegram::commands::en_airing"
    ],
    "owner": "telegram::commands::en_airing",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1308,8 +1313,8 @@
     "telegram::commands::en_anime"
    ],
    "owner": "telegram::commands::en_anime",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1322,8 +1327,8 @@
     "telegram::commands::custom_rename"
    ],
    "owner": "telegram::commands::custom_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1336,8 +1341,8 @@
     "telegram::commands::auto_rename"
    ],
    "owner": "telegram::commands::auto_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1350,8 +1355,8 @@
     "telegram::commands::v_auto_rename"
    ],
    "owner": "telegram::commands::v_auto_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1364,8 +1369,8 @@
     "telegram::commands::del_auto_rename"
    ],
    "owner": "telegram::commands::del_auto_rename",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1379,7 +1384,7 @@
    ],
    "owner": "telegram::commands::listqueue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1393,7 +1398,7 @@
    ],
    "owner": "telegram::commands::promote_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1407,7 +1412,7 @@
    ],
    "owner": "telegram::commands::sort_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1421,7 +1426,7 @@
    ],
    "owner": "telegram::commands::move_queue",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1435,7 +1440,7 @@
    ],
    "owner": "telegram::commands::qplan_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1449,7 +1454,7 @@
    ],
    "owner": "telegram::commands::qfilter_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1463,7 +1468,7 @@
    ],
    "owner": "telegram::commands::qbulk_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1477,7 +1482,7 @@
    ],
    "owner": "telegram::commands::qundo_cmd",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1490,8 +1495,8 @@
     "telegram::commands::qexport_cmd"
    ],
    "owner": "telegram::commands::qexport_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1504,8 +1509,8 @@
     "telegram::commands::qimport_cmd"
    ],
    "owner": "telegram::commands::qimport_cmd",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1518,8 +1523,8 @@
     "telegram::commands::edit_batch"
    ],
    "owner": "telegram::commands::edit_batch",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1532,8 +1537,8 @@
     "telegram::commands::edit_batch"
    ],
    "owner": "telegram::commands::edit_batch",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Command names and aliases",
@@ -1547,7 +1552,7 @@
    ],
    "owner": "telegram::commands::getlogs",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1570,8 +1575,8 @@
     "telegram::callbacks::v_info"
    ],
    "owner": "telegram::callbacks::v_info",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1582,8 +1587,8 @@
     "telegram::callbacks::back"
    ],
    "owner": "telegram::callbacks::back",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1594,8 +1599,8 @@
     "telegram::callbacks::dl_stat"
    ],
    "owner": "telegram::callbacks::dl_stat",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1606,8 +1611,8 @@
     "telegram::callbacks::upload_button_callback"
    ],
    "owner": "telegram::callbacks::upload_button_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1630,8 +1635,8 @@
     "telegram::callbacks::stats"
    ],
    "owner": "telegram::callbacks::stats",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1642,8 +1647,8 @@
     "telegram::callbacks::pres"
    ],
    "owner": "telegram::callbacks::pres",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1654,8 +1659,8 @@
     "telegram::callbacks::skip_jobs"
    ],
    "owner": "telegram::callbacks::skip_jobs",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1666,8 +1671,8 @@
     "telegram::callbacks::skip"
    ],
    "owner": "telegram::callbacks::skip",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1679,7 +1684,7 @@
    ],
    "owner": "telegram::callbacks::epause_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1691,7 +1696,7 @@
    ],
    "owner": "telegram::callbacks::eresume_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1703,7 +1708,7 @@
    ],
    "owner": "telegram::callbacks::ihelp_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1715,7 +1720,7 @@
    ],
    "owner": "telegram::callbacks::icommands_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1727,7 +1732,7 @@
    ],
    "owner": "telegram::callbacks::beck_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1739,7 +1744,7 @@
    ],
    "owner": "telegram::callbacks::turn_page_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1750,8 +1755,8 @@
     "telegram::callbacks::preview_actions_callback"
    ],
    "owner": "telegram::callbacks::preview_actions_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1762,8 +1767,8 @@
     "telegram::callbacks::crftest_apply_callback"
    ],
    "owner": "telegram::callbacks::crftest_apply_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1774,8 +1779,8 @@
     "telegram::callbacks::crftest_dismiss_callback"
    ],
    "owner": "telegram::callbacks::crftest_dismiss_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1798,8 +1803,8 @@
     "telegram::callbacks::tracks_picker_callback"
    ],
    "owner": "telegram::callbacks::tracks_picker_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1811,7 +1816,7 @@
    ],
    "owner": "telegram::callbacks::disk_tools_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1834,8 +1839,8 @@
     "telegram::callbacks::failed_jobs_callback"
    ],
    "owner": "telegram::callbacks::failed_jobs_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1846,8 +1851,8 @@
     "telegram::callbacks::preset_tools_callback"
    ],
    "owner": "telegram::callbacks::preset_tools_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1858,8 +1863,8 @@
     "telegram::callbacks::stall_watchdog_callback"
    ],
    "owner": "telegram::callbacks::stall_watchdog_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1870,8 +1875,8 @@
     "telegram::callbacks::confirm_yes_callback"
    ],
    "owner": "telegram::callbacks::confirm_yes_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1882,8 +1887,8 @@
     "telegram::callbacks::confirm_no_callback"
    ],
    "owner": "telegram::callbacks::confirm_no_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1894,8 +1899,8 @@
     "telegram::callbacks::flex_tools_callback"
    ],
    "owner": "telegram::callbacks::flex_tools_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1907,7 +1912,7 @@
    ],
    "owner": "telegram::callbacks::settings_panel_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1919,7 +1924,7 @@
    ],
    "owner": "telegram::callbacks::queue_manage_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1930,8 +1935,8 @@
     "telegram::callbacks::history_stats_callback"
    ],
    "owner": "telegram::callbacks::history_stats_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1942,8 +1947,8 @@
     "telegram::callbacks::autorule_proposal_callback"
    ],
    "owner": "telegram::callbacks::autorule_proposal_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1954,8 +1959,8 @@
     "telegram::callbacks::queue_view_callback"
    ],
    "owner": "telegram::callbacks::queue_view_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1966,8 +1971,8 @@
     "telegram::callbacks::qfilter_actions_callback"
    ],
    "owner": "telegram::callbacks::qfilter_actions_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1978,8 +1983,8 @@
     "telegram::callbacks::dup_force_enqueue_callback"
    ],
    "owner": "telegram::callbacks::dup_force_enqueue_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -1990,8 +1995,8 @@
     "telegram::callbacks::yt_collection_callback"
    ],
    "owner": "telegram::callbacks::yt_collection_callback",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2003,7 +2008,7 @@
    ],
    "owner": "telegram::callbacks::approval",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2015,7 +2020,7 @@
    ],
    "owner": "telegram::callbacks::health_panel_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2027,7 +2032,7 @@
    ],
    "owner": "telegram::callbacks::noop_callback",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_effects.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Callback registrations in source order",
@@ -2050,8 +2055,8 @@
     "telegram::callbacks::fallback_callback_handler"
    ],
    "owner": "telegram::callbacks::fallback_callback_handler",
-   "status": "FILTER_ONLY",
-   "evidence": "milestone1/contracts.json"
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2062,8 +2067,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2074,8 +2079,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2086,8 +2091,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2098,8 +2103,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2110,8 +2115,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2122,8 +2127,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2134,8 +2139,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2146,8 +2151,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2158,8 +2163,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2170,8 +2175,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2182,8 +2187,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2194,8 +2199,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2206,8 +2211,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2218,8 +2223,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2230,8 +2235,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2243,7 +2248,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2302,8 +2307,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2314,8 +2319,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2326,8 +2331,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2374,8 +2379,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2387,7 +2392,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2399,7 +2404,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2411,7 +2416,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2423,7 +2428,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2435,7 +2440,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2446,8 +2451,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2459,7 +2464,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2470,8 +2475,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2482,8 +2487,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2494,8 +2499,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2506,8 +2511,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2519,7 +2524,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2542,8 +2547,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2554,8 +2559,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2567,7 +2572,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2579,7 +2584,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2591,7 +2596,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2603,7 +2608,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2615,7 +2620,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2626,8 +2631,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2639,7 +2644,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2651,7 +2656,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2674,8 +2679,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2783,7 +2788,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2794,8 +2799,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2806,8 +2811,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2818,8 +2823,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2830,8 +2835,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2866,8 +2871,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2878,8 +2883,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2890,8 +2895,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2902,8 +2907,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2914,8 +2919,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2926,8 +2931,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2938,8 +2943,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2950,8 +2955,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2962,8 +2967,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2974,8 +2979,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2986,8 +2991,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -2998,8 +3003,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3022,8 +3027,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3034,8 +3039,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3082,8 +3087,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3094,8 +3099,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3106,8 +3111,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3131,7 +3136,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3142,8 +3147,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3154,8 +3159,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3166,8 +3171,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3190,8 +3195,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3202,8 +3207,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3214,8 +3219,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3226,8 +3231,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3238,8 +3243,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3250,8 +3255,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3262,8 +3267,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3298,8 +3303,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3310,8 +3315,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3334,8 +3339,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3346,8 +3351,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3358,8 +3363,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3370,8 +3375,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3382,8 +3387,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3394,8 +3399,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3406,8 +3411,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3418,8 +3423,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3430,8 +3435,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3442,8 +3447,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3454,8 +3459,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3466,8 +3471,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3490,8 +3495,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3502,8 +3507,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3514,8 +3519,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3526,8 +3531,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3538,8 +3543,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3550,8 +3555,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3562,8 +3567,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3574,8 +3579,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3586,8 +3591,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3599,7 +3604,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3611,7 +3616,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3623,7 +3628,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3634,8 +3639,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3646,8 +3651,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3658,8 +3663,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3671,7 +3676,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3682,8 +3687,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3695,7 +3700,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3707,7 +3712,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3718,8 +3723,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3730,8 +3735,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3742,8 +3747,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3755,7 +3760,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3766,8 +3771,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3778,8 +3783,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3790,8 +3795,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3803,7 +3808,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3814,8 +3819,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3826,8 +3831,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3839,7 +3844,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3850,8 +3855,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3862,8 +3867,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3874,8 +3879,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3886,8 +3891,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3898,8 +3903,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3910,8 +3915,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3922,8 +3927,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3934,8 +3939,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3946,8 +3951,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3958,8 +3963,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3970,8 +3975,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3982,8 +3987,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -3994,8 +3999,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4007,7 +4012,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4018,8 +4023,8 @@
     "telegram::callbacks"
    ],
    "owner": "telegram::callbacks",
-   "status": "OPEN",
-   "evidence": null
+   "status": "EFFECT_PARTIAL",
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4031,7 +4036,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4043,7 +4048,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4055,7 +4060,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4067,7 +4072,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4079,7 +4084,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4091,7 +4096,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4103,7 +4108,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4115,7 +4120,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4127,7 +4132,7 @@
    ],
    "owner": "telegram::callbacks",
    "status": "EFFECT_PARTIAL",
-   "evidence": "v3/src/bot_actions.rs"
+   "evidence": "parity/WAVE9.md"
   },
   {
    "section": "Button data expressions including dynamic delegates",
@@ -4346,8 +4351,8 @@
     "web::upload_aux"
    ],
    "owner": "web::upload_aux",
-   "status": "OFFLINE_PATH_PARTIAL",
-   "evidence": "parity/CONTINUATION.md"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",
@@ -5711,8 +5716,8 @@
     "web::mutation"
    ],
    "owner": "web::mutation",
-   "status": "OFFLINE_PATH_PARTIAL",
-   "evidence": "parity/CONTINUATION.md"
+   "status": "OFFLINE_PATH_VERIFIED",
+   "evidence": "parity/continuous_http.py"
   },
   {
    "section": "HTTP surface including implicit HEAD",

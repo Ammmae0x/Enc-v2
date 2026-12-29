@@ -1,6 +1,6 @@
 # Enc-v3 • ADR 001 • Single-node architecture
 
-**Status — Offline parity remains open.** See the [latest parity evidence](parity/FINAL_PASS.md). See [qualification](milestone7/REPORT.md), [coverage ledger](milestone7/coverage.json), [storage optimization](milestone2.5/REPORT.md), [dashboard](milestone3/REPORT.md), [intake](milestone4/REPORT.md), [media](milestone5/REPORT.md) and [integration](milestone6/REPORT.md). The approved source remains V2 at `6d5b82a5c5aec21a7dee86d798ee24e3dda56111`. Retain V2 until functional parity, resource and live gates pass.
+**Status — Offline parity remains open.** See the [latest parity evidence](parity/WAVE9.md). See [qualification](milestone7/REPORT.md), [coverage ledger](milestone7/coverage.json), [storage optimization](milestone2.5/REPORT.md), [dashboard](milestone3/REPORT.md), [intake](milestone4/REPORT.md), [media](milestone5/REPORT.md) and [integration](milestone6/REPORT.md). The approved source remains V2 at `6d5b82a5c5aec21a7dee86d798ee24e3dda56111`. Retain V2 until functional parity, resource and live gates pass.
 
 **Provisional decision — Architecture 1.** Use a Rust control and data plane with grammers behind a transport interface. Keep the extractor ecosystem in a short-lived, restricted Python process. Require a Telegram feasibility test before investing in the port. Keep V2 as the only production implementation until the release gates below pass.
 

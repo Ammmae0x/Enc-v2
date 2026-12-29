@@ -1069,7 +1069,7 @@ async def generate_sample_montage(
 
 
 _AV1_CRFTEST_PREVIEW_PROFILES = frozenset((
-    "av1_railway720", "av1_railway720_hq", "av1_railway720_fast",
+    "av1_railway720", "av1_railway720_hq", "av1_railway720_fast", "av1_railway720_uhd8",
 ))
 
 
@@ -1091,7 +1091,7 @@ def parse_crftest_profile_args(args_str: str | None) -> tuple[str | None, str]:
             if profile not in _AV1_CRFTEST_PREVIEW_PROFILES:
                 raise ValueError(
                     "AV1 preview profile must be av1_railway720, "
-                    "av1_railway720_hq or av1_railway720_fast"
+                    "av1_railway720_hq, av1_railway720_fast or av1_railway720_uhd8"
                 )
             i += 2
             continue

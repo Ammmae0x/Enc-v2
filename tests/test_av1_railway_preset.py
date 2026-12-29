@@ -47,7 +47,7 @@ def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf, preset):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
                     reason="FFmpeg required")
-@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_fast"])
+@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_fast", "av1_railway720_uhd8"])
 def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path, name):
     ffmpeg = shutil.which("ffmpeg")
     available = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
@@ -73,3 +73,22 @@ def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path, name)
     assert video["codec_name"] == "av1" and video["pix_fmt"] == "yuv420p10le"
     assert (video["width"], video["height"]) == (160, 90)
     assert audio["codec_name"] == "pcm_s16le"
+
+
+
+def test_uhd8_stock_profile_keeps_measured_decoder_and_lp():
+    from bot.utils.av1_admission import measured_scaled_av1_floor
+
+    command = BUILTIN_PRESETS["av1_railway720_uhd8"]["command"]
+    assert validate_preset_command(command)
+    cmd = shlex.split(command.format("in.mkv", "out.mkv"))
+    assert cmd[cmd.index("-threads:v") + 1] == "1"
+    assert cmd[cmd.index("-filter_threads") + 1] == "1"
+    assert cmd[cmd.index("-threads") + 1] == "2"
+    assert cmd[cmd.index("-preset") + 1] == "9"
+    assert cmd[cmd.index("-crf") + 1] == "38"
+    assert cmd[cmd.index("-svtav1-params") + 1] == "lp=1:lookahead=8"
+    assert cmd[cmd.index("-c:a") + 1] == "copy" and cmd[cmd.index("-c:s") + 1] == "copy"
+    profile = {"width": 3840, "height": 2160, "vcodec": "hevc",
+               "pix_fmt": "yuv420p", "bit_depth": 8, "fps": 30}
+    assert measured_scaled_av1_floor(cmd, profile) == 640 * 1024**2

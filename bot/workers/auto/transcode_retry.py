@@ -571,11 +571,11 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
         return None, None
     from bot.utils.queue_scheduler import mode
 
-    schedule = mode(facade._bot) != "fifo" or any(
+    policy = mode(facade._bot)
+    schedule = policy != "fifo" or any(
         getattr(facade._bot, k, False)
         for k in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split")
     )
-    eligible = []
     excluded = set(exclude_qids) if exclude_qids is not None else set()
     try:
         from bot.workers.auto.pipeline import upload_pipeline
@@ -585,54 +585,60 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
         pass
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
-    for q_id, q_val in queue.items():
-        row = facade._bot.queue_meta.get(q_id)
-        if isinstance(row, dict) and row.get("host_paused"):
-            continue
-        if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
-            continue
-        try:
-            # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
-            v_f = q_val[2]
-            m_spec = v_f[2] if len(v_f) > 2 else None
-            au = v_f[4]
-            uri = au[1]
-        except (IndexError, KeyError, TypeError):
-            m_spec = None
-            uri = None
 
-        # Processable jobs: Telegram uploads (no uri) OR uri jobs whose download backend is ready
-        # (qbit w/ sqs, aria2 w/ sas, or direct HTTP(S) fallback when aria2 isn't running).
-        backend = str(m_spec[0]).lower() if isinstance(m_spec, (list, tuple)) and m_spec else ""
-        uri_str = str(uri or "").strip()
-        is_http_uri = uri_str.lower().startswith(("http://", "https://"))
-        if uri_str:
-            if backend == "qbit":
-                backend_ready = bool(getattr(facade._bot, "sqs", False))
-            elif backend in ("http", "yt-dlp"):
-                backend_ready = is_http_uri
-            elif backend == "aria2":
-                backend_ready = bool(getattr(facade._bot, "sas", False)) or is_http_uri
+    def iter_eligible():
+        for q_id, q_val in queue.items():
+            row = facade._bot.queue_meta.get(q_id)
+            if isinstance(row, dict) and row.get("host_paused"):
+                continue
+            if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
+                continue
+            try:
+                # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
+                v_f = q_val[2]
+                m_spec = v_f[2] if len(v_f) > 2 else None
+                au = v_f[4]
+                uri = au[1]
+            except (IndexError, KeyError, TypeError):
+                m_spec = None
+                uri = None
+
+            # Processable jobs: Telegram uploads (no uri) OR uri jobs whose download backend is ready
+            # (qbit w/ sqs, aria2 w/ sas, or direct HTTP(S) fallback when aria2 isn't running).
+            uri_str = str(uri or "").strip()
+            if uri_str:
+                backend = str(m_spec[0]).lower() if isinstance(m_spec, (list, tuple)) and m_spec else ""
+                is_http_uri = uri_str.lower().startswith(("http://", "https://"))
+                if backend == "qbit":
+                    backend_ready = bool(getattr(facade._bot, "sqs", False))
+                elif backend in ("http", "yt-dlp"):
+                    backend_ready = is_http_uri
+                elif backend == "aria2":
+                    backend_ready = bool(getattr(facade._bot, "sas", False)) or is_http_uri
+                else:
+                    backend_ready = False
             else:
-                backend_ready = False
-        else:
-            backend_ready = True
+                backend_ready = True
 
-        if backend_ready:
-            if facade._bot.quarantine:
-                from bot.utils.quarantine_utils import key as quarantine_key
+            if backend_ready:
+                if facade._bot.quarantine:
+                    from bot.utils.quarantine_utils import key as quarantine_key
 
-                if facade._bot.quarantine.get(quarantine_key(q_id), {}).get("held"):
-                    continue
-            if not schedule:
-                return q_id, q_val
-            eligible.append((q_id, q_val))
+                    if facade._bot.quarantine.get(quarantine_key(q_id), {}).get("held"):
+                        continue
+                yield q_id, q_val
 
-    if eligible:
-        from bot.utils.queue_intel import choose
+    eligible = iter_eligible()
+    if not schedule:
+        return next(eligible, (None, None))
 
-        return choose(eligible, facade._bot, claim=claim)
-    return None, None
+    from bot.utils.queue_intel import choose
+
+    # Hybrid/SJF without series grouping already chooses in one pass. Don't
+    # materialize a second queue-sized list before that streaming selection.
+    if policy != "fifo" and not getattr(facade._bot, "series_grouping_enabled", False):
+        return choose(eligible, facade._bot, claim=claim, now=now)
+    return choose(list(eligible), facade._bot, claim=claim, now=now)
 
 
 async def _prepare_retry_state(

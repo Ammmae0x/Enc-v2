@@ -101,7 +101,7 @@ def night(state) -> bool | None:
     return is_within_window(datetime.now(get_display_tz()), *window)
 
 
-def choose(items, state, *, claim=False):
+def choose(items, state, *, claim=False, now=None):
     from bot.workers.handlers.queue import _get_item_priority
 
     if not items:
@@ -133,13 +133,16 @@ def choose(items, state, *, claim=False):
         # Priority still defines the lane, before the cost/age tie-breaker.
         # Strict comparisons retain the first item on equal ranks.
         import time
-        now = time.time()
+        now = time.time() if now is None else now
         chosen = priority = best_rank = None
         for item in items:
             item_priority = _get_item_priority(meta, item[0])
             if priority is not None and item_priority < priority:
                 continue
-            item_rank = scheduling_rank(row_meta(item[0]), policy, now)
+            item_rank = scheduling_rank(
+                row_meta(item[0]), policy, now,
+                best_rank=best_rank if item_priority == priority else None,
+            )
             if priority is None or item_priority > priority or item_rank < best_rank:
                 priority, best_rank, chosen = item_priority, item_rank, item
         return chosen if chosen is not None else (None, None)
@@ -175,7 +178,7 @@ def choose(items, state, *, claim=False):
 
     if policy != "fifo":
         import time
-        now = time.time()
+        now = time.time() if now is None else now
         return min(lane, key=lambda item: scheduling_rank(row_meta(item[0]), policy, now))
 
     # The priority/series lane is already ordered. Size policy needs only

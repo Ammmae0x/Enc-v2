@@ -214,3 +214,13 @@ A distinct procedural 36s fractal zoom/morph source, generated at 512x288 then L
 | P9 Q40 T4 | 30.277 | 35.332 | 277,524 | 16,119,206 | 88.035996 | .996963 | 123 | 0/3/10 |
 
 Q36 is 28.6% faster and improves mean VMAF by 6.74 with zero weak frames, but output is 23.5% larger. Higher CRF recovers size; Q40 is 3.5% smaller, but 123 weak frames and negative SSIM/PSNR windows fail the strict quality gate. Q39 also fails bytes and tails. The holdout therefore does not qualify under any tested recipe. Mean quality and peak memory gains are not sufficient. Next evaluate the previously defined high/low + uniform sample plan on this unseen source (extrema 0s low, 9s high; anchors 3/16/29), with all per-window quality metrics and aggregate bytes. The encompassing full-source outcomes are already known; this is retrospective holdout evaluation, not a blinded field trial. Draft CI on prior head `45b0729253b6af7bf101a538ba3a887032e5b3fc` completed SUCCESS (run 52627315280); no merge/deploy.
+
+Five pre-defined research windows (0,9,3,16,29s) were evaluated on the fractal holdout at P9 Q36/Q39/Q40, all 480 paired sample PTS per recipe:
+
+| Recipe | Sample bytes vs x265 | Full bytes vs x265 | Sample weak frames | Full weak frames | Worst sample VMAF/SSIM/PSNR-Y 1s delta |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Q36 | +24.279% | +23.514% | 0 | 0 | +4.982984 / +.0007517 / +2.213053 |
+| Q39 | +4.552% | +4.159% | 48 | 76 | +2.145181 / +.0000650 / +.414077 |
+| Q40 | -3.217% | -3.504% | 63 | 123 | +.991284 / -.0002198 / -.077945 |
+
+The five-window plan reproduces the rejection reasons on this holdout: Q36 output overhead, Q39 bytes and frame tails, Q40 frame tails and negative SSIM/PSNR windows. On the first pre-defined low-byte sample alone (0s), Q36 was +21.73% bytes and passed local quality; Q39 and Q40 already had 11 and 17 weak frames. Do not discard all quality-positive sources on one isolated size ratio; aggregate samples are required for size estimation, and the five correlated short clips remain imperfect approximations. Testing P8 Q38/Q39 offline next to determine whether slower search can recover a matched-size quality tail without losing speed; no admission change.

@@ -222,3 +222,8 @@ def test_native_landscape_p10_is_included_after_measured_svt_clamp_to_p9():
         SOURCE, MEMORY,
     )
     assert reason and "preset 10" in reason
+
+
+@pytest.mark.parametrize("mapping", ["0:V:0?", "0:V?", "0:v:0?"])
+def test_optional_video_map_does_not_bypass_proven_native_uhd_guard(mapping):
+    assert native_uhd_av1_block_reason(command("-map", mapping, preset="9"), SOURCE, MEMORY)

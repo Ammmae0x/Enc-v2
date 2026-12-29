@@ -55,9 +55,9 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
         return None
 
     maps = values("-map")
-    if maps and not any(m in ("0:V", "0:V:0", "0:v:0") for m in maps):
+    if maps and not any(m.rstrip("?") in ("0:V", "0:V:0", "0:v:0") for m in maps):
         return None
-    if any(m not in ("0:V", "0:V:0", "0:v:0", "0:a?", "0:s?") for m in maps):
+    if any(m not in ("0:V", "0:V?", "0:V:0", "0:V:0?", "0:v:0", "0:v:0?", "0:a?", "0:s?") for m in maps):
         return None
 
     filters = values("-vf", "-filter:v", "-filter:v:0")
@@ -114,6 +114,57 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
 
 _AV1_720_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
 _MIB = 1024**2
+
+
+def single_av1_video_output(after, profile):
+    """Recognize one selected video, not duplicate/wildcard multi-encodes.
+
+    A measured single-stream budget cannot be shared by two simultaneous
+    encoders. Unknown mappings are not evidence of a measured path.
+    """
+    if any(t.startswith(("-map=", "-map:")) for t in after):
+        return False
+    if any(t == "-map" and i + 1 == len(after) for i, t in enumerate(after)):
+        return False
+    maps = [after[i + 1] for i, t in enumerate(after[:-1]) if t == "-map"]
+    streams = profile.get("video_streams")
+    if not maps:
+        # With no map FFmpeg can select a different primary video from
+        # a multi-video source. Keep legacy metadata-only callers.
+        return not isinstance(streams, list) or len(streams) == 1
+
+    selected = []
+    for mapping in maps:
+        spec = mapping.removesuffix("?")
+        if spec in ("0:V", "0:V:0", "0:v:0"):
+            selected.append(spec)
+            continue
+        parts = spec.split(":")
+        if (len(parts) not in (2, 3) or parts[0] != "0"
+                or parts[1] not in {"a", "s", "t", "d"}
+                or (len(parts) == 3 and not parts[2].isdecimal())):
+            return False
+    if len(selected) != 1:
+        return False
+    if selected[0] == "0:V":
+        return isinstance(streams, list) and len(streams) == 1
+    if selected[0] == "0:v:0":
+        # Lowercase v includes attached cover art. When the complete
+        # stream list is known, it must still point at the same video.
+        all_streams = profile.get("streams")
+        if isinstance(all_streams, list):
+            first = next((x for x in all_streams if isinstance(x, dict)
+                          and x.get("codec_type") == "video"), None)
+            if first is None:
+                return False
+            disposition = first.get("disposition")
+            if isinstance(disposition, dict) and disposition.get("attached_pic"):
+                return False
+            if isinstance(streams, list) and (
+                not streams or not isinstance(streams[0], dict) or streams[0].get("index") != first.get("index")
+            ):
+                return False
+    return True
 
 
 def measured_scaled_av1_floor(cmd, profile):
@@ -202,10 +253,8 @@ def measured_scaled_av1_floor(cmd, profile):
     if any(t.startswith("-hwaccel") for t in cmd[:start]):
         return None
     maps = values("-map")
-    if maps and (
-        not any(m in ("0:V", "0:V:0", "0:v:0") for m in maps)
-        or any(m not in ("0:V", "0:V:0", "0:v:0", "0:a?", "0:s?") for m in maps)
-    ):
+    if (not single_av1_video_output(after, profile)
+            or any(m not in ("0:V", "0:V?", "0:V:0", "0:V:0?", "0:v:0", "0:v:0?", "0:a?", "0:s?") for m in maps)):
         return None
 
     # Require known bounded concurrency, including input decoder options.

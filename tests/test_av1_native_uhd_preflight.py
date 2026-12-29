@@ -19,7 +19,7 @@ def command(*extra, preset="6", pix="yuv420p10le", codec="libsvtav1"):
             "-pix_fmt", pix, *extra, "out.mkv"]
 
 
-@pytest.mark.parametrize("preset", ["6", "8", "9", "10"])
+@pytest.mark.parametrize("preset", [str(n) for n in range(5, 14)])
 @pytest.mark.parametrize("profile", [SOURCE, {"width": 2160, "height": 3840}])
 @pytest.mark.parametrize("extra", [
     [], ["-svtav1-params", "lp=1:lookahead=8"],
@@ -46,7 +46,7 @@ def test_native_uhd_10bit_svt_blocked_without_rewrite(preset, extra, profile):
     (command(), SOURCE, dict(MEMORY, source="host")),
     (command(codec="libx265"), SOURCE, MEMORY),
     (command(pix="yuv420p"), SOURCE, MEMORY),
-    (command(preset="7"), SOURCE, MEMORY),
+    (command(preset="4"), SOURCE, MEMORY),
     (command("-vf", "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"), SOURCE, MEMORY),
     (command("-vf", "crop=1280:720"), SOURCE, MEMORY),
     (command("-s:v", "1280x720"), SOURCE, MEMORY),
@@ -227,3 +227,80 @@ def test_native_landscape_p10_is_included_after_measured_svt_clamp_to_p9():
 @pytest.mark.parametrize("mapping", ["0:V:0?", "0:V?", "0:v:0?"])
 def test_optional_video_map_does_not_bypass_proven_native_uhd_guard(mapping):
     assert native_uhd_av1_block_reason(command("-map", mapping, preset="9"), SOURCE, MEMORY)
+
+
+@pytest.mark.parametrize(("flag", "profile", "size"), [
+    ("-s", SOURCE, "3840x2160"),
+    ("-s:v", SOURCE, "3840x2160"),
+    ("-s:v:0", SOURCE, "3840x2160"),
+    ("-s:v:0", {"width": 2160, "height": 3840}, "2160x3840"),
+])
+def test_explicit_native_output_size_is_guarded(flag, profile, size):
+    cmd = command(flag, size, preset="9")
+    old = cmd.copy()
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY)
+    assert cmd == old
+
+
+@pytest.mark.parametrize("extra", [
+    ["-vf", "scale=-2:2160:flags=lanczos"],
+    ["-s:v", "3840x2160"],
+])
+def test_proven_1080_h264_to_4k_svt_upscale_is_guarded(extra):
+    profile = {"width": 1920, "height": 1080, "vcodec": "h264",
+               "pix_fmt": "yuv420p", "bit_depth": 8}
+    cmd = command(*extra, preset="9")
+    old = cmd.copy()
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY)
+    assert cmd == old
+
+
+def test_unknown_or_downscaled_explicit_output_size_remains_untouched():
+    for extra in (["-s", "1280x720"], ["-s", "3840x2160", "-s:v", "1280x720"],
+                  ["-s:v:1", "3840x2160"], ["-s", "uhd2160"],
+                  ["-vf", "crop=1280:720", "-s", "3840x2160"]):
+        assert native_uhd_av1_block_reason(command(*extra, preset="9"), SOURCE, MEMORY) is None
+
+
+def test_known_hevc10_implicit_pix_fmt_is_guarded_only_for_native_output():
+    profile = dict(SOURCE, vcodec="hevc", pix_fmt="yuv420p10le", bit_depth=10)
+    cmd = command(preset="9")
+    idx = cmd.index("-pix_fmt")
+    del cmd[idx:idx + 2]
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY)
+    assert native_uhd_av1_block_reason(cmd, dict(profile, pix_fmt="yuv420p", bit_depth=8), MEMORY) is None
+    cmd[-1:-1] = ["-vf", "format=yuv420p"]
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY) is None
+
+
+
+@pytest.mark.parametrize("preset", ["8", "9"])
+def test_measured_long_native_8bit_encode_is_guarded_without_rewriting(preset):
+    profile = dict(SOURCE, vcodec="hevc", pix_fmt="yuv420p", bit_depth=8, fps=30)
+    cmd = command("-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=3",
+                  pix="yuv420p", preset=preset)
+    before = cmd.copy()
+    assert "8-bit" in native_uhd_av1_block_reason(cmd, profile, MEMORY)
+    assert cmd == before
+    for meta in (dict(profile, fps=60), dict(profile, vcodec="h264"), dict(profile, fps=None)):
+        assert native_uhd_av1_block_reason(cmd, meta, MEMORY) is None
+    assert native_uhd_av1_block_reason(command("-s", "1280x720", pix="yuv420p", preset=preset),
+                                       profile, MEMORY) is None
+    assert native_uhd_av1_block_reason(command(pix="yuv420p", preset="7"),
+                                       profile, MEMORY) is None
+
+
+
+def test_native_guard_does_not_guess_multiple_output_option_groups():
+    cmd = command("-s", "3840x2160", preset="9")
+    assert native_uhd_av1_block_reason(cmd + ["-y"], SOURCE, MEMORY)
+    assert native_uhd_av1_block_reason(cmd + ["-s", "1280x720", "second.mkv"], SOURCE, MEMORY) is None
+
+
+
+def test_measured_8bit_portrait_is_unsafe_on_decimal_railway_gb_only():
+    profile = {"width": 2160, "height": 3840, "vcodec": "h264",
+               "pix_fmt": "yuv420p", "bit_depth": 8, "fps": 30}
+    cmd = command(pix="yuv420p", preset="9")
+    assert native_uhd_av1_block_reason(cmd, profile, dict(MEMORY, effective_limit_bytes=1_000_000_000))
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY) is None

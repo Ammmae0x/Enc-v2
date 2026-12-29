@@ -1,16 +1,17 @@
 """Preflight for the measured unsafe native-UHD SVT-AV1 launch."""
 from __future__ import annotations
 
+import re
+
 
 def native_uhd_av1_block_reason(cmd, profile, memory):
-    """Return a reason only for an identified native 4K 10-bit SVT launch.
+    """Return a reason for an identified, measured unsafe UHD SVT output.
 
-    The Railway-pinned SVT-AV1 4.3 build exceeded 1 GiB process RSS at
-    presets 6/8/9 even with LP1, low lookahead and 3 hierarchical levels.
-    Both landscape and portrait 4K P10 were clamped internally to P9. Do
-    not infer output dimensions from complex/unknown filters or override
-    custom encoder private parameters. This is a configuration preflight,
-    not a report of an actual OOM.
+    The Railway-pinned SVT-AV1 4.3 build exceeded 1 GiB process RSS even
+    with LP1, low lookahead and three hierarchical levels. This includes
+    explicit native output sizes and the verified 1080p-to-4K P9 path.
+    Do not infer dimensions from complex/unknown filters or override
+    custom private parameters. This is a preflight, not an actual OOM.
     """
     if not isinstance(cmd, (list, tuple)) or not isinstance(profile, dict):
         return None
@@ -22,35 +23,71 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
     if type(limit) is not int or not 0 < limit <= 1024**3:
         return None
     width, height = profile.get("width"), profile.get("height")
-    # The pinned build also exceeded 1 GiB in a native 2160×3840
-    # portrait encode. Require both UHD axes, regardless of orientation.
-    if type(width) is not int or type(height) is not int or not (
-        max(width, height) >= 3840 and min(width, height) >= 2160
-    ):
+    if type(width) is not int or type(height) is not int or min(width, height) <= 0:
+        return None
+    native_source = max(width, height) >= 3840 and min(width, height) >= 2160
+    # The only non-UHD source measured at native-scale output allocation
+    # is a landscape 1080p 8-bit H.264 upscale to 3840x2160, preset 9.
+    measured_upscale_source = (
+        (width, height) == (1920, 1080) and profile.get("vcodec") == "h264"
+        and profile.get("pix_fmt") == "yuv420p" and profile.get("bit_depth") in (None, 8)
+    )
+    if not native_source and not measured_upscale_source:
         return None
     if not all(isinstance(t, str) for t in cmd) or cmd.count("-i") != 1:
         return None
 
-    # Only protect the known native-resolution, single-video command;
-    # a requested downscale remains eligible for the ordinary governor.
-    after = cmd[cmd.index("-i") + 2:]
-    if not after:
+    # Protect known single-video output geometry; a requested downscale
+    # remains eligible for the ordinary memory governor.
+    from bot.workers.encoders.encode_cmd import _find_ffmpeg_output_pos
+
+    start = cmd.index("-i") + 2
+    output_pos = _find_ffmpeg_output_pos(list(cmd))
+    if not start < output_pos < len(cmd) or any(t not in ("-y", "-n") for t in cmd[output_pos + 1:]):
         return None
+    after = cmd[start:output_pos]
 
     def values(*flags):
         return [after[i + 1] for i in range(len(after) - 1) if after[i] in flags]
 
     if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
         return None
-    native_presets = (["6"], ["8"], ["9"], ["10"])
+    # P5–P9 are measured unsafe at UHD; SVT clamps P10–P13 to P9
+    # at 4K and the tested launches exceeded 1 GiB in both orientations.
     preset = values("-preset")
-    if preset not in native_presets or values("-pix_fmt") != ["yuv420p10le"]:
+    if len(preset) != 1 or preset[0] not in {"5", "6", "7", "8", "9", "10", "11", "12", "13"}:
         return None
+    pix = values("-pix_fmt")
+    implicit_10bit = (
+        not pix and native_source and profile.get("vcodec") == "hevc"
+        and profile.get("pix_fmt") == "yuv420p10le" and profile.get("bit_depth") in (None, 10)
+    )
+    # Eight seconds of native HEVC8->SVT P8/P9 crossed 1 GiB even though
+    # the one-second P9 measurement stayed below it. Do not infer
+    # this finding for other source/preset/fps combinations.
+    fps = profile.get("fps")
+    measured_8bit = (
+        pix == ["yuv420p"]
+        and profile.get("pix_fmt") == "yuv420p" and profile.get("bit_depth") in (None, 8)
+        and type(fps) in (int, float) and 29.9 <= fps <= 30.1
+        and (
+            ((width, height) == (3840, 2160) and profile.get("vcodec") == "hevc"
+             and preset in (["8"], ["9"]))
+            # Portrait H.264 peaked just below 1 GiB, but above Railway's
+            # actual decimal 1 GB ceiling; do not generalize to 1 GiB.
+            or ((width, height) == (2160, 3840) and profile.get("vcodec") == "h264"
+                and preset == ["9"] and limit <= 1_000_000_000)
+        )
+    )
+    if pix != ["yuv420p10le"] and not implicit_10bit and not measured_8bit:
+        return None
+    size_flags = ("-s", "-s:v", "-s:v:0")
     if any(t.startswith(("-preset:", "-preset=", "-pix_fmt:", "-pix_fmt=",
                          "-c:v=", "-codec:v=", "-vcodec=", "-c:v:1",
                          "-codec:v:1", "-filter_complex", "-lavfi", "-filter_script",
-                         "-s:", "-s=", "-c=", "-codec="))
-           or t in ("-s", "-c", "-codec", "-filter") or t.startswith("-filter=")
+                         "-s=", "-c=", "-codec="))
+           or (t.startswith("-s:") and t not in size_flags)
+           or t in ("-c", "-codec", "-filter") or t.startswith("-filter=")
            for t in after):
         return None
 
@@ -67,13 +104,25 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
         ) for t in after
     ):
         return None
+    sizes = values(*size_flags)
+    if len(sizes) > 1 or sum(t in size_flags for t in after) != len(sizes):
+        return None
+    explicit_size = None
+    if sizes:
+        match = re.fullmatch(r"([1-9][0-9]{0,5})x([1-9][0-9]{0,5})", sizes[0])
+        if not match:
+            return None
+        explicit_size = tuple(map(int, match.groups()))
+    # Implicit encoder pixel format was verified only for the unfiltered
+    # native HEVC 10-bit source; a filter may silently change the layout.
+    if implicit_10bit and (filters or explicit_size):
+        return None
+    output = (width, height)
     if filters:
         from bot.utils.video_filters import _split_top_level_commas
 
-        # A ladder rung can explicitly scale a UHD source to its own
-        # native height (e.g. scale=-2:2160). That is still native UHD,
-        # not a downscale. Recognize only one predictable native scale;
-        # leave actual downscales, crop/pad and unknown filters alone.
+        # A single predictable scale (e.g. ladder or upscale) is known.
+        # Leave crop/pad, complex expressions and multiple scales alone.
         dimension_preserving = {"hqdn3d", "setsar", "setdar", "fps", "format", "setpts", "hflip", "vflip"}
         geometry_filters = [
             part.strip() for part in _split_top_level_commas(filters[0])
@@ -82,10 +131,17 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
         if geometry_filters:
             from bot.workers.encoders.encode_cmd import _scaled_dimensions
 
-            if len(geometry_filters) != 1 or _scaled_dimensions(
-                geometry_filters[0], width, height
-            ) != (width, height):
+            if len(geometry_filters) != 1:
                 return None
+            output = _scaled_dimensions(geometry_filters[0], width, height)
+            if None in output or (explicit_size and explicit_size != output):
+                return None
+    if explicit_size:
+        output = explicit_size
+    native_output = native_source and output == (width, height)
+    measured_upscale = measured_upscale_source and output == (3840, 2160) and preset == ["9"]
+    if not native_output and not measured_upscale:
+        return None
 
     svt_opts = values("-svtav1-params")
     if len(svt_opts) > 1 or any(t.startswith(("-svtav1-params:", "-svtav1-params=")) for t in after):
@@ -105,8 +161,8 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
                 return None
 
     return (
-        f"Native 4K 10-bit SVT-AV1 preset {preset[0]} exceeds the measured memory "
-        "budget of a 1 GiB container. Choose a 720p AV1 preset "
+        f"UHD {'8-bit' if measured_8bit else '10-bit'} SVT-AV1 output (preset {preset[0]}) exceeds the measured memory "
+        f"budget of this {limit // 1048576} MiB container. Choose a 720p AV1 preset "
         "(av1_railway720 or av1_railway720_hq) or a "
         "larger memory limit. No codec or resolution was changed."
     )

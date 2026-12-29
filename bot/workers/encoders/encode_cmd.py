@@ -766,12 +766,13 @@ def apply_cgroup_tune(
                 memory = read_container_memory()
             cgroup_mem_bytes = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
 
-    vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
+    cpu_budget = float(cgroup_vcpus or 1.0)
+    vcpus = max(1, int(math.floor(cpu_budget)))
     mem_b = max(0, int(cgroup_mem_bytes or 0))
     ultra_low_ram = 0 < mem_b <= (1024**3)
     plan = None
     if memory is not None:
-        from bot.utils.encode_ram_governor import plan_launch
+        from bot.utils.encode_ram_governor import normalize, plan_launch
 
         if out_width is None and out_height is None:
             if len(chains) == 1:
@@ -818,6 +819,14 @@ def apply_cgroup_tune(
     # Preserve explicit stream-specific overrides and the existing behavior
     # for larger CPU budgets; do not change encoder or filter parameters.
     bound_decoder = ultra_low_ram or (low_ram and vcpus <= 2)
+    # WPP workers share encoder frames; automatic input decoder threads do
+    # not need to match the larger encoder pool in a 1 GiB container.
+    # Leave explicit input thread options and the encoder pool unchanged.
+    decoder_threads = (
+        min(2, vcpus)
+        if plan and plan.strict and 0 < mem_b <= 1024**3 and target_vcodec == "libx265"
+        else vcpus
+    )
     decoder_insert_positions = []
     if bound_decoder:
         input_start = ff_idx + 1
@@ -843,7 +852,7 @@ def apply_cgroup_tune(
                 decoder_insert_positions.append(input_start)
             input_start = in_idx + 2
     if decoder_insert_positions:
-        notes.append(f"decoder_threads={vcpus}")
+        notes.append(f"decoder_threads={decoder_threads}")
 
     # FFmpeg's -threads is an input/output option. A decoder limit before
     # the final -i does not constrain the encoder for the output file.
@@ -1062,7 +1071,16 @@ def apply_cgroup_tune(
         logging.getLogger(__name__).info("encode_ram launch", extra=metrics)
         if decisions is not None:
             decisions.update(metrics, ram_minimum_bytes=plan.minimum_bytes)
-        notes.append(f"tier={plan.tier} reason={plan.reason} threads={vcpus} filters={flt_t} lookahead={metrics['ram_lookahead']}")
+        # The normal production log formatter does not display extra fields.
+        # Distinguish the detected quota, governor choice and user-limited
+        # worker count using only numeric data from this launch snapshot.
+        sample = normalize(memory)
+        available_mib = int(sample.available // 1024**2) if sample is not None else "unknown"
+        notes.append(
+            f"tier={plan.tier} reason={plan.reason} cpu_budget={cpu_budget:.2f} "
+            f"planned_threads={plan.threads} threads={vcpus} filters={flt_t} "
+            f"available_mib={available_mib} lookahead={metrics['ram_lookahead']}"
+        )
     add_queue = (boost and first_in_idx is not None and len(input_indices) == 1
                  and "-thread_queue_size" not in tokens and os.path.isfile(tokens[first_in_idx + 1]))
     if not notes:
@@ -1076,7 +1094,7 @@ def apply_cgroup_tune(
     if add_queue:
         rewritten[first_in_idx:first_in_idx] = ["-thread_queue_size", "256"]
     for input_start in reversed(decoder_insert_positions):
-        rewritten[input_start:input_start] = ["-threads:v", str(vcpus)]
+        rewritten[input_start:input_start] = ["-threads:v", str(decoder_threads)]
 
     note_str = ", ".join(notes)
     if is_list:

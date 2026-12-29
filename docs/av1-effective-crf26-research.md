@@ -246,3 +246,15 @@ Additional direct-vs-FFV1 control at two frame-aligned non-keyframe fractional o
 Three generated 12s neutral H.264 fixtures: CFR30 MP4 with +5s stream start (time base 1/15360), VFR24 MKV with +5s start, and VFR24 MKV with zero start (both have nominal/average 24fps metadata despite actual frame deletion). At each of two seeks 2s and 3.375s, established ground truth by full decoded frame selection via source-normalized trim [seek,seek+4), then compared ordered decoded frame hashes and millisecond normalized PTS, not just count. Direct input-time-limited and output-time-limited raw decode matched ground truth on **all six cases** (120 CFR or 64 VFR frames). The staged FFV1 MKV path lost one frame at +5s CFR30 MP4 seek 3.375 (119 vs 120). It was exact in the other five. This is an actual neutral generated reproduction, not a production failure.
 
 Then encoded the CFR30+5 and VFR24+5 fixtures at both offsets with both x265 and AV1, comparing decoded normalized PTS to independent ground truth. Eight default/ eight explicit passthrough cases: all 8 explicit `-fps_mode passthrough -enc_time_base 1:1000` cases matched; default matched 6/8. At CFR30 seek 3.375, **both** default encoders independently emitted 119 frames rather than the 120 ground-truth frames. Comparing the two encoded outputs' counts or timestamps with each other could therefore falsely pass. No blanket cadence flag change is justified by this one experiment; explicit flags differ from current runtime encoding and can change results elsewhere. For any future sample gate, compare each output to the exact intended decoded source range and reject mismatched cadence or unqualified timestamp semantics; nominal/average FPS metadata alone is insufficient for VFR qualification. No quality claim for an incorrectly aligned sample. No production changes.
+
+### Shared decoded reference experiment: rejected for Railway
+
+Tested simultaneous dual-libvmaf graphs sharing one decoded/filtered reference, vs sequential separate reference analysis with the same exact two encoded outputs and 96 verified PTS in each of three neutral HEVC10 sample cases. Combined uses one VMAF thread per metric, separate uses two. Every per-frame metric and mean is exactly equal across both methods. Measured local quality-analysis time (not total encode):
+
+| Sample | Sequential wall s | Shared wall s | Sequential max peak KiB | Shared peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| slow45 4s | 5.560 | 5.493 | 280,928 | 321,184 |
+| motion36 12s | 6.035 | 6.119 | 279,940 | 319,940 |
+| mixed60 15s | 5.717 | 6.464 | 277,316 | 323,512 |
+
+Shared reference consumes less aggregate CPU in these observations (31.040 vs 33.277s) but is slower overall (18.076 vs 17.312s) and increases peak process RSS by 40,000–46,196 KiB. Reject for the 1 GiB Railway context. Keep quality analyses sequential rather than trading RAM for negligible/negative wall benefit. Next evaluate whether bounding only the decoder/filter threads preserves exact metrics and yields lower memory without appreciable time penalty.

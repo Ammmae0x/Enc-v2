@@ -28,7 +28,7 @@ def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf):
         "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
     )
     mem = {"source": "cgroup_v2", "explicit_limit": True, "effective_limit_bytes": 1024**3,
-           "available_bytes": 700 * 1024**2, "pct": 30,
+           "available_bytes": 750 * 1024**2, "pct": 30,
            "stat": {"anon": 100 * 1024**2, "file": 20 * 1024**2},
            "psi": {"some": {"avg10": 0}, "full": {"avg10": 0}}}
     tuned, _ = apply_cgroup_tune(cmd, src_width=1920, src_height=1080,

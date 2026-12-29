@@ -177,6 +177,8 @@ struct MediaRequest {
 }
 
 pub struct Web {
+    trace: crate::diagnostics::Trace,
+    workspace: Option<std::path::PathBuf>,
     queue_writer: Option<mpsc::Sender<QueueRequest>>,
     media: crate::media_control::MediaControl,
     telegram_media: Option<Arc<crate::telegram::Telegram>>,
@@ -199,6 +201,8 @@ impl Web {
     pub fn new(access: Access, queue: Queue) -> Self {
         Self {
             access,
+            trace: Default::default(),
+            workspace: None,
             queue_writer: None,
             media: Default::default(),
             telegram_media: None,
@@ -216,6 +220,7 @@ impl Web {
             slots: Arc::new(Semaphore::new(8)),
         }
     }
+    pub fn set_workspace(&mut self,path:&std::path::Path){self.workspace=Some(path.to_owned());}
     pub fn media(&self) -> crate::media_control::MediaControl {
         self.media.clone()
     }
@@ -300,7 +305,7 @@ impl Web {
         }
     }
     pub fn refresh_control(&mut self, h: &enc_state::storage::Manifest) {
-        self.queue.paused = h.control.paused;
+        self.queue.draining=h.control.draining;self.queue.paused = h.control.paused;
         self.queue.armed = h.control.pause_after_current;
         self.queue.invalidate();
         self.queue.revision = h.generation as u64;
@@ -644,7 +649,7 @@ impl Web {
  "/api/auth/revoke"=>{if data["all"]==true{self.sessions.clear()}else{let prefix=data["session_id"].as_str().filter(|v|v.len()==16).ok_or(S::BAD_REQUEST)?;self.sessions.retain(|k,_|!k.starts_with(prefix));}Ok(Json(json!({"ok":true})).into_response())}
  "/api/keys"|"/api/keys/create"|"/api/keys/revoke"=>Ok(Json(self.keys.run(p,&data)?).into_response()),
  "/api/queue/inspect"=>{let id=q.get("id").ok_or(S::BAD_REQUEST)?;let row=self.queue.rows.iter().find(|r|&r.id==id).ok_or(S::NOT_FOUND)?;Ok(Json(json!({"revision":self.queue.revision,"item":row})).into_response())}
- "/api/ops"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"audit":self.audit,
+ "/api/ops"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"draining":self.queue.draining,"audit":self.audit,
  "sessions":self.sessions.len(),"subscribers":self.events.receiver_count(),
  "errors":self.errors.iter().rev().take(50).collect::<Vec<_>>(),"error_count":self.errors.len(),
  "logs":self.logs,"log_count":self.logs.len(),"log_seq":self.log_sequence,
@@ -660,22 +665,46 @@ impl Web {
  if compressed{response.headers_mut().insert("content-encoding","gzip".parse().unwrap());}
  Ok(response)
  },
- "/api/overview"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"paused":self.queue.paused,"revision":self.queue.revision})).into_response()),
+ "/api/overview"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"draining":self.queue.draining,"paused":self.queue.paused,"revision":self.queue.revision})).into_response()),
  "/api/stream"=>{
  let permit=self.slots.clone().try_acquire_owned().map_err(|_|S::TOO_MANY_REQUESTS)?;
  let stream=BroadcastStream::new(self.events.subscribe()).map(move|r|{let _=&permit;Ok::<_,std::convert::Infallible>(Event::default().event("refresh").data(r.map(|v|v.to_string()).unwrap_or_default()))});
  Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
  }
  "/api/queue/pause"|"/api/queue/resume"|"/api/queue/pause_after_current"=>{
- if p.ends_with("current"){self.queue.armed=data["enabled"].as_bool().ok_or(S::BAD_REQUEST)?}else{self.queue.paused=p.ends_with("pause");}
+ if p.ends_with("current"){self.queue.armed=data["enabled"].as_bool().ok_or(S::BAD_REQUEST)?}else{self.queue.paused=p.ends_with("pause");if !self.queue.paused{self.queue.draining=false;}}
  self.queue.invalidate();let _=self.events.send(self.queue.revision);Ok(Json(json!({"ok":true,"revision":self.queue.revision})).into_response())
+ }
+ "/api/ops/tracemalloc"=>Ok(Json(self.trace.run(&data)?).into_response()),
+ "/api/ops/cleanup"|"/api/settings/nsfw-test"=>{
+ let job=if p.ends_with("cleanup"){
+ crate::diagnostics::Job::Cleanup(self.workspace.clone().ok_or(S::SERVICE_UNAVAILABLE)?)
+ }else{
+ if data.as_object().map(|v|v.len())!=Some(1){return Err(S::BAD_REQUEST)}
+ let mode=data["mode"].as_str().filter(|v|matches!(*v,"balanced"|"thorough")).ok_or(S::BAD_REQUEST)?;
+ crate::diagnostics::Job::Probe(mode.into())
+ };
+ let mut r=Response::new(axum::body::Body::empty());r.extensions_mut().insert(job);Ok(r)
  }
  "/api/ops/memory/reclaim"=>Ok(Json(self.reclaim(false)).into_response()),
  "/api/ops/host_health/reset"=>{
  let reset=data["host"].as_str().filter(|s|s.len()<=253).and_then(crate::ingress::reset_host).ok_or(S::BAD_REQUEST)?;
  Ok(Json(json!({"ok":true,"reset":reset})).into_response())
  }
- "/api/queue/drain"|"/api/queue/dedup" if self.queue_writer.is_some()=>{
+ "/api/queue/drain"|"/api/queue/dedup" if self.queue_writer.is_none()=>{
+ let result=if p.ends_with("drain"){
+ self.queue.draining=true;self.queue.invalidate();json!({"ok":true})
+ }else{
+ let mut seen=std::collections::BTreeSet::new();
+ let before=self.queue.rows.len();
+ self.queue.rows.retain(|r|seen.insert(r.id.clone())||r.active);
+ let removed=before-self.queue.rows.len();
+ if removed>0{for(i,row)in self.queue.rows.iter_mut().enumerate(){row.position=i+1}self.queue.invalidate();}
+ json!({"ok":true,"removed":removed,"revision":self.queue.revision})
+ };
+ let _=self.events.send(self.queue.revision);Ok(Json(result).into_response())
+ }
+ "/api/queue/drain"|"/api/queue/dedup"=>{
  let action=if p.ends_with("drain"){QueueWrite::Drain}else{QueueWrite::Dedup(self.catalog.dedup_scope().to_owned())};
  let mut response=Response::new(axum::body::Body::empty());
  response.extensions_mut().insert(action);
@@ -701,6 +730,20 @@ async fn dispatch(
         )
     };
     let mut response = match result {
+        Ok(mut response) if response.extensions().get::<crate::diagnostics::Job>().is_some()=>{
+ use crate::diagnostics::{Job,cleanup,probe};
+ match response.extensions_mut().remove::<Job>().unwrap(){
+ Job::Cleanup(root)=>{
+ static LOCK:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
+ match LOCK.try_lock(){
+ Ok(guard)=>match tokio::task::spawn_blocking(move||{let _guard=guard;cleanup(&root)}).await{
+ Ok(Ok(report))=>Json(report).into_response(),_=>S::SERVICE_UNAVAILABLE.into_response()},
+ Err(_)=>S::CONFLICT.into_response()
+ }
+ },
+ Job::Probe(mode)=>Json(probe(&mode,||{let web=shared.lock().unwrap(); !web.queue.draining&&(web.queue.paused||web.queue.rows.is_empty())&&web.media.identify().is_null()&&!web.queue.rows.iter().any(|r|r.active)}).await).into_response()
+ }
+ }
         Ok(mut response) if response.extensions().get::<HistoryRead>().is_some() => {
             let request = response
                 .extensions_mut()

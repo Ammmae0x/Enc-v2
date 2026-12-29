@@ -106,6 +106,7 @@ async fn main() -> Result<()> {
         },
         snapshot(&db).await?,
     )));
+    web.lock().unwrap().set_workspace(media_workspace.as_deref().unwrap_or(dir.path()));
     let (close, closed) = oneshot::channel();
     let (writer, mut writes) = mpsc::channel::<enc_v3::web::QueueRequest>(8);
     let app = if allow_dashboard_writes {
@@ -273,6 +274,7 @@ async fn allow_queue_writes(
             "/api/queue/drain"
                 | "/api/queue/dedup"
                 | "/api/ops/clear_logs"
+                | "/api/ops/cleanup" | "/api/ops/tracemalloc" | "/api/settings/nsfw-test" | "/api/studio/plan"
                 | "/api/ops/clear_errors"
                 | "/api/ops/host_health/reset"
                 | "/api/encode/pause"

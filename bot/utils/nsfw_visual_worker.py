@@ -463,6 +463,19 @@ def main():
     _phase = "setup"
     if len(sys.argv) == 3 and sys.argv[1] == "--prepare-only":
         return _prepare_only(sys.argv[2])
+    if len(sys.argv) == 4 and sys.argv[1] == "--probe-local":
+        import importlib.util
+
+        if not importlib.util.find_spec("onnxruntime"):
+            print(json.dumps({"status": "runtime_missing"}))
+            return
+        filename, _, size, checksum, variable = MODELS[sys.argv[3]]
+        path = Path("/opt/enc/models") / filename
+        if not _valid_model(path, size, checksum):
+            print(json.dumps({"status": "cache_unavailable"}))
+            return
+        os.environ[variable] = str(path)
+        sys.argv[1] = "--probe-runtime"
     probe_only = len(sys.argv) == 4 and sys.argv[1] == "--probe-runtime"
     if probe_only:
         limit_text, mode = sys.argv[2:4]

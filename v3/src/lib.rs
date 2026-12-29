@@ -26,3 +26,4 @@ pub mod telegram;
 pub mod telegram_media;
 pub mod web;
 pub mod workflow;
+mod diagnostics;

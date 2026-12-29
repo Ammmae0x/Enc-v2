@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
         codes,
     };
     let server = Arc::new(Mutex::new(Web::new(access, Queue::fixture())));
+    let dir=tempfile::tempdir()?;server.lock().unwrap().set_workspace(dir.path());
     let approval = server.clone();
     tokio::spawn(async move {
         while let Some((id, _)) = mailbox.recv().await {

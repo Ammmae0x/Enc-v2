@@ -19,6 +19,7 @@ pub async fn snapshot(db: &State) -> Result<Queue> {
     let mut q = Queue::default();
     q.revision = h.generation as u64;
     q.paused = h.control.paused;
+    q.draining=h.control.draining;
     q.armed = h.control.pause_after_current;
     let mut rows=sqlx::query_as::<_,(String,String,Option<String>)>("SELECT q.key,q.value,m.value FROM records q LEFT JOIN records m ON q.epoch=m.epoch AND m.store='queue_meta' AND q.key=m.key WHERE q.epoch=? AND q.store='queue' ORDER BY q.pos LIMIT 25001").bind(&h.epoch).fetch(&mut *tx);
     let mut bytes = 0;

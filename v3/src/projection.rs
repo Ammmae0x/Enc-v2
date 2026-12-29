@@ -141,6 +141,7 @@ impl Cached {
 pub struct Queue {
     pub revision: u64,
     pub paused: bool,
+    pub draining: bool,
     pub armed: bool,
     pub presets: Vec<String>,
     pub rows: Vec<Row>,

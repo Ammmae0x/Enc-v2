@@ -38,6 +38,7 @@ missing = [
 print(f"154 routes exercised, {len(missing)} standalone 501 responses")
 for method, path in missing:
     print(method, path)
+assert not missing, missing
 if args.scan_only:
     raise SystemExit()
 
@@ -90,6 +91,10 @@ try:
             "filters": {"q": "fixture-2"},
         },
     )
+    assert request("POST", "/api/ops/cleanup", {})["reclaimed_bytes"] == 0
+    assert request("POST", "/api/settings/nsfw-test", {"mode":"balanced"})["status"] == "busy"
+    for action in ("start", "snapshot", "stop"):
+        assert request("POST", "/api/ops/tracemalloc", {"action": action})["ok"]
     assert reviewed["count"] == 1
     result = request("POST", "/api/queue/bulk", {"review": reviewed["review"]})
     assert result["affected"] == 1

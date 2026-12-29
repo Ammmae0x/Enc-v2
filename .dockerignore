@@ -72,3 +72,7 @@ screenshots/
 # Platform deploy config
 railway.toml
 railway.json
+
+**/target/
+**/.env*
+**/*.session*

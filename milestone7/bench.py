@@ -31,7 +31,7 @@ def instance():
     key = secrets.token_hex(32)
     start = time.perf_counter_ns()
     p = subprocess.Popen(
-        [exe, "2500"],
+        [exe, "--offline", "2500"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         env={},

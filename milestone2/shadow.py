@@ -8,6 +8,8 @@ from contextlib import closing
 from functools import wraps
 from tempfile import TemporaryDirectory
 from datetime import date, datetime, timedelta, timezone
+import base64
+import math
 import json
 import os
 from pathlib import Path
@@ -326,10 +328,78 @@ def reverse(source, target):
         )
 
 
+def pack(x):
+    if isinstance(x, dict):
+        return ["dict", [[pack(k), pack(v)] for k, v in x.items()]]
+    if isinstance(x, (list, tuple, set, frozenset)):
+        values = [pack(v) for v in x]
+        if isinstance(x, (set, frozenset)):
+            values.sort(key=repr)
+        return [type(x).__name__, values]
+    if isinstance(x, (bytes, bytearray)):
+        return [type(x).__name__, base64.b64encode(x).decode()]
+    if isinstance(x, (Qbit_c, SimpleNamespace)):
+        return [type(x).__name__, pack(vars(x))]
+    if isinstance(x, (date, datetime)):
+        return [type(x).__name__, x.isoformat()]
+    if isinstance(x, timedelta):
+        return ["timedelta", [x.days, x.seconds, x.microseconds]]
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, complex):
+        real = x.real if math.isfinite(x.real) else 0.0
+        imag = x.imag if math.isfinite(x.imag) else 0.0
+        return ["complex", [real, imag]]
+    return x
+
+
+def mongo(source, target):
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (384 << 20, 384 << 20))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (128 << 20, 128 << 20))
+    overrides = {}
+    seen = set()
+
+    def encoded(x):
+        return json.dumps(pack(x), allow_nan=False, separators=(",", ":"))
+
+    with output(target) as f:
+        for path in sorted(source.iterdir()):
+            if path == target:
+                continue
+            bucket, field = path.name.split(".", 1)
+            data = decode(path.read_bytes())
+            store = "users" if field == "t_users" else field
+            if bucket == "code" or store not in STORES:
+                overrides[field] = data
+                if field == "settings":
+                    patch = json.loads(data) if isinstance(data, (str, bytes)) else data
+                    if isinstance(patch, dict):
+                        overrides.update(patch)
+                continue
+            if store in seen:
+                raise ValueError("ambiguous legacy store")
+            seen.add(store)
+            if store == "overrides":
+                if not isinstance(data, dict):
+                    raise ValueError("bad overrides")
+                overrides.update(data)
+            elif store in ("queue", "batches", "queue_meta"):
+                if not isinstance(data, dict):
+                    raise ValueError("bad queue")
+                for pos, (k, v) in enumerate(data.items()):
+                    emit(f, store, encoded(k), pos, encoded(v))
+            else:
+                emit(f, store, "null", 0, encoded(data))
+        if overrides:
+            emit(f, "overrides", "null", 0, encoded(overrides))
+
+
 if __name__ == "__main__":
     import sys
 
     mode, src, dst = sys.argv[1:]
-    {"sqlite": sqlite, "pickles": pickles, "reverse": reverse}[mode](
+    {"mongo": mongo, "sqlite": sqlite, "pickles": pickles, "reverse": reverse}[mode](
         Path(src), Path(dst)
     )

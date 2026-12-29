@@ -206,7 +206,7 @@ Optional controls: enable `PIPELINE_OVERLAP` for overlapped processing, use `ENC
 
 ## Railway deployment
 
-Connect your fork as a Railway service and use the repository’s Dockerfile. Set the four required variables in **Service → Variables**. For redeploys, plan for persistent storage before relying on the queue or session files. If you enable a dashboard health check, use `/healthz`; keep the public dashboard behind HTTPS.
+Railway selects Dockerfile.v3 and starts the Rust daemon. Configure the [V3 environment and rollback procedure](docs/railway-v3.md) before starting an isolated service. Keep the public dashboard behind HTTPS. The V2 Python runtime remains available in Dockerfile.v2.
 
 [Read the Railway and dashboard guide →](./docs/operations.md#railway-deployment)
 

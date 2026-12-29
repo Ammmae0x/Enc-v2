@@ -201,11 +201,12 @@ def plan_launch(
         svt and not large and cpu == 2 and deep
         and width <= 1920 and height <= 1080 and (enc_width, enc_height) == (1280, 720)
     ):
-        # Railway-pinned SVT-AV1 4.3 measured up to ~425 MiB at
-        # preset 8, ~531 MiB at preset 7. The generic 380 MiB BOOST
-        # floor underestimates both, even on two cores. Reserve more
-        # for slower or unverified presets without changing quality.
-        boost_minimum = max(boost_minimum, (512 if encoder_preset == 8 else 640) * MIB)
+        # With the Railway-pinned SVT-AV1 4.3 build, a 60-second
+        # preset-8 encode reached ~531 MiB at LP2, whereas the shorter
+        # test used ~425 MiB. Retain room for further buffer growth and
+        # other operations; LP1 remains available under tighter RAM.
+        # Slower/unverified presets get an additional margin.
+        boost_minimum = max(boost_minimum, (704 if encoder_preset == 8 else 768) * MIB)
     if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True

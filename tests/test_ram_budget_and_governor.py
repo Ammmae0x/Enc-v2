@@ -663,7 +663,7 @@ _AV1_MEASURED_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1
 
 @pytest.mark.parametrize(
     "available,tier,lp",
-    [(430, "BALANCED", 1), (511, "BALANCED", 1), (512, "BOOST", 2), (640, "BOOST", 2)],
+    [(430, "BALANCED", 1), (512, "BALANCED", 1), (703, "BALANCED", 1), (704, "BOOST", 2)],
 )
 @pytest.mark.parametrize("filter_chain", ["scale=-2:720:flags=lanczos", _AV1_MEASURED_FILTER])
 def test_measured_av1_720_boost_has_realistic_headroom(available, tier, lp, filter_chain):
@@ -683,7 +683,7 @@ def test_measured_av1_720_boost_has_realistic_headroom(available, tier, lp, filt
     assert result[result.index("-preset") + 1] == "8"
     assert result[result.index("-pix_fmt") + 1] == "yuv420p10le"
     if tier == "BOOST":
-        assert row["ram_minimum_bytes"] >= 512 * ram.MIB
+        assert row["ram_minimum_bytes"] >= 704 * ram.MIB
 
 
 @pytest.mark.parametrize("vf,extra", [
@@ -711,15 +711,15 @@ def test_av1_explicit_lower_parallelism_preserved_at_boost():
            "-svtav1-params", "lp=1:lookahead=6:tune=0", "out.mkv"]
     result, _ = apply_cgroup_tune(
         cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
-        cgroup_vcpus=2, memory=memory(), decisions=row,
+        cgroup_vcpus=2, memory=dict(memory(), available_bytes=800 * ram.MIB), decisions=row,
     )
     assert row["ram_launch_tier"] == "BOOST"
     assert result[result.index("-svtav1-params") + 1] == "lp=1:lookahead=6:tune=0"
 
 
 @pytest.mark.parametrize("preset,available,tier", [
-    ("7", 512, "BALANCED"), ("6", 639, "BALANCED"), ("7", 640, "BOOST"),
-    (None, 512, "BALANCED"), (None, 640, "BOOST"),
+    ("7", 704, "BALANCED"), ("6", 767, "BALANCED"), ("7", 768, "BOOST"),
+    (None, 704, "BALANCED"), (None, 768, "BOOST"),
 ])
 def test_av1_slower_or_unknown_preset_needs_larger_measured_margin(preset, available, tier):
     row = {}
@@ -736,7 +736,7 @@ def test_av1_slower_or_unknown_preset_needs_larger_measured_margin(preset, avail
     assert row["ram_launch_tier"] == tier
     assert row["ram_lp"] == (2 if tier == "BOOST" else 1)
     if tier == "BOOST":
-        assert row["ram_minimum_bytes"] >= 640 * ram.MIB
+        assert row["ram_minimum_bytes"] >= 768 * ram.MIB
     if preset:
         assert result[result.index("-preset") + 1] == preset
 
@@ -748,7 +748,7 @@ def test_av1_private_preset_override_never_uses_smaller_boost_floor():
            "-svtav1-params", "preset=7", "out.mkv"]
     result, _ = apply_cgroup_tune(
         cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
-        cgroup_vcpus=2, memory=dict(memory(), available_bytes=550 * ram.MIB),
+        cgroup_vcpus=2, memory=dict(memory(), available_bytes=730 * ram.MIB),
         decisions=row,
     )
     assert row["ram_launch_tier"] == "BALANCED"

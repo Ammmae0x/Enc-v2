@@ -730,7 +730,7 @@ mod tests {
     }
     #[test]
     fn registry_and_breaker() {
-        assert_eq!(REGISTRY.len(), 3073);
+        assert_eq!(REGISTRY.len(), 3774);
         for h in REGISTRY.keys() {
             assert!(policy(h).is_some())
         }

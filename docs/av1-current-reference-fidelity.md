@@ -14,10 +14,10 @@ Positive percentages are time or file-size savings versus the corresponding x265
 | H.264 8-bit mixed contrast, 24 s | P8q42-H4-default | 31.654 (+40.5%) | 2,048,833 (+9.0%) | 285.6 | 93.746 | 0.996931 | 24 | 1 / 24 |
 | H.264 8-bit mixed contrast, 24 s | P8q43-H4-tune5 | 33.552 (+36.9%) | 2,090,315 (+7.1%) | 286.9 | 95.843 | 0.996938 | 1 | 0 / 24 |
 | H.264 8-bit mixed contrast, 24 s | P8q44-H4-tune5 | 39.604 (+25.5%) | 1,862,057 (+17.3%) | 286.9 | 95.653 | 0.996854 | 1 | 0 / 24 |
-| HEVC 10-bit BT.709 fractal, 12 s | x265-current-CRF28 | 27.842 (+0.0%) | 872,452 (+0.0%) | 401.5 | 85.918 | 0.996426 | — | — / — |
-| HEVC 10-bit BT.709 fractal, 12 s | P8q42-H4-tune5 | 23.656 (+15.0%) | 897,860 (-2.9%) | 307.4 | 87.370 | 0.996861 | 33 | 0 / 0 |
-| HEVC 10-bit BT.709 fractal, 12 s | P8q43-H4-tune5 | 21.204 (+23.8%) | 829,491 (+4.9%) | 306.6 | 87.048 | 0.996694 | 39 | 0 / 1 |
-| HEVC 10-bit BT.709 fractal, 12 s | P8q44-H4-tune5 | 21.537 (+22.6%) | 768,754 (+11.9%) | 307.1 | 86.712 | 0.996562 | 46 | 0 / 2 |
+| HEVC 10-bit fractal (BT.709 matrix), 12 s | x265-current-CRF28 | 27.842 (+0.0%) | 872,452 (+0.0%) | 401.5 | 85.918 | 0.996426 | — | — / — |
+| HEVC 10-bit fractal (BT.709 matrix), 12 s | P8q42-H4-tune5 | 23.656 (+15.0%) | 897,860 (-2.9%) | 307.4 | 87.370 | 0.996861 | 33 | 0 / 0 |
+| HEVC 10-bit fractal (BT.709 matrix), 12 s | P8q43-H4-tune5 | 21.204 (+23.8%) | 829,491 (+4.9%) | 306.6 | 87.048 | 0.996694 | 39 | 0 / 1 |
+| HEVC 10-bit fractal (BT.709 matrix), 12 s | P8q44-H4-tune5 | 21.537 (+22.6%) | 768,754 (+11.9%) | 307.1 | 86.712 | 0.996562 | 46 | 0 / 2 |
 | H.264 8-bit mixed contrast, 60 s | x265-current-CRF28 | 103.296 (+0.0%) | 5,619,199 (+0.0%) | 384.3 | 93.140 | 0.997363 | — | — / — |
 | H.264 8-bit mixed contrast, 60 s | P8q43-H4-tune5 | 88.691 (+14.1%) | 5,225,912 (+7.0%) | 287.4 | 95.890 | 0.996960 | 6 | 0 / 60 |
 
@@ -72,8 +72,28 @@ taskset -c 0-1 "$FF" -hide_banner -nostdin -y -f lavfi \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 source.mkv
 ```
 
+The HEVC10 source generator requests BT.709 primaries and transfer, but the inspected stream exposed only the BT.709 matrix. Do not use this fixture as proof of a fully tagged BT.709 SDR admission match.
+
 Before comparing the two JSONs, verify the same decoded frame count and normalized PTS; pair the same frame indices and form contiguous 30-frame windows at 30fps. Compare minimum, fifth percentile and per-window mean alongside the pooled metrics. The tuning parameter meaning is documented in [SVT-AV1 v4.3 parameters](https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.3.0/Docs/Parameters.md).
+
+## MS-SSIM tune (tune 4), repeatability and CPU cost
+
+The VMAF-preprocessing result above is not the only candidate. SVT tune 4 targets MS-SSIM; no unsharp-mask warning was observed for these runs. That is not proof that image characteristics are unchanged. Evaluate each corresponding frame as before.
+
+Two alternating local repetitions per recipe used exactly the same source packet signature, source stream metadata, FFmpeg executable, scale filter and decoded normalized PTS as the original full-frame comparisons. Each output packet signature and decoded PTS matched the previously evaluated output before reusing any full-frame quality metrics. Wall and CPU times were remeasured, never reused. LP1 and LP2 produced identical video packets for the mixed-content tune4 CRF43 experiment; LP2 took 52.549 s versus 43.181 s for LP1 and increased peak RSS from 295,472 to 435,756 KiB, so allocating more threads/memory is not automatically faster on two cores.
+
+| Fixture | Recipe (LP1, H4, LA8 for SVT) | Two wall times (s) | Median wall s | Median CPU s | Max peak KiB | Bytes | VMAF / SSIM | VMAF losses >2 | Negative VMAF / SSIM 1s windows |
+|---|---|---|---:|---:|---:|---:|---|---:|---:|
+| 24 s mixed H.264 | x265 CRF28 | 45.916 / 49.471 | 47.694 | 90.359 | 392,272 | 2,250,809 | 93.029 / .997394 | — | — |
+| 24 s mixed H.264 | P8 tune4 CRF43 | 47.769 / 45.627 | 46.698 | 57.647 | 295,780 | 2,031,118 | 94.444 / .997702 | 15/720 | 0 / 0 |
+| 24 s mixed H.264 | P8 tune4 CRF42.25 | 43.613 / 47.538 | 45.576 | 56.242 | 296,660 | 2,209,068 | 94.566 / .997750 | 15/720 | 0 / 0 |
+| 12 s hard HEVC10 | x265 CRF28 | 28.843 / 34.333 | 31.588 | 59.413 | 410,764 | 872,452 | 85.918 / .996426 | — | — |
+| 12 s hard HEVC10 | P8 tune4 CRF48.25 | 32.590 / 32.884 | 32.737 | 41.641 | 315,220 | 862,425 | 86.862 / .997497 | 48/360 | 0 / 0 |
+
+For H.264 q43, the repeated median CPU cost decreases by 36.2%, maximum process peak by 24.6% and bytes by 9.8%; wall time decreases only 2.1%. Fractional q42.25 has a similar CPU gain and 1.85% smaller output. On the hard HEVC10 fixture the same q43 setting was 50.3% larger than x265; matching the reference size required q48.25 (1.15% smaller), with 29.9% less CPU cost and 23.3% less process peak but 3.6% slower median wall time. Its minimum VMAF change was -7.147, even though all twelve one-second VMAF, PSNR-Y and SSIM means improved. A fixed quality value cannot therefore be promoted based on mean quality or the ordinary H.264 result alone.
+
+To reproduce the tune4 q43 run, change the SVT params in the example above to `lp=1:lookahead=8:hierarchical-levels=4:tune=4`. For fractional CRF, omit the public integer `-crf` flag and use `crf=42.25` (or `crf=48.25` on the hard fixture) in the private SVT parameter string. The pinned encoder log explicitly confirmed the fractional value. This is a lab invocation, not a recommendation to paste it into the bot: the existing measured admission recognizer does not qualify the Lanczos-only/tune4/private-fractional-CRF recipe, and its HEVC10 path requires an explicit measured GOP and fully verified SDR metadata. Do not widen the recognizer or lower a cgroup safety floor from these observations.
 
 ## Safety decision
 
-Do not extend measured headroom exceptions, LP2 automatic expansion, or optional retry qualification to this different scale-only/tune5/CRF43 command merely because its short lab RSS is lower. Require separate longer-format validation and explicit opt-in. Keep the existing actual x265 preset and deployment unchanged.
+Do not extend measured headroom exceptions, LP2 automatic expansion, or optional retry qualification to this different scale-only/tune4 or tune5 commands merely because its short lab RSS is lower. Require separate longer-format validation and explicit opt-in. Keep the existing actual x265 preset and deployment unchanged.

@@ -261,9 +261,10 @@ Native-output safety is distinct from the 720-height comparisons: an
 8s neutral UHD HEVC 10-bit 30fps fixture encoded to native UHD P9/38
 with LP1, mini-GOP 8 and lookahead 4 peaked at about 1,386 MiB.
 Reducing the decoder, filter and encoder to one thread still peaked at
-1,352 MiB with either lookahead 0 or 4. Native P8/38 with mini-GOP 16 and
-lookahead 8 peaked at 1,696 MiB. The known P9/38 low-lookahead
-configuration is therefore also rejected in verified small containers,
+1,352 MiB with either lookahead 0 or 4. Additional 3s tests at lookahead
+1, 2, 3, 5, 6 and 7 peaked at approximately 1,219 MiB even with
+one decoder, filter and encoder thread. Native P8/38 with mini-GOP 16 and
+lookahead 8 peaked at 1,696 MiB. The known P9/38 configuration at every lookahead from 0 through 7 is therefore also rejected in verified small containers,
 without rejecting a 720-height downscale or guessing other custom modes.
 
 | Source and duration | Codec / option | Encode time | Output size (MB) | Peak RSS (MiB) | Mean VMAF |

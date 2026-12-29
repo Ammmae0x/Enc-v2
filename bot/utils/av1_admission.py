@@ -159,8 +159,9 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
             normalized.append((key, int(value)))
         parsed = dict(normalized)
         # Native landscape HEVC10 -> P9/38, mini-GOP 8 stayed above
-        # 1 GiB at lookahead 0 and 4 even with one decoder/filter/encoder
-        # thread. Do not treat reduction of lookahead as a safe native path.
+        # 1 GiB at every lookahead value 0 through 7 even with one
+        # decoder/filter/encoder thread. Do not treat shorter lookahead
+        # as a safe native path.
         before = cmd[:start]
         decoder = [before[i + 1] for i in range(len(before) - 1)
                    if before[i] in ("-threads", "-threads:v", "-threads:v:0")]
@@ -175,7 +176,7 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
             and not filters and len(parts) == 3
             and set(parsed) == {"lp", "lookahead", "hierarchical-levels"}
             and parsed["lp"] == 1 and parsed["hierarchical-levels"] == 3
-            and parsed["lookahead"] in (0, 4)
+            and 0 <= parsed["lookahead"] <= 7
             and decoder in (["1"], ["2"])
             and values("-threads", "-threads:v", "-threads:v:0") in (["1"], ["2"])
             and values("-filter_threads") in (["1"], ["2"])

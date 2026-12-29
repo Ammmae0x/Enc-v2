@@ -110,3 +110,16 @@ Independent 90-second matched-size Q33.75/QPC3 result:
 - Near-identical size is encouraging, but the strict per-frame and byte targets remain unmet. This is a later lab run, not a fresh same-host timing pair. Q34.25/QPC2 is the remaining matched-size follow-up, after which a distinct native 720p24 HEVC10 source is needed to avoid overfitting this H.264 fixture.
 
 Independent 90-second Q34.25/QPC2 result: 72.582 s elapsed, 94.662 CPU s, 287,420 KiB peak RSS, 12,918,936 bytes (+2.12% vs x265), VMAF 95.062455 and SSIM .998794. All 2,700 timestamps matched. 123 weak frames, minimum VMAF delta -7.604, 11 negative VMAF windows (worst -0.455), 15 negative SSIM windows. This is a distinct later run, not a fresh paired elapsed-time result. Neither QPC2 nor QPC3 provides strict universal equivalence; Q33.75 offers the closest size but more negative windows than Q34.25. No runtime change follows from these experiments.
+
+## Different source family: native 720p24 HEVC10
+
+45 seconds of independently generated neutral slow-motion/mixed contrast content, deterministic grain, 10-bit HEVC input; SHA256 `07c65da2d635cb7c84dfd2e1b010363ea04b6a1cfb5705ae01175bc0aa5cc98c`. Same pinned FFmpeg and two-core lab, x265 effective CRF26 fast LA14 denoise, GOP96, all 1,080 decoded normalized PTS verified. Sequential measurements in the same lab session, video-only container bytes. This source family is not covered by the existing source-scoped trial admission.
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | VMAF | SSIM | Frames VMAF loss >2 | Negative VMAF/PSNR/SSIM 1s windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265 CRF26 reference | 32.035 | 61.595 | 391,832 | 9,115,998 | 93.338964 | .998858 | 0 | 0/0/0 |
+| P9 Q36 tune4 | 26.530 | 31.299 | 275,172 | 8,805,577 | 94.795113 | .999251 | 0 | 0/0/0 |
+| P9 Q34.25 tune4 QPC2 | 26.542 | 31.120 | 278,516 | 8,719,590 | 94.823573 | .999283 | 0 | 0/0/0 |
+| P9 Q33.75 tune4 QPC3 | 26.846 | 31.744 | 275,380 | 8,590,535 | 94.785899 | .999270 | 1 | 0/0/0 |
+
+Both Q36 and Q34.25/QPC2 pass the tested material's byte, wall time, memory, mean-quality, no >2 VMAF-loss frames, and all 45 one-second quality-window criteria. QPC2 is 17.1% faster, 4.35% smaller, 28.9% lower peak RSS and 49.5% lower CPU time than the x265 reference. Minimum frame VMAF delta -1.784; worst window +0.882. These are perceptual thresholds, not claims of identical frames or universal equivalence. QPC3 is 5.76% smaller but one frame dips -2.183, failing the chosen frame-tail criterion. The two promising candidates must be replicated on a second independent full-cadence source and subsequently validated under Railway memory constraints, with no production admission change solely from this one fixture.

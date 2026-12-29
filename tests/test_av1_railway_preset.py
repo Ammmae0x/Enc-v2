@@ -1,0 +1,71 @@
+"""Opt-in AV1 profiles cap height, preserve track maps, and never alter existing presets."""
+import json
+import shlex
+import shutil
+import subprocess
+
+import pytest
+
+from bot.utils.preset_utils import BUILTIN_PRESETS, validate_preset_command
+from bot.workers.encoders.encode_cmd import apply_cgroup_tune
+
+
+@pytest.mark.parametrize(("name", "crf"), [("av1_railway720", "40"), ("av1_railway720_hq", "38")])
+def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf):
+    template = BUILTIN_PRESETS[name]["command"]
+    assert validate_preset_command(template)
+    cmd = shlex.split(template.format("in.mkv", "out.mkv"))
+    assert cmd[cmd.index("-c:v") + 1] == "libsvtav1"
+    assert cmd[cmd.index("-preset") + 1] == "8"
+    assert cmd[cmd.index("-crf") + 1] == crf
+    assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p10le"
+    assert cmd[cmd.index("-c:a") + 1] == "copy"
+    assert cmd[cmd.index("-c:s") + 1] == "copy"
+    assert cmd[cmd.index("-svtav1-params") + 1] == "lp=2:lookahead=10"
+    assert cmd[cmd.index("-threads:v") + 1] == "2"
+    assert cmd[cmd.index("-filter_threads") + 1] == "2"
+    assert cmd[cmd.index("-vf") + 1] == (
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
+    )
+    mem = {"source": "cgroup_v2", "explicit_limit": True, "effective_limit_bytes": 1024**3,
+           "available_bytes": 700 * 1024**2, "pct": 30,
+           "stat": {"anon": 100 * 1024**2, "file": 20 * 1024**2},
+           "psi": {"some": {"avg10": 0}, "full": {"avg10": 0}}}
+    tuned, _ = apply_cgroup_tune(cmd, src_width=1920, src_height=1080,
+                                 pix_fmt="yuv420p", bit_depth=8,
+                                 cgroup_vcpus=2, memory=mem)
+    assert "lp=2:lookahead=10" in tuned
+    conservative, _ = apply_cgroup_tune(cmd, src_width=3840, src_height=2160,
+                                        pix_fmt="yuv420p", bit_depth=8,
+                                        cgroup_vcpus=2, memory=mem)
+    assert "lp=1:lookahead=8" in conservative
+    assert conservative[conservative.index("-filter_threads") + 1] == "1"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="FFmpeg required")
+def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    available = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
+                               check=True, capture_output=True, text=True, timeout=10)
+    if "libsvtav1" not in available.stdout:
+        pytest.skip("SVT-AV1 unavailable on this host")
+    source, out = tmp_path / "odd.mkv", tmp_path / "out.mkv"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc=size=161x91:rate=10:duration=0.4",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                    "-c:v", "ffv1", "-pix_fmt", "bgr0", "-c:a", "pcm_s16le",
+                    "-threads", "1", str(source)],
+                   capture_output=True, check=True, timeout=20)
+    cmd = shlex.split(BUILTIN_PRESETS["av1_railway720"]["command"].format(source, out))
+    tuned, _ = apply_cgroup_tune(cmd, src_width=161, src_height=91,
+                                 cgroup_mem_bytes=1024**3, cgroup_vcpus=2)
+    subprocess.run(tuned, capture_output=True, check=True, timeout=25)
+    result = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(out)],
+                            capture_output=True, check=True, text=True, timeout=10)
+    streams = json.loads(result.stdout)["streams"]
+    video = next(s for s in streams if s["codec_type"] == "video")
+    audio = next(s for s in streams if s["codec_type"] == "audio")
+    assert video["codec_name"] == "av1" and video["pix_fmt"] == "yuv420p10le"
+    assert (video["width"], video["height"]) == (160, 90)
+    assert audio["codec_name"] == "pcm_s16le"

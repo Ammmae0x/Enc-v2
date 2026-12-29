@@ -35,3 +35,10 @@ def test_mixed_old_and_new_measurements_only_display_verified_rows():
     text = format_crftest_report(report({}, {"elapsed_s": 4.0}), "neutral.mkv")
     assert "CRF 36:" not in text
     assert "CRF 38: 4.0s · 2.50x" in text
+
+
+def test_svt_speed_report_warns_about_tighter_sample_resources():
+    result = report({'elapsed_s': 5.0})
+    assert 'AV1 samples may use tighter resource limits' in format_crftest_report(result, 'neutral.mkv')
+    result['vcodec'] = 'libx265'
+    assert 'AV1 samples' not in format_crftest_report(result, 'neutral.mkv')

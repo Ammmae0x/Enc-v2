@@ -140,3 +140,67 @@ async def test_real_neutral_svt_high_crf_sample_test(tmp_path):
     assert report["vcodec"] == "libsvtav1"
     assert [r["crf"] for r in report["results"]] == [53, 57]
     assert all(r["sample_bytes"] > 0 for r in report["results"])
+
+
+@pytest.mark.parametrize(('name', 'expected'), [
+    ('av1_railway720_uhd8', {'decoder_threads': 1, 'filter_threads': 1, 'encoder_threads': 2}),
+    ('av1_railway720_fast', {'decoder_threads': 2, 'filter_threads': 2, 'encoder_threads': 2}),
+])
+def test_stock_av1_preview_preserves_explicit_lower_thread_caps(name, expected):
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    settings = sample_utils.extract_base_encoder_settings(BUILTIN_PRESETS[name]['command'])
+    assert settings['thread_caps'] == expected
+
+
+def test_av1_thread_caps_do_not_promote_legacy_or_automatic_values():
+    base = ('ffmpeg -threads 0 -threads:v 1 -i "{}" -filter_threads 0 '
+            '-c:v libsvtav1 -threads:v 1 -threads 8 -crf 38 "{}"')
+    assert sample_utils.extract_base_encoder_settings(base)['thread_caps'] == {
+        'decoder_threads': 1, 'encoder_threads': 1,
+    }
+    assert sample_utils.extract_base_encoder_settings(base.replace('libsvtav1', 'libx265'))['thread_caps'] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('active', 'name', 'expected'), [
+    (0, 'av1_railway720_uhd8', ('1', '1', '2')),
+    (0, 'av1_railway720_fast', ('2', '2', '2')),
+    (1, 'av1_railway720_fast', ('1', '1', '2')),
+])
+async def test_real_named_av1_sample_respects_resource_ceilings(monkeypatch, tmp_path, active, name, expected):
+    from bot.utils import telemetry
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg or not shutil.which('ffprobe'):
+        pytest.skip('FFmpeg required')
+    encoders = subprocess.run([ffmpeg, '-hide_banner', '-encoders'], check=True,
+                              capture_output=True, text=True, timeout=10)
+    if 'libsvtav1' not in encoders.stdout:
+        pytest.skip('SVT-AV1 unavailable on host')
+    source = tmp_path / 'neutral.mkv'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i',
+                    'testsrc2=size=240x136:rate=24:duration=2',
+                    '-c:v', 'libx264', '-threads', '1', str(source)],
+                   check=True, capture_output=True, timeout=15)
+    monkeypatch.setattr(sample_utils, '_active_encode_count', lambda: active)
+    monkeypatch.setattr(telemetry, 'read_container_vcpus', lambda: 2.0)
+    calls = []
+    real_run = sample_utils._run_crftest_encoder
+
+    async def record(argv):
+        calls.append(list(argv))
+        return await real_run(argv)
+
+    monkeypatch.setattr(sample_utils, '_run_crftest_encoder', record)
+    report = await sample_utils.run_crftest(str(source), str(tmp_path / 'work'), [38],
+                                           BUILTIN_PRESETS[name]['command'], points=1, clip_s=2)
+    assert report['results'][0]['sample_bytes'] > 0
+    argv, = calls
+    i = argv.index('-i')
+    before, after = argv[:i], argv[i + 2:]
+    assert (before[before.index('-threads') + 1], before[before.index('-filter_threads') + 1],
+            after[after.index('-threads') + 1]) == expected
+    assert after[after.index('-crf') + 1] == '38'
+    assert after[after.index('-preset') + 1] == '9'

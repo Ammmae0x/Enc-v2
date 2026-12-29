@@ -21,6 +21,7 @@ MIB = 1024**2
 HD = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p",
       "bit_depth": 8, "fps": 30.0}
 UHD = dict(HD, width=3840, height=2160, vcodec="hevc")
+PORTRAIT_UHD = dict(HD, width=2160, height=3840)
 
 
 def command(lp=2, crf=40):
@@ -42,8 +43,9 @@ def context():
 
 
 @pytest.mark.parametrize("profile,lp,minimum", [(HD, 1, 512), (HD, 2, 704),
-                                                (UHD, 1, 640), (UHD, 2, 768)])
-@pytest.mark.parametrize("crf", [38, 40])
+                                                (UHD, 1, 640), (UHD, 2, 768),
+                                                (PORTRAIT_UHD, 1, 400), (PORTRAIT_UHD, 2, 512)])
+@pytest.mark.parametrize("crf", [38, 39, 40])
 def test_measured_scaled_floor_and_late_lp_only(profile, lp, minimum, crf):
     cmd = command(lp, crf)
     old = cmd.copy()
@@ -60,13 +62,14 @@ def test_measured_scaled_floor_and_late_lp_only(profile, lp, minimum, crf):
 
 @pytest.mark.parametrize("profile", [dict(HD, fps=60), dict(HD, vcodec="av1"),
                                      dict(HD, pix_fmt="yuv420p10le", bit_depth=10),
-                                     dict(HD, width=1080, height=1920), dict(HD, fps=None)])
+                                     dict(HD, width=1080, height=1920), dict(HD, fps=None),
+                                     dict(PORTRAIT_UHD, vcodec="hevc")])
 def test_unmeasured_source_is_not_admitted_by_guesswork(profile):
     assert measured_scaled_av1_floor(command(), profile) is None
 
 
 @pytest.mark.parametrize("flag,value", [
-    ("-crf", "36"), ("-preset", "7"), ("-pix_fmt", "yuv420p"),
+    ("-crf", "33"), ("-crf", "43"), ("-preset", "7"), ("-pix_fmt", "yuv420p"),
     ("-vf", "scale=-2:720"), ("-svtav1-params", "lp=3:lookahead=10"),
     ("-svtav1-params", "lp=2:lookahead=10:tune=0"),
     ("-threads:v", "8"), ("-threads", "4"),
@@ -310,3 +313,15 @@ def test_cgroup_file_cache_is_not_credited_to_optional_lp2(monkeypatch, tmp_path
     assert small_cgroup_av1_headroom(adjusted) == 674 * MIB
     assert small_cgroup_av1_headroom(raw) < measured_scaled_av1_floor(command(), HD)
     assert small_cgroup_av1_headroom(adjusted) >= measured_scaled_av1_floor(command(1), HD)
+
+
+@pytest.mark.parametrize("crf", [34, 35, 36, 37, 41, 42])
+def test_landscape_content_adjusted_crf_retains_measured_ram_gate(crf):
+    cmd = command(2, crf)
+    assert measured_scaled_av1_floor(cmd, HD) == 704 * MIB
+    assert lower_measured_av1_parallelism(cmd, HD)[cmd.index("-crf") + 1] == str(crf)
+
+
+@pytest.mark.parametrize("crf", [36, 42])
+def test_unmeasured_portrait_crf_not_inferred(crf):
+    assert measured_scaled_av1_floor(command(1, crf), PORTRAIT_UHD) is None

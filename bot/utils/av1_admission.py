@@ -21,8 +21,10 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
     if type(limit) is not int or not 0 < limit <= 1024**3:
         return None
     width, height = profile.get("width"), profile.get("height")
+    # The pinned build also exceeded 1 GiB in a native 2160×3840
+    # portrait encode. Require both UHD axes, regardless of orientation.
     if type(width) is not int or type(height) is not int or not (
-        width >= 3840 and height >= 2160
+        max(width, height) >= 3840 and min(width, height) >= 2160
     ):
         return None
     if not all(isinstance(t, str) for t in cmd) or cmd.count("-i") != 1:
@@ -114,9 +116,13 @@ def measured_scaled_av1_floor(cmd, profile):
     if not all(isinstance(t, str) for t in cmd) or cmd.count("-i") != 1:
         return None
     width, height = profile.get("width"), profile.get("height")
-    if (width, height) not in ((1920, 1080), (3840, 2160)):
+    geometry = (width, height)
+    if geometry not in ((1920, 1080), (3840, 2160), (2160, 3840)):
         return None
     if profile.get("vcodec") not in ("h264", "hevc") or profile.get("pix_fmt") != "yuv420p":
+        return None
+    # The portrait downscale was measured from H.264, not HEVC.
+    if geometry == (2160, 3840) and profile.get("vcodec") != "h264":
         return None
     depth = profile.get("bit_depth")
     if depth not in (None, 8):
@@ -132,7 +138,12 @@ def measured_scaled_av1_floor(cmd, profile):
 
     if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
         return None
-    if values("-preset") != ["8"] or values("-crf") not in (["38"], ["40"]):
+    # All measured landscape CRFs 34–42 had similar allocation, and
+    # ordinary content tuning can move the chosen CRF by one or two.
+    # Preserve the selected quality value; only the admission range changes.
+    crfs = {"38", "39", "40"} if geometry == (2160, 3840) else {str(q) for q in range(34, 43)}
+    quality = values("-crf")
+    if values("-preset") != ["8"] or len(quality) != 1 or quality[0] not in crfs:
         return None
     if values("-pix_fmt") != ["yuv420p10le"]:
         return None
@@ -176,8 +187,14 @@ def measured_scaled_av1_floor(cmd, profile):
     if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
-    floor = (512 if lp == 1 else 704) if width == 1920 else (640 if lp == 1 else 768)
-    return floor * _MIB
+    floors = {
+        (1920, 1080): (512, 704),
+        (3840, 2160): (640, 768),
+        # Portrait UHD scaled to 720-height peaked ~248 MiB at LP1 and
+        # ~295 MiB at LP2 on the pinned build. Keep a large safety margin.
+        (2160, 3840): (400, 512),
+    }
+    return floors[geometry][lp - 1] * _MIB
 
 
 def small_cgroup_av1_headroom(memory):

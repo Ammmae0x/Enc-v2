@@ -414,6 +414,15 @@ Sample projections are not
 measurements of fidelity; review representative scenes and retain the
 existing x265 recipe when the AV1 quality or file size is unacceptable.
 
+For a direct sample comparison against the exact active template, use
+`/abtest current av1_railway720_hq_lowmem av1_railway720_fast --dur 15`
+on a test video while the worker is idle. The report shows the signed
+sample SSIM, speed and size changes versus `current`, and identifies
+alternatives that were not worse on all three sampled metrics. The
+SSIM/MB leader is an efficiency score, not a recommendation to sacrifice
+fidelity. The samples use bounded resources and do not reproduce every
+full-job runtime transform; the report does not apply a preset automatically.
+
 The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
 about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,
 with identical packets and timestamps over 60s. One decoder thread was

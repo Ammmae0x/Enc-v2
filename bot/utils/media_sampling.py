@@ -3,6 +3,7 @@
 from bot.utils.file_io import file_io, temporary_directory
 from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
+import math
 import os
 import re
 import stat
@@ -361,6 +362,41 @@ async def crf_delta(cmd, out, d, rate, settings=None, *, start_time=0.0):
     return min(upper, 2) if ratio > high else 0
 
 
+def _preset_sample_summary(samples, *, length, current_requested):
+    """Describe measured tradeoffs without recommending a codec from size alone."""
+    _, leader = max(
+        enumerate(samples),
+        key=lambda item: (
+            item[1][1] / (item[1][3] * length / 8e6),
+            item[1][1], item[1][2], -item[0],
+        ),
+    )
+    lines = ["SSIM/MB leader · " + leader[0] + " (efficiency only)"]
+    current = next((row for row in samples if row[0] == "current"), None)
+    if current is not None:
+        _, fidelity, speed, rate = current
+        lines.append("Vs current sample · ΔSSIM · Speed · Size")
+        matches = []
+        for name, score, sample_speed, sample_rate in samples:
+            if name == "current":
+                continue
+            lines.append(
+                f"{name} · {score - fidelity:+.6f} · "
+                f"{(sample_speed / speed - 1) * 100:+.1f}% · "
+                f"{(sample_rate / rate - 1) * 100:+.1f}%"
+            )
+            if score >= fidelity and sample_speed >= speed and sample_rate <= rate:
+                matches.append(name)
+        if matches:
+            lines.append("Not worse on all three sample metrics · " + ", ".join(matches))
+        else:
+            lines.append("No alternative matched all three sample metrics.")
+    elif current_requested:
+        lines.append("Current sample unavailable; no baseline deltas.")
+    lines.append("Limited sample with bounded resources, not a full encode or every-frame fidelity test.")
+    return lines
+
+
 async def compare_presets(src, presets, tmp, duration=30, at=35):
     import time
 
@@ -400,7 +436,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
     if length <= 0:
         raise ValueError("Missing clip duration")
     rows = []
-    winners = []
+    samples = []
     for i, preset in enumerate(presets):
         out = str(tmp / f"test-{i}.mkv")
         try:
@@ -411,23 +447,15 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
             rate = await sample(args, out, out, 0, length)
             speed = length / max(0.001, time.monotonic() - before)
             score = await metrics(str(clip), out, length)
-            if rate <= 0 or score.get("ssim") is None:
+            if (not math.isfinite(rate) or rate <= 0 or score.get("ssim") is None
+                    or not math.isfinite(score["ssim"])):
                 raise ValueError("Empty comparison sample")
         except (TypeError, ValueError, RuntimeError, TimeoutError):
             rows.append([preset["name"], "sample failed"])
             continue
         finally:
             await file_io(Path(out).unlink, missing_ok=True)
-        if rate > 0:
-            winners.append(
-                (
-                    score["ssim"] / (rate * length / 8e6),
-                    score["ssim"],
-                    speed,
-                    -i,
-                    preset["name"],
-                )
-            )
+        samples.append((preset["name"], score["ssim"], speed, rate))
         rows.append(
             [
                 preset["name"],
@@ -437,10 +465,12 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
                 f"{rate * (profile.get('duration') or d) / 8e6:.1f}",
             ]
         )
-    if not winners:
+    if not samples:
         raise ValueError("No successful comparison samples")
     table = ["Preset · SSIM · Speed · kb/s · Full MB"]
     table.extend(" · ".join(row) for row in rows)
-    if winners:
-        table.append("🏆 Recommended Winner · " + max(winners)[-1] + " (SSIM/MB)")
+    table.extend(_preset_sample_summary(
+        samples, length=length,
+        current_requested=any(preset["name"] == "current" for preset in presets),
+    ))
     return "\n".join(table)

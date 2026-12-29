@@ -661,8 +661,8 @@ def _scaled_dimensions(chain: str, width: int, height: int) -> tuple[int | None,
     return w, h
 
 
-def _measured_uhd_downscale(chain: str) -> bool:
-    """Recognize the neutral-tested Lanczos/denoise 4K-to-720p filter path."""
+def _measured_720p_downscale(chain: str, width: int, height: int) -> bool:
+    """Recognize the neutral-tested Lanczos/denoise downscale path."""
     from bot.utils.video_filters import _split_top_level_commas
 
     parts = _split_top_level_commas(chain)
@@ -672,7 +672,7 @@ def _measured_uhd_downscale(chain: str) -> bool:
     return (
         scale.startswith("scale=")
         and scale.endswith(":flags=lanczos")
-        and _scaled_dimensions(scale, 3840, 2160) == (1280, 720)
+        and _scaled_dimensions(scale, width, height) == (1280, 720)
     )
 
 
@@ -844,21 +844,34 @@ def apply_cgroup_tune(
         if plan and plan.strict and 0 < mem_b <= 1024**3 and target_vcodec == "libx265"
         else vcpus
     )
-    # On a two-core, one-GiB host, measured 8-bit 4K H.264/HEVC -> 720p
-    # Lanczos/denoise path spends less CPU time and memory with one automatic
-    # input decoder thread. Keep all encoder/WPP/rate-control options intact;
-    # do not generalize to higher frame rates, other codecs or filter graphs.
+    # On a two-core, one-GiB host, measured 8-bit H.264/HEVC downscales
+    # spend less CPU time and memory with one automatic input decoder thread.
+    # UHD uses the existing conservative one-pool plan; 1080p H.264 has also
+    # been measured together with the existing balanced two-pool x265 preset.
+    # Keep all encoder/WPP/rate-control options intact.
     if (
-        plan and plan.strict and plan.reason == "codec_or_resolution"
+        plan and plan.strict
         and 0 < mem_b <= 1024**3 and cpu_budget == 2.0 and vcpus == 2
-        and target_vcodec == "libx265" and plan.pools == 1
-        and src_width == 3840 and src_height == 2160
-        and src_codec in ("h264", "hevc") and pix_fmt == "yuv420p" and bit_depth == 8
+        and target_vcodec == "libx265"
+        and (
+            (plan.reason == "codec_or_resolution" and plan.pools == 1
+             and (src_width, src_height) == (3840, 2160) and src_codec in ("h264", "hevc"))
+            or (
+                plan.tier == "BALANCED" and plan.pools == 2
+                and plan.frame_threads == 1 and plan.filters == 1 and plan.lookahead == 12
+                and (src_width, src_height) == (1920, 1080) and src_codec == "h264"
+                and x265_idx is not None
+                and tokens[x265_idx + 1] == "aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
+                and tokens.count("-preset") == 1 and ("-preset", "fast") in zip(tokens, tokens[1:])
+                and tokens.count("-crf") == 1 and ("-crf", "26") in zip(tokens, tokens[1:])
+            )
+        )
+        and pix_fmt == "yuv420p" and bit_depth == 8
         and type(src_fps) in (int, float) and 23.9 <= src_fps <= 30
         and out_pix_fmt == "yuv420p10le" and has_vf and not has_fc
         and explicit_size is None and len(chains) == 1
         and (out_width, out_height) in ((None, None), (1280, 720))
-        and _measured_uhd_downscale(chains[0])
+        and _measured_720p_downscale(chains[0], src_width, src_height)
         and len(input_indices) == 1 and first_in_idx is not None
         and not any(
             str(t).lower() == "-c"

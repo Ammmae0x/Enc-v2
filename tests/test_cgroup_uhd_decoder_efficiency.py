@@ -1,4 +1,4 @@
-"""Measured 4K decoder choices preserve compression and lower CPU/RAM."""
+"""Measured decoder choices preserve compression and lower CPU/RAM."""
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -124,3 +124,64 @@ async def test_final_encoder_policy_propagates_confirmed_source_metadata(monkeyp
     assert result[result.index("-threads:v") + 1] == "1"
     assert ctx.decisions["ram_effective_threads"] == 2
     assert "pools=1:frame-threads=1:rc-lookahead=12" in result[result.index("-x265-params") + 1]
+
+
+@pytest.mark.parametrize("fps", [24.0, 25.0, 29.97, 30.0])
+def test_measured_hd_h264_changes_only_automatic_decoder(local_source, fps):
+    kwargs = dict(_kwargs(), src_width=1920, src_height=1080, src_fps=fps)
+    command = _args(local_source)
+    result, note = apply_cgroup_tune(command, **kwargs)
+    baseline, _ = apply_cgroup_tune(command, **dict(kwargs, src_codec=""))
+    expected = list(baseline)
+    expected[expected.index("-threads:v") + 1] = "1"
+    assert result == expected
+    assert "decoder_threads=1" in note
+    assert "tier=BALANCED" in note
+    assert "pools=2:frame-threads=1:rc-lookahead=12" in result[result.index("-x265-params") + 1]
+
+
+@pytest.mark.parametrize("override", [
+    {"src_codec": "hevc"},
+    {"src_codec": "av1"},
+    {"src_codec": None},
+    {"src_fps": 60.0},
+    {"src_fps": None},
+    {"pix_fmt": "yuv420p10le", "bit_depth": 10},
+    {"src_width": 1440},
+    {"src_height": 1200},
+    {"cgroup_vcpus": 4},
+    {"cgroup_mem_bytes": 2 * 1024**3},
+    {"memory": dict(_memory(), available_bytes=200 * 1024**2)},
+    {"out_width": 1280, "out_height": 720},  # BOOST, not measured BALANCED.
+])
+def test_hd_unmeasured_source_or_tier_keeps_decoder(local_source, override):
+    kwargs = dict(_kwargs(), src_width=1920, src_height=1080) | override
+    result, _ = apply_cgroup_tune(_args(local_source), **kwargs)
+    assert result[result.index("-threads:v") + 1] == "2"
+
+
+@pytest.mark.parametrize("command_change", [
+    ("-preset", "medium"),
+    ("-crf", "28"),
+    ("-x265-params", "pools=1:rc-lookahead=12"),
+    ("-vf", "scale=-2:720:flags=bicubic,hqdn3d=1.2:1.2:4:4"),
+])
+def test_hd_unmeasured_encode_settings_keep_decoder(local_source, command_change):
+    kwargs = dict(_kwargs(), src_width=1920, src_height=1080)
+    command = _args(local_source)
+    flag, value = command_change
+    command[command.index(flag) + 1] = value
+    result, _ = apply_cgroup_tune(command, **kwargs)
+    assert result[result.index("-threads:v") + 1] == "2"
+
+
+@pytest.mark.parametrize("options", [
+    {"decoder": ["-threads:v", "2"]},
+    {"decoder": ["-thread_type", "slice"]},
+    {"decoder": ["-hwaccel", "auto"]},
+    {"extra": ["-s", "1920x1080"]},
+])
+def test_hd_explicit_decoder_or_output_preserved(local_source, options):
+    kwargs = dict(_kwargs(), src_width=1920, src_height=1080)
+    result, _ = apply_cgroup_tune(_args(local_source, **options), **kwargs)
+    assert result[result.index("-threads:v") + 1] == "2"

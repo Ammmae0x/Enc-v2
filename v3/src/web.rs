@@ -506,6 +506,11 @@ impl Web {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        if self.queue_writer.is_some()&&(p=="/api/encode/cancel"||p=="/api/queue/configure"){
+            let mut deferred=Response::new(axum::body::Body::empty());
+            deferred.extensions_mut().insert(QueueWrite::Managed(crate::queue_admin::Command{path:p.into(),body:data,actor:sid,role,owner:self.access.owner}));
+            return Ok(deferred)
+        }
         if matches!(
             p,
             "/api/encode/preview"

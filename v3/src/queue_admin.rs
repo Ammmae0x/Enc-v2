@@ -135,6 +135,15 @@ impl QueueAdmin {
     pub async fn run(&mut self, db: &mut State, web: &Shared, command: Command) -> Reply {
         let head = db.local.current().await.map_err(unavailable)?;
         match command.path.as_str() {
+            "/api/encode/cancel"=>{
+                let key=head.control.active.ok_or(S::CONFLICT)?;
+                let media=web.lock().unwrap().media();
+                media.cancel_owned(&key,&command.body).await?;
+                let requeue=command.body["requeue"]==true;
+                let action=if requeue{Action::Release{key}}else{Action::Complete{key}};
+                let revision=mutate(db,web,action).await.map_err(unavailable)?;
+                Ok(json!({"ok":true,"action":"cancel","requeue":requeue,"revision":revision}))
+            }
             "/api/queue/bulk" => self.bulk(db, web, head, command).await,
             "/api/queue/enqueue" | "/api/queue/enqueue_bulk" => {
                 self.enqueue(db, web, head, command).await
@@ -144,21 +153,30 @@ impl QueueAdmin {
             | "/api/quarantine/replay_all"
             | "/api/quarantine/clear"
             | "/api/quarantine/clear_all" => self.quarantine(db, web, head, command).await,
-            "/api/queue/upload_aux" => {
+            "/api/queue/upload_aux"|"/api/queue/configure" => {
+                let configure=command.path.ends_with("configure");
                 let body = command.body;
                 let mode = body["mode"].as_str().unwrap_or("softsub");
                 if !matches!(mode, "softsub" | "hardsub") {
                     return Err(S::BAD_REQUEST);
                 }
                 if body.get("revision").is_some()
-                    && body["revision"]
-                        .as_str()
-                        .and_then(|v| v.parse::<i64>().ok())
+                    && body["revision"].as_i64().or_else(||body["revision"].as_str()?.parse::<i64>().ok())
                         != Some(head.generation)
                 {
                     return Err(S::CONFLICT);
                 }
-                let id = body["job_id"].as_str().ok_or(S::BAD_REQUEST)?;
+                let id = body["job_id"].as_str().or_else(||body["id"].as_str()).ok_or(S::BAD_REQUEST)?;
+                let options=if configure{
+                    if body.get("revision").is_none(){return Err(S::CONFLICT)}
+                    let mut opts=body.get("options").unwrap_or(&body).as_object().cloned().ok_or(S::BAD_REQUEST)?;
+                    for field in ["id","revision","job_id"]{opts.remove(field);}
+                    if opts.is_empty()||opts.keys().any(|k|!matches!(k.as_str(),"studio"|"trim_from"|"trim_to"|"crop"|"audio_map"|"sub_map"|"preset"|"subtitle_mode")){return Err(S::BAD_REQUEST)}
+                    let opts=Value::Object(opts);
+                    if !opts["studio"].is_null()&&!opts["studio"].is_object(){return Err(S::BAD_REQUEST)}
+                    crate::encode::from_metadata(&opts).map_err(|_|S::BAD_REQUEST)?;
+                    opts
+                }else{json!({"subtitle_mode":mode,"subtitle_asset":body["file"]})};
                 let keys: Vec<String> = sqlx::query_scalar(
                     "SELECT key FROM jobs WHERE epoch=? ORDER BY pos LIMIT 25001",
                 )
@@ -185,7 +203,7 @@ impl QueueAdmin {
                     Action::StudioOptions {
                         key,
                         now: now(),
-                        options: json!({"subtitle_mode":mode,"subtitle_asset":body["file"]}),
+                        options,
                     },
                 )
                 .await

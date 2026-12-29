@@ -390,3 +390,39 @@ mod tests {
         assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 }
+
+/// Build a launcher from durable queue metadata. Only typed parameters survive.
+pub fn from_metadata(meta:&Value)->Result<(Recipe,Value)>{
+ let mut opts=meta["studio"].as_object().cloned().unwrap_or_default();
+ if !meta["subtitle_asset"].is_null(){
+ for key in ["subtitle_asset","subtitle_mode"]{opts.insert(key.into(),meta[key].clone());}
+ }
+ let opts=Value::Object(opts);
+ crate::studio::StudioPlan::build(&opts)?;
+ let trim=match (&meta["trim_from"],&meta["trim_to"]){
+ (Value::Null,Value::Null)=>None,
+ (a,b)=>{let start=if a.is_null(){0}else{a.as_u64().context("invalid trim")?};
+ let end=b.as_u64().context("invalid trim end")?;ensure!(start<end&&end<=604800);Some((start as u32,end as u32))}
+ };
+ let crop=if meta["crop"].is_null(){None}else{
+ let dims:[u32;4]=serde_json::from_value(meta["crop"].clone())?;
+ ensure!(dims[0]>=2&&dims[1]>=2&&dims.iter().all(|v|*v<=8192));Some(dims)
+ };
+ let codec=match opts["codec"].as_str().unwrap_or("avc"){
+ "avc"|"h264"=>Codec::Avc,"hevc"|"h265"=>Codec::Hevc,"av1"=>Codec::Av1,_=>anyhow::bail!("unknown codec")
+ };
+ let crf=opts["crf"].as_u64().unwrap_or(24);
+ let height=opts["height"].as_u64().unwrap_or(720);
+ ensure!(crf<=51&&(2..=8192).contains(&height));
+ Ok((Recipe{codec,crf:crf as u8,height:height as u32,crop,trim,logo:opts["logo"]==true,gallery:opts["gallery"]==true,subtitles:false},opts))
+}
+#[cfg(test)]
+mod metadata_tests{
+use super::*;
+#[test]fn typed_launch(){
+ let(r,_)=from_metadata(&json!({"studio":{"height":480,"crf":29},"trim_from":4,"trim_to":8,"crop":[600,400,0,4]})).unwrap();
+ assert_eq!((r.height,r.crf,r.trim),(480,29,Some((4,8))));
+ assert!(from_metadata(&json!({"trim_to":2,"trim_from":3})).is_err());
+ assert!(from_metadata(&json!({"crop":"1;movie=http://example"})).is_err());
+}
+}

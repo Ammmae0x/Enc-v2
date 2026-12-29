@@ -102,7 +102,16 @@ pub async fn upload(key: &str, path: &Path, folder: Option<u64>) -> Result<Strin
     Ok(upload_receipt(key, path, folder).await?.video_id)
 }
 
+#[cfg(test)]
+tokio::task_local!{ static MOCK: url::Url; }
 pub async fn upload_receipt(key: &str, path: &Path, folder: Option<u64>) -> Result<Receipt> {
+    #[cfg(test)]
+    if let Ok(base)=MOCK.try_with(Clone::clone){
+        ensure!(base.host_str()==Some("127.0.0.1"));
+        return upload_via(key,path,folder,base.join("/server")?,|_|async{Ok(Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build()?)},|raw|{
+            let url=url::Url::parse(raw)?;ensure!(url==base.join("/send")?);Ok(url)
+        }).await;
+    }
     let endpoint = parse("https://api.turboviplay.com/uploadserver")?;
     upload_via(
         key,
@@ -281,6 +290,23 @@ mod tests {
             validate,
         )
         .await?;
+        use super::super::{Coordinator,Destination,Receipt as Delivered};
+        struct TransportFixture;
+        impl crate::telegram::Transport for TransportFixture{
+            async fn call(&self,req:crate::telegram::Request)->Result<i32>{
+                ensure!(matches!(req,crate::telegram::Request::File(..)));
+                Ok(99)
+            }
+        }
+        let store=crate::session::BotSession::open(&dir.path().join("test")).await?;
+        let c=Coordinator{store:&store,transport:&TransportFixture};
+        let token=tokio_util::sync::CancellationToken::new();
+        let targets=[Destination::Telegram(grammers_session::types::PeerId::user(42).unwrap().to_ambient_ref()),Destination::Turbo("fixture-credential",Some(12))];
+        let mut receipts=MOCK.scope(endpoint.clone(),c.send_receipts("dual",&path,&targets,&token)).await?;
+        assert_eq!(receipts.pop().unwrap()?,Delivered::Turbo(result.clone()));
+        assert_eq!(receipts.pop().unwrap()?,Delivered::Telegram{message:99});
+        let count:i64=sqlx::query_scalar("SELECT count(*) FROM receipts WHERE job='dual' AND receipt IS NOT NULL").fetch_one(&store.db).await?;
+        assert_eq!(count,2);
         assert_eq!(result.title, "Encoded");
         assert_eq!(result.slug.as_deref(), Some("fixture"));
         assert_eq!(result.folder_id.as_deref(), Some("12"));

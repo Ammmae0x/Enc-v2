@@ -237,6 +237,8 @@ async def attach_subtitle(fields, ext, data):
     import uuid
 
     from bot.utils import web_subs
+    from bot.utils.db_utils import after_queue_write_reconciles
+    from bot.utils.file_io import file_io
 
     from . import api
 
@@ -253,18 +255,26 @@ async def attach_subtitle(fields, ext, data):
         before = facade.QueueSnapshot()
         old = facade._bot.queue_meta.get(key) or {}
         meta = dict(old, web_subtitle=path, subtitle_mode=mode)
-        task = facade.asyncio.create_task(facade.asyncio.to_thread(web_subs.store, path, data))
+
+        async def discard_replaced():
+            await file_io(web_subs.discard, old)
+
         try:
-            await facade.asyncio.shield(task)
+            await file_io(web_subs.store, path, data)
             facade._bot.queue_meta[key] = meta
             facade.bump_queue_version()
             if not await before.persist(api.save2db):
                 raise facade.web.HTTPServiceUnavailable()
-        except (Exception, facade.asyncio.CancelledError):
-            await facade.asyncio.gather(task, return_exceptions=True)
-            await facade.asyncio.to_thread(web_subs.discard, meta)
+        except (Exception, facade.asyncio.CancelledError) as exc:
+            outcome = getattr(exc, "outcome", "failed")
+            if outcome == "committed":
+                await discard_replaced()
+            elif outcome == "unknown":
+                after_queue_write_reconciles(discard_replaced)
+            elif not isinstance(exc, FileExistsError):
+                await file_io(web_subs.discard, meta)
             raise
-        await facade.asyncio.to_thread(web_subs.discard, old)
+        await discard_replaced()
         return {"ok": True, "revision": facade._bot.queue_version}
 
 

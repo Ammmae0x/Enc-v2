@@ -6,6 +6,8 @@ watchPatterns = [
   "fonts/**",
   "filters/**",
   "Dockerfile",
+  ".dockerignore",
+  "scripts/transcribe_video.py",
   "requirements.txt",
   "run.sh",
   "version.txt",

@@ -19,6 +19,7 @@ import inspect
 from pyrogram import filters
 
 from . import LOGS, conf, pyro, re
+from .config import _bot
 from .utils.local_db_utils import init_local_db
 
 # Initialize local SQLite state before startup.before reads/hydrates state (both SQLite and MongoDB modes).
@@ -595,10 +596,11 @@ def main():
         except Exception as exc:
             LOGS.warning(f"[startup] Failed to load encode window before handlers: {exc}")
         register_handlers(pyro, identity)
-        LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
         loop.run_until_complete(on_startup())
+        if _bot.started:
+            LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
         loop.run_forever()
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt:
         LOGS.info("Bot shutdown requested.")
     except RuntimeError as exc:
         if (

@@ -1030,7 +1030,11 @@ async def cleanup(ctx: tc.TranscodeJob):
 
     if not ctx.handed_off_to_pipeline:
         await tc.asyncio.to_thread(cleanup_video_cover, ctx._pipe_anilist_cover)
-    if ctx.queue_id not in tc._bot.queue and (ctx._qmeta_job or {}).get("web_subtitle"):
+    if (
+        not getattr(ctx, "retirement_pending", False)
+        and ctx.queue_id not in tc._bot.queue
+        and (ctx._qmeta_job or {}).get("web_subtitle")
+    ):
         from bot.utils.web_subs import discard
         await tc.asyncio.to_thread(discard, ctx._qmeta_job)
     if ctx._hardsub_tmp_dir:

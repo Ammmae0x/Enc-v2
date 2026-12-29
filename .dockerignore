@@ -25,6 +25,7 @@ IMPLEMENTATION_PLAN.md
 
 # Python caches
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
@@ -72,3 +73,15 @@ screenshots/
 # Platform deploy config
 railway.toml
 railway.json
+
+# Dormant V3 rollout artifacts
+v3/
+milestone1/
+milestone2/
+milestone2.5/
+milestone3/
+milestone4/
+milestone5/
+milestone6/
+milestone7/
+parity/

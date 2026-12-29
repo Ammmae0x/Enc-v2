@@ -307,6 +307,7 @@ def overview():
         active["can_cancel"] = facade._can_cancel_displayed_job(displayed_encoder, current)
     ready_sizes = [size for qid, size in facade.dashboard_ready_sizes().items() if qid in facade._bot.queue]
     from bot.utils import encode_ram_state
+    from bot.utils.db_utils import unhydrated_queue_stores
     from bot.utils.host_circuit_breaker import breaker
     from bot.utils.telemetry import read_container_cpu_percent
 
@@ -321,6 +322,7 @@ def overview():
         "draining": facade._bot.draining,
         "pause_after_current": bool(getattr(facade._bot, "pause_after_current", False)),
         "queue_length": len(facade._bot.queue),
+        "queue_unhydrated_stores": unhydrated_queue_stores(),
         "prefetch_ready": {"count": len(ready_sizes), "bytes": sum(ready_sizes)},
         "daily_saved_bytes": today_info["saved_bytes"],
         "today": today_info,

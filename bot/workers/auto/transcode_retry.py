@@ -561,7 +561,9 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     """
     from . import transcode as facade
 
-    if not queue:
+    from bot.utils.db_utils import queue_write_pending, unhydrated_queue_stores
+
+    if not queue or unhydrated_queue_stores() or queue_write_pending():
         return None, None
     if (
         getattr(facade._bot, "draining", False)

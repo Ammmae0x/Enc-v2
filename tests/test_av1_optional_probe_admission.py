@@ -126,3 +126,26 @@ async def test_large_and_non_av1_optional_commands_unchanged(monkeypatch):
         x265 = ["ffmpeg", "-i", "in", "-c:v", "libx265", "out"]
         bounded, floor = await prepare_av1_optional_probe(x265)
         assert bounded is x265 and floor is None
+
+
+@pytest.mark.parametrize("depth,pix_fmt", [(10, "yuv420p10le"), (None, "yuv420p10le"), (12, "yuv420p12le")])
+def test_high_bit_depth_uhd_optional_probe_has_larger_margin(depth, pix_fmt):
+    profile = dict(width=3840, height=2160, bit_depth=depth, pix_fmt=pix_fmt)
+    assert av1_probe_memory_floor(
+        cmd("in", "out", "-vf", "scale=-2:720"), profile,
+    ) == 768 * MIB
+
+
+@pytest.mark.asyncio
+async def test_real_uhd_ten_bit_source_disposable_probe_checks_new_floor(monkeypatch, tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required")
+    source = tmp_path / "ten-bit.mkv"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "color=c=gray:s=3840x2160:r=24", "-frames:v", "2",
+                    "-c:v", "ffv1", "-threads", "1", "-pix_fmt", "yuv420p10le", str(source)],
+                   check=True, capture_output=True, timeout=25)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(750))
+        with pytest.raises(RuntimeError, match="768 MiB required"):
+            await prepare_av1_optional_probe(cmd(source, "out", "-vf", "scale=-2:720"))

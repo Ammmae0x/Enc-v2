@@ -30,7 +30,7 @@ COPY . .
 RUN cargo build --manifest-path v3/Cargo.toml --locked --release -j2 --bins
 FROM fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
 RUN dnf -y --setopt=install_weak_deps=False install python3 python3-pip libseccomp ca-certificates libgcc && dnf clean all && \
-    echo 'yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974' | python3 -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
+    umask 022 && echo 'yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974' | python3 -m pip install --prefix /usr --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
 COPY --from=build /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=build /src/v3/target/release/daemon /src/v3/target/release/media /usr/local/bin/
 WORKDIR /opt/enc

@@ -448,6 +448,30 @@ SSIM/MB leader is an efficiency score, not a recommendation to sacrifice
 fidelity. The samples use bounded resources and do not reproduce every
 full-job runtime transform; the report does not apply a preset automatically.
 
+For the separately measured 1080p BT.709 HEVC 10-bit source near 30fps,
+the foreground prelaunch check uses 576 MiB effective headroom for LP1
+and 768 MiB raw headroom for LP2. This applies only to the proven
+P8/38 mini-GOP 16 or P9/38 recipe with the same 720-height filter,
+explicit GOP120, decoder2/encoder2, bounded filter threads and measured
+lookahead. The independent 30s and 60s (12s repeated five times) neutral
+tests peaked at about 309 MiB for LP1 and 466 MiB for LP2. The larger
+prelaunch reserves include room for growth and other work; they are
+not a new memory limit. Automatic LP2 reduction preserves the selected
+lookahead, filter, codec and quality, with no lower BOOST threshold.
+LP1 with the retained lookahead10 produced identical video packet data
+and timestamps to the corresponding LP2 output on both fixtures.
+Unknown sources, HDR, unmeasured commands and existing other source
+floors retain their prior policy. Optional full-length quality retries
+on this source family remain unverified.
+
+The 60s P8/38 mini-GOP 16 LP1 sample took 86.3s vs 148.6s (x265),
+7.80 vs 8.02 MB, mean VMAF 95.76 vs 94.60, and no paired sample lost
+more than two VMAF points out of 300. The 30s P8/38 sample was 5.6%
+larger than x265 and two of 150 samples lost more than two points.
+P9/38 LP1 took 76.1s, 7.25 MB, mean VMAF 94.87 on the 60s fixture,
+but 15 of 300 sampled frames lost over two points. Neither is a
+universal quality-equivalent replacement; retain x265 when necessary.
+
 The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
 about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,
 with identical packets and timestamps over 60s. One decoder thread was

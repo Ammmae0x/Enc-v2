@@ -255,6 +255,24 @@ def single_av1_video_output(after, profile):
     return True
 
 
+def _hd_hevc10_sdr_source(profile):
+    """Recognize the measured landscape 10-bit BT.709 HEVC source family."""
+    if not isinstance(profile, dict):
+        return False
+    sdr_tags = ("", "unknown", "unspecified", "bt709")
+    return (
+        (profile.get("width"), profile.get("height")) == (1920, 1080)
+        and profile.get("vcodec") == "hevc"
+        and profile.get("pix_fmt") == "yuv420p10le"
+        and profile.get("bit_depth") in (None, 10)
+        and profile.get("rotation") in (None, 0)
+        and not profile.get("is_hdr")
+        and str(profile.get("color_space") or "").lower() == "bt709"
+        and str(profile.get("color_transfer") or "").lower() in sdr_tags
+        and str(profile.get("color_primaries") or "").lower() in sdr_tags
+    )
+
+
 def measured_scaled_av1_floor(cmd, profile):
     """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
@@ -282,7 +300,8 @@ def measured_scaled_av1_floor(cmd, profile):
         geometry == (3840, 2160) and source_codec == "av1"
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
     )
-    if not deep_uhd and not av1_uhd and (
+    deep_hd = _hd_hevc10_sdr_source(profile)
+    if not deep_uhd and not av1_uhd and not deep_hd and (
         source_codec not in ("h264", "hevc")
         or profile.get("pix_fmt") != "yuv420p" or depth not in (None, 8)
     ):
@@ -293,7 +312,7 @@ def measured_scaled_av1_floor(cmd, profile):
     fps = profile.get("fps")
     if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
         return None
-    if av1_uhd and not 29.9 <= fps <= 30:
+    if (av1_uhd or deep_hd) and not 29.9 <= fps <= 30:
         return None
     from bot.workers.encoders.encode_cmd import _find_ffmpeg_output_pos
 
@@ -323,6 +342,10 @@ def measured_scaled_av1_floor(cmd, profile):
     if (flag_variants(before, ("-g",)) or len(all_gop) != len(gop) or len(gop) > 1
             or (gop and gop[0] not in (str(round(fps * 4)), "120"))):
         return None
+    # The HEVC10 HD allocation was measured with an explicit four-second
+    # GOP. Keep implicit or customized cadence in the existing policy.
+    if deep_hd and gop != ["120"]:
+        return None
 
     if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
         return None
@@ -330,8 +353,9 @@ def measured_scaled_av1_floor(cmd, profile):
     # ordinary content tuning can move the chosen CRF by one or two.
     # Preserve the selected quality value; only the admission range changes.
     crfs = (
-        {str(q) for q in range(38, 43)}
-        if deep_uhd else {"38", "39", "40"} if geometry == (2160, 3840)
+        {"38"} if deep_hd
+        else {str(q) for q in range(38, 43)} if deep_uhd
+        else {"38", "39", "40"} if geometry == (2160, 3840)
         else {str(q) for q in range(34, 43)}
     )
     quality = values("-crf")
@@ -346,8 +370,8 @@ def measured_scaled_av1_floor(cmd, profile):
             (3840, 2160): "hevc",
             (2160, 3840): "h264",
         }
-        if av1_uhd:
-            # Only P9/38 on 30fps UHD AV1 input was measured.
+        if av1_uhd or deep_hd:
+            # These additional source families were measured only at P9/38.
             crfs = {"38"}
         else:
             if source_codec != measured_codecs[geometry]:
@@ -400,16 +424,28 @@ def measured_scaled_av1_floor(cmd, profile):
     if len(options) != len(pairs):
         return None
     if set(options) == {"lp", "lookahead", "hierarchical-levels"}:
-        # Opt-in HQ mini-GOP 16 was measured only for P8/38, 1080p30
-        # H.264 SDR. Apply the existing (not a reduced) HQ memory floor.
-        if (geometry != (1920, 1080) or source_codec != "h264" or fps < 29.9
-                or preset != ["8"] or quality != ["38"] or options["hierarchical-levels"] != "4"):
+        # Opt-in HQ mini-GOP 16 was measured for P8/38, 1080p30
+        # H.264 SDR and the separately scoped HEVC10 BT.709 path.
+        if (geometry != (1920, 1080) or (source_codec != "h264" and not deep_hd)
+                or fps < 29.9 or preset != ["8"] or quality != ["38"]
+                or options["hierarchical-levels"] != "4"):
             return None
-    elif set(options) != {"lp", "lookahead"}:
+    elif set(options) != {"lp", "lookahead"} or (deep_hd and preset != ["9"]):
         return None
     if options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
+    if deep_hd:
+        # Independent 30s and 60s HEVC10 SDR tests peaked at about
+        # 309 MiB (LP1) and 466 MiB (LP2). Keep an extra source-specific
+        # margin over both, without lowering other floors or enabling
+        # boost. LP2 used filter2/lookahead10; LP1 retains the lookahead
+        # and filter settings if automatic preflight reduces LP2.
+        if dec != ["2"] or (lp == 2 and (
+            options["lookahead"] != "10" or values("-filter_threads") != ["2"]
+        )):
+            return None
+        return (576, 768)[lp - 1] * _MIB
     if av1_uhd:
         # 60s native 4K AV1 input -> 720p P9/38 LP1: ~378 MiB with
         # decoder1 versus ~453 MiB with decoder2, identical output.
@@ -481,6 +517,10 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
             or type(limit) is not int or not 0 < limit <= 1024**3):
         return cmd, None
     available = small_cgroup_av1_headroom(memory)
+    # Adding a foreground HEVC10 HD safety gate does not opt this newly
+    # measured source family into additional full-length quality retries.
+    if _hd_hevc10_sdr_source(profile):
+        return None, "AV1 quality retry skipped: unverified encoder memory requirements"
     floor = measured_scaled_av1_floor(cmd, profile)
     if floor is None:
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"

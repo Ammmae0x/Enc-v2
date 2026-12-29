@@ -62,13 +62,14 @@ def test_custom_or_absent_preset_does_not_receive_measured_advice(override):
 
 
 @pytest.mark.asyncio
-async def test_actual_local_inspector_keeps_historical_recommendation_and_shows_av1(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fps", [30, 24])
+async def test_actual_local_inspector_keeps_historical_recommendation_and_shows_av1(tmp_path, monkeypatch, fps):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg required")
     src = tmp_path / "neutral.mkv"
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-         "-i", "color=c=gray:s=1920x1080:r=30", "-frames:v", "2",
+         "-i", f"color=c=gray:s=1920x1080:r={fps}", "-frames:v", "2",
          "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", str(src)],
         check=True, capture_output=True, timeout=20,
     )
@@ -76,6 +77,10 @@ async def test_actual_local_inspector_keeps_historical_recommendation_and_shows_
     monkeypatch.setattr(analytics_utils, "recommend", lambda *args: None)
     report = await media_profile.build_media_inspection(str(src), filename="neutral.mkv")
     assert report["recommendation"]["preset"] == "hevc720_10bit"
+    if fps == 24:
+        assert "av1_alternative" not in report["recommendation"]
+        assert "AV1 alternative (optional)" not in report["html"]
+        return
     assert report["recommendation"]["av1_alternative"]["preset"] == "av1_railway720_fast"
     assert "AV1 alternative (optional)" in report["html"]
     assert "not a production prediction" in report["html"]
@@ -164,3 +169,23 @@ def test_portrait_advice_reports_longer_30fps_benchmark():
     assert info["preset"] == "av1_railway720"
     assert "60s" in info["comparison"] and "45% smaller" in info["comparison"]
     assert "no sampled frame lost >1" in info["comparison"]
+
+
+@pytest.mark.parametrize("fps", [23.976, 24, 25, 29])
+def test_1080p_advice_does_not_extrapolate_favorable_30fps_quality(fps):
+    assert media_profile._measured_av1_alternative(
+        profile(fps=fps), "general", BUILTINS, BUILTINS,
+    ) is None
+    # The caution is about this quality evidence, not generic UHD admission
+    # or the operator's ability to explicitly choose a stock preset.
+    assert all(name in BUILTINS for name in ("av1_railway720", "av1_railway720_fast", "av1_railway720_hq"))
+
+
+def test_30fps_av1_advice_explicitly_reports_unfavorable_independent_fixture():
+    info = media_profile._measured_av1_alternative(profile(fps=29.97), "general", BUILTINS, BUILTINS)
+    assert info["preset"] == "av1_railway720_fast"
+    assert "independent 24fps" in info["caveat"] and "lower mean and per-frame VMAF" in info["caveat"]
+    assert "before switching" in info["caveat"]
+    assert media_profile._measured_av1_alternative(
+        profile(3840, 2160, "hevc", fps=24), "general", BUILTINS, BUILTINS,
+    )["preset"] == "av1_railway720_uhd8"

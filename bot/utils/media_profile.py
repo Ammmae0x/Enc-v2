@@ -599,6 +599,13 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
     crf = 38
     choices = []
     if geometry == (1920, 1080) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
+        # An independent 24fps fixture lost mean and per-frame quality even
+        # with P8/38. Cadence alone is not the cause, but the favorable
+        # 30fps evidence does not justify an advisory for the wider range.
+        # Keep every preset available for explicit selection and leave the
+        # separately measured allocation thresholds unchanged.
+        if fps < 29.9:
+            return None
         reason = "Speed option for measured 1080p SDR; LP2 only with sufficient RAM, LP1 for tighter memory."
         comparison = (
             "30fps 180s neutral and 36s mixed tests: LP2 took 42–44% less time, "
@@ -659,6 +666,11 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
             "not a production prediction or every-frame quality guarantee."
         ),
     }
+    if geometry == (1920, 1080):
+        result["caveat"] += (
+            " An independent 24fps 1080p fixture had lower mean and per-frame VMAF "
+            "at P8/40, P9/38 and P8/38; compare quality on the actual source before switching."
+        )
     other_presets = [item for item in choices if unchanged_stock(item["preset"])]
     if other_presets:
         result["other_presets"] = other_presets

@@ -4,6 +4,8 @@ mod assets;
 pub mod backup;
 mod bot_actions;
 pub mod bot_effects;
+mod bot_media;
+pub mod bot_preferences;
 mod catalog;
 pub mod delivery;
 mod diagnostics;
@@ -32,3 +34,5 @@ pub mod telegram_media;
 mod torrent;
 pub mod web;
 pub mod workflow;
+
+mod bot_buttons;

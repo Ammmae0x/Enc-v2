@@ -145,6 +145,9 @@ async fn main() -> Result<()> {
     let mut alerts = Alerts::default();
     let mut admin = enc_v3::queue_admin::QueueAdmin::default();
     loop {
+        if admin.shutdown.is_some() {
+            break;
+        }
         let line = tokio::select! {
             biased;
             _=term.recv()=>break,
@@ -163,7 +166,7 @@ async fn main() -> Result<()> {
                 if destination.is_some()&&awaiting_delivery.is_some() { "deliver-ready".to_owned() }else{continue}
             }
             completed=async{delivery_task.as_mut().unwrap().await},if delivery_task.is_some()=>{
-                delivery_task=None;
+                delivery_task=None;admin.upload=None;
                 if completed?.is_ok(){
                     let key=awaiting_delivery.take().unwrap();
                     mutate(&mut db,&web,Action::Complete{key}).await?;
@@ -265,6 +268,7 @@ async fn main() -> Result<()> {
                 let store = session.clone();
                 let transport = telegram.clone();
                 cancel = tokio_util::sync::CancellationToken::new();
+                admin.upload = Some((digest(&key)[..24].into(), cancel.clone()));
                 let stop = cancel.clone();
                 delivery_task = Some(tokio::spawn(async move {
                     use enc_v3::delivery::{Coordinator, Destination};
@@ -377,6 +381,7 @@ async fn main() -> Result<()> {
                         claimed = Some(key.clone());
                         media = media.for_job(key);
                     }
+                    enc_v3::bot_preferences::merge(&db, &mut metadata).await?;
                     last_ok = None;
                     let preview = line == "preview-local";
                     media_task = Some(tokio::spawn(async move {
@@ -419,6 +424,7 @@ async fn main() -> Result<()> {
         .await?;
     ensure!(busy == 0);
     println!("drained");
+    ensure!(admin.shutdown != Some(true), "restart requested by owner");
     Ok(())
 }
 async fn read_only(

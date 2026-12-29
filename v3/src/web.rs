@@ -177,8 +177,9 @@ struct MediaRequest {
 }
 
 pub struct Web {
+    pub forward_peer: Option<grammers_session::types::PeerRef>,
     trace: crate::diagnostics::Trace,
-    workspace: Option<std::path::PathBuf>,
+    pub(crate) workspace: Option<std::path::PathBuf>,
     queue_writer: Option<mpsc::Sender<QueueRequest>>,
     media: crate::media_control::MediaControl,
     telegram_media: Option<Arc<crate::telegram::Telegram>>,
@@ -203,6 +204,7 @@ impl Web {
             access,
             trace: Default::default(),
             workspace: None,
+            forward_peer: None,
             queue_writer: None,
             media: Default::default(),
             telegram_media: None,

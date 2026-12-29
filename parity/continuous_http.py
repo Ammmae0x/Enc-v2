@@ -180,6 +180,26 @@ try:
     assert any(
         row["id"] == admitted["id"] for row in request("GET", "/api/queue")["items"]
     )
+    for command, expected in [
+        ("telegram /spoiler_m1 on", "spoiler_mode = true"),
+        ("callback cfg_tog_spoiler_media", "spoiler_mode = false"),
+        ("callback cfg_stp_hdr_perf", "hdr_mode"),
+        ("telegram /set_m1 -c:v libx265 -crf 23", "hevc"),
+        ("telegram /get_m1", "23"),
+        ("telegram /reset_m1", "null"),
+        ("telegram /mset_m1 -map 0:a:0", "0:a:0"),
+        ("telegram /mget_m1", "0:a:0"),
+        ("telegram /wm_m1 text sample", "sample"),
+        ("telegram /wm_m1 clear", "null"),
+        ("telegram /window_m1 00:00-06:00", "06:00"),
+        ("telegram /capfmt_m1 set {title}", "title"),
+        ("telegram /capfmt_m1 test", "Sample"),
+        ("callback qm_sel_" + admitted["id"] + "_1", "#"),
+        ("callback fail_retry_trans", "No transient"),
+    ]:
+        assert expected in send(command)["reply"], command
+    assert send("telegram /set_m1 -i https://invalid.invalid/")["error"] == "rejected"
+    assert send("callback qm_del_missing_1")["reply"] is None
     assert "Saved" in send("telegram /permit_m1 314159")["reply"]
     assert "Saved" in send("telegram /pause_m1 0")["reply"]
     assert "paused" in send("telegram /pause_m1")["reply"]

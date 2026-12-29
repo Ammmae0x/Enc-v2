@@ -11,6 +11,11 @@ use std::path::PathBuf;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Action {
+    BatchSelection {
+        key: String,
+        revision: i64,
+        selected: Vec<u32>,
+    },
     Import {
         file: PathBuf,
         sha256: String,
@@ -264,6 +269,45 @@ impl Action {
         use Action::*;
         let ctrl = &mut h.control;
         match self {
+            BatchSelection {
+                key,
+                revision,
+                selected,
+            } => {
+                ensure!(
+                    *revision == old.generation
+                        && !old.control.owns(key)
+                        && !selected.is_empty()
+                        && selected.len() <= 4096
+                );
+                let raw: String = sqlx::query_scalar(
+                    "SELECT value FROM records WHERE epoch=? AND store='batches' AND key=?",
+                )
+                .bind(&old.epoch)
+                .bind(key)
+                .fetch_one(&mut *c)
+                .await?;
+                let mut b: V = serde_json::from_str(&raw)?;
+                ensure!(b[1][1][0] == "dict");
+                let mut wanted = selected.iter().copied().collect::<BTreeSet<_>>();
+                for item in b[1][1][1].as_array_mut().context("batch selection")? {
+                    if matches!(item[1].as_i64(), Some(0 | 1)) {
+                        let id = u32::try_from(item[0].as_u64().context("batch index")?)?;
+                        item[1] = json!(u8::from(wanted.remove(&id)));
+                    }
+                }
+                ensure!(wanted.is_empty(), "invalid selection");
+                copy_epoch(c, old, h).await?;
+                sqlx::query(
+                    "UPDATE records SET value=? WHERE epoch=? AND store='batches' AND key=?",
+                )
+                .bind(serde_json::to_string(&b)?)
+                .bind(&h.epoch)
+                .bind(key)
+                .execute(&mut *c)
+                .await?;
+                return Ok(true);
+            }
             Import {
                 file,
                 sha256,
@@ -307,7 +351,7 @@ impl Action {
                 ensure!(
                     matches!(
                         store.as_str(),
-                        "workflows" | "webhooks" | "alerts_hub" | "rss" | "overrides"
+                        "workflows" | "webhooks" | "alerts_hub" | "rss" | "overrides" | "thumb"
                     ),
                     "forbidden store write"
                 );

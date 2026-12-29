@@ -246,6 +246,24 @@ pub async fn execute_observed(
     } else {
         graph.push_str(&format!(",scale={ow}:{oh},setsar=1"))
     }
+    let mut watermark = None;
+    if let Some(text) = opts["watermark_text"].as_str() {
+        ensure!(text.len() <= 512);
+        let mut f = tempfile::Builder::new().prefix("wm-").tempfile_in(dir)?;
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        let name = f
+            .path()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .context("watermark filename")?;
+        ensure!(
+            name.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        );
+        graph.push_str(&format!(",drawtext=textfile={name}:expansion=none:fontsize=22:fontcolor=white:x=w-tw-12:y=h-th-12"));
+        watermark = Some(f);
+    }
     if r.logo {
         c.args([
             "-protocol_whitelist",
@@ -351,6 +369,15 @@ pub async fn execute_observed(
         "-crf",
         &r.crf.to_string(),
     ]);
+    if let Some(args) = opts["mux_args"].as_array() {
+        let joined = args
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        crate::bot_preferences::mux(&joined)?;
+        c.args(joined.split_whitespace());
+    }
     match r.codec {
         Codec::Hevc => c.args([
             "-x265-params",
@@ -421,6 +448,7 @@ pub async fn execute_observed(
     )
     .await
     .context("encode")?;
+    drop(watermark);
     let elapsed = start.elapsed().as_millis();
     let post = probe(dir, "output.mp4", &mut gov).await?;
     let out = video(&post)?;
@@ -465,6 +493,16 @@ pub async fn execute_observed(
     }
     Ok(json!({"plan":p,"probe":post,"encode_ms":elapsed,"total_ms":start.elapsed().as_millis()}))
 }
+pub(crate) async fn duration(root: &Path) -> Result<f64> {
+    let doc = probe(root, "input", &mut Governor::default()).await?;
+    let value = doc["format"]["duration"]
+        .as_str()
+        .context("duration")?
+        .parse::<f64>()?;
+    ensure!(value.is_finite() && value > 0.);
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,6 +542,11 @@ pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
         opts.insert("codec".into(), json!("hevc"));
         opts.insert("height".into(), json!(720));
         opts.entry("crf").or_insert(json!(26));
+    }
+    for key in ["watermark_text", "mux_args"] {
+        if !meta[key].is_null() {
+            opts.insert(key.into(), meta[key].clone());
+        }
     }
     if !meta["subtitle_asset"].is_null() {
         for key in ["subtitle_asset", "subtitle_mode"] {

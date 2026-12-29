@@ -54,6 +54,13 @@ pub enum Request {
     },
     Check,
     Text(PeerRef, String),
+    Dismiss(PeerRef, i32),
+    Panel(PeerRef, String, Vec<(String, String)>),
+    Forward {
+        from: PeerRef,
+        to: PeerRef,
+        message: i32,
+    },
     AnswerCallback {
         query_id: i64,
         reply: String,
@@ -300,6 +307,56 @@ impl Transport for Telegram {
                     .await
                     .map_err(|_| anyhow::anyhow!("callback answer failed"))?
                         as i32
+                }
+                Request::Panel(peer, text, buttons) => {
+                    use grammers_client::message::{Button, InputMessage, ReplyMarkup};
+                    ensure!(
+                        text.len() <= 4096
+                            && (1..=16).contains(&buttons.len())
+                            && buttons
+                                .iter()
+                                .all(|(s, d)| s.len() <= 64 && (1..=64).contains(&d.len()))
+                    );
+                    let buttons = buttons
+                        .into_iter()
+                        .map(|(s, d)| Button::data(s, d))
+                        .collect::<Vec<_>>();
+                    c.send_message(
+                        peer,
+                        InputMessage::new()
+                            .text(text)
+                            .reply_markup(ReplyMarkup::from_buttons_col(&buttons)),
+                    )
+                    .await
+                    .map_err(|_| anyhow::anyhow!("panel failed"))?
+                    .id()
+                }
+                Request::Dismiss(peer, id) => {
+                    ensure!(id > 0);
+                    let messages = c
+                        .get_messages_by_id(peer, &[id])
+                        .await
+                        .map_err(|_| anyhow::anyhow!("message unavailable"))?;
+                    ensure!(
+                        messages
+                            .first()
+                            .and_then(Option::as_ref)
+                            .is_some_and(|m| m.outgoing() && m.peer_id() == peer.id)
+                    );
+                    c.delete_messages(peer, &[id])
+                        .await
+                        .map_err(|_| anyhow::anyhow!("dismiss failed"))? as i32
+                }
+                Request::Forward { from, to, message } => {
+                    ensure!(message > 0);
+                    c.forward_messages(to, &[message], from)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("forward failed"))?
+                        .into_iter()
+                        .next()
+                        .flatten()
+                        .ok_or_else(|| anyhow::anyhow!("message missing"))?
+                        .id()
                 }
                 Request::Text(peer, t) => {
                     ensure!(t.len() <= 4096);

@@ -44,7 +44,7 @@ fn safe_text(v: &Value) -> String {
     v.to_string().chars().take(3600).collect()
 }
 impl Actions<'_> {
-    async fn api(&mut self, path: &str, body: Value) -> Result<Value> {
+    pub(crate) async fn api(&mut self, path: &str, body: Value) -> Result<Value> {
         self.admin
             .run(
                 self.db,
@@ -77,6 +77,114 @@ impl Actions<'_> {
             .split_once(char::is_whitespace)
             .map_or((args, ""), |(a, b)| (a, b.trim()));
         let reply = match h {
+            "check" | "change" | "testcmd_cmd" | "reffmpeg" | "get_mux_args" | "set_mux_args"
+            | "window_cmd" | "spoiler_cmd" | "capfmt_cmd" | "auto_rename" | "v_auto_rename"
+            | "del_auto_rename" | "custom_rename" | "watermark_cmd" | "allowgroupenc"
+            | "filter_" | "vfilter" | "rmfilter" => self.prefs(h, args).await?,
+            "cleanname_cmd" if first == "test" => crate::bot_preferences::clean_name(rest),
+            "cleanname_cmd" => self.prefs("flag", &format!("cleanname {args}")).await?,
+            "discap" if matches!(first, "smart_remux" | "bloat_guard" | "hw_fallback") => {
+                self.setting(
+                    if first == "hw_fallback" {
+                        "hw_sw_fallback"
+                    } else {
+                        first
+                    },
+                    rest,
+                )
+                .await?
+            }
+            "discap" => self.prefs(h, args).await?,
+            "enleech" | "enleech2" => {
+                let urls = args.split_whitespace().collect::<Vec<_>>();
+                ensure!(!urls.is_empty() && urls.len() <= 100);
+                let result = self
+                    .api("/api/queue/enqueue_bulk", json!({"urls":urls}))
+                    .await?;
+                format!(
+                    "Queued {}. Skipped {}.",
+                    result["enqueued"], result["duplicates_skipped"]
+                )
+            }
+            "en_list" => {
+                let queue = ops::snapshot(self.db).await?;
+                let lines = queue
+                    .rows
+                    .iter()
+                    .filter(|r| r.source_kind == "torrent")
+                    .take(15)
+                    .map(|r| format!("{} {}", r.position, r.name))
+                    .collect::<Vec<_>>();
+                if lines.is_empty() {
+                    "No queued torrents.".into()
+                } else {
+                    lines.join("\n")
+                }
+            }
+            "en_anime" | "en_airing" => anime(args, h == "en_airing").await?,
+            "rss_handler" => self.rss(first, rest).await?,
+            "autorule_cmd" if first == "propose" => {
+                ensure!(rest.len() <= 4096);
+                crate::workflow::validate(&serde_json::from_str(rest)?)?;
+                self.admin.issue(
+                    "rule",
+                    rest,
+                    head.generation,
+                    &[("Apply", "ar_apply"), ("Cancel", "ar_cancel")],
+                );
+                "Apply validated workflow?".into()
+            }
+            "autorule_cmd" => {
+                let result = match first {
+                    "list" | "" => self.api("/api/workflows", json!({})).await?,
+                    "save" | "add" => {
+                        self.api("/api/workflows/save", serde_json::from_str(rest)?)
+                            .await?
+                    }
+                    "del" | "delete" => {
+                        self.api("/api/workflows/delete", json!({"id":rest}))
+                            .await?
+                    }
+                    "test" => {
+                        self.api("/api/workflows/dry_run", json!({"source":"queue"}))
+                            .await?
+                    }
+                    _ => anyhow::bail!("unknown rule operation"),
+                };
+                safe_text(&result)
+            }
+            "edit_batch" => self.batch("open", args).await?,
+            "enselect" => self.batch("select", args).await?,
+            "del_thumb" => {
+                crate::queue_admin::write_store(self.db, self.web, "thumb", &Value::Null)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("storage failure"))?;
+                "Thumbnail cleared.".into()
+            }
+            "clean" => {
+                ensure!(args == "confirm", "confirm removal");
+                let r = self
+                    .api(
+                        "/api/queue/clear_idle",
+                        json!({"confirm":true,"revision":head.generation}),
+                    )
+                    .await?;
+                format!("Removed {} pending jobs.", r["removed"])
+            }
+            "update2" => {
+                let url = "https://api.github.com/repos/Ammmae0x/Enc-v2/commits/main";
+                let response = crate::ingress::request(url, false, None).await?;
+                let data = crate::ingress::bounded(response, 1 << 20, false).await?;
+                let info: Value = serde_json::from_slice(&data)?;
+                let sha = info["sha"]
+                    .as_str()
+                    .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .context("invalid release")?;
+                format!(
+                    "Upstream {sha}. Running {}. Image replacement requires operator action.",
+                    crate::VERSION
+                )
+            }
             "version2" => format!("Enc-v3 {}", crate::VERSION),
             "dashboard_cmd" | "web_cmd" => self.web.lock().unwrap().origin(),
             "getlogs" => self.web.lock().unwrap().log_summary(),
@@ -222,7 +330,12 @@ impl Actions<'_> {
                     .await?;
                 format!("Cancelled at revision {}.", result["revision"])
             }
-            "preset_cmd" | "trim_cmd" | "tracks_cmd" => {
+            "preset_cmd" if args.is_empty() || args == "list" => {
+                ops::snapshot(self.db).await?.presets.join(", ")
+            }
+            "preset_cmd" if first == "use" => self.prefs("active_preset", rest).await?,
+            "preset_cmd" | "trim_cmd" | "tracks_cmd" | "ladder_cmd" | "en_rename"
+            | "hardsub_cmd" => {
                 let q = ops::snapshot(self.db).await?;
                 let row = q
                     .rows
@@ -233,6 +346,12 @@ impl Actions<'_> {
                         ensure!(self.web.lock().unwrap().has_preset(rest));
                         json!({"preset":rest})
                     }
+                    "ladder_cmd" => json!({"ladder":rest}),
+                    "en_rename" => {
+                        ensure!(!rest.is_empty());
+                        json!({"rename":rest})
+                    }
+                    "hardsub_cmd" => json!({"subtitle_mode":"hardsub"}),
                     "trim_cmd" => {
                         let (a, b) = rest.split_once(' ').context("time range")?;
                         json!({"trim_from":a.parse::<u32>()?,"trim_to":b.parse::<u32>()?})
@@ -257,7 +376,14 @@ impl Actions<'_> {
                 } else {
                     json!({"revision":head.generation,"action":first,"filters":{"q":rest}})
                 };
-                safe_text(&self.api("/api/queue/bulk", data).await?)
+                let result = self.api("/api/queue/bulk", data).await?;
+                if let Some(token) = result["review"].as_str() {
+                    self.admin.panel = vec![
+                        ("Apply".into(), format!("cfmy_{token}")),
+                        ("Cancel".into(), format!("cfmn_{token}")),
+                    ]
+                }
+                safe_text(&result)
             }
             "failed_cmd" => safe_text(&self.api("/api/quarantine", json!({})).await?["items"]),
             _ => return Ok(None),
@@ -270,7 +396,19 @@ pub(crate) fn button_action(data: &str) -> Option<(&'static str, String)> {
     let action = match data {
         "hlth_ref" => "health_cmd",
         "dsk_ref" => "disk_cmd",
-        "status" => "status",
+        "status" | "status 🙆" | "more" | "back" => "status",
+        "fail_list" | "fail_all" => "failed_cmd",
+        "pre_ref" => "preset_cmd",
+        "hst_rec" | "hst_main" | "hst_w_all" | "hst_chart_all" => "history_cmd",
+        "stats0" | "stats1" | "stats2" => "health_cmd",
+        _ if data.starts_with("pre_use_") => {
+            return Some(("preset_cmd", format!("use {}", &data[8..])));
+        }
+        _ if data.starts_with("hst_w_") || data.starts_with("hst_chart_") => {
+            return Some(("wrapped_cmd", data.rsplit('_').next()?.into()));
+        }
+        _ if data.starts_with("cfg_i_") || data.starts_with("cfg_tab_") => "settings_cmd",
+
         "qm_back" | "qm_open_1" => "listqueue",
         "ihelp" | "beck" | "icommands" => "help_",
         "cfg_tog_quiet_pipeline" => "quiet_cmd",
@@ -309,6 +447,109 @@ pub(crate) fn button_action(data: &str) -> Option<(&'static str, String)> {
     };
     Some((action, arg.to_owned()))
 }
+async fn anime(raw: &str, airing: bool) -> Result<String> {
+    let query = raw.trim();
+    ensure!(!query.is_empty() && query.len() <= 160);
+    let mut vars = json!({});
+    if let Some(id) = query.strip_prefix("-m ") {
+        vars["mal"] = json!(id.trim().parse::<u32>()?)
+    } else {
+        vars["title"] = json!(query)
+    }
+    let payload = json!({"query":"query($title:String,$mal:Int){ Media(search:$title,idMal:$mal,type:ANIME){title{romaji english} status episodes seasonYear nextAiringEpisode{episode airingAt}}}","variables":vars});
+    let url = crate::ingress::parse("https://graphql.anilist.co/")?;
+    let resp = crate::delivery::turbo::pinned(&url)
+        .await?
+        .post(url)
+        .timeout(std::time::Duration::from_secs(12))
+        .header("Content-Type", "application/json")
+        .body(payload.to_string())
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("catalog unavailable"))?;
+    ensure!(resp.status().is_success());
+    let body = crate::ingress::bounded(resp, 65536, false).await?;
+    let doc: Value = serde_json::from_slice(&body)?;
+    let item = &doc["data"]["Media"];
+    let title = item["title"]["romaji"].as_str().context("no results")?;
+    Ok(if airing {
+        format!(
+            "{title} · {} · next {}",
+            item["status"], item["nextAiringEpisode"]
+        )
+    } else {
+        format!(
+            "{title} · {} · {} episodes · {}",
+            item["seasonYear"], item["episodes"], item["status"]
+        )
+    })
+}
+impl Actions<'_> {
+    async fn rss(&mut self, op: &str, rest: &str) -> Result<String> {
+        let h = self.db.local.current().await?;
+        let mut feeds = logical_value(self.db, &h, "rss")
+            .await
+            .map_err(|_| anyhow::anyhow!("storage unavailable"))?
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if matches!(op, "list" | "") {
+            return Ok(format!(
+                "{} feeds: {}",
+                feeds.len(),
+                feeds.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if op == "check" {
+            let mut added = 0;
+            for (_, feed) in feeds
+                .iter()
+                .filter(|(k, f)| (rest.is_empty() || k.as_str() == rest) && f["paused"] != true)
+                .take(8)
+            {
+                let links = ops::poll(feed["link"].as_str().context("missing feed URL")?).await?;
+                if !links.is_empty() {
+                    let r = self
+                        .api(
+                            "/api/queue/enqueue_bulk",
+                            json!({"urls":links.into_iter().take(25).collect::<Vec<_>>()}),
+                        )
+                        .await?;
+                    added += r["enqueued"].as_u64().context("admission failed")?;
+                }
+            }
+            return Ok(format!("Queued {added} feed entries."));
+        }
+        let (name, url) = rest.split_once(' ').unwrap_or((rest, ""));
+        ensure!(
+            !name.is_empty()
+                && name.len() <= 48
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        );
+        match op {
+            "add" | "subscribe" => {
+                let u = crate::ingress::parse(url)?;
+                crate::ingress::resolve(&u).await?;
+                ensure!(feeds.len() < 64);
+                feeds.insert(name.into(), json!({"link":u.as_str(),"paused":false}));
+            }
+            "pause" | "resume" => {
+                let entry = feeds.get_mut(name).context("unknown feed")?;
+                ensure!(entry.is_object());
+                entry["paused"] = json!(op == "pause")
+            }
+            "delete" | "remove" | "unsubscribe" => ensure!(feeds.remove(name).is_some()),
+            _ => anyhow::bail!("unknown feed action"),
+        }
+        crate::queue_admin::write_store(self.db, self.web, "rss", &Value::Object(feeds))
+            .await
+            .map_err(|_| anyhow::anyhow!("save failed"))?;
+        Ok(format!("Saved feed changes for {name}."))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

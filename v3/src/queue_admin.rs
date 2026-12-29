@@ -34,6 +34,11 @@ struct Review {
 
 #[derive(Default)]
 pub struct QueueAdmin {
+    pub(crate) pending: Option<crate::bot_buttons::Pending>,
+    pub(crate) panel: Vec<(String, String)>,
+    pub shutdown: Option<bool>,
+    pub upload: Option<(String, tokio_util::sync::CancellationToken)>,
+    pub(crate) batch: Option<crate::bot_buttons::Batch>,
     reviews: BTreeMap<String, Review>,
 }
 
@@ -142,6 +147,16 @@ pub fn quarantine_view(head: &Manifest) -> Value {
 }
 
 impl QueueAdmin {
+    pub(crate) fn retract(&mut self, token: &str, actor: &str) -> bool {
+        if !self
+            .reviews
+            .get(token)
+            .is_some_and(|r| r.actor == actor && r.role == "owner")
+        {
+            return false;
+        }
+        self.reviews.remove(token).is_some()
+    }
     pub async fn restore_settings(db: &State, web: &Shared) -> Result<(), S> {
         let head = db.local.current().await.map_err(unavailable)?;
         let overrides = logical_value(db, &head, "overrides").await?;
@@ -1049,6 +1064,7 @@ impl QueueAdmin {
                 .filter(|a| (1..=100).contains(&a.len()))
                 .ok_or(S::BAD_GATEWAY)?
                 .iter()
+                .take(if data["first_ten"] == true { 10 } else { 100 })
                 .map(|v| v["url"].clone())
                 .collect()
         } else {

@@ -661,11 +661,28 @@ def _scaled_dimensions(chain: str, width: int, height: int) -> tuple[int | None,
     return w, h
 
 
+def _measured_uhd_downscale(chain: str) -> bool:
+    """Recognize the neutral-tested Lanczos/denoise 4K-to-720p filter path."""
+    from bot.utils.video_filters import _split_top_level_commas
+
+    parts = _split_top_level_commas(chain)
+    if len(parts) != 2 or parts[1] != "hqdn3d=1.2:1.2:4:4":
+        return False
+    scale = parts[0]
+    return (
+        scale.startswith("scale=")
+        and scale.endswith(":flags=lanczos")
+        and _scaled_dimensions(scale, 3840, 2160) == (1280, 720)
+    )
+
+
 def apply_cgroup_tune(
     cmd: Any,
     *,
     src_width: int = 0,
     src_height: int = 0,
+    src_codec: str | None = None,
+    src_fps: float | None = None,
     out_width: int | None = None,
     out_height: int | None = None,
     cgroup_mem_bytes: int | None = None,
@@ -827,6 +844,31 @@ def apply_cgroup_tune(
         if plan and plan.strict and 0 < mem_b <= 1024**3 and target_vcodec == "libx265"
         else vcpus
     )
+    # On a two-core, one-GiB host, a measured 8-bit 4K H.264 -> 720p
+    # Lanczos/denoise path spends less CPU time and memory with one automatic
+    # input decoder thread. Keep all encoder/WPP/rate-control options intact;
+    # do not generalize to higher frame rates, other codecs or filter graphs.
+    if (
+        plan and plan.strict and plan.reason == "codec_or_resolution"
+        and 0 < mem_b <= 1024**3 and cpu_budget == 2.0 and vcpus == 2
+        and target_vcodec == "libx265" and plan.pools == 1
+        and src_width == 3840 and src_height == 2160
+        and src_codec == "h264" and pix_fmt == "yuv420p" and bit_depth == 8
+        and type(src_fps) in (int, float) and 23.9 <= src_fps <= 30
+        and out_pix_fmt == "yuv420p10le" and has_vf and not has_fc
+        and explicit_size is None and len(chains) == 1
+        and (out_width, out_height) in ((None, None), (1280, 720))
+        and _measured_uhd_downscale(chains[0])
+        and len(input_indices) == 1 and first_in_idx is not None
+        and not any(
+            str(t).lower() == "-c"
+            or str(t).lower().startswith(("-hwaccel", "-c:v", "-codec", "-vcodec", "-c="))
+            for t in tokens[ff_idx + 1:first_in_idx]
+        )
+        and "://" not in tokens[first_in_idx + 1]
+        and os.path.isfile(tokens[first_in_idx + 1])
+    ):
+        decoder_threads = 1
     decoder_insert_positions = []
     if bound_decoder:
         input_start = ff_idx + 1

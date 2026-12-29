@@ -442,10 +442,13 @@ existing x265 recipe when the AV1 quality or file size is unacceptable.
 For a direct sample comparison against the exact active template, use
 `/abtest current av1_railway720_hq_lowmem av1_railway720_fast --dur 15`
 on a test video while the worker is idle. The report shows the signed
-sample SSIM, speed and size changes versus `current`, and identifies
-alternatives that were not worse on all three sampled metrics. The
-SSIM/MB leader is an efficiency score, not a recommendation to sacrifice
-fidelity. The samples use bounded resources and do not reproduce every
+sample SSIM, speed and size changes versus `current`, plus the worst
+SSIM change across matching source windows. A candidate can only match
+the baseline if every aligned window, mean SSIM, speed and size is at
+least as good. Missing or unequal sample spans do not qualify. This
+reuses the existing quality measurements without another FFmpeg pass.
+The SSIM/MB leader is an efficiency score, not a recommendation to
+sacrifice fidelity. The samples use bounded resources and do not reproduce every
 full-job runtime transform; the report does not apply a preset automatically.
 
 For the separately measured 1080p BT.709 HEVC 10-bit source near 30fps,
@@ -471,6 +474,13 @@ larger than x265 and two of 150 samples lost more than two points.
 P9/38 LP1 took 76.1s, 7.25 MB, mean VMAF 94.87 on the 60s fixture,
 but 15 of 300 sampled frames lost over two points. Neither is a
 universal quality-equivalent replacement; retain x265 when necessary.
+A separate low-contrast 12s neutral fractal HEVC10 fixture illustrates why
+the average is insufficient. P8/38 mini-GOP16 LP1 took 22.2s versus 34.3s
+for x265 and produced 1.18 MB versus 1.20 MB. Mean VMAF was 88.19 versus
+87.51, but 9 of 60 paired samples lost more than two VMAF points.
+P8/40 took 20.7s and produced 0.98 MB, yet 10 of 60 samples lost more
+than two points. These tests do not support a blanket CRF increase or
+automatic fidelity-equivalent replacement.
 For the verified near-30fps BT.709 1080p HEVC10 source, Media Inspector
 offers HQ lower RAM as the quality-oriented option and Fast as the
 speed-focused alternative, with the adverse size/per-frame findings shown

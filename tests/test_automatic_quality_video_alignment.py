@@ -127,3 +127,16 @@ async def test_clamped_quality_windows_reuse_score_with_original_weighting(monke
 
     assert comparison.await_count == 2
     assert result == {"ssim": 0.8, "psnr": 26.0}
+
+
+async def test_optional_quality_windows_reuse_aligned_scores_without_extra_runs(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(quality_utils, "probe_media_profile", AsyncMock(return_value={"duration": 6}))
+    comparison = AsyncMock(side_effect=["SSIM All:0.90 PSNR average:30", "SSIM All:0.75 PSNR average:24"])
+    monkeypatch.setattr(quality_utils, "run", comparison)
+
+    result = await quality_utils.metrics("source", "output", 6, include_windows=True)
+    assert comparison.await_count == 2
+    assert result == {"ssim": 0.8, "psnr": 26.0,
+                      "ssim_windows": ((0.9, 5.0, 0.9), (1.0, 5.0, 0.75))}

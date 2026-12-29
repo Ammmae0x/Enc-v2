@@ -362,7 +362,17 @@ async def crf_delta(cmd, out, d, rate, settings=None, *, start_time=0.0):
     return min(upper, 2) if ratio > high else 0
 
 
-def _preset_sample_summary(samples, *, length, current_requested):
+def _aligned_window_delta(current, candidate):
+    """Worst SSIM delta only when exactly the same source spans were measured."""
+    if not current or not candidate or len(current) != len(candidate):
+        return None
+    if any(a[:2] != b[:2] or not math.isfinite(a[2]) or not math.isfinite(b[2])
+           for a, b in zip(current, candidate)):
+        return None
+    return min(b[2] - a[2] for a, b in zip(current, candidate))
+
+
+def _preset_sample_summary(samples, *, length, current_requested, window_scores=None):
     """Describe measured tradeoffs without recommending a codec from size alone."""
     _, leader = max(
         enumerate(samples),
@@ -372,12 +382,12 @@ def _preset_sample_summary(samples, *, length, current_requested):
         ),
     )
     lines = ["SSIM/MB leader · " + leader[0] + " (efficiency only)"]
-    current = next((row for row in samples if row[0] == "current"), None)
-    if current is not None:
-        _, fidelity, speed, rate = current
+    current_index = next((i for i, row in enumerate(samples) if row[0] == "current"), None)
+    if current_index is not None:
+        _, fidelity, speed, rate = samples[current_index]
         lines.append("Vs current sample · ΔSSIM · Speed · Size")
         matches = []
-        for name, score, sample_speed, sample_rate in samples:
+        for i, (name, score, sample_speed, sample_rate) in enumerate(samples):
             if name == "current":
                 continue
             lines.append(
@@ -385,12 +395,26 @@ def _preset_sample_summary(samples, *, length, current_requested):
                 f"{(sample_speed / speed - 1) * 100:+.1f}% · "
                 f"{(sample_rate / rate - 1) * 100:+.1f}%"
             )
-            if score >= fidelity and sample_speed >= speed and sample_rate <= rate:
+            comparable = score >= fidelity
+            if window_scores is not None:
+                delta = _aligned_window_delta(window_scores[current_index], window_scores[i])
+                if delta is None:
+                    lines.append(f"{name} · aligned windows unavailable")
+                else:
+                    lines.append(f"{name} · worst window ΔSSIM {delta:+.6f}")
+                comparable = comparable and delta is not None and delta >= 0
+            if comparable and sample_speed >= speed and sample_rate <= rate:
                 matches.append(name)
-        if matches:
-            lines.append("Not worse on all three sample metrics · " + ", ".join(matches))
+        if window_scores is None:
+            label = "all three sample metrics"
+            success = "Not worse on all three sample metrics"
         else:
-            lines.append("No alternative matched all three sample metrics.")
+            label = "all aligned sample windows, speed and size"
+            success = "Not worse across aligned sample windows, speed and size"
+        if matches:
+            lines.append(success + " · " + ", ".join(matches))
+        else:
+            lines.append("No alternative matched " + label + ".")
     elif current_requested:
         lines.append("Current sample unavailable; no baseline deltas.")
     lines.append("Limited sample with bounded resources, not a full encode or every-frame fidelity test.")
@@ -437,6 +461,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         raise ValueError("Missing clip duration")
     rows = []
     samples = []
+    window_scores = []
     for i, preset in enumerate(presets):
         out = str(tmp / f"test-{i}.mkv")
         try:
@@ -446,7 +471,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
             before = time.monotonic()
             rate = await sample(args, out, out, 0, length)
             speed = length / max(0.001, time.monotonic() - before)
-            score = await metrics(str(clip), out, length)
+            score = await metrics(str(clip), out, length, include_windows=True)
             if (not math.isfinite(rate) or rate <= 0 or score.get("ssim") is None
                     or not math.isfinite(score["ssim"])):
                 raise ValueError("Empty comparison sample")
@@ -456,6 +481,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         finally:
             await file_io(Path(out).unlink, missing_ok=True)
         samples.append((preset["name"], score["ssim"], speed, rate))
+        window_scores.append(score.get("ssim_windows"))
         rows.append(
             [
                 preset["name"],
@@ -470,7 +496,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
     table = ["Preset · SSIM · Speed · kb/s · Full MB"]
     table.extend(" · ".join(row) for row in rows)
     table.extend(_preset_sample_summary(
-        samples, length=length,
+        samples, length=length, window_scores=window_scores,
         current_requested=any(preset["name"] == "current" for preset in presets),
     ))
     return "\n".join(table)

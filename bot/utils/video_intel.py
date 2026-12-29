@@ -8,7 +8,7 @@ from pathlib import Path
 from bot.utils import media_sampling as sampling
 from bot.utils.content_classifier import RULES, detect
 from bot.utils.media_profile import parse_ffprobe_payload, probe_media_profile, visual_track_seek_window
-from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
+from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command, software_crf_upper_bound
 
 LOG = logging.getLogger(__name__)
 MP4 = {".mp4", ".mov", ".m4v"}
@@ -552,7 +552,11 @@ def transform(cmd, out, p, s, info):
             )
             quality = _extract_numeric_crf(a)
             if delta and quality and quality[0] == "-crf":
-                a = replace_crf_in_command(a, max(0, min(51, quality[1] + delta)))
+                quality_codec = option(
+                    a, "-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0", "-c", "-codec"
+                )
+                ceiling = software_crf_upper_bound(quality_codec)
+                a = replace_crf_in_command(a, max(0, min(ceiling, quality[1] + delta)))
         if (
             s["smart_low_bitrate_bypass"]
             and alternate is None

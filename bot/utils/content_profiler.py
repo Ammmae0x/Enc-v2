@@ -140,7 +140,7 @@ def decide(
     tuned=False,
 ):
     """Return a new command, whether video was copied, and a safe fixed-format reason."""
-    from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
+    from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command, software_crf_upper_bound
     from bot.workers.encoders.encode_fallback import (
         _codec_family,
         maybe_prepare_smart_remux,
@@ -234,7 +234,8 @@ def decide(
             if profile.classification == "HIGH_COMPLEXITY" or profile.bppf < 0.025
             else int(profile.classification == "LOW_COMPLEXITY")
         )
-        if delta and crf and crf[0] == "-crf" and 1 <= crf[1] + delta <= 51:
+        ceiling = software_crf_upper_bound(targets[0])
+        if delta and crf and crf[0] == "-crf" and 1 <= crf[1] + delta <= ceiling:
             return (
                 replace_crf_in_command(cmd, crf[1] + delta),
                 False,

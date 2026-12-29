@@ -536,6 +536,15 @@ def _extract_numeric_crf(cmd: Any) -> tuple[str, float] | None:
     return None
 
 
+def software_crf_upper_bound(vcodec: str) -> int:
+    """Native software CRF range, not the narrower adaptive policy ceiling.
+
+    SVT-AV1 and libaom both expose a 63 maximum. Keep the historical
+    51 bound for other encoders rather than guessing hardware ranges.
+    """
+    return 63 if str(vcodec).lower() in {"libsvtav1", "libaom-av1"} else 51
+
+
 def _max_crf_ceiling_for_codec(vcodec: str) -> float:
     low = str(vcodec or "").lower()
     if "svtav1" in low or "libaom" in low or "av1" in low:

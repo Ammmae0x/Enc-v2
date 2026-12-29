@@ -89,3 +89,20 @@ async def test_local_motion(tmp_path):
         check=True,
     )
     assert await cp.sample_motion(path, {"duration": 3}) == 0
+
+
+@pytest.mark.parametrize(("codec", "crf", "motion", "expected"), [
+    ("libsvtav1", 55, 0, 56),
+    ("libsvtav1", 55, 28, 54),
+    ("libsvtav1", 62, 0, 63),
+    ("libsvtav1", 63, 0, 63),
+    ("libaom-av1", 55, 0, 56),
+    ("libx265", 51, 0, 51),
+])
+def test_content_tuning_software_av1_crf_range(codec, crf, motion, expected):
+    p = cp.profile_source(dict(META, vbitrate_bps=5500000), motion=motion)
+    cmd = [*CMD]
+    cmd[4], cmd[6] = codec, str(crf)
+    result, copied, _ = cp.decide(cmd, META, p, {"auto_content_tune": True})
+    assert not copied and result[6] == str(expected)
+    assert cmd[6] == str(crf)

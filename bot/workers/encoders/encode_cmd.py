@@ -794,6 +794,17 @@ def apply_cgroup_tune(
         if out_width is None and out_height is None:
             if len(chains) == 1:
                 out_width, out_height = _scaled_dimensions(chains[0], src_width, src_height)
+                # The measured 1080p-to-720p SVT path uses a dimension-
+                # preserving denoiser. Recognize only that exact chain so
+                # the AV1 governor can budget the actual encoder surfaces.
+                if (
+                    target_vcodec == "libsvtav1" and cpu_budget == 2.0
+                    and 0 < mem_b <= 1024**3
+                    and (src_width, src_height) == (1920, 1080)
+                    and (out_width, out_height) == (None, None)
+                    and _measured_720p_downscale(chains[0], src_width, src_height)
+                ):
+                    out_width, out_height = 1280, 720
             # Do not lose a larger known intermediate scale when an output
             # size is appended. Use the greater surface for the estimate.
             if explicit_size and explicit_size[0] * explicit_size[1] >= (out_width or 0) * (out_height or 0):
@@ -802,9 +813,22 @@ def apply_cgroup_tune(
             fmt = re.search(r"(?:^|,)format=(?:pix_fmts=)?(\w+)", chains[0])
             if fmt:
                 out_pix_fmt = fmt[1]
+        av1_presets = [
+            tokens[i + 1] for i in range(last_in_end, len(tokens) - 1)
+            if tokens[i] == "-preset"
+        ] if target_vcodec == "libsvtav1" else []
+        av1_private_preset = svt_idx is not None and any(
+            part.partition("=")[0].strip().lower().replace("_", "-") in ("preset", "enc-mode")
+            for part in tokens[svt_idx + 1].split(":")
+        )
+        av1_preset = 8 if av1_presets == ["8"] and not av1_private_preset and not any(
+            t.startswith(("-preset:", "-preset=", "-svtav1-params:", "-svtav1-params="))
+            for t in tokens[last_in_end:]
+        ) else None
         plan = plan_launch(
             memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth,
             out_width=out_width, out_height=out_height, out_pix_fmt=out_pix_fmt,
+            encoder_preset=av1_preset,
         )
     if plan:
         ultra_low_ram = plan.strict

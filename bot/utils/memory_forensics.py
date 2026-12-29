@@ -73,15 +73,21 @@ def start_tracemalloc(*, nframe: int = 5, ttl_s: float = TRACEMALLOC_DEFAULT_TTL
         _cancel_tm_timer_locked()
         if tracemalloc.is_tracing():
             tracemalloc.stop()
-        tracemalloc.start(frames)
-        _tm_nframe = frames
-        _tm_baseline = tracemalloc.take_snapshot()
-        _tm_started_at = time.time()
-        _tm_deadline_mono = time.monotonic() + ttl
-        timer = threading.Timer(ttl, _auto_stop_tracemalloc)
-        timer.daemon = True
-        timer.start()
-        _tm_timer = timer
+        try:
+            tracemalloc.start(frames)
+            _tm_nframe = frames
+            _tm_baseline = tracemalloc.take_snapshot()
+            _tm_started_at = time.time()
+            _tm_deadline_mono = time.monotonic() + ttl
+            timer = threading.Timer(ttl, _auto_stop_tracemalloc)
+            timer.daemon = True
+            _tm_timer = timer
+            timer.start()
+        except BaseException:
+            # Snapshot allocation or timer startup can fail under memory
+            # pressure. Don't leave tracing enabled without a working TTL.
+            _stop_tracemalloc_locked()
+            raise
         return {
             "ok": True,
             "tracing": True,

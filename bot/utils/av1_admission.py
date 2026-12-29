@@ -5,8 +5,9 @@ from __future__ import annotations
 def native_uhd_av1_block_reason(cmd, profile, memory):
     """Return a reason only for an identified native 4K 10-bit SVT launch.
 
-    The Railway-pinned SVT-AV1 4.3 build exceeded 1.2 GiB process RSS at
-    preset 6/8 even with LP1, low lookahead and 3 hierarchical levels. Do
+    The Railway-pinned SVT-AV1 4.3 build exceeded 1 GiB process RSS at
+    presets 6/8/9 even with LP1, low lookahead and 3 hierarchical levels.
+    Both landscape and portrait 4K P10 were clamped internally to P9. Do
     not infer output dimensions from complex/unknown filters or override
     custom encoder private parameters. This is a configuration preflight,
     not a report of an actual OOM.
@@ -41,7 +42,9 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
 
     if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
         return None
-    if values("-preset") not in (["6"], ["8"]) or values("-pix_fmt") != ["yuv420p10le"]:
+    native_presets = (["6"], ["8"], ["9"], ["10"])
+    preset = values("-preset")
+    if preset not in native_presets or values("-pix_fmt") != ["yuv420p10le"]:
         return None
     if any(t.startswith(("-preset:", "-preset=", "-pix_fmt:", "-pix_fmt=",
                          "-c:v=", "-codec:v=", "-vcodec=", "-c:v:1",
@@ -67,12 +70,22 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
     if filters:
         from bot.utils.video_filters import _split_top_level_commas
 
-        # These filters preserve the picture geometry; any scale/crop/
-        # pad or unknown filter is deliberately left to its own policy.
+        # A ladder rung can explicitly scale a UHD source to its own
+        # native height (e.g. scale=-2:2160). That is still native UHD,
+        # not a downscale. Recognize only one predictable native scale;
+        # leave actual downscales, crop/pad and unknown filters alone.
         dimension_preserving = {"hqdn3d", "setsar", "setdar", "fps", "format", "setpts", "hflip", "vflip"}
-        if not all(part.strip().partition("=")[0] in dimension_preserving
-                   for part in _split_top_level_commas(filters[0])):
-            return None
+        geometry_filters = [
+            part.strip() for part in _split_top_level_commas(filters[0])
+            if part.strip().partition("=")[0] not in dimension_preserving
+        ]
+        if geometry_filters:
+            from bot.workers.encoders.encode_cmd import _scaled_dimensions
+
+            if len(geometry_filters) != 1 or _scaled_dimensions(
+                geometry_filters[0], width, height
+            ) != (width, height):
+                return None
 
     svt_opts = values("-svtav1-params")
     if len(svt_opts) > 1 or any(t.startswith(("-svtav1-params:", "-svtav1-params=")) for t in after):
@@ -92,7 +105,7 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
                 return None
 
     return (
-        "Native 4K 10-bit SVT-AV1 preset 6/8 exceeds the measured memory "
+        f"Native 4K 10-bit SVT-AV1 preset {preset[0]} exceeds the measured memory "
         "budget of a 1 GiB container. Choose a 720p AV1 preset "
         "(av1_railway720 or av1_railway720_hq) or a "
         "larger memory limit. No codec or resolution was changed."

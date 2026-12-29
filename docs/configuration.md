@@ -267,6 +267,10 @@ not the whole Railway cgroup; keep room for the bot and other work.
 | Same | AV1 P8/40 LP2 | 166.5s | 19.31 | 498 | 95.95 |
 | Same | AV1 P9/38 LP1 | 220.6s | 22.11 | 270 | 95.79 |
 | Same | AV1 P9/38 LP2 | 149.6s | 22.11 | 401 | 95.79 |
+| 1080p H.264 8-bit, mixed scenes 36s | x265 reference | 47.1s | 2.26 | 383 | 94.23 |
+| Same | AV1 P8/40 LP1 (Balanced) | 38.7s | 1.73 | 352 | 95.18 |
+| Same | AV1 P9/38 LP2 (Fast) | 26.5s | 1.89 | 360 | 94.84 |
+| Same | AV1 P8/38 LP1 (HQ) | 41.3s | 2.12 | 351 | 95.41 |
 | 4K HEVC 8-bit, 60s | x265 reference | 158.1s | 4.55 | 480 | 95.18 |
 | Same | AV1 P9/38 LP1 | 151.9s | 3.03 | 371 | 95.90 |
 | Same | AV1 P9/38 LP2 | 225.9s | 3.03 | 514 | 95.90 |
@@ -284,6 +288,13 @@ headroom and source-dependent tradeoffs rather than treating P9 as universally f
 were higher than the reference, but SSIM was slightly lower in some cases.
 In the 180s P9 test, 14 of 150 sampled frames lost more than one VMAF point
 versus x265, none lost more than two; the P8/40 test had no decline above one.
+The mixed 36s dark/detail/screen fixture had 3/180 paired losses above two
+for P9/38, 2/180 for P8/40, and none above two for P8/38. Mean VMAF alone
+is not assurance of equivalent detail in every scene.
+Research-only P9/37 LP1 on that same mixed fixture finished in 28.9s, 2.12MB,
+mean VMAF 95.01, with one paired frame below −2. P9/36 LP1 (29.0s, 2.37MB,
+mean 95.20) had none below −2 but was larger than x265. Neither trial replaces
+a stock preset; independent sources need validation.
 In each of the two 4K tests, the 150 sampled frames had no AV1 VMAF score
 more than one point below the reference at the same frame. This does not
 prove visually identical output. On a separate 8s high-FPS synthetic clip,

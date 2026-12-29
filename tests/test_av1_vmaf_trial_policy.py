@@ -1,0 +1,60 @@
+"""Pure policy and conversion tests for the opt-in AV1 trial."""
+import shlex
+import unittest
+
+from bot.utils.av1_trial import (
+    TRIAL_NAME,
+    TRIAL_TEMPLATE,
+    build_reference_hevc_fallback,
+    is_trial_template,
+    source_qualifies,
+)
+from bot.utils.av1_admission import measured_scaled_av1_floor
+
+
+HD = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p",
+      "bit_depth": 8, "fps": 30.0, "rotation": 0,
+      "is_hdr": False, "field_order": "progressive"}
+
+
+class TestTrialPolicy(unittest.TestCase):
+    def test_exact_opt_in_and_source_recognizer(self):
+        self.assertTrue(is_trial_template(TRIAL_NAME, TRIAL_TEMPLATE))
+        self.assertFalse(is_trial_template(TRIAL_NAME, TRIAL_TEMPLATE.replace("43", "42")))
+        self.assertFalse(is_trial_template("custom", TRIAL_TEMPLATE))
+        self.assertTrue(source_qualifies(HD))
+        for changes in ({"vcodec": "hevc"}, {"fps": 60.0}, {"rotation": 90}, {"is_hdr": True},
+                        {"width": 3840, "height": 2160}, {"bit_depth": 10}):
+            with self.subTest(changes=changes):
+                self.assertFalse(source_qualifies(dict(HD, **changes)))
+        self.assertFalse(source_qualifies(None))
+
+    def test_late_hevc_conversion_preserves_maps_and_filters(self):
+        original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))
+        original[-2:-2] = ["-g", "120", "-metadata", "title=Neutral", "-map_metadata", "-1"]
+        original_copy = original.copy()
+        self.assertIsNone(measured_scaled_av1_floor(original, HD))
+        result = build_reference_hevc_fallback(original, HD)
+        self.assertEqual(original, original_copy)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[result.index("-c:v") + 1], "libx265")
+        self.assertEqual(result[result.index("-crf") + 1], "28")
+        self.assertEqual(result[result.index("-preset") + 1], "fast")
+        self.assertNotIn("-svtav1-params", result)
+        self.assertEqual(result[result.index("-pix_fmt") + 1], "yuv420p10le")
+        self.assertEqual(result[result.index("-vf") + 1], original[original.index("-vf") + 1])
+        self.assertEqual(result[result.index("-x265-params") + 1],
+                         "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0")
+        for flag in ("-map", "-c:a", "-b:a", "-vbr", "-ac", "-g", "-metadata", "-map_metadata"):
+            self.assertEqual([result[i+1] for i, t in enumerate(result[:-1]) if t == flag],
+                             [original[i+1] for i, t in enumerate(original[:-1]) if t == flag])
+        self.assertEqual(result[-2:], original[-2:])
+
+    def test_unknown_command_not_rewritten(self):
+        for extra in (["-c:v:1", "libsvtav1"], ["-map", "0:V:0"],
+                      ["-b:v", "1M"], ["-crf", "30"], ["-pix_fmt:v", "yuv420p"]):
+            with self.subTest(extra=extra):
+                cmd = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))
+                cmd[-2:-2] = extra
+                self.assertIsNone(build_reference_hevc_fallback(cmd, HD))
+        self.assertIsNone(build_reference_hevc_fallback(TRIAL_TEMPLATE, HD))

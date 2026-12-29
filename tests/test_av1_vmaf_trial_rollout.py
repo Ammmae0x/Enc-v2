@@ -1,0 +1,124 @@
+"""Integration regressions for source selection, late fallback and trial hold."""
+from contextlib import asynccontextmanager
+import shlex
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from bot.utils import telemetry
+from bot.utils.av1_trial import TRIAL_FLOOR, TRIAL_NAME, TRIAL_TEMPLATE
+from bot.utils.preset_utils import BUILTIN_PRESETS
+from bot.workers.auto import transcode_encode_exec as execution
+from bot.workers.downloaders import dl_helpers
+
+
+HD = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p",
+      "bit_depth": 8, "fps": 30.0, "rotation": 0, "is_hdr": False}
+
+
+def ctx(name=TRIAL_NAME, template=TRIAL_TEMPLATE):
+    return SimpleNamespace(_job_preset_name=name, nani=template, _pre_cmd=template,
+                           decisions={}, _qmeta_job={}, resume_without_message=False,
+                           dl="neutral.mkv", queue_id="q", is_batch=False)
+
+
+def argv():
+    return shlex.split(TRIAL_TEMPLATE.format("neutral.mkv", "out.mkv"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source,ladder,eligible", [(HD, False, True),
+    (dict(HD, vcodec="hevc"), False, False), (None, False, False),
+    (HD, True, False)])
+async def test_source_selection_before_encode(source, ladder, eligible):
+    job = ctx()
+    job._pre_cmd = None
+    job._qmeta_job = {"ladder": [720, 480]} if ladder else {}
+    probe = AsyncMock(return_value=source)
+    await execution._select_vmaf_trial_template(job, probe)
+    assert job.decisions["av1_trial_choice"] == ("av1" if eligible else "hevc")
+    assert job.nani == (TRIAL_TEMPLATE if eligible else BUILTIN_PRESETS["hevc720_railway"]["command"])
+    assert job._pre_cmd == (None if eligible else job.nani)
+    if ladder:
+        probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_custom_preset_is_not_reinterpreted():
+    modified = TRIAL_TEMPLATE.replace("43", "42")
+    job = ctx(template=modified)
+    probe = AsyncMock(side_effect=AssertionError("not a trial"))
+    await execution._select_vmaf_trial_template(job, probe)
+    assert job.nani == modified and "av1_trial_choice" not in job.decisions
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_final_recipe_guard_and_governor(monkeypatch):
+    job = ctx()
+    job.decisions["av1_trial_choice"] = "av1"
+    governor = Mock(side_effect=lambda cmd, **kwargs: (cmd, None))
+    monkeypatch.setattr(execution.tc, "apply_cgroup_tune", governor)
+    exact = argv()
+    assert await execution._ensure_vmaf_trial_command(job, exact, HD) == exact
+    governor.assert_not_called()
+    changed = argv()
+    changed[-2:-2] = ["-g", "120"]
+    result = await execution._ensure_vmaf_trial_command(job, changed, HD)
+    assert result[result.index("-c:v") + 1] == "libx265"
+    assert result[result.index("-g") + 1] == "120"
+    assert job.decisions["av1_trial_choice"] == "hevc"
+    governor.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_unknown_final_recipe_never_launches(monkeypatch):
+    job = ctx()
+    job.decisions["av1_trial_choice"] = "av1"
+    deferred = AsyncMock()
+    monkeypatch.setattr(execution, "_defer_measured_av1", deferred)
+    changed = argv()
+    changed[-2:-2] = ["-map", "0:V:0"]
+    assert await execution._ensure_vmaf_trial_command(job, changed, HD) is None
+    deferred.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch):
+    job = ctx()
+    job.decisions["av1_trial_choice"] = "av1"
+    samples = []
+    def memory(**kwargs):
+        samples.append(kwargs)
+        return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+                "effective_limit_bytes": 1024**3, "available_bytes": TRIAL_FLOOR + 1024**2}
+    held = []
+    @asynccontextmanager
+    async def hold(qid):
+        held.append(qid)
+        try:
+            yield
+        finally:
+            held.pop()
+    monkeypatch.setattr(telemetry, "read_container_memory", memory)
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    async with execution._admit_measured_av1(job, argv(), HD) as admitted:
+        assert admitted == argv() and held == ["q"]
+    assert not held and len(samples) == 2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,eligible", [(TRIAL_NAME, True), (TRIAL_NAME, False), ("hevc720_railway", False)])
+async def test_early_selection_before_decisions_initialized(name, eligible):
+    job = ctx(name=name)
+    job.decisions = None
+    probe = AsyncMock(return_value=HD if eligible else None)
+    choice = await execution._select_vmaf_trial_template(job, probe)
+    assert job.decisions is None
+    if name != TRIAL_NAME:
+        assert choice == {}
+        probe.assert_not_awaited()
+    else:
+        assert choice["av1_trial_choice"] == ("av1" if eligible else "hevc")
+        assert job.nani == (TRIAL_TEMPLATE if eligible else BUILTIN_PRESETS["hevc720_railway"]["command"])

@@ -220,6 +220,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     LOG.warning("Low SSIM %.4f for %s", info["ssim"], out)
     if (
         not s["auto_quality_retry"]
+        or info.get("quality_retry_skipped")
         or not isinstance(cmd, list)
         or out not in cmd
         or "-pass" in cmd
@@ -241,6 +242,9 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
         )
         if value >= info.get("retry_last_crf", crf[1]):
             break
+        attempt_keys = ("quality_retry", "quality_attempts", "retry_last_crf",
+                        "retry_old_ssim", "retry_old_crf")
+        previous_attempt = {k: info[k] for k in attempt_keys if k in info}
         info.update(
             quality_retry=True, quality_attempts=index + 1, retry_last_crf=value
         )
@@ -250,7 +254,17 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
             candidate = str(Path(tmp) / Path(out).name)
             args = replace_crf_in_command(cmd, value)
             args[args.index(out)] = candidate
-            await execute(args, candidate)
+            started = await execute(args, candidate)
+            if started is False:
+                # The admission callback declined before allocating an
+                # encoder. Restore previous attempt counters/quality.
+                for key in attempt_keys:
+                    if key in previous_attempt:
+                        info[key] = previous_attempt[key]
+                    else:
+                        info.pop(key, None)
+                info.setdefault("quality_retry_skipped", "admission")
+                return
             if info.get("retry_cancelled"):
                 return
             valid, reason = await sanity(candidate, d, info.get("need_audio"), reference=out)
@@ -327,11 +341,11 @@ async def min_ssim_guard(
         out,
     )
 
-    if info.get("quality_retry") or info.get("quality_guard_attempted"):
+    if info.get("quality_retry") or info.get("quality_guard_attempted") or info.get("quality_retry_skipped"):
         return {
             "triggered": True,
             "retried": False,
-            "reason": "already_retried",
+            "reason": "admission" if info.get("quality_retry_skipped") else "already_retried",
             "ssim": float(initial_ssim),
             "below_threshold": True,
         }
@@ -421,7 +435,13 @@ async def min_ssim_guard(
         candidate = str(Path(tmp) / Path(out).name)
         args = replace_crf_in_command(cmd, new_crf)
         args[args.index(out)] = candidate
-        await execute(args, candidate)
+        started = await execute(args, candidate)
+        if started is False:
+            info.setdefault("quality_retry_skipped", "admission")
+            return {
+                "triggered": True, "retried": False, "reason": "admission",
+                "ssim": float(initial_ssim), "below_threshold": True,
+            }
         if info.get("retry_cancelled"):
             return {"triggered": True, "retried": True, "cancelled": True}
         valid, reason = await sanity(candidate, d, info.get("need_audio"), reference=out)

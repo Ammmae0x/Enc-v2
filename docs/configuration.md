@@ -342,7 +342,30 @@ lost more than one point, but output grew to 1.83 MB. P8/40 with strength
 1 and default PSNR tuning took 19.7s, 1.05 MB, mean 93.73, and no losses
 above two points; P8/42 with strength 1 produced 0.87 MB, mean 93.53,
 but one of 144 samples lost more than two points. These are source-specific
-research candidates, not new stock presets.
+research candidates, not new stock presets. A separate 12s low-contrast
+fractal fixture at 24fps contradicted this result: P8/40, P8/41 and P8/42
+with boost strength 1 each lost more than two VMAF points in 20 of 96
+paired samples versus x265. Do not enable Variance Boost globally.
+
+The same difficult 24fps fixture was used to test P7 (mini-GOP 16,
+LP1). At CRF32 the file was 7.1% smaller than x265 and mean VMAF rose
+from 87.31 to 88.05, but 10 of 96 paired samples lost more than two
+points. CRF30 still had nine such losses and was 28% larger than x265.
+P7/38 on the separate 24s 30fps fractal fixture took 55.7s versus 73.9s
+for x265, but produced 6.66 MB versus 5.93 MB, with 50 of 240 paired
+losses over two points. Slower presets are not a reliable universal
+fidelity fix at the same size.
+
+SVT tune 5 (VMAF) was tested on an 18s neutral 1080p30 mixed-contrast
+fixture. The pinned encoder explicitly applies unsharp masking in this
+mode. At P8/40, mini-GOP 16 and LP1, ordinary mean VMAF rose from
+94.36 (x265) to 96.16, but enhancement-neutral VMAF NEG rose only from
+93.06 to 93.22; 16 of 180 paired NEG samples lost more than two points,
+and PSNR-Y and SSIM were lower. At CRF38 with tune 5, NEG was 93.77,
+but the output was 9.25% larger than x265 with ten such paired losses.
+Use [VMAF NEG](https://github.com/Netflix/vmaf/blob/master/resource/doc/models_v0.md#disabling-enhancement-gain-neg-mode)
+alongside independent fidelity metrics when enhancement is involved.
+Do not add tune 5 as a default based on ordinary VMAF alone.
 
 The HQ lower-memory option is measured against the existing HQ recipe,
 not a promise of equivalent quality to x265. In separate 18s motion,
@@ -378,6 +401,15 @@ prove visually identical output. On a separate 8s high-FPS synthetic clip,
 P8/44 had a higher average VMAF but seven of 240 sampled frames lost more
 than two points, so no automatic high-FPS quality change is recommended.
 Screen-content tradeoffs also need separate measurements.
+
+Start with HQ lower RAM for the measured 1080p30 source family when
+fidelity is important, or compare Balanced and Fast when file size
+and speed matter more. For the measured UHD HEVC 8-bit source, use the
+dedicated UHD8 profile and keep its lower decoder/thread budget. Run
+`/crftest -profile av1_railway720_hq_lowmem 38` to estimate sample speed
+and size without applying the preset. Sample projections are not
+measurements of fidelity; review representative scenes and retain the
+existing x265 recipe when the AV1 quality or file size is unacceptable.
 
 The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
 about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,

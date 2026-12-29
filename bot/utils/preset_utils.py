@@ -18,6 +18,7 @@ from typing import Any
 
 from bot import config_lock, ffmpeg_file
 from bot.config import _bot, conf
+from bot.utils.av1_trial import TRIAL_NAME, TRIAL_TEMPLATE
 from bot.utils.bot_utils import atomic_write_bytes, atomic_write_text
 from bot.utils.ui_utils import html_escape, ui_button
 
@@ -50,6 +51,10 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
     "svtav1": {
         "command": 'ffmpeg -i "{}" -c:v libsvtav1 -preset 6 -crf 28 -pix_fmt yuv420p10le -map 0:V -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "High-efficiency 10-bit SVT-AV1 preset",
+    },
+    TRIAL_NAME: {
+        "command": TRIAL_TEMPLATE,
+        "description": "Opt-in AV1 VMAF trial for measured 1080p30 H.264 SDR; HEVC reference fallback otherwise (sharpening tradeoff)",
     },
     "av1_railway720": {
         "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 40 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',

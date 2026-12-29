@@ -83,3 +83,18 @@ A subsequent local host was substantially faster, so elapsed time must be compar
 | P9 Q36 tune4 QP compression strength 3 | 17.916 | 23.788 | 286,220 | 2,643,393 | 94.673389 | .998622 | 67 | 12 |
 
 Tune2 (SSIM) with Q34–37 was rejected for lower mean VMAF and SSIM, even when Q34 generated a larger output. Holding CRF at 36 while compressing the temporal-layer QP scale made the files much smaller but increased the number of weak frames (49, 56 and 67 vs 41). A matched-size experiment can reinvest those byte savings at lower CRF rather than mistaking reduced bitrate for a fidelity gain. No admission/preset changes are justified by these data.
+
+## Matched-size temporal-layer experiments
+
+Lowering CRF while compressing the temporal-layer QP scale reinvests the initial byte savings. The same 720-frame test source, filtered reference and decoded timestamps were used. Fractional CRF was set via the private SVT parameter string and verified in the encoder configuration log. These are not admitted runtime recipes.
+
+| Recipe (P9 tune4) | Encode s | CPU s | Peak KiB | Bytes | Mean VMAF | Mean SSIM | Loss >2 frames | Negative VMAF 1s windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Q35 QPC1 | 18.423 | 23.823 | 283,116 | 3,430,290 | 95.112217 | .998752 | 37 | 6 |
+| Q34 QPC2 | 18.528 | 23.835 | 283,136 | 3,550,162 | 95.180115 | .998781 | 32 | 2 |
+| Q33 QPC3 | 19.029 | 24.541 | 282,396 | 3,680,221 | 95.253029 | .998812 | 28 | 1 |
+| Q34.25 QPC2 | 19.388 | 25.188 | 284,784 | 3,454,639 | 95.104685 | .998765 | 36 | 6 |
+| Q33.75 QPC3 | 17.474 | 22.866 | 283,280 | 3,386,771 | 95.070392 | .998758 | 34 | 7 |
+| Q33.5 QPC3 | 18.320 | 24.019 | 285,064 | 3,482,139 | 95.150897 | .998780 | 30 | 5 |
+
+Q33.5/QPC3 is a useful near-size-match candidate (0.65% larger, 30 vs 41 weak frames versus the earlier plain Q36 trial; minimum VMAF delta -4.351 instead of -7.067). Q33/QPC3 has stronger quality tails but is 6.4% larger than the x265 reference, outside the matched-size target. P9 Q36 tune4 requests with explicit sharpness 0 and 3 were **ignored** by the pinned encoder, whose actual logged sharpness stayed 7; both reproduced the baseline P9 Q36 bytes and full-frame metrics. A claimed setting change without checking the effective encoder log is not evidence. The 90s independent Q33.5 candidate must still be validated. None of these short variants yet passes strict framewise fidelity.

@@ -107,3 +107,18 @@ async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch):
     async with execution._admit_measured_av1(job, argv(), HD) as admitted:
         assert admitted == argv() and held == ["q"]
     assert not held and len(samples) == 2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,eligible", [(TRIAL_NAME, True), (TRIAL_NAME, False), ("hevc720_railway", False)])
+async def test_early_selection_before_decisions_initialized(name, eligible):
+    job = ctx(name=name)
+    job.decisions = None
+    probe = AsyncMock(return_value=HD if eligible else None)
+    choice = await execution._select_vmaf_trial_template(job, probe)
+    assert job.decisions is None
+    if name != TRIAL_NAME:
+        assert choice == {}
+        probe.assert_not_awaited()
+    else:
+        assert choice["av1_trial_choice"] == ("av1" if eligible else "hevc")
+        assert job.nani == (TRIAL_TEMPLATE if eligible else BUILTIN_PRESETS["hevc720_railway"]["command"])

@@ -37,11 +37,25 @@ async def test_p1_a1_prefetch_ownership_and_cancel_on_clearqueue(tmp_path, monke
     (tmp_path / "downloads").mkdir()
 
     blocker = asyncio.Event()
+    started = asyncio.Event()
     temp_file = tmp_path / "downloads" / "next_ep.mkv.temp"
     temp_file.write_bytes(b"partial")
 
     async def slow_download(*args, **kwargs):
-        await blocker.wait()
+        started.set()
+        try:
+            await blocker.wait()
+        except asyncio.CancelledError:
+            # Simulate a downloader releasing resources asynchronously.
+            # A timer independent of asyncio.sleep also remains active
+            # while the command's own sleep is mocked.
+            cleaned = asyncio.Event()
+            handle = asyncio.get_running_loop().call_later(0.05, cleaned.set)
+            try:
+                await cleaned.wait()
+            finally:
+                handle.cancel()
+            raise
         return str(tmp_path / "downloads" / "next_ep.mkv")
 
     k_active = (-1001, 1)
@@ -53,7 +67,7 @@ async def test_p1_a1_prefetch_ownership_and_cancel_on_clearqueue(tmp_path, monke
     with patch("bot.workers.downloaders.dl_helpers.pyro.download_media", side_effect=slow_download):
         task = await dl_helpers.download2("downloads/next_ep.mkv", "file_id_2", target_qid=k_target)
         assert task is not None
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(started.wait(), timeout=2)
         assert not task.done()
 
         # Non-matching key must NOT cancel k_target's prefetch
@@ -68,8 +82,10 @@ async def test_p1_a1_prefetch_ownership_and_cancel_on_clearqueue(tmp_path, monke
              patch("bot.workers.handlers.queue.asyncio.sleep", AsyncMock()):
             await queue_handler.clearqueue(ev, "1", None)
 
-        await asyncio.sleep(0.02)
-        assert task.cancelled() or task.done()
+        # Cancellation is asynchronous; wait for the original task to
+        # settle without cancelling it ourselves on a timeout.
+        done, pending = await asyncio.wait({task}, timeout=2)
+        assert done == {task} and not pending
         assert not temp_file.exists()
         assert _bot.cached is False
     _bot.queue.clear()

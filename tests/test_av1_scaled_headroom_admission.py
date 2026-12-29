@@ -505,3 +505,61 @@ def test_output_fps_override_does_not_receive_p9_boost_at_measured_headroom():
     assert actual[actual.index("-r") + 1] == "60"
     assert actual[actual.index("-crf") + 1] == "38"
     assert actual[actual.index("-preset") + 1] == "9"
+
+
+@pytest.mark.parametrize(("lp", "decoder", "floor"), [(1, 1, 640), (1, 2, 704),
+                                                      (2, 1, 896), (2, 2, 896)])
+def test_measured_uhd_av1_source_admission_distinguishes_decoder_cost(lp, decoder, floor):
+    profile = dict(UHD, vcodec="av1", fps=30)
+    cmd = command(lp, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    cmd[cmd.index("-threads:v") + 1] = str(decoder)
+    before = cmd.copy()
+    assert measured_scaled_av1_floor(cmd, profile) == floor * MIB
+    if lp == 2:
+        reduced = lower_measured_av1_parallelism(cmd, profile)
+        assert reduced is not None
+        assert measured_scaled_av1_floor(reduced, profile) == (640 if decoder == 1 else 704) * MIB
+        assert reduced[reduced.index("-threads:v") + 1] == str(decoder)
+        assert reduced[reduced.index("-crf") + 1] == "38"
+    assert cmd == before
+
+
+@pytest.mark.parametrize("profile", [
+    dict(HD, vcodec="av1"),
+    dict(UHD, vcodec="av1", fps=24),
+    dict(UHD, vcodec="av1", pix_fmt="yuv420p10le", bit_depth=10),
+    dict(PORTRAIT_UHD, vcodec="av1"),
+])
+def test_unmeasured_av1_input_geometry_or_cadence_keeps_generic_policy(profile):
+    cmd = command(1, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    assert measured_scaled_av1_floor(cmd, profile) is None
+
+
+def test_av1_source_does_not_infer_other_crfs_or_presets():
+    profile = dict(UHD, vcodec="av1", fps=30)
+    cmd = command(1, 38)
+    assert measured_scaled_av1_floor(cmd, profile) is None  # P8 not measured
+    cmd[cmd.index("-preset") + 1] = "9"
+    cmd[cmd.index("-crf") + 1] = "40"
+    assert measured_scaled_av1_floor(cmd, profile) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("decoder", "available", "floor"), [(1, 650, 640), (2, 710, 704)])
+async def test_av1_uhd_late_lp_reduction_respects_explicit_decoder(monkeypatch, decoder, available, floor):
+    ctx = context()
+    profile = dict(UHD, vcodec="av1", fps=30)
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    cmd[cmd.index("-threads:v") + 1] = str(decoder)
+    samples = [memory(895), memory(available)]
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: samples.pop(0))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        async with execution._admit_measured_av1(ctx, cmd, profile) as admitted:
+            assert admitted == lower_measured_av1_parallelism(cmd, profile)
+            assert admitted[admitted.index("-threads:v") + 1] == str(decoder)
+        assert ctx.decisions["ram_minimum_bytes"] == floor * MIB
+        assert ctx.decisions["ram_lp"] == 1

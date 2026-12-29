@@ -302,6 +302,14 @@ P8/44 had a higher average VMAF but seven of 240 sampled frames lost more
 than two points, so no automatic high-FPS quality change is recommended.
 Screen-content tradeoffs also need separate measurements.
 
+The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
+about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,
+with identical packets and timestamps over 60s. One decoder thread was
+slower (94.4s vs 86.1s), so its benefit is reduced RAM, not speed. The
+headroom preflight accounts for this exact source/decoder choice and
+keeps LP2 conservative; it does not rewrite explicitly selected decoder
+threads or infer behavior for other AV1 source formats.
+
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
 
 ### Content profiling

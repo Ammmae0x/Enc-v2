@@ -345,3 +345,16 @@ On slow45, requesting LA4/H4 at LP2 (instead of LA8) gives 21.774s CPU35.420s pe
 LP1 H3/LA8 on the positive slow45 control: 27.283s CPU32.390s peak267,432KiB; exactly the same 8,676,472-byte packet fingerprint `6cab2660b706020eaad1adf5c69703b8ced8722c30e4636d1ea991ffacb37598`, metrics and all1,080 PTS as LP2 H3. Compared to earlier LP1 H4 repeat, size 1.47% smaller, aggregate quality slightly improved, still positive per-second windows vs x265, but about 5.9% slower in separate runs. Peak modestly lower than H4 repeat, within run variation; LP1 still far lower peak than LP2 H3. Candidate remains source-scoped/neutral-only. Independent 36s motion and 90s H2648 H3 tests in progress; do not assume this positive control transfers to other content.
 
 Independent H3 LP1 Q36 checks complete. Native HEVC10 motion36: 26.534s CPU31.197s peak267,668KiB, bytes9,238,816 (+1.60% vs x265), VMAF96.701475 SSIM.998649, 50 weak frames vs H4's 43, negative windows1/30/7; reject. H2648 1080p30 90s: 74.348s CPU99.001s peak279,600KiB, bytes12,237,756 (-3.26% vs x265), VMAF95.058219 SSIM.998796, 123 weak vs H4's136, minimum VMAF delta -7.422, negative windows13/25/13; improves size and some temporal tails but still fails strict fidelity. All PTS align. H3 is not a universal upgrade; the sole positive slow45 result cannot authorize a profile expansion. LA4/H3/DEC1 variants do not justify lowering existing LP2 headroom. No production change.
+
+### Reproducible exact-equivalence benchmark
+
+Added standalone `docs/research/research_av1_lp_matrix.py` plus five offline unit cases (42 total research tests pass locally; exact draft file readback). It requires verified source and FFmpeg/ffprobe hashes, known duration ≤120s and CFR24/30 checked by source decoded cadence, bounded scratch capacity/temporary output, serial LP1/LP2 encodes with process-group cleanup on timeout, then packet SHA fingerprints, selected stream metadata including codec extradata hash, and decoded frame MD5 records. It performs no quality extrapolation, network, bot setting or runtime admission. Source/bitstream equivalence is a local research property and does not authorize a preset or memory tier. Example on a generated/verified neutral fixture:
+
+```sh
+python3 docs/research/research_av1_lp_matrix.py neutral.mkv \\
+  --source-sha256 <verified_source_sha> --ffmpeg /path/to/ffmpeg \\
+  --ffmpeg-sha256 <verified_ffmpeg_sha> --ffprobe /path/to/ffprobe \\
+  --ffprobe-sha256 <verified_ffprobe_sha> --duration 45 --fps 24 --temp-root /tmp
+``
+
+Actual CLI paired repeat on slow45 on two lab CPUs: LP1 26.073s CPU31.096s peak275,444KiB; LP2 21.015s CPU34.534s peak389,432KiB. Both video packet signatures match previous `c104aa1e...`, bytes8,805,577, complete selected stream metadata/extradata SHA-256 match, and all1,080 decoded frame timestamp/hash records match (fingerprint `b3c899f46a6c8f26aa94e1c92459080ef755926d7f7dc695f5ce16ec44906b22`). The tool reports exact video equivalence, not whole-container hash identity. Wall time −19.4%, peak +~111.3MiB. The varying peak across repeated LP2 runs further argues against selecting a floor from the lowest observation. All temporary outputs cleaned. Hosted CI separately checked; no merge or deployment.

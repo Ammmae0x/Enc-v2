@@ -49,7 +49,7 @@ HEVC10_30 = dict(SOURCE, vcodec="hevc", pix_fmt="yuv420p10le",
                   bit_depth=10, fps=30)
 
 
-@pytest.mark.parametrize("lookahead", [0, 4])
+@pytest.mark.parametrize("lookahead", range(8))
 @pytest.mark.parametrize("threads", ["1", "2"])
 def test_measured_native_h3_low_lookahead_is_unsafe(lookahead, threads):
     cmd = native_low_lookahead_command(lookahead, threads=threads)
@@ -68,7 +68,7 @@ def test_measured_native_h3_low_lookahead_is_unsafe(lookahead, threads):
     (native_low_lookahead_command(4, "-r", "60"), HEVC10_30),
     (native_low_lookahead_command(4, "-crf", "40"), HEVC10_30),
     (native_low_lookahead_command(4, "-b:v", "1000k"), HEVC10_30),
-    (native_low_lookahead_command(2), HEVC10_30),
+    (native_low_lookahead_command(2, "-crf", "39"), HEVC10_30),
 ])
 def test_low_lookahead_guard_does_not_guess_unmeasured_paths(cmd, profile):
     assert native_uhd_av1_block_reason(cmd, profile, MEMORY) is None

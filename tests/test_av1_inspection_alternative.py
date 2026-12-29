@@ -126,6 +126,10 @@ def test_hd_advice_separates_measured_speed_compression_and_fidelity_choices():
     assert choices["av1_railway720_hq_lowmem"]["crf"] == 38
     assert "versus ordinary HQ" in choices["av1_railway720_hq_lowmem"]["comparison"]
     assert "not a guarantee versus x265" in choices["av1_railway720_hq_lowmem"]["comparison"]
+    lowmem = choices["av1_railway720_hq_lowmem"]["comparison"]
+    assert "180s mixed" in lowmem and "46% less time" in lowmem and "7% smaller" in lowmem
+    assert "158 MiB" in lowmem and "LP2" in lowmem and "5% less time" in lowmem
+    assert "one of 900" in lowmem and "lost >2 VMAF points" in lowmem
     assert "not a production prediction" in info["caveat"]
 
 

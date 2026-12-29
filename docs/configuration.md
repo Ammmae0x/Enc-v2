@@ -383,6 +383,31 @@ substantial per-frame losses versus x265 and was larger than x265.
 The new opt-in profile retains the existing measured HQ headroom floors
 (512 MiB LP1, 704 MiB LP2) only for the recognized P8/38 1080p30 H.264
 path, with no relaxation of memory safety or automatic preset switches.
+
+On a separate 180s mixed-contrast 1080p30 H.264 fixture, x265 took
+384.5s, 25.45 MB, mean VMAF 94.54 and about 380 MiB peak child RSS.
+HQ lower-memory P8/38 H4 LP1 took 209.3s, 23.65 MB, mean VMAF 95.56
+and 287 MiB peak child RSS; LP2 took 220.4s and 445 MiB with the same
+file size and all 900 paired metric values. LP1 used about 158 MiB less
+peak RSS than LP2 and took 5% less time on this fixture. Per-second
+child RSS medians after the first 20% showed no rising trend over
+the remaining test (LP1 about 271→269 MiB; LP2 about 425→420 MiB).
+Against x265, LP1 took 46% less time, saved 7% file size, and had
+one of 900 paired VMAF losses over two points; mean SSIM was slightly
+lower. This is a three-minute local process measurement, not an
+hours-long or full-container RAM guarantee. LP2 was marginally faster
+on the previous 60s mixed test, so more parallelism is not a universal
+speed improvement.
+
+A separate 24s neutral 1080p30 H.264 matrix held HQ lower-memory P8/38,
+H4, LP1 and every quality/filter option constant while varying only
+decoder/filter thread counts (2/2, 1/2, 2/1, 1/1). All four output files
+had the same 3.18 MB size and identical video packet data and timestamps
+(SHA-256, 720 packets). Decoder1/filter2 took 30.2s versus 31.3s at
+decoder2/filter2; peak child RSS was 278 vs 287 MiB. Decoder2/filter1
+was slower at 33.7s. These are one-source results, not sufficient to
+rewrite the stock or user-selected thread settings globally.
+
 In the 60s portrait test, P8/40 LP1 and LP2 had identical packet data and
 timestamps; LP2 saved only 2.3s with about 84 MiB higher peak child RSS.
 None of the 150 sampled frames lost more than one VMAF point versus x265.

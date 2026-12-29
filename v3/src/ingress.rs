@@ -449,6 +449,68 @@ fn validate_range(start: u64, end: u64, total: u64, actual: &str, bytes: usize) 
     );
     Ok(())
 }
+pub async fn sample_media(raw: &str, output: &mut tokio::fs::File) -> Result<u64> {
+    const LIMIT: u64 = 8 << 20;
+    let head = request(raw, true, None).await?;
+    let size = head
+        .content_length()
+        .or_else(|| {
+            head.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|s| s.to_str().ok()?.parse().ok())
+        })
+        .unwrap_or(0);
+    let tag = head
+        .headers()
+        .get(header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.starts_with('"') && v.ends_with('"'));
+    if size > LIMIT
+        && size <= (1 << 40)
+        && head
+            .headers()
+            .get(header::ACCEPT_RANGES)
+            .is_some_and(|v| v == "bytes")
+        && let Some(tag) = tag
+    {
+        let tail = (size - LIMIT).max(LIMIT);
+        for (from, to) in [(0, LIMIT - 1), (tail, size - 1)] {
+            let r = request(raw, false, Some((from, to, tag))).await?;
+            ensure!(
+                r.headers().get(header::ETAG).is_some_and(|v| v == tag),
+                "entity changed"
+            );
+            let range = r
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .context("range response")?
+                .to_str()?
+                .to_owned();
+            let data = bounded(r, LIMIT as usize, from == 0).await?;
+            validate_range(from, to, size, &range, data.len())?;
+            output.write_all(&data).await?;
+        }
+    } else {
+        let mut response = request(raw, false, None).await?;
+        let mut remaining = LIMIT as usize;
+        let mut sniff = Vec::new();
+        while remaining != 0 {
+            let Some(chunk) = response.chunk().await? else {
+                break;
+            };
+            let take = chunk.len().min(remaining);
+            let prefix = take.min((131072usize).saturating_sub(sniff.len()));
+            sniff.extend_from_slice(&chunk[..prefix]);
+            output.write_all(&chunk[..take]).await?;
+            remaining -= take;
+        }
+        ensure!(remaining < LIMIT as usize, "empty sample");
+        check_body(&sniff, true)?;
+    }
+    output.flush().await?;
+    Ok(size)
+}
+
 const CHUNK: u64 = 1024 * 1024;
 async fn download(url: &Url, out: &mut tokio::fs::File, cap: u64) -> Result<u64> {
     let raw = url.as_str();

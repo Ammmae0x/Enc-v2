@@ -14,6 +14,7 @@ pub struct Control {
     pub active: Option<String>,
     pub uploads: Vec<String>,
     pub paused: bool,
+    pub pause_until: Option<f64>,
     pub draining: bool,
     pub pause_after_current: bool,
     pub maintenance: bool,
@@ -382,6 +383,7 @@ pub async fn choose(
 ) -> Result<Option<Pick>> {
     if ctrl.draining
         || ctrl.paused
+        || ctrl.pause_until.is_some_and(|deadline| deadline > now)
         || ctrl.maintenance
         || ctrl.abtest
         || ctrl.pause_after_current

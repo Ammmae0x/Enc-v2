@@ -150,6 +150,13 @@ pub struct QueueRequest {
 }
 
 #[derive(Clone)]
+struct BackupRequest {
+    command: crate::queue_admin::Command,
+    content_type: String,
+    payload: Bytes,
+}
+
+#[derive(Clone)]
 struct MediaRequest {
     media: crate::media_control::MediaControl,
     path: String,
@@ -200,6 +207,9 @@ impl Web {
     }
     pub fn set_queue_writer(&mut self, writer: mpsc::Sender<QueueRequest>) {
         self.queue_writer = Some(writer);
+    }
+    pub(crate) fn wrapped_enabled(&self) -> bool {
+        self.catalog.wrapped_enabled()
     }
     pub(crate) fn adaptive_mode(&self) -> String {
         self.catalog.adaptive_mode()
@@ -416,6 +426,44 @@ impl Web {
             };
             return Ok(([("content-type", mime)], asset(file).ok_or(S::NOT_FOUND)?).into_response());
         }
+        if matches!(
+            p,
+            "/api/backup/download" | "/api/backup/restore" | "/api/queue/upload_aux"
+        ) {
+            let command = crate::queue_admin::Command {
+                path: p.into(),
+                body: V::Null,
+                actor: sid.clone(),
+                role,
+                owner: self.access.owner,
+            };
+            let mut deferred = Response::new(axum::body::Body::empty());
+            if p.ends_with("restore") || p.ends_with("upload_aux") {
+                if h.contains_key("content-encoding") {
+                    return Err(S::UNSUPPORTED_MEDIA_TYPE);
+                }
+                let content_type = one(h, "content-type").ok_or(S::UNSUPPORTED_MEDIA_TYPE)?;
+                if !content_type.starts_with("multipart/form-data;") {
+                    return Err(S::UNSUPPORTED_MEDIA_TYPE);
+                }
+                if self.queue_writer.is_none() {
+                    return Err(S::SERVICE_UNAVAILABLE);
+                }
+                deferred.extensions_mut().insert(BackupRequest {
+                    command,
+                    content_type: content_type.into(),
+                    payload: Bytes::copy_from_slice(body),
+                });
+            } else {
+                if self.queue_writer.is_none() {
+                    return Err(S::SERVICE_UNAVAILABLE);
+                }
+                deferred
+                    .extensions_mut()
+                    .insert(QueueWrite::Managed(command));
+            }
+            return Ok(deferred);
+        }
         let q: BTreeMap<String, String> =
             url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
                 .into_owned()
@@ -443,6 +491,7 @@ impl Web {
                 | "/api/encode/pause"
                 | "/api/encode/resume"
                 | "/api/encode/cancel"
+                | "/api/queue/probe_url"
         ) {
             let mut deferred = Response::new(axum::body::Body::empty());
             deferred.extensions_mut().insert(MediaRequest {
@@ -452,6 +501,47 @@ impl Web {
                 body: data,
             });
             return Ok(deferred);
+        }
+        if let Some(id) = p.strip_prefix("/api/history/storyboard/") {
+            if !crate::reports::storyboard_id(id) {
+                return Err(S::BAD_REQUEST);
+            }
+            if !self.catalog.storyboard_enabled() {
+                return Err(S::NOT_FOUND);
+            }
+            let mut deferred = Response::new(axum::body::Body::empty());
+            deferred.extensions_mut().insert(MediaRequest {
+                media: self.media(),
+                path: "storyboard".into(),
+                query: q,
+                body: json!(id),
+            });
+            return Ok(deferred);
+        }
+        if matches!(p, "/api/wrapped" | "/api/wrapped.png") {
+            let period = q.get("period").map(String::as_str).unwrap_or("weekly");
+            let hide = q.get("hide_filename").is_some_and(|v| v == "1");
+            if self.queue_writer.is_some() {
+                let action = QueueWrite::Managed(crate::queue_admin::Command {
+                    path: p.into(),
+                    body: json!({"period":period,"hide":hide}),
+                    actor: sid.clone(),
+                    role,
+                    owner: self.access.owner,
+                });
+                let mut deferred = Response::new(axum::body::Body::empty());
+                deferred.extensions_mut().insert(action);
+                return Ok(deferred);
+            }
+            let stats = crate::reports::wrapped(
+                period,
+                now as f64,
+                &V::Null,
+                self.wrapped_enabled(),
+                &V::Null,
+                hide,
+            );
+            return report_response(p, stats);
         }
         if crate::queue_admin::managed_path(p, write) {
             if self.queue_writer.is_some() {
@@ -564,10 +654,30 @@ async fn dispatch(
     };
     let mut response = match result {
         Ok(mut response) => match response.extensions_mut().remove::<QueueWrite>() {
-            Some(action) => durable_write(writer, action).await,
+            Some(action) => durable_write(writer, action, uri.path()).await,
             None => match response.extensions_mut().remove::<MediaRequest>() {
                 Some(request) => media_request(request).await,
-                None => response,
+                None => match response.extensions_mut().remove::<BackupRequest>() {
+                    Some(request) => {
+                        match multipart_fields(uri.path(), &request.content_type, request.payload)
+                            .await
+                        {
+                            Ok(fields) => {
+                                durable_write(
+                                    writer,
+                                    QueueWrite::Managed(crate::queue_admin::Command {
+                                        body: fields,
+                                        ..request.command
+                                    }),
+                                    uri.path(),
+                                )
+                                .await
+                            }
+                            Err(status) => status.into_response(),
+                        }
+                    }
+                    None => response,
+                },
             },
         },
         Err(status) => (status, Json(json!({"error":status.canonical_reason()}))).into_response(),
@@ -604,8 +714,24 @@ async fn dispatch(
     }
     response
 }
+async fn multipart_fields(path: &str, content_type: &str, payload: Bytes) -> Result<V, S> {
+    if path == "/api/queue/upload_aux" {
+        crate::subtitle_upload::multipart(content_type, payload).await
+    } else {
+        crate::backup::multipart(content_type, payload).await
+    }
+}
+
 async fn media_request(request: MediaRequest) -> Response {
     let result = match request.path.as_str() {
+        "storyboard" => crate::reports::storyboard(request.body.as_str().unwrap_or_default())
+            .await
+            .map(|jpeg| ([("content-type", "image/jpeg")], jpeg).into_response())
+            .map_err(|_| S::SERVICE_UNAVAILABLE),
+        "/api/queue/probe_url" => crate::inspect_media::probe_request(&request.body)
+            .await
+            .map(|data| Json(data).into_response())
+            .map_err(|_| S::BAD_REQUEST),
         "/api/encode/preview" => request.media.preview(&request.query).await,
         "/api/encode/compare" => request
             .media
@@ -621,12 +747,50 @@ async fn media_request(request: MediaRequest) -> Response {
     result.unwrap_or_else(|status| status.into_response())
 }
 
-async fn durable_write(writer: Option<mpsc::Sender<QueueRequest>>, action: QueueWrite) -> Response {
+fn report_response(path: &str, value: V) -> Result<Response, S> {
+    if path == "/api/backup/download" {
+        let bytes = crate::backup::gzip(&value)?;
+        let mut response = (
+            [
+                ("content-type", "application/gzip"),
+                (
+                    "content-disposition",
+                    "attachment; filename=enc-v3-queue.json.gz",
+                ),
+            ],
+            bytes,
+        )
+            .into_response();
+        if let Some(warnings) = value["export_warnings"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+        {
+            response.headers_mut().insert(
+                "x-backup-warnings",
+                warnings.len().to_string().parse().expect("header"),
+            );
+        }
+        Ok(response)
+    } else if path == "/api/wrapped.png" {
+        let bytes = crate::reports::png(&value).map_err(|_| S::SERVICE_UNAVAILABLE)?;
+        Ok(([("content-type", "image/png")], bytes).into_response())
+    } else {
+        Ok(Json(value).into_response())
+    }
+}
+
+async fn durable_write(
+    writer: Option<mpsc::Sender<QueueRequest>>,
+    action: QueueWrite,
+    path: &str,
+) -> Response {
     if let Some(writer) = writer {
         let (reply, result) = oneshot::channel();
         if writer.try_send(QueueRequest { action, reply }).is_ok() {
             return match result.await {
-                Ok(Ok(body)) => Json(body).into_response(),
+                Ok(Ok(body)) => {
+                    report_response(path, body).unwrap_or_else(|status| status.into_response())
+                }
                 Ok(Err(status)) => status.into_response(),
                 Err(_) => S::SERVICE_UNAVAILABLE.into_response(),
             };
@@ -637,6 +801,15 @@ async fn durable_write(writer: Option<mpsc::Sender<QueueRequest>>, action: Queue
 
 pub fn app(web: Shared) -> Router {
     Router::new()
+        .route(
+            "/api/backup/restore",
+            axum::routing::post(dispatch).layer(DefaultBodyLimit::max(8 << 20)),
+        )
+        .route(
+            "/api/queue/upload_aux",
+            axum::routing::post(dispatch)
+                .layer(DefaultBodyLimit::max(crate::subtitle_upload::LIMIT + 32768)),
+        )
         .fallback(dispatch)
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .with_state(web)

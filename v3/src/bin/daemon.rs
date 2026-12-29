@@ -66,6 +66,7 @@ async fn main() -> Result<()> {
     let (telegram, quit, runner) = Telegram::disconnected(session.clone(), 1);
     let task = tokio::spawn(runner);
     let dispatch = Dispatch::new("_m1", "FixtureBot");
+    let effects = enc_v3::bot_effects::Effects::new("_m1", "FixtureBot", 101);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
     let (tx, mut rx) = mpsc::channel::<String>(8);
@@ -146,6 +147,18 @@ async fn main() -> Result<()> {
             }
             line=rx.recv()=>match line{None=>break,Some(s)=>s}
         };
+        if let Some(text) = line.strip_prefix("telegram ") {
+            let reply = effects.command(&mut db, &web, &mut admin, 101, text).await;
+            println!(
+                "{}",
+                match reply {
+                    Ok(Some(reply)) => json!({"reply":reply}),
+                    Ok(None) => json!({"error":"unimplemented"}),
+                    Err(_) => json!({"error":"rejected"}),
+                }
+            );
+            continue;
+        }
         let h = db.local.current().await?;
         let handler = dispatch.command(&line).unwrap_or("unknown");
         let args = line.split_once(' ').map_or("", |(_, args)| args);
@@ -265,6 +278,9 @@ async fn allow_queue_writes(
                 | "/api/encode/pause"
                 | "/api/encode/resume"
                 | "/api/encode/cancel"
+                | "/api/backup/restore"
+                | "/api/queue/upload_aux"
+                | "/api/queue/probe_url"
         ) || enc_v3::queue_admin::managed_path(req.uri().path(), true))
     {
         return next.run(req).await;

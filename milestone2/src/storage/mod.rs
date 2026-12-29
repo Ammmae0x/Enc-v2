@@ -217,7 +217,12 @@ impl State {
                     &self.local.readers,
                     &next,
                     &old,
-                    matches!(action, crate::queue::mutations::Action::Import { .. }),
+                    matches!(
+                        action,
+                        crate::queue::mutations::Action::Import { .. }
+                            | crate::queue::mutations::Action::ReplaceStore { .. }
+                            | crate::queue::mutations::Action::UserAccess { .. }
+                    ),
                 )
                 .await?;
         }

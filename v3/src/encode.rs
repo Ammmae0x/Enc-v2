@@ -223,7 +223,41 @@ pub async fn execute_observed(
         ]);
         graph.push_str("[base];[base][1:v]overlay=W-w-8:H-h-8");
     }
-    if r.subtitles {
+    let attached = options
+        .map(|options| crate::subtitle_upload::materialize(dir, options))
+        .transpose()?
+        .flatten();
+    if let Some(sub) = &attached {
+        let filename = sub
+            .file
+            .file_name()
+            .and_then(|f| f.to_str())
+            .context("subtitle name")?;
+        // tempfile generates this basename. Check its character set before
+        // using it in a filter expression.
+        ensure!(
+            filename
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        );
+        if sub.burn {
+            graph.push_str(",subtitles=");
+            graph.push_str(filename);
+        } else {
+            c.args([
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                sub.format,
+                "-i",
+                filename,
+                "-map",
+                if r.logo { "2:s" } else { "1:s" },
+                "-c:s",
+                "mov_text",
+            ]);
+        }
+    } else if r.subtitles {
         c.args([
             "-protocol_whitelist",
             "file",

@@ -1,6 +1,6 @@
 use super::scheduler::*;
 use crate::storage::{Manifest, copy_epoch, hex, wal};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use mongodb::bson::oid::ObjectId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as V, json};
@@ -18,6 +18,19 @@ pub enum Action {
         control: Control,
     },
     Enqueue(super::admission::Entry),
+    RestoreQueue {
+        entries: Vec<super::admission::Entry>,
+        replace: bool,
+        now: f64,
+    },
+    ReplaceStore {
+        store: String,
+        encoded: V,
+    },
+    UserAccess {
+        user: i64,
+        permitted: bool,
+    },
     EnqueueMany {
         entries: Vec<super::admission::Entry>,
     },
@@ -42,6 +55,18 @@ pub enum Action {
         key: String,
     },
     Pause,
+    TimedPause {
+        until: f64,
+    },
+    ClearPending {
+        keys: Vec<String>,
+        now: f64,
+    },
+    StudioOptions {
+        key: String,
+        options: V,
+        now: f64,
+    },
     Arm,
     Disarm,
     Boundary {
@@ -190,6 +215,19 @@ async fn reorder(
     sqlx::query("WITH ranked AS MATERIALIZED (SELECT key,row_number() OVER(ORDER BY CASE WHEN key IN (SELECT value FROM json_each(?)) THEN 0 WHEN (key IN (SELECT value FROM json_each(?)))=? THEN 1 ELSE 2 END,pos DESC)-1 n FROM records WHERE epoch=? AND store='queue') UPDATE records AS r SET pos=ranked.n FROM ranked WHERE r.epoch=? AND r.store='queue' AND r.key=ranked.key").bind(serde_json::to_string(pins)?).bind(serde_json::to_string(keys)?).bind(top).bind(e).bind(e).execute(c).await?;
     Ok(())
 }
+async fn enforce_pending(c: &mut SqliteConnection, head: &Manifest, keys: &[String]) -> Result<()> {
+    ensure!(!keys.iter().any(|key| head.control.owns(key)), "active job");
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE epoch=? AND key IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&head.epoch)
+    .bind(serde_json::to_string(keys)?)
+    .fetch_one(c)
+    .await?;
+    ensure!(n == keys.len() as i64, "queue selection changed");
+    Ok(())
+}
+
 async fn insert_admission(
     c: &mut SqliteConnection,
     epoch: &str,
@@ -234,6 +272,96 @@ impl Action {
                 h.epoch = ObjectId::new().to_hex();
                 *ctrl = control.clone();
                 wal::load(c, &h.epoch, file, sha256).await?;
+                return Ok(true);
+            }
+            RestoreQueue {
+                entries,
+                replace,
+                now,
+            } => {
+                ensure!(
+                    entries.len() <= 25000 && old.generation > 0,
+                    "restore capacity"
+                );
+                let pins = pinned(c, old).await?;
+                save_undo(c, old, *now, "del").await?;
+                copy_epoch(c, old, h).await?;
+                if *replace {
+                    sqlx::query("DELETE FROM records WHERE epoch=? AND bucket='queue' AND key NOT IN (SELECT value FROM json_each(?))")
+                        .bind(&h.epoch).bind(serde_json::to_string(&pins)?).execute(&mut *c).await?;
+                }
+                // Restore replaces the queue as a whole. Keep its undo snapshot
+                // intact rather than treating restored entries as new arrivals.
+                for entry in entries {
+                    entry.insert(c, &h.epoch, &old.control).await?;
+                }
+                return Ok(true);
+            }
+            ReplaceStore { store, encoded } => {
+                ensure!(
+                    matches!(
+                        store.as_str(),
+                        "workflows" | "webhooks" | "alerts_hub" | "rss" | "overrides"
+                    ),
+                    "forbidden store write"
+                );
+                let value = encoded.to_string();
+                ensure!(
+                    value.len() <= 1 << 20 && old.generation > 0,
+                    "store payload limit"
+                );
+                copy_epoch(c, old, h).await?;
+                sqlx::query("DELETE FROM records WHERE epoch=? AND store=?")
+                    .bind(&h.epoch)
+                    .bind(store)
+                    .execute(&mut *c)
+                    .await?;
+                let mut rows = vec![crate::storage::Record {
+                    store: store.clone(),
+                    key: "null".into(),
+                    pos: 0,
+                    value,
+                }];
+                wal::insert(c, &h.epoch, &mut rows).await?;
+                return Ok(true);
+            }
+            UserAccess { user, permitted } => {
+                ensure!(*user != 0 && old.generation > 0, "invalid user");
+                let previous: Option<String> = sqlx::query_scalar(
+                    "SELECT value FROM records WHERE epoch=? AND store='users' AND key='null'",
+                )
+                .bind(&old.epoch)
+                .fetch_optional(&mut *c)
+                .await?;
+                let mut users = match previous {
+                    Some(raw) => {
+                        let v: V = serde_json::from_str(&raw)?;
+                        ensure!(v[0] == "list", "unsupported legacy permissions");
+                        v[1].as_array().context("invalid users")?.clone()
+                    }
+                    None => Vec::new(),
+                };
+                let matches =
+                    |v: &V| v.as_i64().or_else(|| v.as_str()?.parse().ok()) == Some(*user);
+                if *permitted && !users.iter().any(matches) {
+                    users.push(json!(user));
+                }
+                if !*permitted {
+                    users.retain(|v| !matches(v));
+                }
+                ensure!(users.len() <= 10000, "user capacity");
+                copy_epoch(c, old, h).await?;
+                sqlx::query("DELETE FROM records WHERE epoch=? AND store='users' AND key='null'")
+                    .bind(&h.epoch)
+                    .execute(&mut *c)
+                    .await?;
+                let mut rows = vec![crate::storage::Record {
+                    store: "users".into(),
+                    key: "null".into(),
+                    pos: 0,
+                    value: json!(["list", users]).to_string(),
+                }];
+                wal::insert(c, &h.epoch, &mut rows).await?;
                 return Ok(true);
             }
             Enqueue(entry) => {
@@ -377,7 +505,81 @@ impl Action {
                 sqlx::query("DELETE FROM records WHERE epoch IN (SELECT epoch FROM undo) AND bucket='queue' AND key=?").bind(key).execute(c).await?;
                 return Ok(true);
             }
-            Pause => ctrl.paused = true,
+            TimedPause { until } => {
+                ensure!(until.is_finite() && *until > 0., "invalid pause deadline");
+                ctrl.paused = false;
+                ctrl.pause_until = Some(*until);
+            }
+            ClearPending { keys, now } => {
+                ensure!(
+                    (1..=5000).contains(&keys.len())
+                        && keys.iter().collect::<BTreeSet<_>>().len() == keys.len(),
+                    "invalid clear selection"
+                );
+                let reserved = pinned(c, old).await?;
+                enforce_pending(c, old, keys).await?;
+                if !old.control.paused && !old.control.pause_until.is_some_and(|until| until > *now)
+                {
+                    ensure!(
+                        !keys.iter().any(|key| reserved.contains(key)),
+                        "protected selection"
+                    );
+                }
+                save_undo(c, old, *now, "del").await?;
+                copy_epoch(c, old, h).await?;
+                for key in keys {
+                    remove(c, &h.epoch, key).await?;
+                }
+                return Ok(true);
+            }
+            StudioOptions { key, options, now } => {
+                let reserved = pinned(c, old).await?;
+                ensure!(!reserved.contains(key), "protected selection");
+                enforce_pending(c, old, std::slice::from_ref(key)).await?;
+                let fields = options
+                    .as_object()
+                    .context("studio options must be an object")?;
+                ensure!((1..=16).contains(&fields.len()), "invalid studio options");
+                for (field, value) in fields {
+                    ensure!(
+                        matches!(
+                            field.as_str(),
+                            "trim_from"
+                                | "trim_to"
+                                | "crop"
+                                | "audio_map"
+                                | "sub_map"
+                                | "subtitle_mode"
+                                | "subtitle_asset"
+                                | "preset"
+                                | "studio"
+                        ) && value.to_string().len()
+                            <= if field == "subtitle_asset" {
+                                1400000
+                            } else {
+                                16384
+                            },
+                        "invalid studio field"
+                    );
+                }
+                save_undo(c, old, *now, "studio").await?;
+                copy_epoch(c, old, h).await?;
+                for (field, value) in fields {
+                    patch(
+                        c,
+                        &h.epoch,
+                        key,
+                        field,
+                        (!value.is_null()).then(|| value.clone()),
+                    )
+                    .await?;
+                }
+                return Ok(true);
+            }
+            Pause => {
+                ctrl.paused = true;
+                ctrl.pause_until = None;
+            }
             Arm => ctrl.pause_after_current = true,
             Disarm => ctrl.pause_after_current = false,
             Boundary { prefetch, abtest } => {
@@ -392,6 +594,7 @@ impl Action {
             }
             Resume => {
                 ctrl.paused = false;
+                ctrl.pause_until = None;
                 ctrl.pause_after_current = false;
                 ctrl.maintenance = false;
                 ctrl.draining = false

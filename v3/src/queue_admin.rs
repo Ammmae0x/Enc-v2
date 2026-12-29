@@ -17,6 +17,7 @@ use enc_state::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::{Arc, LazyLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -59,9 +60,20 @@ pub fn managed_path(path: &str, write: bool) -> bool {
                 | "/api/ops/memory/reclaim"
                 | "/api/adaptive/decide"
                 | "/api/workflows/dry_run"
+                | "/api/workflows/save"
+                | "/api/workflows/delete"
+                | "/api/webhooks/save"
+                | "/api/webhooks/delete"
+                | "/api/webhooks/test"
+                | "/api/alerts/test"
+                | "/api/rss/check"
+                | "/api/timelines/replay"
         )
     } else {
-        matches!(path, "/api/quarantine" | "/api/adaptive")
+        matches!(
+            path,
+            "/api/quarantine" | "/api/adaptive" | "/api/workflows" | "/api/webhooks"
+        )
     }
 }
 
@@ -76,7 +88,7 @@ fn now() -> f64 {
         .as_secs_f64()
 }
 
-fn encode(v: &Value) -> Value {
+pub(crate) fn encode(v: &Value) -> Value {
     match v {
         Value::Object(map) => json!([
             "dict",
@@ -132,6 +144,86 @@ impl QueueAdmin {
             | "/api/quarantine/replay_all"
             | "/api/quarantine/clear"
             | "/api/quarantine/clear_all" => self.quarantine(db, web, head, command).await,
+            "/api/queue/upload_aux" => {
+                let body = command.body;
+                let mode = body["mode"].as_str().unwrap_or("softsub");
+                if !matches!(mode, "softsub" | "hardsub") {
+                    return Err(S::BAD_REQUEST);
+                }
+                if body.get("revision").is_some()
+                    && body["revision"]
+                        .as_str()
+                        .and_then(|v| v.parse::<i64>().ok())
+                        != Some(head.generation)
+                {
+                    return Err(S::CONFLICT);
+                }
+                let id = body["job_id"].as_str().ok_or(S::BAD_REQUEST)?;
+                let keys: Vec<String> = sqlx::query_scalar(
+                    "SELECT key FROM jobs WHERE epoch=? ORDER BY pos LIMIT 25001",
+                )
+                .bind(&head.epoch)
+                .fetch_all(&db.local.readers)
+                .await
+                .map_err(unavailable)?;
+                let key = keys
+                    .into_iter()
+                    .find(|key| display_id(key).as_deref() == Some(id))
+                    .ok_or(S::CONFLICT)?;
+                let mut conn = db.local.readers.acquire().await.map_err(unavailable)?;
+                if pinned(&mut conn, &head)
+                    .await
+                    .map_err(unavailable)?
+                    .contains(&key)
+                {
+                    return Err(S::CONFLICT);
+                }
+                drop(conn);
+                let revision = mutate(
+                    db,
+                    web,
+                    Action::StudioOptions {
+                        key,
+                        now: now(),
+                        options: json!({"subtitle_mode":mode,"subtitle_asset":body["file"]}),
+                    },
+                )
+                .await
+                .map_err(unavailable)?;
+                Ok(json!({"ok":true,"revision":revision}))
+            }
+            "/api/backup/download" => crate::backup::export(db, &head).await,
+            "/api/backup/restore" => crate::backup::restore(db, web, &head, command.body).await,
+            "/api/wrapped" | "/api/wrapped.png" => {
+                let history = logical_value(db, &head, "history").await?;
+                let calibration = logical_value(db, &head, "adaptive_calibration").await?;
+                let (enabled, mode) = {
+                    let web = web.lock().unwrap();
+                    (web.wrapped_enabled(), web.adaptive_mode())
+                };
+                let summary = crate::adaptive::snapshot(&mode, &calibration);
+                Ok(crate::reports::wrapped(
+                    command.body["period"].as_str().unwrap_or("weekly"),
+                    now(),
+                    &history,
+                    enabled,
+                    &summary["accuracy_pct"],
+                    command.body["hide"] == true,
+                ))
+            }
+            "/api/timelines/replay" => {
+                if !command.body["crf"].is_null()
+                    && command.body["crf"].as_str() != Some("")
+                    && !command.body["crf"]
+                        .as_f64()
+                        .or_else(|| command.body["crf"].as_str()?.parse().ok())
+                        .is_some_and(|n| (0.0..=51.).contains(&n))
+                {
+                    return Err(S::BAD_REQUEST);
+                }
+                let timeline = logical_value(db, &head, "job_timelines").await?;
+                crate::reports::replay_spec(&command.body, &timeline).ok_or(S::NOT_FOUND)
+            }
             "/api/adaptive" => {
                 let calibration = logical_value(db, &head, "adaptive_calibration").await?;
                 let mode = web.lock().unwrap().adaptive_mode();
@@ -142,6 +234,30 @@ impl QueueAdmin {
                 let calibration = logical_value(db, &head, "adaptive_calibration").await?;
                 crate::adaptive::decide(&command.body, &history, &calibration)
                     .map_err(|_| S::BAD_REQUEST)
+            }
+            "/api/workflows" => {
+                let value = logical_value(db, &head, "workflows").await?;
+                let rows = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                Ok(json!({"items":rows,"workflows":rows,"total":rows.len()}))
+            }
+            "/api/workflows/save" | "/api/workflows/delete" => {
+                self.workflow(db, web, &head, command).await
+            }
+            "/api/webhooks"
+            | "/api/webhooks/save"
+            | "/api/webhooks/delete"
+            | "/api/webhooks/test" => self.webhook(db, web, &head, command).await,
+            "/api/alerts/test" => self.alert(db, &head, &command.body).await,
+            "/api/rss/check" => {
+                let feeds = logical_value(db, &head, "rss").await?;
+                if feeds.as_object().is_none_or(serde_json::Map::is_empty) {
+                    Ok(
+                        json!({"ok":true,"started":false,"running":false,"message":"No RSS feeds configured"}),
+                    )
+                } else {
+                    // The disconnected rehearsal has no RSS chat destination.
+                    Err(S::BAD_REQUEST)
+                }
             }
             "/api/workflows/dry_run" => {
                 let stored = logical_value(db, &head, "workflows").await?;
@@ -164,6 +280,198 @@ impl QueueAdmin {
             "/api/ops/memory/reclaim" => self.reclaim(db, web).await,
             _ => Err(S::NOT_FOUND),
         }
+    }
+
+    async fn workflow(
+        &self,
+        db: &mut State,
+        web: &Shared,
+        head: &Manifest,
+        command: Command,
+    ) -> Reply {
+        let data = command.body;
+        let mut rules = logical_value(db, head, "workflows")
+            .await?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let id = data["id"].as_str().ok_or(S::BAD_REQUEST)?;
+        let current = rules.iter().position(|rule| rule["id"] == id);
+        let response = if command.path.ends_with("/delete") {
+            let Some(i) = current else {
+                return Ok(json!({"ok":true,"deleted":false}));
+            };
+            rules.remove(i);
+            json!({"ok":true,"deleted":true})
+        } else {
+            crate::workflow::validate(&data).map_err(|_| S::BAD_REQUEST)?;
+            if let Some(i) = current {
+                rules[i] = data.clone()
+            } else {
+                if rules.len() >= 64 {
+                    return Err(S::BAD_REQUEST);
+                }
+                rules.push(data.clone())
+            }
+            json!({"ok":true,"workflow":data})
+        };
+        write_store(db, web, "workflows", &Value::Array(rules)).await?;
+        Ok(response)
+    }
+
+    async fn webhook(
+        &self,
+        db: &mut State,
+        web: &Shared,
+        head: &Manifest,
+        command: Command,
+    ) -> Reply {
+        use crate::notifications::{EVENTS, FORMATS, deliver, name, payload};
+        let stored = logical_value(db, head, "webhooks").await?;
+        let mut hooks = stored.as_object().cloned().unwrap_or_default();
+        if command.path == "/api/webhooks" {
+            let items:Vec<_>=hooks.iter().map(|(name,hook)|json!({
+                "name":name,"format":hook["format"],"enabled":hook["enabled"],"events":hook["events"],
+                "url":hook["url"].as_str().and_then(|url|ingress::parse(url).ok()).and_then(|url|url.host_str().map(str::to_owned)),
+                "secret":if hook["secret"].as_str().is_some_and(|s|!s.is_empty()) {"••••••••"}else{""}
+            })).collect();
+            return Ok(
+                json!({"items":items,"total":items.len(),"formats":FORMATS,"events":EVENTS}),
+            );
+        }
+        let data = &command.body;
+        let key = name(&data["name"]).ok_or(S::BAD_REQUEST)?;
+        let old = hooks.get(key).cloned();
+        match command.path.as_str() {
+            "/api/webhooks/test" => {
+                let old = old.ok_or(S::NOT_FOUND)?;
+                let target = old["url"].as_str().ok_or(S::BAD_REQUEST)?.to_owned();
+                let url = ingress::parse(&target).map_err(|_| S::BAD_REQUEST)?;
+                if url.scheme() != "https" {
+                    return Err(S::BAD_REQUEST);
+                }
+                let (body, signature) = payload(
+                    old["format"].as_str().unwrap_or("json"),
+                    old["secret"].as_str().unwrap_or_default(),
+                    &json!({"event":"test","timestamp":now()}),
+                )
+                .map_err(|_| S::BAD_REQUEST)?;
+                static DISPATCH: LazyLock<Arc<tokio::sync::Semaphore>> =
+                    LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(8)));
+                let permit = DISPATCH
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| S::SERVICE_UNAVAILABLE)?;
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _ = deliver(&target, body, "application/json", signature.as_deref()).await;
+                });
+                return Ok(json!({"ok":true,"queued":true}));
+            }
+            "/api/webhooks/delete" => {
+                hooks.remove(key).ok_or(S::NOT_FOUND)?;
+            }
+            "/api/webhooks/save" => {
+                if old.is_none() && hooks.len() >= 24 {
+                    return Err(S::BAD_REQUEST);
+                }
+                let old = old.unwrap_or(Value::Null);
+                let target = data["url"]
+                    .as_str()
+                    .or_else(|| old["url"].as_str())
+                    .ok_or(S::BAD_REQUEST)?;
+                let url = ingress::parse(target).map_err(|_| S::BAD_REQUEST)?;
+                if url.scheme() != "https" {
+                    return Err(S::BAD_REQUEST);
+                }
+                ingress::resolve(&url).await.map_err(|_| S::BAD_REQUEST)?;
+                let format = data
+                    .get("format")
+                    .or_else(|| old.get("format"))
+                    .map(|format| format.as_str().ok_or(S::BAD_REQUEST))
+                    .transpose()?
+                    .unwrap_or("json");
+                if !FORMATS.contains(&format) {
+                    return Err(S::BAD_REQUEST);
+                }
+                let events = data
+                    .get("events")
+                    .or_else(|| old.get("events"))
+                    .cloned()
+                    .unwrap_or_else(|| json!(EVENTS));
+                let events = events
+                    .as_array()
+                    .filter(|events| {
+                        !events.is_empty()
+                            && events.len() <= EVENTS.len()
+                            && events
+                                .iter()
+                                .all(|event| event.as_str().is_some_and(|s| EVENTS.contains(&s)))
+                    })
+                    .ok_or(S::BAD_REQUEST)?;
+                let enabled = data
+                    .get("enabled")
+                    .or_else(|| old.get("enabled"))
+                    .map(|v| v.as_bool().ok_or(S::BAD_REQUEST))
+                    .transpose()?
+                    .unwrap_or(true);
+                let secret = data
+                    .get("secret")
+                    .map(|secret| {
+                        secret
+                            .as_str()
+                            .filter(|s| s.len() <= 512)
+                            .ok_or(S::BAD_REQUEST)
+                    })
+                    .transpose()?;
+                let secret = match secret {
+                    Some(value) if value != "••••••••" => value,
+                    _ if old["url"] == target => old["secret"].as_str().unwrap_or_default(),
+                    _ => "",
+                };
+                hooks.insert(key.to_owned(),json!({"name":key,"url":url.as_str(),"format":format,"events":events,"enabled":enabled,"secret":secret}));
+            }
+            _ => return Err(S::NOT_FOUND),
+        }
+        write_store(db, web, "webhooks", &Value::Object(hooks)).await?;
+        Ok(json!({"ok":true}))
+    }
+
+    async fn alert(&self, db: &State, head: &Manifest, data: &Value) -> Reply {
+        let key = crate::notifications::name(&data["name"]).ok_or(S::BAD_REQUEST)?;
+        let rules = logical_value(db, head, "alerts_hub").await?;
+        let rule = rules.get(key).ok_or(S::NOT_FOUND)?;
+        let channel = rule["channel"].as_str().ok_or(S::BAD_REQUEST)?;
+        if channel == "telegram" {
+            // No authenticated destination is configured on this rehearsal.
+            return Ok(json!({"ok":true,"delivered":false}));
+        }
+        let target = rule["target"].as_str().ok_or(S::BAD_REQUEST)?;
+        let text = "Test alert from Enc-v2 Alerts Hub";
+        let message = format!("[Enc-v2 · INFO · test] {text}");
+        let (body, sig, kind) = match channel {
+            "discord" => (
+                serde_json::to_vec(&json!({"content":message,"allowed_mentions":{"parse":[]}}))
+                    .map_err(unavailable)?,
+                None,
+                "application/json",
+            ),
+            "ntfy" => (message.into_bytes(), None, "text/plain; charset=utf-8"),
+            "webhook" => {
+                let (body, sig) = crate::notifications::payload(
+                    "json",
+                    rule["secret"].as_str().unwrap_or_default(),
+                    &json!({"event":"test","severity":"info","message":text,"timestamp":now()}),
+                )
+                .map_err(unavailable)?;
+                (body, sig, "application/json")
+            }
+            _ => return Err(S::BAD_REQUEST),
+        };
+        let delivered = crate::notifications::deliver(target, body, kind, sig.as_deref())
+            .await
+            .unwrap_or(false);
+        Ok(json!({"ok":true,"delivered":delivered}))
     }
 
     async fn bulk(
@@ -562,6 +870,20 @@ impl QueueAdmin {
         let mut web = web.lock().unwrap();
         Ok(web.reclaim(undo != 0))
     }
+}
+
+async fn write_store(db: &mut State, web: &Shared, store: &str, value: &Value) -> Result<(), S> {
+    mutate(
+        db,
+        web,
+        Action::ReplaceStore {
+            store: store.to_owned(),
+            encoded: encode(value),
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(unavailable)
 }
 
 async fn logical_value(db: &State, head: &Manifest, store: &str) -> Result<Value, S> {

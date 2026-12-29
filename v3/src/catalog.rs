@@ -27,6 +27,18 @@ impl Catalog {
             .get("presets")
             .is_some_and(|presets| presets.keys().any(|key| key.eq_ignore_ascii_case(name)))
     }
+    pub(crate) fn storyboard_enabled(&self) -> bool {
+        self.settings
+            .get("storyboard_enabled")
+            .or_else(|| DEFAULTS["values"].get("storyboard_enabled"))
+            .is_some_and(|value| *value == true)
+    }
+    pub(crate) fn wrapped_enabled(&self) -> bool {
+        self.settings
+            .get("wrapped_report_enabled")
+            .or_else(|| DEFAULTS["values"].get("wrapped_report_enabled"))
+            .is_some_and(|value| *value == true)
+    }
     pub(crate) fn adaptive_mode(&self) -> String {
         self.settings
             .get("adaptive_per_title_mode")

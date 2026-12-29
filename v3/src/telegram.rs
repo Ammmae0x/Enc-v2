@@ -45,6 +45,10 @@ pub enum Request {
     },
     Check,
     Text(PeerRef, String),
+    AnswerCallback {
+        query_id: i64,
+        reply: String,
+    },
     File(PeerRef, PathBuf),
     Album(VideoAlbum),
     Download {
@@ -132,6 +136,21 @@ impl Transport for Telegram {
                     .await
                     .map_err(|_| anyhow::anyhow!("session unavailable"))?
                     as i32,
+                Request::AnswerCallback { query_id, reply } => {
+                    ensure!(reply.len() <= 200);
+                    c.invoke(
+                        &grammers_tl_types::functions::messages::SetBotCallbackAnswer {
+                            alert: false,
+                            query_id,
+                            message: (!reply.is_empty()).then_some(reply),
+                            url: None,
+                            cache_time: 0,
+                        },
+                    )
+                    .await
+                    .map_err(|_| anyhow::anyhow!("callback answer failed"))?
+                        as i32
+                }
                 Request::Text(peer, t) => {
                     ensure!(t.len() <= 4096);
                     c.send_message(peer, t)

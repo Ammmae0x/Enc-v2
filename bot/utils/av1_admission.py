@@ -149,14 +149,45 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
     if svt_opts:
         # Custom hierarchy/other private modes can materially change memory.
         # Retain unmeasured custom commands rather than guessing their cost.
-        for part in svt_opts[0].split(":"):
+        parts = svt_opts[0].split(":")
+        normalized = []
+        for part in parts:
             key, sep, value = part.partition("=")
             key = key.strip().lower().replace("_", "-")
             if not sep or not value.isdecimal() or len(value) > 4:
                 return None
-            n = int(value)
+            normalized.append((key, int(value)))
+        parsed = dict(normalized)
+        # Native landscape HEVC10 -> P9/38, mini-GOP 8 stayed above
+        # 1 GiB at lookahead 0 and 4 even with one decoder/filter/encoder
+        # thread. Do not treat reduction of lookahead as a safe native path.
+        before = cmd[:start]
+        decoder = [before[i + 1] for i in range(len(before) - 1)
+                   if before[i] in ("-threads", "-threads:v", "-threads:v:0")]
+        measured_short_hierarchy = (
+            native_output and (width, height) == (3840, 2160)
+            and profile.get("vcodec") == "hevc"
+            and profile.get("pix_fmt") == "yuv420p10le"
+            and profile.get("bit_depth") in (None, 10) and pix == ["yuv420p10le"]
+            and type(fps) in (int, float) and 29.9 <= fps <= 30.1
+            and preset == ["9"] and values("-crf") == ["38"]
+            and values("-g", "-g:v", "-g:v:0") == ["120"]
+            and not filters and len(parts) == 3
+            and set(parsed) == {"lp", "lookahead", "hierarchical-levels"}
+            and parsed["lp"] == 1 and parsed["hierarchical-levels"] == 3
+            and parsed["lookahead"] in (0, 4)
+            and decoder in (["1"], ["2"])
+            and values("-threads", "-threads:v", "-threads:v:0") in (["1"], ["2"])
+            and values("-filter_threads") in (["1"], ["2"])
+            and not any(t == flag or t.startswith((flag + ":", flag + "="))
+                        for t in cmd
+                        for flag in ("-r", "-framerate", "-fps_mode", "-vsync", "-keyint_min",
+                                     "-b:v", "-maxrate", "-minrate", "-bufsize", "-qp", "-cq",
+                                     "-global_quality"))
+        )
+        for key, n in normalized:
             if not ((key == "lp" and 0 <= n <= 6)
-                    or (key == "lookahead" and n >= 8)
+                    or (key == "lookahead" and (n >= 8 or measured_short_hierarchy))
                     or (key == "hierarchical-levels" and 3 <= n <= 5)):
                 return None
 

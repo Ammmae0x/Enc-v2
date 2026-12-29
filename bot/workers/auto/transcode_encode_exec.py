@@ -121,9 +121,9 @@ async def _reject_unsafe_native_av1(ctx, cmd, profile):
     return True
 
 
-async def _defer_measured_av1(ctx, available, floor):
+async def _defer_measured_av1(ctx, available, floor, *, reason=None):
     """Use the ordinary durable bounded retry rather than start under pressure."""
-    reason = (
+    reason = reason or (
         f"AV1 waiting for measured memory headroom: "
         f"{available // 1048576 if available is not None else 'unknown'} MiB available, "
         f"{floor // 1048576} MiB required."
@@ -173,6 +173,7 @@ async def _admit_measured_av1(ctx, cmd, profile):
     if floor is None:
         yield cmd
         return
+    trial = ctx.decisions.get("av1_trial_choice") == "av1"
 
     async def headroom(raw):
         try:
@@ -192,8 +193,8 @@ async def _admit_measured_av1(ctx, cmd, profile):
         ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
         yield None
         return
-    if ((available is None and not known_small)
-            or (available is not None and available >= floor)):
+    if not trial and ((available is None and not known_small)
+                      or (available is not None and available >= floor)):
         yield cmd
         return
 
@@ -214,15 +215,15 @@ async def _admit_measured_av1(ctx, cmd, profile):
         ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
         yield None
         return
-    if available is not None and available >= floor:
+    if not trial and available is not None and available >= floor:
         yield cmd
         return
 
     from bot.workers.downloaders.dl_helpers import hold_background_prefetch
 
-    # A hold is needed only when even the lower measured profile cannot
-    # safely start. Keep it until the actual attempt completes, so newly
-    # resumed lookahead cannot invalidate the check before allocation.
+    # The opt-in trial always holds optional prefetch through the attempt.
+    # Other measured profiles hold only under pressure. A fresh check
+    # under the hold prevents newly resumed lookahead invalidating it.
     async with AsyncExitStack() as stack:
         try:
             await stack.enter_async_context(hold_background_prefetch(ctx.queue_id))
@@ -335,6 +336,84 @@ async def _admit_av1_quality_candidate(ctx, args, profile):
     return admitted
 
 
+async def _select_vmaf_trial_template(ctx, probe_media_profile):
+    """Resolve a built-in trial to its reference before calculating job identity."""
+    from bot.utils.av1_trial import is_trial_template, source_qualifies
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    if not is_trial_template(ctx._job_preset_name, ctx.nani):
+        ctx.decisions.pop("av1_trial_choice", None)
+        return
+    if ctx.resume_without_message:
+        # Recover an existing delivered artifact without probing the source.
+        return
+    metadata = getattr(ctx, "_qmeta_job", None)
+    ladder = isinstance(metadata, dict) and metadata.get("ladder")
+    if not ladder:
+        try:
+            profile = await probe_media_profile(ctx.dl)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            profile = None
+        if source_qualifies(profile):
+            ctx.decisions["av1_trial_choice"] = "av1"
+            return
+    ctx.nani = BUILTIN_PRESETS["hevc720_railway"]["command"]
+    ctx._pre_cmd = ctx.nani
+    ctx.decisions.update(av1_trial_choice="hevc",
+                         av1_trial_fallback="ladder" if ladder else "source_not_qualified")
+    tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial.")
+
+
+async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
+    """Late transforms must not bypass the exact trial admission."""
+    from bot.utils.av1_admission import measured_scaled_av1_floor
+    from bot.utils.av1_trial import (
+        TRIAL_FLOOR,
+        build_reference_hevc_fallback,
+        is_trial_template,
+    )
+
+    selected = ctx.decisions.get("av1_trial_choice") == "av1" or is_trial_template(
+        ctx._job_preset_name, ctx.nani
+    )
+    if not selected:
+        return cmd
+    if not isinstance(cmd, (list, tuple)):
+        await _defer_measured_av1(ctx, None, TRIAL_FLOOR,
+                                  reason="AV1 trial requires a verified argument list.")
+        return None
+    if "libsvtav1" not in cmd:
+        return cmd
+    if not ladder and measured_scaled_av1_floor(cmd, profile) == TRIAL_FLOOR:
+        ctx.decisions["av1_trial_choice"] = "av1"
+        return cmd
+
+    converted = build_reference_hevc_fallback(cmd, profile)
+    if converted is None:
+        await _defer_measured_av1(ctx, None, TRIAL_FLOOR,
+                                  reason="AV1 trial command changed and cannot safely use the HEVC reference.")
+        return None
+    try:
+        converted, note = await tc.asyncio.to_thread(
+            tc.apply_cgroup_tune, converted,
+            src_width=int(profile.get("width") or 0), src_height=int(profile.get("height") or 0),
+            src_codec=profile.get("vcodec"), src_fps=profile.get("fps"),
+            pix_fmt=profile.get("pix_fmt"), bit_depth=profile.get("bit_depth"),
+            decisions=ctx.decisions,
+        )
+        if note:
+            tc.LOGS.info("[av1_trial] HEVC reference RAM bounds: %s", note)
+    except (TypeError, ValueError, RuntimeError, OSError):
+        await _defer_measured_av1(ctx, None, TRIAL_FLOOR,
+                                  reason="AV1 trial HEVC reference memory bounds are unavailable.")
+        return None
+    ctx.nani = converted
+    ctx.decisions.update(av1_trial_choice="hevc",
+                         av1_trial_fallback="ladder" if ladder else "late_recipe_not_qualified")
+    tc.LOGS.info("[av1_trial] Using HEVC reference; final SVT command is not qualified.")
+    return converted
+
+
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.utils.journal_utils import (
@@ -350,6 +429,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     from bot.utils import intel_settings, quality_utils, video_intel
     from bot.utils.media_profile import probe_media_profile
 
+    await _select_vmaf_trial_template(ctx, probe_media_profile)
     ctx.policies = intel_settings.snapshot(tc._bot)
     policy_hash = ""
     media_policy = intel_settings.media_output_policy(ctx.policies)
@@ -604,7 +684,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         if _pp_pre_cmd and _pp_pre_cmd != ctx.nani:
             ctx.nani = _pp_pre_cmd
             ctx._job_preset_name = _pp_pre_name
-            ctx._parse_extra = {"cmd_override": _pp_pre_cmd}
+            await _select_vmaf_trial_template(ctx, probe_media_profile)
+            ctx._parse_extra = {"cmd_override": ctx.nani}
             ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
             _pp_parse_src_name = tc._resolve_effective_parse_name(ctx.name, ctx.nani, direct_override=ctx.n)
             _new_file_name, metadata_name = await tc.parse(
@@ -1284,6 +1365,13 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
                 from bot.utils.target_size import replace_crf_in_command
                 cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
+
+            cmd = await _ensure_vmaf_trial_command(
+                ctx, cmd, profile,
+                ladder=bool(isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder")),
+            )
+            if cmd is None:
+                return
 
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (

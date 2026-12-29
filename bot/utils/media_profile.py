@@ -609,7 +609,8 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
         reason = "Speed option for measured 1080p SDR; LP2 only with sufficient RAM, LP1 for tighter memory."
         comparison = (
             "30fps 180s neutral and 36s mixed tests: LP2 took 42–44% less time, "
-            "14–16% smaller, higher mean VMAF; some sampled frames had lower VMAF."
+            "14–16% smaller, higher mean VMAF; some sampled frames had lower VMAF. "
+            "An independent 30fps 12s LP1 test had lower mean VMAF and 17/120 samples lost >2 points."
         )
         # Measured alternatives are advisory. Never show a deleted or
         # customized named command as the version we actually benchmarked.
@@ -625,7 +626,8 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
                 "preset": "av1_railway720_hq", "crf": 38, "label": "Fidelity",
                 "comparison": (
                     "36s mixed LP1: 12% less time, 6% smaller, mean VMAF 95.41 vs 94.23; "
-                    "no sampled frame lost >2 VMAF points."
+                    "no sampled frame lost >2 VMAF points. "
+                    "An independent 30fps 12s LP1 test had higher mean VMAF but 10/120 samples lost >2 points."
                 ),
             },
         ]

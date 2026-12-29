@@ -189,3 +189,13 @@ def test_30fps_av1_advice_explicitly_reports_unfavorable_independent_fixture():
     assert media_profile._measured_av1_alternative(
         profile(3840, 2160, "hevc", fps=24), "general", BUILTINS, BUILTINS,
     )["preset"] == "av1_railway720_uhd8"
+
+
+def test_measured_30fps_advice_reports_source_dependent_quality_losses():
+    info = media_profile._measured_av1_alternative(profile(), "general", BUILTINS, BUILTINS)
+    assert info["preset"] == "av1_railway720_fast"
+    assert "independent 30fps" in info["comparison"]
+    assert "17/120" in info["comparison"] and "lower mean VMAF" in info["comparison"]
+    hq = next(item for item in info["other_presets"] if item["preset"] == "av1_railway720_hq")
+    assert "10/120" in hq["comparison"]
+    assert "not a production prediction" in info["caveat"]

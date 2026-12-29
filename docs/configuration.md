@@ -294,8 +294,8 @@ the 8-bit source was slower and the 10-bit source saved about six seconds
 with substantially more RAM. Prefer automatic conservative LP1 for UHD.
 P9 LP2 was fastest on the 180s 1080p source, but P8/40 LP1 was faster
 than P9/38 LP1 on that run and P8 produced a smaller file. Use measured
-headroom and source-dependent tradeoffs rather than treating P9 as universally fastest. P8/38 is the higher-fidelity setting. The 30fps measured VMAF means
-were higher than the reference, but SSIM was slightly lower in some cases.
+headroom and source-dependent tradeoffs rather than treating P9 as universally fastest. P8/38 is the quality-oriented setting, not a quality guarantee. Several
+30fps tests increased mean VMAF, but SSIM was slightly lower in some cases.
 A distinct 4-second synthetic 24fps H.264 fixture repeated to 60 seconds
 with the actual GOP96 contradicted the favorable 30fps quality comparisons:
 P8/40, P9/38 and P8/38 had lower mean VMAF, and respectively 45, 38 and 28
@@ -307,6 +307,32 @@ versus x265, none lost more than two; the P8/40 test had no decline above one.
 The mixed 36s dark/detail/screen fixture had 3/180 paired losses above two
 for P9/38, 2/180 for P8/40, and none above two for P8/38. Mean VMAF alone
 is not assurance of equivalent detail in every scene.
+
+A separate 12s neutral motion H.264 1080p30 fixture (GOP120, sampled
+every three frames) had x265 reference mean VMAF 94.97, output 1.84 MB
+and encode time 28.2s. P8/38 LP1 took 16.0s, 1.72 MB, mean 95.23,
+but 10/120 paired samples lost more than two VMAF points. P9/38 LP1
+took 14.4s, 1.58 MB, mean 94.46, with 17/120 such losses. Near-30fps
+therefore does not establish quality equivalence either. The Inspector
+reports the adverse evidence alongside the favorable tests; explicit
+selection and RAM admission remain independent of quality advice.
+
+On this same fixture, libaom AV1 good-quality speed 8 (CRF36, row-MT,
+12-frame lookahead, two threads) produced 0.62 MB at mean VMAF 95.49,
+but took 88.3s and had 3/120 losses over two points. At CRF40 it took 66.6s
+with lower mean VMAF 93.51. rav1e speed 10 QP120 took 102.9s, 2.63 MB,
+mean 94.90 and 574 MiB peak child RSS; QP144 was slower than x265
+(95.9s), lower quality (92.92), and 748 MiB peak RSS. These research-only
+settings do not show a speed advantage over the SVT options.
+
+Variance Boost was also tested on a neutral low-contrast 18s 1080p24
+fixture. The x265 reference took 34.0s, 1.04 MB, mean VMAF 92.62.
+P8/38 with boost strength 2 and tune 0 reached 94.56 and no paired sample
+lost more than one point, but output grew to 1.83 MB. P8/40 with strength
+1 and default PSNR tuning took 19.7s, 1.05 MB, mean 93.73, and no losses
+above two points; P8/42 with strength 1 produced 0.87 MB, mean 93.53,
+but one of 144 samples lost more than two points. These are source-specific
+research candidates, not new stock presets.
 In the 60s portrait test, P8/40 LP1 and LP2 had identical packet data and
 timestamps; LP2 saved only 2.3s with about 84 MiB higher peak child RSS.
 None of the 150 sampled frames lost more than one VMAF point versus x265.

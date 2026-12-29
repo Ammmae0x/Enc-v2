@@ -95,3 +95,115 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
         "(av1_railway720 or av1_railway720_hq) or a "
         "larger memory limit. No codec or resolution was changed."
     )
+
+
+_AV1_720_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
+_MIB = 1024**2
+
+
+def measured_scaled_av1_floor(cmd, profile):
+    """Recognize the exact, measured 8-bit 1080p/UHD to 10-bit 720p AV1 path.
+
+    Process RSS on the pinned build ranged from ~350 MiB (1080p LP1)
+    to ~533 MiB (UHD LP2). Include headroom for allocation growth and
+    concurrent pipeline activity. Do not estimate unknown input geometry,
+    filters or encoder options.
+    """
+    if not isinstance(cmd, (list, tuple)) or not isinstance(profile, dict):
+        return None
+    if not all(isinstance(t, str) for t in cmd) or cmd.count("-i") != 1:
+        return None
+    width, height = profile.get("width"), profile.get("height")
+    if (width, height) not in ((1920, 1080), (3840, 2160)):
+        return None
+    if profile.get("vcodec") not in ("h264", "hevc") or profile.get("pix_fmt") != "yuv420p":
+        return None
+    depth = profile.get("bit_depth")
+    if depth not in (None, 8):
+        return None
+    fps = profile.get("fps")
+    if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
+        return None
+    start = cmd.index("-i") + 2
+    after = cmd[start:]
+
+    def values(*flags):
+        return [after[i + 1] for i in range(len(after) - 1) if after[i] in flags]
+
+    if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
+        return None
+    if values("-preset") != ["8"] or values("-crf") not in (["38"], ["40"]):
+        return None
+    if values("-pix_fmt") != ["yuv420p10le"]:
+        return None
+    if values("-vf", "-filter:v", "-filter:v:0") != [_AV1_720_FILTER]:
+        return None
+    if any(
+        t.startswith(("-filter_complex", "-lavfi", "-filter_script", "-vf=", "-vf:",
+                      "-s:", "-s=", "-preset:", "-preset=", "-crf:", "-crf=",
+                      "-pix_fmt:", "-pix_fmt=", "-c:v=", "-codec:v=", "-vcodec=",
+                      "-c:v:1", "-codec:v:1", "-c=", "-codec=", "-filter=",
+                      "-svtav1-params:", "-svtav1-params="))
+        or t in ("-s", "-c", "-codec", "-filter")
+        or (t.startswith("-filter:v") and t not in ("-filter:v", "-filter:v:0"))
+        for t in after
+    ):
+        return None
+    if any(t.startswith("-hwaccel") for t in cmd[:start]):
+        return None
+    maps = values("-map")
+    if maps and (
+        not any(m in ("0:V", "0:V:0", "0:v:0") for m in maps)
+        or any(m not in ("0:V", "0:V:0", "0:v:0", "0:a?", "0:s?") for m in maps)
+    ):
+        return None
+
+    # Require known bounded concurrency, including input decoder options.
+    before = cmd[:start]
+    dec = [before[i + 1] for i in range(len(before) - 1)
+           if before[i] in ("-threads", "-threads:v", "-threads:v:0")]
+    if dec not in (["1"], ["2"]) or values("-threads") != ["2"]:
+        return None
+    if values("-filter_threads") not in (["1"], ["2"]):
+        return None
+    params = values("-svtav1-params")
+    if len(params) != 1:
+        return None
+    pairs = params[0].split(":")
+    if len(pairs) != 2 or any(part.count("=") != 1 for part in pairs):
+        return None
+    options = dict(part.split("=") for part in pairs)
+    if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
+        return None
+    lp = int(options["lp"])
+    floor = (512 if lp == 1 else 704) if width == 1920 else (640 if lp == 1 else 768)
+    return floor * _MIB
+
+
+def small_cgroup_av1_headroom(memory):
+    """Headroom from a fresh raw or adjusted sample of a verified small v2 cgroup."""
+    if not isinstance(memory, dict) or memory.get("source") != "cgroup_v2":
+        return None
+    if not memory.get("explicit_limit") or not memory.get("stat_complete", True):
+        return None
+    limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
+    available = memory.get("available_bytes")
+    if type(limit) is not int or not 0 < limit <= 1024**3:
+        return None
+    if type(available) is not int or not 0 <= available <= limit:
+        return None
+    return available
+
+
+def lower_measured_av1_parallelism(cmd, profile):
+    """Lower only automatic LP2 to LP1, preserving lookahead and all quality options."""
+    floor = measured_scaled_av1_floor(cmd, profile)
+    if floor is None:
+        return None
+    result = list(cmd)
+    index = result.index("-svtav1-params", result.index("-i") + 2) + 1
+    opts = result[index].split(":")
+    if "lp=2" not in opts:
+        return None
+    result[index] = ":".join("lp=1" if item == "lp=2" else item for item in opts)
+    return result

@@ -188,3 +188,16 @@ python3 docs/research/research_av1_packet_windows.py /path/to/neutral-fixture.mk
 14 local unit tests passed, both files read back byte-identical from draft branch. The tool accepts qualified local duration/origin explicitly, refuses incomplete/invalid coverage, and proposes at most five unique four-second research offsets (3 uniform anchors, highest and lowest packet-byte windows). It does not encode, select a codec, alter any bot/runtime setting or admit a source. Fractional duration planning explicitly rejects rather than omit the partial tail. Platform CI is separate from these local tests.
 
 The previously positive slow45 neutral control was re-probed with all five offsets (4/20/37/40/22s), all 480 matched sample frames. Aggregate AV1 bytes -4.961%, 0 weak frames; worst one-second VMAF +.911618, SSIM +.000271667, PSNR-Y +.650319. Total serial extraction/encode/quality overhead 76.145s, optimistic break-even 622.44s (~10.4 minutes) using the paired full-source time saving. The conservative per-window checks **did not destroy the positive control**, despite two individual sample sizes slightly larger. This is a repeated synthetic control, not independent evidence of general production admission. Explore early rejection (evaluate high/low extrema first and stop at first genuine sample failure) to avoid spending all 76 seconds on candidates that must fall back to x265.
+
+### Early-rejection timing
+
+Negative controls were re-probed with extrema first, choosing the extreme with larger observed deviation from the source's median packet-byte window (research heuristic, not an eligibility threshold). Stop when any sample loses >2 VMAF on a frame or has a negative one-second VMAF/SSIM/PSNR-Y mean. The first sample rejected **all four previously known negative controls**; no remaining sample encodes were run. Each had 96 verified sample PTS and all three window metrics, and all reported times are summed extraction + two serial encodes + both full-quality measurements:
+
+| Source | First extreme offset | Time (s) | Weak frames | Worst VMAF | Worst SSIM | Worst PSNR-Y |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| grid60 | low 17s | 13.239 | 0 | -.192885 | -.000000833 | +.507167 |
+| motion36 | low 12s | 16.205 | 11 | -.439862 | +.000092167 | -.611168 |
+| mixed60 | high 15s | 16.974 | 3 | -.081814 | -.000121667 | -.757965 |
+| hiddenlow60 | low 16s | 13.666 | 0 | +.143637 | -.000198375 | -.010525 |
+
+The positive slow45 control still evaluated all five samples (76.145s). Early rejection therefore avoids the rest of the research cost on these controls but does not accelerate a rejected x265 job versus no probe, and future held-out failures may require more samples or evade selection. Do not advertise four out of four known controls as independent predictive accuracy. The planner remains an offline research artifact and does not make production decisions. 

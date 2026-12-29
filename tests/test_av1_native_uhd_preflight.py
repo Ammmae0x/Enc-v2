@@ -20,21 +20,26 @@ def command(*extra, preset="6", pix="yuv420p10le", codec="libsvtav1"):
 
 
 @pytest.mark.parametrize("preset", ["6", "8"])
+@pytest.mark.parametrize("profile", [SOURCE, {"width": 2160, "height": 3840}])
 @pytest.mark.parametrize("extra", [
     [], ["-svtav1-params", "lp=1:lookahead=8"],
     ["-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=3"],
     ["-vf", "hqdn3d=1.2:1.2:4:4,setsar=1"],
 ])
-def test_native_uhd_10bit_svt_blocked_without_rewrite(preset, extra):
+def test_native_uhd_10bit_svt_blocked_without_rewrite(preset, extra, profile):
     cmd = command(*extra, preset=preset)
     old = cmd.copy()
-    reason = native_uhd_av1_block_reason(cmd, SOURCE, MEMORY)
+    reason = native_uhd_av1_block_reason(cmd, profile, MEMORY)
     assert reason and "720p AV1" in reason
     assert cmd == old
 
 
 @pytest.mark.parametrize("cmd,profile,mem", [
     (command(), {"width": 1920, "height": 1080}, MEMORY),
+    (command(), {"width": 1080, "height": 1920}, MEMORY),
+    (command(), {"width": 3840, "height": 1600}, MEMORY),
+    (command(), {"width": 1600, "height": 3840}, MEMORY),
+    (command("-vf", "scale=-2:720"), {"width": 2160, "height": 3840}, MEMORY),
     (command(), {"width": None, "height": 2160}, MEMORY),
     (command(), SOURCE, dict(MEMORY, effective_limit_bytes=2 * 1024**3)),
     (command(), SOURCE, dict(MEMORY, explicit_limit=False)),

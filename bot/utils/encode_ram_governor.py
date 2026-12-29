@@ -126,6 +126,7 @@ def plan_launch(
     out_width=None,
     out_height=None,
     out_pix_fmt="",
+    encoder_preset=None,
 ):
     """Budget unpacked frames plus 128 MiB reserved for the bot and muxer."""
     sample = normalize(mem)
@@ -196,6 +197,15 @@ def plan_launch(
 
     balanced_minimum = minimum(balanced_floor, 32 if x264 else 48)
     boost_minimum = minimum(boost_floor, 56 if x264 else 72)
+    if (
+        svt and not large and cpu == 2 and deep
+        and width <= 1920 and height <= 1080 and (enc_width, enc_height) == (1280, 720)
+    ):
+        # Railway-pinned SVT-AV1 4.3 measured up to ~425 MiB at
+        # preset 8, ~531 MiB at preset 7. The generic 380 MiB BOOST
+        # floor underestimates both, even on two cores. Reserve more
+        # for slower or unverified presets without changing quality.
+        boost_minimum = max(boost_minimum, (512 if encoder_preset == 8 else 640) * MIB)
     if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True

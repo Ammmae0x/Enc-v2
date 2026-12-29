@@ -35,7 +35,7 @@ COPY --from=build /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=build /src/v3/target/release/daemon /src/v3/target/release/media /usr/local/bin/
 WORKDIR /opt/enc
 COPY milestone4/worker.py milestone4/
-COPY bot/utils/engine_adapters.py bot/utils/filehost_extractors.py bot/utils/pornhub_extractor.py bot/utils/
+COPY bot/utils/nsfw_visual_worker.py bot/utils/engine_adapters.py bot/utils/filehost_extractors.py bot/utils/pornhub_extractor.py bot/utils/
 USER 65532:65532
 RUN ffmpeg -version | grep -F 'n8.1.3' && python3 -I -c 'import yt_dlp'
 ENTRYPOINT ["/usr/local/bin/daemon"]

@@ -5,6 +5,7 @@ Zero idle overhead: `tracemalloc` is NEVER started at import or boot time.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import tracemalloc
@@ -202,6 +203,15 @@ def get_persisted_blackbox() -> dict[str, Any] | None:
     return None
 
 
+def _valid_memory_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < math.inf
+
+
+def _measured_mib(value: Any) -> float | None:
+    """Keep unavailable measurements distinct from genuinely empty counters."""
+    return round(value / 1048576, 1) if _valid_memory_number(value) else None
+
+
 def record_blackbox_sample(
     mem: dict[str, Any] | None = None,
     *,
@@ -251,6 +261,16 @@ def record_blackbox_sample(
             "psi_full10": round(psi_full_avg10, 2),
             "oom_kill": oom_kill,
         }
+        # The working-set budget omits inactive file cache, whereas the
+        # provider's raw memory metric may include it. Preserve both without
+        # changing pressure admission, triggering additional durable writes,
+        # or taking another cgroup sample. Missing counters stay unknown.
+        if mem.get("explicit_limit") and mem.get("source") == "cgroup_v2":
+            sample["raw_used_mb"] = _measured_mib(mem.get("raw_used_bytes"))
+            sample["raw_limit_mb"] = _measured_mib(mem.get("limit_bytes"))
+            if mem.get("stat_complete"):
+                for key in ("file", "inactive_file", "shmem"):
+                    sample[f"{key}_mb"] = _measured_mib(stat.get(key))
         _blackbox.append(sample)
 
         triggers: list[str] = []
@@ -431,5 +451,20 @@ def render_health_mem_card() -> tuple[str, list[list[Any]]]:
             f"• <b>Last OOM Blackbox:</b> <code>{html_escape(str(bb.get('trigger', '?')))}</code> "
             f"({len(samples)} samples, peak {peak_s.get('pct', '?')}% / anon {peak_s.get('anon_mb', '?')} MiB)"
         )
+        # Use one actual sample at the raw peak. Mixing independent maxima
+        # would invent a memory split that never existed.
+        raw_samples = [row for row in samples if _valid_memory_number(row.get("raw_used_mb"))]
+        if raw_samples:
+            raw = max(raw_samples, key=lambda row: row["raw_used_mb"])
+
+            def _label(key: str) -> str:
+                value = raw.get(key)
+                return f"{value:.1f}" if _valid_memory_number(value) else "n/a"
+
+            lines.append(
+                f"• <b>Raw peak:</b> <code>{_label('raw_used_mb')} / {_label('raw_limit_mb')} MiB</code> "
+                f"(anon {_label('anon_mb')}, file {_label('file_mb')}, "
+                f"inactive {_label('inactive_file_mb')}, shmem {_label('shmem_mb')} MiB)"
+            )
     buttons = [[ui_button("🔄 Refresh Health", data="hlth_ref", style="primary")]]
     return "\n".join(lines), buttons

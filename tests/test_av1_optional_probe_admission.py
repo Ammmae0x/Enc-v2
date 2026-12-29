@@ -168,3 +168,55 @@ async def test_real_two_video_source_rejects_unbounded_disposable_mapping(monkey
         )
         assert floor == 512 * MIB
         assert "0:V:0?" in bounded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit,lookahead", [(2048, 0), (2048, 4), (1024, 4), (2048, 10)])
+async def test_real_av1_sample_preserves_lower_lookahead(monkeypatch, tmp_path, limit, lookahead):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required")
+    encoders = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], check=True,
+                              capture_output=True, text=True, timeout=10)
+    if "libsvtav1" not in encoders.stdout:
+        pytest.skip("SVT-AV1 unavailable on host")
+    source = tmp_path / "neutral.mkv"
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "testsrc2=size=240x136:rate=24:duration=1",
+                    "-c:v", "libx264", "-threads", "1", str(source)],
+                   check=True, capture_output=True, timeout=15)
+    out = tmp_path / "sample.mkv"
+    original = cmd(source, out)
+    params = original.index("-svtav1-params") + 1
+    original[params] = f"lp=2:lookahead={lookahead}:hierarchical-levels=3"
+    snapshot = list(original)
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **kw: memory(800, limit))
+    monkeypatch.setattr(media_sampling, "read_container_memory", lambda: memory(800, limit))
+    calls = []
+    real_run = media_sampling.run
+
+    async def record(*args, **kw):
+        calls.append(list(args))
+        return await real_run(*args, **kw)
+
+    monkeypatch.setattr(media_sampling, "run", record)
+    rate = await media_sampling.sample(original, str(out), str(out), 0, 1)
+    argv, = calls
+    settings = argv[argv.index("-svtav1-params") + 1].split(":")
+    assert [v for v in settings if v.startswith("lookahead=")] == [f"lookahead={min(lookahead, 8)}"]
+    assert [v for v in settings if v.startswith("lp=")] == ["lp=1"]
+    assert "hierarchical-levels=3" in settings
+    assert original == snapshot and rate > 0 and out.stat().st_size > 0
+
+
+@pytest.mark.parametrize("params,expected", [
+    ("", "lp=1:lookahead=8"),
+    ("lp=2:lookahead=10:hierarchical-levels=4", "hierarchical-levels=4:lp=1:lookahead=8"),
+    ("lp=2:lookahead=0:lookahead=4:tune=0", "tune=0:lp=1:lookahead=0"),
+    ("LP=2:LookAhead=4:hierarchical-levels=3", "hierarchical-levels=3:lp=1:lookahead=4"),
+])
+def test_shared_svt_probe_cap_is_idempotent(params, expected):
+    from bot.workers.encoders.encode_cmd import bound_svtav1_probe_params
+
+    assert bound_svtav1_probe_params(params) == expected
+    assert bound_svtav1_probe_params(expected) == expected

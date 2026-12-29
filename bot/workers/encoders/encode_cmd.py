@@ -359,6 +359,19 @@ def build_oom_hevc_command(cmd, *, memory_limit_bytes=None):
     return shlex.join(result) if isinstance(cmd, str) else result
 
 
+def bound_svtav1_probe_params(params: str = "") -> str:
+    """Cap disposable/retry SVT allocation without raising explicit lookahead."""
+    keep = []
+    lookahead = 8
+    for part in params.split(":"):
+        k, _, v = part.partition("=")
+        if k.lower() == "lookahead" and v.isdecimal():
+            lookahead = min(lookahead, int(v))
+        elif part and k.lower() not in ("lp", "lookahead"):
+            keep.append(part)
+    return ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
+
+
 def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
     if not cmd:
@@ -509,18 +522,9 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if target_vcodec == "libsvtav1":
         positions = [j for j, arg in enumerate(rewritten[:-1]) if str(arg).lower() == "-svtav1-params"]
         if not positions:
-            inject.extend(["-svtav1-params", "lp=1:lookahead=8"])
+            inject.extend(["-svtav1-params", bound_svtav1_probe_params()])
         for j in positions:
-            parts = rewritten[j + 1].split(":")
-            keep = []
-            lookahead = 8
-            for part in parts:
-                k, _, v = part.partition("=")
-                if k.lower() == "lookahead" and v.isdecimal():
-                    lookahead = min(lookahead, int(v))
-                elif part and k.lower() not in ("lp", "lookahead"):
-                    keep.append(part)
-            rewritten[j + 1] = ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
+            rewritten[j + 1] = bound_svtav1_probe_params(rewritten[j + 1])
     if "x265" in target_vcodec and not has_x265_params:
         inject.extend(["-x265-params", "pools=1:frame-threads=1:rc-lookahead=10"])
 

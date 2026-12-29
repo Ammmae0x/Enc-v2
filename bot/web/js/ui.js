@@ -233,6 +233,12 @@ async function openInspectModal(jobId) {
     ...(av1.comparison ? [av1.comparison] : []),
     ...(av1.caveat ? [av1.caveat] : []),
    ]));
+   const choices = Array.isArray(av1.other_presets) ? av1.other_presets
+    .filter((choice) => choice && typeof choice === "object" && choice.preset).slice(0, 2) : [];
+   if (choices.length) grid.append(mkBox("AV1 choices (optional)", choices.flatMap((choice) => [
+    `${choice.label || "Option"}: ${choice.preset} (CRF ${choice.crf ?? "—"})`,
+    ...(choice.comparison ? [choice.comparison] : []),
+   ])));
   }
   nodes.push(grid);
   const chLines = [`Total chapters: ${ch.count || 0}`];

@@ -34,6 +34,10 @@ vm.runInContext("let inspectController;"+src.slice(src.indexOf(" async function 
   preset:"hevc720_railway",crf:26,av1_alternative:{
    preset:"av1_railway720_fast",crf:38,reason:"Measured SDR source",
    comparison:"Local comparison",caveat:"Not a production prediction",
+   other_presets:[
+    {preset:"av1_railway720",crf:40,label:"Compression",comparison:"Smaller neutral output"},
+    {preset:"av1_railway720_hq",crf:38,label:"Fidelity",comparison:"Higher measured quality"},
+   ],
   },
  }}});
  await current;
@@ -44,6 +48,9 @@ vm.runInContext("let inspectController;"+src.slice(src.indexOf(" async function 
  assert.match(inspectorText,/AV1 alternative \(optional\)/);
  assert.match(inspectorText,/av1_railway720_fast/);
  assert.match(inspectorText,/Not a production prediction/);
+ assert.match(inspectorText,/AV1 choices \(optional\)/);
+ assert.match(inspectorText,/Compression: av1_railway720/);
+ assert.match(inspectorText,/Fidelity: av1_railway720_hq/);
  assert.equal(timers.size,0);
  requests[0].resolve({name:"Wrong stale job"});
  await Promise.resolve();

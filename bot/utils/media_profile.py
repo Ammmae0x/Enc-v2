@@ -590,11 +590,38 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
         return None
     geometry = (profile.get("width"), profile.get("height"))
     codec, pix, depth = profile.get("vcodec"), profile.get("pix_fmt"), profile.get("bit_depth")
+    def unchanged_stock(preset_name):
+        entry, builtin = loaded.get(preset_name), builtins.get(preset_name)
+        return (isinstance(entry, dict) and isinstance(builtin, dict) and not entry.get("custom")
+                and entry.get("command") == builtin.get("command"))
+
     name = "av1_railway720_fast"
     crf = 38
+    choices = []
     if geometry == (1920, 1080) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
-        reason = "Speed-first 1080p SDR source; LP1/LP2 chosen by available RAM."
-        comparison = "60s neutral test: 48% less encode time, 15% smaller, higher mean VMAF at LP2."
+        reason = "Speed option for measured 1080p SDR; LP2 only with sufficient RAM, LP1 for tighter memory."
+        comparison = (
+            "30fps 180s neutral and 36s mixed tests: LP2 took 42–44% less time, "
+            "14–16% smaller, higher mean VMAF; some sampled frames had lower VMAF."
+        )
+        # Measured alternatives are advisory. Never show a deleted or
+        # customized named command as the version we actually benchmarked.
+        choices = [
+            {
+                "preset": "av1_railway720", "crf": 40, "label": "Compression",
+                "comparison": (
+                    "180s neutral: LP2 took 36% less time, 25% smaller. "
+                    "36s mixed LP1: 23% smaller; two of 180 sampled frames lost >2 VMAF points."
+                ),
+            },
+            {
+                "preset": "av1_railway720_hq", "crf": 38, "label": "Fidelity",
+                "comparison": (
+                    "36s mixed LP1: 12% less time, 6% smaller, mean VMAF 95.41 vs 94.23; "
+                    "no sampled frame lost >2 VMAF points."
+                ),
+            },
+        ]
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
         reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."
         comparison = "60s neutral test: 18% less encode time, 34% smaller, higher mean VMAF at LP1."
@@ -607,14 +634,19 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
         comparison = "8s neutral test: 45% smaller and higher mean VMAF; timing varies."
     else:
         return None
-    entry, builtin = loaded.get(name), builtins.get(name)
-    if (not isinstance(entry, dict) or not isinstance(builtin, dict) or entry.get("custom")
-            or entry.get("command") != builtin.get("command")):
+    if not unchanged_stock(name):
         return None
-    return {
+    result = {
         "preset": name, "crf": crf, "reason": reason, "comparison": comparison,
-        "caveat": "Local synthetic comparison against x265 fast CRF26 with the same 720p filter; not a production prediction.",
+        "caveat": (
+            "Local synthetic comparison against x265 fast CRF26 with the same 720p filter; "
+            "not a production prediction or every-frame quality guarantee."
+        ),
     }
+    other_presets = [item for item in choices if unchanged_stock(item["preset"])]
+    if other_presets:
+        result["other_presets"] = other_presets
+    return result
 
 
 def _recommend_preset_for_inspection(
@@ -744,6 +776,12 @@ def _format_inspection_html(report: dict[str, Any]) -> str:
             html_escape(av1["comparison"]),
             f"<i>{html_escape(av1['caveat'])}</i>",
         ])
+        for choice in av1.get("other_presets", []):
+            lines.extend([
+                f"<b>AV1 {html_escape(choice['label'].lower())} option:</b> "
+                f"<code>{html_escape(choice['preset'])}</code> (CRF {choice['crf']})",
+                html_escape(choice["comparison"]),
+            ])
     return "\n".join(lines)
 
 

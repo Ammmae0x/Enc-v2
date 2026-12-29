@@ -79,6 +79,8 @@ async def test_actual_local_inspector_keeps_historical_recommendation_and_shows_
     assert report["recommendation"]["av1_alternative"]["preset"] == "av1_railway720_fast"
     assert "AV1 alternative (optional)" in report["html"]
     assert "not a production prediction" in report["html"]
+    assert "AV1 compression option" in report["html"]
+    assert "AV1 fidelity option" in report["html"]
 
 
 def test_unprobed_queue_metadata_does_not_offer_av1_or_change_assigned(monkeypatch):
@@ -98,3 +100,38 @@ def test_uhd_alternative_reports_longer_measured_speed_without_extrapolation():
     )
     assert "60s neutral test: 4%" in info["comparison"]
     assert "LP2 was slower" in info["comparison"]
+
+
+
+def test_hd_advice_separates_measured_speed_compression_and_fidelity_choices():
+    info = media_profile._measured_av1_alternative(profile(), "general", BUILTINS, BUILTINS)
+    assert info["preset"] == "av1_railway720_fast"
+    assert "180s" in info["comparison"] and "36s" in info["comparison"]
+    assert "LP2" in info["reason"]
+    choices = {option["preset"]: option for option in info["other_presets"]}
+    assert set(choices) == {"av1_railway720", "av1_railway720_hq"}
+    assert choices["av1_railway720"]["crf"] == 40
+    assert "25%" in choices["av1_railway720"]["comparison"]
+    assert choices["av1_railway720_hq"]["crf"] == 38
+    assert "no sampled frame" in choices["av1_railway720_hq"]["comparison"]
+    assert "not a production prediction" in info["caveat"]
+
+
+@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_hq"])
+def test_secondary_advice_respects_modified_or_deleted_stock_profiles(name):
+    for entry in (None, {"custom": True, **BUILTINS[name]}, {"command": "ffmpeg altered"}):
+        loaded = dict(BUILTINS)
+        if entry is None:
+            del loaded[name]
+        else:
+            loaded[name] = entry
+        info = media_profile._measured_av1_alternative(profile(), "general", loaded, BUILTINS)
+        assert info["preset"] == "av1_railway720_fast"
+        assert name not in {item["preset"] for item in info["other_presets"]}
+
+
+def test_uhd_does_not_get_1080p_specific_secondary_advice():
+    info = media_profile._measured_av1_alternative(
+        profile(3840, 2160, "hevc"), "general", BUILTINS, BUILTINS,
+    )
+    assert not info.get("other_presets")

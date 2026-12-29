@@ -143,3 +143,15 @@ Third 36-second native 720p24 HEVC10 full-cadence moving-object/contrast/grain f
 | P9 Q34.25 tune4 QPC2 | 26.287 | 30.505 | 278,096 | 10,000,903 | 97.103371 | .998824 | 15 | 0/6/0 |
 
 Q36 is 16.2% faster, 28.7% lower RSS, but 3.18% larger; QPC2 is 10.2% faster, 28.9% lower RSS, 9.98% larger. Both fail the byte/frame-tail criteria. In particular higher input bitrate alone does not establish eligibility: the three distinct sources have materially different rate/distortion behavior. Next evaluate whether small representative sample probes predict full-encode outcomes reliably and account for their total overhead on long videos; do not extrapolate a new production rule solely from these synthetic examples.
+
+## Bounded sample prediction experiment (not runtime code)
+
+Three four-second clips (~10%, middle, ~90%; exact offsets 4/20/37, 6/28/51, 3/16/29) extracted separately from the three synthetic native HEVC10 sources. Local lossless FFV1 extraction, sequential x265 CRF26 and plain AV1 P9 Q36 tune4 encodes with identical production-like scale/denoise, and full VMAF/SSIM/PSNR evaluation; 96 frames/PTS matched per clip. Sum container bytes rather than averaging percentage ratios. All encoding, extraction and quality measurements count as overhead; no concurrent processes or actual Railway jobs used.
+
+| Source | Sample byte delta | Full byte delta | Sample vs full weak frames | Sample mean VMAF delta | Sample mean SSIM delta | Worst sample VMAF 1s delta | Probe measured overhead s | Optimistic duration break-even s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| slow45 | -5.80% | -3.41% | 0 / 0 | +1.5084 | +.0003723 | +1.0400 | 54.55 | 445.93 |
+| grid60 | +29.26% | +38.72% | 0 / 0 | +.1158 | -.0005490 | -.1520 | 46.63 | 228.41 |
+| motion36 | +4.52% | +3.18% | 18 / 43 | +.5086 | +.0001117 | -.1022 | 57.07 | 432.82 |
+
+For all three known controls, the sampled byte direction agrees with the full encode and rejects the two failed candidates when requiring smaller bytes, positive sampled quality, and no >2 VMAF weak frames. The grid's sampled mean VMAF alone was misleading (full mean declined); SSIM correctly rejected it. No guarantee of behavior in unsampled portions, and these three controls are not a validation corpus or an admission threshold. Optimistic duration break-even assumes measured full-encode time savings scale linearly with duration and all other overhead is unchanged; it applies only to accepted candidates. The positive case implies roughly 7.4 minutes simply to recoup 54.55 seconds of probe overhead, before production safety margins, and rejected cases have pure overhead. Sample peak encoder RSS reached 378,660 KiB, excluding bot/cgroup overhead; any production design would need existing headroom guards and serialized admission. Next falsify the predictor using deliberately heterogeneous longer synthetic input with a scene-change region not represented by the uniform samples, and evaluate a cheap conservative complexity/scene-change prefilter to reject uncertain sources. No production modification or merge.

@@ -11,6 +11,23 @@ use sqlx::SqlitePool;
 const CHUNK: usize = 1024 * 1024;
 const MAX_CHUNKS: i64 = 4096;
 
+#[tokio::test]
+async fn production_uri_rejects_insecure_inputs_without_disclosing_credentials() {
+    for uri in [
+        "mongodb://secret:password@localhost/test",
+        "mongodb+srv://secret:password@example.test/?tls=false",
+        "mongodb+srv://secret:password@example.test/?%74lsInsecure=true",
+        "mongodb+srv://secret:password@example.test/?TLSAllowInvalidCertificates=true",
+    ] {
+        let error = Mongo::connect_tls(uri, "test", "bot")
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(!error.contains("password") && !error.contains("secret"));
+    }
+}
+
 pub struct Mongo {
     db: Database,
     pub bot: String,
@@ -26,9 +43,52 @@ impl Mongo {
         let uri = format!(
             "mongodb://127.0.0.1:{port}/?directConnection=true&replicaSet=m2&maxPoolSize=2&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000&retryWrites=false"
         );
+        Self::connect_inner(&uri, "enc_m2_shadow", bot).await
+    }
+
+    /// Connect to an explicitly configured TLS-enabled MongoDB deployment.
+    /// Never include driver error details here since they may contain credentials.
+    pub async fn connect_tls(uri: &str, database: &str, bot: &str) -> Result<Self> {
+        ensure!(
+            uri.starts_with("mongodb+srv://"),
+            "MongoDB SRV with TLS required"
+        );
+        let parsed = url::Url::parse(uri).map_err(|_| anyhow::anyhow!("invalid MongoDB URI"))?;
+        ensure!(
+            parsed.query_pairs().all(|(key, _)| !matches!(
+                key.to_ascii_lowercase().as_str(),
+                "tls"
+                    | "ssl"
+                    | "tlsinsecure"
+                    | "tlsallowinvalidcertificates"
+                    | "tlsallowinvalidhostnames"
+                    | "tlscafile"
+                    | "tlscertificatekeyfile"
+                    | "tlscertificatekeyfilepassword"
+            )),
+            "insecure MongoDB TLS option"
+        );
+        ensure!(
+            !database.is_empty()
+                && database.len() <= 63
+                && database
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+            "invalid database name"
+        );
+        ensure!(
+            !bot.is_empty()
+                && bot.len() <= 80
+                && bot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "invalid bot namespace"
+        );
+        Self::connect_inner(uri, database, bot).await
+    }
+
+    async fn connect_inner(uri: &str, database: &str, bot: &str) -> Result<Self> {
         let client = Client::with_uri_str(uri)
             .await
-            .map_err(|_| anyhow::anyhow!("sandbox unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("MongoDB connection configuration failed"))?;
         let mut w = WriteConcern::majority();
         w.journal = Some(true);
         w.w_timeout = Some(std::time::Duration::from_secs(5));
@@ -37,7 +97,7 @@ impl Mongo {
             .write_concern(w)
             .build();
         Ok(Self {
-            db: client.database_with_options("enc_m2_shadow", opts),
+            db: client.database_with_options(database, opts),
             bot: bot.into(),
         })
     }

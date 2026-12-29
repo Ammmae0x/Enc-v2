@@ -57,9 +57,11 @@ pub fn managed_path(path: &str, write: bool) -> bool {
                 | "/api/quarantine/clear"
                 | "/api/quarantine/clear_all"
                 | "/api/ops/memory/reclaim"
+                | "/api/adaptive/decide"
+                | "/api/workflows/dry_run"
         )
     } else {
-        path == "/api/quarantine"
+        matches!(path, "/api/quarantine" | "/api/adaptive")
     }
 }
 
@@ -130,6 +132,35 @@ impl QueueAdmin {
             | "/api/quarantine/replay_all"
             | "/api/quarantine/clear"
             | "/api/quarantine/clear_all" => self.quarantine(db, web, head, command).await,
+            "/api/adaptive" => {
+                let calibration = logical_value(db, &head, "adaptive_calibration").await?;
+                let mode = web.lock().unwrap().adaptive_mode();
+                Ok(crate::adaptive::snapshot(&mode, &calibration))
+            }
+            "/api/adaptive/decide" => {
+                let history = logical_value(db, &head, "history").await?;
+                let calibration = logical_value(db, &head, "adaptive_calibration").await?;
+                crate::adaptive::decide(&command.body, &history, &calibration)
+                    .map_err(|_| S::BAD_REQUEST)
+            }
+            "/api/workflows/dry_run" => {
+                let stored = logical_value(db, &head, "workflows").await?;
+                let rules = stored.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                let mut items = Vec::new();
+                if command.body["items"].is_null() {
+                    match command.body["source"].as_str().unwrap_or("queue") {
+                        "history" => {
+                            items = logical_value(db, &head, "history").await?["records"]
+                                .as_array()
+                                .cloned()
+                                .unwrap_or_default()
+                        }
+                        "queue" => items = snapshot_items(db, &head).await?,
+                        _ => return Err(S::BAD_REQUEST),
+                    }
+                }
+                crate::workflow::dry_run(&command.body, rules, &items).map_err(|_| S::BAD_REQUEST)
+            }
             "/api/ops/memory/reclaim" => self.reclaim(db, web).await,
             _ => Err(S::NOT_FOUND),
         }
@@ -531,6 +562,45 @@ impl QueueAdmin {
         let mut web = web.lock().unwrap();
         Ok(web.reclaim(undo != 0))
     }
+}
+
+async fn logical_value(db: &State, head: &Manifest, store: &str) -> Result<Value, S> {
+    let raw: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM records WHERE epoch=? AND store=? ORDER BY pos LIMIT 1",
+    )
+    .bind(&head.epoch)
+    .bind(store)
+    .fetch_optional(&db.local.readers)
+    .await
+    .map_err(unavailable)?;
+    raw.map(|raw| {
+        serde_json::from_str(&raw)
+            .map(|v| plain(&v))
+            .map_err(unavailable)
+    })
+    .unwrap_or(Ok(Value::Null))
+}
+
+async fn snapshot_items(db: &State, head: &Manifest) -> Result<Vec<Value>, S> {
+    let mut rows=sqlx::query_as::<_,(String,String,Option<String>)>("SELECT q.key,q.value,m.value FROM records q LEFT JOIN records m ON m.epoch=q.epoch AND m.store='queue_meta' AND m.key=q.key WHERE q.epoch=? AND q.store='queue' ORDER BY q.pos LIMIT 25001")
+        .bind(&head.epoch).fetch(&db.local.readers);
+    use futures_util::TryStreamExt;
+    let mut items = Vec::new();
+    let mut bytes = 0;
+    while let Some((key, entry, meta)) = rows.try_next().await.map_err(unavailable)? {
+        bytes += key.len() + entry.len() + meta.as_ref().map_or(0, String::len);
+        if items.len() >= 25000 || bytes > 16 << 20 {
+            return Err(S::PAYLOAD_TOO_LARGE);
+        }
+        let entry = plain(&serde_json::from_str(&entry).map_err(unavailable)?);
+        let meta =
+            plain(&serde_json::from_str(meta.as_deref().unwrap_or("null")).map_err(unavailable)?);
+        let mut item = meta.as_object().cloned().unwrap_or_default();
+        item.insert("id".into(), json!(display_id(&key).unwrap_or_default()));
+        item.insert("name".into(), entry[0].clone());
+        items.push(Value::Object(item));
+    }
+    Ok(items)
 }
 
 fn local_name(data: &Value, path: &str) -> Result<String, S> {

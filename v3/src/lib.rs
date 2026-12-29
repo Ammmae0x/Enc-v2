@@ -1,4 +1,5 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod adaptive;
 mod assets;
 mod catalog;
 pub mod delivery;
@@ -8,6 +9,7 @@ pub mod governor;
 pub mod host_health;
 pub mod ingress;
 mod keys;
+pub mod media_control;
 pub mod ops;
 pub mod process;
 pub mod projection;
@@ -17,3 +19,4 @@ pub mod studio;
 pub mod telegram;
 pub mod telegram_media;
 pub mod web;
+pub mod workflow;

@@ -27,6 +27,21 @@ impl Catalog {
             .get("presets")
             .is_some_and(|presets| presets.keys().any(|key| key.eq_ignore_ascii_case(name)))
     }
+    pub(crate) fn adaptive_mode(&self) -> String {
+        self.settings
+            .get("adaptive_per_title_mode")
+            .or_else(|| DEFAULTS["values"].get("adaptive_per_title_mode"))
+            .and_then(V::as_str)
+            .unwrap_or("off")
+            .to_owned()
+    }
+    pub(crate) fn workflow_defaults(&self) -> Vec<V> {
+        self.collections
+            .get("workflows")
+            .into_iter()
+            .flat_map(|rows| rows.values().cloned())
+            .collect()
+    }
     pub fn dedup_scope(&self) -> &str {
         self.settings
             .get("queue_dedup_scope")
@@ -78,6 +93,7 @@ impl Catalog {
                 .unwrap_or_default();
             return Ok(match tail {
                 "settings" => self.settings(),
+                "adaptive" => crate::adaptive::snapshot(&self.adaptive_mode(), &V::Null),
                 "presets" => {
                     json!({"presets":q.presets,"catalog":rows,"active":self.active,"items":[]})
                 }
@@ -102,6 +118,34 @@ impl Catalog {
         }
         match (group, op) {
             ("settings", "") => return self.update(d),
+            ("adaptive", "decide") => {
+                return crate::adaptive::decide(d, &V::Null, &V::Null).map_err(|_| S::BAD_REQUEST);
+            }
+            ("workflows", "dry_run") => {
+                let mut default_items = Vec::new();
+                if d["items"].is_null() {
+                    match d["source"].as_str().unwrap_or("queue") {
+                        "queue" => {
+                            default_items = q
+                                .rows
+                                .iter()
+                                .map(|row| serde_json::to_value(row).expect("queue row"))
+                                .collect()
+                        }
+                        "history" => {
+                            default_items = self
+                                .collections
+                                .get("history")
+                                .into_iter()
+                                .flat_map(|rows| rows.values().cloned())
+                                .collect()
+                        }
+                        _ => return Err(S::BAD_REQUEST),
+                    }
+                }
+                return crate::workflow::dry_run(d, &self.workflow_defaults(), &default_items)
+                    .map_err(|_| S::BAD_REQUEST);
+            }
             ("studio", "plan") => {
                 return crate::studio::StudioPlan::build(d)
                     .map(|plan| plan.response())
@@ -292,6 +336,9 @@ impl Catalog {
                         }
                         if matches!(group, "webhooks" | "rss") {
                             return Err(S::SERVICE_UNAVAILABLE);
+                        }
+                        if group == "workflows" {
+                            crate::workflow::validate(d).map_err(|_| S::BAD_REQUEST)?;
                         }
                         if group == "presets" {
                             if !d["command"].as_str().is_some_and(|s| !s.is_empty()) {

@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use std::process::{ExitStatus, Stdio};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::oneshot,
+    sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{Duration, Instant, sleep},
 };
@@ -13,7 +13,23 @@ pub struct Group {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     stop: oneshot::Sender<()>,
+    control: Control,
     done: JoinHandle<Result<ExitStatus>>,
+}
+#[derive(Clone, Copy)]
+pub enum ProcessAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+#[derive(Clone)]
+pub struct Control(mpsc::Sender<(ProcessAction, oneshot::Sender<bool>)>);
+impl Control {
+    pub async fn send(&self, action: ProcessAction) -> bool {
+        let (reply, result) = oneshot::channel();
+        self.0.try_send((action, reply)).is_ok() && result.await.unwrap_or(false)
+    }
 }
 pub fn subreaper() -> Result<()> {
     // SAFETY: prctl accepts integer arguments for this option.
@@ -23,21 +39,46 @@ pub fn subreaper() -> Result<()> {
     );
     Ok(())
 }
-fn signal(pid: i32, signal: i32) {
+fn signal(pid: i32, signal: i32) -> bool {
     // SAFETY: pid was returned by spawn and is the new process group ID.
-    if pid > 1 {
-        unsafe {
-            libc::kill(-pid, signal);
-        }
-    }
+    pid > 1 && unsafe { libc::kill(-pid, signal) == 0 }
 }
 async fn monitor(
     mut child: Child,
     pid: i32,
     limit: Duration,
-    stop: oneshot::Receiver<()>,
+    mut stop: oneshot::Receiver<()>,
+    mut control: mpsc::Receiver<(ProcessAction, oneshot::Sender<bool>)>,
 ) -> Result<ExitStatus> {
-    let mut status = tokio::select! {r=child.wait()=>r.ok(),_=sleep(limit)=>None,_=stop=>None};
+    let deadline = sleep(limit);
+    tokio::pin!(deadline);
+    let mut cancel_reply = None;
+    let mut paused = false;
+    let mut status = loop {
+        tokio::select! {
+            biased;
+            result=child.wait()=>break result.ok(),
+            _=&mut deadline=>break None,
+            _=&mut stop=>break None,
+            Some((action,reply))=control.recv()=>{
+                if matches!(action,ProcessAction::Cancel) {
+                    cancel_reply=Some(reply);
+                    break None
+                }
+                let success=match action {
+                    ProcessAction::Pause if !paused=>signal(pid,libc::SIGSTOP),
+                    ProcessAction::Resume if paused=>signal(pid,libc::SIGCONT),
+                    _=>false
+                };
+                if success {paused=matches!(action,ProcessAction::Pause);}
+                let _=reply.send(success);
+            }
+        }
+    };
+    drop(control);
+    if paused && status.is_none() {
+        signal(pid, libc::SIGCONT);
+    }
     signal(pid, libc::SIGTERM);
     let end = Instant::now() + Duration::from_millis(750);
     let mut escalated = false;
@@ -52,6 +93,9 @@ async fn monitor(
                 continue;
             }
             if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
+                if let Some(reply) = cancel_reply {
+                    let _ = reply.send(true);
+                }
                 return Ok(s);
             }
         }
@@ -81,14 +125,19 @@ impl Group {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (stop, rx) = oneshot::channel();
-        let done = tokio::spawn(monitor(child, pid, limit, rx));
+        let (control, actions) = mpsc::channel(4);
+        let done = tokio::spawn(monitor(child, pid, limit, rx, actions));
         Ok(Self {
             pid: pid as u32,
             stdin,
             stdout,
             stop,
+            control: Control(control),
             done,
         })
+    }
+    pub fn control(&self) -> Control {
+        self.control.clone()
     }
     pub async fn finish(self, cancel: bool) -> Result<ExitStatus> {
         drop(self.stdin);

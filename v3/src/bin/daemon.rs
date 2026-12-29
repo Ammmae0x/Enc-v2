@@ -27,6 +27,8 @@ use tokio::{
 async fn main() -> Result<()> {
     let start = Instant::now();
     let allow_dashboard_writes = std::env::args().nth(2).as_deref() == Some("--dashboard-writes");
+    let media_workspace = std::env::args_os().nth(3).map(std::path::PathBuf::from);
+    let mut media_task: Option<tokio::task::JoinHandle<anyhow::Result<serde_json::Value>>> = None;
     let mut term = signal(SignalKind::terminate())?;
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("fixture");
@@ -173,6 +175,40 @@ async fn main() -> Result<()> {
             let q = snapshot(&db).await?;
             web.lock().unwrap().replace(q);
             json!({"restored":head.generation,"paused":head.control.paused})
+        } else if line == "start-local-encode" {
+            match &media_workspace {
+                Some(directory) if media_task.is_none() => {
+                    let directory = directory.clone();
+                    let media = web.lock().unwrap().media();
+                    media_task = Some(tokio::spawn(async move {
+                        enc_v3::encode::execute_observed(
+                            &directory,
+                            enc_v3::encode::Recipe {
+                                codec: enc_v3::encode::Codec::Avc,
+                                crf: 24,
+                                height: 720,
+                                crop: None,
+                                logo: false,
+                                subtitles: false,
+                                gallery: false,
+                                trim: None,
+                            },
+                            None,
+                            Some(&media),
+                        )
+                        .await
+                    }));
+                    json!({"started":true})
+                }
+                _ => json!({"error":"no idle configured workspace"}),
+            }
+        } else if line == "local-encode-status" {
+            if media_task.as_ref().is_some_and(|job| job.is_finished()) {
+                let result = media_task.take().unwrap().await?;
+                json!({"done":true,"ok":result.is_ok()})
+            } else {
+                json!({"running":media_task.is_some(),"preview_id":web.lock().unwrap().media().identify()})
+            }
         } else if line == "backup" {
             db.local.export(&dir.path().join("backup")).await?;
             json!({"backup":true})
@@ -182,6 +218,10 @@ async fn main() -> Result<()> {
             json!({"handler":handler,"error":"unimplemented"})
         };
         println!("{result}");
+    }
+    if let Some(job) = media_task {
+        job.abort();
+        let _ = job.await;
     }
     drop(writes);
     let _ = close.send(());
@@ -222,6 +262,9 @@ async fn allow_queue_writes(
                 | "/api/ops/clear_logs"
                 | "/api/ops/clear_errors"
                 | "/api/ops/host_health/reset"
+                | "/api/encode/pause"
+                | "/api/encode/resume"
+                | "/api/encode/cancel"
         ) || enc_v3::queue_admin::managed_path(req.uri().path(), true))
     {
         return next.run(req).await;

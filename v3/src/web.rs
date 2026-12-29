@@ -149,8 +149,17 @@ pub struct QueueRequest {
     pub reply: oneshot::Sender<Result<V, S>>,
 }
 
+#[derive(Clone)]
+struct MediaRequest {
+    media: crate::media_control::MediaControl,
+    path: String,
+    query: BTreeMap<String, String>,
+    body: V,
+}
+
 pub struct Web {
     queue_writer: Option<mpsc::Sender<QueueRequest>>,
+    media: crate::media_control::MediaControl,
     keys: crate::keys::Keys,
     catalog: crate::catalog::Catalog,
     access: Access,
@@ -171,6 +180,7 @@ impl Web {
         Self {
             access,
             queue_writer: None,
+            media: Default::default(),
             keys: Default::default(),
             catalog: Default::default(),
             queue,
@@ -185,8 +195,14 @@ impl Web {
             slots: Arc::new(Semaphore::new(8)),
         }
     }
+    pub fn media(&self) -> crate::media_control::MediaControl {
+        self.media.clone()
+    }
     pub fn set_queue_writer(&mut self, writer: mpsc::Sender<QueueRequest>) {
         self.queue_writer = Some(writer);
+    }
+    pub(crate) fn adaptive_mode(&self) -> String {
+        self.catalog.adaptive_mode()
     }
     pub(crate) fn has_preset(&self, name: &str) -> bool {
         let (queue, catalog) = (&self.queue, &self.catalog);
@@ -420,6 +436,23 @@ impl Web {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        if matches!(
+            p,
+            "/api/encode/preview"
+                | "/api/encode/compare"
+                | "/api/encode/pause"
+                | "/api/encode/resume"
+                | "/api/encode/cancel"
+        ) {
+            let mut deferred = Response::new(axum::body::Body::empty());
+            deferred.extensions_mut().insert(MediaRequest {
+                media: self.media(),
+                path: p.to_owned(),
+                query: q,
+                body: data,
+            });
+            return Ok(deferred);
+        }
         if crate::queue_admin::managed_path(p, write) {
             if self.queue_writer.is_some() {
                 let actor = one(h, "authorization")
@@ -437,7 +470,14 @@ impl Web {
                 deferred.extensions_mut().insert(action);
                 return Ok(deferred);
             }
-            if p != "/api/quarantine" && p != "/api/ops/memory/reclaim" {
+            if !matches!(
+                p,
+                "/api/quarantine"
+                    | "/api/ops/memory/reclaim"
+                    | "/api/adaptive"
+                    | "/api/adaptive/decide"
+                    | "/api/workflows/dry_run"
+            ) {
                 return Err(S::SERVICE_UNAVAILABLE);
             }
         }
@@ -525,7 +565,10 @@ async fn dispatch(
     let mut response = match result {
         Ok(mut response) => match response.extensions_mut().remove::<QueueWrite>() {
             Some(action) => durable_write(writer, action).await,
-            None => response,
+            None => match response.extensions_mut().remove::<MediaRequest>() {
+                Some(request) => media_request(request).await,
+                None => response,
+            },
         },
         Err(status) => (status, Json(json!({"error":status.canonical_reason()}))).into_response(),
     };
@@ -561,6 +604,23 @@ async fn dispatch(
     }
     response
 }
+async fn media_request(request: MediaRequest) -> Response {
+    let result = match request.path.as_str() {
+        "/api/encode/preview" => request.media.preview(&request.query).await,
+        "/api/encode/compare" => request
+            .media
+            .compare(&request.query)
+            .await
+            .map(|body| Json(body).into_response()),
+        path => request
+            .media
+            .change(path.rsplit('/').next().unwrap_or(""), &request.body)
+            .await
+            .map(|body| Json(body).into_response()),
+    };
+    result.unwrap_or_else(|status| status.into_response())
+}
+
 async fn durable_write(writer: Option<mpsc::Sender<QueueRequest>>, action: QueueWrite) -> Response {
     if let Some(writer) = writer {
         let (reply, result) = oneshot::channel();

@@ -39,15 +39,43 @@ fn command(dir: &Path, exe: &str) -> Command {
     c
 }
 async fn run(c: &mut Command, input: &File, gov: &mut Governor) -> Result<Vec<u8>> {
+    run_monitored(c, input, gov, None).await
+}
+async fn run_monitored(
+    c: &mut Command,
+    input: &File,
+    gov: &mut Governor,
+    observer: Option<(&crate::media_control::MediaControl, &Path, f64)>,
+) -> Result<Vec<u8>> {
     let mut g = Group::spawn(c, Duration::from_secs(21600))?;
+    let registration = observer
+        .map(|(media, workspace, offset)| media.register(workspace, g.control(), offset))
+        .transpose()?;
     drop(g.stdin.take());
-    let mut stream = g.stdout.take().unwrap().take(262145);
+    let mut stream = g.stdout.take().unwrap();
     let mut data = Vec::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut window = Window::default();
+    let mut block = [0; 8192];
     let result = loop {
         tokio::select! {
-        r=stream.read_buf(&mut data)=>match r{Ok(0)=>break Ok(()),Ok(_) if data.len()<=262144=>{},_=>break Err(anyhow::anyhow!("output limit"))},
+        r=stream.read(&mut block)=>match r{
+            Ok(0)=>break Ok(()),
+            Ok(count)=>{
+                data.extend_from_slice(&block[..count]);
+                if let Some(registration)=&registration
+                    && let Some(end)=data.iter().rposition(|&b|b==b'\n') {
+                    for line in data[..end].split(|&b|b==b'\n') {
+                        if let Some(ts)=line.strip_prefix(b"out_time_us=").and_then(|b|std::str::from_utf8(b).ok()).and_then(|s|s.parse::<u64>().ok()) {
+                            registration.progress(ts as f64 / 1_000_000.);
+                        }
+                    }
+                    data.drain(..=end);
+                }
+                if data.len()>262144 {break Err(anyhow::anyhow!("output limit"))}
+            },
+            Err(error)=>break Err(error.into())
+        },
         _=tick.tick()=>if let Ok(s)=gov.tick(Path::new("/sys/fs/cgroup")){let _=window.advise(input,g.pid,s.stressed());}
         }
     };
@@ -82,6 +110,15 @@ pub async fn execute(dir: &Path, recipe: Recipe) -> Result<Value> {
 }
 
 pub async fn execute_studio(dir: &Path, r: Recipe, options: Option<&Value>) -> Result<Value> {
+    execute_observed(dir, r, options, None).await
+}
+
+pub async fn execute_observed(
+    dir: &Path,
+    r: Recipe,
+    options: Option<&Value>,
+    media: Option<&crate::media_control::MediaControl>,
+) -> Result<Value> {
     let mut gov = Governor::default();
     let start = Instant::now();
     for name in ["input", "logo.png", "subs.srt"] {
@@ -251,7 +288,15 @@ pub async fn execute_studio(dir: &Path, r: Recipe, options: Option<&Value>) -> R
         "pipe:1",
         "output.mp4",
     ]);
-    run(&mut c, &input, &mut gov).await.context("encode")?;
+    let offset = r.trim.map_or(0., |(start, _)| f64::from(start));
+    run_monitored(
+        &mut c,
+        &input,
+        &mut gov,
+        media.map(|media| (media, dir, offset)),
+    )
+    .await
+    .context("encode")?;
     let elapsed = start.elapsed().as_millis();
     let post = probe(dir, "output.mp4", &mut gov).await?;
     let out = video(&post)?;
@@ -264,6 +309,16 @@ pub async fn execute_studio(dir: &Path, r: Recipe, options: Option<&Value>) -> R
                 .parse::<f64>()?
                 > 0.0
     );
+    if let Some(media) = media {
+        media.completed(
+            dir,
+            post["format"]["duration"]
+                .as_str()
+                .context("duration")?
+                .parse()?,
+            offset,
+        )?;
+    }
     if r.gallery {
         let mut cmd = command(dir, "ffmpeg");
         cmd.args([

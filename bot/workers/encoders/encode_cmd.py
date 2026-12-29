@@ -844,7 +844,7 @@ def apply_cgroup_tune(
         if plan and plan.strict and 0 < mem_b <= 1024**3 and target_vcodec == "libx265"
         else vcpus
     )
-    # On a two-core, one-GiB host, a measured 8-bit 4K H.264 -> 720p
+    # On a two-core, one-GiB host, measured 8-bit 4K H.264/HEVC -> 720p
     # Lanczos/denoise path spends less CPU time and memory with one automatic
     # input decoder thread. Keep all encoder/WPP/rate-control options intact;
     # do not generalize to higher frame rates, other codecs or filter graphs.
@@ -853,7 +853,7 @@ def apply_cgroup_tune(
         and 0 < mem_b <= 1024**3 and cpu_budget == 2.0 and vcpus == 2
         and target_vcodec == "libx265" and plan.pools == 1
         and src_width == 3840 and src_height == 2160
-        and src_codec == "h264" and pix_fmt == "yuv420p" and bit_depth == 8
+        and src_codec in ("h264", "hevc") and pix_fmt == "yuv420p" and bit_depth == 8
         and type(src_fps) in (int, float) and 23.9 <= src_fps <= 30
         and out_pix_fmt == "yuv420p10le" and has_vf and not has_fc
         and explicit_size is None and len(chains) == 1
@@ -862,7 +862,7 @@ def apply_cgroup_tune(
         and len(input_indices) == 1 and first_in_idx is not None
         and not any(
             str(t).lower() == "-c"
-            or str(t).lower().startswith(("-hwaccel", "-c:v", "-codec", "-vcodec", "-c="))
+            or str(t).lower().startswith(("-hwaccel", "-c:v", "-codec", "-vcodec", "-c=", "-thread_type"))
             for t in tokens[ff_idx + 1:first_in_idx]
         )
         and "://" not in tokens[first_in_idx + 1]

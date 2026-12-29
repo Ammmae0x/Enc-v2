@@ -1,4 +1,4 @@
-"""The measured 4K H.264 input case saves CPU/RAM without changing encoder quality."""
+"""Measured 4K decoder choices preserve compression and lower CPU/RAM."""
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -48,9 +48,9 @@ def _kwargs():
 
 
 @pytest.mark.parametrize("fps", [24.0, 25.0, 29.97, 30.0])
-def test_measured_uhd_path_changes_only_injected_decoder_thread(local_source, fps):
-    kwargs = _kwargs()
-    kwargs["src_fps"] = fps
+@pytest.mark.parametrize("codec", ["h264", "hevc"])
+def test_measured_uhd_path_changes_only_injected_decoder_thread(local_source, fps, codec):
+    kwargs = dict(_kwargs(), src_fps=fps, src_codec=codec)
     command = _args(local_source)
     result, note = apply_cgroup_tune(command, **kwargs)
     before, after = result[:result.index("-i")], result[result.index("-i") + 2:]
@@ -67,9 +67,11 @@ def test_measured_uhd_path_changes_only_injected_decoder_thread(local_source, fp
 
 
 @pytest.mark.parametrize("override", [
-    {"src_codec": ""}, {"src_codec": "hevc"}, {"src_fps": 0},
+    {"src_codec": ""}, {"src_codec": "av1"}, {"src_fps": 0},
     {"src_fps": 60}, {"src_fps": True}, {"bit_depth": 0}, {"src_fps": float("nan")}, {"src_fps": None},
     {"pix_fmt": "yuv420p10le", "bit_depth": 10},
+    {"src_codec": "hevc", "pix_fmt": "yuv420p10le", "bit_depth": 10},
+    {"src_codec": "hevc", "src_fps": 60}, {"src_codec": "hevc", "cgroup_vcpus": 4},
     {"src_width": 4096}, {"src_height": 2304}, {"cgroup_vcpus": 4},
 ])
 def test_unknown_or_unmeasured_source_keeps_conservative_decoder(local_source, override):
@@ -86,16 +88,19 @@ def test_unknown_or_unmeasured_source_keeps_conservative_decoder(local_source, o
     {"decoder": ["-threads:v", "2"]},
     {"decoder": ["-hwaccel", "auto"]},
     {"decoder": ["-c", "h264"]},
+    {"decoder": ["-thread_type", "slice"]},
     {"codec": "libx264", "pix": "yuv420p"},
     {"pix": "yuv420p"},
 ])
-def test_unmeasured_filters_or_explicit_decoder_keep_original_behavior(local_source, options):
-    result, _ = apply_cgroup_tune(_args(local_source, **options), **_kwargs())
+@pytest.mark.parametrize("codec", ["h264", "hevc"])
+def test_unmeasured_filters_or_explicit_decoder_keep_original_behavior(local_source, options, codec):
+    result, _ = apply_cgroup_tune(_args(local_source, **options), **dict(_kwargs(), src_codec=codec))
     assert result[result.index("-threads:v") + 1] == "2"
 
 
 
-async def test_final_encoder_policy_propagates_confirmed_source_metadata(monkeypatch, local_source):
+@pytest.mark.parametrize("src_codec", ["h264", "hevc"])
+async def test_final_encoder_policy_propagates_confirmed_source_metadata(monkeypatch, local_source, src_codec):
     from bot.utils import video_intel
     from bot.workers.auto import transcode_encode_policy as policy
 
@@ -104,7 +109,7 @@ async def test_final_encoder_policy_propagates_confirmed_source_metadata(monkeyp
         decisions={}, policies={}, smart_remuxed=False, target_size_note=None,
         hdr_note=None, watermark_note=None, hardsub_note=None, dl=local_source,
         out="output.mkv", name="neutral.mkv",
-        _src_meta={"width": 3840, "height": 2160, "vcodec": "h264",
+        _src_meta={"width": 3840, "height": 2160, "vcodec": src_codec,
                    "fps": 24.0, "pix_fmt": "yuv420p", "bit_depth": 8},
     )
     # Restore the temporary facade before the global runtime fixture resets

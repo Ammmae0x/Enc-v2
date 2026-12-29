@@ -5,6 +5,7 @@ Explicit source and binary hashes are required; outputs remain temporary.
 """
 import argparse
 from decimal import Decimal
+from research_av1_pts_witness import qualify_output_pts
 import hashlib
 import json
 import os
@@ -81,7 +82,7 @@ def encode_measured(argv: list[str], output: Path, timeout: float = 180.0) -> di
 
 def probe_json(ffprobe: Path, source: Path, args: list[str]) -> dict:
     raw = subprocess.check_output(
-        [str(ffprobe), "-v", "error", "-select_streams", "v:0",
+        [str(ffprobe), "-v", "error", "-threads", "1", "-select_streams", "v:0",
          *args, "-of", "json", str(source)], timeout=30
     )
     # Input/output duration and size are already bounded; reject abnormal metadata.
@@ -116,7 +117,7 @@ def stream_signature(ffprobe: Path, source: Path) -> dict:
     return streams[0]
 
 
-def frame_fingerprint(ffmpeg: Path, source: Path, count: int) -> str:
+def frame_fingerprint(ffmpeg: Path, source: Path, expected_pts: tuple[Decimal, ...]) -> str:
     raw = subprocess.check_output(
         [str(ffmpeg), "-v", "error", "-nostdin", "-threads", "1", "-i",
          str(source), "-map", "0:v:0", "-an", "-fps_mode", "passthrough",
@@ -124,8 +125,18 @@ def frame_fingerprint(ffmpeg: Path, source: Path, count: int) -> str:
          "-f", "framemd5", "-"], timeout=60
     )
     records = [line for line in raw.splitlines() if line and not line.startswith(b"#")]
-    if len(records) != count:
-        raise ValueError("unexpected decoded frame count")
+    return qualify_frame_records(records, expected_pts)
+
+
+def qualify_frame_records(records: list[bytes], expected_pts: tuple[Decimal, ...]) -> str:
+    """Compare both outputs individually with the intended decoded source cadence."""
+    try:
+        actual = tuple(Decimal(line.split(b",")[2].strip().decode("ascii")) / 1000
+                       for line in records)
+    except (IndexError, ValueError, ArithmeticError, UnicodeError):
+        raise ValueError("invalid decoded frame record") from None
+    if not qualify_output_pts(expected_pts, actual, Decimal(".001")):
+        raise ValueError("decoded output cadence differs from source witness")
     return hashlib.sha256(b"\n".join(records)).hexdigest()
 
 
@@ -148,6 +159,7 @@ def run_matrix(source: Path, ffmpeg: Path, ffprobe: Path, duration: int, fps: in
         for i, p in enumerate(pts)
     ):
         raise ValueError("unqualified source cadence")
+    source_pts = tuple(p - pts[0] for p in pts)
     # The guard limits temporary write size, not total process/cgroup memory.
     if shutil.disk_usage(temp_root).free < MAX_OUTPUT_BYTES + 100 * MIB:
         raise ValueError("insufficient verified scratch reserve")
@@ -166,7 +178,7 @@ def run_matrix(source: Path, ffmpeg: Path, ffprobe: Path, duration: int, fps: in
             row = encode_measured(command, dst)
             row["packet_fingerprint"] = video_packet_fingerprint(ffprobe, dst, duration * fps)
             row["stream_signature"] = stream_signature(ffprobe, dst)
-            row["decoded_frame_fingerprint"] = frame_fingerprint(ffmpeg, dst, duration * fps)
+            row["decoded_frame_fingerprint"] = frame_fingerprint(ffmpeg, dst, source_pts)
             output[f"lp{lp}"] = row
             dst.unlink()
     one, two = output["lp1"], output["lp2"]

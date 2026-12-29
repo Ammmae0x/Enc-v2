@@ -1239,6 +1239,7 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     rc_flag = "-crf"
     extra_v_args: list[str] = []
     vf_filters: list[str] = []
+    thread_caps: dict[str, int] = {}
 
     cleaned_tpl = sanitize_ffmpeg_template(template)
     try:
@@ -1246,10 +1247,30 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     except ValueError:
         tokens = cleaned_tpl.split()
 
+    first_input = next((j for j, tok in enumerate(tokens) if tok == "-i"), len(tokens))
+    last_input = max((j for j, tok in enumerate(tokens) if tok == "-i"), default=-1)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if tok in ("-threads", "-threads:v", "-threads:v:0", "-filter_threads") and nxt:
+            if tok == "-filter_threads":
+                kind = "filter_threads"
+            elif i < first_input:
+                kind = "decoder_threads"
+            elif i > last_input + 1:
+                kind = "encoder_threads"
+            else:
+                kind = None
+            if kind is not None:
+                try:
+                    cap = int(nxt)
+                except ValueError:
+                    cap = 0
+                if cap > 0:
+                    thread_caps[kind] = min(thread_caps.get(kind, cap), cap)
+            i += 2
+            continue
         if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
             vcodec = nxt
             i += 2
@@ -1294,6 +1315,7 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
         "rc_flag": rc_flag,
         "extra_v_args": extra_v_args,
         "vf": ",".join(vf_filters) if vf_filters else None,
+        "thread_caps": thread_caps if vcodec.lower() == "libsvtav1" else {},
     }
 
 
@@ -1540,12 +1562,20 @@ async def run_crftest(
         # Keep the test encoder's existing options so size projections
         # remain comparable; independently budget decoder and scaling work.
         threads = 2 if _active_encode_count() > 0 else None
-        input_threads = str(_sample_ffmpeg_threads())
+        input_threads = _sample_ffmpeg_threads()
 
         def _build_crftest_argv(cur_settings: dict[str, Any], crf_val: int, test_out: str) -> list[str]:
+            # Resource limits are ceilings, never a reason to raise a named
+            # AV1 recipe's explicit lower decoder/filter/encoder budget.
+            caps = cur_settings.get("thread_caps", {})
+            decoder = min(input_threads, caps.get("decoder_threads", input_threads))
+            filters = min(input_threads, caps.get("filter_threads", input_threads))
+            output_threads = threads
+            if "encoder_threads" in caps:
+                output_threads = min(threads or 2, caps["encoder_threads"])
             cmd_argv = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-threads", input_threads, "-filter_threads", input_threads,
+                "-threads", str(decoder), "-filter_threads", str(filters),
                 "-i", master_slice,
                 "-map", "0:V:0",
                 "-c:v", str(cur_settings["vcodec"]),
@@ -1559,8 +1589,8 @@ async def run_crftest(
                 cmd_argv.extend(["-pix_fmt", str(pix_fmt_val)])
             if cur_settings.get("extra_v_args"):
                 cmd_argv.extend(cur_settings["extra_v_args"])
-            if threads:
-                cmd_argv.extend(["-threads", str(threads)])
+            if output_threads:
+                cmd_argv.extend(["-threads", str(output_threads)])
             cmd_argv.extend(["-an", test_out])
             return cmd_argv
 
@@ -1680,6 +1710,8 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
             "<code>" + html_escape("\n".join(speed_rows)) + "</code>",
             "<i>Measured for the sample; excludes sample preparation, not a full-job ETA.</i>",
         ])
+        if report.get("vcodec") == "libsvtav1":
+            lines.append("<i>AV1 samples may use tighter resource limits than a full encode.</i>")
     return "\n".join(lines)
 
 

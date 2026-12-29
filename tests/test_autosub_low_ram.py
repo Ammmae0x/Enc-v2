@@ -54,7 +54,7 @@ def test_profile_is_explicit(meta, expected):
 
 def test_low_ram_image_pins_alternate_model_and_keeps_default():
     root = Path(__file__).resolve().parents[1]
-    docker = (root / 'Dockerfile').read_text()
+    docker = (root / 'Dockerfile.v2').read_text()
     assert 'AUTOSUB_MODEL=/opt/enc-stt/base.en' in docker
     assert 'AUTOSUB_LOW_RAM_MODEL=/opt/enc-stt/tiny.en' in docker
     assert '0d3d19a32d3338f10357c0889762bd8d64bbdeba' in docker
@@ -62,7 +62,7 @@ def test_low_ram_image_pins_alternate_model_and_keeps_default():
 
 
 def test_native_image_pins_only_runtime_artifacts_and_keeps_existing_models():
-    docker = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text()
+    docker = (Path(__file__).resolve().parents[1] / 'Dockerfile.v2').read_text()
     assert 'FROM fedora:42 AS stt-native-build' in docker
     assert 'COPY --from=stt-native-build /opt/enc-stt-native/ /opt/enc-stt-native/' in docker
     assert '96ec4d9823e9d0211944172da35f9f29134af990' in docker

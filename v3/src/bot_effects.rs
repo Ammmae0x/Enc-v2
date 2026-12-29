@@ -20,6 +20,7 @@ pub struct Effects {
     pub(crate) transfers: crate::interactions::Transfers,
     owner: i64,
     suffix: String,
+    readers: Vec<i64>,
 }
 
 fn unix() -> f64 {
@@ -36,7 +37,14 @@ impl Effects {
             dispatch: Dispatch::new(suffix, bot),
             owner,
             suffix: suffix.into(),
+            readers: vec![],
         }
+    }
+
+    // Environment grants vanish on restart if removed from Railway.
+    pub fn with_readers(mut self, readers: Vec<i64>) -> Self {
+        self.readers = readers;
+        self
     }
 
     pub async fn command(
@@ -69,11 +77,12 @@ impl Effects {
                 .and_then(|raw| serde_json::from_str(&raw).ok())
                 .map(|v| plain(&v))
                 .unwrap_or(Value::Null);
-            if !access.as_array().is_some_and(|rows| {
-                rows.iter()
-                    .any(|id| id.as_i64().or_else(|| id.as_str()?.parse().ok()) == Some(sender))
-            }) || !matches!(handler, "listqueue" | "listqueuep" | "status" | "up")
-            {
+            let allowed = self.readers.contains(&sender)
+                || access.as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|id| id.as_i64().or_else(|| id.as_str()?.parse().ok()) == Some(sender))
+                });
+            if !allowed || !matches!(handler, "listqueue" | "listqueuep" | "status" | "up") {
                 return Ok(None);
             }
         }
@@ -457,6 +466,14 @@ impl Effects {
                         if transfer.handle(&mut a, handler, args).await? {
                             return Ok(true);
                         }
+                    } else if message.text().starts_with("https://")
+                        || message.text().starts_with("http://")
+                    {
+                        let line = format!("/add{} {}", self.suffix, message.text().trim());
+                        if let Some(reply) = self.command(db, web, admin, sender, &line).await? {
+                            transport.call(Request::Text(peer, reply)).await?;
+                            return Ok(true);
+                        }
                     } else if let Some(media) = message.media() {
                         let chat = peer.id.bot_api_dialog_id().context("unknown peer")?;
                         let settings = crate::queue_admin::logical_value(
@@ -495,7 +512,17 @@ impl Effects {
                         return Ok(true);
                     }
                 }
-                let Some(reply) = self.command(db, web, admin, sender, message.text()).await?
+                let principal = match message.peer_id().bot_api_dialog_id() {
+                    Some(chat)
+                        if chat < 0 && sender != self.owner && self.readers.contains(&chat) =>
+                    {
+                        chat
+                    }
+                    _ => sender,
+                };
+                let Some(reply) = self
+                    .command(db, web, admin, principal, message.text())
+                    .await?
                 else {
                     return Ok(false);
                 };

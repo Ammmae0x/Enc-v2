@@ -2,12 +2,19 @@
 //! remains responsible for the entire group, including orphaned grandchildren.
 use anyhow::{Result, ensure};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{Duration, Instant, sleep},
 };
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+pub async fn drain() {
+    while ACTIVE.load(Ordering::Acquire) != 0 {
+        sleep(Duration::from_millis(20)).await;
+    }
+}
 pub struct Group {
     pub pid: u32,
     pub stdin: Option<ChildStdin>,
@@ -126,7 +133,12 @@ impl Group {
         let stdout = child.stdout.take();
         let (stop, rx) = oneshot::channel();
         let (control, actions) = mpsc::channel(4);
-        let done = tokio::spawn(monitor(child, pid, limit, rx, actions));
+        ACTIVE.fetch_add(1, Ordering::Release);
+        let done = tokio::spawn(async move {
+            let result = monitor(child, pid, limit, rx, actions).await;
+            ACTIVE.fetch_sub(1, Ordering::Release);
+            result
+        });
         Ok(Self {
             pid: pid as u32,
             stdin,

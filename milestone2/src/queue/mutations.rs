@@ -67,6 +67,11 @@ pub enum Action {
     Deliver {
         key: String,
     },
+    Delivered {
+        key: String,
+        receipts: V,
+        complete: bool,
+    },
     Complete {
         key: String,
     },
@@ -617,7 +622,28 @@ impl Action {
                 ctrl.active = None;
                 ctrl.uploads.push(key.clone());
             }
-            Complete { key } => {
+            Delivered { key, .. } | Complete { key } => {
+                if let Delivered {
+                    receipts, complete, ..
+                } = self
+                {
+                    ensure!(
+                        ctrl.uploads.contains(key)
+                            && receipts
+                                .as_array()
+                                .is_some_and(|a| (1..=2).contains(&a.len()))
+                            && receipts.to_string().len() < 1024
+                    );
+                    if ctrl.receipts.len() >= 128 {
+                        ctrl.receipts.remove(0);
+                    }
+                    ctrl.receipts.push(
+                        json!({"job":hex(key.as_bytes()),"targets":receipts,"complete":complete}),
+                    );
+                    if !complete {
+                        return Ok(false);
+                    }
+                }
                 ensure!(ctrl.owns(key), "owner mismatch");
                 if ctrl.active.as_ref() == Some(key) {
                     ctrl.active = None

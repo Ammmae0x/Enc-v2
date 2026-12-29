@@ -1,7 +1,18 @@
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
+dockerfilePath = "Dockerfile.v3"
 watchPatterns = [
+  "v3/**",
+  "milestone1/**",
+  "milestone2/**",
+  "milestone3/**",
+  "milestone4/**",
+  "milestone5/**",
+  "milestone6/**",
+  "milestone7/**",
+  "Dockerfile.v2",
+  "Dockerfile.v3",
+  "railway.toml",
   "bot/**",
   "fonts/**",
   "filters/**",
@@ -12,5 +23,7 @@ watchPatterns = [
 ]
 
 [deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 120
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5

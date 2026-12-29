@@ -1,0 +1,4 @@
+mode=disconnected {'VmHWM': 40500, 'VmRSS': 40500}
+phase=upload bytes=33554449 seconds=2.9224 MiB_s=10.950 {'VmHWM': 54476, 'VmRSS': 50728}
+phase=download bytes=33554449 seconds=1.4989 MiB_s=21.349 {'VmHWM': 55392, 'VmRSS': 55392}
+sha256_match=true

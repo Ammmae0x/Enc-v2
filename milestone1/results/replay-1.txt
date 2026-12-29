@@ -1,0 +1,8 @@
+mode=replay
+bot_authorized=true
+idle_seconds=3 idle_max_kib=3660
+phase=upload bytes=33554449 seconds=0.2614 MiB_s=122.437 rss_kib=8416 hwm_kib=10736
+album_count=2 thumbnail_present=true cover_present=true
+phase=download bytes=33554449 seconds=0.8468 MiB_s=37.790 rss_kib=9432 hwm_kib=10736
+sha256_match=true reference_refreshed=true
+fixture_verified=true auth_dc=2->4 file_dc=4->5 flood_wait_s=1 chunks=65

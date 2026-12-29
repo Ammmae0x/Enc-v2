@@ -1,0 +1,82 @@
+{
+ "anime": {
+  "base_crf": 24.0,
+  "crf_bias": -1.0,
+  "preferred_preset": "medium",
+  "preferred_codec": "libx265",
+  "min_ssim_floor": 0.94,
+  "min_psnr_floor": 38.0,
+  "downscale_penalty": 0.012,
+  "complexity_scale": 0.82
+ },
+ "live_action": {
+  "base_crf": 24.0,
+  "crf_bias": 0.0,
+  "preferred_preset": "medium",
+  "preferred_codec": "libx265",
+  "min_ssim_floor": 0.93,
+  "min_psnr_floor": 36.5,
+  "downscale_penalty": 0.008,
+  "complexity_scale": 1.0
+ },
+ "film_grain": {
+  "base_crf": 23.0,
+  "crf_bias": 1.0,
+  "preferred_preset": "medium",
+  "preferred_codec": "libx265",
+  "min_ssim_floor": 0.92,
+  "min_psnr_floor": 35.5,
+  "downscale_penalty": 0.006,
+  "complexity_scale": 1.28
+ },
+ "screencast": {
+  "base_crf": 26.0,
+  "crf_bias": 1.5,
+  "preferred_preset": "fast",
+  "preferred_codec": "libx264",
+  "min_ssim_floor": 0.96,
+  "min_psnr_floor": 41.0,
+  "downscale_penalty": 0.03,
+  "complexity_scale": 0.45
+ },
+ "hdr_10bit": {
+  "base_crf": 22.5,
+  "crf_bias": -1.0,
+  "preferred_preset": "medium",
+  "preferred_codec": "libx265",
+  "min_ssim_floor": 0.945,
+  "min_psnr_floor": 38.5,
+  "downscale_penalty": 0.01,
+  "complexity_scale": 1.12
+ },
+ "sports": {
+  "base_crf": 23.0,
+  "crf_bias": 0.5,
+  "preferred_preset": "fast",
+  "preferred_codec": "libx264",
+  "min_ssim_floor": 0.925,
+  "min_psnr_floor": 35.5,
+  "downscale_penalty": 0.009,
+  "complexity_scale": 1.35
+ },
+ "mobile_vertical": {
+  "base_crf": 24.5,
+  "crf_bias": 0.0,
+  "preferred_preset": "fast",
+  "preferred_codec": "libx264",
+  "min_ssim_floor": 0.93,
+  "min_psnr_floor": 36.0,
+  "downscale_penalty": 0.012,
+  "complexity_scale": 0.95
+ },
+ "general": {
+  "base_crf": 24.0,
+  "crf_bias": 0.0,
+  "preferred_preset": "medium",
+  "preferred_codec": "libx265",
+  "min_ssim_floor": 0.93,
+  "min_psnr_floor": 36.5,
+  "downscale_penalty": 0.01,
+  "complexity_scale": 1.0
+ }
+}

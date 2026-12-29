@@ -1,0 +1,25 @@
+v3 fmt passed
+v3 clippy passed
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.56s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+milestone2 fmt passed
+milestone2 clippy passed
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+milestone1 fmt passed
+milestone1 clippy passed
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test catalog::frozen_settings_round_trip_and_reject_invalid_patches ... ok
+test delivery::turbo::tests::streams_multipart_and_preserves_provider_receipt ... ok
+test interactions::tests::cancel_stale_and_overflow ... ok
+test interactions::tests::owner_panel_replay ... ok
+test interactions::tests::picker_remuxes_into_transport ... ok
+test lifecycle::tests::preview_apply_and_send ... ok
+test railway::tests::admission_boundaries ... ok
+test railway::tests::decoders ... ok
+All checks passed!
+..................................                                       [100%]
+34 passed in 3.20s
+154 routes exercised, 0 standalone 501 responses
+105 dashboard settings round-tripped through Mongo
+Durable review, one-time execution, backup/restore, Telegram permissions and pause, and Mongo hydration passed

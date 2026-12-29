@@ -1,0 +1,416 @@
+{
+ "choices": {
+  "adaptive_per_title_mode": [
+   "off",
+   "recommend",
+   "auto"
+  ],
+  "contact_sheet_source": [
+   "original",
+   "encoded"
+  ],
+  "content_classifier_mode": [
+   "off",
+   "detect_only",
+   "auto_tune"
+  ],
+  "hd_photo_mode": [
+   "off",
+   "hd",
+   "document"
+  ],
+  "low_bitrate_codecs": [
+   "any",
+   "modern_only",
+   "h264_plus"
+  ],
+  "nsfw_visual_mode": [
+   "off",
+   "balanced",
+   "thorough"
+  ],
+  "queue_dedup_scope": [
+   "both",
+   "queue_only",
+   "history_only"
+  ],
+  "queue_scheduler": [
+   "fifo",
+   "sjf",
+   "smart_hybrid"
+  ],
+  "sample_crf_profile": [
+   "balanced",
+   "compact",
+   "quality"
+  ],
+  "screenshot_source": [
+   "original",
+   "encoded"
+  ],
+  "smart_audio_mode": [
+   "off",
+   "auto",
+   "opus",
+   "aac"
+  ],
+  "studio_auto_sub_mode": [
+   "off",
+   "soft",
+   "hard"
+  ],
+  "studio_denoise_preset": [
+   "off",
+   "light",
+   "medium"
+  ],
+  "studio_hdr_tonemap_mode": [
+   "off",
+   "auto",
+   "hable",
+   "mobius",
+   "preserve"
+  ],
+  "studio_loudness_profile": [
+   "passthrough",
+   "cinema",
+   "streaming",
+   "voice"
+  ],
+  "visual_diff_delivery": [
+   "dm_only",
+   "log_only",
+   "both"
+  ],
+  "visual_diff_spoiler": [
+   "nsfw_only",
+   "always",
+   "off"
+  ],
+  "visual_restore": [
+   "off",
+   "auto",
+   "anime_deband",
+   "denoise"
+  ],
+  "ytdlp_default_quality": [
+   "best",
+   "1080",
+   "720"
+  ]
+ },
+ "limits": {
+  "adaptive_min_ssim_floor": {
+   "default": 0.93,
+   "max": 0.99,
+   "min": 0.85
+  },
+  "adaptive_probe_slices": {
+   "default": 2,
+   "max": 3,
+   "min": 2
+  },
+  "auto_backup_interval_hours": {
+   "default": 24,
+   "max": 168,
+   "min": 6
+  },
+  "day_night_heavy_mb": {
+   "default": 1024,
+   "max": 100000,
+   "min": 1
+  },
+  "edge_trim_max_pct": {
+   "default": 15,
+   "max": 40,
+   "min": 1
+  },
+  "low_bitrate_1080p_kbps": {
+   "default": 1200,
+   "max": 100000,
+   "min": 1
+  },
+  "low_bitrate_480p_kbps": {
+   "default": 400,
+   "max": 100000,
+   "min": 1
+  },
+  "low_bitrate_4k_kbps": {
+   "default": 4000,
+   "max": 100000,
+   "min": 1
+  },
+  "low_bitrate_720p_kbps": {
+   "default": 700,
+   "max": 100000,
+   "min": 1
+  },
+  "min_ssim_threshold": {
+   "default": 0.93,
+   "max": 0.98,
+   "min": 0.85
+  },
+  "orphan_cleanup_interval_hours": {
+   "default": 6,
+   "max": 72,
+   "min": 0
+  },
+  "prefetch_max_ram_pct": {
+   "default": 80,
+   "max": 95,
+   "min": 50
+  },
+  "quality_max_retries": {
+   "default": 1,
+   "max": 2,
+   "min": 1
+  },
+  "quality_min_crf": {
+   "default": 18,
+   "max": 35,
+   "min": 10
+  },
+  "quality_retry_crf_step": {
+   "default": 2,
+   "max": 6,
+   "min": 1
+  },
+  "quality_ssim_threshold": {
+   "default": 0.93,
+   "max": 1,
+   "min": 0
+  },
+  "quarantine_max_failures": {
+   "default": 3,
+   "max": 100,
+   "min": 1
+  },
+  "queue_dedup_dur_tol_sec": {
+   "default": 2,
+   "max": 30,
+   "min": 0
+  },
+  "queue_dedup_size_tol_pct": {
+   "default": 1.0,
+   "max": 10,
+   "min": 0.1
+  },
+  "quick_wins_fairness_streak": {
+   "default": 3,
+   "max": 20,
+   "min": 1
+  },
+  "quick_wins_max_mb": {
+   "default": 150,
+   "max": 100000,
+   "min": 1
+  },
+  "sample_crf_max_delta": {
+   "default": 3,
+   "max": 6,
+   "min": 0
+  },
+  "sample_crf_min_delta": {
+   "default": -2,
+   "max": 0,
+   "min": -4
+  },
+  "sample_crf_min_duration": {
+   "default": 120,
+   "max": 600,
+   "min": 30
+  },
+  "sampling_min_free_ram_mb": {
+   "default": 128,
+   "max": 1024,
+   "min": 64
+  },
+  "sanity_duration_tol_pct": {
+   "default": 2.5,
+   "max": 15,
+   "min": 0.5
+  },
+  "smart_fps_max": {
+   "default": 60,
+   "max": 240,
+   "min": 1
+  },
+  "smart_skip_av1_bppf": {
+   "default": 0.03,
+   "max": 0.25,
+   "min": 0.001
+  },
+  "smart_skip_h264_bppf": {
+   "default": 0.06,
+   "max": 0.25,
+   "min": 0.001
+  },
+  "smart_skip_hevc_bppf": {
+   "default": 0.04,
+   "max": 0.25,
+   "min": 0.001
+  },
+  "smart_skip_min_savings_pct": {
+   "default": 5,
+   "max": 50,
+   "min": 0
+  },
+  "visual_diff_frames": {
+   "default": 3,
+   "max": 4,
+   "min": 2
+  },
+  "ytdlp_concurrent_fragments": {
+   "default": 6,
+   "max": 12,
+   "min": 1
+  },
+  "ytdlp_max_playlist_items": {
+   "default": 50,
+   "max": 500,
+   "min": 1
+  }
+ },
+ "profile_details": {
+  "fast_throughput": {
+   "quick_wins_first": true,
+   "series_grouping_enabled": true,
+   "smart_fps_cap": true,
+   "smart_low_bitrate_bypass": true,
+   "stream_faststart_gop": true
+  },
+  "max_quality": {
+   "auto_deinterlace": true,
+   "auto_quality_check": true,
+   "auto_quality_retry": true,
+   "auto_rotation_fix": true,
+   "content_classifier_mode": "auto_tune",
+   "preserve_color_tags": true
+  },
+  "railway_balanced": {
+   "auto_rotation_fix": true,
+   "classifier_visual_probe": false,
+   "content_classifier_mode": "detect_only",
+   "preserve_color_tags": true,
+   "queue_dedup_enabled": true,
+   "series_grouping_enabled": true,
+   "smart_fps_cap": true,
+   "stream_faststart_gop": true,
+   "subtitle_hygiene": true
+  },
+  "safe_default": {}
+ },
+ "profiles": [
+  "safe_default",
+  "railway_balanced",
+  "max_quality",
+  "fast_throughput"
+ ],
+ "values": {
+  "adaptive_min_ssim_floor": 0.93,
+  "adaptive_per_title_mode": "off",
+  "adaptive_probe_slices": 2,
+  "alerts_hub_enabled": false,
+  "anilist_video_cover": false,
+  "anomaly_alerts_enabled": false,
+  "audio_lang_filter": "",
+  "auto_backup_enabled": false,
+  "auto_backup_interval_hours": 24,
+  "auto_content_tune": false,
+  "auto_crop": false,
+  "auto_deinterlace": false,
+  "auto_edge_trim": false,
+  "auto_quality_check": false,
+  "auto_quality_retry": false,
+  "auto_rotation_fix": false,
+  "auto_sample": false,
+  "auto_sheet": false,
+  "auto_visual_diff": false,
+  "bloat_guard": false,
+  "chapter_skip_frames": true,
+  "classifier_visual_probe": true,
+  "contact_sheet_source": "original",
+  "content_classifier_mode": "off",
+  "content_complexity_sample": false,
+  "day_night_heavy_mb": 1024,
+  "day_night_size_split": false,
+  "edge_trim_max_pct": 15,
+  "hd_photo_mode": "hd",
+  "hd_video_cover": true,
+  "hw_sw_fallback": true,
+  "job_timeline_enabled": false,
+  "low_bitrate_1080p_kbps": 1200,
+  "low_bitrate_480p_kbps": 400,
+  "low_bitrate_4k_kbps": 4000,
+  "low_bitrate_720p_kbps": 700,
+  "low_bitrate_codecs": "any",
+  "min_ssim_threshold": 0.93,
+  "nsfw_visual_mode": "off",
+  "oom_codec_fallback": false,
+  "orphan_cleanup_interval_hours": 6,
+  "post_encode_sanity_gate": true,
+  "prefetch_max_ram_pct": 80,
+  "preserve_color_tags": false,
+  "quality_guard_enabled": false,
+  "quality_max_retries": 1,
+  "quality_min_crf": 18,
+  "quality_retry_crf_step": 2,
+  "quality_ssim_threshold": 0.93,
+  "quarantine_max_failures": 3,
+  "queue_dedup_dur_tol_sec": 2,
+  "queue_dedup_enabled": false,
+  "queue_dedup_scope": "both",
+  "queue_dedup_size_tol_pct": 1.0,
+  "queue_scheduler": "fifo",
+  "quick_wins_fairness_streak": 3,
+  "quick_wins_first": false,
+  "quick_wins_max_mb": 150,
+  "quiet_mode": false,
+  "rbac_enabled": false,
+  "sample_crf_max_delta": 3,
+  "sample_crf_min_delta": -2,
+  "sample_crf_min_duration": 120,
+  "sample_crf_profile": "balanced",
+  "sample_crf_tuner": false,
+  "sampling_min_free_ram_mb": 128,
+  "sanity_duration_tol_pct": 2.5,
+  "screenshot_source": "original",
+  "series_grouping_enabled": false,
+  "smart_audio_mode": "off",
+  "smart_auto_thumb_enabled": true,
+  "smart_fps_cap": false,
+  "smart_fps_max": 60,
+  "smart_frame_avoid_black": true,
+  "smart_low_bitrate_bypass": false,
+  "smart_remux": false,
+  "smart_skip_av1_bppf": 0.03,
+  "smart_skip_cross_codec": false,
+  "smart_skip_efficient": false,
+  "smart_skip_h264_bppf": 0.06,
+  "smart_skip_hevc_bppf": 0.04,
+  "smart_skip_min_savings_pct": 5,
+  "storyboard_enabled": false,
+  "stream_faststart_gop": false,
+  "studio_auto_chapters": false,
+  "studio_auto_sub_mode": "off",
+  "studio_denoise_preset": "off",
+  "studio_dialogue_boost_downmix": false,
+  "studio_hdr_tonemap_mode": "off",
+  "studio_loudness_profile": "passthrough",
+  "studio_track_hygiene": false,
+  "subtitle_hygiene": false,
+  "subtitle_lang_filter": "",
+  "telegram_webapp_enabled": false,
+  "visual_diff_delivery": "dm_only",
+  "visual_diff_frames": 3,
+  "visual_diff_hd": false,
+  "visual_diff_log_channel": false,
+  "visual_diff_spoiler": "nsfw_only",
+  "visual_restore": "off",
+  "workflow_engine_enabled": false,
+  "wrapped_report_enabled": false,
+  "ytdlp_concurrent_fragments": 6,
+  "ytdlp_default_quality": "best",
+  "ytdlp_max_playlist_items": 50
+ }
+}

@@ -1,0 +1,17 @@
+v3 fmt passed
+v3 clippy passed
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.78s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+milestone2 fmt passed
+milestone2 clippy passed
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+milestone1 fmt passed
+milestone1 clippy passed
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+All checks passed!
+..............................................                           [100%]
+46 passed in 9.16s
+154 routes exercised, 0 standalone 501 responses
+105 dashboard settings round-tripped through Mongo
+Durable review, one-time execution, backup/restore, Telegram permissions and pause, and Mongo hydration passed

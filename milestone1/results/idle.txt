@@ -1,0 +1,2 @@
+mode=disconnected
+idle_seconds=10 idle_max_kib=2804

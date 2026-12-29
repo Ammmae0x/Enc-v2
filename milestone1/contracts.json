@@ -1,0 +1,1045 @@
+{
+  "callbacks": [
+    [
+      0,
+      "^cancel_download",
+      "download_button_callback",
+      "cancel_download"
+    ],
+    [
+      0,
+      "^dl_info",
+      "v_info",
+      "dl_info"
+    ],
+    [
+      0,
+      "^back",
+      "back",
+      "back"
+    ],
+    [
+      0,
+      "^more",
+      "dl_stat",
+      "more"
+    ],
+    [
+      0,
+      "^cancel_upload",
+      "upload_button_callback",
+      "cancel_upload"
+    ],
+    [
+      0,
+      "^(cancel_turn|cancel_dl)",
+      "cancel_turn_callback",
+      "cancel_turn"
+    ],
+    [
+      0,
+      "^stats",
+      "stats",
+      "stats"
+    ],
+    [
+      0,
+      "^pres",
+      "pres",
+      "pres"
+    ],
+    [
+      0,
+      "^jskip",
+      "skip_jobs",
+      "jskip"
+    ],
+    [
+      0,
+      "^skip",
+      "skip",
+      "skip"
+    ],
+    [
+      0,
+      "^epause",
+      "epause_callback",
+      "epause"
+    ],
+    [
+      0,
+      "^eresume",
+      "eresume_callback",
+      "eresume"
+    ],
+    [
+      0,
+      "^ihelp$",
+      "ihelp_callback",
+      "ihelp"
+    ],
+    [
+      0,
+      "^(?:icommands$|icmd_)",
+      "icommands_callback",
+      "icommands"
+    ],
+    [
+      0,
+      "^beck$",
+      "beck_callback",
+      "beck"
+    ],
+    [
+      0,
+      "^(?:status|qpage_)",
+      "turn_page_callback",
+      "status"
+    ],
+    [
+      0,
+      "^preview",
+      "preview_actions_callback",
+      "preview"
+    ],
+    [
+      0,
+      "^crfa_",
+      "crftest_apply_callback",
+      "crfa_"
+    ],
+    [
+      0,
+      "^crfd$",
+      "crftest_dismiss_callback",
+      "crfd"
+    ],
+    [
+      0,
+      "^crfe_",
+      "estimator_callback",
+      "crfe_"
+    ],
+    [
+      0,
+      "^trk_",
+      "tracks_picker_callback",
+      "trk_"
+    ],
+    [
+      0,
+      "^dsk_",
+      "disk_tools_callback",
+      "dsk_"
+    ],
+    [
+      0,
+      "^rjob_",
+      "retry_job_callback",
+      "rjob_"
+    ],
+    [
+      0,
+      "^fail_",
+      "failed_jobs_callback",
+      "fail_"
+    ],
+    [
+      0,
+      "^pre_",
+      "preset_tools_callback",
+      "pre_"
+    ],
+    [
+      0,
+      "^stl_",
+      "stall_watchdog_callback",
+      "stl_"
+    ],
+    [
+      0,
+      "^cfmy_",
+      "confirm_yes_callback",
+      "cfmy_"
+    ],
+    [
+      0,
+      "^cfmn_",
+      "confirm_no_callback",
+      "cfmn_"
+    ],
+    [
+      0,
+      "^flex_(?:ab|q)_",
+      "flex_tools_callback",
+      "flex_ab_"
+    ],
+    [
+      0,
+      "^cfg_",
+      "settings_panel_callback",
+      "cfg_"
+    ],
+    [
+      0,
+      "^qm_",
+      "queue_manage_callback",
+      "qm_"
+    ],
+    [
+      0,
+      "^hst_",
+      "history_stats_callback",
+      "hst_"
+    ],
+    [
+      0,
+      "^ar_(?:apply|cancel)_",
+      "autorule_proposal_callback",
+      "ar_apply_"
+    ],
+    [
+      0,
+      "^qv_",
+      "queue_view_callback",
+      "qv_"
+    ],
+    [
+      0,
+      "^qf_",
+      "qfilter_actions_callback",
+      "qf_"
+    ],
+    [
+      0,
+      "^dupf_",
+      "dup_force_enqueue_callback",
+      "dupf_"
+    ],
+    [
+      0,
+      "^ytc_",
+      "yt_collection_callback",
+      "ytc_"
+    ],
+    [
+      0,
+      "^web_",
+      "approval",
+      "web_"
+    ],
+    [
+      0,
+      "^hlth_",
+      "health_panel_callback",
+      "hlth_"
+    ],
+    [
+      0,
+      "^noop$",
+      "noop_callback",
+      "noop"
+    ],
+    [
+      0,
+      "^cbo_",
+      "overflow_callback_router",
+      "cbo_"
+    ],
+    [
+      99,
+      "*",
+      "fallback_callback_handler",
+      "unknown"
+    ]
+  ],
+  "commands": {
+    "abtest": [
+      "abtest_cmd",
+      [
+        "/abtest_m1",
+        "/abtest_m1@FixtureBot arg"
+      ]
+    ],
+    "add": [
+      "addqueue",
+      [
+        "/add_m1",
+        "/add_m1@FixtureBot arg"
+      ]
+    ],
+    "airing": [
+      "en_airing",
+      [
+        "/airing_m1",
+        "/airing_m1@FixtureBot arg"
+      ]
+    ],
+    "anime": [
+      "en_anime",
+      [
+        "/anime_m1",
+        "/anime_m1@FixtureBot arg"
+      ]
+    ],
+    "autorule": [
+      "autorule_cmd",
+      [
+        "/autorule_m1",
+        "/autorule_m1@FixtureBot arg"
+      ]
+    ],
+    "batch": [
+      "edit_batch",
+      [
+        "/batch_m1",
+        "/batch_m1@FixtureBot arg"
+      ]
+    ],
+    "cancel": [
+      "cancel_active_encode_cmd",
+      [
+        "/cancel_m1",
+        "/cancel_m1@FixtureBot arg"
+      ]
+    ],
+    "cancelall": [
+      "clean",
+      [
+        "/cancelall_m1",
+        "/cancelall_m1@FixtureBot arg"
+      ]
+    ],
+    "capfmt": [
+      "capfmt_cmd",
+      [
+        "/capfmt_m1",
+        "/capfmt_m1@FixtureBot arg"
+      ]
+    ],
+    "clean": [
+      "clean",
+      [
+        "/clean_m1",
+        "/clean_m1@FixtureBot arg"
+      ]
+    ],
+    "cleanname": [
+      "cleanname_cmd",
+      [
+        "/cleanname_m1",
+        "/cleanname_m1@FixtureBot arg"
+      ]
+    ],
+    "clear": [
+      "clearqueue",
+      [
+        "/clear_m1",
+        "/clear_m1@FixtureBot arg"
+      ]
+    ],
+    "compare": [
+      "compare_cmd",
+      [
+        "/compare_m1",
+        "/compare_m1@FixtureBot arg"
+      ]
+    ],
+    "crftest": [
+      "crftest_cmd",
+      [
+        "/crftest_m1",
+        "/crftest_m1@FixtureBot arg"
+      ]
+    ],
+    "dashboard": [
+      "dashboard_cmd",
+      [
+        "/dashboard_m1",
+        "/dashboard_m1@FixtureBot arg"
+      ]
+    ],
+    "delfilter": [
+      "rmfilter",
+      [
+        "/delfilter_m1",
+        "/delfilter_m1@FixtureBot arg"
+      ]
+    ],
+    "delname": [
+      "del_auto_rename",
+      [
+        "/delname_m1",
+        "/delname_m1@FixtureBot arg"
+      ]
+    ],
+    "delthumb": [
+      "del_thumb",
+      [
+        "/delthumb_m1",
+        "/delthumb_m1@FixtureBot arg"
+      ]
+    ],
+    "diff": [
+      "diff_cmd",
+      [
+        "/diff_m1",
+        "/diff_m1@FixtureBot arg"
+      ]
+    ],
+    "digest": [
+      "digest_cmd",
+      [
+        "/digest_m1",
+        "/digest_m1@FixtureBot arg"
+      ]
+    ],
+    "disk": [
+      "disk_cmd",
+      [
+        "/disk_m1",
+        "/disk_m1@FixtureBot arg"
+      ]
+    ],
+    "dl": [
+      "en_download",
+      [
+        "/dl_m1",
+        "/dl_m1@FixtureBot arg",
+        "!dl_m1",
+        "!dl_m1@FixtureBot arg"
+      ]
+    ],
+    "download": [
+      "en_download",
+      [
+        "/download_m1",
+        "/download_m1@FixtureBot arg",
+        "!download_m1",
+        "!download_m1@FixtureBot arg"
+      ]
+    ],
+    "estats": [
+      "history_cmd",
+      [
+        "/estats_m1",
+        "/estats_m1@FixtureBot arg"
+      ]
+    ],
+    "failed": [
+      "failed_cmd",
+      [
+        "/failed_m1",
+        "/failed_m1@FixtureBot arg"
+      ]
+    ],
+    "fforward": [
+      "fc_forward",
+      [
+        "/fforward_m1",
+        "/fforward_m1@FixtureBot arg"
+      ]
+    ],
+    "filter": [
+      "filter_",
+      [
+        "/filter_m1",
+        "/filter_m1@FixtureBot arg"
+      ]
+    ],
+    "forward": [
+      "fc_forward",
+      [
+        "/forward_m1",
+        "/forward_m1@FixtureBot arg"
+      ]
+    ],
+    "gb": [
+      "edit_batch",
+      [
+        "/gb_m1",
+        "/gb_m1@FixtureBot arg"
+      ]
+    ],
+    "get": [
+      "check",
+      [
+        "/get_m1",
+        "/get_m1@FixtureBot arg"
+      ]
+    ],
+    "groupenc": [
+      "allowgroupenc",
+      [
+        "/groupenc_m1",
+        "/groupenc_m1@FixtureBot arg"
+      ]
+    ],
+    "hardsub": [
+      "hardsub_cmd",
+      [
+        "/hardsub_m1",
+        "/hardsub_m1@FixtureBot arg"
+      ]
+    ],
+    "health": [
+      "health_cmd",
+      [
+        "/health_m1",
+        "/health_m1@FixtureBot arg"
+      ]
+    ],
+    "help": [
+      "help_",
+      [
+        "/help_m1",
+        "/help_m1@FixtureBot arg"
+      ]
+    ],
+    "highlights": [
+      "sample_cmd",
+      [
+        "/highlights_m1",
+        "/highlights_m1@FixtureBot arg"
+      ]
+    ],
+    "history": [
+      "history_cmd",
+      [
+        "/history_m1",
+        "/history_m1@FixtureBot arg"
+      ]
+    ],
+    "hl": [
+      "sample_cmd",
+      [
+        "/hl_m1",
+        "/hl_m1@FixtureBot arg"
+      ]
+    ],
+    "l": [
+      "enleech",
+      [
+        "/l_m1",
+        "/l_m1@FixtureBot arg"
+      ]
+    ],
+    "ladder": [
+      "ladder_cmd",
+      [
+        "/ladder_m1",
+        "/ladder_m1@FixtureBot arg"
+      ]
+    ],
+    "leech": [
+      "enleech",
+      [
+        "/leech_m1",
+        "/leech_m1@FixtureBot arg"
+      ]
+    ],
+    "list": [
+      "en_list",
+      [
+        "/list_m1",
+        "/list_m1@FixtureBot arg",
+        "!list_m1",
+        "!list_m1@FixtureBot arg"
+      ]
+    ],
+    "lock": [
+      "pause",
+      [
+        "/lock_m1",
+        "/lock_m1@FixtureBot arg"
+      ]
+    ],
+    "logs": [
+      "getlogs",
+      [
+        "/logs_m1",
+        "/logs_m1@FixtureBot arg"
+      ]
+    ],
+    "m": [
+      "getminfo",
+      [
+        "/m_m1",
+        "/m_m1@FixtureBot arg"
+      ]
+    ],
+    "mediainfo": [
+      "getminfo",
+      [
+        "/mediainfo_m1",
+        "/mediainfo_m1@FixtureBot arg"
+      ]
+    ],
+    "mget": [
+      "get_mux_args",
+      [
+        "/mget_m1",
+        "/mget_m1@FixtureBot arg"
+      ]
+    ],
+    "move": [
+      "move_queue",
+      [
+        "/move_m1",
+        "/move_m1@FixtureBot arg",
+        "!move_m1",
+        "!move_m1@FixtureBot arg"
+      ]
+    ],
+    "mset": [
+      "set_mux_args",
+      [
+        "/mset_m1",
+        "/mset_m1@FixtureBot arg"
+      ]
+    ],
+    "mux": [
+      "en_mux",
+      [
+        "/mux_m1",
+        "/mux_m1@FixtureBot arg",
+        "!mux_m1",
+        "!mux_m1@FixtureBot arg"
+      ]
+    ],
+    "name": [
+      "auto_rename",
+      [
+        "/name_m1",
+        "/name_m1@FixtureBot arg"
+      ]
+    ],
+    "norm": [
+      "norm_cmd",
+      [
+        "/norm_m1",
+        "/norm_m1@FixtureBot arg"
+      ]
+    ],
+    "nuke": [
+      "nuke",
+      [
+        "/nuke_m1",
+        "/nuke_m1@FixtureBot arg"
+      ]
+    ],
+    "parse": [
+      "discap",
+      [
+        "/parse_m1",
+        "/parse_m1@FixtureBot arg"
+      ]
+    ],
+    "pause": [
+      "pause",
+      [
+        "/pause_m1",
+        "/pause_m1@FixtureBot arg"
+      ]
+    ],
+    "pauseafter": [
+      "pauseafter",
+      [
+        "/pauseafter_m1",
+        "/pauseafter_m1@FixtureBot arg"
+      ]
+    ],
+    "permit": [
+      "temp_auth",
+      [
+        "/permit_m1",
+        "/permit_m1@FixtureBot arg"
+      ]
+    ],
+    "ping": [
+      "up",
+      [
+        "/ping_m1",
+        "/ping_m1@FixtureBot arg"
+      ]
+    ],
+    "preset": [
+      "preset_cmd",
+      [
+        "/preset_m1",
+        "/preset_m1@FixtureBot arg"
+      ]
+    ],
+    "probe": [
+      "probe_cmd",
+      [
+        "/probe_m1",
+        "/probe_m1@FixtureBot arg"
+      ]
+    ],
+    "qbleech": [
+      "enleech2",
+      [
+        "/qbleech_m1",
+        "/qbleech_m1@FixtureBot arg"
+      ]
+    ],
+    "qbulk": [
+      "qbulk_cmd",
+      [
+        "/qbulk_m1",
+        "/qbulk_m1@FixtureBot arg",
+        "!qbulk_m1",
+        "!qbulk_m1@FixtureBot arg"
+      ]
+    ],
+    "qexport": [
+      "qexport_cmd",
+      [
+        "/qexport_m1",
+        "/qexport_m1@FixtureBot arg",
+        "!qexport_m1",
+        "!qexport_m1@FixtureBot arg"
+      ]
+    ],
+    "qfilter": [
+      "qfilter_cmd",
+      [
+        "/qfilter_m1",
+        "/qfilter_m1@FixtureBot arg",
+        "!qfilter_m1",
+        "!qfilter_m1@FixtureBot arg"
+      ]
+    ],
+    "qimport": [
+      "qimport_cmd",
+      [
+        "/qimport_m1",
+        "/qimport_m1@FixtureBot arg",
+        "!qimport_m1",
+        "!qimport_m1@FixtureBot arg"
+      ]
+    ],
+    "ql": [
+      "enleech2",
+      [
+        "/ql_m1",
+        "/ql_m1@FixtureBot arg"
+      ]
+    ],
+    "qplan": [
+      "qplan_cmd",
+      [
+        "/qplan_m1",
+        "/qplan_m1@FixtureBot arg"
+      ]
+    ],
+    "queue": [
+      "listqueue",
+      [
+        "/queue_m1",
+        "/queue_m1@FixtureBot arg",
+        "!queue_m1",
+        "!queue_m1@FixtureBot arg"
+      ]
+    ],
+    "quiet": [
+      "quiet_cmd",
+      [
+        "/quiet_m1",
+        "/quiet_m1@FixtureBot arg"
+      ]
+    ],
+    "qundo": [
+      "qundo_cmd",
+      [
+        "/qundo_m1",
+        "/qundo_m1@FixtureBot arg",
+        "!qundo_m1",
+        "!qundo_m1@FixtureBot arg"
+      ]
+    ],
+    "releech": [
+      "addqueue",
+      [
+        "/releech_m1",
+        "/releech_m1@FixtureBot arg"
+      ]
+    ],
+    "rename": [
+      "en_rename",
+      [
+        "/rename_m1",
+        "/rename_m1@FixtureBot arg",
+        "!rename_m1",
+        "!rename_m1@FixtureBot arg"
+      ]
+    ],
+    "reset": [
+      "reffmpeg",
+      [
+        "/reset_m1",
+        "/reset_m1@FixtureBot arg"
+      ]
+    ],
+    "restart": [
+      "restart",
+      [
+        "/restart_m1",
+        "/restart_m1@FixtureBot arg"
+      ]
+    ],
+    "rn": [
+      "en_rename",
+      [
+        "/rn_m1",
+        "/rn_m1@FixtureBot arg",
+        "!rn_m1",
+        "!rn_m1@FixtureBot arg"
+      ]
+    ],
+    "rss": [
+      "rss_handler",
+      [
+        "/rss_m1",
+        "/rss_m1@FixtureBot arg"
+      ]
+    ],
+    "s": [
+      "enselect",
+      [
+        "/s_m1",
+        "/s_m1@FixtureBot arg"
+      ]
+    ],
+    "sample": [
+      "sample_cmd",
+      [
+        "/sample_m1",
+        "/sample_m1@FixtureBot arg"
+      ]
+    ],
+    "select": [
+      "enselect",
+      [
+        "/select_m1",
+        "/select_m1@FixtureBot arg"
+      ]
+    ],
+    "set": [
+      "change",
+      [
+        "/set_m1",
+        "/set_m1@FixtureBot arg"
+      ]
+    ],
+    "setrename": [
+      "custom_rename",
+      [
+        "/setrename_m1",
+        "/setrename_m1@FixtureBot arg"
+      ]
+    ],
+    "settings": [
+      "settings_cmd",
+      [
+        "/settings_m1",
+        "/settings_m1@FixtureBot arg"
+      ]
+    ],
+    "sheet": [
+      "sheet_cmd",
+      [
+        "/sheet_m1",
+        "/sheet_m1@FixtureBot arg"
+      ]
+    ],
+    "showthumb": [
+      "getthumb",
+      [
+        "/showthumb_m1",
+        "/showthumb_m1@FixtureBot arg"
+      ]
+    ],
+    "skip": [
+      "cancel_active_encode_cmd",
+      [
+        "/skip_m1",
+        "/skip_m1@FixtureBot arg"
+      ]
+    ],
+    "sortq": [
+      "sort_queue",
+      [
+        "/sortq_m1",
+        "/sortq_m1@FixtureBot arg",
+        "!sortq_m1",
+        "!sortq_m1@FixtureBot arg"
+      ]
+    ],
+    "split": [
+      "split_cmd",
+      [
+        "/split_m1",
+        "/split_m1@FixtureBot arg"
+      ]
+    ],
+    "spoiler": [
+      "spoiler_cmd",
+      [
+        "/spoiler_m1",
+        "/spoiler_m1@FixtureBot arg"
+      ]
+    ],
+    "start": [
+      "start",
+      [
+        "/start_m1",
+        "/start_m1@FixtureBot arg"
+      ]
+    ],
+    "stats": [
+      "history_cmd",
+      [
+        "/stats_m1",
+        "/stats_m1@FixtureBot arg"
+      ]
+    ],
+    "status": [
+      "status",
+      [
+        "/status_m1",
+        "/status_m1@FixtureBot arg"
+      ]
+    ],
+    "testcmd": [
+      "testcmd_cmd",
+      [
+        "/testcmd_m1",
+        "/testcmd_m1@FixtureBot arg"
+      ]
+    ],
+    "top": [
+      "promote_queue",
+      [
+        "/top_m1",
+        "/top_m1@FixtureBot arg",
+        "!top_m1",
+        "!top_m1@FixtureBot arg"
+      ]
+    ],
+    "tracks": [
+      "tracks_cmd",
+      [
+        "/tracks_m1",
+        "/tracks_m1@FixtureBot arg"
+      ]
+    ],
+    "trim": [
+      "trim_cmd",
+      [
+        "/trim_m1",
+        "/trim_m1@FixtureBot arg"
+      ]
+    ],
+    "ul": [
+      "en_upload",
+      [
+        "/ul_m1",
+        "/ul_m1@FixtureBot arg",
+        "!ul_m1",
+        "!ul_m1@FixtureBot arg"
+      ]
+    ],
+    "unpermit": [
+      "temp_unauth",
+      [
+        "/unpermit_m1",
+        "/unpermit_m1@FixtureBot arg"
+      ]
+    ],
+    "update": [
+      "update2",
+      [
+        "/update_m1",
+        "/update_m1@FixtureBot arg"
+      ]
+    ],
+    "upload": [
+      "en_upload",
+      [
+        "/upload_m1",
+        "/upload_m1@FixtureBot arg",
+        "!upload_m1",
+        "!upload_m1@FixtureBot arg"
+      ]
+    ],
+    "v": [
+      "version2",
+      [
+        "/v_m1",
+        "/v_m1@FixtureBot arg"
+      ]
+    ],
+    "vfilter": [
+      "vfilter",
+      [
+        "/vfilter_m1",
+        "/vfilter_m1@FixtureBot arg"
+      ]
+    ],
+    "vname": [
+      "v_auto_rename",
+      [
+        "/vname_m1",
+        "/vname_m1@FixtureBot arg"
+      ]
+    ],
+    "web": [
+      "web_cmd",
+      [
+        "/web_m1",
+        "/web_m1@FixtureBot arg"
+      ]
+    ],
+    "webhook": [
+      "webhook_cmd",
+      [
+        "/webhook_m1",
+        "/webhook_m1@FixtureBot arg"
+      ]
+    ],
+    "window": [
+      "window_cmd",
+      [
+        "/window_m1",
+        "/window_m1@FixtureBot arg"
+      ]
+    ],
+    "wm": [
+      "watermark_cmd",
+      [
+        "/wm_m1",
+        "/wm_m1@FixtureBot arg"
+      ]
+    ],
+    "wrapped": [
+      "wrapped_cmd",
+      [
+        "/wrapped_m1",
+        "/wrapped_m1@FixtureBot arg"
+      ]
+    ]
+  },
+  "listeners": {
+    "document": [
+      2
+    ],
+    "photo": [
+      1
+    ],
+    "video": [
+      2
+    ]
+  }
+}

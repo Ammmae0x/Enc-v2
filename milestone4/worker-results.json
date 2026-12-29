@@ -1,0 +1,43 @@
+[
+ {
+  "result": {
+   "denied": 2,
+   "adapters": [
+    "GofileIE",
+    "FilesterIE",
+    "BalbumsIE",
+    "BunkrAlbumIE",
+    "BunkrIE",
+    "PornHubProfileIE",
+    "PixeldrainListIE",
+    "PixeldrainIE",
+    "CoomerKemonoPostIE",
+    "CoomerKemonoProfileIE",
+    "PmvHavenCollectionIE",
+    "PmvHavenIE",
+    "MediaFireIE",
+    "ChibisafeAlbumIE",
+    "SendvidIE",
+    "TurboCrIE",
+    "RexPornIE",
+    "KvsHtml5AdapterIE"
+   ],
+   "generic_last": true
+  },
+  "count": 0,
+  "seconds": 2.641694230002031
+ },
+ {
+  "result": {
+   "entries": [
+    {
+     "url": "https://example.org/sample.mp4",
+     "title": "Sample (1)",
+     "type": "video"
+    }
+   ]
+  },
+  "count": 1,
+  "seconds": 3.881663899999694
+ }
+]

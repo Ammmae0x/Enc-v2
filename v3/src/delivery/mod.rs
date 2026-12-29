@@ -12,6 +12,32 @@ pub enum Destination<'a> {
     Telegram(PeerRef),
     Turbo(&'a str, Option<u64>),
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Receipt {
+    Telegram { message: i32 },
+    Turbo(turbo::Receipt),
+}
+impl Receipt {
+    fn id(self) -> String {
+        match self {
+            Self::Telegram { message } => message.to_string(),
+            Self::Turbo(receipt) => receipt.video_id,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Target {
+    Telegram(i64),
+    Turbo(Option<u64>),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredReceipt {
+    target: Target,
+    receipt: Receipt,
+}
+
 pub struct Coordinator<'a, T> {
     pub transport: &'a T,
     pub store: &'a BotSession,
@@ -23,10 +49,17 @@ impl<T: Transport> Coordinator<'_, T> {
         path: &Path,
         d: Destination<'_>,
         stop: &CancellationToken,
-    ) -> Result<String> {
-        let channel = match d {
-            Destination::Telegram(_) => "telegram",
-            Destination::Turbo(..) => "turbo",
+    ) -> Result<Receipt> {
+        let (channel, target) = match d {
+            Destination::Telegram(peer) => (
+                "telegram",
+                Target::Telegram(
+                    peer.id
+                        .bot_api_dialog_id()
+                        .ok_or_else(|| anyhow::anyhow!("invalid delivery peer"))?,
+                ),
+            ),
+            Destination::Turbo(_, folder) => ("turbo", Target::Turbo(folder)),
         };
         let db = &self.store.db;
         sqlx::query("CREATE TABLE IF NOT EXISTS receipts(job TEXT,dest TEXT,receipt TEXT,PRIMARY KEY(job,dest))").execute(db).await?;
@@ -43,23 +76,33 @@ impl<T: Transport> Coordinator<'_, T> {
                     .bind(channel)
                     .fetch_one(db)
                     .await?;
-            return previous.ok_or_else(|| anyhow::anyhow!("in flight or uncertain receipt"));
+            let stored =
+                previous.ok_or_else(|| anyhow::anyhow!("in flight or uncertain receipt"))?;
+            let known: StoredReceipt = serde_json::from_str(&stored).map_err(|_| {
+                anyhow::anyhow!("legacy delivery receipt requires target reconciliation")
+            })?;
+            ensure!(known.target == target, "delivery target changed");
+            return Ok(known.receipt);
         }
         for i in 0..3 {
             let result = tokio::select! {biased;_=stop.cancelled()=>anyhow::bail!("cancelled, reconcile receipt"),r=async{
             match d{
-            Destination::Telegram(peer)=>self.transport.call(Request::File(peer,path.to_owned())).await.map(|i|i.to_string()),
-            Destination::Turbo(key,folder)=>turbo::upload(key,path,folder).await
+            Destination::Telegram(peer)=>self.transport.call(Request::File(peer,path.to_owned())).await.map(|message|Receipt::Telegram{message}),
+            Destination::Turbo(key,folder)=>turbo::upload_receipt(key,path,folder).await.map(Receipt::Turbo)
             }}=>r};
             match result {
-                Ok(id) => {
+                Ok(receipt) => {
+                    let stored = serde_json::to_string(&StoredReceipt {
+                        target,
+                        receipt: receipt.clone(),
+                    })?;
                     sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=?")
-                        .bind(&id)
+                        .bind(&stored)
                         .bind(job)
                         .bind(channel)
                         .execute(db)
                         .await?;
-                    return Ok(id);
+                    return Ok(receipt);
                 }
                 Err(e) => {
                     if let Some(wait) = e.downcast_ref::<turbo::Retry>()
@@ -81,6 +124,21 @@ impl<T: Transport> Coordinator<'_, T> {
         targets: &[Destination<'_>],
         stop: &CancellationToken,
     ) -> Result<Vec<Result<String>>> {
+        Ok(self
+            .send_receipts(job, path, targets, stop)
+            .await?
+            .into_iter()
+            .map(|receipt| receipt.map(Receipt::id))
+            .collect())
+    }
+
+    pub async fn send_receipts(
+        &self,
+        job: &str,
+        path: &Path,
+        targets: &[Destination<'_>],
+        stop: &CancellationToken,
+    ) -> Result<Vec<Result<Receipt>>> {
         ensure!(!job.is_empty() && job.len() <= 128 && (1..=2).contains(&targets.len()));
         if let [a, b] = targets {
             ensure!(std::mem::discriminant(a) != std::mem::discriminant(b));
@@ -126,6 +184,22 @@ mod tests {
                 "33"
             )
         }
+        let wrong_target = Destination::Telegram(
+            grammers_session::types::PeerId::user(43)
+                .unwrap()
+                .to_ambient_ref(),
+        );
+        assert!(
+            c.send_receipts("one", dir.path(), &[wrong_target], &token)
+                .await?[0]
+                .is_err()
+        );
+        assert_eq!(
+            c.send_receipts("one", dir.path(), &[d], &token)
+                .await?
+                .remove(0)?,
+            Receipt::Telegram { message: 33 }
+        );
         token.cancel();
         assert!(
             c.send(

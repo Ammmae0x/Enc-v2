@@ -257,7 +257,16 @@ async def test_on_startup_calls_register_bot_commands_once(monkeypatch):
     async def _fast_sleep(_sec):
         return None
 
-    def _drop_bg_task(coro, name=None):
+    worker = None
+
+    async def idle_worker():
+        await asyncio.Event().wait()
+
+    def track_worker(coro, name=None):
+        nonlocal worker
+        if name == "queue_worker":
+            worker = asyncio.create_task(coro, name=name)
+            return worker
         coro.close()
 
     try:
@@ -266,7 +275,9 @@ async def test_on_startup_calls_register_bot_commands_once(monkeypatch):
             patch.object(after_mod, "scheduler", sched_mock),
             patch.object(after_mod, "init_encode_window_on_startup", MagicMock()),
             patch.object(after_mod, "init_daily_digest_on_startup", MagicMock()),
-            patch.object(after_mod, "track_background_task", side_effect=_drop_bg_task),
+            patch.object(after_mod, "track_background_task", side_effect=track_worker),
+            patch.object(after_mod, "_queue_worker_task", None),
+            patch.object(after_mod, "something", idle_worker),
             patch.object(after_mod, "onstart", AsyncMock()),
             patch.object(after_mod, "onrestart", AsyncMock()),
             patch.object(after_mod, "entime", entime_mock),
@@ -280,4 +291,7 @@ async def test_on_startup_calls_register_bot_commands_once(monkeypatch):
         assert reg_mock.await_args.args == (after_mod.pyro,)
         assert _bot.started is True
     finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
         _bot.started = orig_started

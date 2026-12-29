@@ -195,12 +195,25 @@ _retiring = ContextVar("retiring", default=False)
 async def retire_job(ctx, *, force=True):
     """Advance the pass or retire the job. Publish completion only after the durable write."""
     from bot import batch_lock
+    from bot.utils.db_utils import after_queue_write_reconciles
     from bot.utils.queue_utils import QueueSnapshot
 
     qid = ctx.queue_id
     async with queue_lock, batch_lock:
         before = QueueSnapshot(deleting=True)
         previous_pass = copy.copy(ejob.ins), ejob.busy, einfo.batch
+        was_queued = qid in before.queue
+        retired = before.meta.get(qid) or {}
+
+        async def finalize():
+            if was_queued and qid not in _bot.queue:
+                _finish_skip(qid, retired.get("file_unique_id"))
+                if retired.get("web_subtitle"):
+                    from bot.utils.file_io import file_io
+                    from bot.utils.web_subs import discard
+
+                    await file_io(discard, retired)
+
         token = _retiring.set(True)
         try:
             if qid in _bot.queue_meta:
@@ -215,20 +228,22 @@ async def retire_job(ctx, *, force=True):
                 mark_file_as_done(einfo.select, qid)
             if await save2db_queue_and_batches() is False:
                 raise RuntimeError("Database refused retirement")
-        except BaseException:
-            before.restore()
-            ejob.ins, ejob.busy, einfo.batch = previous_pass
-            ctx.keep_job_map = ctx.keep_journal_ckpt = True
+        except BaseException as exc:
+            outcome = getattr(exc, "outcome", "failed")
+            if outcome == "committed":
+                await finalize()
+            else:
+                ctx.keep_job_map = ctx.keep_journal_ckpt = True
+                if outcome == "unknown":
+                    ctx.retirement_pending = True
+                    after_queue_write_reconciles(finalize)
+                else:
+                    before.restore()
+                    ejob.ins, ejob.busy, einfo.batch = previous_pass
             raise
         finally:
             _retiring.reset(token)
-        if qid in before.queue and qid not in _bot.queue:
-            retired = before.meta.get(qid) or {}
-            _finish_skip(qid, retired.get("file_unique_id"))
-            if retired.get("web_subtitle"):
-                from bot.utils.web_subs import discard
-
-                await asyncio.to_thread(discard, retired)
+        await finalize()
 
 
 async def update_metadata(qid, **values):
@@ -387,6 +402,7 @@ class TranscodeJob:
     keep_cached_download: bool = False
     keep_job_map: bool = False
     keep_journal_ckpt: bool = False
+    retirement_pending: bool = False
     queue_id: Any = None
     _id: Any = None
     _log_enc_id: Any = None
@@ -488,6 +504,8 @@ async def thing():
             return
         await job_control.run_delivery(ctx, transcode_post.deliver)
     except asyncio.CancelledError:
+        if ctx.retirement_pending:
+            raise
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={ctx.queue_id}")
         ctx.keep_ejob_state = False
         _still_queued = ctx.queue_id is not None and (ctx.queue_id in get_queue() or ctx.queue_id in get_bqueue())
@@ -550,6 +568,9 @@ async def thing():
         raise
 
     except Exception as _exc:
+        if ctx.retirement_pending:
+            LOGS.warning("[thing] Queue retirement awaiting MongoDB reconciliation.")
+            return
         import traceback as _tb
         _tb_str = _tb.format_exc()
         await logger(_exc)

@@ -144,6 +144,7 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
     _shutdown_flush_failed = False
     _bot.shutdown_flush_failed = False
     _bot.shutting_down = True
+    _bot.started = False
     from bot.web import stop_dashboard
     from bot.workers.auto import maintenance
 
@@ -531,6 +532,9 @@ async def something():
                     get_next_retry_wake_seconds,
                 )
 
+                from bot.utils.db_utils import reconcile_queue_writes
+
+                await reconcile_queue_writes()
                 async with queue_lock:
                     q_id, _ = get_next_processable_job(_bot.queue)
                 if not q_id:
@@ -677,66 +681,79 @@ async def prune_duplicate_queue_on_boot() -> int:
 
 
 async def on_startup():
+    global _queue_worker_task
+    _bot.started = False
+    loop = asyncio.get_running_loop()
+    for signame in ("SIGINT", "SIGTERM", "SIGABRT"):
+        try:
+            sig = getattr(signal, signame, None)
+            if sig is not None:
+                loop.add_signal_handler(
+                    sig,
+                    lambda: track_background_task(on_termination(), name="on_termination"),
+                )
+        except (NotImplementedError, AttributeError, RuntimeError):
+            pass
+
+    from bot.utils.db_utils import unhydrated_queue_stores
+
+    blocked = unhydrated_queue_stores()
+    if blocked:
+        raise RuntimeError(f"MongoDB queue hydration incomplete: {', '.join(blocked)}")
+
+    from bot.workers.handlers.e_callbacks import log_callback_registry
+    log_callback_registry()
+    from bot.utils.download_utils import startup_downloads
+
+    await startup_downloads()
+    scheduler.start()
     try:
-        from bot.workers.handlers.e_callbacks import log_callback_registry
-        log_callback_registry()
-        from bot.utils.download_utils import startup_downloads
+        from bot.workers.handlers.settings import init_settings_on_startup
 
-        await startup_downloads()
-        scheduler.start()
-        try:
-            from bot.workers.handlers.settings import init_settings_on_startup
+        init_settings_on_startup()
+    except Exception as _set_exc:
+        LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
+    from bot.utils.quarantine_utils import load as load_quarantine
+    from bot.workers.auto.transcode import load_failed_jobs_from_disk
 
-            init_settings_on_startup()
-        except Exception as _set_exc:
-            LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
-        from bot.utils.quarantine_utils import load as load_quarantine
-        from bot.workers.auto.transcode import load_failed_jobs_from_disk
+    if not _bot.failed_jobs:
+        load_failed_jobs_from_disk()
+    try:
+        load_quarantine()
+    except (OSError, TypeError, ValueError) as error:
+        LOGS.warning("Could not load quarantine: %s", error)
+    try:
+        await prune_duplicate_queue_on_boot()
+    except Exception as _dup_exc:
+        LOGS.warning("[dedup] Boot duplicate-queue prune failed: %s", _dup_exc)
+    init_encode_window_on_startup()
+    init_daily_digest_on_startup()
+    from bot.web import start_dashboard
+    from bot.workers.auto import maintenance
 
-        if not _bot.failed_jobs:
-            load_failed_jobs_from_disk()
-        try:
-            load_quarantine()
-        except (OSError, TypeError, ValueError) as error:
-            LOGS.warning("Could not load quarantine: %s", error)
-        try:
-            await prune_duplicate_queue_on_boot()
-        except Exception as _dup_exc:
-            LOGS.warning("[dedup] Boot duplicate-queue prune failed: %s", _dup_exc)
-        init_encode_window_on_startup()
-        init_daily_digest_on_startup()
-        from bot.web import start_dashboard
-        from bot.workers.auto import maintenance
-
-        maintenance.configure(scheduler)
-        from bot.utils import alerts_hub, webhook_utils
-        await webhook_utils.load()
-        await alerts_hub.load()
-        await start_dashboard()
-        track_background_task(autostat(), name="autostat")
-        loop = asyncio.get_running_loop()
-        for signame in ("SIGINT", "SIGTERM", "SIGABRT"):
-            try:
-                sig = getattr(signal, signame, None)
-                if sig is not None:
-                    loop.add_signal_handler(
-                        sig,
-                        lambda: track_background_task(on_termination(), name="on_termination"),
-                    )
-            except (NotImplementedError, AttributeError, RuntimeError):
-                pass
-        if len(sys.argv) == 3:
-            await onrestart()
-        else:
-            await asyncio.sleep(1)
-            await onstart()
-        await register_bot_commands(pyro)
-        await entime.start()
-        ejob.reset(force=True)
+    maintenance.configure(scheduler)
+    from bot.utils import alerts_hub, webhook_utils
+    await webhook_utils.load()
+    await alerts_hub.load()
+    await start_dashboard()
+    track_background_task(autostat(), name="autostat")
+    if len(sys.argv) == 3:
+        await onrestart()
+    else:
+        await asyncio.sleep(1)
+        await onstart()
+    await register_bot_commands(pyro)
+    await entime.start()
+    ejob.reset(force=True)
+    try:
         _start_visual_model_warmup()
-        await asyncio.sleep(30)
-        global _queue_worker_task
-        _queue_worker_task = track_background_task(something(), name="queue_worker")
-    except Exception as exc:
-        await logger(exc)
-    _bot.started = True
+    except Exception:
+        LOGS.warning("[startup] Optional visual model warmup could not start.")
+    await asyncio.sleep(30)
+    worker = _queue_worker_task = track_background_task(something(), name="queue_worker")
+    await asyncio.sleep(0)
+    if worker.done():
+        worker.result()
+        raise RuntimeError("Queue worker stopped during startup")
+    if not _bot.shutting_down:
+        _bot.started = True

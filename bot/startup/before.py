@@ -1,7 +1,9 @@
 import subprocess
+import time
 import uuid
 
-from pymongo import MongoClient
+from pymongo import MongoClient, timeout
+from pymongo.errors import ConnectionFailure, ExecutionTimeout, PyMongoError
 
 from bot import *
 from bot.config import _bot, conf
@@ -277,6 +279,51 @@ def load_db(_db, _key, var, var_type=None):
             LOGS.error(f"[load_db] Failed to write file {var} for key {_key}: {e}")
 
 
+def hydrate_mongo_queue(collection) -> bool:
+    """Publish queue state only after reading and validating one Mongo document."""
+    from bot.utils import local_db_utils
+
+    stores = {
+        "queue": (_bot.queue, normalize_queue_dict),
+        "queue_meta": (_bot.queue_meta, normalize_queue_meta_dict),
+        "batches": (_bot.batch_queue, normalize_batch_queue_dict),
+    }
+    for name in stores:
+        local_db_utils.mark_store_unhydrated(name)
+    for delay in (0, 0.25, 0.5):
+        if delay:
+            time.sleep(delay)
+        try:
+            with timeout(5):
+                doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1))
+            break
+        except (ConnectionFailure, ExecutionTimeout):
+            continue
+        except PyMongoError:
+            LOGS.error("[startup] MongoDB queue hydration failed.")
+            return False
+    else:
+        LOGS.error("[startup] MongoDB queue hydration exhausted its read retries.")
+        return False
+
+    hydrated = {}
+    for name, (_, normalize) in stores.items():
+        # Legacy documents may omit fields for stores that were never written.
+        raw = (doc or {}).get(name)
+        decoded = {} if raw is None else safe_pickle_loads(raw, default=_UNSET)
+        if not isinstance(decoded, dict):
+            LOGS.error("[startup] Invalid MongoDB payload for %s. Queue hydration blocked.", name)
+            return False
+        hydrated[name] = normalize(decoded)
+
+    for name, (target, _) in stores.items():
+        target.clear()
+        target.update(hydrated[name])
+    for name in stores:
+        local_db_utils.mark_store_hydrated(name)
+    return True
+
+
 def load_mongo_media_os_stores(_filterdb) -> None:
     """Ensure local state is initialized and hydrate all Media OS / web stores from MongoDB."""
     from bot.utils import local_db_utils
@@ -306,9 +353,7 @@ if conf.DATABASE_URL:
     rssdb = db["rss"]
     userdb = db["users"]
 
-    load_db(queuedb, "batches", _bot.batch_queue, "dict")
-    load_db(queuedb, "queue", _bot.queue, "dict")
-    load_db(queuedb, "queue_meta", _bot.queue_meta, "dict")
+    hydrate_mongo_queue(queuedb)
     load_db(userdb, "t_users", _bot.temp_users, "list")
     load_db(filterdb, "autoname", rename_file)
     load_db(filterdb, "cus_rename", None, "cust_r")

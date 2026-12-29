@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from . import transcode as tc
 
 
+_QUEUE_SETTLE_LIMIT = 12.0
 _GIB = 1024 ** 3
 _LARGE_DOWNLOAD_CACHE_ADVISE_BYTES = 64 * 1024 * 1024  # 64 MiB
 
@@ -137,17 +138,22 @@ async def acquire(ctx: tc.TranscodeJob):
     if not ctx.queue:
         await tc.asyncio.sleep(1.5)
         return
-    while True:
+    clock = tc.asyncio.get_running_loop().time
+    deadline = clock() + _QUEUE_SETTLE_LIMIT
+    while (remaining := deadline - clock()) > 0:
         queue_no = len(ctx.queue)
-        await tc.asyncio.sleep(2)
+        await tc.asyncio.sleep(min(2, remaining))
         if len(ctx.queue) <= queue_no:
             break
-        await tc.asyncio.sleep(10)
+        if (remaining := deadline - clock()) > 0:
+            await tc.asyncio.sleep(min(10, remaining))
     # Guard against race: queue may have been emptied between stability check and access
     if not ctx.queue:
         await tc.asyncio.sleep(1.5)
         return
     async with tc.queue_lock:
+        if 0 in tc._bot.paused or getattr(tc._bot, "shutting_down", False):
+            return
         if getattr(tc._bot, "queue_scheduler", "fifo") == "smart_hybrid":
             from bot.utils.queue_scheduler import stamp_missing
             stamp_missing(ctx.queue, tc._bot.queue_meta)

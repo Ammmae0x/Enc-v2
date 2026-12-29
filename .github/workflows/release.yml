@@ -20,7 +20,7 @@ jobs:
         with:
           type: 'tar'
           filename: 'release.tar'
-          exclusions: '*.git* .github'
+          exclusions: '*.git* .github __pycache__ */__pycache__ v3 milestone1 milestone2 milestone2.5 milestone3 milestone4 milestone5 milestone6 milestone7 parity ARCHITECTURE_V3.md'
 
       - name: Upload Release
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1

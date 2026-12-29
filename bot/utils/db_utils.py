@@ -159,6 +159,10 @@ def _has_unhydrated_mongo_keys(*keys: str) -> list[str]:
     return [k for k in keys if k and local_db_utils.is_store_unhydrated(k)]
 
 
+def unhydrated_queue_stores() -> list[str]:
+    return _has_unhydrated_mongo_keys("queue", "queue_meta", "batches")
+
+
 async def save2db(db="queue", retries=3) -> bool:
     store = "batches" if db == "batches" else "queue"
     checked = ("batches",) if store == "batches" else ("queue", "queue_meta")
@@ -234,7 +238,31 @@ def _ack_snapshot(store, actual_seq):
 
 # Store locks protect settlement, including read-back after an ambiguous reply.
 # Queue and batch generations share a receipt for a paired atomic update.
-_unsettled: dict[str, tuple[dict, dict]] = {}
+@dataclass
+class _QueueWriteReceipt:
+    seqs: dict
+    update: dict
+    on_commit: list
+
+
+_unsettled: dict[str, _QueueWriteReceipt] = {}
+
+
+def queue_write_pending() -> bool:
+    return bool(_unsettled)
+
+
+def after_queue_write_reconciles(callback) -> None:
+    """Attach local finalization to the exact ambiguous queue write."""
+    receipt = _unsettled.get("queue")
+    if receipt is not None:
+        receipt.on_commit.append(callback)
+
+
+async def reconcile_queue_writes() -> None:
+    if queue_write_pending():
+        async with queue_lock, batch_lock, _get_db_write_lock("queue"), _get_db_write_lock("batches"):
+            await _reconciled("queue", "batches")
 
 
 class QueueWriteUnknown(RuntimeError):
@@ -252,7 +280,7 @@ async def _reconciled(*stores):
         receipt = _unsettled.get(store)
         if receipt is None:
             continue
-        seqs, update = receipt
+        seqs, update = receipt.seqs, receipt.update
         try:
             doc = await sync_to_async(queuedb.find_one, _filter, dict.fromkeys(update, 1))
         except Exception:
@@ -264,6 +292,8 @@ async def _reconciled(*stores):
         for key, seq in seqs.items():
             _ack_snapshot(key, seq)
             _unsettled.pop(key, None)
+        for finalize in receipt.on_commit:
+            await finalize()
     return True
 
 
@@ -295,11 +325,12 @@ async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
             outcome = "failed"
 
         if seqs:
+            receipt = _QueueWriteReceipt(seqs, update, []) if outcome == "unknown" else None
             for key, seq in seqs.items():
                 if outcome == "committed":
                     _ack_snapshot(key, seq)
-                elif outcome == "unknown":
-                    _unsettled[key] = (seqs, update)
+                elif receipt is not None:
+                    _unsettled[key] = receipt
         if cancelled:
             raise SettledCancellation(outcome)
         if outcome == "unknown" and seqs:
@@ -313,7 +344,7 @@ async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
 
 async def save2db_queue_and_batches(retries=3) -> bool:
     """Persist queue (+ queue_meta) and batches atomically inside one SQLite/MongoDB write."""
-    blocked = _has_unhydrated_mongo_keys("queue", "queue_meta", "batches")
+    blocked = unhydrated_queue_stores()
     if blocked:
         LOGS.error(
             "[db_utils] Refusing save2db_queue_and_batches(): unhydrated MongoDB key(s) %s.",

@@ -173,7 +173,7 @@ async def _admit_measured_av1(ctx, cmd, profile):
     if floor is None:
         yield cmd
         return
-    trial = ctx.decisions.get("av1_trial_choice") == "av1"
+    trial = isinstance(ctx.decisions, dict) and ctx.decisions.get("av1_trial_choice") == "av1"
 
     async def headroom(raw):
         try:
@@ -342,11 +342,13 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
     from bot.utils.preset_utils import BUILTIN_PRESETS
 
     if not is_trial_template(ctx._job_preset_name, ctx.nani):
-        ctx.decisions.pop("av1_trial_choice", None)
-        return
+        if isinstance(ctx.decisions, dict):
+            ctx.decisions.pop("av1_trial_choice", None)
+            ctx.decisions.pop("av1_trial_fallback", None)
+        return {}
     if ctx.resume_without_message:
         # Recover an existing delivered artifact without probing the source.
-        return
+        return {}
     metadata = getattr(ctx, "_qmeta_job", None)
     ladder = isinstance(metadata, dict) and metadata.get("ladder")
     if not ladder:
@@ -355,13 +357,19 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
         except (OSError, RuntimeError, TypeError, ValueError):
             profile = None
         if source_qualifies(profile):
-            ctx.decisions["av1_trial_choice"] = "av1"
-            return
+            choice = {"av1_trial_choice": "av1"}
+            if isinstance(ctx.decisions, dict):
+                ctx.decisions.update(choice)
+                ctx.decisions.pop("av1_trial_fallback", None)
+            return choice
     ctx.nani = BUILTIN_PRESETS["hevc720_railway"]["command"]
     ctx._pre_cmd = ctx.nani
-    ctx.decisions.update(av1_trial_choice="hevc",
-                         av1_trial_fallback="ladder" if ladder else "source_not_qualified")
+    choice = {"av1_trial_choice": "hevc",
+              "av1_trial_fallback": "ladder" if ladder else "source_not_qualified"}
+    if isinstance(ctx.decisions, dict):
+        ctx.decisions.update(choice)
     tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial.")
+    return choice
 
 
 async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
@@ -429,7 +437,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     from bot.utils import intel_settings, quality_utils, video_intel
     from bot.utils.media_profile import probe_media_profile
 
-    await _select_vmaf_trial_template(ctx, probe_media_profile)
+    trial_choice = await _select_vmaf_trial_template(ctx, probe_media_profile)
     ctx.policies = intel_settings.snapshot(tc._bot)
     policy_hash = ""
     media_policy = intel_settings.media_output_policy(ctx.policies)
@@ -648,6 +656,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     ctx.track_policy_note = None
     ctx.autorule_note = None
     ctx.decisions = dict((ctx._ckpt or {}).get("decisions") or {}) if ctx.resume.stage in ctx.post_encode_stages else {}
+    if trial_choice:
+        ctx.decisions.pop("av1_trial_fallback", None)
+        ctx.decisions.update(trial_choice)
     ctx.decisions.update(title=ctx.name, source_chat=ctx.chat_id, source_msg=ctx.source_msg_id)
     if (ctx._ckpt or {}).get("decisions", {}).get("quality_retry"):
         ctx.decisions["quality_retry"] = True

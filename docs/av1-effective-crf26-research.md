@@ -98,3 +98,8 @@ Lowering CRF while compressing the temporal-layer QP scale reinvests the initial
 | Q33.5 QPC3 | 18.320 | 24.019 | 285,064 | 3,482,139 | 95.150897 | .998780 | 30 | 5 |
 
 Q33.5/QPC3 is a useful near-size-match candidate (0.65% larger, 30 vs 41 weak frames versus the earlier plain Q36 trial; minimum VMAF delta -4.351 instead of -7.067). Q33/QPC3 has stronger quality tails but is 6.4% larger than the x265 reference, outside the matched-size target. P9 Q36 tune4 requests with explicit sharpness 0 and 3 were **ignored** by the pinned encoder, whose actual logged sharpness stayed 7; both reproduced the baseline P9 Q36 bytes and full-frame metrics. A claimed setting change without checking the effective encoder log is not evidence. The 90s independent Q33.5 candidate must still be validated. None of these short variants yet passes strict framewise fidelity.
+
+Independent 90-second follow-up for the Q33.5/QPC3 candidate (same verified source and pinned executable):
+- 70.326 s elapsed, 91.943 CPU s, 282,528 KiB peak RSS, 13,038,961 bytes (+3.07% versus x265).
+- Mean VMAF 95.065193, mean SSIM .998808; all 2,700 frame PTS matched. Compared to P9 Q36 tune4, loss >2 improved from 136 to 110 frames and the worst individual VMAF delta from -9.035 to -6.443. Negative one-second VMAF windows narrowed from 14 to 13; negative SSIM windows 22 to 12. The worst one-second VMAF delta improved from -0.647 to -0.473.
+- The candidate was run in a later lab session, so measured elapsed time should not be presented as a fresh paired-host comparison against the earlier x265 timing. A matched-size Q33.75/QPC3 follow-up is in progress. Q33.5 has not passed the byte or strict quality-tail gates.

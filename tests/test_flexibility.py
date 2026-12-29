@@ -395,7 +395,9 @@ async def test_benchmark_and_authorization(monkeypatch, tmp_path):
     monkeypatch.setattr(quality, "metrics", AsyncMock(return_value={"ssim": 0.95}))
     presets = [{"name": n, "command": 'ffmpeg -i "{}" -crf 20 "{}"'} for n in names]
     result = await sampling.compare_presets("src", presets, tmp_path, **opts)
-    assert "Recommended Winner · x" in result
+    assert "SSIM/MB leader · x (efficiency only)" in result
+    assert "Vs current sample · ΔSSIM · Speed · Size" in result
+    assert any(line.startswith("x · ") and line.endswith("-66.7%") for line in result.splitlines())
     choice = preset_utils.get_preset("anime10")
     data = get_button_data_str(media_tools.comparison_buttons([choice])[0][0])
     assert (
@@ -595,5 +597,6 @@ async def test_four_real_encodes_and_progress_cleanup(tmp_path):
         str(src), choices, tmp_path, duration=10, at=65
     )
     assert all(preset["name"] in table for preset in choices)
-    assert "sample failed" not in table and "Recommended Winner" in table
+    assert "sample failed" not in table and "SSIM/MB leader" in table
+    assert "Vs current sample" in table
     assert not progress.exists() and not list(tmp_path.glob("test-*.mkv"))

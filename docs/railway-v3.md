@@ -11,9 +11,9 @@ Run one replica. Railway selects `Dockerfile.v3`, identical to the root Dockerfi
 ## Optional settings
 
 - `PORT` defaults to `WEB_DASHBOARD_PORT` or 8080. Axum listens on all IPv4 interfaces after MongoDB hydration and Telegram login. Railway checks `/healthz`. `/health` also supports a lightweight HTTP check.
-- `WEB_DASHBOARD_TOKEN` or `WEB_SECRET` enables an owner key of at least 32 bytes. Otherwise use Telegram OTP or signed Mini App login. Keep secret values in Railway's private variable store.
+- V2 `WEB_DASHBOARD_TOKEN` accepts a nonempty trimmed token. Use at least 32 random bytes for new tokens. The fallback `WEB_SECRET` requires 32 bytes or more. Shorter fallback values leave key login disabled. Otherwise use Telegram OTP or signed Mini App login. Keep secret values in Railway's private variable store.
 - `AUTH_CHATS` or `TEMP_USERS` grants limited queue and status reads to comma or space separated numeric IDs. `CMD_SUFFIX` defaults to empty. `QUEUE_MODE` or `QUEUE_SCHEDULER` accepts fifo, sjf or smart_hybrid. A saved scheduler selection takes precedence. The image defaults `TZ` to Africa/Cairo.
-- `UPLOAD_TARGETS` defaults to telegram. Select telegram, turbo or both separated by a comma. Legacy `UPLOAD_MODE=both` also works. Turbo requires `TURBO_API_KEY` and accepts numeric `TURBO_FOLDER_ID` or `TURBO_FOLDER_NAME`.
+- `UPLOAD_TARGETS` defaults to telegram. Select telegram, turbo or both separated by a comma. Legacy `UPLOAD_MODE=both` also works. Turbo requires `TURBO_API_KEY` and accepts numeric `TURBO_FOLDER_ID` or a legacy name or number in `TURBO_FOLDER_NAME`.
 
 ## Data safety and rollback
 

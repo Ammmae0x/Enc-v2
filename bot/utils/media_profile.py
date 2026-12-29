@@ -630,6 +630,15 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
                     "An independent 30fps 12s LP1 test had higher mean VMAF but 10/120 samples lost >2 points."
                 ),
             },
+            {
+                "preset": "av1_railway720_hq_lowmem", "crf": 38, "label": "HQ lower RAM",
+                "comparison": (
+                    "18s, 24s and 60s 30fps tests: mini-GOP16 LP2 saved 53–77 MiB "
+                    "and 2–6% output size versus ordinary HQ LP2 with similar time. "
+                    "60s mixed test: 52% less time and 7% smaller than x265. "
+                    "No paired sample lost >2 VMAF points versus HQ, not a guarantee versus x265."
+                ),
+            },
         ]
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
         reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."

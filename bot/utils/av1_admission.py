@@ -362,10 +362,20 @@ def measured_scaled_av1_floor(cmd, profile):
     if len(params) != 1:
         return None
     pairs = params[0].split(":")
-    if len(pairs) != 2 or any(part.count("=") != 1 for part in pairs):
+    if len(pairs) not in (2, 3) or any(part.count("=") != 1 for part in pairs):
         return None
     options = dict(part.split("=") for part in pairs)
-    if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
+    if len(options) != len(pairs):
+        return None
+    if set(options) == {"lp", "lookahead", "hierarchical-levels"}:
+        # Opt-in HQ mini-GOP 16 was measured only for P8/38, 1080p30
+        # H.264 SDR. Apply the existing (not a reduced) HQ memory floor.
+        if (geometry != (1920, 1080) or source_codec != "h264" or fps < 29.9
+                or preset != ["8"] or quality != ["38"] or options["hierarchical-levels"] != "4"):
+            return None
+    elif set(options) != {"lp", "lookahead"}:
+        return None
+    if options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
     if av1_uhd:

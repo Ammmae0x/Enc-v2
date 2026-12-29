@@ -104,9 +104,20 @@ async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch):
     monkeypatch.setattr(telemetry, "read_container_memory", memory)
     monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
     monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    info = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", info)
     async with execution._admit_measured_av1(job, argv(), HD) as admitted:
         assert admitted == argv() and held == ["q"]
+        assert job.decisions["av1_trial_memory"] == {
+            "available_bytes": TRIAL_FLOOR + 1024**2,
+            "required_bytes": TRIAL_FLOOR,
+            "prefetch_held": True,
+        }
     assert not held and len(samples) == 2
+    info.assert_called_once_with(
+        "[av1_trial] Admitted | available_mib=%d required_mib=%d prefetch=held",
+        577, 576,
+    )
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,eligible", [(TRIAL_NAME, True), (TRIAL_NAME, False), ("hevc720_railway", False)])
@@ -122,3 +133,32 @@ async def test_early_selection_before_decisions_initialized(name, eligible):
     else:
         assert choice["av1_trial_choice"] == ("av1" if eligible else "hevc")
         assert job.nani == (TRIAL_TEMPLATE if eligible else BUILTIN_PRESETS["hevc720_railway"]["command"])
+
+
+@pytest.mark.asyncio
+async def test_trial_low_headroom_clears_stale_admission(monkeypatch):
+    job = ctx()
+    job.decisions.update(av1_trial_choice="av1", av1_trial_memory={"available_bytes": TRIAL_FLOOR})
+    calls = []
+
+    def memory(**kwargs):
+        calls.append(kwargs)
+        return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+                "effective_limit_bytes": 1024**3,
+                "available_bytes": TRIAL_FLOOR + 1 if len(calls) == 1 else TRIAL_FLOOR - 1}
+
+    @asynccontextmanager
+    async def hold(_qid):
+        yield
+
+    deferred = AsyncMock()
+    monkeypatch.setattr(execution, "_defer_measured_av1", deferred)
+    monkeypatch.setattr(telemetry, "read_container_memory", memory)
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    info = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", info)
+    async with execution._admit_measured_av1(job, argv(), HD) as admitted:
+        assert admitted is None and "av1_trial_memory" not in job.decisions
+    deferred.assert_awaited_once_with(job, TRIAL_FLOOR - 1, TRIAL_FLOOR)
+    info.assert_not_called()

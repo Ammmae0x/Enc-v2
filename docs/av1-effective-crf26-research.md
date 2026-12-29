@@ -123,3 +123,13 @@ Independent 90-second Q34.25/QPC2 result: 72.582 s elapsed, 94.662 CPU s, 287,42
 | P9 Q33.75 tune4 QPC3 | 26.846 | 31.744 | 275,380 | 8,590,535 | 94.785899 | .999270 | 1 | 0/0/0 |
 
 Both Q36 and Q34.25/QPC2 pass the tested material's byte, wall time, memory, mean-quality, no >2 VMAF-loss frames, and all 45 one-second quality-window criteria. QPC2 is 17.1% faster, 4.35% smaller, 28.9% lower peak RSS and 49.5% lower CPU time than the x265 reference. Minimum frame VMAF delta -1.784; worst window +0.882. These are perceptual thresholds, not claims of identical frames or universal equivalence. QPC3 is 5.76% smaller but one frame dips -2.183, failing the chosen frame-tail criterion. The two promising candidates must be replicated on a second independent full-cadence source and subsequently validated under Railway memory constraints, with no production admission change solely from this one fixture.
+
+Independent 60-second native 720p24 HEVC10 low-complexity, full-cadence gradient/color-grid fixture (1,426,700-byte input; SHA256 `f6654a7bf4fd69597f86bd53c6af554bad58bb5b368d6b605642a0d5a51244d8`), same host/session and reference recipe, all 1,440 PTS verified:
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | VMAF | SSIM | Negative VMAF/PSNR/SSIM windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265 CRF26 | 31.528 | 60.817 | 384,228 | 730,545 | 97.674339 | .999697 | 0/0/0 |
+| P9 Q36 tune4 | 19.279 | 24.160 | 270,716 | 1,013,442 | 97.613678 | .999391 | 38/24/52 |
+| P9 Q34.25 tune4 QPC2 | 19.275 | 24.191 | 270,072 | 956,293 | 97.599202 | .999431 | 38/30/54 |
+
+Despite about 39% faster encodes, both fail size (+38.7% and +30.9%) and mean/window fidelity. The earlier 45-second result clearly does **not** generalize to all native HEVC10 720p24 sources. A third distinct full-cadence moving-object control will test the higher-complexity source family, not establish a bitrate admission threshold from two clips. Keep x265 fallback; no broad preset admission change.

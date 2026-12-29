@@ -174,6 +174,8 @@ async def _admit_measured_av1(ctx, cmd, profile):
         yield cmd
         return
     trial = isinstance(ctx.decisions, dict) and ctx.decisions.get("av1_trial_choice") == "av1"
+    if trial:
+        ctx.decisions.pop("av1_trial_memory", None)
 
     async def headroom(raw):
         try:
@@ -238,6 +240,18 @@ async def _admit_measured_av1(ctx, cmd, profile):
             yield None
             return
         if fresh is not None and fresh >= floor:
+            if trial:
+                # Keep the exact launch-time sample visible in job diagnostics.
+                # This is an observation, not a different admission threshold.
+                ctx.decisions["av1_trial_memory"] = {
+                    "available_bytes": fresh,
+                    "required_bytes": floor,
+                    "prefetch_held": True,
+                }
+                tc.LOGS.info(
+                    "[av1_trial] Admitted | available_mib=%d required_mib=%d prefetch=held",
+                    fresh // 1048576, floor // 1048576,
+                )
             yield cmd
             return
         await _defer_measured_av1(ctx, fresh, floor)

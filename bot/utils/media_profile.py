@@ -565,11 +565,64 @@ async def _probe_delayed_matroska_pictures(profile, path):
                 break
 
 
+def _measured_av1_alternative(profile, category, loaded, builtins):
+    """Advisory choice only, for the measured neutral source geometries.
+
+    Never switch a user's assigned preset, infer a local probe from pending
+    queue metadata or recommend a customized command as a measured built-in.
+    """
+    if not isinstance(profile, dict):
+        return None
+    fps = profile.get("fps")
+    if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
+        return None
+    if profile.get("rotation") not in (None, 0) or profile.get("is_hdr"):
+        return None
+    if category in {"anime", "screencast"}:
+        # Screen/content-specific compression behavior was different.
+        return None
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict):
+        return None
+    if str(streams[0].get("field_order") or "").lower() in {"tt", "bb", "tb", "bt"}:
+        return None
+    if streams[0].get("sample_aspect_ratio") not in (None, "1:1", "N/A"):
+        return None
+    geometry = (profile.get("width"), profile.get("height"))
+    codec, pix, depth = profile.get("vcodec"), profile.get("pix_fmt"), profile.get("bit_depth")
+    name = "av1_railway720_fast"
+    crf = 38
+    if geometry == (1920, 1080) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
+        reason = "Speed-first 1080p SDR source; LP1/LP2 chosen by available RAM."
+        comparison = "60s neutral test: 48% less encode time, 15% smaller, higher VMAF at LP2."
+    elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
+        reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."
+        comparison = "60s neutral test: 18% less encode time, 34% smaller, higher VMAF at LP1."
+    elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p" and depth in (None, 8):
+        reason = "4K SDR source downscaled to 720p; keep the conservative memory budget."
+        comparison = "8s neutral test: 30% less encode time, 33% smaller, higher VMAF at LP1."
+    elif geometry == (2160, 3840) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
+        name, crf = "av1_railway720", 40
+        reason = "Portrait 4K SDR source; balanced P8 for smaller output, preserve aspect ratio."
+        comparison = "8s neutral test: 45% smaller and higher VMAF; timing varies."
+    else:
+        return None
+    entry, builtin = loaded.get(name), builtins.get(name)
+    if (not isinstance(entry, dict) or not isinstance(builtin, dict) or entry.get("custom")
+            or entry.get("command") != builtin.get("command")):
+        return None
+    return {
+        "preset": name, "crf": crf, "reason": reason, "comparison": comparison,
+        "caveat": "Local synthetic comparison against x265 fast CRF26 with the same 720p filter; not a production prediction.",
+    }
+
+
 def _recommend_preset_for_inspection(
     category: str,
     *,
     height: int,
     is_hdr: bool,
+    source_profile=None,
 ) -> dict[str, Any]:
     from bot.utils import preset_utils
     from bot.utils.target_size import _extract_numeric_crf
@@ -609,12 +662,17 @@ def _recommend_preset_for_inspection(
         reasons.append("HDR source")
     if height >= 1080:
         reasons.append(f"{height}p source")
-    return {
+    recommendation = {
         "preset": chosen_name,
         "crf": crf_val,
         "summary": summary,
         "reason": ", ".join(reasons),
     }
+    if not is_hdr:
+        alternative = _measured_av1_alternative(source_profile, cat, loaded, preset_utils.BUILTIN_PRESETS)
+        if alternative is not None:
+            recommendation["av1_alternative"] = alternative
+    return recommendation
 
 
 def _format_inspection_html(report: dict[str, Any]) -> str:
@@ -678,6 +736,14 @@ def _format_inspection_html(report: dict[str, Any]) -> str:
     )
     if rec.get("summary"):
         lines.append(f"<i>{html_escape(rec['summary'])}</i>")
+    av1 = rec.get("av1_alternative")
+    if isinstance(av1, dict):
+        lines.extend([
+            f"<b>AV1 alternative (optional):</b> <code>{html_escape(av1['preset'])}</code> (CRF {av1['crf']})",
+            html_escape(av1["reason"]),
+            html_escape(av1["comparison"]),
+            f"<i>{html_escape(av1['caveat'])}</i>",
+        ])
     return "\n".join(lines)
 
 
@@ -762,7 +828,10 @@ async def build_media_inspection(
     cat, conf_score = classify(
         disp_name, prof, overrides=getattr(_bot, "classifier_overrides", None)
     )
-    rec = await asyncio.to_thread(_recommend_preset_for_inspection, cat, height=height, is_hdr=is_hdr)
+    rec = await asyncio.to_thread(
+        _recommend_preset_for_inspection, cat, height=height, is_hdr=is_hdr,
+        source_profile=prof,
+    )
 
     report: dict[str, Any] = {
         "filename": disp_name,

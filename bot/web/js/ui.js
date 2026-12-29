@@ -225,6 +225,15 @@ async function openInspectModal(jobId) {
    mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
    mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
   );
+  const av1 = rec.av1_alternative;
+  if (av1 && typeof av1 === "object" && av1.preset) {
+   grid.append(mkBox("AV1 alternative (optional)", [
+    `Preset: ${av1.preset} (CRF ${av1.crf ?? "—"})`,
+    av1.reason || "—",
+    ...(av1.comparison ? [av1.comparison] : []),
+    ...(av1.caveat ? [av1.caveat] : []),
+   ]));
+  }
   nodes.push(grid);
   const chLines = [`Total chapters: ${ch.count || 0}`];
   if (ch.op_ed_count) chLines.push(`OP/ED/Intro/Outro detected: ${ch.op_ed_count} (${(ch.op_ed_titles || []).slice(0, 4).join(", ")})`);

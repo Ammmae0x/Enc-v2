@@ -1,0 +1,92 @@
+"""Measured AV1 advice is optional and never alters active or custom presets."""
+import shutil
+import subprocess
+
+import pytest
+
+from bot.utils import analytics_utils, media_profile, preset_utils
+
+BUILTINS = preset_utils.BUILTIN_PRESETS
+
+
+def profile(width=1920, height=1080, codec="h264", pix="yuv420p", depth=8, fps=30):
+    return {
+        "width": width, "height": height, "vcodec": codec, "pix_fmt": pix,
+        "bit_depth": depth, "fps": fps, "rotation": 0,
+        "video_streams": [{"field_order": "progressive", "sample_aspect_ratio": "1:1"}],
+    }
+
+
+@pytest.mark.parametrize("meta,name", [
+    (profile(), "av1_railway720_fast"),
+    (profile(3840, 2160, "hevc"), "av1_railway720_fast"),
+    (profile(3840, 2160, "hevc", "yuv420p10le", 10), "av1_railway720_fast"),
+    (profile(2160, 3840), "av1_railway720"),
+])
+def test_measured_sdr_alternative_matches_only_opt_in_builtin(meta, name):
+    info = media_profile._measured_av1_alternative(meta, "general", BUILTINS, BUILTINS)
+    assert info["preset"] == name
+    assert info["crf"] == (40 if name == "av1_railway720" else 38)
+    assert "synthetic" in info["caveat"] and "x265 fast CRF26" in info["caveat"]
+
+
+@pytest.mark.parametrize("meta,category", [
+    (profile(fps=60), "general"),
+    (profile(codec="av1"), "general"),
+    (profile(1280, 720), "general"),
+    (profile(codec="hevc"), "general"),
+    ({**profile(), "rotation": 90}, "general"),
+    ({**profile(), "is_hdr": True}, "general"),
+    ({**profile(), "video_streams": []}, "general"),
+    ({**profile(), "video_streams": [{"field_order": "tt"}]}, "general"),
+    ({**profile(), "video_streams": [{"sample_aspect_ratio": "4:3"}]}, "general"),
+    (profile(), "anime"),
+    (profile(), "screencast"),
+])
+def test_unmeasured_sources_do_not_get_overconfident_recommendation(meta, category):
+    assert media_profile._measured_av1_alternative(meta, category, BUILTINS, BUILTINS) is None
+
+
+@pytest.mark.parametrize("override", [
+    {"command": "ffmpeg -i {} -c:v libx265 {}"},
+    {**BUILTINS["av1_railway720_fast"], "custom": True},
+    None,
+])
+def test_custom_or_absent_preset_does_not_receive_measured_advice(override):
+    loaded = dict(BUILTINS)
+    if override is None:
+        loaded.pop("av1_railway720_fast")
+    else:
+        loaded["av1_railway720_fast"] = override
+    assert media_profile._measured_av1_alternative(profile(), "general", loaded, BUILTINS) is None
+
+
+@pytest.mark.asyncio
+async def test_actual_local_inspector_keeps_historical_recommendation_and_shows_av1(tmp_path, monkeypatch):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required")
+    src = tmp_path / "neutral.mkv"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+         "-i", "color=c=gray:s=1920x1080:r=30", "-frames:v", "2",
+         "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", str(src)],
+        check=True, capture_output=True, timeout=20,
+    )
+    monkeypatch.setattr(preset_utils, "load_presets", lambda: BUILTINS)
+    monkeypatch.setattr(analytics_utils, "recommend", lambda *args: None)
+    report = await media_profile.build_media_inspection(str(src), filename="neutral.mkv")
+    assert report["recommendation"]["preset"] == "hevc720_10bit"
+    assert report["recommendation"]["av1_alternative"]["preset"] == "av1_railway720_fast"
+    assert "AV1 alternative (optional)" in report["html"]
+    assert "not a production prediction" in report["html"]
+
+
+def test_unprobed_queue_metadata_does_not_offer_av1_or_change_assigned(monkeypatch):
+    monkeypatch.setattr(preset_utils, "load_presets", lambda: BUILTINS)
+    monkeypatch.setattr(analytics_utils, "recommend", lambda *args: None)
+    report = media_profile.build_queue_meta_inspection(
+        "neutral.mkv", profile(), preset_name="user_custom", preset_summary="unchanged",
+    )
+    assert report["recommendation"]["assigned_preset"] == "user_custom"
+    assert "av1_alternative" not in report["recommendation"]
+    assert "AV1 alternative (optional)" not in report["html"]

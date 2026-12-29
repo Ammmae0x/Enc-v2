@@ -201,3 +201,16 @@ Negative controls were re-probed with extrema first, choosing the extreme with l
 | hiddenlow60 | low 16s | 13.666 | 0 | +.143637 | -.000198375 | -.010525 |
 
 The positive slow45 control still evaluated all five samples (76.145s). Early rejection therefore avoids the rest of the research cost on these controls but does not accelerate a rejected x265 job versus no probe, and future held-out failures may require more samples or evade selection. Do not advertise four out of four known controls as independent predictive accuracy. The planner remains an offline research artifact and does not make production decisions. 
+
+### Independent fine-texture holdout
+
+A distinct procedural 36s fractal zoom/morph source, generated at 512x288 then Lanczos-scaled to native HEVC10 720p24, SHA256 `1e74916b8b6fe31e0b3f54c31f85c552d8a6ad03aa24befb6e9ec00191efbef7`, 34,003,177 bytes. No source footage or audio from users. All 864 PTS matched.
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | VMAF | SSIM | Weak frames | Negative VMAF/PSNR/SSIM windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265 CRF26 | 41.045 | 78.429 | 383,648 | 16,704,509 | 85.283444 | .996772 | 0 | 0/0/0 |
+| P9 Q36 T4 | 29.291 | 34.220 | 278,616 | 20,632,492 | 92.023286 | .998091 | 0 | 0/0/0 |
+| P9 Q39 T4 | 30.034 | 34.909 | 277,820 | 17,399,362 | 89.281485 | .997302 | 76 | 0/0/0 |
+| P9 Q40 T4 | 30.277 | 35.332 | 277,524 | 16,119,206 | 88.035996 | .996963 | 123 | 0/3/10 |
+
+Q36 is 28.6% faster and improves mean VMAF by 6.74 with zero weak frames, but output is 23.5% larger. Higher CRF recovers size; Q40 is 3.5% smaller, but 123 weak frames and negative SSIM/PSNR windows fail the strict quality gate. Q39 also fails bytes and tails. The holdout therefore does not qualify under any tested recipe. Mean quality and peak memory gains are not sufficient. Next evaluate the previously defined high/low + uniform sample plan on this unseen source (extrema 0s low, 9s high; anchors 3/16/29), with all per-window quality metrics and aggregate bytes. The encompassing full-source outcomes are already known; this is retrospective holdout evaluation, not a blinded field trial. Draft CI on prior head `45b0729253b6af7bf101a538ba3a887032e5b3fc` completed SUCCESS (run 52627315280); no merge/deploy.

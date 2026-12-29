@@ -825,6 +825,15 @@ def apply_cgroup_tune(
             t.startswith(("-preset:", "-preset=", "-svtav1-params:", "-svtav1-params="))
             for t in tokens[last_in_end:]
         ) else None
+        if av1_presets == ["9"] and not av1_private_preset:
+            from bot.utils.av1_admission import measured_scaled_av1_floor
+
+            measured_source = {
+                "width": src_width, "height": src_height, "vcodec": src_codec,
+                "pix_fmt": pix_fmt, "bit_depth": bit_depth, "fps": src_fps,
+            }
+            if measured_scaled_av1_floor(tokens, measured_source) is not None:
+                av1_preset = 9
         plan = plan_launch(
             memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth,
             out_width=out_width, out_height=out_height, out_pix_fmt=out_pix_fmt,

@@ -325,3 +325,42 @@ def test_landscape_content_adjusted_crf_retains_measured_ram_gate(crf):
 @pytest.mark.parametrize("crf", [36, 42])
 def test_unmeasured_portrait_crf_not_inferred(crf):
     assert measured_scaled_av1_floor(command(1, crf), PORTRAIT_UHD) is None
+
+
+@pytest.mark.parametrize("crf", [36, 38, 41])
+@pytest.mark.parametrize("lp,floor", [(1, 512), (2, 640)])
+def test_p9_has_a_measured_1080p_admission_range(crf, lp, floor):
+    cmd = command(lp, crf)
+    cmd[cmd.index("-preset") + 1] = "9"
+    assert measured_scaled_av1_floor(cmd, HD) == floor * MIB
+    if lp == 2:
+        lowered = lower_measured_av1_parallelism(cmd, HD)
+        assert lowered is not None
+        assert measured_scaled_av1_floor(lowered, HD) == 512 * MIB
+        assert lowered[lowered.index("-crf") + 1] == str(crf)
+        assert lowered[lowered.index("-preset") + 1] == "9"
+    else:
+        assert lower_measured_av1_parallelism(cmd, HD) is None
+
+
+@pytest.mark.parametrize("profile", [UHD, PORTRAIT_UHD, dict(HD, fps=60),
+                                     dict(HD, vcodec="hevc"), dict(HD, bit_depth=10)])
+def test_p9_lower_floor_is_not_inferred_for_unmeasured_sources(profile):
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    assert measured_scaled_av1_floor(cmd, profile) is None
+
+
+@pytest.mark.asyncio
+async def test_p9_late_lp_reduction_preserves_crf_and_preset(monkeypatch):
+    ctx = context()
+    samples = [memory(639), memory(520)]
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: samples.pop(0))
+        patch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+        async with execution._admit_measured_av1(ctx, cmd, HD) as admitted:
+            assert admitted == lower_measured_av1_parallelism(cmd, HD)
+        assert ctx.decisions["ram_minimum_bytes"] == 512 * MIB
+        assert ctx.decisions["ram_lp"] == 1

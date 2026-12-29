@@ -15,6 +15,7 @@ from bot.workers.encoders.encode import apply_cgroup_tune
 @pytest.mark.parametrize(("name", "expected"), [
     ("hevc720_railway", "0:V:0"), ("hevc720_fast", "0:V:0"), ("hevc720_10bit", "0:V:0"),
     ("av1_railway720", "0:V:0"), ("av1_railway720_hq", "0:V:0"),
+    ("av1_railway720_fast", "0:V:0"),
     ("anime10", "0:V"), ("fast720", "0:V"), ("mobile_h264", "0:V"), ("svtav1", "0:V"),
 ])
 def test_builtin_video_map_ignores_attached_pictures(name, expected):

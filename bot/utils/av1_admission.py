@@ -143,7 +143,18 @@ def measured_scaled_av1_floor(cmd, profile):
     # Preserve the selected quality value; only the admission range changes.
     crfs = {"38", "39", "40"} if geometry == (2160, 3840) else {str(q) for q in range(34, 43)}
     quality = values("-crf")
-    if values("-preset") != ["8"] or len(quality) != 1 or quality[0] not in crfs:
+    preset = values("-preset")
+    if preset == ["9"]:
+        # P9/CRF38 was also measured on 1080p H.264 at 24–30 fps
+        # over 60 seconds. Preserve the user's CRF (including ordinary
+        # sample-tuning deltas), but don't extrapolate the lower memory
+        # requirement to an unverified source geometry or codec.
+        if geometry != (1920, 1080) or profile.get("vcodec") != "h264":
+            return None
+        crfs = {str(q) for q in range(36, 42)}
+    elif preset != ["8"]:
+        return None
+    if len(quality) != 1 or quality[0] not in crfs:
         return None
     if values("-pix_fmt") != ["yuv420p10le"]:
         return None
@@ -187,6 +198,10 @@ def measured_scaled_av1_floor(cmd, profile):
     if set(options) != {"lp", "lookahead"} or options["lp"] not in ("1", "2") or options["lookahead"] not in ("8", "10"):
         return None
     lp = int(options["lp"])
+    if preset == ["9"]:
+        # Peak ~270 MiB (LP1) and ~421 MiB (LP2) in the one-minute
+        # synthetic comparison. Keep >200 MiB of additional headroom.
+        return (512, 640)[lp - 1] * _MIB
     floors = {
         (1920, 1080): (512, 704),
         (3840, 2160): (640, 768),

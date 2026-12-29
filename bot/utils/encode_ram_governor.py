@@ -205,8 +205,11 @@ def plan_launch(
         # preset-8 encode reached ~531 MiB at LP2, whereas the shorter
         # test used ~425 MiB. Retain room for further buffer growth and
         # other operations; LP1 remains available under tighter RAM.
-        # Slower/unverified presets get an additional margin.
-        boost_minimum = max(boost_minimum, (704 if encoder_preset == 8 else 768) * MIB)
+        # Only the exact measured P9 path is tagged by the caller;
+        # its one-minute peak was ~421 MiB. Unknown presets retain
+        # the larger margin rather than inferring safety from the number.
+        av1_floor = {8: 704, 9: 640}.get(encoder_preset, 768)
+        boost_minimum = max(boost_minimum, av1_floor * MIB)
     if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True

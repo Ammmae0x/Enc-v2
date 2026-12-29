@@ -50,3 +50,66 @@ def test_telemetry(monkeypatch):
     assert data["oom_cooldown_s"] == 123
     assert data["governor"] in ("LOW_USAGE", "MODERATE", "PRESSURE")
     assert isinstance(data["circuits"], list)
+
+
+@pytest.mark.parametrize(
+    "query,anchor,id_filter,expected_page,expected_total,positions",
+    [
+        ({"page": 1}, None, None, 1, 13, [1, 2, 3]),
+        ({"page": 2}, None, None, 2, 13, [4, 5, 6]),
+        ({"page": 99}, None, None, 5, 13, [13]),
+        ({"page": 1}, 10, None, 4, 13, [10, 11, 12]),
+        ({"page": 99}, 2, None, 1, 13, [1, 2, 3]),
+        ({"page": 2}, 99, None, 2, 13, [4, 5, 6]),
+        ({"page": 1, "priority": "1"}, 8, None, 1, 7, [1, 3, 5]),
+        ({"page": 99, "priority": "1"}, 7, None, 2, 7, [7, 9, 11]),
+        ({"page": 99, "priority": "1"}, None, None, 3, 7, [13]),
+        ({"page": 99, "priority": "0"}, None, None, 2, 6, [8, 10, 12]),
+        ({}, None, 4, 1, 1, [4]),
+        ({}, None, 99, 1, 0, []),
+        ({"page": 99, "q": "not-found"}, None, None, 1, 0, []),
+        ({"page": 1, "status": "paused"}, None, None, 1, 2, [4, 9]),
+    ],
+)
+def test_queue_window_retains_absolute_order_and_clamped_pages(
+    monkeypatch, query, anchor, id_filter, expected_page, expected_total, positions
+):
+    entries = {(1, i): [f"fixture {i}", (1, None), []] for i in range(1, 14)}
+    meta = {key: {"priority": key[1] % 2, "host_paused": key[1] in (4, 9)}
+            for key in entries}
+    monkeypatch.setattr(_bot, "queue", entries)
+    monkeypatch.setattr(_bot, "queue_meta", meta)
+    monkeypatch.setattr(_bot, "queue_scheduler", "fifo")
+    query = {**query, "page_size": 3}
+    if anchor is not None:
+        query["anchor"] = api.identity((1, anchor))
+    if id_filter is not None:
+        query["id"] = api.identity((1, id_filter))
+    stages = {(1, 2): "encoding"}
+    result = api._queue_window(query, {(1, 2), (1, 6)}, stages, {(1, 1): 111})
+    assert result["page"] == expected_page
+    assert result["page_size"] == 3
+    assert result["total"] == expected_total
+    assert result["queue_total"] == 13
+    assert result["movable_start"] == 6
+    assert result["idle_count"] == 11
+    assert result["hosts"] == []
+    assert result["scheduler"] == "fifo"
+    assert [item["position"] for item in result["items"]] == positions
+    assert [item["id"] for item in result["items"]] == [api.identity((1, i)) for i in positions]
+    assert stages == {(1, 2): "encoding", (1, 4): "paused", (1, 9): "paused"}
+    for item in result["items"]:
+        pos = item["position"]
+        assert item["name"] == f"fixture {pos}"
+        assert item["active"] == (pos in (2, 6))
+        assert item["stage"] == {2: "encoding", 6: "reserved", 4: "paused", 9: "paused"}.get(pos, "queued")
+        assert item["cached_bytes"] == (111 if pos == 1 else None)
+
+
+def test_unpaged_queue_keeps_all_rows(monkeypatch):
+    entries = {(1, i): [str(i), (1, None), []] for i in range(300)}
+    monkeypatch.setattr(_bot, "queue", entries)
+    monkeypatch.setattr(_bot, "queue_meta", {})
+    result = api._queue_window({}, set(), {}, {})
+    assert set(result) == {"items"}
+    assert [item["position"] for item in result["items"]] == list(range(1, 301))

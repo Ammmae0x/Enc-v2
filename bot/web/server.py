@@ -792,22 +792,20 @@ def create_app(token=""):
             raise web.HTTPBadRequest()
         if not storyboard.is_enabled():
             raise web.HTTPNotFound()
-        jpeg = storyboard.get_cached_strip(hid)
-        if jpeg is None:
-            def _is_known_history_id(target_id: str) -> bool:
-                records = history_utils.dashboard_history_snapshot().get("records") or []
-                for rec in records:
-                    if not isinstance(rec, dict):
-                        continue
-                    rid = str(rec.get("history_id") or "").strip() or media.history_id(rec)
-                    if rid == target_id:
-                        return True
-                return False
+        def _is_known_history_id(target_id: str) -> bool:
+            # Membership needs only a stable row view, not daily/lifetime
+            # rollups. History appends newest last and typical requests
+            # refer to recent results; avoid hashing older rows first.
+            records = history_utils.history_records_snapshot()
+            for rec in reversed(records):
+                if not isinstance(rec, dict):
+                    continue
+                rid = str(rec.get("history_id") or "").strip() or media.history_id(rec)
+                if rid == target_id:
+                    return True
+            return False
 
-            known = await asyncio.to_thread(_is_known_history_id, hid)
-            jpeg = await asyncio.to_thread(storyboard.generate_placeholder_strip, hid)
-            if known:
-                storyboard.cache_strip(hid, jpeg)
+        jpeg = await asyncio.to_thread(storyboard.get_or_render_strip, hid, is_known=_is_known_history_id)
         return web.Response(body=jpeg, content_type="image/jpeg")
 
     app.router.add_get("/api/wrapped.png", wrapped_png)

@@ -51,6 +51,26 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "command": 'ffmpeg -i "{}" -c:v libsvtav1 -preset 6 -crf 28 -pix_fmt yuv420p10le -map 0:V -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "High-efficiency 10-bit SVT-AV1 preset",
     },
+    "av1_railway720": {
+        "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 40 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway 720p-height 10-bit AV1, balanced speed and compression (audio copy)",
+    },
+    "av1_railway720_hq": {
+        "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway 720p-height 10-bit AV1, higher-fidelity option (audio copy)",
+    },
+    "av1_railway720_hq_lowmem": {
+        "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10:hierarchical-levels=4 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway 720p-height 10-bit AV1 HQ, measured lower RAM with 1080p30 H.264 SDR (mini-GOP 16, audio copy)",
+    },
+    "av1_railway720_fast": {
+        "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 9 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway 720p-height 10-bit AV1, speed-first measured option (audio copy)",
+    },
+    "av1_railway720_uhd8": {
+        "command": '''ffmpeg -threads:v 1 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 1 -c:v libsvtav1 -preset 9 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=1:lookahead=8 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway UHD HEVC 8-bit source option: 720p-height 10-bit AV1 P9/38, one decoder thread and LP1 (audio copy)",
+    },
     "hevc720_fast": {
         "command": 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p -x265-params "frame-threads=2:rc-lookahead=15:aq-mode=3:aq-strength=0.8:rskip=2:rskip-edge-threshold=2:limit-tu=4:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0:open-gop=0" -vf "scale=\'if(gte(iw,ih),-2,min(720,trunc(iw/2)*2))\':\'if(gte(iw,ih),min(720,trunc(ih/2)*2),-2)\':flags=lanczos" -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 96k -ac 2 -c:s copy "{}"',
         "description": "8-bit Universal 720p HEVC tuned for speed & Telegram compatibility (Opus 96k)",

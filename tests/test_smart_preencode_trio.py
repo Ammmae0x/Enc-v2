@@ -578,9 +578,20 @@ class TestSettingsAndPipelineIntegration:
         hist_spy = AsyncMock()
         monkeypatch.setattr(transcode, "record_encode_history", hist_spy)
 
+        original_sleep = asyncio.sleep
+        delays = []
+
+        async def observed_sleep(delay, *args, **kwargs):
+            # This test checks skipped-encode delivery and history, not
+            # queue stability or pacing. Preserve cooperative yields.
+            delays.append(delay)
+            await original_sleep(0 if delay in (1, 2) else delay, *args, **kwargs)
+
+        monkeypatch.setattr(transcode, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": observed_sleep}))
         transcode.ejob.reset(force=True)
         await transcode.thing()
 
+        assert delays == [2, 1]
         assert encode_spy.await_count == 0
         assert len(uploaded_paths) == 1
         assert os.path.abspath(uploaded_paths[0]) == os.path.abspath(str(src_file))

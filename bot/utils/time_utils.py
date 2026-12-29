@@ -25,6 +25,14 @@ def _last_weekday_of_month(year: int, month: int, weekday: int) -> int:
     return last_day.day - offset
 
 
+@lru_cache(maxsize=16)
+def _egypt_local_transitions(year: int) -> tuple[datetime, datetime, datetime, datetime]:
+    """Cache immutable annual transition boundaries, shared across fallback instances."""
+    spring = datetime(year, 4, _last_weekday_of_month(year, 4, 4))
+    autumn = datetime(year, 10, _last_weekday_of_month(year, 10, 3), 23)
+    return spring, spring + timedelta(hours=1), autumn, autumn + timedelta(hours=1)
+
+
 class _EgyptRuleTZ(tzinfo):
     """Exact Africa/Cairo EET (+02:00) / EEST (+03:00) fallback if system tzdata is missing.
 
@@ -35,10 +43,9 @@ class _EgyptRuleTZ(tzinfo):
     """
 
     def _dst_bounds_utc(self, year: int) -> tuple[datetime, datetime]:
-        last_fri_apr = _last_weekday_of_month(year, 4, 4)
-        last_thu_oct = _last_weekday_of_month(year, 10, 3)
-        start_utc = datetime(year, 4, last_fri_apr, 0, 0) - timedelta(hours=2)
-        end_utc = datetime(year, 10, last_thu_oct, 0, 0) + timedelta(hours=21)
+        spring, _, _, autumn_end = _egypt_local_transitions(year)
+        start_utc = spring - timedelta(hours=2)
+        end_utc = autumn_end - timedelta(hours=3)
         return start_utc, end_utc
 
     def _is_dst(self, dt: datetime | None) -> bool:
@@ -46,16 +53,14 @@ class _EgyptRuleTZ(tzinfo):
             return False
         naive = dt.replace(tzinfo=None)
         if dt.tzinfo is self:
-            last_fri_apr = _last_weekday_of_month(naive.year, 4, 4)
-            last_thu_oct = _last_weekday_of_month(naive.year, 10, 3)
-            # Clocks jump 00:00 -> 01:00 on the last Friday of April; treat
-            # nonexistent 00:00-00:59 wall times as pre-transition EET (+02:00)
-            # to match ZoneInfo("Africa/Cairo") / PEP 495.
-            start_local = datetime(naive.year, 4, last_fri_apr, 1, 0)
-            end_fold_start = datetime(naive.year, 10, last_thu_oct, 23, 0)
-            end_local = datetime(naive.year, 10, last_thu_oct, 0, 0) + timedelta(days=1)
-            if getattr(dt, "fold", 0) == 1 and naive >= end_fold_start:
-                return False
+            spring, start_local, end_fold_start, end_local = _egypt_local_transitions(naive.year)
+            # PEP 495 selects the post-transition offset for fold=1, even
+            # during the nonexistent spring hour. The repeated autumn hour
+            # uses fold=1 to select standard time.
+            if spring <= naive < start_local:
+                return bool(dt.fold)
+            if end_fold_start <= naive < end_local:
+                return not dt.fold
             return start_local <= naive < end_local
         utc_naive = (dt.astimezone(UTC) if dt.tzinfo else dt).replace(tzinfo=None)
         start_utc, end_utc = self._dst_bounds_utc(utc_naive.year)

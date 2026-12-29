@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextlib import closing
 from itertools import islice
 from typing import Any
 
@@ -24,7 +25,10 @@ TAGS_STORE_KEY = "history_manual_tags"
 
 _lock = threading.RLock()
 _commit_lock = threading.Lock()
-_strips: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
+# Fixed stripes coalesce identical cache misses without retaining a lock per ID.
+_render_locks = tuple(threading.Lock() for _ in range(8))
+# Payload, insertion timestamp, and whether it is a generated fallback.
+_strips: OrderedDict[str, tuple[bytes, float, bool]] = OrderedDict()
 _manual_tags: dict[str, list[str]] = {}
 _loaded = False
 
@@ -159,15 +163,23 @@ def compose_strip_jpeg(frames: list[Image.Image], *, tile_w: int = 160, tile_h: 
     selected = frames[:8]
     if not selected:
         raise ValueError("At least one frame is required")
-    sheet = Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))
-    for idx, frame in enumerate(selected):
-        # Fit the complete frame in its tile without stretching portrait
-        # recordings or unusually wide sources, keeping a consistent strip.
-        tile = ImageOps.contain(frame.convert("RGB"), (tile_w, tile_h), Image.Resampling.LANCZOS)
-        sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
-    buf = io.BytesIO()
-    sheet.save(buf, format="JPEG", quality=72, optimize=True)
-    return buf.getvalue()
+    with closing(Image.new("RGB", (tile_w * len(selected), tile_h), (14, 21, 35))) as sheet:
+        for idx, frame in enumerate(selected):
+            # Avoid a full decoded-frame copy when the caller already has RGB.
+            rgb = frame if frame.mode == "RGB" else frame.convert("RGB")
+            tile = None
+            try:
+                # Fit the complete frame without stretching its geometry.
+                tile = ImageOps.contain(rgb, (tile_w, tile_h), Image.Resampling.LANCZOS)
+                sheet.paste(tile, (idx * tile_w + (tile_w - tile.width) // 2, (tile_h - tile.height) // 2))
+            finally:
+                if tile is not None and tile is not rgb and tile is not frame:
+                    tile.close()
+                if rgb is not frame:
+                    rgb.close()
+        with io.BytesIO() as buf:
+            sheet.save(buf, format="JPEG", quality=72, optimize=True)
+            return buf.getvalue()
 
 
 def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, tile_h: int = 90) -> bytes:
@@ -178,19 +190,23 @@ def generate_placeholder_strip(seed: str, *, tiles: int = 6, tile_w: int = 160, 
         font = ImageFont.load_default(size=max(10, min(16, tile_w // 10, tile_h // 4)))
     except TypeError:  # Pillow 10.0 uses the fixed-size bundled font.
         font = ImageFont.load_default()
-    for idx in range(max(2, min(8, tiles))):
-        r = 16 + (digest[(idx * 3) % len(digest)] % 90)
-        g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
-        b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
-        im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
-        draw = ImageDraw.Draw(im)
-        # A generated tile is not footage or evidence of sampled positions.
-        # Put the missing-data message in the image itself, even if the
-        # caller shows only the JPEG and no surrounding explanatory UI.
-        draw.rectangle([0, tile_h // 3, tile_w - 1, tile_h * 2 // 3], fill=(10, 15, 25))
-        draw.text((tile_w // 2, tile_h // 2), "No cached frame", font=font, anchor="mm", fill=(226, 232, 240))
-        frames.append(im)
-    return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
+    try:
+        for idx in range(max(2, min(8, tiles))):
+            r = 16 + (digest[(idx * 3) % len(digest)] % 90)
+            g = 24 + (digest[(idx * 3 + 1) % len(digest)] % 110)
+            b = 42 + (digest[(idx * 3 + 2) % len(digest)] % 130)
+            im = Image.new("RGB", (tile_w, tile_h), (r, g, b))
+            frames.append(im)
+            draw = ImageDraw.Draw(im)
+            # A generated tile is not footage or evidence of sampled positions.
+            # Put the missing-data message in the image itself, even if the
+            # caller shows only the JPEG and no surrounding explanatory UI.
+            draw.rectangle([0, tile_h // 3, tile_w - 1, tile_h * 2 // 3], fill=(10, 15, 25))
+            draw.text((tile_w // 2, tile_h // 2), "No cached frame", font=font, anchor="mm", fill=(226, 232, 240))
+        return compose_strip_jpeg(frames, tile_w=tile_w, tile_h=tile_h)
+    finally:
+        for frame in frames:
+            frame.close()
 
 
 def _cache_limits() -> tuple[int, int]:
@@ -205,6 +221,10 @@ def _cache_limits() -> tuple[int, int]:
 
 
 def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
+    return _cache_strip(history_id, jpeg_bytes, placeholder=False)
+
+
+def _cache_strip(history_id: str, jpeg_bytes: bytes, *, placeholder: bool) -> bool:
     hid = str(history_id or "").strip()
     max_bytes, max_items = _cache_limits()
     if (
@@ -217,11 +237,19 @@ def cache_strip(history_id: str, jpeg_bytes: bytes) -> bool:
         return False
     payload = bytes(jpeg_bytes)
     with _lock:
-        _strips[hid] = (payload, time.time())
+        _strips[hid] = (payload, time.time(), placeholder)
         _strips.move_to_end(hid)
-        while len(_strips) > max_items or sum(len(v[0]) for v in _strips.values()) > max_bytes:
-            _strips.popitem(last=False)
-    return True
+        total = sum(len(v[0]) for v in _strips.values())
+        while len(_strips) > max_items or total > max_bytes:
+            # A generated fallback must not push out a useful supplied strip
+            # just because someone browses uncached rows. Prefer the oldest
+            # fallback (possibly the new one), then preserve ordinary LRU
+            # among supplied entries if the actual budget requires eviction.
+            victim = next((key for key, entry in _strips.items() if entry[2]), None)
+            if victim is None:
+                victim = next(iter(_strips))
+            total -= len(_strips.pop(victim)[0])
+        return hid in _strips
 
 
 def get_cached_strip(history_id: str) -> bytes | None:
@@ -231,6 +259,27 @@ def get_cached_strip(history_id: str) -> bytes | None:
             return None
         _strips.move_to_end(str(history_id).strip())
         return entry[0]
+
+
+def get_or_render_strip(history_id: str, *, is_known) -> bytes:
+    """Reuse an existing strip; render a cacheable missing strip only once."""
+    cached = get_cached_strip(history_id)
+    if cached is not None:
+        return cached
+    with _render_locks[hash(history_id) % len(_render_locks)]:
+        cached = get_cached_strip(history_id)
+        if cached is not None:
+            return cached
+        known = is_known(history_id)
+        jpeg = generate_placeholder_strip(history_id)
+        if known:
+            # A real strip may have appeared during placeholder generation.
+            with _lock:
+                cached = get_cached_strip(history_id)
+                if cached is not None:
+                    return cached
+                _cache_strip(history_id, jpeg, placeholder=True)
+        return jpeg
 
 
 def tag_summary(records: list[dict[str, Any]]) -> dict[str, int]:

@@ -178,6 +178,9 @@ pub async fn execute_observed(
     ensure!(s.available >= 260 * MIB, "defer launch");
     let opts = options.unwrap_or(&Value::Null);
     let railway = opts["railway"] == true && codec == "libsvtav1";
+    let p9 = railway && opts["p9"] == true;
+    let uhd8 = p9 && opts["uhd8"] == true;
+    let preset = if p9 { 9 } else { 8 };
     let hevc720 = codec == "libx265" && opts["railway_hevc"] == true && oh == 720;
     let cpus = std::thread::available_parallelism()?.get() as u32;
     let geometry = crate::railway::Geometry {
@@ -197,9 +200,11 @@ pub async fn execute_observed(
                 || !matches!(source["pix_fmt"].as_str(), Some("yuv420p" | "nv12")),
             cpus,
         },
-        railway.then_some(8),
+        railway.then_some(preset),
     );
-    let decoder = if hevc720
+    let decoder = if uhd8 {
+        1
+    } else if hevc720
         && r.crop.is_none()
         && !r.logo
         && !r.subtitles
@@ -221,7 +226,7 @@ pub async fn execute_observed(
         "-nostdin",
         "-n",
         "-filter_threads",
-        &p.filters.to_string(),
+        &if uhd8 { 1 } else { p.filters }.to_string(),
         "-filter_complex_threads",
         "1",
         "-threads",
@@ -355,7 +360,9 @@ pub async fn execute_observed(
         "-c:v",
         codec,
         "-preset",
-        if railway {
+        if p9 {
+            "9"
+        } else if railway {
             "8"
         } else if opts["native_av1"] == true {
             "6"
@@ -408,20 +415,33 @@ pub async fn execute_observed(
                 r.crf,
                 fresh,
                 raw,
-                if fresh.limit > 1024 * MIB {
-                    2
-                } else if h >= 2160 {
-                    cpus.min(2)
-                } else if p.tier == "BOOST" {
-                    2
-                } else {
-                    1
-                },
+                (
+                    if uhd8 {
+                        1
+                    } else if fresh.limit > 1024 * MIB {
+                        2
+                    } else if h >= 2160 {
+                        cpus.min(2)
+                    } else if p.tier == "BOOST" {
+                        2
+                    } else {
+                        1
+                    },
+                    preset,
+                ),
                 opts["optional_probe"] == true,
             )?;
             c.args([
                 "-svtav1-params",
-                &format!("lp={lp}:lookahead={}", p.lookahead.clamp(8, 10)),
+                &format!(
+                    "lp={lp}:lookahead={}{}",
+                    if uhd8 { 8 } else { p.lookahead.clamp(8, 10) },
+                    if opts["lowmem"] == true {
+                        ":hierarchical-levels=4"
+                    } else {
+                        ""
+                    }
+                ),
             ])
         }
         Codec::Av1 => c.args([
@@ -529,7 +549,15 @@ pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
         opts.insert("railway".into(), json!(true));
         opts.insert("codec".into(), json!("av1"));
         opts.insert("height".into(), json!(720));
-        opts.entry("crf").or_insert(json!([40, 38][index]));
+        opts.entry("crf")
+            .or_insert(json!(if index == 0 { 40 } else { 38 }));
+        for (key, enabled) in [
+            ("lowmem", index == 2),
+            ("p9", index >= 3),
+            ("uhd8", index == 4),
+        ] {
+            opts.insert(key.into(), json!(enabled));
+        }
     }
     if meta["preset"] == "svtav1" {
         opts.insert("native_av1".into(), json!(true));
@@ -537,11 +565,22 @@ pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
         opts.insert("height".into(), json!(8192));
         opts.entry("crf").or_insert(json!(28));
     }
-    if meta["preset"] == "hevc720_10bit" {
-        opts.insert("railway_hevc".into(), json!(true));
+    if matches!(
+        meta["preset"].as_str(),
+        Some("hevc720_10bit" | "hevc720_fast" | "hevc720_railway")
+    ) {
+        opts.insert(
+            "railway_hevc".into(),
+            json!(meta["preset"] != "hevc720_fast"),
+        );
         opts.insert("codec".into(), json!("hevc"));
         opts.insert("height".into(), json!(720));
-        opts.entry("crf").or_insert(json!(26));
+        opts.entry("crf")
+            .or_insert(json!(if meta["preset"] == "hevc720_10bit" {
+                26
+            } else {
+                28
+            }));
     }
     for key in ["watermark_text", "mux_args"] {
         if !meta[key].is_null() {
@@ -607,6 +646,15 @@ mod metadata_tests {
     use super::*;
     #[test]
     fn typed_launch() {
+        for name in crate::railway::PRESETS {
+            let (r, opts) = from_metadata(&json!({"preset":name})).unwrap();
+            assert_eq!(r.crf, if name == "av1_railway720" { 40 } else { 38 });
+            assert_eq!(
+                opts["p9"],
+                name.ends_with("_fast") || name.ends_with("_uhd8")
+            );
+            assert_eq!(opts["lowmem"], name.ends_with("_lowmem"));
+        }
         let(r,_)=from_metadata(&json!({"studio":{"height":480,"crf":29},"trim_from":4,"trim_to":8,"crop":[600,400,0,4]})).unwrap();
         assert_eq!((r.height, r.crf, r.trim), (480, 29, Some((4, 8))));
         assert!(from_metadata(&json!({"trim_to":2,"trim_from":3})).is_err());

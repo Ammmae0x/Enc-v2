@@ -19,7 +19,7 @@ pub async fn snapshot(db: &State) -> Result<Queue> {
     let mut q = Queue::default();
     q.presets = crate::railway::PRESETS
         .into_iter()
-        .chain(["hevc720_10bit", "svtav1"])
+        .chain(["hevc720_10bit", "svtav1", "hevc720_fast", "hevc720_railway"])
         .map(String::from)
         .collect();
     q.revision = h.generation as u64;

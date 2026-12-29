@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 import time
 from collections import OrderedDict
+from itertools import islice
 from typing import Any
 
 from bot.utils import local_db_utils
@@ -72,7 +74,6 @@ def _clean_float(val: Any, ndigits: int = 2) -> float | None:
         num = float(val)
     except (TypeError, ValueError, OverflowError):
         return None
-    import math
     if not math.isfinite(num):
         return None
     return round(num, ndigits)
@@ -367,6 +368,25 @@ def flush() -> bool:
         return _persist_rows(rows)
 
 
+def _find_timeline_locked(target: str) -> dict[str, Any] | None:
+    row = _jobs.get(target)
+    if row is None:
+        # Exact delivery receipts outlive missing/stale legacy link
+        # metadata. Keep the newest metadata-only match as a fallback
+        # (for aged-out events), but prefer a retained delivery receipt.
+        for item in reversed(_jobs.values()):
+            if any(
+                event.get("stage") == "delivered" and event.get("history_id") == target
+                for event in item.get("events") or ()
+                if isinstance(event, dict)
+            ):
+                row = item
+                break
+            if row is None and target in _history_links(item.get("meta") or {}):
+                row = item
+    return row
+
+
 def get_timeline(job_id: str) -> dict[str, Any] | None:
     """Return a copy of one job's timeline by job_id or linked history_id."""
     target = str(job_id or "").strip()
@@ -374,12 +394,7 @@ def get_timeline(job_id: str) -> dict[str, Any] | None:
         return None
     with _lock:
         _ensure_loaded_locked()
-        row = _jobs.get(target)
-        if row is None:
-            for item in reversed(_jobs.values()):
-                if target in _history_links(item.get("meta") or {}):
-                    row = item
-                    break
+        row = _find_timeline_locked(target)
         if row is None:
             return None
         return {
@@ -450,19 +465,50 @@ def build_replay_spec(
     }
 
 
+def _report_json_safe(value: Any) -> Any:
+    """Project non-finite legacy measurements as JSON null, without editing storage."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _report_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_report_json_safe(item) for item in value]
+    return value
+
+
+def _report_timeline_row_locked(row: dict[str, Any]) -> dict[str, Any]:
+    # Sanitize directly from the protected row instead of retaining a second
+    # full list of event dictionaries alongside the JSON-safe projection.
+    return _report_json_safe({
+        **row,
+        "meta": _copy_timeline_meta(row.get("meta") or {}),
+        "events": row.get("events") or (),
+    })
+
+
 def snapshot(limit: int = 40, *, job_id: str | None = None) -> dict[str, Any]:
     """Dashboard projection for /api/timelines, optionally one retained job."""
     enabled = is_enabled()
+    available = True
     items = []
     if enabled:
-        if job_id is None:
-            items = list_timelines(limit=limit)
-        elif job_id and len(job_id) <= 64:
-            row = get_timeline(job_id)
-            if row is not None:
-                items = [row]
+        with _lock:
+            available = _ensure_loaded_locked()
+            if available:
+                if job_id is None:
+                    cap = max(1, min(int(limit or 40), MAX_JOBS))
+                    items = [
+                        _report_timeline_row_locked(row)
+                        for row in islice(reversed(_jobs.values()), cap)
+                    ]
+                elif job_id and len(job_id) <= 64:
+                    target = str(job_id).strip()
+                    row = _find_timeline_locked(target) if target else None
+                    if row is not None:
+                        items = [_report_timeline_row_locked(row)]
     return {
         "enabled": enabled,
+        "available": available,
         "stages": list(STAGES),
         "max_jobs": MAX_JOBS,
         "max_events_per_job": MAX_EVENTS_PER_JOB,

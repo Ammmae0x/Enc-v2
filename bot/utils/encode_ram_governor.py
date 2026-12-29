@@ -126,6 +126,7 @@ def plan_launch(
     out_width=None,
     out_height=None,
     out_pix_fmt="",
+    encoder_preset=None,
 ):
     """Budget unpacked frames plus 128 MiB reserved for the bot and muxer."""
     sample = normalize(mem)
@@ -196,6 +197,19 @@ def plan_launch(
 
     balanced_minimum = minimum(balanced_floor, 32 if x264 else 48)
     boost_minimum = minimum(boost_floor, 56 if x264 else 72)
+    if (
+        svt and not large and cpu == 2 and deep
+        and width <= 1920 and height <= 1080 and (enc_width, enc_height) == (1280, 720)
+    ):
+        # With the Railway-pinned SVT-AV1 4.3 build, a 60-second
+        # preset-8 encode reached ~531 MiB at LP2, whereas the shorter
+        # test used ~425 MiB. Retain room for further buffer growth and
+        # other operations; LP1 remains available under tighter RAM.
+        # Only the exact measured P9 path is tagged by the caller;
+        # its one-minute peak was ~421 MiB. Unknown presets retain
+        # the larger margin rather than inferring safety from the number.
+        av1_floor = {8: 704, 9: 640}.get(encoder_preset, 768)
+        boost_minimum = max(boost_minimum, av1_floor * MIB)
     if balanced_minimum > sample.available:
         return LaunchPlan(
             "CONSERVATIVE", "frame_budget", strict.threads, 1, strict.lookahead, True

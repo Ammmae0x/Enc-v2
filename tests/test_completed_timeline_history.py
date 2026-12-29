@@ -106,8 +106,8 @@ async def test_storyboard_is_generated_once_when_viewed(monkeypatch):
     from bot.web.server import create_app
 
     monkeypatch.setattr(_bot, "storyboard_enabled", True, raising=False)
-    monkeypatch.setattr(history_utils, "dashboard_history_snapshot",
-                        lambda: {"records": [{"history_id": "abcdef"}]})
+    monkeypatch.setattr(history_utils, "history_records_snapshot",
+                        lambda: [{"history_id": "abcdef"}])
     storyboard.reset_memory()
     original = storyboard.generate_placeholder_strip
     calls = []

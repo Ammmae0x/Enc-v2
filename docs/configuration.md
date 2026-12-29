@@ -247,7 +247,249 @@ Tmpfs copies count against the cgroup limit. Staging requires at least 384 MiB f
 
 Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–95 or 0 to disable). Prefetch waits while an encoder is active and RAM is at or above that percentage; nested finite cgroup limits use the highest ancestor pressure percentage, and the optional quality retry respects the same limit. Available memory is capped by actual host availability as well as the applicable container allowance. SVT-AV1 gets a capped retry after an OOM. Enable `oom_codec_fallback` to allow a final 10-bit HEVC attempt. Enable `anomaly_alerts_enabled` for owner DMs after three failures or a drop below half the previous ten encodes’ average speed. Each alert type has a 30-minute cooldown.
 
-Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
+Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. For opt-in 10-bit AV1, `-pre av1_railway720` caps height at 720p with preset 8/CRF 40, while `-pre av1_railway720_hq` uses CRF 38. For a speed-first alternative, `-pre av1_railway720_fast` uses preset 9/CRF 38. Its lower LP2 memory threshold applies only to the measured 1080p 8-bit H.264 path at 24–30 fps (same filters and bounded concurrency); other inputs retain the conservative governor policy. The source-specific `av1_railway720_uhd8` is an opt-in P9/38 alternative for 3840×2160 HEVC 8-bit SDR sources, with one input decoder thread, LP1 and lookahead 8. The separate opt-in `av1_railway720_hq_lowmem` keeps HQ P8/38 and uses a 16-frame mini-GOP (hierarchical-levels=4), researched for 1080p 8-bit H.264 SDR near 30fps. All five preserve audio and subtitle streams, and use bounded SVT parallelism with measured RAM-dependent capping when automatic cgroup tuning is enabled (recommended). These alternatives do not replace the current preset automatically. The local Media Inspector shows an optional AV1 alternative for verified source geometries matching the neutral SDR benchmark families. For 1080p H.264, advice is limited to near-30fps after an independent 24fps fixture failed the quality comparison; this does not imply that frame rate alone causes the loss, restrict explicit preset selection or change the measured memory floors. It is advisory only, separate from the assigned preset and historical recommendation; unprobed queue metadata, HDR, high-FPS, screen/anime and customized commands do not receive this measured suggestion. Measured unsafe native 4K 10-bit SVT presets 5–13 (P10–13 clamp internally to P9 for the tested landscape/portrait 4K paths), explicit native output sizes, and the verified 1080p H.264-to-4K P9 upscale are blocked on verified containers of 1 GiB or less. The verified 30fps 8-bit native 4K output paths also exceeded the actual Railway decimal 1 GB limit in eight-second tests (landscape HEVC source P8/P9 exceeded 1 GiB; portrait H.264 source P9 exceeded 1 GB). The preflight rejects only recognized measured configurations, without changing output geometry, codec or quality. Select a scaled preset instead. Actual quality, size, encode speed and memory depend on source content and available headroom. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
+
+#### Choosing an AV1 option: measured local comparison
+
+The table is a pinned FFmpeg 8.1.3 / SVT-AV1 4.3 **local, synthetic** comparison
+against the x265 fast CRF 26, 10-bit reference with the same 720-height
+Lanczos and HQDN3D filter, four-second GOP (120 frames at 30fps, 96 at 24fps), and video-only output. Figures are not
+production or universal quality guarantees. RSS is peak child process memory,
+not the whole Railway cgroup; keep room for the bot and other work.
+
+Native-output safety is distinct from the 720-height comparisons: an
+8s neutral UHD HEVC 10-bit 30fps fixture encoded to native UHD P9/38
+with LP1, mini-GOP 8 and lookahead 4 peaked at about 1,386 MiB.
+Reducing the decoder, filter and encoder to one thread still peaked at
+1,352 MiB with either lookahead 0 or 4. Additional 3s tests at lookahead
+1, 2, 3, 5, 6 and 7 peaked at approximately 1,219 MiB even with
+one decoder, filter and encoder thread. Native P8/38 with mini-GOP 16 and
+lookahead 8 peaked at 1,696 MiB. The known P9/38 configuration at every lookahead from 0 through 7 is therefore also rejected in verified small containers,
+without rejecting a 720-height downscale or guessing other custom modes.
+
+| Source and duration | Codec / option | Encode time | Output size (MB) | Peak RSS (MiB) | Mean VMAF |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p H.264 8-bit, 60s | x265 reference | 91.7s | 8.62 | 377 | 94.68 |
+| Same | AV1 P9/38 LP1 | 68.0s | 7.36 | 270 | 95.79 |
+| Same | AV1 P9/38 LP2 | 47.4s | 7.36 | 421 | 95.79 |
+| Same | AV1 P8/38 LP1 (HQ) | 67.6s | 8.11 | 350 | 96.41 |
+| Same | AV1 P8/38 LP2 (HQ) | 62.5s | 8.11 | 528 | 96.41 |
+| 1080p H.264 8-bit, 180s | x265 reference | 260.4s | 25.87 | 377 | 94.68 |
+| Same | AV1 P8/40 LP1 | 196.4s | 19.31 | 350 | 95.95 |
+| Same | AV1 P8/40 LP2 | 166.5s | 19.31 | 498 | 95.95 |
+| Same | AV1 P9/38 LP1 | 220.6s | 22.11 | 270 | 95.79 |
+| Same | AV1 P9/38 LP2 | 149.6s | 22.11 | 401 | 95.79 |
+| 1080p H.264 8-bit, mixed scenes 36s | x265 reference | 47.1s | 2.26 | 383 | 94.23 |
+| Same | AV1 P8/40 LP1 (Balanced) | 38.7s | 1.73 | 352 | 95.18 |
+| Same | AV1 P9/38 LP2 (Fast) | 26.5s | 1.89 | 360 | 94.84 |
+| Same | AV1 P8/38 LP1 (HQ) | 41.3s | 2.12 | 351 | 95.41 |
+| Independent 1080p H.264 8-bit, 24fps, 60s | x265 reference | 86.8s | 8.85 | 379 | 94.79 |
+| Same | AV1 P8/40 LP1 | 63.6s | 5.67 | 350 | 93.99 |
+| Same | AV1 P9/38 LP1 | 52.4s | 6.36 | 270 | 93.98 |
+| Same | AV1 P9/38 LP2 | 40.7s | 6.36 | 380 | 93.98 |
+| Same | AV1 P8/38 LP1 | 62.7s | 7.13 | 349 | 94.62 |
+| 4K HEVC 8-bit, 60s | x265 reference | 158.1s | 4.55 | 480 | 95.18 |
+| Same | AV1 P9/38 LP1 | 151.9s | 3.03 | 371 | 95.90 |
+| Same | AV1 P9/38 LP2 | 225.9s | 3.03 | 514 | 95.90 |
+| 4K HEVC 10-bit, 60s | x265 reference | 144.8s | 4.59 | 574 | 95.11 |
+| Same | AV1 P9/38 LP1 | 118.9s | 3.05 | 466 | 95.93 |
+| Same | AV1 P9/38 LP2 | 112.7s | 3.05 | 614 | 95.93 |
+| 4K portrait H.264 8-bit, 60s | x265 reference | 56.8s | 1.45 | 281 | 95.95 |
+| Same | AV1 P8/40 LP1 | 50.7s | 0.81 | 248 | 96.81 |
+| Same | AV1 P8/40 LP2 | 48.4s | 0.81 | 332 | 96.81 |
+
+Each LP1/LP2 pair in the table produced an identical AV1 elementary stream.
+On these components the 4K pairs gained no quality or compression from LP2;
+the 8-bit source was slower and the 10-bit source saved about six seconds
+with substantially more RAM. Prefer automatic conservative LP1 for UHD.
+P9 LP2 was fastest on the 180s 1080p source, but P8/40 LP1 was faster
+than P9/38 LP1 on that run and P8 produced a smaller file. Use measured
+headroom and source-dependent tradeoffs rather than treating P9 as universally fastest. P8/38 is the quality-oriented setting, not a quality guarantee. Several
+30fps tests increased mean VMAF, but SSIM was slightly lower in some cases.
+A distinct 4-second synthetic 24fps H.264 fixture repeated to 60 seconds
+with the actual GOP96 contradicted the favorable 30fps quality comparisons:
+P8/40, P9/38 and P8/38 had lower mean VMAF, and respectively 45, 38 and 28
+of 160 paired samples lost more than two VMAF points versus x265. The
+tradeoff is source-dependent, not proof that cadence causes the quality
+loss. No 1080p advisory below 29.9fps is offered; explicit presets remain available.
+In the 180s P9 test, 14 of 150 sampled frames lost more than one VMAF point
+versus x265, none lost more than two; the P8/40 test had no decline above one.
+The mixed 36s dark/detail/screen fixture had 3/180 paired losses above two
+for P9/38, 2/180 for P8/40, and none above two for P8/38. Mean VMAF alone
+is not assurance of equivalent detail in every scene.
+
+A separate 12s neutral motion H.264 1080p30 fixture (GOP120, sampled
+every three frames) had x265 reference mean VMAF 94.97, output 1.84 MB
+and encode time 28.2s. P8/38 LP1 took 16.0s, 1.72 MB, mean 95.23,
+but 10/120 paired samples lost more than two VMAF points. P9/38 LP1
+took 14.4s, 1.58 MB, mean 94.46, with 17/120 such losses. Near-30fps
+therefore does not establish quality equivalence either. The Inspector
+reports the adverse evidence alongside the favorable tests; explicit
+selection and RAM admission remain independent of quality advice.
+
+On this same fixture, libaom AV1 good-quality speed 8 (CRF36, row-MT,
+12-frame lookahead, two threads) produced 0.62 MB at mean VMAF 95.49,
+but took 88.3s and had 3/120 losses over two points. At CRF40 it took 66.6s
+with lower mean VMAF 93.51. rav1e speed 10 QP120 took 102.9s, 2.63 MB,
+mean 94.90 and 574 MiB peak child RSS; QP144 was slower than x265
+(95.9s), lower quality (92.92), and 748 MiB peak RSS. These research-only
+settings do not show a speed advantage over the SVT options.
+
+Variance Boost was also tested on a neutral low-contrast 18s 1080p24
+fixture. The x265 reference took 34.0s, 1.04 MB, mean VMAF 92.62.
+P8/38 with boost strength 2 and tune 0 reached 94.56 and no paired sample
+lost more than one point, but output grew to 1.83 MB. P8/40 with strength
+1 and default PSNR tuning took 19.7s, 1.05 MB, mean 93.73, and no losses
+above two points; P8/42 with strength 1 produced 0.87 MB, mean 93.53,
+but one of 144 samples lost more than two points. These are source-specific
+research candidates, not new stock presets. A separate 12s low-contrast
+fractal fixture at 24fps contradicted this result: P8/40, P8/41 and P8/42
+with boost strength 1 each lost more than two VMAF points in 20 of 96
+paired samples versus x265. Do not enable Variance Boost globally.
+
+The same difficult 24fps fixture was used to test P7 (mini-GOP 16,
+LP1). At CRF32 the file was 7.1% smaller than x265 and mean VMAF rose
+from 87.31 to 88.05, but 10 of 96 paired samples lost more than two
+points. CRF30 still had nine such losses and was 28% larger than x265.
+P7/38 on the separate 24s 30fps fractal fixture took 55.7s versus 73.9s
+for x265, but produced 6.66 MB versus 5.93 MB, with 50 of 240 paired
+losses over two points. Slower presets are not a reliable universal
+fidelity fix at the same size.
+
+SVT tune 5 (VMAF) was tested on an 18s neutral 1080p30 mixed-contrast
+fixture. The pinned encoder explicitly applies unsharp masking in this
+mode. At P8/40, mini-GOP 16 and LP1, ordinary mean VMAF rose from
+94.36 (x265) to 96.16, but enhancement-neutral VMAF NEG rose only from
+93.06 to 93.22; 16 of 180 paired NEG samples lost more than two points,
+and PSNR-Y and SSIM were lower. At CRF38 with tune 5, NEG was 93.77,
+but the output was 9.25% larger than x265 with ten such paired losses.
+Use [VMAF NEG](https://github.com/Netflix/vmaf/blob/master/resource/doc/models_v0.md#disabling-enhancement-gain-neg-mode)
+alongside independent fidelity metrics when enhancement is involved.
+Do not add tune 5 as a default based on ordinary VMAF alone.
+
+The HQ lower-memory option is measured against the existing HQ recipe,
+not a promise of equivalent quality to x265. In separate 18s motion,
+24s fractal and 60s mixed-contrast 1080p30 tests, reducing the mini-GOP
+from 32 to 16 saved about 65–66 MiB at LP1 and 53–77 MiB at LP2.
+LP2 encode times were 19.7s vs 19.8s, 35.7s vs 36.6s and 61.9s vs
+62.4s, and output sizes fell 2.3%, 5.6% and 2.4%, respectively.
+The 60s H4 LP2 test used 463 MiB peak child RSS vs 516 MiB for
+ordinary HQ LP2; H4 LP1 used 288 MiB vs 353 MiB for ordinary HQ LP1.
+Against the x265 reference (129.7s, 8.48 MB, VMAF 94.51), H4 LP2
+took 61.9s, 7.89 MB, mean VMAF 95.56, and no paired sample lost
+more than two points. No paired VMAF sample lost more than two
+points versus the ordinary HQ setting; the fractal test still had
+substantial per-frame losses versus x265 and was larger than x265.
+The new opt-in profile retains the existing measured HQ headroom floors
+(512 MiB LP1, 704 MiB LP2) only for the recognized P8/38 1080p30 H.264
+path, with no relaxation of memory safety or automatic preset switches.
+
+On a separate 180s mixed-contrast 1080p30 H.264 fixture, x265 took
+384.5s, 25.45 MB, mean VMAF 94.54 and about 380 MiB peak child RSS.
+HQ lower-memory P8/38 H4 LP1 took 209.3s, 23.65 MB, mean VMAF 95.56
+and 287 MiB peak child RSS; LP2 took 220.4s and 445 MiB with the same
+file size and all 900 paired metric values. LP1 used about 158 MiB less
+peak RSS than LP2 and took 5% less time on this fixture. Per-second
+child RSS medians after the first 20% showed no rising trend over
+the remaining test (LP1 about 271→269 MiB; LP2 about 425→420 MiB).
+Against x265, LP1 took 46% less time, saved 7% file size, and had
+one of 900 paired VMAF losses over two points; mean SSIM was slightly
+lower. This is a three-minute local process measurement, not an
+hours-long or full-container RAM guarantee. LP2 was marginally faster
+on the previous 60s mixed test, so more parallelism is not a universal
+speed improvement.
+
+A separate 24s neutral 1080p30 H.264 matrix held HQ lower-memory P8/38,
+H4, LP1 and every quality/filter option constant while varying only
+decoder/filter thread counts (2/2, 1/2, 2/1, 1/1). All four output files
+had the same 3.18 MB size and identical video packet data and timestamps
+(SHA-256, 720 packets). Decoder1/filter2 took 30.2s versus 31.3s at
+decoder2/filter2; peak child RSS was 278 vs 287 MiB. Decoder2/filter1
+was slower at 33.7s. These are one-source results, not sufficient to
+rewrite the stock or user-selected thread settings globally.
+
+In the 60s portrait test, P8/40 LP1 and LP2 had identical packet data and
+timestamps; LP2 saved only 2.3s with about 84 MiB higher peak child RSS.
+None of the 150 sampled frames lost more than one VMAF point versus x265.
+Research-only P9/37 LP1 on that same mixed fixture finished in 28.9s, 2.12MB,
+mean VMAF 95.01, with one paired frame below −2. P9/36 LP1 (29.0s, 2.37MB,
+mean 95.20) had none below −2 but was larger than x265. Neither trial replaces
+a stock preset. P9/37 on the 60s 30fps 1080p detail fixture reached VMAF
+96.13 with no paired loss above one point, but saved only about 1% of the
+x265 output size (8.53MB vs 8.62MB). The existing HQ P8/38 reached 96.41
+with no paired loss above one point, saved about 6% of output size, and
+LP2 took 62.5s rather than 91.7s for x265. HQ LP1 used 178 MiB less peak
+child RSS than LP2 with identical packets and timestamps; it took 67.6s.
+In each of the two 4K tests, the 150 sampled frames had no AV1 VMAF score
+more than one point below the reference at the same frame. This does not
+prove visually identical output. On a separate 8s high-FPS synthetic clip,
+P8/44 had a higher average VMAF but seven of 240 sampled frames lost more
+than two points, so no automatic high-FPS quality change is recommended.
+Screen-content tradeoffs also need separate measurements.
+
+Start with HQ lower RAM for the measured 1080p30 source family when
+fidelity is important, or compare Balanced and Fast when file size
+and speed matter more. For the measured UHD HEVC 8-bit source, use the
+dedicated UHD8 profile and keep its lower decoder/thread budget. Run
+`/crftest -profile av1_railway720_hq_lowmem 38` to estimate sample speed
+and size without applying the preset. If streaming GOP is enabled and
+source cadence is known and unchanged, the stock AV1 sample uses the same
+four-second bounded GOP as the encode and reports the frame count.
+Sample projections are not
+measurements of fidelity; review representative scenes and retain the
+existing x265 recipe when the AV1 quality or file size is unacceptable.
+
+For a direct sample comparison against the exact active template, use
+`/abtest current av1_railway720_hq_lowmem av1_railway720_fast --dur 15`
+on a test video while the worker is idle. The report shows the signed
+sample SSIM, speed and size changes versus `current`, and identifies
+alternatives that were not worse on all three sampled metrics. The
+SSIM/MB leader is an efficiency score, not a recommendation to sacrifice
+fidelity. The samples use bounded resources and do not reproduce every
+full-job runtime transform; the report does not apply a preset automatically.
+
+For the separately measured 1080p BT.709 HEVC 10-bit source near 30fps,
+the foreground prelaunch check uses 576 MiB effective headroom for LP1
+and 768 MiB raw headroom for LP2. This applies only to the proven
+P8/38 mini-GOP 16 or P9/38 recipe with the same 720-height filter,
+explicit GOP120, decoder2/encoder2, bounded filter threads and measured
+lookahead. The independent 30s and 60s (12s repeated five times) neutral
+tests peaked at about 309 MiB for LP1 and 466 MiB for LP2. The larger
+prelaunch reserves include room for growth and other work; they are
+not a new memory limit. Automatic LP2 reduction preserves the selected
+lookahead, filter, codec and quality, with no lower BOOST threshold.
+LP1 with the retained lookahead10 produced identical video packet data
+and timestamps to the corresponding LP2 output on both fixtures.
+Unknown sources, HDR, unmeasured commands and existing other source
+floors retain their prior policy. Optional full-length quality retries
+on this source family remain unverified.
+
+The 60s P8/38 mini-GOP 16 LP1 sample took 86.3s vs 148.6s (x265),
+7.80 vs 8.02 MB, mean VMAF 95.76 vs 94.60, and no paired sample lost
+more than two VMAF points out of 300. The 30s P8/38 sample was 5.6%
+larger than x265 and two of 150 samples lost more than two points.
+P9/38 LP1 took 76.1s, 7.25 MB, mean VMAF 94.87 on the 60s fixture,
+but 15 of 300 sampled frames lost over two points. Neither is a
+universal quality-equivalent replacement; retain x265 when necessary.
+For the verified near-30fps BT.709 1080p HEVC10 source, Media Inspector
+offers HQ lower RAM as the quality-oriented option and Fast as the
+speed-focused alternative, with the adverse size/per-frame findings shown
+alongside the favorable measurements. It does not apply either preset or
+extrapolate this advice to unverified color metadata, HDR or other cadence.
+
+The measured 30fps UHD AV1 8-bit input → P9/38 LP1 720p output required
+about 378 MiB peak child RSS with one decoder thread vs 453 MiB with two,
+with identical packets and timestamps over 60s. One decoder thread was
+slower (94.4s vs 86.1s), so its benefit is reduced RAM, not speed. The
+headroom preflight accounts for this exact source/decoder choice and
+keeps LP2 conservative; it does not rewrite explicitly selected decoder
+threads or infer behavior for other AV1 source formats.
+For the distinct UHD HEVC 8-bit source family, P9/38 LP1 decoder1 took
+105.1s vs 131.1s over 60s (CPU 165.7s vs 225.0s, peak 367 vs 371 MiB);
+independent 24fps/GOP96 24s input took 36.5s vs 36.8s (CPU 56.6s vs
+62.3s, peak 356 vs 372 MiB). Each pair had identical compressed packets
+and timestamps; the new UHD8 stock option preserves the lower-memory
+configuration, without changing the existing Fast option or active preset.
 
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
 
@@ -258,7 +500,7 @@ ceilings in `.env.sample` use video bits per pixel per frame. With at least
 three comparable encodes, projected savings at or above
 `SMART_SKIP_MIN_SAVINGS_PCT` keep the encode. Otherwise a source under its
 ceiling may qualify on metadata alone. Unknown video rates never qualify.
-`AUTO_CONTENT_TUNE` adjusts unlocked CRF by one step. Optional
+`AUTO_CONTENT_TUNE` adjusts unlocked CRF by one step. The separate per-title adaptive CRF model is not calibrated for AV1; when enabled, it retains the selected AV1 command instead of applying H.26x CRF estimates. The Media Inspector's measured AV1 alternative remains an optional recommendation. Optional
 `CONTENT_COMPLEXITY_SAMPLE` uses a short RAM-gated motion probe.
 Smart Audio controls stereo cleanup independently. Off preserves the existing
 audio command. Review decisions in Telegram and enabled job timelines.

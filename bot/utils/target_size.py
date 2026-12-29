@@ -39,12 +39,15 @@ def parse_target_size_spec(spec: Any) -> tuple[int, str]:
     val = float(m.group(1))
     unit = (m.group(2) or "m").lower()
     if unit.startswith("g"):
-        total = int(round(val * 1024 * 1024 * 1024))
+        scaled = val * 1024 * 1024 * 1024
     elif unit.startswith("k"):
-        total = int(round(val * 1024))
+        scaled = val * 1024
     else:
-        total = int(round(val * 1024 * 1024))
+        scaled = val * 1024 * 1024
 
+    if not math.isfinite(scaled):
+        raise ValueError("Target size must be finite and not too large.")
+    total = int(round(scaled))
     if total < MIN_TARGET_BYTES:
         raise ValueError("Target size must be at least 5 MB.")
     return total, hbs(total)
@@ -361,6 +364,10 @@ async def _run_probe_slices(
             if tune_budget is not None:
                 limit, vcpus = tune_budget
                 argv, _ = apply_cgroup_tune(argv, cgroup_mem_bytes=limit, cgroup_vcpus=vcpus)
+            if "libsvtav1" in argv:
+                from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+
+                argv, _ = await prepare_av1_optional_probe(argv)
             argv = apply_ffmpeg_nice_args(argv)
             async def operation():
                 return await run_subprocess_exec(argv, timeout=timeout_per_slice)
@@ -527,6 +534,15 @@ def _extract_numeric_crf(cmd: Any) -> tuple[str, float] | None:
             except ValueError:
                 return None
     return None
+
+
+def software_crf_upper_bound(vcodec: str) -> int:
+    """Native software CRF range, not the narrower adaptive policy ceiling.
+
+    SVT-AV1 and libaom both expose a 63 maximum. Keep the historical
+    51 bound for other encoders rather than guessing hardware ranges.
+    """
+    return 63 if str(vcodec).lower() in {"libsvtav1", "libaom-av1"} else 51
 
 
 def _max_crf_ceiling_for_codec(vcodec: str) -> float:

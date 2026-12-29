@@ -359,6 +359,19 @@ def build_oom_hevc_command(cmd, *, memory_limit_bytes=None):
     return shlex.join(result) if isinstance(cmd, str) else result
 
 
+def bound_svtav1_probe_params(params: str = "") -> str:
+    """Cap disposable/retry SVT allocation without raising explicit lookahead."""
+    keep = []
+    lookahead = 8
+    for part in params.split(":"):
+        k, _, v = part.partition("=")
+        if k.lower() == "lookahead" and v.isdecimal():
+            lookahead = min(lookahead, int(v))
+        elif part and k.lower() not in ("lp", "lookahead"):
+            keep.append(part)
+    return ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
+
+
 def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
     if not cmd:
@@ -509,18 +522,9 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if target_vcodec == "libsvtav1":
         positions = [j for j, arg in enumerate(rewritten[:-1]) if str(arg).lower() == "-svtav1-params"]
         if not positions:
-            inject.extend(["-svtav1-params", "lp=1:lookahead=8"])
+            inject.extend(["-svtav1-params", bound_svtav1_probe_params()])
         for j in positions:
-            parts = rewritten[j + 1].split(":")
-            keep = []
-            lookahead = 8
-            for part in parts:
-                k, _, v = part.partition("=")
-                if k.lower() == "lookahead" and v.isdecimal():
-                    lookahead = min(lookahead, int(v))
-                elif part and k.lower() not in ("lp", "lookahead"):
-                    keep.append(part)
-            rewritten[j + 1] = ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
+            rewritten[j + 1] = bound_svtav1_probe_params(rewritten[j + 1])
     if "x265" in target_vcodec and not has_x265_params:
         inject.extend(["-x265-params", "pools=1:frame-threads=1:rc-lookahead=10"])
 
@@ -661,11 +665,28 @@ def _scaled_dimensions(chain: str, width: int, height: int) -> tuple[int | None,
     return w, h
 
 
+def _measured_720p_downscale(chain: str, width: int, height: int) -> bool:
+    """Recognize the neutral-tested Lanczos/denoise downscale path."""
+    from bot.utils.video_filters import _split_top_level_commas
+
+    parts = _split_top_level_commas(chain)
+    if len(parts) != 2 or parts[1] != "hqdn3d=1.2:1.2:4:4":
+        return False
+    scale = parts[0]
+    return (
+        scale.startswith("scale=")
+        and scale.endswith(":flags=lanczos")
+        and _scaled_dimensions(scale, width, height) == (1280, 720)
+    )
+
+
 def apply_cgroup_tune(
     cmd: Any,
     *,
     src_width: int = 0,
     src_height: int = 0,
+    src_codec: str | None = None,
+    src_fps: float | None = None,
     out_width: int | None = None,
     out_height: int | None = None,
     cgroup_mem_bytes: int | None = None,
@@ -766,16 +787,28 @@ def apply_cgroup_tune(
                 memory = read_container_memory()
             cgroup_mem_bytes = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
 
-    vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
+    cpu_budget = float(cgroup_vcpus or 1.0)
+    vcpus = max(1, int(math.floor(cpu_budget)))
     mem_b = max(0, int(cgroup_mem_bytes or 0))
     ultra_low_ram = 0 < mem_b <= (1024**3)
     plan = None
     if memory is not None:
-        from bot.utils.encode_ram_governor import plan_launch
+        from bot.utils.encode_ram_governor import normalize, plan_launch
 
         if out_width is None and out_height is None:
             if len(chains) == 1:
                 out_width, out_height = _scaled_dimensions(chains[0], src_width, src_height)
+                # The measured 1080p-to-720p SVT path uses a dimension-
+                # preserving denoiser. Recognize only that exact chain so
+                # the AV1 governor can budget the actual encoder surfaces.
+                if (
+                    target_vcodec == "libsvtav1" and cpu_budget == 2.0
+                    and 0 < mem_b <= 1024**3
+                    and (src_width, src_height) == (1920, 1080)
+                    and (out_width, out_height) == (None, None)
+                    and _measured_720p_downscale(chains[0], src_width, src_height)
+                ):
+                    out_width, out_height = 1280, 720
             # Do not lose a larger known intermediate scale when an output
             # size is appended. Use the greater surface for the estimate.
             if explicit_size and explicit_size[0] * explicit_size[1] >= (out_width or 0) * (out_height or 0):
@@ -784,9 +817,31 @@ def apply_cgroup_tune(
             fmt = re.search(r"(?:^|,)format=(?:pix_fmts=)?(\w+)", chains[0])
             if fmt:
                 out_pix_fmt = fmt[1]
+        av1_presets = [
+            tokens[i + 1] for i in range(last_in_end, len(tokens) - 1)
+            if tokens[i] == "-preset"
+        ] if target_vcodec == "libsvtav1" else []
+        av1_private_preset = svt_idx is not None and any(
+            part.partition("=")[0].strip().lower().replace("_", "-") in ("preset", "enc-mode")
+            for part in tokens[svt_idx + 1].split(":")
+        )
+        av1_preset = 8 if av1_presets == ["8"] and not av1_private_preset and not any(
+            t.startswith(("-preset:", "-preset=", "-svtav1-params:", "-svtav1-params="))
+            for t in tokens[last_in_end:]
+        ) else None
+        if av1_presets == ["9"] and not av1_private_preset:
+            from bot.utils.av1_admission import measured_scaled_av1_floor
+
+            measured_source = {
+                "width": src_width, "height": src_height, "vcodec": src_codec,
+                "pix_fmt": pix_fmt, "bit_depth": bit_depth, "fps": src_fps,
+            }
+            if measured_scaled_av1_floor(tokens, measured_source) is not None:
+                av1_preset = 9
         plan = plan_launch(
             memory, vcpus, target_vcodec, src_width, src_height, pix_fmt, bit_depth,
             out_width=out_width, out_height=out_height, out_pix_fmt=out_pix_fmt,
+            encoder_preset=av1_preset,
         )
     if plan:
         ultra_low_ram = plan.strict
@@ -818,6 +873,52 @@ def apply_cgroup_tune(
     # Preserve explicit stream-specific overrides and the existing behavior
     # for larger CPU budgets; do not change encoder or filter parameters.
     bound_decoder = ultra_low_ram or (low_ram and vcpus <= 2)
+    # WPP workers share encoder frames; automatic input decoder threads do
+    # not need to match the larger encoder pool in a 1 GiB container.
+    # Leave explicit input thread options and the encoder pool unchanged.
+    decoder_threads = (
+        min(2, vcpus)
+        if plan and plan.strict and 0 < mem_b <= 1024**3 and target_vcodec == "libx265"
+        else vcpus
+    )
+    # On a two-core, one-GiB host, measured 8-bit H.264/HEVC downscales
+    # spend less CPU time and memory with one automatic input decoder thread.
+    # UHD uses the existing conservative one-pool plan; 1080p H.264 has also
+    # been measured together with the existing balanced two-pool x265 preset.
+    # Keep all encoder/WPP/rate-control options intact.
+    if (
+        plan and plan.strict
+        and 0 < mem_b <= 1024**3 and cpu_budget == 2.0 and vcpus == 2
+        and target_vcodec == "libx265"
+        and (
+            (plan.reason == "codec_or_resolution" and plan.pools == 1
+             and (src_width, src_height) == (3840, 2160) and src_codec in ("h264", "hevc"))
+            or (
+                plan.tier == "BALANCED" and plan.pools == 2
+                and plan.frame_threads == 1 and plan.filters == 1 and plan.lookahead == 12
+                and (src_width, src_height) == (1920, 1080) and src_codec == "h264"
+                and x265_idx is not None
+                and tokens[x265_idx + 1] == "aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
+                and tokens.count("-preset") == 1 and ("-preset", "fast") in zip(tokens, tokens[1:])
+                and tokens.count("-crf") == 1 and ("-crf", "26") in zip(tokens, tokens[1:])
+            )
+        )
+        and pix_fmt == "yuv420p" and bit_depth == 8
+        and type(src_fps) in (int, float) and 23.9 <= src_fps <= 30
+        and out_pix_fmt == "yuv420p10le" and has_vf and not has_fc
+        and explicit_size is None and len(chains) == 1
+        and (out_width, out_height) in ((None, None), (1280, 720))
+        and _measured_720p_downscale(chains[0], src_width, src_height)
+        and len(input_indices) == 1 and first_in_idx is not None
+        and not any(
+            str(t).lower() == "-c"
+            or str(t).lower().startswith(("-hwaccel", "-c:v", "-codec", "-vcodec", "-c=", "-thread_type"))
+            for t in tokens[ff_idx + 1:first_in_idx]
+        )
+        and "://" not in tokens[first_in_idx + 1]
+        and os.path.isfile(tokens[first_in_idx + 1])
+    ):
+        decoder_threads = 1
     decoder_insert_positions = []
     if bound_decoder:
         input_start = ff_idx + 1
@@ -843,7 +944,7 @@ def apply_cgroup_tune(
                 decoder_insert_positions.append(input_start)
             input_start = in_idx + 2
     if decoder_insert_positions:
-        notes.append(f"decoder_threads={vcpus}")
+        notes.append(f"decoder_threads={decoder_threads}")
 
     # FFmpeg's -threads is an input/output option. A decoder limit before
     # the final -i does not constrain the encoder for the output file.
@@ -1062,7 +1163,16 @@ def apply_cgroup_tune(
         logging.getLogger(__name__).info("encode_ram launch", extra=metrics)
         if decisions is not None:
             decisions.update(metrics, ram_minimum_bytes=plan.minimum_bytes)
-        notes.append(f"tier={plan.tier} reason={plan.reason} threads={vcpus} filters={flt_t} lookahead={metrics['ram_lookahead']}")
+        # The normal production log formatter does not display extra fields.
+        # Distinguish the detected quota, governor choice and user-limited
+        # worker count using only numeric data from this launch snapshot.
+        sample = normalize(memory)
+        available_mib = int(sample.available // 1024**2) if sample is not None else "unknown"
+        notes.append(
+            f"tier={plan.tier} reason={plan.reason} cpu_budget={cpu_budget:.2f} "
+            f"planned_threads={plan.threads} threads={vcpus} filters={flt_t} "
+            f"available_mib={available_mib} lookahead={metrics['ram_lookahead']}"
+        )
     add_queue = (boost and first_in_idx is not None and len(input_indices) == 1
                  and "-thread_queue_size" not in tokens and os.path.isfile(tokens[first_in_idx + 1]))
     if not notes:
@@ -1076,7 +1186,7 @@ def apply_cgroup_tune(
     if add_queue:
         rewritten[first_in_idx:first_in_idx] = ["-thread_queue_size", "256"]
     for input_start in reversed(decoder_insert_positions):
-        rewritten[input_start:input_start] = ["-threads:v", str(vcpus)]
+        rewritten[input_start:input_start] = ["-threads:v", str(decoder_threads)]
 
     note_str = ", ".join(notes)
     if is_list:

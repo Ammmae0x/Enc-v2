@@ -1,5 +1,6 @@
 """A full audio tail must not hide a truncated quality retry."""
 import shutil
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -7,17 +8,37 @@ import pytest
 from bot.utils import media_sampling, quality_utils
 
 
+@pytest.fixture(scope="module")
+def picture_templates(tmp_path_factory):
+    # The same synthetic stream combinations are needed repeatedly. Generate
+    # each exact command/container once, then give each test its own file.
+    root = tmp_path_factory.mktemp("quality_picture_templates")
+    templates = {}
+
+    async def copy_fixture(destination, *args):
+        destination = Path(destination)
+        key = (destination.suffix, args)
+        template = templates.get(key)
+        if template is None:
+            template = root / f"fixture_{len(templates)}{destination.suffix}"
+            await media_sampling.run(*args, str(template))
+            templates[key] = template
+        shutil.copyfile(template, destination)
+
+    return copy_fixture
+
+
 @pytest.mark.parametrize("guard", ["auto_retry", "min_ssim"])
-async def test_quality_retry_cannot_replace_complete_video_with_short_picture(tmp_path, monkeypatch, guard):
+async def test_quality_retry_cannot_replace_complete_video_with_short_picture(tmp_path, monkeypatch, guard, picture_templates):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg not installed")
     original = tmp_path / "encoded.mkv"
     short = tmp_path / "short.mkv"
     for path, picture_seconds in ((original, 8), (short, 2)):
-        await media_sampling.run(
-            "-f", "lavfi", "-i", f"testsrc2=s=128x96:r=12:d={picture_seconds}",
+        await picture_templates(
+            path, "-f", "lavfi", "-i", f"testsrc2=s=128x96:r=12:d={picture_seconds}",
             "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:v", "libx264",
-            "-threads", 1, "-c:a", "aac", str(path),
+            "-threads", 1, "-c:a", "aac",
         )
         assert (await quality_utils.sanity(path, 8, True))[0]
     # An intentionally short video with a longer audio track is legitimate;
@@ -47,7 +68,7 @@ async def test_quality_retry_cannot_replace_complete_video_with_short_picture(tm
 
 
 @pytest.mark.parametrize("case", ["truncated", "full10", "tail", "trim", "delayed", "full8"])
-async def test_first_validation_checks_selected_picture_span(tmp_path, case):
+async def test_first_validation_checks_selected_picture_span(tmp_path, case, picture_templates):
     from bot.utils.media_profile import probe_media_profile
     from bot.utils.os_utils import validate_output_file
 
@@ -56,10 +77,10 @@ async def test_first_validation_checks_selected_picture_span(tmp_path, case):
 
     async def fixture(name, picture, audio, *, delay=0, pixel="yuv420p"):
         path = str(tmp_path / name)
-        await media_sampling.run("-itsoffset", str(delay), "-f", "lavfi", "-i",
+        await picture_templates(path, "-itsoffset", str(delay), "-f", "lavfi", "-i",
                                  f"testsrc2=s=128x96:r=12:d={picture}", "-f", "lavfi", "-i",
                                  f"sine=duration={audio}", "-c:v", "libx264", "-pix_fmt", pixel,
-                                 "-threads", "1", "-c:a", "aac", path)
+                                 "-threads", "1", "-c:a", "aac")
         return path
 
     picture, audio, delay, offset, expected = {

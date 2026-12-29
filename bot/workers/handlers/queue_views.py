@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 
 async def listqueue(event, args, client, deletable=True):
     """
@@ -308,12 +310,12 @@ async def qfilter_cmd(event, args, client=None):
         return await facade.reply_message(event, "Narrow the selection to at most 5000 jobs.", quote=True)
     tok = register_qfilter_token(expr, user, (key for _, key, _ in matches))
     sz_txt = facade.hbs(total_bytes) if total_bytes > 0 else "N/A"
-    eta_txt = _format_stdr(int(round(total_eta_s)))
+    eta_txt = f"~{_format_stdr(int(round(total_eta_s)))}" if math.isfinite(total_eta_s) else "N/A"
     html = (
         f"<b>🔎 Queue Filter Results</b> (<code>{len(matches)}</code> match(es))\n"
         f"• <b>Query:</b> <code>{facade.html_escape(expr)}</code>\n"
         f"• <b>Combined Size:</b> <code>{facade.html_escape(sz_txt)}</code> | "
-        f"<b>Est. Time:</b> <code>~{facade.html_escape(eta_txt)}</code>\n\n"
+        f"<b>Est. Time:</b> <code>{facade.html_escape(eta_txt)}</code>\n\n"
         + facade.expandable_quote("\n".join(preview_lines))
     )
     buttons = [

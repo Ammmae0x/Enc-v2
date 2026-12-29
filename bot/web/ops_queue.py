@@ -102,7 +102,10 @@ def _parse_optional_mb_bound(data: dict[str, facade.Any], key: str) -> int | Non
     num = facade._finite_float(raw)
     if num is None or num < 0:
         raise facade.APIError(f"{key} must be a finite non-negative number", 400)
-    return int(num * 1048576)
+    scaled = num * 1048576
+    if not facade.math.isfinite(scaled):
+        raise facade.APIError(f"{key} is too large to represent in bytes", 400)
+    return int(scaled)
 
 
 async def bulk_remove_queue(data: dict[str, facade.Any], *, save_fn=None) -> dict[str, facade.Any]:

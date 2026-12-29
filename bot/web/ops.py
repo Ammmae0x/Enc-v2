@@ -184,7 +184,7 @@ def ops_snapshot() -> dict[str, Any]:
         "logs": live_logs,
         "log_count": len(live_logs),
         "log_seq": log_seq,
-        "quarantine_count": len(quarantine_utils.held_rows()),
+        "quarantine_count": quarantine_utils.held_count(),
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "active_preset": active_preset_info(),
         "last_backup_at": last_backup,

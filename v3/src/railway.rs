@@ -4,7 +4,13 @@ use crate::governor::{MIB, Plan, Sample};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
-pub const PRESETS: [&str; 2] = ["av1_railway720", "av1_railway720_hq"];
+pub const PRESETS: [&str; 5] = [
+    "av1_railway720",
+    "av1_railway720_hq",
+    "av1_railway720_hq_lowmem",
+    "av1_railway720_fast",
+    "av1_railway720_uhd8",
+];
 #[derive(Clone, Copy)]
 pub struct Geometry {
     pub input: (u32, u32),
@@ -66,9 +72,10 @@ pub fn admission(
     crf: u8,
     s: Sample,
     raw: u64,
-    lp: u32,
+    budget: (u32, u8),
     probe: bool,
 ) -> Result<u32> {
+    let (lp, preset) = budget;
     if s.limit > 1024 * MIB {
         return Ok(lp);
     }
@@ -81,7 +88,27 @@ pub fn admission(
         return Ok(1);
     }
     let measured = measured_input(source) && g.output.1 == 720;
+    let deep = source["codec_name"] == "hevc" && source["pix_fmt"] == "yuv420p10le";
+    let sdr = ["color_transfer", "color_primaries"].iter().all(|k| {
+        matches!(
+            source[*k].as_str(),
+            None | Some("bt709" | "unknown" | "unspecified")
+        )
+    });
+    let hd10 =
+        deep && sdr && source["color_space"] == "bt709" && g.output == (1280, 720) && preset == 9;
+
     let (low, high) = match g.input {
+        (1920, 1080) if deep => {
+            if hd10 {
+                (576, 768)
+            } else {
+                (768, 1025)
+            }
+        }
+        (3840, 2160) if deep => (768, 896),
+        (3840, 2160) if source["codec_name"] == "av1" => (704, 896),
+        (1920, 1080) if measured && preset == 9 && (34..=42).contains(&crf) => (512, 640),
         (1920, 1080) if measured && (34..=42).contains(&crf) => (512, 704),
         (3840, 2160) if measured && (34..=42).contains(&crf) => (640, 768),
         (2160, 3840) if measured && source["codec_name"] == "h264" && (38..=40).contains(&crf) => {
@@ -122,18 +149,38 @@ mod tests {
                     input,
                     output: (if input.0 == 2160 { 406 } else { 1280 }, 720),
                 };
-                let check = |m| admission(g, &src, q, sample, m * MIB, 2, false);
+                let check = |m| admission(g, &src, q, sample, m * MIB, (2, 8), false);
                 assert!(check(low - 1).is_err());
                 assert_eq!(check(low).unwrap(), 1);
                 assert_eq!(check(high).unwrap(), 2);
             }
+        }
+        let source = json!({"codec_name":"hevc","pix_fmt":"yuv420p10le","color_space":"bt709"});
+        for (input, lo, hi) in [((1920, 1080), 576, 768), ((3840, 2160), 768, 896)] {
+            let f = |n| {
+                admission(
+                    Geometry {
+                        input,
+                        output: (1280, 720),
+                    },
+                    &source,
+                    38,
+                    sample,
+                    n * MIB,
+                    (2, 9),
+                    false,
+                )
+            };
+            assert!(f(lo - 1).is_err());
+            assert_eq!(f(lo).unwrap(), 1);
+            assert_eq!(f(hi).unwrap(), 2);
         }
         for input in [(3840, 2160), (2160, 3840)] {
             let g = Geometry {
                 input,
                 output: input,
             };
-            assert!(admission(g, &src, 38, sample, 900 * MIB, 1, false).is_err());
+            assert!(admission(g, &src, 38, sample, 900 * MIB, (1, 8), false).is_err());
             assert!(g.optional_floor().is_err());
         }
     }

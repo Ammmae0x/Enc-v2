@@ -377,7 +377,12 @@ async def _extract_frame(
             # without upscaling or changing ordinary square-pixel screenshots.
             "-vf",
             "scale=w='if(gt(sar,0)*lt(sar,1),max(2,round(iw*sar)),iw)':"
-            "h='if(gt(sar,1),max(2,round(ih/sar)),ih)',setsar=1",
+            "h='if(gt(sar,1),max(2,round(ih/sar)),ih)':out_range=pc,setsar=1",
+            # Standard MJPEG requires full-range samples. Convert the actual
+            # pixels as part of scaling, then mark the encoder output full
+            # range; never relax the JPEG encoder's compliance checks.
+            "-color_range",
+            "pc",
             "-q:v",
             "2",
             "-threads",

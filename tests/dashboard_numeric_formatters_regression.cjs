@@ -85,3 +85,7 @@ assert.equal(elements.get("mini-ram-bar").value,0);
 updateChrome({disk:{pct:30,free_bytes:70},memory:{pct:97,used_bytes:97}});
 assert.equal(elements.get("mini-ram-bar").value,97);
 assert.ok(elements.get("mini-ram-bar").className.includes("tone-crit"));
+
+// Ordinary views still use minute precision; Timeline can opt into seconds.
+assert.equal(fmtTime(1700000000), fmtTime(1700000001));
+assert.notEqual(fmtTime(1700000000,true), fmtTime(1700000001,true));

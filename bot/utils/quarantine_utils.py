@@ -172,6 +172,11 @@ def held_rows():
     return {k: v for k, v in _bot.quarantine.items() if v["held"]}
 
 
+def held_count():
+    """Count held jobs without allocating a transient dictionary of rows."""
+    return sum(1 for row in _bot.quarantine.values() if row["held"])
+
+
 _pending_clear = {}
 
 

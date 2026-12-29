@@ -260,6 +260,18 @@ async def probe_complexity(
     }
 
 
+def unmodeled_codec_reason(codec: str) -> str | None:
+    """The per-title rate/quality heuristic was calibrated around H.26x CRF.
+
+    Applying its typical CRF 22–26 recommendation to SVT-AV1 can replace
+    a measured CRF 38–40 preset and invalidate its memory admission.
+    """
+    name = str(codec or "").strip().lower()
+    if name in {"av1", "libsvtav1", "libaom-av1", "librav1e"} or name.startswith("av1_"):
+        return "AV1 per-title CRF model is not calibrated; retain the selected preset."
+    return None
+
+
 def decide(
     *,
     name: str,
@@ -279,7 +291,7 @@ def decide(
 ) -> EncodeDecision | None:
     """Produce an explainable per-title EncodeDecision. Returns None when mode is 'off'."""
     active_mode = mode if mode in MODES else get_mode(state)
-    if active_mode == "off":
+    if active_mode == "off" or unmodeled_codec_reason(codec):
         return None
 
     cls_name = convex_hull.normalize_content_class(content_class, is_hdr=is_hdr)

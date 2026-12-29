@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 from typing import Any
 
 from bot import config_lock
 from bot.utils.preset_utils import persist_override
-from bot.utils.sample_utils import TrimNoVideoFramesError
+from bot.utils.sample_utils import (
+    MAX_MANUAL_SPLIT_PARTS, SplitPartLimitError, TrimNoVideoFramesError,
+    crftest_profile_template, crftest_quality_options, parse_crftest_profile_args,
+)
 
 
 def _get_active_ffmpeg_template() -> str:
@@ -184,15 +189,21 @@ def _register_estimator_session(
         facade._ESTIMATOR_SESSIONS.popitem(last=False)
     return tok
 
+def _crftest_template_id(template: str) -> str:
+    """Bind results to the exact tested recipe, not mutable active state."""
+    return hashlib.sha256(template.encode("utf-8")).hexdigest()[:20]
+
+
 async def crftest_cmd(event, args, client):
     """
     Test multiple CRF values on multi-point sample clips and project full file size.
     Flags / Arguments:
-      [24,27,30] or -c 24,27,30   CRFs to benchmark (default 24,27,30)
+      [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
-      -pre <preset>               Override encoder preset temporarily
+      -pre <preset>               Override encoder speed temporarily
+      -profile <stock AV1 name>   Preview a stock AV1 profile without activating it
     Usage:
       Reply to a video or pass a direct URL: /crftest 24,27,30  or  /crftest est
     """
@@ -273,7 +284,12 @@ async def crftest_cmd(event, args, client):
         return
 
     try:
-        crfs, points, clip_s, preset_ov, pos = facade.parse_crftest_args(args)
+        preview_profile, sample_args = parse_crftest_profile_args(args)
+        if preview_profile:
+            base_tmpl = await asyncio.to_thread(crftest_profile_template, preview_profile)
+        else:
+            base_tmpl = await asyncio.to_thread(facade._get_active_ffmpeg_template)
+        crfs, points, clip_s, preset_ov, pos = facade.parse_crftest_args(sample_args, base_template=base_tmpl)
     except ValueError as err:
         return await facade.reply_message(event, f"`Invalid argument: {err}`")
 
@@ -290,7 +306,6 @@ async def crftest_cmd(event, args, client):
         async def _status_cb(text: str):
             await facade.edit_message(status_msg, text)
 
-        base_tmpl = facade._get_active_ffmpeg_template()
         report = await facade.run_crftest(
             src,
             work_dir,
@@ -305,14 +320,29 @@ async def crftest_cmd(event, args, client):
 
         buttons = []
         row = []
-        for entry in report["results"]:
-            crf_val = entry["crf"]
-            row.append(facade.ui_button(f"Apply CRF {crf_val}", data=f"crfa_{crf_val}", style="primary"))
-            if len(row) == 3:
+        _, max_crf = crftest_quality_options(base_tmpl)
+        svt = max_crf == 63
+        # An AV1 speed/preset override is informative but does not match
+        # the active recipe. Applying only its CRF could be misleading.
+        allow_apply = not preview_profile and (not svt or (not preset_ov and report.get("vcodec") == "libsvtav1"))
+        if allow_apply:
+            recipe_suffix = f"_{_crftest_template_id(base_tmpl)}" if svt else ""
+            for entry in report["results"]:
+                crf_val = entry["crf"]
+                data = f"crfa_{crf_val}{recipe_suffix}"
+                row.append(facade.ui_button(f"Apply CRF {crf_val}", data=data, style="primary"))
+                if len(row) == 3:
+                    buttons.append(row)
+                    row = []
+            if row:
                 buttons.append(row)
-                row = []
-        if row:
-            buttons.append(row)
+        elif preview_profile:
+            text += (
+                f"\n<i>Profile preview: {facade.html_escape(preview_profile)}. "
+                "Active FFmpeg recipe unchanged; report only.</i>"
+            )
+        else:
+            text += "\n<i>Test only: the trial preset differs from the active recipe.</i>"
         buttons.append([facade.ui_button("❌ Close", data="crfd", style="danger")])
 
         await facade.edit_message(
@@ -349,20 +379,28 @@ async def apply_crftest_callback(client, query):
     if not facade.user_is_owner(user_id):
         return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
 
-    raw_val = data.replace("crfa_", "", 1).strip()
-    if not raw_val.isdigit():
+    raw_val, _, recipe = data.removeprefix("crfa_").strip().partition("_")
+    if not re.fullmatch(r"[0-9]{1,2}", raw_val) or (recipe and not re.fullmatch(r"[0-9a-f]{20}", recipe)):
         return await facade.safe_callback_answer(query, "Invalid CRF value.", show_alert=True)
     crf_val = int(raw_val)
-    if crf_val < 0 or crf_val > 51:
-        return await facade.safe_callback_answer(query, "CRF out of range (0-51).", show_alert=True)
 
+    error = None
+    saved = False
     async with config_lock:
         template = await asyncio.to_thread(facade._get_active_ffmpeg_template)
-        updated = facade.build_crf_updated_template(template, crf_val)
-        saved = await persist_override(facade.ffmpeg_file, updated, "ffmpeg", facade.save2db2)
-        if saved and not facade.ejob.busy:
-            facade.ejob.reset()
+        _, max_crf = crftest_quality_options(template)
+        if (max_crf == 63 and not recipe) or (recipe and (max_crf != 63 or recipe != _crftest_template_id(template))):
+            error = "Active recipe changed or was not recorded. Run /crftest again."
+        elif not 0 <= crf_val <= max_crf:
+            error = f"CRF out of range (0-{max_crf})."
+        else:
+            updated = facade.build_crf_updated_template(template, crf_val)
+            saved = await persist_override(facade.ffmpeg_file, updated, "ffmpeg", facade.save2db2)
+            if saved and not facade.ejob.busy:
+                facade.ejob.reset()
 
+    if error:
+        return await facade.safe_callback_answer(query, error, show_alert=True)
     if not saved:
         return await facade.safe_callback_answer(query, "Failed to persist CRF. Template unchanged.", show_alert=True)
     await facade.safe_callback_answer(query, f"✅ Updated FFmpeg preset to CRF {crf_val}", show_alert=True)
@@ -672,22 +710,22 @@ async def split_cmd(event, args, client):
         if duration <= 0:
             return await facade.edit_message(status_msg, "`Could not determine video duration.`", force=True, min_interval=0.0)
 
-        if opts.by_chapters:
-            if not meta["chapters"]:
-                return await facade.edit_message(status_msg, "`No chapters found in this video for -ch split.`", force=True, min_interval=0.0)
-            ranges = facade.compute_split_ranges(duration, chapters=meta["chapters"])
-        else:
-            ranges = facade.compute_split_ranges(duration, chunk_seconds=float(opts.minutes or 10.0) * 60.0)
+        try:
+            if opts.by_chapters:
+                if not meta["chapters"]:
+                    return await facade.edit_message(status_msg, "`No chapters found in this video for -ch split.`", force=True, min_interval=0.0)
+                ranges = facade.compute_split_ranges(duration, chapters=meta["chapters"])
+            else:
+                ranges = facade.compute_split_ranges(duration, chunk_seconds=float(opts.minutes or 10.0) * 60.0)
+            if len(ranges) > MAX_MANUAL_SPLIT_PARTS:
+                raise SplitPartLimitError()
+        except SplitPartLimitError as err:
+            return await facade.edit_message(
+                status_msg, f"`{err}`", force=True, min_interval=0.0,
+            )
 
         if not ranges:
             return await facade.edit_message(status_msg, "`Nothing to split.`", force=True, min_interval=0.0)
-        if len(ranges) > 30:
-            return await facade.edit_message(
-                status_msg,
-                f"`Split produced {len(ranges)} parts (>30 safety limit). Use larger -m duration.`",
-                force=True,
-                min_interval=0.0,
-            )
 
         src_ext = facade.Path(disp_name or "part.mp4").suffix or ".mkv"
         out_ext = ".mp4" if opts.reencode or src_ext.lower() in (".mp4", ".m4v", ".mov") else src_ext

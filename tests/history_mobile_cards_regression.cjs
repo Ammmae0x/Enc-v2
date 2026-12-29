@@ -19,6 +19,7 @@ class Element {
  querySelectorAll(selector) { return selector === "tbody tr" ? all(this).filter(n=>n.tag==="tr") : []; }
  getBoundingClientRect() { return {top:(this.docTop ?? 0)-scrollY,bottom:(this.docBottom ?? 0)-scrollY}; }
  setAttribute(k,v) { this.attributes[k] = v; }
+ removeAttribute(k) {delete this.attributes[k]; delete this[k];}
  addEventListener(k,f) { this.events[k] = f; }
  append(...nodes) { for(const n of nodes){n.remove();n.parentNode=this;this.children.push(n);} }
  prepend(...nodes) { for(const n of nodes.slice().reverse()){n.remove();n.parentNode=this;this.children.unshift(n);} }
@@ -36,6 +37,7 @@ const $ = id => {
  return containers.get(id);
 };
 let watched, exported, refreshes = 0, tableBuilds = 0, kpiBuilds = 0, chartBuilds = 0;
+let timerId=0; const timers=new Map();
 const makeTable = (headers,rows) => {
  tableBuilds++;
  const table = el("div","panel table-wrap");
@@ -46,7 +48,7 @@ const makeTable = (headers,rows) => {
 };
 const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"nsfw"}};
 const env = vm.createContext({
- $,el,makeTable,S:state,document,window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
+ $,el,makeTable,S:state,document,setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:(label,value,meta)=>{kpiBuilds++;return Object.assign(el("div","test-kpi",label),{value,meta})},svgDailyChart:()=>{chartBuilds++;return el("svg")},analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div","secondary-panel"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
@@ -361,6 +363,29 @@ assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
 assert.equal(storyboardButton.attributes["aria-expanded"],"false");
 storyboardJob.events.pointerenter({pointerType:"mouse"});
 assert.equal(withClass(storyboardJob,"storyboard-strip")[0],strip,"desktop hover reuses the existing strip");
+strip.events.error();
+assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
+assert.ok(all(storyboardJob).some(n=>n.text==="Could not load storyboard."));
+const retryStoryboard=all(storyboardJob).find(n=>n.text==="Retry storyboard");
+assert.ok(retryStoryboard);
+retryStoryboard.click();
+const retryStrip=withClass(storyboardJob,"storyboard-strip")[0];
+assert.ok(retryStrip && retryStrip!==strip);
+retryStrip.events.load();
+assert.ok(!all(storyboardJob).some(n=>n.text==="Could not load storyboard."));
+assert.equal(timers.size,0,"successful storyboard load clears deadline");
+retryStrip.events.error();
+all(storyboardJob).find(n=>n.text==="Retry storyboard").click();
+const slowStrip=withClass(storyboardJob,"storyboard-strip")[0];
+assert.ok(slowStrip);
+const [slowId, slowTimeout]=[...timers.entries()][0];
+timers.delete(slowId); slowTimeout();
+assert.equal(slowStrip.src,undefined,"timeout releases old image request");
+assert.ok(all(storyboardJob).some(n=>n.text==="Retry storyboard"));
+slowStrip.events.load();
+assert.ok(all(storyboardJob).some(n=>n.text==="Retry storyboard"),"stale image cannot clear retry UI");
+
+
 storyboardJob.events.pointerleave({pointerType:"mouse"});
 assert.equal(withClass(storyboardJob,"storyboard-strip").length,0);
 assert.match(css,/\.storyboard-strip\{[^}]*max-width:100%[^}]*height:auto[^}]*grid-column:1\/-1/,"storyboard strip stays within the mobile card");
@@ -368,6 +393,69 @@ env.renderHistory(flagPage);
 const flagRestoredTable=withClass($("view-root"),"history-table")[0];
 assert.ok(!all(flagRestoredTable).some(n=>n.text==="Timeline"||n.text==="Storyboard"));
 assert.equal(withClass(flagRestoredTable,"history-job")[0].events.pointerenter,undefined);
+
+// Pinned storyboard remains open (including the same pending request) when a
+// background poll inserts another job. Transient hover is not persisted.
+const storyboardPage={...flagPage,job_timeline_enabled:true,storyboard_enabled:true};
+env.renderHistory(storyboardPage);
+const oldPinnedJob=withClass($("view-root"),"history-job")[0];
+all(oldPinnedJob).find(n=>n.text==="Storyboard").click();
+const pendingPinned=withClass(oldPinnedJob,"storyboard-strip")[0];
+const pendingDeadline=[...timers.keys()][0];
+const extraMedia={...media,history_id:"new-job",timestamp:124};
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,media]});
+const [newJob,newPinnedJob]=withClass($("view-root"),"history-job");
+assert.equal(withClass(newPinnedJob,"storyboard-strip")[0],pendingPinned,"same-page inserted row must not discard a pinned strip");
+assert.equal(timers.size,1,"same request and timeout must be reused");
+assert.ok(timers.has(pendingDeadline));
+assert.equal(withClass(newJob,"storyboard-strip").length,0,"new rows stay lazy");
+oldPinnedJob.events.pointerleave({pointerType:"mouse"});
+assert.equal(withClass(newPinnedJob,"storyboard-strip")[0],pendingPinned);
+pendingPinned.events.load();
+assert.equal(timers.size,0);
+const pinButton=all(newPinnedJob).find(n=>n.text==="Storyboard");
+assert.equal(pinButton.attributes["aria-pressed"],"true");
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:76}]});
+const [,updatedPinnedJob]=withClass($("view-root"),"history-job");
+assert.equal(withClass(updatedPinnedJob,"storyboard-strip")[0],pendingPinned,"loaded image survives metric refresh");
+assert.equal(all(updatedPinnedJob).find(n=>n.text==="Storyboard"),pinButton);
+pendingPinned.events.error();
+assert.ok(all(updatedPinnedJob).some(n=>n.text==="Retry storyboard"));
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:77}]});
+const [lastNewJob,lastPinnedJob]=withClass($("view-root"),"history-job");
+assert.ok(all(lastPinnedJob).some(n=>n.text==="Retry storyboard"),"failed pin remains explicitly retryable after refresh");
+assert.equal(timers.size,0,"failed pin does not silently retry on poll");
+pinButton.click();
+assert.equal(withClass(lastPinnedJob,"storyboard-strip").length,0);
+lastNewJob.events.pointerenter({pointerType:"mouse"});
+const transient=withClass(lastNewJob,"storyboard-strip")[0];
+assert.ok(transient);
+env.renderHistory({...storyboardPage,total:2,items:[extraMedia,{...media,saved_pct:78}]});
+assert.equal(timers.size,0,"detached hover request must clear its deadline");
+assert.equal(transient.src,undefined,"detached hover request must release source");
+assert.equal(withClass($("view-root"),"storyboard-strip").length,0);
+const freshJob=withClass($("view-root"),"history-job")[0];
+all(freshJob).find(n=>n.text==="Storyboard").click();
+const stalePending=withClass(freshJob,"storyboard-strip")[0];
+env.renderHistory({...storyboardPage,page:2,total:51,items:[extraMedia]});
+assert.equal(timers.size,0,"new page cancels previous pending storyboard");
+assert.equal(stalePending.src,undefined);
+assert.equal(withClass($("view-root"),"storyboard-strip").length,0);
+stalePending.events.error();
+assert.equal(withClass($("view-root"),"storyboard-notice").length,0);
+all($("view-root")).find(n=>n.text==="Storyboard").click();
+env.renderHistory({...flagPage,page:2,items:[extraMedia]});
+assert.equal(timers.size,0,"disabling Storyboard cancels pending request");
+env.renderHistory({...storyboardPage,page:2,items:[extraMedia]});
+all($("view-root")).find(n=>n.text==="Storyboard").click();
+const leavingStrip=withClass($("view-root"),"storyboard-strip")[0];
+env.stopHistoryStoryboards();
+assert.equal(timers.size,0,"route teardown clears pending deadline");
+assert.equal(leavingStrip.src,undefined);
+leavingStrip.events.load();
+assert.equal(withClass($("view-root"),"storyboard-notice").length,0);
+// Restore page for subsequent unrelated tests.
+state.hist.page=1;
 
 // Keep the rendered chart and summary mounted on an unchanged History poll.
 const metricPage={page:1,total:1,items:[media],summary:{total_jobs:1,total_input_bytes:20,total_output_bytes:5,total_saved_bytes:15,avg_ssim:.98},

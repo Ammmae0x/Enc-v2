@@ -101,7 +101,7 @@ def night(state) -> bool | None:
     return is_within_window(datetime.now(get_display_tz()), *window)
 
 
-def choose(items, state, *, claim=False):
+def choose(items, state, *, claim=False, now=None):
     from bot.workers.handlers.queue import _get_item_priority
 
     if not items:
@@ -133,13 +133,16 @@ def choose(items, state, *, claim=False):
         # Priority still defines the lane, before the cost/age tie-breaker.
         # Strict comparisons retain the first item on equal ranks.
         import time
-        now = time.time()
+        now = time.time() if now is None else now
         chosen = priority = best_rank = None
         for item in items:
             item_priority = _get_item_priority(meta, item[0])
             if priority is not None and item_priority < priority:
                 continue
-            item_rank = scheduling_rank(row_meta(item[0]), policy, now)
+            item_rank = scheduling_rank(
+                row_meta(item[0]), policy, now,
+                best_rank=best_rank if item_priority == priority else None,
+            )
             if priority is None or item_priority > priority or item_rank < best_rank:
                 priority, best_rank, chosen = item_priority, item_rank, item
         return chosen if chosen is not None else (None, None)
@@ -163,6 +166,33 @@ def choose(items, state, *, claim=False):
             priority, lane = rank, [item]
         elif rank == priority:
             lane.append(item)
+    if policy != "fifo" and grouping:
+        # Ranked policies only need each group's earliest eligible episode.
+        # The FIFO path below still retains all members for continuation
+        # marker updates. Keep first-seen group/episode order on ties.
+        heads = {}
+        for k, v in lane:
+            key = series(v[0])
+            group_id = key[0] if key else (k,)
+            head = heads.get(group_id)
+            if head is None or key < head[0]:
+                heads[group_id] = (key, k, v)
+        import time
+        now = time.time() if now is None else now
+        chosen = best_rank = None
+        for _, k, v in heads.values():
+            row = row_meta(k)
+            rank = (
+                scheduling_rank(
+                    row, policy, now,
+                    best_rank=best_rank[0] if best_rank is not None else None,
+                ),
+                not row.get("continue_series"),
+            )
+            if best_rank is None or rank < best_rank:
+                chosen, best_rank = (k, v), rank
+        return chosen if chosen is not None else (None, None)
+
     if grouping:
         groups = {}
         for k, v in lane:
@@ -172,11 +202,6 @@ def choose(items, state, *, claim=False):
         heads = [min(group, key=lambda t: t[0]) for group in groups.values()]
         heads.sort(key=lambda t: not row_meta(t[1]).get("continue_series"))
         lane = [(k, v) for _, k, v in heads]
-
-    if policy != "fifo":
-        import time
-        now = time.time()
-        return min(lane, key=lambda item: scheduling_rank(row_meta(item[0]), policy, now))
 
     # The priority/series lane is already ordered. Size policy needs only
     # its first eligible candidates, not a size dict and two full sub-lists.

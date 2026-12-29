@@ -32,7 +32,7 @@ def _encode_duration_ms(ctx) -> float | None:
     return (end - start) * 1000.0
 
 
-async def record_calibration(ctx, _sg_in_b, _sg_out_b):
+async def record_calibration(ctx, _sg_in_b, _sg_out_b, *, qa_checked_at=None, qa_detail=None):
     try:
         from bot.utils import adaptive_brain
 
@@ -70,15 +70,25 @@ async def record_calibration(ctx, _sg_in_b, _sg_out_b):
             for _rk in RAM_FIELDS:
                 if _rk in dec:
                     tl_meta[_rk] = dec[_rk]
+            has_qa = (
+                type(qa_checked_at) in (int, float) and math.isfinite(qa_checked_at)
+                and qa_checked_at > 0 and bool(qa_detail)
+            )
             await tc.asyncio.to_thread(
                 job_timeline.record_event,
                 jid,
                 "encoded",
                 duration_ms=enc_ms,
+                ts=float(ctx.eet) if enc_ms is not None and enc_ms > 0 else None,
                 peak_ram_mb=dec.get("peak_cgroup_mb") or None,
                 ffmpeg_args=ctx.nani,
                 meta=tl_meta,
-                persist=True,
+                persist=not has_qa,
             )
+            if has_qa:
+                await tc.asyncio.to_thread(
+                    job_timeline.record_event, jid, "qa_checked",
+                    ts=qa_checked_at, detail=qa_detail, persist=True,
+                )
     except Exception as _mos_enc_exc:  # noqa: BLE001
         tc.LOGS.debug(f"[media_os] Post-encode hooks skipped: {_mos_enc_exc}")

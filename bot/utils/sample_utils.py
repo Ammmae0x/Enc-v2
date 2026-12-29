@@ -379,7 +379,7 @@ def _parse_trim_spec(raw: str) -> tuple[float, float]:
     if len(vals) == 1:
         vals.append(vals[0])
     s_pct, e_pct = vals
-    if s_pct < 0 or e_pct < 0 or (s_pct + e_pct) >= 95.0:
+    if not all(math.isfinite(v) for v in vals) or s_pct < 0 or e_pct < 0 or (s_pct + e_pct) >= 95.0:
         raise ValueError(f"Trim percentages out of range (0 <= start+end < 95): {raw!r}")
     return s_pct, e_pct
 
@@ -412,8 +412,8 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
 
         if low in ("-t", "--total"):
             val = float(_next_val(tok))
-            if val <= 0:
-                raise ValueError("-t must be > 0 seconds")
+            if not math.isfinite(val) or val <= 0:
+                raise ValueError("-t must be finite and > 0 seconds")
             opts.total_duration = min(300.0, max(5.0, val))
         elif low in ("-n", "--segments"):
             val = int(_next_val(tok))
@@ -422,8 +422,8 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
             opts.segments = val
         elif low in ("-c", "--clip"):
             val = float(_next_val(tok))
-            if val < 1.0 or val > 60.0:
-                raise ValueError("-c must be between 1 and 60 seconds")
+            if not math.isfinite(val) or not 1.0 <= val <= 60.0:
+                raise ValueError("-c must be between 1 and 60 finite seconds")
             opts.clip_duration = val
         elif low in ("-trim", "--trim", "-skip"):
             opts.trim_start_pct, opts.trim_end_pct = _parse_trim_spec(_next_val(tok))
@@ -483,7 +483,10 @@ def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
                         opts.auto_min_duration = -1
                     else:
                         try:
-                            val = int(round(float(raw_arg.rstrip("s"))))
+                            seconds = float(raw_arg.rstrip("s"))
+                            if not math.isfinite(seconds):
+                                raise ValueError("duration must be finite")
+                            val = int(round(seconds))
                         except ValueError as exc:
                             raise ValueError(
                                 f"Invalid duration for -auto min: {tokens[i + 2]!r}"
@@ -1065,8 +1068,97 @@ async def generate_sample_montage(
 # ---------------------------------------------------------------------------
 
 
-def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str | None, list[str]]:
-    """Parse /crftest args returning `(crf_list, sample_points, clip_seconds, preset_override, positional)`."""
+_AV1_CRFTEST_PREVIEW_PROFILES = frozenset((
+    "av1_railway720", "av1_railway720_hq", "av1_railway720_hq_lowmem",
+    "av1_railway720_fast", "av1_railway720_uhd8",
+))
+
+
+def parse_crftest_profile_args(args_str: str | None) -> tuple[str | None, str]:
+    """Read the optional stock AV1 preview selector, preserving other args."""
+    original = args_str or ""
+    tokens = _tokenize_cli(original)
+    profile = None
+    kept = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.lower() in ("-profile", "--profile"):
+            if profile is not None:
+                raise ValueError("Specify only one preview profile")
+            if i + 1 >= len(tokens) or tokens[i + 1].startswith("-"):
+                raise ValueError(f"Missing value after {tok}")
+            profile = tokens[i + 1].strip().lower()
+            if profile not in _AV1_CRFTEST_PREVIEW_PROFILES:
+                raise ValueError(
+                    "AV1 preview profile must be av1_railway720, "
+                    "av1_railway720_hq, av1_railway720_hq_lowmem, av1_railway720_fast or av1_railway720_uhd8"
+                )
+            i += 2
+            continue
+        kept.append(tok)
+        i += 1
+    return profile, shlex.join(kept) if profile else original
+
+
+def crftest_profile_template(name: str) -> str:
+    """Resolve an unchanged stock AV1 profile without activating it."""
+    from bot.utils.preset_utils import BUILTIN_PRESETS, get_preset
+
+    if name not in _AV1_CRFTEST_PREVIEW_PROFILES:
+        raise ValueError("Unknown AV1 preview profile")
+    entry = get_preset(name)
+    command = BUILTIN_PRESETS[name]["command"]
+    if not entry or entry.get("custom") or entry.get("command") != command:
+        raise ValueError("AV1 preview profile is unavailable or modified; restore the stock profile first")
+    return command
+
+
+def _stock_av1_sample_gop(template: str, meta: dict[str, Any]) -> int | None:
+    """Mirror the enabled streaming GOP for unchanged AV1 recipes at known cadence."""
+    from bot.utils.intel_settings import get_runtime_flag, get_runtime_media_setting
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    if not any(template == BUILTIN_PRESETS[name]["command"]
+               for name in _AV1_CRFTEST_PREVIEW_PROFILES):
+        return None
+    fps = _parse_positive_float(meta.get("fps"))
+    if not fps or not get_runtime_flag("stream_faststart_gop"):
+        return None
+    # /crftest does not apply the full job's optional FPS transform.
+    # Do not infer a matching GOP when that transform would change cadence.
+    if get_runtime_flag("smart_fps_cap"):
+        cap = _parse_positive_float(get_runtime_media_setting("smart_fps_max", 60))
+        if not cap or fps > cap:
+            return None
+    return max(24, round(min(fps, 75.0) * 4))
+
+
+def crftest_quality_options(base_template: str | None) -> tuple[list[int], int]:
+    """Return default CRFs and valid upper bound for the sampled encoder.
+
+    Keep legacy behavior for non-SVT templates. The SVT path tests around
+    the selected CRF, not H.26x defaults that can inflate the AV1 samples.
+    """
+    if not base_template:
+        return [24, 27, 30], 51
+    settings = extract_base_encoder_settings(base_template)
+    if settings["vcodec"].lower() != "libsvtav1" or settings["rc_flag"] != "-crf":
+        return [24, 27, 30], 51
+    from bot.utils.target_size import _extract_numeric_crf, software_crf_upper_bound
+
+    ceiling = software_crf_upper_bound(settings["vcodec"])
+    selected = _extract_numeric_crf(base_template)
+    center = round(selected[1]) if selected and selected[0] in ("-crf", "-crf:v") else 38
+    start = max(0, min(ceiling - 4, center - 2))
+    return [start, start + 2, start + 4], ceiling
+
+
+def parse_crftest_args(
+    args_str: str | None, *, base_template: str | None = None,
+) -> tuple[list[int], int, float, str | None, list[str]]:
+    """Parse options using the sampled encoder's quality range, when known."""
+    defaults, max_crf = crftest_quality_options(base_template)
     tokens = _tokenize_cli(args_str or "")
     crfs: list[int] = []
     points = 3
@@ -1080,8 +1172,8 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
             if not part:
                 continue
             val = int(part)
-            if val < 0 or val > 51:
-                raise ValueError(f"CRF must be 0..51, got {val}")
+            if val < 0 or val > max_crf:
+                raise ValueError(f"CRF must be 0..{max_crf}, got {val}")
             if val not in crfs:
                 crfs.append(val)
 
@@ -1103,12 +1195,18 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
             if i + 1 >= len(tokens):
                 raise ValueError(f"Missing value after {tok}")
             i += 1
-            clip_s = max(2.0, min(20.0, float(tokens[i])))
+            clip_s = float(tokens[i])
+            if not math.isfinite(clip_s):
+                raise ValueError("-d clip seconds must be finite")
+            clip_s = max(2.0, min(20.0, clip_s))
         elif low in ("-t", "--total"):
             if i + 1 >= len(tokens):
                 raise ValueError(f"Missing value after {tok}")
             i += 1
-            total_s = max(4.0, min(45.0, float(tokens[i])))
+            total_s = float(tokens[i])
+            if not math.isfinite(total_s):
+                raise ValueError("-t total seconds must be finite")
+            total_s = max(4.0, min(45.0, total_s))
             clip_s = max(2.0, total_s / max(1, points))
         elif low in ("-pre", "--preset"):
             if i + 1 >= len(tokens):
@@ -1124,7 +1222,7 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
         i += 1
 
     if not crfs:
-        crfs = [24, 27, 30]
+        crfs = defaults
     crfs = crfs[:6]
     return crfs, points, clip_s, preset, positional
 
@@ -1162,6 +1260,7 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     rc_flag = "-crf"
     extra_v_args: list[str] = []
     vf_filters: list[str] = []
+    thread_caps: dict[str, int] = {}
 
     cleaned_tpl = sanitize_ffmpeg_template(template)
     try:
@@ -1169,11 +1268,31 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     except ValueError:
         tokens = cleaned_tpl.split()
 
+    first_input = next((j for j, tok in enumerate(tokens) if tok == "-i"), len(tokens))
+    last_input = max((j for j, tok in enumerate(tokens) if tok == "-i"), default=-1)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if tok in ("-c:v", "-codec:v", "-vcodec") and nxt:
+        if tok in ("-threads", "-threads:v", "-threads:v:0", "-filter_threads") and nxt:
+            if tok == "-filter_threads":
+                kind = "filter_threads"
+            elif i < first_input:
+                kind = "decoder_threads"
+            elif i > last_input + 1:
+                kind = "encoder_threads"
+            else:
+                kind = None
+            if kind is not None:
+                try:
+                    cap = int(nxt)
+                except ValueError:
+                    cap = 0
+                if cap > 0:
+                    thread_caps[kind] = min(thread_caps.get(kind, cap), cap)
+            i += 2
+            continue
+        if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
             vcodec = nxt
             i += 2
             continue
@@ -1186,8 +1305,8 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
             pix_fmt = nxt
             i += 2
             continue
-        if tok in ("-crf", "-cq", "-qp", "-global_quality") and nxt:
-            rc_flag = tok
+        if tok in ("-crf", "-cq", "-qp", "-global_quality", "-crf:v", "-cq:v", "-qp:v", "-global_quality:v") and nxt:
+            rc_flag = tok.removesuffix(":v")
             i += 2
             continue
         if tok in ("-vf", "-filter:v") and nxt:
@@ -1196,8 +1315,10 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
                 vf_filters.append(cleaned_vf)
             i += 2
             continue
-        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params", "-svtav1-params") and nxt:
-            extra_v_args.extend([tok, nxt])
+        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params", "-svtav1-params", "-g", "-g:v") and nxt:
+            # The single-video sample keeps an explicit output GOP instead
+            # of silently measuring a different encoder keyframe interval.
+            extra_v_args.extend(["-g" if tok == "-g:v" else tok, nxt])
             i += 2
             continue
         i += 1
@@ -1215,6 +1336,7 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
         "rc_flag": rc_flag,
         "extra_v_args": extra_v_args,
         "vf": ",".join(vf_filters) if vf_filters else None,
+        "thread_caps": thread_caps if vcodec.lower() == "libsvtav1" else {},
     }
 
 
@@ -1309,6 +1431,28 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
         return f"{src} -crf {crf_str}"
 
 
+async def _run_crftest_encoder(argv):
+    """Guard disposable AV1 CRF tests independently of the main encode."""
+    if "libsvtav1" not in argv:
+        return await run_subprocess_exec(argv, timeout=300.0)
+    from bot.utils.av1_probe_admission import prepare_av1_optional_probe, require_fresh_av1_probe_headroom
+    from bot.utils.probe_memory import run_watched_probe
+    from bot.utils.telemetry import read_container_memory
+
+    argv, floor = await prepare_av1_optional_probe(argv)
+    if floor is None:
+        return await run_subprocess_exec(argv, timeout=300.0)
+    await require_fresh_av1_probe_headroom(floor)
+    memory = await file_io(read_container_memory)
+
+    async def operation():
+        return await run_subprocess_exec(argv, timeout=300.0)
+
+    return await run_watched_probe(
+        operation, memory=memory, read_memory=read_container_memory, stage="av1_crftest",
+    )
+
+
 async def run_crftest(
     src: str,
     work_dir: str,
@@ -1321,6 +1465,9 @@ async def run_crftest(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
+    _, max_crf = crftest_quality_options(base_template)
+    if not crfs or any(type(q) is not int or not 0 <= q <= max_crf for q in crfs):
+        raise ValueError(f"CRF must be 0..{max_crf}")
     await file_io(os.makedirs, work_dir, exist_ok=True)
     # All generated clips are disposable; isolate them from any files the
     # caller already owns in work_dir and clean them on every exit.
@@ -1362,6 +1509,12 @@ async def run_crftest(
             )
 
         settings = extract_base_encoder_settings(active_template)
+        sample_gop = (
+            _stock_av1_sample_gop(active_template, meta)
+            if "-g" not in settings["extra_v_args"] else None
+        )
+        if sample_gop is not None:
+            settings["extra_v_args"].extend(["-g", str(sample_gop)])
         if preset_override:
             settings["preset"] = map_preset_for_sw_codec(settings["vcodec"], preset_override) if "svtav1" in settings["vcodec"].lower() else preset_override
 
@@ -1436,12 +1589,20 @@ async def run_crftest(
         # Keep the test encoder's existing options so size projections
         # remain comparable; independently budget decoder and scaling work.
         threads = 2 if _active_encode_count() > 0 else None
-        input_threads = str(_sample_ffmpeg_threads())
+        input_threads = _sample_ffmpeg_threads()
 
         def _build_crftest_argv(cur_settings: dict[str, Any], crf_val: int, test_out: str) -> list[str]:
+            # Resource limits are ceilings, never a reason to raise a named
+            # AV1 recipe's explicit lower decoder/filter/encoder budget.
+            caps = cur_settings.get("thread_caps", {})
+            decoder = min(input_threads, caps.get("decoder_threads", input_threads))
+            filters = min(input_threads, caps.get("filter_threads", input_threads))
+            output_threads = threads
+            if "encoder_threads" in caps:
+                output_threads = min(threads or 2, caps["encoder_threads"])
             cmd_argv = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-threads", input_threads, "-filter_threads", input_threads,
+                "-threads", str(decoder), "-filter_threads", str(filters),
                 "-i", master_slice,
                 "-map", "0:V:0",
                 "-c:v", str(cur_settings["vcodec"]),
@@ -1455,8 +1616,8 @@ async def run_crftest(
                 cmd_argv.extend(["-pix_fmt", str(pix_fmt_val)])
             if cur_settings.get("extra_v_args"):
                 cmd_argv.extend(cur_settings["extra_v_args"])
-            if threads:
-                cmd_argv.extend(["-threads", str(threads)])
+            if output_threads:
+                cmd_argv.extend(["-threads", str(output_threads)])
             cmd_argv.extend(["-an", test_out])
             return cmd_argv
 
@@ -1468,7 +1629,7 @@ async def run_crftest(
             argv = _build_crftest_argv(settings, crf_val, test_out)
 
             t0 = time.monotonic()
-            rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+            rc, _, err_txt = await _run_crftest_encoder(argv)
             elapsed_s = max(0.1, time.monotonic() - t0)
             if (
                 (rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0)
@@ -1493,7 +1654,7 @@ async def run_crftest(
                     await on_status(f"♻️ HW unavailable; retrying with `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}`…")
                 argv = _build_crftest_argv(settings, crf_val, test_out)
                 t0 = time.monotonic()
-                rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+                rc, _, err_txt = await _run_crftest_encoder(argv)
                 elapsed_s = max(0.1, time.monotonic() - t0)
             if rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0:
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
@@ -1527,6 +1688,7 @@ async def run_crftest(
             "preset": settings["preset"],
             "rc_flag": settings["rc_flag"],
             "results": results,
+            **({"sample_gop": sample_gop} if sample_gop is not None else {}),
         }
 
 
@@ -1558,6 +1720,29 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
         f"<b>Source:</b> <code>{html_escape(hbs(report['source_size']) if report['source_size'] else 'Unknown')}</code>",
         "<i>(Projected full sizes typically vary ±15–20% by scene complexity.)</i>",
     ]
+    sample_gop = report.get("sample_gop")
+    if type(sample_gop) is int and 24 <= sample_gop <= 300:
+        lines.append(f"<i>Streaming GOP: {sample_gop} frames in the sample.</i>")
+    # The worker already records encode-only elapsed time. Surface it
+    # separately from size predictions and avoid a misleading job ETA.
+    sample_duration = report.get("sample_duration")
+    speed_rows = []
+    if type(sample_duration) in (int, float) and math.isfinite(sample_duration) and sample_duration > 0:
+        for row in report["results"]:
+            elapsed = row.get("elapsed_s")
+            if type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed > 0:
+                speed = sample_duration / elapsed
+                if math.isfinite(speed):
+                    speed_rows.append(f"CRF {row['crf']}: {elapsed:.1f}s · {speed:.2f}x")
+    if speed_rows:
+        lines.extend([
+            "",
+            "<b>Sample encode speed:</b>",
+            "<code>" + html_escape("\n".join(speed_rows)) + "</code>",
+            "<i>Measured for the sample; excludes sample preparation, not a full-job ETA.</i>",
+        ])
+        if report.get("vcodec") == "libsvtav1":
+            lines.append("<i>AV1 samples may use tighter resource limits than a full encode.</i>")
     return "\n".join(lines)
 
 
@@ -1899,8 +2084,8 @@ def parse_split_args(args_str: str | None) -> tuple[SplitOptions, list[str]]:
                 raise ValueError(f"Missing minutes after {tok}")
             i += 1
             val = float(tokens[i])
-            if val <= 0:
-                raise ValueError("-m minutes must be > 0")
+            if val <= 0 or not math.isfinite(val * 60.0):
+                raise ValueError("-m minutes must be finite and > 0")
             opts.minutes = val
         elif low in ("-ch", "--chapters"):
             opts.by_chapters = True
@@ -1986,13 +2171,28 @@ def build_trim_ffmpeg_args(
     return argv
 
 
+MAX_MANUAL_SPLIT_PARTS = 30
+
+
+class SplitPartLimitError(ValueError):
+    """A manual split exceeds the existing maximum number of output parts."""
+
+    def __init__(self):
+        super().__init__(
+            f"Split would produce more than {MAX_MANUAL_SPLIT_PARTS} parts "
+            f"(>{MAX_MANUAL_SPLIT_PARTS} safety limit). Use larger -m duration."
+        )
+
+
 def compute_split_ranges(
     duration: float,
     *,
     chunk_seconds: float | None = None,
     chapters: list[dict[str, Any]] | None = None,
 ) -> list[tuple[float, float, str]]:
-    """Compute `(start_s, end_s, label)` split ranges by chapters or fixed chunk length."""
+    """Build a manual split plan without exceeding its existing 30-part limit."""
+    if not math.isfinite(duration):
+        return []
     if chapters is not None:
         ranges: list[tuple[float, float, str]] = []
         for idx, ch in enumerate(chapters, start=1):
@@ -2001,17 +2201,23 @@ def compute_split_ranges(
             if duration > 0:
                 en = min(en, duration)
             if en > st + 0.2:
+                if len(ranges) >= MAX_MANUAL_SPLIT_PARTS:
+                    raise SplitPartLimitError()
                 title = sanitize_filename(str(ch.get("title") or f"Chapter_{idx}"))
                 ranges.append((st, en, f"Ch{idx:02d}_{title}"))
         return ranges
 
-    if duration <= 0 or not chunk_seconds or chunk_seconds <= 0:
+    if duration <= 0 or not chunk_seconds or chunk_seconds <= 0 or not math.isfinite(chunk_seconds):
         return []
 
     ranges = []
     cur = 0.0
     part = 1
     while cur < duration:
+        # Reject as soon as another part is needed; previously the handler
+        # rejected only after the complete list had been built on the event loop.
+        if len(ranges) >= MAX_MANUAL_SPLIT_PARTS:
+            raise SplitPartLimitError()
         nxt = min(duration, cur + chunk_seconds)
         if duration - nxt < 3.0:
             nxt = duration

@@ -370,7 +370,16 @@ async def cached_media_profile(path: str) -> dict[str, Any] | None:
     runner = getattr(_os_utils, "enshell", None)
     tag = 0 if getattr(runner, "__module__", None) == _os_utils.__name__ else id(runner)
     key = await file_io(_cache_key, raw_path, tag)
-    return _PROFILE_CACHE.get(key) if key is not None else None
+    if key is None:
+        return None
+    # A cache-only consumer is still a real access. Keep the hot profile
+    # recent just as probe_media_profile does, without starting any probe.
+    try:
+        profile = _PROFILE_CACHE[key]
+        _PROFILE_CACHE.move_to_end(key)
+    except KeyError:
+        return None
+    return profile
 
 
 async def probe_media_profile(
@@ -556,11 +565,168 @@ async def _probe_delayed_matroska_pictures(profile, path):
                 break
 
 
+def _measured_av1_alternative(profile, category, loaded, builtins):
+    """Advisory choice only, for the measured neutral source geometries.
+
+    Never switch a user's assigned preset, infer a local probe from pending
+    queue metadata or recommend a customized command as a measured built-in.
+    """
+    if not isinstance(profile, dict):
+        return None
+    fps = profile.get("fps")
+    if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
+        return None
+    if profile.get("rotation") not in (None, 0) or profile.get("is_hdr"):
+        return None
+    if category in {"anime", "screencast"}:
+        # Screen/content-specific compression behavior was different.
+        return None
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict):
+        return None
+    if str(streams[0].get("field_order") or "").lower() in {"tt", "bb", "tb", "bt"}:
+        return None
+    if streams[0].get("sample_aspect_ratio") not in (None, "1:1", "N/A"):
+        return None
+    from bot.utils.av1_admission import is_hd_hevc10_bt709_source
+
+    geometry = (profile.get("width"), profile.get("height"))
+    codec, pix, depth = profile.get("vcodec"), profile.get("pix_fmt"), profile.get("bit_depth")
+    deep_hd = is_hd_hevc10_bt709_source(profile)
+
+    def unchanged_stock(preset_name):
+        entry, builtin = loaded.get(preset_name), builtins.get(preset_name)
+        return (isinstance(entry, dict) and isinstance(builtin, dict) and not entry.get("custom")
+                and entry.get("command") == builtin.get("command"))
+
+    name = "av1_railway720_fast"
+    crf = 38
+    choices = []
+    if geometry == (1920, 1080) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
+        # An independent 24fps fixture lost mean and per-frame quality even
+        # with P8/38. Cadence alone is not the cause, but the favorable
+        # 30fps evidence does not justify an advisory for the wider range.
+        # Keep every preset available for explicit selection and leave the
+        # separately measured allocation thresholds unchanged.
+        if fps < 29.9:
+            return None
+        reason = "Speed option for measured 1080p SDR; LP2 only with sufficient RAM, LP1 for tighter memory."
+        comparison = (
+            "30fps 180s neutral and 36s mixed tests: LP2 took 42–44% less time, "
+            "14–16% smaller, higher mean VMAF; some sampled frames had lower VMAF. "
+            "An independent 30fps 12s LP1 test had lower mean VMAF and 17/120 samples lost >2 points."
+        )
+        # Measured alternatives are advisory. Never show a deleted or
+        # customized named command as the version we actually benchmarked.
+        choices = [
+            {
+                "preset": "av1_railway720", "crf": 40, "label": "Compression",
+                "comparison": (
+                    "180s neutral: LP2 took 36% less time, 25% smaller. "
+                    "36s mixed LP1: 23% smaller; two of 180 sampled frames lost >2 VMAF points."
+                ),
+            },
+            {
+                "preset": "av1_railway720_hq", "crf": 38, "label": "Fidelity",
+                "comparison": (
+                    "36s mixed LP1: 12% less time, 6% smaller, mean VMAF 95.41 vs 94.23; "
+                    "no sampled frame lost >2 VMAF points. "
+                    "An independent 30fps 12s LP1 test had higher mean VMAF but 10/120 samples lost >2 points."
+                ),
+            },
+            {
+                "preset": "av1_railway720_hq_lowmem", "crf": 38, "label": "HQ lower RAM",
+                "comparison": (
+                    "18s, 24s and 60s 30fps tests: mini-GOP16 LP2 saved 53–77 MiB "
+                    "and 2–6% output size versus ordinary HQ LP2 with similar time. "
+                    "No paired sample lost >2 VMAF points versus HQ, not a guarantee versus x265. "
+                    "180s mixed LP1: 46% less time and 7% smaller than x265; "
+                    "one of 900 paired samples lost >2 VMAF points. "
+                    "LP1 used 158 MiB less peak RSS and 5% less time than LP2 "
+                    "with equal size and sampled quality in that test."
+                ),
+            },
+        ]
+    elif deep_hd:
+        if fps < 29.9:
+            return None
+        name = "av1_railway720_hq_lowmem"
+        reason = (
+            "Quality-oriented option for measured 1080p BT.709 HEVC10 near 30fps; "
+            "LP1 uses less RAM. Compare size and fidelity on the actual source."
+        )
+        comparison = (
+            "60s repeated neutral LP1: 42% less time, 2.8% smaller than x265, "
+            "mean VMAF 95.76 vs 94.60; no sampled frame lost >2 VMAF points. "
+            "30s independent test: 5.6% larger, 2/150 sampled frames lost >2 points."
+        )
+        choices = [{
+            "preset": "av1_railway720_fast", "crf": 38, "label": "Speed",
+            "comparison": (
+                "60s repeated neutral LP1: 49% less time, 9.6% smaller, "
+                "but 15/300 sampled frames lost >2 VMAF points. "
+                "30s test: 9/150 such losses. LP2 uses more RAM."
+            ),
+        }]
+    elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
+        reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."
+        comparison = "60s neutral test: 18% less encode time, 34% smaller, higher mean VMAF at LP1."
+    elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p" and depth in (None, 8):
+        reason = "4K SDR source downscaled to 720p; keep the conservative memory budget."
+        comparison = "60s neutral test: 4% less encode time, 34% smaller, higher mean VMAF at LP1; LP2 was slower."
+        if unchanged_stock("av1_railway720_uhd8"):
+            choices = [{
+                "preset": name, "crf": crf, "label": "Fast",
+                "comparison": comparison,
+            }]
+            name = "av1_railway720_uhd8"
+            reason = (
+                "Measured UHD HEVC 8-bit option: one decoder thread and LP1, "
+                "same P9/38 output as the two-decoder Fast option."
+            )
+            comparison = (
+                "60s 30fps: one decoder took 105s vs 131s; 24s 24fps: 36.5s vs 36.8s. "
+                "Identical packets within each test, less CPU/RAM. 60s AV1 output 34% smaller "
+                "than the x265 reference with higher mean VMAF."
+            )
+    elif geometry == (2160, 3840) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
+        name, crf = "av1_railway720", 40
+        reason = "Portrait 4K SDR source; balanced P8 preserves aspect ratio. LP1 saves RAM for similar speed."
+        comparison = ("60s neutral 30fps test: LP1 took 11% less time, 45% smaller, "
+                      "higher mean VMAF; no sampled frame lost >1 VMAF point.")
+    else:
+        return None
+    if not unchanged_stock(name):
+        return None
+    result = {
+        "preset": name, "crf": crf, "reason": reason, "comparison": comparison,
+        "caveat": (
+            "Local synthetic comparison against x265 fast CRF26 with the same 720p filter; "
+            "not a production prediction or every-frame quality guarantee."
+        ),
+    }
+    if geometry == (1920, 1080) and codec == "h264":
+        result["caveat"] += (
+            " An independent 24fps 1080p fixture had lower mean and per-frame VMAF "
+            "at P8/40, P9/38 and P8/38; compare quality on the actual source before switching."
+        )
+    elif deep_hd:
+        result["caveat"] += (
+            " HEVC10 results are from two neutral near-30fps fixtures, including one repeated clip; "
+            "compare quality and size on the actual source before switching."
+        )
+    other_presets = [item for item in choices if unchanged_stock(item["preset"])]
+    if other_presets:
+        result["other_presets"] = other_presets
+    return result
+
+
 def _recommend_preset_for_inspection(
     category: str,
     *,
     height: int,
     is_hdr: bool,
+    source_profile=None,
 ) -> dict[str, Any]:
     from bot.utils import preset_utils
     from bot.utils.target_size import _extract_numeric_crf
@@ -600,12 +766,17 @@ def _recommend_preset_for_inspection(
         reasons.append("HDR source")
     if height >= 1080:
         reasons.append(f"{height}p source")
-    return {
+    recommendation = {
         "preset": chosen_name,
         "crf": crf_val,
         "summary": summary,
         "reason": ", ".join(reasons),
     }
+    if not is_hdr:
+        alternative = _measured_av1_alternative(source_profile, cat, loaded, preset_utils.BUILTIN_PRESETS)
+        if alternative is not None:
+            recommendation["av1_alternative"] = alternative
+    return recommendation
 
 
 def _format_inspection_html(report: dict[str, Any]) -> str:
@@ -669,6 +840,20 @@ def _format_inspection_html(report: dict[str, Any]) -> str:
     )
     if rec.get("summary"):
         lines.append(f"<i>{html_escape(rec['summary'])}</i>")
+    av1 = rec.get("av1_alternative")
+    if isinstance(av1, dict):
+        lines.extend([
+            f"<b>AV1 alternative (optional):</b> <code>{html_escape(av1['preset'])}</code> (CRF {av1['crf']})",
+            html_escape(av1["reason"]),
+            html_escape(av1["comparison"]),
+            f"<i>{html_escape(av1['caveat'])}</i>",
+        ])
+        for choice in av1.get("other_presets", []):
+            lines.extend([
+                f"<b>AV1 {html_escape(choice['label'].lower())} option:</b> "
+                f"<code>{html_escape(choice['preset'])}</code> (CRF {choice['crf']})",
+                html_escape(choice["comparison"]),
+            ])
     return "\n".join(lines)
 
 
@@ -753,7 +938,10 @@ async def build_media_inspection(
     cat, conf_score = classify(
         disp_name, prof, overrides=getattr(_bot, "classifier_overrides", None)
     )
-    rec = await asyncio.to_thread(_recommend_preset_for_inspection, cat, height=height, is_hdr=is_hdr)
+    rec = await asyncio.to_thread(
+        _recommend_preset_for_inspection, cat, height=height, is_hdr=is_hdr,
+        source_profile=prof,
+    )
 
     report: dict[str, Any] = {
         "filename": disp_name,

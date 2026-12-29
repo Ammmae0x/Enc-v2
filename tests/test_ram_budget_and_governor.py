@@ -656,3 +656,129 @@ def test_explicit_downscale_does_not_hide_known_larger_intermediate():
         cgroup_vcpus=4, memory=mem, decisions=decisions,
     )
     assert decisions["ram_launch_tier"] == "CONSERVATIVE"
+
+
+_AV1_MEASURED_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
+
+
+@pytest.mark.parametrize(
+    "available,tier,lp",
+    [(430, "BALANCED", 1), (512, "BALANCED", 1), (703, "BALANCED", 1), (704, "BOOST", 2)],
+)
+@pytest.mark.parametrize("filter_chain", ["scale=-2:720:flags=lanczos", _AV1_MEASURED_FILTER])
+def test_measured_av1_720_boost_has_realistic_headroom(available, tier, lp, filter_chain):
+    row = {}
+    cmd = ["ffmpeg", "-i", "test.mkv", "-vf", filter_chain,
+           "-c:v", "libsvtav1", "-preset", "8", "-crf", "40",
+           "-pix_fmt", "yuv420p10le", "out.mkv"]
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
+        src_codec="h264", src_fps=30.0, cgroup_vcpus=2,
+        memory=dict(memory(used=30), available_bytes=available * ram.MIB), decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_lp"] == lp
+    assert result[result.index("-vf") + 1] == filter_chain
+    assert result[result.index("-crf") + 1] == "40"
+    assert result[result.index("-preset") + 1] == "8"
+    assert result[result.index("-pix_fmt") + 1] == "yuv420p10le"
+    if tier == "BOOST":
+        assert row["ram_minimum_bytes"] >= 704 * ram.MIB
+
+
+@pytest.mark.parametrize("vf,extra", [
+    (_AV1_MEASURED_FILTER + ",fps=60", []),
+    (_AV1_MEASURED_FILTER + ",scale=1920:1080", []),
+    (_AV1_MEASURED_FILTER, ["-s", "1920x1080"]),
+])
+def test_av1_encoder_does_not_infer_unmeasured_output_geometry(vf, extra):
+    row = {}
+    cmd = ["ffmpeg", "-i", "test.mkv", "-vf", vf, *extra,
+           "-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le", "out.mkv"]
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
+        cgroup_vcpus=2, memory=memory(), decisions=row,
+    )
+    assert row["ram_launch_tier"] != "BOOST"
+    assert row["ram_lp"] == 1
+    assert result[result.index("-vf") + 1] == vf
+
+
+def test_av1_explicit_lower_parallelism_preserved_at_boost():
+    row = {}
+    cmd = ["ffmpeg", "-i", "test.mkv", "-vf", _AV1_MEASURED_FILTER,
+           "-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le",
+           "-svtav1-params", "lp=1:lookahead=6:tune=0", "out.mkv"]
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
+        cgroup_vcpus=2, memory=dict(memory(), available_bytes=800 * ram.MIB), decisions=row,
+    )
+    assert row["ram_launch_tier"] == "BOOST"
+    assert result[result.index("-svtav1-params") + 1] == "lp=1:lookahead=6:tune=0"
+
+
+@pytest.mark.parametrize("preset,available,tier", [
+    ("7", 704, "BALANCED"), ("6", 767, "BALANCED"), ("7", 768, "BOOST"),
+    (None, 704, "BALANCED"), (None, 768, "BOOST"),
+])
+def test_av1_slower_or_unknown_preset_needs_larger_measured_margin(preset, available, tier):
+    row = {}
+    cmd = ["ffmpeg", "-i", "test.mkv", "-vf", _AV1_MEASURED_FILTER,
+           "-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le"]
+    if preset:
+        cmd += ["-preset", preset]
+    cmd.append("out.mkv")
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
+        cgroup_vcpus=2, memory=dict(memory(), available_bytes=available * ram.MIB),
+        decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_lp"] == (2 if tier == "BOOST" else 1)
+    if tier == "BOOST":
+        assert row["ram_minimum_bytes"] >= 768 * ram.MIB
+    if preset:
+        assert result[result.index("-preset") + 1] == preset
+
+
+def test_av1_private_preset_override_never_uses_smaller_boost_floor():
+    row = {}
+    cmd = ["ffmpeg", "-i", "test.mkv", "-vf", _AV1_MEASURED_FILTER,
+           "-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le", "-preset", "8",
+           "-svtav1-params", "preset=7", "out.mkv"]
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, pix_fmt="yuv420p", bit_depth=8,
+        cgroup_vcpus=2, memory=dict(memory(), available_bytes=730 * ram.MIB),
+        decisions=row,
+    )
+    assert row["ram_launch_tier"] == "BALANCED"
+    assert "preset=7" in result[result.index("-svtav1-params") + 1]
+
+
+@pytest.mark.parametrize("available,codec,fps,extra,tier,lp", [
+    (639, "h264", 30, "", "BALANCED", 1),
+    (640, "h264", 30, "", "BOOST", 2),
+    (704, "hevc", 30, "", "BALANCED", 1),
+    (704, "h264", 60, "", "BALANCED", 1),
+    (704, "h264", 30, ":tune=0", "BALANCED", 1),
+    (768, "h264", 60, "", "BOOST", 2),
+])
+def test_p9_fast_preset_lower_boost_floor_requires_exact_measured_path(available, codec, fps, extra, tier, lp):
+    import shlex
+
+    from bot.utils.preset_utils import BUILTIN_PRESETS
+
+    cmd = shlex.split(BUILTIN_PRESETS["av1_railway720_fast"]["command"].format("in.mkv", "out.mkv"))
+    cmd[cmd.index("-svtav1-params") + 1] += extra
+    row = {}
+    result, _ = apply_cgroup_tune(
+        cmd, src_width=1920, src_height=1080, src_codec=codec, src_fps=fps,
+        pix_fmt="yuv420p", bit_depth=8, cgroup_vcpus=2,
+        memory=dict(memory(), available_bytes=available * ram.MIB), decisions=row,
+    )
+    assert row["ram_launch_tier"] == tier
+    assert row["ram_lp"] == lp
+    assert result[result.index("-crf") + 1] == "38"
+    assert result[result.index("-preset") + 1] == "9"
+    if tier == "BOOST":
+        assert row["ram_minimum_bytes"] == (640 if fps == 30 else 768) * ram.MIB

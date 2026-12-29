@@ -1,6 +1,8 @@
 """Prepare, encode and verify a local delivery artifact."""
 from __future__ import annotations
 
+from contextlib import AsyncExitStack, asynccontextmanager
+
 from . import transcode as tc
 from .transcode_encode_calibration import (
     record_calibration,
@@ -79,6 +81,255 @@ async def execute_attempts(ctx, cmd):
         if isinstance(ctx.decisions, dict):
             ctx.decisions.update(_ram_stats)
     return cmd, stdout, stderr
+
+
+async def _reject_unsafe_native_av1(ctx, cmd, profile):
+    """Fail a proven unsafe launch before allocating an encoder process."""
+    if not isinstance(cmd, (list, tuple)) or "libsvtav1" not in cmd:
+        return False
+    if getattr(tc._bot, "shutting_down", False):
+        return False
+    from bot.utils.av1_admission import native_uhd_av1_block_reason
+    from bot.utils.telemetry import read_container_memory
+
+    try:
+        memory = await tc.asyncio.to_thread(read_container_memory, require_explicit_limit=True)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    reason = native_uhd_av1_block_reason(cmd, profile, memory)
+    if not reason:
+        return False
+    tc.LOGS.warning("[av1_ram_preflight] %s", reason)
+    ctx.decisions["av1_ram_preflight"] = reason
+    notices = (ctx.msg_t or ctx.msg_p, ctx.op)
+    for target in notices:
+        if target:
+            try:
+                await tc.edit_message(
+                    target, f"<b>AV1 memory preflight</b>\n{tc.html_escape(reason)}",
+                    force=True, min_interval=0.0, parse_mode="html",
+                )
+            except Exception:
+                # Notification failures cannot turn a blocked launch into OOM.
+                pass
+    await tc.record_failure(
+        ctx.queue_id, ctx.name, reason, job_val=ctx.job_val,
+        timeline_job_id=ctx._id, err_type="ENCODER_ERROR", notices=notices,
+    )
+    tc._record_quiet_job_outcome(ok=False)
+    await tc.retire_job(ctx)
+    return True
+
+
+async def _defer_measured_av1(ctx, available, floor):
+    """Use the ordinary durable bounded retry rather than start under pressure."""
+    reason = (
+        f"AV1 waiting for measured memory headroom: "
+        f"{available // 1048576 if available is not None else 'unknown'} MiB available, "
+        f"{floor // 1048576} MiB required."
+    )
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        return
+    if await tc.schedule_retry(ctx.queue_id, reason, scope="job",
+                               include_batches=bool(ctx.is_batch)):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        ctx.decisions["av1_ram_preflight"] = reason
+        tc.LOGS.info("[av1_ram_preflight] %s; deferred without starting encoder.", reason)
+        return
+    # The job might have been removed while awaiting the durable decision.
+    # Do not manufacture a failed record for a cancelled/removed item.
+    if ctx.queue_id not in tc.get_queue() and ctx.queue_id not in tc.get_bqueue():
+        return
+    await tc.record_failure(
+        ctx.queue_id, ctx.name, reason, job_val=ctx.job_val,
+        timeline_job_id=ctx._id, err_type="ENCODER_ERROR",
+        notices=(ctx.msg_t or ctx.msg_p, ctx.op),
+    )
+    tc._record_quiet_job_outcome(ok=False)
+    await tc.retire_job(ctx)
+
+
+@asynccontextmanager
+async def _admit_measured_av1(ctx, cmd, profile):
+    """Refresh the known AV1 RAM estimate immediately before process creation.
+
+    Under a reduced budget, lower automatically managed LP only (without
+    modifying lookahead/quality options), then let the existing prefetch
+    hold drain optional work. If the measured margin is still unavailable,
+    retain the source/checkpoint and defer through the normal retry path.
+    Unknown commands or unverifiable cgroups retain existing behavior.
+    """
+    from bot.utils.av1_admission import (
+        lower_measured_av1_parallelism,
+        measured_scaled_av1_floor,
+        small_cgroup_av1_headroom,
+    )
+    from bot.utils.telemetry import read_container_memory
+
+    floor = measured_scaled_av1_floor(cmd, profile)
+    if floor is None:
+        yield cmd
+        return
+
+    async def headroom(raw):
+        try:
+            mem = await tc.asyncio.to_thread(
+                read_container_memory, cache_ttl_s=0.0, require_explicit_limit=raw
+            )
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return small_cgroup_av1_headroom(mem)
+
+    # LP2 is optional expansion: verify raw headroom without granting
+    # reclaimable-file cache credit. LP1 remains a bounded foreground
+    # operation, for which the ordinary effective estimate is appropriate.
+    raw = lower_measured_av1_parallelism(cmd, profile) is not None
+    available = await headroom(raw)
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        yield None
+        return
+    if available is None or available >= floor:
+        yield cmd
+        return
+
+    auto = getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True))
+    if auto:
+        lowered = lower_measured_av1_parallelism(cmd, profile)
+        if lowered is not None:
+            cmd = lowered
+            floor = measured_scaled_av1_floor(cmd, profile)
+            ctx.decisions.update(
+                ram_launch_tier="CONSERVATIVE", ram_launch_reason="late_av1_headroom",
+                ram_lp=1, ram_minimum_bytes=floor,
+            )
+            tc.LOGS.info("[av1_ram_preflight] Fresh headroom requires LP1; quality options retained.")
+            raw = False
+            available = await headroom(raw)
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+        yield None
+        return
+    if available is not None and available >= floor:
+        yield cmd
+        return
+
+    from bot.workers.downloaders.dl_helpers import hold_background_prefetch
+
+    # A hold is needed only when even the lower measured profile cannot
+    # safely start. Keep it until the actual attempt completes, so newly
+    # resumed lookahead cannot invalidate the check before allocation.
+    async with AsyncExitStack() as stack:
+        try:
+            await stack.enter_async_context(hold_background_prefetch(ctx.queue_id))
+        except RuntimeError:
+            # An inseparable foreground transfer must never be cancelled.
+            await _defer_measured_av1(ctx, available, floor)
+            yield None
+            return
+        fresh = await headroom(raw)
+        if getattr(tc._bot, "shutting_down", False):
+            ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
+            yield None
+            return
+        if fresh is not None and fresh >= floor:
+            yield cmd
+            return
+        await _defer_measured_av1(ctx, fresh, floor)
+        yield None
+
+
+async def _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, profile):
+    """Apply AV1 admission after ladder resolution overrides, not before."""
+    is_av1 = isinstance(rung_cmd, (list, tuple)) and "libsvtav1" in rung_cmd
+    profile = profile if isinstance(profile, dict) else {}
+    if is_av1:
+        if getattr(tc._bot, "shutting_down", False):
+            return "shutdown"
+        # The base 720p governor decision is invalid for a rewritten 1080p
+        # or UHD rung. Rebudget the real rung without modifying its quality.
+        if getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)):
+            try:
+                from bot.utils.av1_probe_admission import _sample_geometry
+
+                geometry = _sample_geometry(rung_cmd, profile)
+                output_geometry = ({"out_width": geometry[2], "out_height": geometry[3]}
+                                   if geometry is not None else {})
+                rung_cmd, note = await tc.asyncio.to_thread(
+                    tc.apply_cgroup_tune, rung_cmd,
+                    src_width=int(profile.get("width") or 0), src_height=int(profile.get("height") or 0),
+                    src_codec=profile.get("vcodec"), src_fps=profile.get("fps"),
+                    pix_fmt=profile.get("pix_fmt"), bit_depth=profile.get("bit_depth"),
+                    decisions=ctx.decisions, **output_geometry,
+                )
+                if note:
+                    tc.LOGS.info("[ladder] Rung %sp AV1 RAM bounds: %s", rung_h, note)
+            except (TypeError, ValueError, RuntimeError, OSError):
+                tc.LOGS.debug("[ladder] AV1 rung governor unavailable")
+        if await _reject_unsafe_native_av1(ctx, rung_cmd, profile):
+            return "preflight_stopped"
+
+    # The measured admission handles retry/retirement itself. Signal
+    # that result to the outer ladder so it doesn't report or retire twice.
+    async with _admit_measured_av1(ctx, rung_cmd, profile) as admitted:
+        if admitted is None:
+            return "preflight_stopped"
+        r_enc, *_ = await tc.execute_encode_with_fallback(
+            cmd=admitted,
+            dl=ctx.dl,
+            out=rung_out,
+            enc_id=ctx._id,
+            sender=ctx.sender,
+            sender_id=ctx.sender_id,
+            msg_t=ctx.msg_t,
+            op=ctx.op,
+            input_duration=ctx.input_duration,
+            stime=tc.time.time(),
+            **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+        )
+    if getattr(tc._bot, "shutting_down", False):
+        return "shutdown"
+    if r_enc.is_cancelled:
+        return "cancelled"
+    if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
+        val_ok, val_err = await tc.validate_output_file(
+            rung_out, input_duration=ctx.input_duration, **_picture_validation(ctx)
+        )
+        if not val_ok:
+            tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
+            return "failed"
+        return "ok"
+    return "failed"
+
+
+async def _admit_av1_quality_candidate(ctx, args, profile):
+    """Optional retry admission never retires/requeues a validated artifact."""
+    if not isinstance(args, (list, tuple)) or "libsvtav1" not in args:
+        return args
+    from bot.utils.av1_admission import optional_av1_retry_command
+    from bot.utils.telemetry import read_container_memory
+
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.decisions["quality_retry_skipped"] = "AV1 quality retry skipped: shutdown"
+        return None
+    try:
+        memory = await tc.asyncio.to_thread(
+            read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0
+        )
+    except (OSError, RuntimeError, ValueError):
+        memory = None
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.decisions["quality_retry_skipped"] = "AV1 quality retry skipped: shutdown"
+        return None
+    admitted, reason = optional_av1_retry_command(
+        args, profile, memory,
+        auto_tune=getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)),
+    )
+    if admitted is None:
+        ctx.decisions["quality_retry_skipped"] = reason
+        tc.LOGS.info("[quality_guard] %s; keeping validated output", reason)
+    return admitted
 
 
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
@@ -1088,33 +1339,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 _lad_base_cap = ""
 
                 async def _lad_encode(rung_cmd, rung_out, rung_h):
-                    r_enc, *_ = await tc.execute_encode_with_fallback(
-                        cmd=rung_cmd,
-                        dl=ctx.dl,
-                        out=rung_out,
-                        enc_id=ctx._id,
-                        sender=ctx.sender,
-                        sender_id=ctx.sender_id,
-                        msg_t=ctx.msg_t,
-                        op=ctx.op,
-                        input_duration=ctx.input_duration,
-                        stime=tc.time.time(),
-                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
-                    )
-                    if getattr(tc._bot, "shutting_down", False):
-                        return "shutdown"
-                    if r_enc.is_cancelled:
-                        return "cancelled"
-                    if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
-                        val_ok, val_err = await tc.validate_output_file(
-                            rung_out, input_duration=ctx.input_duration,
-                            **_picture_validation(ctx)
-                        )
-                        if not val_ok:
-                            tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
-                            return "failed"
-                        return "ok"
-                    return "failed"
+                    return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
                     up_kw = {}
@@ -1175,6 +1400,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 )
                 # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
                 lad_status = lad_res.get("delivery_status") or lad_res.get("status")
+                if lad_status == "preflight_stopped":
+                    return
                 if lad_status == "shutdown":
                     ctx.keep_cached_download = True
                     ctx.keep_journal_ckpt = True
@@ -1242,8 +1469,14 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 await tc.retire_job(ctx)
                 return
 
-            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-            cmd, stdout, stderr = await execute_attempts(ctx, cmd)
+            if await _reject_unsafe_native_av1(ctx, cmd, profile):
+                return
+
+            async with _admit_measured_av1(ctx, cmd, profile) as admitted_cmd:
+                if admitted_cmd is None:
+                    return
+                exe_prefix = admitted_cmd[0] if isinstance(admitted_cmd, list) and admitted_cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
+                cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:
@@ -1346,9 +1579,17 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
             if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
                 async def retry_quality(args, candidate):
+                    args = await _admit_av1_quality_candidate(ctx, args, profile)
+                    if args is None:
+                        return False
                     await tc.asyncio.to_thread(record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx, out_path=ctx.out,
                                       dl_path=ctx.dl, template_hash=ctx._tpl_hash, batch_select=tc.einfo.select,
                                       source_name=ctx.name, extra={"decisions": ctx.decisions})
+                    # Check again after checkpoint I/O. Optional candidates
+                    # must not put the only retained valid output at risk.
+                    args = await _admit_av1_quality_candidate(ctx, args, profile)
+                    if args is None:
+                        return False
                     retried, *_ = await tc.execute_encode_with_fallback(
                         cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
                         sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
@@ -1375,6 +1616,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         ctx.policies.get("quality_guard_enabled")
                         and not ctx.decisions.get("retry_cancelled")
                         and not ctx.decisions.get("quality_retry")
+                        and not ctx.decisions.get("quality_retry_skipped")
                     ):
                         await quality_utils.min_ssim_guard(
                             ctx.dl,
@@ -1547,15 +1789,19 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         ctx.mtime = tc.tf(emt - smt)
 
     # Validate muxed outputs, then enforce the upload contract on both delivery paths.
+    qa_checked = False
     if ctx.mux_args is not None:
+        qa_checked = True
         final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx))
     elif _picture_validation(ctx):
+        qa_checked = True
         final_valid, final_err = await tc.validate_output_file(
             ctx.out, ctx.dl, ctx.input_duration, **_picture_validation(ctx)
         )
     else:
         final_valid, final_err = True, None
     if final_valid and ctx.policies["post_encode_sanity_gate"]:
+        qa_checked = True
         # Legacy checkpoints predate the output contract. Treat their file
         # as a new upload input, just like an intentional passthrough.
         if ctx.kept_original_path or (ctx.resume.stage in ctx.post_encode_stages and not (ctx._ckpt or {}).get("decisions")):
@@ -1567,6 +1813,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, contract=ctx.decisions)
     if not final_valid:
         return await invalid_final(ctx, final_err)
+    qa_checked_at = tc.time.time() if qa_checked else None
+    qa_output = ctx.out if qa_checked else None
 
     if ctx.mux_args is not None:
         try:
@@ -1738,6 +1986,13 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     ):
         ctx._variant_fp = None
 
-    await record_calibration(ctx, _sg_in_b, _sg_out_b)
+    # If the larger-output policy substituted the source, do not claim the
+    # earlier candidate's validation for a different delivered artifact.
+    measured_qa = qa_checked_at if qa_output == ctx.out else None
+    await record_calibration(
+        ctx, _sg_in_b, _sg_out_b,
+        qa_checked_at=measured_qa,
+        qa_detail="Final output validation passed" if measured_qa is not None else None,
+    )
 
     return True

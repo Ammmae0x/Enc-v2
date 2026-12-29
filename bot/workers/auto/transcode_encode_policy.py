@@ -48,6 +48,7 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
             _sh = int((ctx._src_meta or {}).get("height") or 0)
             cmd, _cg_note = await tc.asyncio.to_thread(
                 tc.apply_cgroup_tune, cmd, src_width=_sw, src_height=_sh,
+                src_codec=(ctx._src_meta or {}).get("vcodec"), src_fps=(ctx._src_meta or {}).get("fps"),
                 pix_fmt=(ctx._src_meta or {}).get("pix_fmt"), bit_depth=(ctx._src_meta or {}).get("bit_depth"),
                 decisions=ctx.decisions if isinstance(ctx.decisions, dict) else None,
             )
@@ -302,46 +303,59 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
     wf_adaptive = (ctx.decisions or {}).get("workflow_adaptive_mode")
     if (adaptive_brain.is_enabled() or wf_adaptive in ("recommend", "auto")) and not ctx.smart_remuxed:
         try:
-            if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
-                ctx._src_meta = await tc.probe_media_details(ctx.dl)
-            meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
-            in_b = (
-                await tc.asyncio.to_thread(tc.size_of, ctx.dl)
-                if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
-                else int((ctx._ckpt or {}).get("dl_size") or 0)
-            )
             mode = wf_adaptive if wf_adaptive in ("recommend", "auto") else adaptive_brain.get_mode()
-            decision = await tc.asyncio.to_thread(
-                adaptive_brain.decide,
-                name=str(ctx.name or "media.mkv"),
-                input_bytes=in_b,
-                duration_seconds=float(ctx.input_duration or meta.get("duration") or 60.0),
-                height=int(meta.get("height") or 720),
-                width=int(meta.get("width") or 0),
-                codec=str(tc._extract_target_codec(cmd) or "libx265"),
-                preset=str(ctx._job_preset_name or ""),
-                content_class=str((ctx.decisions or {}).get("category") or "general"),
-                is_hdr=bool((ctx.decisions or {}).get("is_hdr")),
-                ssim_floor=float((ctx.policies or {}).get("adaptive_min_ssim_floor", 0.93)),
-                mode=mode,
-            )
-            if decision is not None:
-                ctx.decisions["adaptive_decision"] = decision.to_dict()
-                ctx.decisions["adaptive_mode"] = decision.mode
-                ctx.decisions["adaptive_applied"] = False
-                if decision.mode == "auto" and not getattr(ctx, "target_size_note", None) and not _is_ladder_job:
-                    requested_crf = int(round(decision.recommended_crf))
-                    cmd = replace_crf_in_command(cmd, requested_crf)
-                    actual_crf = _extract_numeric_crf(cmd)
-                    ctx.decisions["adaptive_applied"] = bool(actual_crf and actual_crf[1] == requested_crf)
+            target_codec = str(tc._extract_target_codec(cmd) or "libx265")
+            skip_reason = adaptive_brain.unmodeled_codec_reason(target_codec)
+            if skip_reason:
+                ctx.decisions.pop("adaptive_decision", None)
+                ctx.decisions.update(
+                    adaptive_mode=mode, adaptive_applied=False, adaptive_skip_reason=skip_reason,
+                )
                 if job_timeline.is_enabled() and jid:
                     await tc.asyncio.to_thread(
-                        job_timeline.record_event,
-                        jid,
-                        "adaptive_decision",
-                        detail=decision.reason_summary,
-                        meta={"adaptive_mode": decision.mode, "crf": decision.recommended_crf},
+                        job_timeline.record_event, jid, "adaptive_decision",
+                        detail=skip_reason, meta={"adaptive_mode": mode, "applied": False},
                     )
+            else:
+                if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                meta = ctx._src_meta if isinstance(ctx._src_meta, dict) else {}
+                in_b = (
+                    await tc.asyncio.to_thread(tc.size_of, ctx.dl)
+                    if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+                    else int((ctx._ckpt or {}).get("dl_size") or 0)
+                )
+                decision = await tc.asyncio.to_thread(
+                    adaptive_brain.decide,
+                    name=str(ctx.name or "media.mkv"),
+                    input_bytes=in_b,
+                    duration_seconds=float(ctx.input_duration or meta.get("duration") or 60.0),
+                    height=int(meta.get("height") or 720),
+                    width=int(meta.get("width") or 0),
+                    codec=target_codec,
+                    preset=str(ctx._job_preset_name or ""),
+                    content_class=str((ctx.decisions or {}).get("category") or "general"),
+                    is_hdr=bool((ctx.decisions or {}).get("is_hdr")),
+                    ssim_floor=float((ctx.policies or {}).get("adaptive_min_ssim_floor", 0.93)),
+                    mode=mode,
+                )
+                if decision is not None:
+                    ctx.decisions["adaptive_decision"] = decision.to_dict()
+                    ctx.decisions["adaptive_mode"] = decision.mode
+                    ctx.decisions["adaptive_applied"] = False
+                    if decision.mode == "auto" and not getattr(ctx, "target_size_note", None) and not _is_ladder_job:
+                        requested_crf = int(round(decision.recommended_crf))
+                        cmd = replace_crf_in_command(cmd, requested_crf)
+                        actual_crf = _extract_numeric_crf(cmd)
+                        ctx.decisions["adaptive_applied"] = bool(actual_crf and actual_crf[1] == requested_crf)
+                    if job_timeline.is_enabled() and jid:
+                        await tc.asyncio.to_thread(
+                            job_timeline.record_event,
+                            jid,
+                            "adaptive_decision",
+                            detail=decision.reason_summary,
+                            meta={"adaptive_mode": decision.mode, "crf": decision.recommended_crf},
+                        )
         except Exception as exc:  # noqa: BLE001
             tc.LOGS.debug(f"[adaptive_brain] Hook skipped: {exc}")
 

@@ -17,7 +17,7 @@ const env = vm.createContext({
  btn: (label,click) => Object.assign(el("button", "", label),{click}),
  req: async url => {throw new Error("Unexpected direct request: "+url);},
  reqSnapshot: (url, signal) => new Promise((resolve,reject)=>requested.push({url,signal,resolve,reject})),
- AbortController, encodeURIComponent,
+ AbortController, encodeURIComponent, fmtTime:(value,seconds)=>"time:"+value+(seconds?" (seconds)":""),
 });
 vm.runInContext(source.slice(source.indexOf("async function openTimelineModal("), source.indexOf("async function openWrappedModal(")), env);
 const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"],preset:"preset-b",crf:27}, events:[
@@ -72,6 +72,87 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  assert.doesNotMatch(texts(agedDialog),/999ms|20ms|preset-b|CRF 27|Replay with/);
  assert.equal(descendants(agedDialog).filter(n=>n.tag==="input").length,0);
  const direct=env.openTimelineModal("job");
- requested[5].resolve(data);
- assert.match(texts(await direct),/999ms/,"explicit whole job identity still shows all events");
+ requested[5].resolve({enabled:true,items:[{...data.items[0],events:[
+  {stage:"downloaded",detail:"Cached input reused",ts:90},
+  {stage:"qa_checked",detail:"Final output validation passed",ts:100},
+  {stage:"gallery",detail:"sent"},
+  {stage:"gallery",detail:"degraded"},
+  {stage:"gallery",detail:"skipped:quiet_mode"},
+  {stage:"gallery",detail:"skipped:missing_output"},
+  {stage:"gallery",detail:"skipped:ram_gate_deferred"},
+  {stage:"gallery",detail:"failed:empty_extraction"},
+  {stage:"gallery",detail:"failed:upload_failed"},
+  {stage:"gallery",detail:"failed:exception"},
+  {stage:"gallery",detail:"arbitrary hidden fixture"},
+  {stage:"failed",detail:"arbitrary hidden fixture"},
+  ...data.items[0].events
+ ]}]});
+ const wholeText=texts(await direct);
+ assert.match(wholeText,/999ms/,"explicit whole job identity still shows all events");
+ assert.match(wholeText,/Cached input reused/);
+ assert.match(wholeText,/Final output validation passed/);
+ assert.doesNotMatch(wholeText,/arbitrary hidden fixture/);
+ for (const label of ["Gallery sent", "Gallery sent (low-memory mode)", "Skipped: quiet mode",
+  "Skipped: output unavailable", "Skipped: memory pressure", "Failed: no screenshots",
+  "Failed: gallery upload", "Failed: gallery processing", "Gallery outcome unknown"]) {
+  assert.ok(wholeText.includes(label), "Missing gallery receipt label: "+label);
+ }
+ const unavailable=env.openTimelineModal("first/id");
+ requested[6].resolve({enabled:true,available:false,items:[]});
+ const unavailableDialog=await unavailable;
+ assert.match(texts(unavailableDialog),/temporarily unavailable/i);
+ const recover=descendants(unavailableDialog).find(n=>n.text==="Retry");
+ assert.ok(recover);
+ const retrying=recover.click();
+ requested[7].resolve({enabled:true,available:true,items:[{...data.items[0],events:[
+  null,{stage:"delivered",history_id:"first/id",duration_ms:10,ts:1234}
+ ]}]});
+ await retrying;
+ assert.match(texts(unavailableDialog),/time:1234/);
+ assert.doesNotMatch(texts(unavailableDialog),/undefined|—ms/);
+ const recovered=env.openTimelineModal("first/id");
+ requested[8].resolve({enabled:true,available:true,items:[
+  {job_id:"wrong",meta:{history_ids:["first/id"]},events:[{stage:"encoded",duration_ms:999}]},
+  {job_id:"old",meta:{},events:[{stage:"delivered",history_id:"first/id",duration_ms:13},{stage:"encoded",duration_ms:444}]}
+ ]});
+ const recoveredDialog=await recovered;
+ assert.match(texts(recoveredDialog),/delivered · 13ms/,"retained receipt is stronger evidence than stale metadata");
+ assert.doesNotMatch(texts(recoveredDialog),/999ms|444ms/);
+ const noMeta=env.openTimelineModal("first/id");
+ requested[9].resolve({enabled:true,items:[{job_id:"old",events:[{stage:"delivered",history_id:"first/id",duration_ms:14}]}]});
+ assert.match(texts(await noMeta),/delivered · 14ms/,"retained exact delivery does not require metadata");
+ const notDelivery=env.openTimelineModal("first/id");
+ requested[10].resolve({enabled:true,items:[{job_id:"old",events:[{stage:"encoded",history_id:"first/id",duration_ms:444}]}]});
+ assert.match(texts(await notDelivery),/No retained timeline/,"non-delivery events cannot establish result identity");
+
+ const chron=env.openTimelineModal("job");
+ requested[11].resolve({enabled:true,items:[{job_id:"job",events:[
+  {stage:"delivered",ts:1700000006,duration_ms:7204125},
+  {stage:"downloaded",ts:1700000001,duration_ms:2500},
+  {stage:"encoded",ts:"1700000003",duration_ms:15},
+  {stage:"qa_checked",ts:1700000003,duration_ms:0}
+ ]}]});
+ const chronText=texts(await chron);
+ assert.ok(chronText.indexOf("downloaded ·") < chronText.indexOf("encoded ·"));
+ assert.ok(chronText.indexOf("encoded ·") < chronText.indexOf("qa_checked ·"),"ties preserve recorded order");
+ assert.ok(chronText.indexOf("qa_checked ·") < chronText.indexOf("delivered ·"));
+ assert.match(chronText,/downloaded · 2\.5s/);
+ assert.match(chronText,/delivered · 2h 0m 4\.125s/);
+ assert.match(chronText,/qa_checked · 0ms/);
+ assert.match(chronText,/time:1700000001 \(seconds\)/);
+ assert.match(chronText,/Chronological order/);
+ const partial=env.openTimelineModal("job");
+ requested[12].resolve({enabled:true,items:[{job_id:"job",events:[
+  {stage:"encoded",ts:1700000005,duration_ms:1e300},
+  {stage:"gallery",ts:-1},
+  {stage:"probed",ts:1700000001,duration_ms:-1}
+ ]}]});
+ const partialText=texts(await partial);
+ assert.ok(partialText.indexOf("encoded ·") < partialText.indexOf("gallery ·"));
+ assert.ok(partialText.indexOf("gallery ·") < partialText.indexOf("probed ·"));
+ assert.match(partialText,/Recorded order/);
+ assert.match(partialText,/Timestamp unavailable/);
+ assert.match(partialText,/encoded · — · RAM/);
+ assert.doesNotMatch(partialText,/time:-1|1e\+300/);
+
 })().catch(error => {console.error(error); process.exitCode=1;});

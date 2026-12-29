@@ -102,11 +102,11 @@ const fmtDur = (sec) => {
  const p = (n) => String(n).padStart(2, "0");
  return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
 };
-const fmtTime = (v) => {
+const fmtTime = (v, withSeconds = false) => {
  if (typeof v !== "number" && (typeof v !== "string" || !v.trim())) return "—";
  const num = typeof v === "number" ? v : (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN);
  const d = Number.isFinite(num) ? new Date(num * 1000) : new Date(v);
- return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+ return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(withSeconds ? {second:"2-digit"} : {}) });
 };
 const fmtNum = (v, suf = "", dig = 2) => {
  const n = metricNumber(v);
@@ -225,6 +225,21 @@ async function openInspectModal(jobId) {
    mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
    mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
   );
+  const av1 = rec.av1_alternative;
+  if (av1 && typeof av1 === "object" && av1.preset) {
+   grid.append(mkBox("AV1 alternative (optional)", [
+    `Preset: ${av1.preset} (CRF ${av1.crf ?? "—"})`,
+    av1.reason || "—",
+    ...(av1.comparison ? [av1.comparison] : []),
+    ...(av1.caveat ? [av1.caveat] : []),
+   ]));
+   const choices = Array.isArray(av1.other_presets) ? av1.other_presets
+    .filter((choice) => choice && typeof choice === "object" && choice.preset).slice(0, 2) : [];
+   if (choices.length) grid.append(mkBox("AV1 choices (optional)", choices.flatMap((choice) => [
+    `${choice.label || "Option"}: ${choice.preset} (CRF ${choice.crf ?? "—"})`,
+    ...(choice.comparison ? [choice.comparison] : []),
+   ])));
+  }
   nodes.push(grid);
   const chLines = [`Total chapters: ${ch.count || 0}`];
   if (ch.op_ed_count) chLines.push(`OP/ED/Intro/Outro detected: ${ch.op_ed_count} (${(ch.op_ed_titles || []).slice(0, 4).join(", ")})`);

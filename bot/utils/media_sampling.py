@@ -3,6 +3,7 @@
 from bot.utils.file_io import file_io, temporary_directory
 from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
+import math
 import os
 import re
 import stat
@@ -18,7 +19,7 @@ _IDET_CACHE: OrderedDict[tuple, bool] = OrderedDict()
 _IDET_CACHE_MAX = 32
 
 
-async def run(*args, timeout=15, probe=False, required=False, encode_sample=False):
+async def run(*args, timeout=15, probe=False, required=False, encode_sample=False, av1_probe_floor=None):
     from bot.config import _bot
 
     async with asyncio.timeout(timeout), _SLOT:
@@ -31,6 +32,10 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
             minimum_mb = getattr(_bot, "sampling_min_free_ram_mb", 128)
             if encode_sample:
                 require_encode_probe_headroom(mem, minimum_mb)
+                if av1_probe_floor is not None:
+                    from bot.utils.av1_probe_admission import require_fresh_av1_probe_headroom
+
+                    await require_fresh_av1_probe_headroom(av1_probe_floor)
             elif avail_b < minimum_mb * 1024**2:
                 raise RuntimeError("Insufficient headroom for media sampling")
         base = (
@@ -250,6 +255,10 @@ def display_frame_scale(max_width: int, max_height: int, *, allow_upscale: bool 
     return f"scale=w='{w}':h='{h}',setsar=1"
 
 
+class FrameUnavailable(FileNotFoundError):
+    """FFmpeg completed a still extraction without producing a frame."""
+
+
 async def frame(src, t, path, width=320):
     await run(
         "-ss",
@@ -269,8 +278,11 @@ async def frame(src, t, path, width=320):
     def _load_rgb():
         from PIL import Image
 
-        with Image.open(path) as im:
-            return im.convert("RGB")
+        try:
+            with Image.open(path) as im:
+                return im.convert("RGB")
+        except FileNotFoundError as exc:
+            raise FrameUnavailable("No decoded picture at requested sample time") from exc
 
     return await file_io(_load_rgb)
 
@@ -300,13 +312,25 @@ async def sample(cmd, out, dest, start, length):
         else:
             args.extend(["-x265-params", params])
     if "libsvtav1" in args:
-        if "-svtav1-params" in args:
-            args[args.index("-svtav1-params") + 1] += ":lp=1:lookahead=8"
-        else:
-            args.extend(["-svtav1-params", "lp=1:lookahead=8"])
+        from bot.workers.encoders.encode_cmd import bound_svtav1_probe_params
+
+        positions = [i for i, arg in enumerate(args) if arg == "-svtav1-params"]
+        if not positions:
+            args.extend(["-svtav1-params", bound_svtav1_probe_params()])
+        for i in positions:
+            if i + 1 >= len(args) or args[i + 1].startswith("-"):
+                raise ValueError("Missing SVT sample parameters")
+            args[i + 1] = bound_svtav1_probe_params(args[i + 1])
     if "libx264" in args or "libx264rgb" in args:
         args.extend(["-rc-lookahead", "8"])
-    await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120, encode_sample=True)
+    probe_args = ["-ss", start, *args, "-t", length, "-threads", 1, "-y", dest]
+    if "libsvtav1" in args:
+        from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+
+        bounded, floor = await prepare_av1_optional_probe(["ffmpeg", "-threads:v", "1", *probe_args])
+        await run(*bounded[1:], timeout=120, encode_sample=True, av1_probe_floor=floor)
+    else:
+        await run(*probe_args, timeout=120, encode_sample=True)
     return (await file_io(os.stat, dest)).st_size * 8 / length
 
 
@@ -336,6 +360,41 @@ async def crf_delta(cmd, out, d, rate, settings=None, *, start_time=0.0):
     if ratio > very_high:
         return upper
     return min(upper, 2) if ratio > high else 0
+
+
+def _preset_sample_summary(samples, *, length, current_requested):
+    """Describe measured tradeoffs without recommending a codec from size alone."""
+    _, leader = max(
+        enumerate(samples),
+        key=lambda item: (
+            item[1][1] / (item[1][3] * length / 8e6),
+            item[1][1], item[1][2], -item[0],
+        ),
+    )
+    lines = ["SSIM/MB leader · " + leader[0] + " (efficiency only)"]
+    current = next((row for row in samples if row[0] == "current"), None)
+    if current is not None:
+        _, fidelity, speed, rate = current
+        lines.append("Vs current sample · ΔSSIM · Speed · Size")
+        matches = []
+        for name, score, sample_speed, sample_rate in samples:
+            if name == "current":
+                continue
+            lines.append(
+                f"{name} · {score - fidelity:+.6f} · "
+                f"{(sample_speed / speed - 1) * 100:+.1f}% · "
+                f"{(sample_rate / rate - 1) * 100:+.1f}%"
+            )
+            if score >= fidelity and sample_speed >= speed and sample_rate <= rate:
+                matches.append(name)
+        if matches:
+            lines.append("Not worse on all three sample metrics · " + ", ".join(matches))
+        else:
+            lines.append("No alternative matched all three sample metrics.")
+    elif current_requested:
+        lines.append("Current sample unavailable; no baseline deltas.")
+    lines.append("Limited sample with bounded resources, not a full encode or every-frame fidelity test.")
+    return lines
 
 
 async def compare_presets(src, presets, tmp, duration=30, at=35):
@@ -377,7 +436,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
     if length <= 0:
         raise ValueError("Missing clip duration")
     rows = []
-    winners = []
+    samples = []
     for i, preset in enumerate(presets):
         out = str(tmp / f"test-{i}.mkv")
         try:
@@ -388,23 +447,15 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
             rate = await sample(args, out, out, 0, length)
             speed = length / max(0.001, time.monotonic() - before)
             score = await metrics(str(clip), out, length)
-            if rate <= 0 or score.get("ssim") is None:
+            if (not math.isfinite(rate) or rate <= 0 or score.get("ssim") is None
+                    or not math.isfinite(score["ssim"])):
                 raise ValueError("Empty comparison sample")
         except (TypeError, ValueError, RuntimeError, TimeoutError):
             rows.append([preset["name"], "sample failed"])
             continue
         finally:
             await file_io(Path(out).unlink, missing_ok=True)
-        if rate > 0:
-            winners.append(
-                (
-                    score["ssim"] / (rate * length / 8e6),
-                    score["ssim"],
-                    speed,
-                    -i,
-                    preset["name"],
-                )
-            )
+        samples.append((preset["name"], score["ssim"], speed, rate))
         rows.append(
             [
                 preset["name"],
@@ -414,10 +465,12 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
                 f"{rate * (profile.get('duration') or d) / 8e6:.1f}",
             ]
         )
-    if not winners:
+    if not samples:
         raise ValueError("No successful comparison samples")
     table = ["Preset · SSIM · Speed · kb/s · Full MB"]
     table.extend(" · ".join(row) for row in rows)
-    if winners:
-        table.append("🏆 Recommended Winner · " + max(winners)[-1] + " (SSIM/MB)")
+    table.extend(_preset_sample_summary(
+        samples, length=length,
+        current_requested=any(preset["name"] == "current" for preset in presets),
+    ))
     return "\n".join(table)

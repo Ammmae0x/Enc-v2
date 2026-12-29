@@ -3,7 +3,7 @@ import { req, reqSnapshot } from "./api.js";
 import { clearProgressMotion } from "./charts.js";
 import { LIVE, S, VIEWS, dashboardPrivacyProjection } from "./store.js";
 import { $, btn, diskDisplayMetrics, el, fmtBytes, fmtDur, icon, ramUsagePct, setMoreOpen, setMoreTrigger, toast, tone } from "./ui.js";
-import { renderHistory, stopHistoryThumbWork } from "./views/history.js";
+import { renderHistory, stopHistoryStoryboards, stopHistoryThumbWork } from "./views/history.js";
 import { analyticsCard, renderOps, renderQuarantine, webhookCard } from "./views/ops.js";
 import { renderOverview } from "./views/overview.js";
 import { applyQueueLayout, queueViewport, renderQueue, restoreQueueViewport } from "./views/queue.js";
@@ -64,7 +64,7 @@ const go = (id) => {
   // loading/error view when a slow navigation is abandoned.
   if (S.pendingViewScroll?.view !== S.view) S.viewScroll.set(S.view, window.scrollY);
   if (S.view === "live") teardownLive();
-  if (S.view === "history") stopHistoryThumbWork();
+  if (S.view === "history") { stopHistoryThumbWork(); stopHistoryStoryboards(); }
   S.view = id;
   S.pendingViewScroll = { view: id, top: S.viewScroll.get(id) ?? 0 };
   // A new tab title must not leave the old tab's mutation controls clickable.

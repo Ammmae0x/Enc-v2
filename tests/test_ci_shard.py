@@ -103,3 +103,74 @@ def test_first_shard_overhead_loaded_from_timing_plan(tmp_path):
     p.write_text(json.dumps({"modules": modules, "first_shard_overhead_seconds": 6}), encoding="utf-8")
     assert load_timing_plan(p) == (modules, 6.0)
     assert load_timings(p) == modules
+
+
+def test_discover_file_counts_includes_new_and_nested_modules(tmp_path):
+    from scripts.ci_shard import discover_file_counts, partition_counts
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "nested").mkdir()
+    (tests / "test_known.py").touch()
+    (tests / "nested" / "test_new.py").touch()
+    (tests / "another_test.py").touch()
+    (tests / "helper.py").touch()
+    timing = {"tests/test_known.py": {"tests": 3, "seconds": 0.5}, "tests/test_removed.py": {"tests": 10, "seconds": 1}}
+    counts = discover_file_counts(tmp_path, timing)
+    assert set(counts) == {"tests/test_known.py", "tests/nested/test_new.py", "tests/another_test.py"}
+    assert counts["tests/test_known.py"] == 3
+    groups = partition_counts(counts, 7, timing, first_shard_overhead=10)
+    assert Counter(m for group in groups for m in group) == Counter(counts.keys())
+
+
+def test_scoped_collection_keeps_unknown_paths_for_full_audit(tmp_path):
+    groups = [{"tests/test_first.py"}, {"tests/test_second.py"}]
+    full = ShardPlugin(1, 2, file_groups=groups, root=tmp_path)
+    scoped = ShardPlugin(2, 2, file_groups=groups, root=tmp_path)
+    assert full.pytest_ignore_collect(tmp_path / "tests/test_second.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_first.py", None) is True
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_second.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests/test_unplanned.py", None) is None
+    assert scoped.pytest_ignore_collect(tmp_path / "tests", None) is None
+
+
+def test_full_discovery_audit_fails_closed_on_unplanned_collected_module(tmp_path):
+    from types import SimpleNamespace
+
+    plugin = ShardPlugin(1, 2, file_groups=[{"tests/test_known.py"}, set()], root=tmp_path)
+    items = [SimpleNamespace(nodeid="tests/test_unplanned.py::test_case")]
+    with pytest.raises(pytest.exit.Exception, match="outside the shard plan"):
+        plugin.pytest_collection_modifyitems(None, items)
+
+
+def test_paired_runner_accounts_for_strict_suite_on_both_partitions():
+    from scripts.ci_shard import module_costs, partition_counts
+
+    counts = Counter({f"tests/test_{i:02d}.py": 1 for i in range(140)})
+    timings = {m: {"tests": 1, "seconds": 2.0} for m in counts}
+    weights = module_costs(counts, timings)
+    old = partition_counts(counts, 14, timings, first_shard_overhead=19)
+    new = partition_counts(counts, 14, timings, first_shard_overhead=19, second_shard_overhead=7.5)
+
+    def actual_peak(groups):
+        return max(sum(weights[m] for m in group) + (19 if i == 0 else 7.5 if i == 1 else 0)
+                   for i, group in enumerate(groups))
+
+    assert actual_peak(new) < actual_peak(old)
+    assert Counter(m for group in new for m in group) == Counter(counts.keys())
+    assert new == partition_counts(Counter(dict(reversed(list(counts.items())))), 14, timings,
+                                   first_shard_overhead=19, second_shard_overhead=7.5)
+
+
+
+def test_four_partitions_with_large_fixed_audit_work_all_run_nonempty():
+    from scripts.ci_shard import partition_counts
+
+    counts = Counter({f"tests/test_{i:03d}.py": 1 for i in range(112)})
+    timings = {m: {"tests": 1, "seconds": 0.5} for m in counts}
+    groups = partition_counts(counts, 28, timings, first_shard_overhead=20,
+                             second_shard_overhead=8, first_runner_workers=4)
+    assert len(groups) == 28 and all(groups)
+    assert Counter(m for group in groups for m in group) == Counter(counts.keys())
+    assert groups == partition_counts(Counter(dict(reversed(list(counts.items())))), 28, timings,
+                                      first_shard_overhead=20, second_shard_overhead=8, first_runner_workers=4)

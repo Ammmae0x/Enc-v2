@@ -59,7 +59,9 @@ async def _record_gallery_timeline_outcome(
                 "gallery",
                 detail=outcome,
                 meta={"gallery_outcome": outcome},
-                persist=False,
+                # Gallery runs after the confirmed delivery write. Save its
+                # receipt now, rather than relying on a future job/shutdown.
+                persist=True,
             )
     except Exception as exc:  # noqa: BLE001
         LOGS.debug("[job_timeline] gallery outcome hook skipped: %s", exc)

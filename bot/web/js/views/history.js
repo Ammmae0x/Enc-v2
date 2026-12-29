@@ -25,6 +25,13 @@ async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
  toast(`Exported ${count} row(s) to CSV`, "ok");
 }
 const HISTORY_TABLE_SIGNATURES = new WeakMap();
+const HISTORY_STORYBOARDS = new WeakMap();
+function stopHistoryStoryboards(table = $("view-root").querySelector(".history-table")) {
+ const controllers = table && HISTORY_STORYBOARDS.get(table);
+ if (!controllers) return;
+ for (const controller of controllers.values()) controller.dispose();
+ HISTORY_STORYBOARDS.delete(table);
+}
 const HISTORY_PAGER_STATE = new WeakMap();
 const HISTORY_EXPORT_STATE = new WeakMap();
 function renderHistory(d) {
@@ -180,6 +187,8 @@ function renderHistory(d) {
  const rowSignature = JSON.stringify([items, d.job_timeline_enabled === true, d.storyboard_enabled === true]);
  const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
   && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
+ const priorStoryboards = oldTable && HISTORY_STORYBOARDS.get(oldTable);
+ const nextStoryboards = new Map();
  const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
   const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
   if (thumbKeys[idx]) tr.dataset.historyRow = thumbKeys[idx];
@@ -188,7 +197,15 @@ function renderHistory(d) {
    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
    if (d.job_timeline_enabled === true) tags.append(btn("Timeline", () => openTimelineModal(r.history_id, r), "btn xs ghost"));
    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
-   if (d.storyboard_enabled === true) attachStoryboardHover(nm, r.history_id, tags);
+   if (d.storyboard_enabled === true) {
+    const key = JSON.stringify([thumbKeys[idx], r.history_id, r.timestamp]);
+    const previous = viewport && priorStoryboards?.get(key);
+    if (previous?.isPinned()) {
+     previous.mount(nm, tags);
+     priorStoryboards.delete(key);
+     nextStoryboards.set(key, previous);
+    } else nextStoryboards.set(key, attachStoryboardHover(nm, r.history_id, tags));
+   }
   }
   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
@@ -205,7 +222,9 @@ function renderHistory(d) {
    historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
   return tr;
  })) : el("div", "empty-state", "No encode history matches the selected filters.");
+ if (!reuseTable) stopHistoryStoryboards(oldTable);
  if (items.length && !reuseTable) {
+  if (nextStoryboards.size) HISTORY_STORYBOARDS.set(tbl, nextStoryboards);
   tbl.classList.add("history-table");
   tbl.dataset.historyViewport = viewportKey;
   HISTORY_TABLE_SIGNATURES.set(tbl, rowSignature);
@@ -321,10 +340,17 @@ async function openTimelineModal(jobId, historyResult = null) {
   try {
    const snap = await reqSnapshot("/api/timelines?job_id=" + encodeURIComponent(jobId), controller.signal);
    if (closed || controller.signal.aborted) return;
+   if (!snap || !Array.isArray(snap.items)) throw new Error("Could not load timeline.");
+   if (snap.available === false) throw new Error("Timeline storage is temporarily unavailable. Try again.");
    body.replaceChildren();
-   const item = (snap.items || []).find((r) => r.job_id === jobId || r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId)));
+   // Retained delivery is stronger evidence than legacy link metadata.
+   // Old metadata can be missing or stale even though the receipt remains.
+   const item = snap.items.find(r => r?.job_id === jobId)
+    || snap.items.find(r => Array.isArray(r?.events) && r.events.some(ev => ev?.stage === "delivered" && ev.history_id === jobId))
+    || snap.items.find(r => r && (r.meta?.history_id === jobId || (Array.isArray(r.meta?.history_ids) && r.meta.history_ids.includes(jobId))));
    if (!item) {
-    body.append(el("p", "kpi-meta", snap.enabled ? "No timeline recorded for this job." : "Timeline recording is off (enable job_timeline_enabled)."));
+    body.append(el("p", "kpi-meta", snap.enabled ? "No retained timeline for this job yet." : "Timeline recording is off (enable job_timeline_enabled)."));
+    if (snap.enabled) body.append(btn("Retry", load, "btn sm"));
     return dialog;
    }
    // Only confirmed delivery events carry an exact History identity.
@@ -333,9 +359,60 @@ async function openTimelineModal(jobId, historyResult = null) {
    const result = historyResult?.history_id === jobId ? historyResult : null;
    const linkedResult = Boolean(result || item.job_id !== jobId);
    let wholeJob = !linkedResult;
-   const events = Array.isArray(item.events) ? item.events : [];
+   const events = Array.isArray(item.events) ? item.events.filter(ev => ev && typeof ev.stage === "string") : [];
+   const eventTime = value => {
+    const text = typeof value === "string" ? value.trim() : "";
+    const seconds = typeof value === "number" ? value
+     : /^\d+(?:\.\d+)?$/.test(text) ? Number(text)
+     : /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(text) ? Date.parse(text) / 1000 : NaN;
+    return Number.isFinite(seconds) && seconds > 0 && Number.isFinite(new Date(seconds * 1000).getTime()) ? seconds : null;
+   };
+   const times = events.map(event => ({event, time: eventTime(event.ts)}));
+   const chronological = times.every(entry => entry.time !== null);
+   // Direct observations may be appended late by overlapping pipeline
+   // stages. Sort only when every timestamp is known; otherwise preserve
+   // recorded order rather than inventing positions for unknown events.
+   const ordered = chronological ? times.slice().sort((a, b) => a.time - b.time).map(entry => entry.event) : events;
+   const durationText = value => {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0 || ms > Number.MAX_SAFE_INTEGER) return "—";
+    if (ms < 1000) return ms + "ms";
+    const rounded = Math.round(ms);
+    const seconds = (rounded % 60000) / 1000;
+    const minutes = Math.floor(rounded / 60000) % 60;
+    const hours = Math.floor(rounded / 3600000);
+    return (hours ? hours + "h " + minutes + "m " : minutes ? minutes + "m " : "") + seconds + "s";
+   };
+   // Gallery receipts are job-level, and each event has its own outcome.
+   // A later result's metadata must never relabel an earlier gallery event.
+   const galleryOutcomes = new Map([
+    ["sent", ["ok", "Gallery sent"]],
+    ["degraded", ["warn", "Gallery sent (low-memory mode)"]],
+    ["skipped:quiet_mode", ["info", "Skipped: quiet mode"]],
+    ["skipped:missing_output", ["warn", "Skipped: output unavailable"]],
+    ["skipped:ram_gate_deferred", ["warn", "Skipped: memory pressure"]],
+    ["failed:empty_extraction", ["crit", "Failed: no screenshots"]],
+    ["failed:upload_failed", ["crit", "Failed: gallery upload"]],
+    ["failed:exception", ["crit", "Failed: gallery processing"]],
+   ]);
    const appendEvent = ev => {
-    body.append(el("div", "timeline-row", `${ev.stage} · ${ev.duration_ms ?? "—"}ms · RAM ${ev.peak_ram_mb ?? "—"}MB · ${ev.avg_fps ?? "—"} fps ${ev.ffmpeg_args_hash ? "[" + ev.ffmpeg_args_hash + "]" : ""}`));
+    const metric = (value, unit) => {
+     if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return "—";
+     return Number.isFinite(Number(value)) && Number(value) >= 0 ? value + unit : "—";
+    };
+    const timestamp = eventTime(ev.ts);
+    const when = timestamp === null ? " · Timestamp unavailable" : " · " + fmtTime(timestamp, true);
+    // Only display the fixed diagnostic labels produced by confirmed stages.
+    const receipt = ["Fresh input acquired", "Cached input reused", "Downloaded checkpoint reused", "Final output validation passed"].includes(ev.detail)
+     ? " · " + ev.detail : "";
+    const row = el("div", "timeline-row");
+    row.append(el("div", "timeline-metrics", `${ev.stage} · ${durationText(ev.duration_ms)} · RAM ${metric(ev.peak_ram_mb, "MB")} · ${metric(ev.avg_fps, " fps")}${ev.ffmpeg_args_hash ? " [" + ev.ffmpeg_args_hash + "]" : ""}${when}${receipt}`));
+    if (ev.stage === "gallery") {
+     const [tone, label] = galleryOutcomes.get(ev.detail) || ["info", "Gallery outcome unknown"];
+     row.append(el("span", "pill " + tone, label));
+    }
+    body.append(row);
    };
    function renderScope() {
     body.replaceChildren();
@@ -352,14 +429,17 @@ async function openTimelineModal(jobId, historyResult = null) {
       const meta = [result.preset ? "Preset " + result.preset : "", result.crf != null ? "CRF " + result.crf : ""].filter(Boolean);
       if (meta.length) body.append(el("p", "kpi-meta", meta.join(" · ")));
      }
-     const delivery = events.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
+     const delivery = ordered.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
      if (delivery.length) delivery.forEach(appendEvent);
      else body.append(el("p", "kpi-meta", "This result's delivery event is no longer retained or was not recorded."));
      body.append(el("p", "kpi-meta", "Other stages are recorded at job level and may belong to another output."));
      return;
     }
     body.append(el("strong", "", "Whole job · all retained stages"));
-    events.forEach(appendEvent);
+    if (ordered.length) {
+     body.append(el("p", "kpi-meta", chronological ? "Chronological order · local time" : "Recorded order · some timestamps unavailable"));
+     ordered.forEach(appendEvent);
+    } else body.append(el("p", "kpi-meta", "No retained stage events for this job."));
     const replayPreset = el("input"); replayPreset.placeholder = item.meta?.preset || "preset";
     const replayCrf = el("input"); replayCrf.placeholder = item.meta?.crf != null ? String(item.meta.crf) : "crf";
     const replayBtn = btn("Replay with Preset/CRF", async () => {
@@ -457,22 +537,74 @@ async function openWrappedModal(period = "weekly") {
 
 function attachStoryboardHover(targetEl, historyId, actions = null) {
  if (!targetEl || !historyId) return;
- let strip = null, pinned = false;
+ let strip = null, pinned = false, shown = false, state = "idle", notice = null, deadline = null;
+ const clearDeadline = () => {
+  if (deadline !== null) clearTimeout(deadline);
+  deadline = null;
+ };
+ const updateNotice = () => {
+  notice?.remove();
+  notice = null;
+  if (!shown || state === "loaded" || state === "idle") return;
+  notice = el("div", "storyboard-notice");
+  const failed = state === "error";
+  const message = el("p", "kpi-meta", failed ? "Could not load storyboard." : "Loading storyboard…");
+  message.setAttribute("role", failed ? "alert" : "status");
+  notice.append(message);
+  if (failed) notice.append(btn("Retry storyboard", show, "btn xs"));
+  targetEl.append(notice);
+ };
  const show = () => {
+  if (!targetEl) return;
+  shown = true;
   if (!strip) {
-   strip = el("img", "storyboard-strip");
-   strip.src = `/api/history/storyboard/${encodeURIComponent(historyId)}`;
-   strip.alt = "History storyboard strip";
-   strip.loading = "lazy";
+   const img = el("img", "storyboard-strip");
+   strip = img;
+   state = "loading";
+   img.alt = "History storyboard strip";
+   img.loading = "lazy";
+   img.addEventListener("load", () => {
+    if (strip !== img) return;
+    clearDeadline();
+    state = "loaded";
+    updateNotice();
+   }, {once:true});
+   img.addEventListener("error", () => {
+    if (strip !== img) return;
+    clearDeadline();
+    img.remove();
+    strip = null;
+    state = "error";
+    updateNotice();
+   }, {once:true});
+   targetEl.append(img);
+   img.src = `/api/history/storyboard/${encodeURIComponent(historyId)}`;
   }
-  if (!strip.parentNode) targetEl.append(strip);
+  if (strip && !strip.parentNode) targetEl.append(strip);
+  if (strip && state === "loading" && deadline === null) {
+   const pending = strip;
+   deadline = setTimeout(() => {
+    if (!shown || strip !== pending || state !== "loading") return;
+    deadline = null;
+    strip = null;
+    pending.removeAttribute("src");
+    pending.remove();
+    state = "error";
+    updateNotice();
+   }, 20000);
+  }
+  updateNotice();
   toggle?.setAttribute("aria-expanded", "true");
  };
  const hide = () => {
+  shown = false;
+  clearDeadline();
   if (strip && strip.parentNode) strip.remove();
+  updateNotice();
   toggle?.setAttribute("aria-expanded", "false");
  };
  const toggle = actions ? btn("Storyboard", () => {
+  if (!targetEl) return;
   pinned = !pinned;
   toggle.setAttribute("aria-pressed", String(pinned));
   if (pinned) show();
@@ -481,14 +613,31 @@ function attachStoryboardHover(targetEl, historyId, actions = null) {
  if (toggle) {
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-pressed", "false");
-  actions.append(toggle);
  }
- // Touch has no persistent hover. Only explicit activation should reveal a
- // strip on a phone; keyboard users can use the same native button.
- targetEl.addEventListener("pointerenter", event => {
-  if (event?.pointerType !== "touch") show();
- });
- targetEl.addEventListener("pointerleave", () => { if (!pinned) hide(); });
+ const mount = (nextTarget, nextActions) => {
+  targetEl = nextTarget;
+  if (toggle) nextActions.append(toggle);
+  // Move the existing image and deadline together; no fresh request is
+  // needed when an unrelated completion changes the visible History page.
+  if (shown && strip) targetEl.append(strip);
+  updateNotice();
+  // Ignore pointer events from an old cell after the controller moves.
+  nextTarget.addEventListener("pointerenter", event => {
+   if (targetEl === nextTarget && event?.pointerType !== "touch") show();
+  });
+  nextTarget.addEventListener("pointerleave", () => {
+   if (targetEl === nextTarget && !pinned) hide();
+  });
+ };
+ const dispose = () => {
+  hide();
+  const oldStrip = strip;
+  strip = null;
+  if (oldStrip) oldStrip.removeAttribute("src");
+  targetEl = null;
+ };
+ mount(targetEl, actions);
+ return { isPinned: () => pinned, mount, dispose };
 }
 
-export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover };
+export { parseExportedMediaList, previewExportedMediaList, downloadLink, HISTORY_THUMB_TILES, HISTORY_THUMB_TILE_LIMIT, WATCH_POSITIONS, WATCH_POSITION_LIMIT, HISTORY_THUMB_PENDING, HISTORY_THUMB_ENTRIES, historyThumbObserver, activeHistoryThumb, historyWatchCount, pumpHistoryThumbs, releaseHistoryThumb, observeHistoryThumb, disposeHistoryThumb, interruptHistoryThumb, stopHistoryThumbWork, pruneHistoryThumbTiles, historyThumb, watch, exportHistoryCsv, HISTORY_TABLE_SIGNATURES, renderHistory, openTimelineModal, openWrappedModal, attachStoryboardHover, stopHistoryStoryboards };

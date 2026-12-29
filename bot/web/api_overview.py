@@ -289,11 +289,16 @@ def overview():
         transfer = dict(foreground_download) if foreground_download is not None else facade._transfer_wait_state(download_slot)
         if transfer.get("total_bytes") is None and facade._compatible_expected_bytes(transfer, download_total):
             transfer["total_bytes"] = download_total
+        # A legacy restored metadata row can be opaque. Its preset is
+        # unknown, but the actual transfer and other dashboard data remain valid.
+        meta_map = getattr(facade._bot, "queue_meta", None)
+        row = meta_map.get(current.job.queue_id) if isinstance(meta_map, dict) else None
+        preset = row.get("preset") if isinstance(row, dict) else None
         active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
                       elapsed_seconds=int(facade.time.time() - (current.job.sdt or facade.time.time())),
                       speed=transfer.get("speed"),
-                      preset=(facade._bot.queue_meta.get(current.job.queue_id) or {}).get("preset"),
+                      preset=preset if isinstance(preset, str) else None,
                       is_paused=False, fps=None, bitrate=None, input_mb=None, est_output_mb=None)
         if download_name and not active.get("display_name"):
             active["display_name"] = download_name
@@ -324,7 +329,7 @@ def overview():
             "name": active_pre["name"],
             "summary": active_pre["summary"],
         },
-        "quarantine_count": len(facade.quarantine_utils.held_rows()),
+        "quarantine_count": facade.quarantine_utils.held_count(),
         "error_ring_count": len(facade.log_utils.get_recent_error_logs(limit=100)),
         "uptime_seconds": round(max(0.0, facade.time.time() - facade.botStartTime), 1),
         "stages": stages,

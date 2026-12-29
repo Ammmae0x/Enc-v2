@@ -42,10 +42,15 @@ def job_host(entry, meta):
 
 
 def cost(meta):
-    from bot.utils.history_utils import bucket_seconds
-
     seconds = number(meta.get("media_seconds"))
     size = number(meta.get("size_bytes"))
+    # A timing bucket needs duration or bytes to estimate work. Leave unknown
+    # jobs at infinity without re-reading history for every incomplete row.
+    if not seconds and not size:
+        return math.inf
+
+    from bot.utils.history_utils import bucket_seconds
+
     measured = bucket_seconds(
         seconds, size, meta.get("vcodec") or meta.get("codec"), meta.get("height"),
         preset=meta.get("preset"),

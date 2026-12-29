@@ -45,6 +45,11 @@ pub enum Action {
     FailTransient {
         key: String,
     },
+    RetryAs {
+        key: String,
+        revision: i64,
+        metadata: String,
+    },
     RetryTransient {
         keys: Vec<String>,
     },
@@ -475,6 +480,29 @@ impl Action {
                 copy_epoch(c, old, h).await?;
                 remove(c, &h.epoch, key).await?;
                 sqlx::query("DELETE FROM records WHERE epoch IN (SELECT epoch FROM undo) AND bucket='queue' AND key=?").bind(key).execute(c).await?;
+                return Ok(true);
+            }
+            RetryAs {
+                key,
+                revision,
+                metadata,
+            } => {
+                ensure!(
+                    *revision == old.generation
+                        && metadata.len() <= 65536
+                        && !ctrl.owns(key)
+                        && !ctrl.quarantine.contains_key(key),
+                    "stale retry"
+                );
+                let record = ctrl.transient.remove(key).context("expired failure")?;
+                let entry = super::admission::Entry {
+                    key: key.clone(),
+                    entry: record["job_entry"].as_str().context("entry")?.into(),
+                    metadata: Some(metadata.clone()),
+                    batch: None,
+                };
+                copy_epoch(c, old, h).await?;
+                insert_admission(c, &h.epoch, &old.control, &entry).await?;
                 return Ok(true);
             }
             RetryTransient { keys } => {

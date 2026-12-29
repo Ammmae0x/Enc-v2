@@ -359,6 +359,34 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.downcast_ref::<Retry>().unwrap().0, 3);
         server.abort();
+        // Reopen the receipt store with no server and no usable Telegram RPC.
+        struct Never;
+        impl crate::telegram::Transport for Never {
+            async fn call(&self, _: crate::telegram::Request) -> Result<i32> {
+                panic!("replayed a completed transfer")
+            }
+        }
+        store.checkpoint().await?;
+        drop(store);
+        let reopened = crate::session::BotSession::open(&dir.path().join("test")).await?;
+        let replay = Coordinator {
+            store: &reopened,
+            transport: &Never,
+        };
+        let mut cached = replay
+            .send_receipts("dual", &path, &targets, &token)
+            .await?;
+        ensure!(cached.pop().unwrap()? == Delivered::Turbo(result.clone()));
+        ensure!(cached.pop().unwrap()? == Delivered::Telegram { message: 99 });
+        let mut changed = replay
+            .send_receipts(
+                "dual",
+                &path,
+                &[Destination::Turbo("fixture-credential", Some(13))],
+                &token,
+            )
+            .await?;
+        ensure!(changed.pop().unwrap().is_err());
         Ok(())
     }
 }

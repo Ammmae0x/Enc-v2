@@ -186,7 +186,10 @@ async fn main() -> Result<()> {
         };
         if let Some(data) = line.strip_prefix("callback ") {
             let reply = effects.button(&mut db, &web, &mut admin, 101, data).await;
-            println!("{}", json!({"reply":reply.ok().flatten()}));
+            println!(
+                "{}",
+                json!({"reply":reply.ok().flatten(),"panel":admin.take_panel()?})
+            );
             continue;
         }
         if let Some(text) = line.strip_prefix("telegram ") {
@@ -194,7 +197,7 @@ async fn main() -> Result<()> {
             println!(
                 "{}",
                 match reply {
-                    Ok(Some(reply)) => json!({"reply":reply}),
+                    Ok(Some(reply)) => json!({"reply":reply,"panel":admin.take_panel()?}),
                     Ok(None) => json!({"error":"unimplemented"}),
                     Err(_) => json!({"error":"rejected"}),
                 }

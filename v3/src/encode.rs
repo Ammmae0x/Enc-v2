@@ -129,6 +129,42 @@ pub async fn execute_observed(
     let input = File::open(dir.join("input"))?;
     let pre = probe(dir, "input", &mut gov).await.context("input probe")?;
     let source = video(&pre)?;
+    if options.is_some_and(|o| o["copy_only"] == true && o["optional_probe"] != true) {
+        let mut cmd = command(dir, "ffmpeg");
+        cmd.args([
+            "-nostdin",
+            "-n",
+            "-i",
+            "input",
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-movflags",
+            "+faststart",
+            "-progress",
+            "pipe:1",
+            "output.mp4",
+        ]);
+        run_monitored(&mut cmd, &input, &mut gov, media.map(|m| (m, dir, 0.))).await?;
+        let post = probe(dir, "output.mp4", &mut gov).await?;
+        ensure!(video(&post)?["codec_name"] == source["codec_name"]);
+        if let Some(m) = media {
+            m.completed(
+                dir,
+                post["format"]["duration"]
+                    .as_str()
+                    .context("duration")?
+                    .parse()?,
+                0.,
+            )?
+        }
+        return Ok(json!({"mode":"copy","output":post}));
+    }
     let studio = options
         .map(|options| {
             let mut settings = options
@@ -513,6 +549,32 @@ pub async fn execute_observed(
     }
     Ok(json!({"plan":p,"probe":post,"encode_ms":elapsed,"total_ms":start.elapsed().as_millis()}))
 }
+pub(crate) async fn streams(dir: &Path) -> Result<Vec<(u8, String)>> {
+    let info = probe(dir, "input", &mut Governor::default()).await?;
+    let streams = info["streams"].as_array().context("streams")?;
+    ensure!((1..=64).contains(&streams.len()));
+    streams
+        .iter()
+        .filter(|s| {
+            matches!(
+                s["codec_type"].as_str(),
+                Some("audio" | "video" | "subtitle")
+            )
+        })
+        .map(|s| {
+            let n = u8::try_from(s["index"].as_u64().context("index")?)?;
+            ensure!(n < 64);
+            Ok((
+                n,
+                format!(
+                    "{} {}",
+                    s["codec_type"].as_str().unwrap(),
+                    s["codec_name"].as_str().unwrap_or("unknown")
+                ),
+            ))
+        })
+        .collect()
+}
 pub(crate) async fn duration(root: &Path) -> Result<f64> {
     let doc = probe(root, "input", &mut Governor::default()).await?;
     let value = doc["format"]["duration"]
@@ -582,6 +644,12 @@ pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
                 28
             }));
     }
+    if meta["skip"] == "copy" {
+        opts.insert("copy_only".into(), json!(true));
+    }
+    if let Some(crf) = meta["retry_crf"].as_u64() {
+        opts.insert("crf".into(), json!(crf));
+    }
     for key in ["watermark_text", "mux_args"] {
         if !meta[key].is_null() {
             opts.insert(key.into(), meta[key].clone());
@@ -626,7 +694,9 @@ pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
     };
     let crf = opts["crf"].as_u64().unwrap_or(24);
     let height = opts["height"].as_u64().unwrap_or(720);
-    ensure!(crf <= 51 && (2..=8192).contains(&height));
+    ensure!(
+        crf <= if matches!(codec, Codec::Av1) { 63 } else { 51 } && (2..=8192).contains(&height)
+    );
     Ok((
         Recipe {
             codec,

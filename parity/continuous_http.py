@@ -208,10 +208,22 @@ try:
     assert "fixture" in send("callback qpage_1")["reply"]
     assert "Disk free" in send("callback hlth_ref")["reply"]
     assert "fixture" in send("telegram /qfilter_m1 fixture")["reply"]
-    assert request("POST", "/api/settings", {"auto_crop": True})["values"]["auto_crop"]
+    defaults = json.loads((root / "milestone3/settings.json").read_text())["values"]
+    patch = {
+        name: not value if isinstance(value, bool) else value
+        for name, value in defaults.items()
+    }
+    patch["auto_crop"] = True
+    applied = request("POST", "/api/settings", patch)["values"]
+    assert all(applied[name] == value for name, value in patch.items())
+    request(
+        "POST", "/api/settings", {"auto_crop": False, "invalid_fixture": True}, want=400
+    )
     assert send("rehydrate")["restored"] >= 5
     assert request("GET", "/api/overview")["queue_size"] == 6
-    assert request("GET", "/api/settings")["values"]["auto_crop"]
+    restored = request("GET", "/api/settings")["values"]
+    assert all(restored[name] == value for name, value in patch.items())
+    print(f"{len(patch)} dashboard settings round-tripped through Mongo")
     assert request("GET", "/api/overview")["paused"]
     print(
         "Durable review, one-time execution, backup/restore, Telegram permissions and pause, and Mongo hydration passed"

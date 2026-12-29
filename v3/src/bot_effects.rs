@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Effects {
     dispatch: Dispatch,
+    pub(crate) transfers: crate::interactions::Transfers,
     owner: i64,
     suffix: String,
 }
@@ -31,6 +32,7 @@ fn unix() -> f64 {
 impl Effects {
     pub fn new(suffix: &str, bot: &str, owner: i64) -> Self {
         Self {
+            transfers: Default::default(),
             dispatch: Dispatch::new(suffix, bot),
             owner,
             suffix: suffix.into(),
@@ -323,6 +325,13 @@ impl Effects {
         }
     }
 
+    /// May be called from the control lane while a file RPC holds the actor.
+    pub fn cancel_transfer(&self, sender: i64, data: &str) -> Option<bool> {
+        if sender != self.owner || data.len() > 64 {
+            return None;
+        }
+        self.transfers.cancel(data)
+    }
     pub async fn button(
         &self,
         db: &mut State,
@@ -334,6 +343,23 @@ impl Effects {
         if sender != self.owner || self.dispatch.callback(data).is_none() {
             return Ok(None);
         }
+        if let Some(done) = self.cancel_transfer(sender, data) {
+            return Ok(Some(
+                if done {
+                    "Cancellation requested."
+                } else {
+                    "Already cancelled."
+                }
+                .into(),
+            ));
+        }
+        let raw = admin.ui.resolve(data)?;
+        let canonical = if let Some(id) = raw.strip_prefix("skip").filter(|id| id.len() == 32) {
+            format!("skip:{id}")
+        } else {
+            raw
+        };
+        let data = canonical.as_str();
         if let Some(rest) = data.strip_prefix("web_") {
             let (decision, id) = rest.split_once('_').context("missing challenge")?;
             ensure!(matches!(decision, "yes" | "no"));
@@ -419,6 +445,7 @@ impl Effects {
                         let transfer = crate::bot_media::Transfer {
                             transport,
                             peer,
+                            registry: &self.transfers,
                             reply: message.reply_to_message_id(),
                         };
                         let mut a = crate::bot_actions::Actions {
@@ -478,7 +505,7 @@ impl Effects {
                 };
                 let mut reply = reply;
                 reply.truncate(reply.floor_char_boundary(4096));
-                let panel = std::mem::take(&mut admin.panel);
+                let panel = admin.take_panel()?;
                 transport
                     .call(if panel.is_empty() {
                         Request::Text(peer, reply)
@@ -493,11 +520,31 @@ impl Effects {
                 let Ok(data) = std::str::from_utf8(query.data()) else {
                     return Ok(false);
                 };
-                let reply = if sender == self.owner
-                    && matches!(
-                        data,
-                        "pre_x" | "cfg_close" | "dsk_x" | "fail_x" | "qm_close" | "crfd"
-                    ) {
+                if sender != self.owner {
+                    return Ok(false);
+                }
+                let reply = if let Some(token) = data.strip_prefix("trk_m_") {
+                    let crate::interactions::Item::Tracks(tracks) = admin.ui.get(token)? else {
+                        anyhow::bail!("wrong picker")
+                    };
+                    let peer = PeerRef {
+                        id: query.peer_id(),
+                        auth: Default::default(),
+                    };
+                    ensure!(peer.id.bot_api_dialog_id() == Some(tracks.src.chat));
+                    let transfer = crate::bot_media::Transfer {
+                        transport,
+                        peer,
+                        registry: &self.transfers,
+                        reply: Some(tracks.src.message),
+                    };
+                    transfer.remux(&tracks).await?;
+                    admin.ui.remove(token);
+                    Some("Remux delivered.".into())
+                } else if matches!(
+                    data,
+                    "pre_x" | "cfg_close" | "dsk_x" | "fail_x" | "qm_close" | "crfd"
+                ) {
                     let grammers_tl_types::enums::Update::BotCallbackQuery(ref q) = query.raw
                     else {
                         return Ok(false);
@@ -525,7 +572,7 @@ impl Effects {
                                     auth: Default::default(),
                                 },
                                 text.clone(),
-                                std::mem::take(&mut admin.panel),
+                                admin.take_panel()?,
                             ))
                             .await?;
                     }

@@ -34,6 +34,7 @@ struct Review {
 
 #[derive(Default)]
 pub struct QueueAdmin {
+    pub(crate) ui: crate::interactions::Sessions,
     pub(crate) pending: Option<crate::bot_buttons::Pending>,
     pub(crate) panel: Vec<(String, String)>,
     pub shutdown: Option<bool>,

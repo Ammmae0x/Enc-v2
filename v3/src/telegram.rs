@@ -70,6 +70,7 @@ pub enum Request {
     Download {
         peer: PeerRef,
         message: i32,
+        stop: tokio_util::sync::CancellationToken,
         destination: PathBuf,
         limit: usize,
     },
@@ -417,6 +418,7 @@ impl Transport for Telegram {
                     peer,
                     message,
                     destination,
+                    stop,
                     limit,
                 } => {
                     let messages = c
@@ -438,15 +440,14 @@ impl Transport for Telegram {
                         .ok_or_else(|| anyhow::anyhow!("missing workspace"))?;
                     let staging = tempfile::NamedTempFile::new_in(parent)?;
                     let mut output = tokio::fs::File::from_std(staging.reopen()?);
-                    crate::telegram_media::download(
+                    tokio::select!{biased; _=stop.cancelled()=>anyhow::bail!("download cancelled"),r=crate::telegram_media::download(
                         &c,
                         peer,
                         message,
                         document,
                         limit,
                         &mut output,
-                    )
-                    .await?;
+                    )=>r?,};
                     output.sync_all().await?;
                     drop(output);
                     staging

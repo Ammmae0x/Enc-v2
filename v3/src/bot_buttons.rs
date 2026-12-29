@@ -149,6 +149,9 @@ impl Actions<'_> {
         Ok(b.view())
     }
     pub async fn button_effect(&mut self, data: &str) -> Result<Option<String>> {
+        if let Some(reply) = self.interactive(data).await? {
+            return Ok(Some(reply));
+        }
         let (prefix, arg) = data.split_once('_').unwrap_or((data, ""));
         let (verb, rest) = arg.split_once('_').unwrap_or((arg, ""));
         let token = if matches!(prefix, "ytc" | "ar") {
@@ -328,7 +331,19 @@ impl Actions<'_> {
                     ("qm", "sel") => {
                         return Ok(Some(format!("#{} {} • {}", r.position, r.name, r.preset)));
                     }
-                    ("qm", "pre") => return Ok(Some(q.presets.join(", "))),
+                    ("qm", "pre") => {
+                        let page = tokens.next().context("page")?.parse::<u32>()?;
+                        self.admin.panel = q
+                            .presets
+                            .iter()
+                            .take(15)
+                            .map(|name| (name.clone(), format!("qm_setp_{id}_{page}_{name}")))
+                            .collect();
+                        self.admin
+                            .panel
+                            .push(("Default".into(), format!("qm_setp_{id}_{page}_-")));
+                        return Ok(Some(q.presets.join(", ")));
+                    }
                     ("qm", "setp") => {
                         tokens.next().context("page")?.parse::<usize>()?;
                         let preset = tokens.next().context("preset")?;

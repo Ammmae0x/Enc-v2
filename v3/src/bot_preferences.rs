@@ -137,7 +137,9 @@ pub fn apply(meta: &mut V, settings: &V) {
     if meta["preset"].is_null() && settings["active_preset"].is_string() {
         meta["preset"] = settings["active_preset"].clone()
     }
-    if let Some(args) = settings["mux_args"].as_array() {
+    if meta["mux_args"].is_null()
+        && let Some(args) = settings["mux_args"].as_array()
+    {
         let args = args
             .iter()
             .filter_map(V::as_str)

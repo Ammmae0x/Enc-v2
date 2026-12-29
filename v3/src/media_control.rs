@@ -1,5 +1,5 @@
 use crate::process::{Control, Group, ProcessAction};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use axum::{
     http::StatusCode as S,
     response::{IntoResponse, Response},
@@ -23,6 +23,7 @@ struct Attempt {
     workspace: PathBuf,
     group: Control,
     processed: f64,
+    defer_until: std::time::Instant,
     offset: f64,
 }
 
@@ -120,6 +121,7 @@ impl MediaControl {
             workspace: workspace.canonicalize()?,
             group: control,
             processed: 0.,
+            defer_until: std::time::Instant::now(),
             offset,
         });
         Ok(Registration {
@@ -148,6 +150,24 @@ impl MediaControl {
         state.active.clone().ok_or(S::NOT_FOUND)
     }
 
+    pub fn wait_longer(&self, id: &str) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let a = state
+            .active
+            .as_mut()
+            .filter(|a| a.id == id)
+            .context("expired attempt")?;
+        a.defer_until = std::time::Instant::now() + Duration::from_secs(300);
+        Ok(())
+    }
+    pub fn watchdog_due(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .is_some_and(|a| a.defer_until <= std::time::Instant::now())
+    }
     pub fn identify(&self) -> Value {
         json!(
             self.state

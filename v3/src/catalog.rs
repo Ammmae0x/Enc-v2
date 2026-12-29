@@ -370,3 +370,27 @@ impl Catalog {
         Ok(json!({"ok":true,"revision":q.revision}))
     }
 }
+
+#[test]
+fn frozen_settings_round_trip_and_reject_invalid_patches() {
+    let mut catalog = Catalog::default();
+    let defaults = &DEFAULTS["values"];
+    for (k, v) in defaults.as_object().unwrap() {
+        let accepted = catalog.update(&json!({(k):v})).unwrap();
+        assert_eq!(accepted["values"][k], *v);
+        if let Some(choices) = DEFAULTS["choices"][k].as_array() {
+            for choice in choices {
+                assert_eq!(
+                    catalog.update(&json!({(k):choice})).unwrap()["values"][k],
+                    *choice
+                )
+            }
+        }
+        if let Some(high) = DEFAULTS["limits"][k]["max"].as_f64() {
+            assert!(catalog.update(&json!({(k):high+1.})).is_err())
+        }
+        let before = catalog.settings();
+        assert!(catalog.update(&json!({(k):null})).is_err());
+        assert_eq!(catalog.settings(), before);
+    }
+}

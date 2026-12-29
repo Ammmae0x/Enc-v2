@@ -333,6 +333,12 @@ impl Actions<'_> {
             "preset_cmd" if args.is_empty() || args == "list" => {
                 ops::snapshot(self.db).await?.presets.join(", ")
             }
+            "preset_cmd"
+                if matches!(first, "save" | "inspect" | "delete")
+                    || first == "use" && !self.web.lock().unwrap().has_preset(rest) =>
+            {
+                self.personal_preset(first, rest).await?
+            }
             "preset_cmd" if first == "use" => self.prefs("active_preset", rest).await?,
             "preset_cmd" | "trim_cmd" | "tracks_cmd" | "ladder_cmd" | "en_rename"
             | "hardsub_cmd" => {
@@ -385,7 +391,19 @@ impl Actions<'_> {
                 }
                 safe_text(&result)
             }
-            "failed_cmd" => safe_text(&self.api("/api/quarantine", json!({})).await?["items"]),
+            "failed_cmd" => {
+                for key in head.control.transient.keys().take(4) {
+                    self.admin.retry_panel(head.generation, key.clone());
+                }
+                self.admin
+                    .panel
+                    .push(("Clear permanent".into(), "fail_clr_perm".into()));
+                format!(
+                    "{} transient failures. {}",
+                    head.control.transient.len(),
+                    safe_text(&self.api("/api/quarantine", json!({})).await?["items"])
+                )
+            }
             _ => return Ok(None),
         };
         Ok(Some(reply))

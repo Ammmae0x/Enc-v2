@@ -36,3 +36,5 @@ pub mod web;
 pub mod workflow;
 
 mod bot_buttons;
+
+mod interactions;

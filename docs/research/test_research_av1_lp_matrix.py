@@ -1,11 +1,12 @@
 """Offline checks for non-runtime LP research utility."""
 from pathlib import Path
+from decimal import Decimal
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from research_av1_lp_matrix import (
-    encode_measured, run_matrix, sha256, verify_local, video_packet_fingerprint
+    encode_measured, run_matrix, sha256, verify_local, video_packet_fingerprint, qualify_frame_records
 )
 
 class LpResearchTests(unittest.TestCase):
@@ -41,6 +42,14 @@ class LpResearchTests(unittest.TestCase):
             self.assertNotEqual(first,video_packet_fingerprint(Path('ffprobe'),Path('source'),2))
         with patch('research_av1_lp_matrix.probe_json',return_value={'packets':[dict(pts=0,size=2)]}):
             with self.assertRaises(ValueError):video_packet_fingerprint(Path('ffprobe'),Path('source'),1)
+
+    def test_reject_same_count_wrong_cadence(self):
+        expected=tuple(map(Decimal,('0','.033333','.066667')))
+        good=[b'0, 0, 0, 33, 12, hash',b'0, 33, 33, 33, 12, hash',b'0, 67, 67, 33, 12, hash']
+        self.assertTrue(qualify_frame_records(good,expected))
+        self.assertRaises(ValueError,qualify_frame_records,good[:-1],expected)
+        bad=[*good[:2],b'0, 68, 68, 33, 12, hash']
+        self.assertRaises(ValueError,qualify_frame_records,bad,expected)
 
     def test_duration_fps_bounds(self):
         p=Path('unused')

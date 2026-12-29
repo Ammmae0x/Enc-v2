@@ -186,7 +186,10 @@ impl<T: Transport + Send + Sync + 'static> Worker<T> {
                         ))
                     }
                     if let Some(secret) = &cfg.turbo {
-                        targets.push(Destination::Turbo(secret, cfg.folder))
+                        targets.push(match cfg.folder_name.as_deref() {
+                            Some(name) => Destination::TurboNamed(secret, name),
+                            None => Destination::Turbo(secret, cfg.folder),
+                        })
                     }
                     let coordinator = Coordinator {
                         store: &session,
@@ -225,8 +228,12 @@ impl<T: Transport + Send + Sync + 'static> Worker<T> {
                 )
                 .await?;
             }
-            Err(_) if ctrl.active.as_ref() == Some(&key) => {
-                eprintln!("media failed; holding for retry");
+            Err(error) if ctrl.active.as_ref() == Some(&key) => {
+                let stage = error
+                    .downcast_ref::<MediaStage>()
+                    .copied()
+                    .unwrap_or(MediaStage::Input);
+                eprintln!("media failed stage={stage:?}; holding for retry");
                 let batch:bool=sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM records WHERE epoch=? AND store='batches' AND key=?)"
                 ).bind(db.local.current().await?.epoch).bind(&key).fetch_one(&db.local.readers).await?;
@@ -253,6 +260,20 @@ impl<T: Transport + Send + Sync + 'static> Worker<T> {
             }
             enc_v3::process::drain().await;
         }
+    }
+}
+// Only these fixed labels may reach the logs. Provider errors can contain URLs.
+#[derive(Clone, Copy, Debug)]
+enum MediaStage {
+    Input,
+    Extraction,
+    Download,
+    Telegram,
+    Encode,
+}
+impl std::fmt::Display for MediaStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
     }
 }
 async fn render<T: Transport>(
@@ -282,7 +303,8 @@ async fn render<T: Transport>(
                 Path::new("milestone4/worker.py"),
                 url,
             )
-            .await?;
+            .await
+            .context(MediaStage::Extraction)?;
             ensure!(data["entries"].as_array().is_some_and(|a| a.len() == 1));
             enc_v3::ingress::fetch(
                 data["entries"][0]["url"].as_str().context("media url")?,
@@ -290,7 +312,8 @@ async fn render<T: Transport>(
                 &dest,
                 LIMIT,
             )
-            .await?;
+            .await
+            .context(MediaStage::Download)?;
         }
     } else {
         let id = plain(&serde_json::from_str(&key)?);
@@ -307,10 +330,13 @@ async fn render<T: Transport>(
             destination: dest,
             limit: LIMIT as usize,
         })
-        .await?;
+        .await
+        .context(MediaStage::Telegram)?;
     }
     Ok(Step::Rendered(
-        Render::run(root.path(), &meta, Some(&media), false).await?,
+        Render::run(root.path(), &meta, Some(&media), false)
+            .await
+            .context(MediaStage::Encode)?,
         root,
     ))
 }

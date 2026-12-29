@@ -40,6 +40,7 @@ pub struct Config {
     pub telegram: bool,
     pub turbo: Option<String>,
     pub folder: Option<u64>,
+    pub folder_name: Option<String>,
     pub mode: enc_state::queue::scheduler::Mode,
 }
 impl Config {
@@ -97,10 +98,10 @@ impl Config {
         {
             return Err("WEB_ORIGIN");
         }
-        let secret = get(&["WEB_DASHBOARD_TOKEN", "WEB_SECRET"]);
-        if secret.as_ref().is_some_and(|s| s.len() < 32) {
-            return Err("WEB_DASHBOARD_TOKEN/WEB_SECRET (32+ bytes)");
-        }
+        // V2 authenticates any nonempty, trimmed dashboard token. Never
+        // synthesize a fallback credential when no token is configured.
+        let secret = get(&["WEB_DASHBOARD_TOKEN"])
+            .or_else(|| get(&["WEB_SECRET"]).filter(|s| s.len() >= 32));
         let targets = get(&["UPLOAD_TARGETS", "UPLOAD_MODE"])
             .unwrap_or("telegram".into())
             .to_lowercase();
@@ -118,6 +119,21 @@ impl Config {
         if !telegram && turbo.is_none() {
             return Err("UPLOAD_TARGETS");
         }
+        let (folder, folder_name) = if turbo.is_none() {
+            (None, None)
+        } else if let Some(id) = get(&["TURBO_FOLDER_ID"]) {
+            (Some(id.parse().map_err(|_| "TURBO_FOLDER_ID")?), None)
+        } else if let Some(name) = get(&["TURBO_FOLDER_NAME"]) {
+            if name.len() > 255 || name.chars().any(char::is_control) {
+                return Err("TURBO_FOLDER_NAME");
+            }
+            match name.parse() {
+                Ok(id) => (Some(id), None),
+                Err(_) => (None, Some(name)),
+            }
+        } else {
+            (None, None)
+        };
         use enc_state::queue::scheduler::Mode;
         let mode = match get(&["QUEUE_MODE", "QUEUE_SCHEDULER"])
             .unwrap_or_default()
@@ -143,9 +159,8 @@ impl Config {
             telegram,
             turbo,
             mode,
-            folder: get(&["TURBO_FOLDER_ID", "TURBO_FOLDER_NAME"])
-                .map(|v| v.parse().map_err(|_| "TURBO_FOLDER_ID"))
-                .transpose()?,
+            folder,
+            folder_name,
             database: get(&["DBNAME"]).unwrap_or("ENC".into()),
             suffix: get(&["CMD_SUFFIX"]).unwrap_or_default(),
         })
@@ -207,7 +222,19 @@ pub async fn serve(
         })
         .await
 }
+fn rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        line.strip_prefix("VmRSS:")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    })
+}
+
 pub async fn run(config: Config) -> Result<()> {
+    let started = std::time::Instant::now();
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let cfg = Arc::new(config);
@@ -286,7 +313,10 @@ pub async fn run(config: Config) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut jobs = super::jobs::Worker::new(tg.clone(), session.clone(), cfg);
-    eprintln!("ready");
+    eprintln!("ready startup_ms={}", started.elapsed().as_millis());
+    let memory = tokio::time::sleep(Duration::from_secs(60));
+    tokio::pin!(memory);
+    let mut sampled = false;
     let failed = loop {
         if admin.shutdown.is_some() {
             break admin.shutdown == Some(true);
@@ -296,6 +326,10 @@ pub async fn run(config: Config) -> Result<()> {
             _=term.recv()=>break false,
             _=interrupt.recv()=>break false,
             _=&mut server=>break true,
+            _=&mut memory,if !sampled=>{
+                sampled=true;
+                if let Some(rss)=rss_kib(){eprintln!("daemon rss_kib={rss} worker_busy={}",jobs.busy())}
+            }
             result=jobs.next(),if jobs.busy()=>{
                 if jobs.advance(result,&mut db,&web,&mut admin).await.is_err(){break true}
             }
@@ -359,6 +393,28 @@ mod tests {
         assert_eq!(cfg.port, 8080);
         assert_eq!(cfg.auth, [42, -555]);
         assert!(cfg.telegram && cfg.turbo.is_some());
+        let parse = |vars: &std::collections::BTreeMap<&str, &str>| {
+            Config::load(|name| vars.get(name).map(|v| v.to_string()))
+        };
+        assert!(cfg.secret.is_none());
+        env.insert("WEB_DASHBOARD_TOKEN", " short-fixture ");
+        env.insert("TURBO_FOLDER_NAME", "Test folder");
+        let legacy = parse(&env).unwrap();
+        assert!(legacy.secret.as_deref() == Some("short-fixture"));
+        assert!(legacy.folder_name.as_deref() == Some("Test folder"));
+        env.insert("TURBO_FOLDER_ID", "17");
+        assert_eq!(parse(&env).unwrap().folder, Some(17));
+        env.insert("TURBO_FOLDER_ID", "bad");
+        assert_eq!(parse(&env).err(), Some("TURBO_FOLDER_ID"));
+        env.insert("UPLOAD_MODE", "telegram");
+        env.insert("WEB_DASHBOARD_TOKEN", "  ");
+        env.insert("WEB_SECRET", "short");
+        assert!(parse(&env).unwrap().secret.is_none());
+        env.remove("TURBO_FOLDER_ID");
+        env.insert("TURBO_FOLDER_NAME", "42");
+        env.insert("UPLOAD_MODE", "both");
+        assert_eq!(parse(&env).unwrap().folder, Some(42));
+        assert!(rss_kib().is_some_and(|n| n > 0));
         for (name, bad, expected) in [
             ("PORT", "0", "PORT"),
             ("WEB_ORIGIN", "https://secret@host", "WEB_ORIGIN"),

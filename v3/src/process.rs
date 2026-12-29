@@ -122,6 +122,8 @@ impl Group {
         let mut child = cmd
             .process_group(0)
             .env_clear()
+            // Fedora puts our pinned FFmpeg binaries outside execvp's default path.
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("LANG", "C.UTF-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -159,4 +161,23 @@ impl Group {
         }
         self.done.await?
     }
+}
+
+#[tokio::test]
+async fn child_path_includes_image_binaries_without_inheriting_secrets() -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let mut cmd = Command::new("/usr/bin/printenv");
+    cmd.env("ENC_PRIVATE_FIXTURE", "must-not-pass")
+        .args(["PATH", "ENC_PRIVATE_FIXTURE"]);
+    let mut child = Group::spawn(&mut cmd, Duration::from_secs(5))?;
+    let mut data = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut data)
+        .await?;
+    ensure!(!child.finish(false).await?.success());
+    ensure!(data.trim() == "/usr/local/bin:/usr/bin:/bin");
+    Ok(())
 }

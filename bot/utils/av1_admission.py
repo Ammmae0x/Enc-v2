@@ -272,3 +272,35 @@ def lower_measured_av1_parallelism(cmd, profile):
         return None
     result[index] = ":".join("lp=1" if item == "lp=2" else item for item in opts)
     return result
+
+
+def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
+    """Do not risk a completed encode for an optional full-length AV1 retry.
+
+    Unlike main admission this makes no queue/durability decision: callers
+    retain the already validated artifact when launching isn't safe.
+    """
+    if not isinstance(cmd, (list, tuple)) or "libsvtav1" not in cmd:
+        return cmd, None
+    if not isinstance(memory, dict):
+        return None, "AV1 quality retry skipped: memory telemetry unavailable"
+    limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
+    if (memory.get("source") != "cgroup_v2" or not memory.get("explicit_limit")
+            or type(limit) is not int or not 0 < limit <= 1024**3):
+        return cmd, None
+    available = small_cgroup_av1_headroom(memory)
+    floor = measured_scaled_av1_floor(cmd, profile)
+    if floor is None:
+        return None, "AV1 quality retry skipped: unverified encoder memory requirements"
+    if available is not None and available >= floor:
+        return cmd, None
+    if auto_tune:
+        lowered = lower_measured_av1_parallelism(cmd, profile)
+        if lowered is not None:
+            floor = measured_scaled_av1_floor(lowered, profile)
+            if available is not None and floor is not None and available >= floor:
+                return lowered, None
+    return None, (
+        f"AV1 quality retry skipped: {available // _MIB if available is not None else 'unknown'} MiB "
+        f"raw headroom; {floor // _MIB if floor is not None else 'unknown'} MiB required"
+    )

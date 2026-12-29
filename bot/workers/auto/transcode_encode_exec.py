@@ -303,6 +303,35 @@ async def _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, profile):
     return "failed"
 
 
+async def _admit_av1_quality_candidate(ctx, args, profile):
+    """Optional retry admission never retires/requeues a validated artifact."""
+    if not isinstance(args, (list, tuple)) or "libsvtav1" not in args:
+        return args
+    from bot.utils.av1_admission import optional_av1_retry_command
+    from bot.utils.telemetry import read_container_memory
+
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.decisions["quality_retry_skipped"] = "AV1 quality retry skipped: shutdown"
+        return None
+    try:
+        memory = await tc.asyncio.to_thread(
+            read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0
+        )
+    except (OSError, RuntimeError, ValueError):
+        memory = None
+    if getattr(tc._bot, "shutting_down", False):
+        ctx.decisions["quality_retry_skipped"] = "AV1 quality retry skipped: shutdown"
+        return None
+    admitted, reason = optional_av1_retry_command(
+        args, profile, memory,
+        auto_tune=getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)),
+    )
+    if admitted is None:
+        ctx.decisions["quality_retry_skipped"] = reason
+        tc.LOGS.info("[quality_guard] %s; keeping validated output", reason)
+    return admitted
+
+
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.utils.journal_utils import (
@@ -1550,9 +1579,17 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
             if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
                 async def retry_quality(args, candidate):
+                    args = await _admit_av1_quality_candidate(ctx, args, profile)
+                    if args is None:
+                        return False
                     await tc.asyncio.to_thread(record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx, out_path=ctx.out,
                                       dl_path=ctx.dl, template_hash=ctx._tpl_hash, batch_select=tc.einfo.select,
                                       source_name=ctx.name, extra={"decisions": ctx.decisions})
+                    # Check again after checkpoint I/O. Optional candidates
+                    # must not put the only retained valid output at risk.
+                    args = await _admit_av1_quality_candidate(ctx, args, profile)
+                    if args is None:
+                        return False
                     retried, *_ = await tc.execute_encode_with_fallback(
                         cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
                         sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
@@ -1579,6 +1616,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         ctx.policies.get("quality_guard_enabled")
                         and not ctx.decisions.get("retry_cancelled")
                         and not ctx.decisions.get("quality_retry")
+                        and not ctx.decisions.get("quality_retry_skipped")
                     ):
                         await quality_utils.min_ssim_guard(
                             ctx.dl,

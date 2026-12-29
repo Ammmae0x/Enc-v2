@@ -368,6 +368,10 @@ async def change(path, data):
         mode = data.get("mode")
         if mode not in ("recommend", "auto"):
             mode = "recommend"
+        codec = str(data.get("codec") or "libx265")
+        reason = adaptive_brain.unmodeled_codec_reason(codec)
+        if reason:
+            return {"ok": True, "decision": None, "reason": reason}
         decision = await asyncio.to_thread(
             adaptive_brain.decide,
             name=str(data.get("name") or "media.mkv"),
@@ -375,7 +379,7 @@ async def change(path, data):
             duration_seconds=float(data.get("duration_seconds") or 60.0),
             height=int(data.get("height") or 1080),
             width=int(data.get("width") or 0),
-            codec=str(data.get("codec") or "libx265"),
+            codec=codec,
             preset=str(data.get("preset") or ""),
             content_class=str(data.get("content_class") or "general"),
             is_hdr=bool(data.get("is_hdr", False)),

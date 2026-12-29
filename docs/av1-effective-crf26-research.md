@@ -1,0 +1,56 @@
+# AV1 against the effective CRF26 runtime reference
+
+**Offline research; not a production preset or memory-admission decision.** On December 29, 2026, after restoring V2, six successive observed encoder commands used x265 CRF26 despite the dashboard's nominal CRF28. Five used lookahead 14, one used 12. The 14-lookahead recipe had two encoder pools, one frame thread, 720p Lanczos plus hqdn3d and a 96- or 100-frame GOP. This changes the comparison from [the CRF28 Lanczos-only study](av1-current-reference-fidelity.md). Results from those two conditions must not be interchanged.
+
+## Method
+
+- Pinned FFmpeg n8.1.3 build, SVT-AV1 4.3 encoder, two lab CPU cores via taskset. No production jobs, user media, network downloads or deployment changes were involved.
+- Generated neutral 24-second H.264 1080p30 canary, source container SHA-256 `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`. All comparisons preserve all 720 normalized decoded presentation timestamps. Both codecs use the identical filter, threads and explicit GOP=96. Video only: no audio or subtitle bytes.
+- Measured encoder subprocess wall time, user+system CPU time, maximum RSS and final MKV bytes. All frames were evaluated against the same filtered source using libvmaf VMAF, float SSIM and PSNR. Count each paired frame with VMAF delta < -2, then count one-second windows whose mean VMAF decreased. A single run per recipe is exploratory, with possible host contention.
+- Peak RSS is the encoder process measurement, **not** total container RAM or a safe Railway cgroup floor.
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | Mean VMAF | Mean SSIM | Loss >2 frames | Negative VMAF 1s windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265-live-crf26 | 63.358 | 121.164 | 393,600 | 3,459,493 | 94.496984 | 0.998629 | — | — |
+| AV1-P8-Q38-T4 | 79.941 | 97.807 | 298,972 | 3,353,946 | 95.265348 | 0.998825 | 30 | 3 |
+| AV1-P9-Q39-T4 | 60.021 | 75.779 | 282,952 | 2,662,336 | 94.631280 | 0.998571 | 73 | 12 |
+| AV1-P8-Q39-T4-H3 | 95.171 | 115.437 | 295,448 | 2,390,543 | 94.667135 | 0.998688 | 55 | 12 |
+| AV1-P9-Q37-T4 | 55.641 | 72.953 | 283,076 | 3,126,442 | 94.917828 | 0.998683 | 53 | 8 |
+| AV1-P9-Q38-T4 | 48.623 | 63.498 | 282,224 | 2,873,663 | 94.758692 | 0.998618 | 71 | 12 |
+| AV1-P9-Q36-T4 | 44.511 | 59.060 | 283,072 | 3,434,733 | 95.087990 | 0.998739 | 41 | 7 |
+| AV1-P9-Q35-T4 | 52.838 | 70.234 | 285,220 | 3,800,566 | 95.250611 | 0.998794 | 32 | 3 |
+
+The most promising matched-size candidate was P9 CRF36 tune4: 29.7% less elapsed time, 51.3% less aggregate CPU, 28.1% less process peak RSS and 0.7% fewer bytes on this single input. Mean VMAF increased by 0.591 and SSIM by 0.000110, but 41/720 frames fell more than two VMAF points (minimum delta -7.067), and seven one-second VMAF windows were worse. It therefore does not yet meet strict pointwise quality equivalence. P9 CRF35 improved quality tails further but exceeded the reference size by 9.9%. P9 CRF38 was smaller and faster, but had 71 weak frames; the losses were concentrated outside the lower-contrast middle eight seconds, not at regular GOP boundaries. Repeated tests on unrelated synthetic content and longer durations must confirm any speed or fidelity improvement before adoption.
+
+## Reproduction
+
+Use an independently generated neutral H.264 source at 1920x1080 and 30fps, for example a fixed seed testsrc2 fixture with contrast variation as in the existing CRF28 study. The source hash above identifies the exact local fixture used for the table; a newly generated fixture may not be byte-identical. Use the pinned encoder and bounded thread settings:
+
+```sh
+FF=ffmpeg
+VF="scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
+/usr/bin/time -v taskset -c 0-1 "$FF" -hide_banner -nostdin -y \
+  -threads:v 2 -thread_queue_size 256 -i source.mkv -an \
+  -vf "$VF" -filter_threads 2 -pix_fmt yuv420p10le -g 96 -threads 2 \
+  -c:v libx265 -preset fast -crf 26 \
+  -x265-params 'pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0' ref.mkv
+
+/usr/bin/time -v taskset -c 0-1 "$FF" -hide_banner -nostdin -y \
+  -threads:v 2 -thread_queue_size 256 -i source.mkv -an \
+  -vf "$VF" -filter_threads 2 -pix_fmt yuv420p10le -g 96 -threads 2 \
+  -c:v libsvtav1 -preset 9 -crf 36 \
+  -svtav1-params 'lp=1:lookahead=8:hierarchical-levels=4:tune=4' candidate.mkv
+
+for name in ref candidate; do
+  taskset -c 0-1 "$FF" -hide_banner -nostdin -y -threads 2 -i "$name.mkv" \
+    -threads 2 -i source.mkv -filter_complex_threads 2 \
+    -filter_complex "[0:v]setpts=PTS-STARTPTS,format=yuv420p10le[d];[1:v]${VF},setpts=PTS-STARTPTS,format=yuv420p10le[r];[d][r]libvmaf=log_fmt=json:log_path=${name}.json:n_threads=2:n_subsample=1:feature='name=psnr|name=float_ssim'" \
+    -an -f null -
+done
+```
+
+Compare every normalized presentation timestamp from ffprobe, then pair identical frame numbers in the quality JSON. The table excludes audio; container size including audio and subtitles may differ. See [SVT-AV1 v4.3.0 parameters](https://gitlab.com/AOMediaCodec/SVT-AV1/-/blob/v4.3.0/Docs/Parameters.md) for tune definitions.
+
+## Safety
+
+No production settings, codec selection, admission thresholds, Docker dependencies, queue behavior or fallback policy are changed by these results. The current measured recognizer does not admit these custom tune4 variants merely because their peak RSS is lower. Retain the existing effective x265 configuration until a candidate passes wider quality, throughput, and memory qualification. An independent 90-second validation is the next step.

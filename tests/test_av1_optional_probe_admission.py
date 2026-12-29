@@ -1,0 +1,128 @@
+"""AV1 disposable encodes need a verified geometry before allocating a codec."""
+import shutil
+import subprocess
+
+import pytest
+
+from bot.utils import media_sampling, sample_utils, telemetry
+from bot.utils.av1_probe_admission import (
+    av1_probe_memory_floor,
+    prepare_av1_optional_probe,
+    require_fresh_av1_probe_headroom,
+)
+
+
+MIB = 1024**2
+
+
+def memory(avail=800, limit=1024):
+    return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+            "effective_limit_bytes": limit * MIB, "available_bytes": avail * MIB}
+
+
+def cmd(src, out, *vf):
+    return ["ffmpeg", "-i", str(src), "-c:v", "libsvtav1", "-preset", "8",
+            "-crf", "40", "-pix_fmt", "yuv420p10le", "-svtav1-params",
+            "lp=2:lookahead=10:tune=0", *vf, str(out)]
+
+
+@pytest.mark.parametrize("shape,vf,floor", [
+    ((1920, 1080), ["-vf", "scale=-2:720,hqdn3d=1.2:1.2:4:4"], 512),
+    ((3840, 2160), ["-vf", "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"], 640),
+    ((2160, 3840), ["-vf", "scale=-2:720,hqdn3d=1.2:1.2:4:4"], 640),
+    ((1920, 1080), [], 768),
+])
+def test_optional_sample_floors_follow_output_and_source_geometry(shape, vf, floor):
+    assert av1_probe_memory_floor(cmd("in", "out", *vf),
+                                   dict(width=shape[0], height=shape[1])) == floor * MIB
+
+
+@pytest.mark.parametrize("shape,vf", [
+    ((3840, 2160), []),
+    ((2160, 3840), []),
+    ((3840, 2160), ["-vf", "hqdn3d=1.2:1.2:4:4"]),
+    ((3840, 2160), ["-vf", "crop=1280:720"]),
+    ((3840, 2160), ["-filter_complex", "[0:v]scale=1280:720[v]"]),
+    ((4096, 2160), ["-vf", "scale=-2:720"]),
+    ((1920, 1080), ["-s:v", "3840x2160"]),
+])
+def test_unknown_or_unsafe_geometry_skips_optional_probe(shape, vf):
+    with pytest.raises(RuntimeError, match="AV1 sample skipped"):
+        av1_probe_memory_floor(cmd("in", "out", *vf),
+                               dict(width=shape[0], height=shape[1]))
+
+
+def real_neutral_fixture(tmp_path, size):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required")
+    path = tmp_path / (size + ".mp4")
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", f"color=c=gray:s={size}:r=24", "-frames:v", "2",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
+                    "-pix_fmt", "yuv420p", str(path)], check=True,
+                   capture_output=True, timeout=25)
+    return path
+
+
+@pytest.mark.asyncio
+async def test_native_uhd_real_source_is_blocked_before_sample_launch(monkeypatch, tmp_path):
+    source = real_neutral_fixture(tmp_path, "3840x2160")
+    output = tmp_path / "sample.mkv"
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory())
+        async def should_not_run(*args, **kwargs):
+            pytest.fail("unsafe AV1 sample launched")
+        patch.setattr(media_sampling, "run", should_not_run)
+        with pytest.raises(RuntimeError, match="native/high-resolution"):
+            await media_sampling.sample(cmd(source, output), str(output), str(output), 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_real_scaled_source_probe_is_bounded_and_keeps_quality(monkeypatch, tmp_path):
+    source = real_neutral_fixture(tmp_path, "1920x1080")
+    original = cmd(source, tmp_path / "out.mkv", "-vf", "scale=-2:720,hqdn3d=1.2:1.2:4:4")
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(800))
+        bounded, floor = await prepare_av1_optional_probe(original)
+        assert floor == 512 * MIB
+        assert bounded[bounded.index("-crf") + 1] == "40"
+        assert bounded[bounded.index("-preset") + 1] == "8"
+        assert bounded[bounded.index("-vf") + 1] == original[original.index("-vf") + 1]
+        assert bounded[bounded.index("-svtav1-params") + 1] == "tune=0:lp=1:lookahead=8"
+        assert bounded[-1] == original[-1]
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(500))
+        with pytest.raises(RuntimeError, match="512 MiB required"):
+            await require_fresh_av1_probe_headroom(floor)
+
+
+@pytest.mark.asyncio
+async def test_low_headroom_scaled_real_source_skips_sample(monkeypatch, tmp_path):
+    source = real_neutral_fixture(tmp_path, "1920x1080")
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(400))
+        with pytest.raises(RuntimeError, match="512 MiB required"):
+            await prepare_av1_optional_probe(cmd(source, "out", "-vf", "scale=-2:720"))
+
+
+@pytest.mark.asyncio
+async def test_manual_crftest_rejects_unsafe_uhd_before_subprocess(monkeypatch, tmp_path):
+    source = real_neutral_fixture(tmp_path, "2160x3840")
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory())
+        async def should_not_run(*args, **kwargs):
+            pytest.fail("unsafe CRF test launched")
+        patch.setattr(sample_utils, "run_subprocess_exec", should_not_run)
+        with pytest.raises(RuntimeError, match="native/high-resolution"):
+            await sample_utils._run_crftest_encoder(cmd(source, tmp_path / "out.mkv"))
+
+
+@pytest.mark.asyncio
+async def test_large_and_non_av1_optional_commands_unchanged(monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(limit=2048))
+        original = cmd("in", "out")
+        bounded, floor = await prepare_av1_optional_probe(original)
+        assert bounded is original and floor is None
+        x265 = ["ffmpeg", "-i", "in", "-c:v", "libx265", "out"]
+        bounded, floor = await prepare_av1_optional_probe(x265)
+        assert bounded is x265 and floor is None

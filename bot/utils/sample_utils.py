@@ -1318,6 +1318,28 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
         return f"{src} -crf {crf_str}"
 
 
+async def _run_crftest_encoder(argv):
+    """Guard disposable AV1 CRF tests independently of the main encode."""
+    if "libsvtav1" not in argv:
+        return await run_subprocess_exec(argv, timeout=300.0)
+    from bot.utils.av1_probe_admission import prepare_av1_optional_probe, require_fresh_av1_probe_headroom
+    from bot.utils.probe_memory import run_watched_probe
+    from bot.utils.telemetry import read_container_memory
+
+    argv, floor = await prepare_av1_optional_probe(argv)
+    if floor is None:
+        return await run_subprocess_exec(argv, timeout=300.0)
+    await require_fresh_av1_probe_headroom(floor)
+    memory = await file_io(read_container_memory)
+
+    async def operation():
+        return await run_subprocess_exec(argv, timeout=300.0)
+
+    return await run_watched_probe(
+        operation, memory=memory, read_memory=read_container_memory, stage="av1_crftest",
+    )
+
+
 async def run_crftest(
     src: str,
     work_dir: str,
@@ -1477,7 +1499,7 @@ async def run_crftest(
             argv = _build_crftest_argv(settings, crf_val, test_out)
 
             t0 = time.monotonic()
-            rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+            rc, _, err_txt = await _run_crftest_encoder(argv)
             elapsed_s = max(0.1, time.monotonic() - t0)
             if (
                 (rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0)
@@ -1502,7 +1524,7 @@ async def run_crftest(
                     await on_status(f"♻️ HW unavailable; retrying with `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}`…")
                 argv = _build_crftest_argv(settings, crf_val, test_out)
                 t0 = time.monotonic()
-                rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+                rc, _, err_txt = await _run_crftest_encoder(argv)
                 elapsed_s = max(0.1, time.monotonic() - t0)
             if rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0:
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")

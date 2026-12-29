@@ -9,7 +9,10 @@ from typing import Any
 
 from bot import config_lock
 from bot.utils.preset_utils import persist_override
-from bot.utils.sample_utils import MAX_MANUAL_SPLIT_PARTS, SplitPartLimitError, TrimNoVideoFramesError, crftest_quality_options
+from bot.utils.sample_utils import (
+    MAX_MANUAL_SPLIT_PARTS, SplitPartLimitError, TrimNoVideoFramesError,
+    crftest_profile_template, crftest_quality_options, parse_crftest_profile_args,
+)
 
 
 def _get_active_ffmpeg_template() -> str:
@@ -199,7 +202,8 @@ async def crftest_cmd(event, args, client):
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
-      -pre <preset>               Override encoder preset temporarily
+      -pre <preset>               Override encoder speed temporarily
+      -profile <stock AV1 name>   Preview a stock AV1 profile without activating it
     Usage:
       Reply to a video or pass a direct URL: /crftest 24,27,30  or  /crftest est
     """
@@ -280,8 +284,12 @@ async def crftest_cmd(event, args, client):
         return
 
     try:
-        base_tmpl = await asyncio.to_thread(facade._get_active_ffmpeg_template)
-        crfs, points, clip_s, preset_ov, pos = facade.parse_crftest_args(args, base_template=base_tmpl)
+        preview_profile, sample_args = parse_crftest_profile_args(args)
+        if preview_profile:
+            base_tmpl = await asyncio.to_thread(crftest_profile_template, preview_profile)
+        else:
+            base_tmpl = await asyncio.to_thread(facade._get_active_ffmpeg_template)
+        crfs, points, clip_s, preset_ov, pos = facade.parse_crftest_args(sample_args, base_template=base_tmpl)
     except ValueError as err:
         return await facade.reply_message(event, f"`Invalid argument: {err}`")
 
@@ -316,7 +324,7 @@ async def crftest_cmd(event, args, client):
         svt = max_crf == 63
         # An AV1 speed/preset override is informative but does not match
         # the active recipe. Applying only its CRF could be misleading.
-        allow_apply = not svt or (not preset_ov and report.get("vcodec") == "libsvtav1")
+        allow_apply = not preview_profile and (not svt or (not preset_ov and report.get("vcodec") == "libsvtav1"))
         if allow_apply:
             recipe_suffix = f"_{_crftest_template_id(base_tmpl)}" if svt else ""
             for entry in report["results"]:
@@ -328,6 +336,11 @@ async def crftest_cmd(event, args, client):
                     row = []
             if row:
                 buttons.append(row)
+        elif preview_profile:
+            text += (
+                f"\n<i>Profile preview: {facade.html_escape(preview_profile)}. "
+                "Active FFmpeg recipe unchanged; report only.</i>"
+            )
         else:
             text += "\n<i>Test only: the trial preset differs from the active recipe.</i>"
         buttons.append([facade.ui_button("❌ Close", data="crfd", style="danger")])

@@ -594,17 +594,17 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
     crf = 38
     if geometry == (1920, 1080) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
         reason = "Speed-first 1080p SDR source; LP1/LP2 chosen by available RAM."
-        comparison = "60s neutral test: 48% less encode time, 15% smaller, higher VMAF at LP2."
+        comparison = "60s neutral test: 48% less encode time, 15% smaller, higher mean VMAF at LP2."
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p10le" and depth in (None, 10):
         reason = "4K 10-bit SDR source; use bounded LP1 on 1 GiB to avoid unnecessary allocation."
-        comparison = "60s neutral test: 18% less encode time, 34% smaller, higher VMAF at LP1."
+        comparison = "60s neutral test: 18% less encode time, 34% smaller, higher mean VMAF at LP1."
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p" and depth in (None, 8):
         reason = "4K SDR source downscaled to 720p; keep the conservative memory budget."
-        comparison = "8s neutral test: 30% less encode time, 33% smaller, higher VMAF at LP1."
+        comparison = "60s neutral test: 4% less encode time, 34% smaller, higher mean VMAF at LP1; LP2 was slower."
     elif geometry == (2160, 3840) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
         name, crf = "av1_railway720", 40
         reason = "Portrait 4K SDR source; balanced P8 for smaller output, preserve aspect ratio."
-        comparison = "8s neutral test: 45% smaller and higher VMAF; timing varies."
+        comparison = "8s neutral test: 45% smaller and higher mean VMAF; timing varies."
     else:
         return None
     entry, builtin = loaded.get(name), builtins.get(name)

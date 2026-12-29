@@ -90,3 +90,11 @@ def test_unprobed_queue_metadata_does_not_offer_av1_or_change_assigned(monkeypat
     assert report["recommendation"]["assigned_preset"] == "user_custom"
     assert "av1_alternative" not in report["recommendation"]
     assert "AV1 alternative (optional)" not in report["html"]
+
+
+def test_uhd_alternative_reports_longer_measured_speed_without_extrapolation():
+    info = media_profile._measured_av1_alternative(
+        profile(3840, 2160, "hevc"), "general", BUILTINS, BUILTINS,
+    )
+    assert "60s neutral test: 4%" in info["comparison"]
+    assert "LP2 was slower" in info["comparison"]

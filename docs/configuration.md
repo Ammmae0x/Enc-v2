@@ -258,7 +258,7 @@ ceilings in `.env.sample` use video bits per pixel per frame. With at least
 three comparable encodes, projected savings at or above
 `SMART_SKIP_MIN_SAVINGS_PCT` keep the encode. Otherwise a source under its
 ceiling may qualify on metadata alone. Unknown video rates never qualify.
-`AUTO_CONTENT_TUNE` adjusts unlocked CRF by one step. Optional
+`AUTO_CONTENT_TUNE` adjusts unlocked CRF by one step. The separate per-title adaptive CRF model is not calibrated for AV1; when enabled, it retains the selected AV1 command instead of applying H.26x CRF estimates. The Media Inspector's measured AV1 alternative remains an optional recommendation. Optional
 `CONTENT_COMPLEXITY_SAMPLE` uses a short RAM-gated motion probe.
 Smart Audio controls stereo cleanup independently. Off preserves the existing
 audio command. Review decisions in Telegram and enabled job timelines.

@@ -19,7 +19,7 @@ def profile(width=1920, height=1080, codec="h264", pix="yuv420p", depth=8, fps=3
 
 @pytest.mark.parametrize("meta,name", [
     (profile(), "av1_railway720_fast"),
-    (profile(3840, 2160, "hevc"), "av1_railway720_fast"),
+    (profile(3840, 2160, "hevc"), "av1_railway720_uhd8"),
     (profile(3840, 2160, "hevc", "yuv420p10le", 10), "av1_railway720_fast"),
     (profile(2160, 3840), "av1_railway720"),
 ])
@@ -98,8 +98,12 @@ def test_uhd_alternative_reports_longer_measured_speed_without_extrapolation():
     info = media_profile._measured_av1_alternative(
         profile(3840, 2160, "hevc"), "general", BUILTINS, BUILTINS,
     )
-    assert "60s neutral test: 4%" in info["comparison"]
-    assert "LP2 was slower" in info["comparison"]
+    assert info["preset"] == "av1_railway720_uhd8"
+    assert "105s vs 131s" in info["comparison"] and "36.5s vs 36.8s" in info["comparison"]
+    fast = info["other_presets"][0]
+    assert fast["preset"] == "av1_railway720_fast"
+    assert "60s neutral test: 4%" in fast["comparison"]
+    assert "LP2 was slower" in fast["comparison"]
 
 
 
@@ -134,4 +138,29 @@ def test_uhd_does_not_get_1080p_specific_secondary_advice():
     info = media_profile._measured_av1_alternative(
         profile(3840, 2160, "hevc"), "general", BUILTINS, BUILTINS,
     )
-    assert not info.get("other_presets")
+    assert [p["preset"] for p in info["other_presets"]] == ["av1_railway720_fast"]
+    deep = media_profile._measured_av1_alternative(
+        profile(3840, 2160, "hevc", "yuv420p10le", 10), "general", BUILTINS, BUILTINS,
+    )
+    assert deep["preset"] == "av1_railway720_fast"
+    assert not deep.get("other_presets")
+
+
+def test_uhd8_deleted_or_modified_stock_reverts_to_existing_optional_fast_advice():
+    for entry in (None, {"custom": True, **BUILTINS["av1_railway720_uhd8"]}):
+        loaded = dict(BUILTINS)
+        if entry is None:
+            del loaded["av1_railway720_uhd8"]
+        else:
+            loaded["av1_railway720_uhd8"] = entry
+        info = media_profile._measured_av1_alternative(profile(3840, 2160, "hevc"), "general", loaded, BUILTINS)
+        assert info["preset"] == "av1_railway720_fast"
+        assert not info.get("other_presets")
+
+
+
+def test_portrait_advice_reports_longer_30fps_benchmark():
+    info = media_profile._measured_av1_alternative(profile(2160, 3840), "general", BUILTINS, BUILTINS)
+    assert info["preset"] == "av1_railway720"
+    assert "60s" in info["comparison"] and "45% smaller" in info["comparison"]
+    assert "no sampled frame lost >1" in info["comparison"]

@@ -628,10 +628,26 @@ def _measured_av1_alternative(profile, category, loaded, builtins):
     elif geometry == (3840, 2160) and codec == "hevc" and pix == "yuv420p" and depth in (None, 8):
         reason = "4K SDR source downscaled to 720p; keep the conservative memory budget."
         comparison = "60s neutral test: 4% less encode time, 34% smaller, higher mean VMAF at LP1; LP2 was slower."
+        if unchanged_stock("av1_railway720_uhd8"):
+            choices = [{
+                "preset": name, "crf": crf, "label": "Fast",
+                "comparison": comparison,
+            }]
+            name = "av1_railway720_uhd8"
+            reason = (
+                "Measured UHD HEVC 8-bit option: one decoder thread and LP1, "
+                "same P9/38 output as the two-decoder Fast option."
+            )
+            comparison = (
+                "60s 30fps: one decoder took 105s vs 131s; 24s 24fps: 36.5s vs 36.8s. "
+                "Identical packets within each test, less CPU/RAM. 60s AV1 output 34% smaller "
+                "than the x265 reference with higher mean VMAF."
+            )
     elif geometry == (2160, 3840) and codec == "h264" and pix == "yuv420p" and depth in (None, 8):
         name, crf = "av1_railway720", 40
-        reason = "Portrait 4K SDR source; balanced P8 for smaller output, preserve aspect ratio."
-        comparison = "8s neutral test: 45% smaller and higher mean VMAF; timing varies."
+        reason = "Portrait 4K SDR source; balanced P8 preserves aspect ratio. LP1 saves RAM for similar speed."
+        comparison = ("60s neutral 30fps test: LP1 took 11% less time, 45% smaller, "
+                      "higher mean VMAF; no sampled frame lost >1 VMAF point.")
     else:
         return None
     if not unchanged_stock(name):

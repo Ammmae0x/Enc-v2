@@ -247,7 +247,7 @@ Tmpfs copies count against the cgroup limit. Staging requires at least 384 MiB f
 
 Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–95 or 0 to disable). Prefetch waits while an encoder is active and RAM is at or above that percentage; nested finite cgroup limits use the highest ancestor pressure percentage, and the optional quality retry respects the same limit. Available memory is capped by actual host availability as well as the applicable container allowance. SVT-AV1 gets a capped retry after an OOM. Enable `oom_codec_fallback` to allow a final 10-bit HEVC attempt. Enable `anomaly_alerts_enabled` for owner DMs after three failures or a drop below half the previous ten encodes’ average speed. Each alert type has a 30-minute cooldown.
 
-Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. For opt-in 10-bit AV1, `-pre av1_railway720` caps height at 720p with preset 8/CRF 40, while `-pre av1_railway720_hq` uses CRF 38. For a speed-first alternative, `-pre av1_railway720_fast` uses preset 9/CRF 38. Its lower LP2 memory threshold applies only to the measured 1080p 8-bit H.264 path at 24–30 fps (same filters and bounded concurrency); other inputs retain the conservative governor policy. All three preserve audio and subtitle streams, and use bounded SVT parallelism with measured RAM-dependent capping when automatic cgroup tuning is enabled (recommended). These alternatives do not replace the current preset automatically. The local Media Inspector shows an optional AV1 alternative for verified source geometries matching the neutral SDR benchmark families. It is advisory only, separate from the assigned preset and historical recommendation; unprobed queue metadata, HDR, high-FPS, screen/anime and customized commands do not receive this measured suggestion. Measured unsafe native 4K 10-bit SVT presets 5–13 (P10–13 clamp internally to P9 for the tested landscape/portrait 4K paths), explicit native output sizes, and the verified 1080p H.264-to-4K P9 upscale are blocked on verified containers of 1 GiB or less. The verified 30fps 8-bit native 4K output paths also exceeded the actual Railway decimal 1 GB limit in eight-second tests (landscape HEVC source P8/P9 exceeded 1 GiB; portrait H.264 source P9 exceeded 1 GB). The preflight rejects only recognized measured configurations, without changing output geometry, codec or quality. Select a scaled preset instead. Actual quality, size, encode speed and memory depend on source content and available headroom. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
+Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. For opt-in 10-bit AV1, `-pre av1_railway720` caps height at 720p with preset 8/CRF 40, while `-pre av1_railway720_hq` uses CRF 38. For a speed-first alternative, `-pre av1_railway720_fast` uses preset 9/CRF 38. Its lower LP2 memory threshold applies only to the measured 1080p 8-bit H.264 path at 24–30 fps (same filters and bounded concurrency); other inputs retain the conservative governor policy. The source-specific `av1_railway720_uhd8` is an opt-in P9/38 alternative for 3840×2160 HEVC 8-bit SDR sources, with one input decoder thread, LP1 and lookahead 8. All four preserve audio and subtitle streams, and use bounded SVT parallelism with measured RAM-dependent capping when automatic cgroup tuning is enabled (recommended). These alternatives do not replace the current preset automatically. The local Media Inspector shows an optional AV1 alternative for verified source geometries matching the neutral SDR benchmark families. It is advisory only, separate from the assigned preset and historical recommendation; unprobed queue metadata, HDR, high-FPS, screen/anime and customized commands do not receive this measured suggestion. Measured unsafe native 4K 10-bit SVT presets 5–13 (P10–13 clamp internally to P9 for the tested landscape/portrait 4K paths), explicit native output sizes, and the verified 1080p H.264-to-4K P9 upscale are blocked on verified containers of 1 GiB or less. The verified 30fps 8-bit native 4K output paths also exceeded the actual Railway decimal 1 GB limit in eight-second tests (landscape HEVC source P8/P9 exceeded 1 GiB; portrait H.264 source P9 exceeded 1 GB). The preflight rejects only recognized measured configurations, without changing output geometry, codec or quality. Select a scaled preset instead. Actual quality, size, encode speed and memory depend on source content and available headroom. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
 
 #### Choosing an AV1 option: measured local comparison
 
@@ -277,6 +277,9 @@ not the whole Railway cgroup; keep room for the bot and other work.
 | 4K HEVC 10-bit, 60s | x265 reference | 144.8s | 4.59 | 574 | 95.11 |
 | Same | AV1 P9/38 LP1 | 118.9s | 3.05 | 466 | 95.93 |
 | Same | AV1 P9/38 LP2 | 112.7s | 3.05 | 614 | 95.93 |
+| 4K portrait H.264 8-bit, 60s | x265 reference | 56.8s | 1.45 | 281 | 95.95 |
+| Same | AV1 P8/40 LP1 | 50.7s | 0.81 | 248 | 96.81 |
+| Same | AV1 P8/40 LP2 | 48.4s | 0.81 | 332 | 96.81 |
 
 Each LP1/LP2 pair in the table produced an identical AV1 elementary stream.
 On these components the 4K pairs gained no quality or compression from LP2;
@@ -291,6 +294,9 @@ versus x265, none lost more than two; the P8/40 test had no decline above one.
 The mixed 36s dark/detail/screen fixture had 3/180 paired losses above two
 for P9/38, 2/180 for P8/40, and none above two for P8/38. Mean VMAF alone
 is not assurance of equivalent detail in every scene.
+In the 60s portrait test, P8/40 LP1 and LP2 had identical packet data and
+timestamps; LP2 saved only 2.3s with about 84 MiB higher peak child RSS.
+None of the 150 sampled frames lost more than one VMAF point versus x265.
 Research-only P9/37 LP1 on that same mixed fixture finished in 28.9s, 2.12MB,
 mean VMAF 95.01, with one paired frame below −2. P9/36 LP1 (29.0s, 2.37MB,
 mean 95.20) had none below −2 but was larger than x265. Neither trial replaces
@@ -309,6 +315,12 @@ slower (94.4s vs 86.1s), so its benefit is reduced RAM, not speed. The
 headroom preflight accounts for this exact source/decoder choice and
 keeps LP2 conservative; it does not rewrite explicitly selected decoder
 threads or infer behavior for other AV1 source formats.
+For the distinct UHD HEVC 8-bit source family, P9/38 LP1 decoder1 took
+105.1s vs 131.1s over 60s (CPU 165.7s vs 225.0s, peak 367 vs 371 MiB);
+independent 24fps/GOP96 24s input took 36.5s vs 36.8s (CPU 56.6s vs
+62.3s, peak 356 vs 372 MiB). Each pair had identical compressed packets
+and timestamps; the new UHD8 stock option preserves the lower-memory
+configuration, without changing the existing Fast option or active preset.
 
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
 

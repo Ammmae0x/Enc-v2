@@ -39,6 +39,7 @@ def test_no_preview_option_retains_legacy_arguments():
     ("av1_railway720", [38, 40, 42]),
     ("av1_railway720_hq", [36, 38, 40]),
     ("av1_railway720_fast", [36, 38, 40]),
+    ("av1_railway720_uhd8", [36, 38, 40]),
 ])
 async def test_named_preview_uses_exact_stock_profile_without_apply(monkeypatch, name, defaults):
     active = Mock(side_effect=AssertionError("preview must not read or change active recipe"))
@@ -88,6 +89,6 @@ async def test_unavailable_or_modified_profile_rejected_before_acquire(monkeypat
 def test_catalog_lookup_is_read_only_for_unchanged_builtins(monkeypatch, tmp_path):
     catalog = tmp_path / "presets.json"
     monkeypatch.setattr(preset_utils, "PRESETS_FILE", str(catalog))
-    for name in ("av1_railway720", "av1_railway720_hq", "av1_railway720_fast"):
+    for name in ("av1_railway720", "av1_railway720_hq", "av1_railway720_fast", "av1_railway720_uhd8"):
         assert sample_utils.crftest_profile_template(name) == preset_utils.BUILTIN_PRESETS[name]["command"]
     assert not catalog.exists()

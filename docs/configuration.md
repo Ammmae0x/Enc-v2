@@ -257,6 +257,15 @@ Lanczos and HQDN3D filter, four-second GOP (120 frames at 30fps, 96 at 24fps), a
 production or universal quality guarantees. RSS is peak child process memory,
 not the whole Railway cgroup; keep room for the bot and other work.
 
+Native-output safety is distinct from the 720-height comparisons: an
+8s neutral UHD HEVC 10-bit 30fps fixture encoded to native UHD P9/38
+with LP1, mini-GOP 8 and lookahead 4 peaked at about 1,386 MiB.
+Reducing the decoder, filter and encoder to one thread still peaked at
+1,352 MiB with either lookahead 0 or 4. Native P8/38 with mini-GOP 16 and
+lookahead 8 peaked at 1,696 MiB. The known P9/38 low-lookahead
+configuration is therefore also rejected in verified small containers,
+without rejecting a 720-height downscale or guessing other custom modes.
+
 | Source and duration | Codec / option | Encode time | Output size (MB) | Peak RSS (MiB) | Mean VMAF |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 1080p H.264 8-bit, 60s | x265 reference | 91.7s | 8.62 | 377 | 94.68 |

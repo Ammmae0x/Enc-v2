@@ -1,4 +1,7 @@
 """Guard the measured unsafe native UHD AV1 path without changing its codec."""
+import json
+import shutil
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -32,6 +35,67 @@ def test_native_uhd_10bit_svt_blocked_without_rewrite(preset, extra, profile):
     reason = native_uhd_av1_block_reason(cmd, profile, MEMORY)
     assert reason and "720p AV1" in reason
     assert cmd == old
+
+
+def native_low_lookahead_command(lookahead=4, *extra, threads="2"):
+    return ["ffmpeg", "-threads", threads, "-i", "synthetic.mkv", "-c:v", "libsvtav1",
+            "-preset", "9", "-crf", "38", "-pix_fmt", "yuv420p10le",
+            "-filter_threads", threads, "-g", "120", "-threads", threads,
+            "-svtav1-params", f"lp=1:lookahead={lookahead}:hierarchical-levels=3",
+            *extra, "out.mkv"]
+
+
+HEVC10_30 = dict(SOURCE, vcodec="hevc", pix_fmt="yuv420p10le",
+                  bit_depth=10, fps=30)
+
+
+@pytest.mark.parametrize("lookahead", [0, 4])
+@pytest.mark.parametrize("threads", ["1", "2"])
+def test_measured_native_h3_low_lookahead_is_unsafe(lookahead, threads):
+    cmd = native_low_lookahead_command(lookahead, threads=threads)
+    old = cmd.copy()
+    assert native_uhd_av1_block_reason(cmd, HEVC10_30, MEMORY)
+    assert cmd == old
+    assert native_uhd_av1_block_reason(
+        cmd, HEVC10_30, dict(MEMORY, effective_limit_bytes=2 * 1024**3)
+    ) is None
+
+
+@pytest.mark.parametrize("cmd,profile", [
+    (native_low_lookahead_command(4, "-vf", "scale=-2:720"), HEVC10_30),
+    (native_low_lookahead_command(), dict(HEVC10_30, fps=24)),
+    (native_low_lookahead_command(), dict(HEVC10_30, vcodec="h264")),
+    (native_low_lookahead_command(4, "-r", "60"), HEVC10_30),
+    (native_low_lookahead_command(4, "-crf", "40"), HEVC10_30),
+    (native_low_lookahead_command(4, "-b:v", "1000k"), HEVC10_30),
+    (native_low_lookahead_command(2), HEVC10_30),
+])
+def test_low_lookahead_guard_does_not_guess_unmeasured_paths(cmd, profile):
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY) is None
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="FFmpeg required")
+def test_real_neutral_native_10bit_source_low_lookahead_preflight(tmp_path):
+    src = tmp_path / "neutral.mkv"
+    subprocess.run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+        "-i", "color=c=gray:s=3840x2160:r=30", "-frames:v", "2",
+        "-c:v", "libx265", "-preset", "ultrafast", "-threads", "1",
+        "-x265-params", "pools=1:frame-threads=1:rc-lookahead=4",
+        "-pix_fmt", "yuv420p10le", str(src),
+    ], check=True, capture_output=True, timeout=25)
+    stream = json.loads(subprocess.run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_streams", "-of", "json", str(src),
+    ], check=True, capture_output=True, text=True, timeout=10).stdout)["streams"][0]
+    num, den = map(int, stream["r_frame_rate"].split("/"))
+    profile = {"width": stream["width"], "height": stream["height"],
+               "vcodec": stream["codec_name"], "pix_fmt": stream["pix_fmt"],
+               "fps": num / den}
+    cmd = native_low_lookahead_command(0, threads="1")
+    cmd[cmd.index("-i") + 1] = str(src)
+    assert native_uhd_av1_block_reason(cmd, profile, MEMORY)
 
 
 @pytest.mark.parametrize("cmd,profile,mem", [

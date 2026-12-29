@@ -473,16 +473,21 @@ def measured_scaled_av1_floor(cmd, profile):
     return floors[geometry][lp - 1] * _MIB
 
 
+def is_small_av1_cgroup(memory):
+    """Identify a measured finite small cgroup independently of stat completeness."""
+    if (not isinstance(memory, dict) or memory.get("source") != "cgroup_v2"
+            or not memory.get("explicit_limit")):
+        return False
+    limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
+    return type(limit) is int and 0 < limit <= 1024**3
+
+
 def small_cgroup_av1_headroom(memory):
     """Headroom from a fresh raw or adjusted sample of a verified small v2 cgroup."""
-    if not isinstance(memory, dict) or memory.get("source") != "cgroup_v2":
-        return None
-    if not memory.get("explicit_limit") or not memory.get("stat_complete", True):
+    if not is_small_av1_cgroup(memory) or not memory.get("stat_complete", True):
         return None
     limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
     available = memory.get("available_bytes")
-    if type(limit) is not int or not 0 < limit <= 1024**3:
-        return None
     if type(available) is not int or not 0 <= available <= limit:
         return None
     return available

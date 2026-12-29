@@ -158,9 +158,11 @@ async def _admit_measured_av1(ctx, cmd, profile):
     modifying lookahead/quality options), then let the existing prefetch
     hold drain optional work. If the measured margin is still unavailable,
     retain the source/checkpoint and defer through the normal retry path.
-    Unknown commands or unverifiable cgroups retain existing behavior.
+    Unknown commands or genuinely unverifiable cgroups retain prior behavior.
+    A verified small cgroup with unreadable stats must not bypass admission.
     """
     from bot.utils.av1_admission import (
+        is_small_av1_cgroup,
         lower_measured_av1_parallelism,
         measured_scaled_av1_floor,
         small_cgroup_av1_headroom,
@@ -178,19 +180,20 @@ async def _admit_measured_av1(ctx, cmd, profile):
                 read_container_memory, cache_ttl_s=0.0, require_explicit_limit=raw
             )
         except (OSError, RuntimeError, ValueError):
-            return None
-        return small_cgroup_av1_headroom(mem)
+            return None, False
+        return small_cgroup_av1_headroom(mem), is_small_av1_cgroup(mem)
 
     # LP2 is optional expansion: verify raw headroom without granting
     # reclaimable-file cache credit. LP1 remains a bounded foreground
     # operation, for which the ordinary effective estimate is appropriate.
     raw = lower_measured_av1_parallelism(cmd, profile) is not None
-    available = await headroom(raw)
+    available, known_small = await headroom(raw)
     if getattr(tc._bot, "shutting_down", False):
         ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
         yield None
         return
-    if available is None or available >= floor:
+    if ((available is None and not known_small)
+            or (available is not None and available >= floor)):
         yield cmd
         return
 
@@ -206,7 +209,7 @@ async def _admit_measured_av1(ctx, cmd, profile):
             )
             tc.LOGS.info("[av1_ram_preflight] Fresh headroom requires LP1; quality options retained.")
             raw = False
-            available = await headroom(raw)
+            available, _ = await headroom(raw)
     if getattr(tc._bot, "shutting_down", False):
         ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
         yield None
@@ -228,7 +231,7 @@ async def _admit_measured_av1(ctx, cmd, profile):
             await _defer_measured_av1(ctx, available, floor)
             yield None
             return
-        fresh = await headroom(raw)
+        fresh, _ = await headroom(raw)
         if getattr(tc._bot, "shutting_down", False):
             ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
             yield None

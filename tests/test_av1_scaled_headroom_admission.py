@@ -788,3 +788,110 @@ async def test_hd_hevc10_disabled_auto_tuning_keeps_explicit_lp2(monkeypatch):
         assert not ctx.decisions.get("ram_lp")
         retry.assert_awaited_once()
         assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+
+
+@pytest.mark.asyncio
+async def test_confirmed_small_cgroup_with_missing_stats_cannot_bypass_admission(monkeypatch):
+    ctx = context()
+    modes = []
+    held = []
+
+    def sample(**kwargs):
+        modes.append(kwargs["require_explicit_limit"])
+        return dict(memory(900), stat_complete=False)
+
+    @asynccontextmanager
+    async def hold(qid):
+        held.append(qid)
+        try:
+            yield
+        finally:
+            held.pop()
+
+    monkeypatch.setattr(telemetry, "read_container_memory", sample)
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    retry = AsyncMock(return_value=True)
+    monkeypatch.setattr(execution.tc, "schedule_retry", retry)
+    raw = command(2)
+    async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+        assert admitted is None
+    retry.assert_awaited_once()
+    assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+    assert ctx.decisions["ram_lp"] == 1
+    assert modes == [True, False, False]
+    assert not held
+    assert "lp=2:lookahead=10" in raw
+
+
+@pytest.mark.asyncio
+async def test_confirmed_small_cgroup_recovers_to_measured_lp1(monkeypatch):
+    ctx = context()
+    samples = [dict(memory(900), stat_complete=False), memory(550)]
+    modes = []
+
+    def sample(**kwargs):
+        modes.append(kwargs["require_explicit_limit"])
+        return samples.pop(0)
+
+    monkeypatch.setattr(telemetry, "read_container_memory", sample)
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+    hold = Mock(side_effect=AssertionError("Unnecessary prefetch hold"))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    raw = command(2)
+    expected = lower_measured_av1_parallelism(raw, HD)
+    async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+        assert admitted == expected
+    assert modes == [True, False]
+    hold.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [None, -1, "900"])
+async def test_confirmed_small_invalid_headroom_preserves_disabled_auto_tuning(monkeypatch, available):
+    ctx = context()
+    modes = []
+
+    def sample(**kwargs):
+        modes.append(kwargs["require_explicit_limit"])
+        return dict(memory(900), available_bytes=available)
+
+    @asynccontextmanager
+    async def hold(qid):
+        yield
+
+    monkeypatch.setattr(telemetry, "read_container_memory", sample)
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=False))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    retry = AsyncMock(return_value=True)
+    monkeypatch.setattr(execution.tc, "schedule_retry", retry)
+    raw = command(2)
+    async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+        assert admitted is None
+    assert modes == [True, True]
+    assert not ctx.decisions.get("ram_lp")
+    assert "lp=2:lookahead=10" in raw
+    retry.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_confirmed_small_lp1_waits_for_fresh_complete_sample_under_hold(monkeypatch):
+    ctx = context()
+    samples = [dict(memory(900), stat_complete=False), memory(520)]
+    held = []
+
+    @asynccontextmanager
+    async def hold(qid):
+        held.append(qid)
+        try:
+            yield
+        finally:
+            held.pop()
+
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **kw: samples.pop(0))
+    monkeypatch.setattr(execution.tc, "_bot", SimpleNamespace(shutting_down=False, auto_cgroup_tune=True))
+    monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
+    raw = command(1)
+    async with execution._admit_measured_av1(ctx, raw, HD) as admitted:
+        assert admitted is raw and held == ["q"]
+    assert not held

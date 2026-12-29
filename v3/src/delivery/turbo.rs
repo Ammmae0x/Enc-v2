@@ -26,7 +26,7 @@ fn scalar(value: &Value, max: usize) -> Option<String> {
     ((1..=max).contains(&s.len()) && !s.chars().any(char::is_control)).then_some(s)
 }
 
-fn extract_receipt(value: &Value, filename: &str, folder: Option<&str>) -> Option<Receipt> {
+fn extract_receipt(value: &Value, filename: &str, folder: Option<u64>) -> Option<Receipt> {
     let result = &value["result"];
     let nested = result.get(0).unwrap_or(result);
     for item in [value, nested] {
@@ -105,9 +105,6 @@ pub async fn upload(key: &str, path: &Path, folder: Option<u64>) -> Result<Strin
 #[cfg(test)]
 tokio::task_local! { static MOCK: url::Url; }
 pub async fn upload_receipt(key: &str, path: &Path, folder: Option<u64>) -> Result<Receipt> {
-    upload_to(key, path, folder.map(|n| n.to_string()).as_deref()).await
-}
-pub(super) async fn upload_to(key: &str, path: &Path, folder: Option<&str>) -> Result<Receipt> {
     #[cfg(test)]
     if let Ok(base) = MOCK.try_with(Clone::clone) {
         ensure!(base.host_str() == Some("127.0.0.1"));
@@ -156,7 +153,7 @@ pub(super) async fn upload_to(key: &str, path: &Path, folder: Option<&str>) -> R
 async fn upload_via<F, Fut, Validate>(
     key: &str,
     path: &Path,
-    folder: Option<&str>,
+    folder: Option<u64>,
     discovery: url::Url,
     connect: F,
     upload_url: Validate,
@@ -221,7 +218,7 @@ mod tests {
             json!({"result":[{"id":"abc"}]}),
             json!({"filecode":"abc"}),
         ] {
-            let receipt = extract_receipt(&fixture, "media.mp4", Some("7")).unwrap();
+            let receipt = extract_receipt(&fixture, "media.mp4", Some(7)).unwrap();
             assert_eq!(receipt.video_id, "abc");
             assert_eq!(receipt.filecode, "abc");
             assert_eq!(receipt.folder_id.as_deref(), Some("7"));
@@ -261,10 +258,6 @@ mod tests {
             .route(
                 "/send",
                 post(|payload: Bytes| async move {
-                    let body = String::from_utf8_lossy(&payload);
-                    assert!(
-                        body.contains("\r\n\r\n12\r\n") || body.contains("\r\n\r\nTest folder\r\n")
-                    );
                     for field in [
                         "name=\"keyapi\"",
                         "fixture-credential",
@@ -306,7 +299,7 @@ mod tests {
         let result = upload_via(
             "fixture-credential",
             &path,
-            Some("12"),
+            Some(12),
             endpoint.join("/server")?,
             client,
             validate,
@@ -365,19 +358,6 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.downcast_ref::<Retry>().unwrap().0, 3);
-        let named = Destination::TurboNamed("fixture-credential", "Test folder");
-        let sent = MOCK
-            .scope(
-                endpoint.clone(),
-                c.send_receipts("named", &path, &[named], &token),
-            )
-            .await?;
-        assert!(sent[0].is_ok());
-        assert!(
-            c.send_receipts("invalid", &path, &[named, targets[1]], &token)
-                .await
-                .is_err()
-        );
         server.abort();
         // Reopen the receipt store with no server and no usable Telegram RPC.
         struct Never;

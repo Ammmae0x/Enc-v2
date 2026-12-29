@@ -25,7 +25,7 @@ enum Command {
     Apply {
         base: i64,
         id: String,
-        action: Box<Action>,
+        action: Action,
         #[serde(default)]
         fault: Fault,
     },

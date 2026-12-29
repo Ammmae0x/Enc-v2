@@ -13,8 +13,6 @@ use url::Url;
 pub struct Control {
     pub active: Option<String>,
     pub uploads: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub receipts: Vec<V>,
     pub paused: bool,
     pub pause_until: Option<f64>,
     pub draining: bool,

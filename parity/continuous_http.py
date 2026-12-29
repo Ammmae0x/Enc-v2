@@ -44,7 +44,7 @@ if args.scan_only:
 
 key = secrets.token_hex(32)
 proc = subprocess.Popen(
-    [root / "milestone2/target/debug/daemon", "--offline", "4", "--dashboard-writes"],
+    [root / "milestone2/target/debug/daemon", "4", "--dashboard-writes"],
     env={},
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,

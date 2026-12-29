@@ -2,19 +2,12 @@
 //! remains responsible for the entire group, including orphaned grandchildren.
 use anyhow::{Result, ensure};
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{Duration, Instant, sleep},
 };
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-pub async fn drain() {
-    while ACTIVE.load(Ordering::Acquire) != 0 {
-        sleep(Duration::from_millis(20)).await;
-    }
-}
 pub struct Group {
     pub pid: u32,
     pub stdin: Option<ChildStdin>,
@@ -122,8 +115,6 @@ impl Group {
         let mut child = cmd
             .process_group(0)
             .env_clear()
-            // Fedora puts our pinned FFmpeg binaries outside execvp's default path.
-            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("LANG", "C.UTF-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -135,12 +126,7 @@ impl Group {
         let stdout = child.stdout.take();
         let (stop, rx) = oneshot::channel();
         let (control, actions) = mpsc::channel(4);
-        ACTIVE.fetch_add(1, Ordering::Release);
-        let done = tokio::spawn(async move {
-            let result = monitor(child, pid, limit, rx, actions).await;
-            ACTIVE.fetch_sub(1, Ordering::Release);
-            result
-        });
+        let done = tokio::spawn(monitor(child, pid, limit, rx, actions));
         Ok(Self {
             pid: pid as u32,
             stdin,
@@ -161,23 +147,4 @@ impl Group {
         }
         self.done.await?
     }
-}
-
-#[tokio::test]
-async fn child_path_includes_image_binaries_without_inheriting_secrets() -> Result<()> {
-    use tokio::io::AsyncReadExt;
-    let mut cmd = Command::new("/usr/bin/printenv");
-    cmd.env("ENC_PRIVATE_FIXTURE", "must-not-pass")
-        .args(["PATH", "ENC_PRIVATE_FIXTURE"]);
-    let mut child = Group::spawn(&mut cmd, Duration::from_secs(5))?;
-    let mut data = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut data)
-        .await?;
-    ensure!(!child.finish(false).await?.success());
-    ensure!(data.trim() == "/usr/local/bin:/usr/bin:/bin");
-    Ok(())
 }

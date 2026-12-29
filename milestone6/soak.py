@@ -37,7 +37,7 @@ def no_core():
 
 t0 = time.monotonic()
 proc = subprocess.Popen(
-    [exe, "--offline", str(a.count)],
+    [exe, str(a.count)],
     env={},
     start_new_session=True,
     stdin=subprocess.PIPE,

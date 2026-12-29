@@ -1,10 +1,10 @@
 # Isolated build stage for the optional quantized native STT backend.
 # Compiler, source, and speech smoke fixture never enter the runtime image.
-FROM fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814 AS stt-native-build
+FROM fedora:42 AS stt-native-build
 ARG WHISPER_CPP_REV=96ec4d9823e9d0211944172da35f9f29134af990
 ARG WHISPER_TINY_GGML_REV=fb5ed9369c26eaf08392504d8446da431e0fffb9
 ARG WHISPER_VAD_REV=c5c26827b67dfd053856f92e824e14fdcc123daf
-RUN dnf -qq -y install --setopt=install_weak_deps=False cmake gcc-c++ make curl-minimal tar gzip grep && \
+RUN dnf -qq -y install --setopt=install_weak_deps=False cmake gcc-c++ make curl tar gzip grep && \
     dnf clean all
 RUN set -eu; \
     mkdir -p /tmp/src /opt/enc-stt-native; \
@@ -30,12 +30,46 @@ RUN set -eu; \
         --vad -vm ggml-silero-v6.2.0.bin -otxt -of /tmp/native-smoke >/dev/null 2>&1; \
     test -s /tmp/native-smoke.txt; grep -qi country /tmp/native-smoke.txt
 
-FROM fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814 AS build
-RUN dnf -y --setopt=install_weak_deps=False install cmake perl-core gcc gcc-c++ make pkgconf-pkg-config xz tar ca-certificates curl-minimal
-WORKDIR /src
-RUN curl --proto '=https' --proto-redir '=https' -fsSL https://static.rust-lang.org/dist/2026-12-24/rust-1.101.0-x86_64-unknown-linux-gnu.tar.xz -o rust.tar.xz && \
-    echo '1ca5a637c974ee38f38baf6d2bc697d87dc9c221579982d00b44a179f67a8858  rust.tar.xz' | sha256sum -c - && \
-    tar -xf rust.tar.xz && ./rust-1.101.0-x86_64-unknown-linux-gnu/install.sh --without=rust-docs
+# Base Image
+FROM fedora:42
+
+# 1. Runtime workspace & clean non-TTY environment
+ENV TZ=Africa/Cairo \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
+    MALLOC_MMAP_THRESHOLD_=131072
+
+RUN mkdir -p /bot && chmod 0755 /bot
+WORKDIR /bot
+
+# 2. Install minimal deterministic runtime dependencies
+RUN dnf -qq -y update && \
+    dnf -qq -y install --setopt=install_weak_deps=False \
+        bash \
+        curl \
+        dejavu-sans-fonts \
+        fontconfig \
+        google-noto-sans-arabic-fonts \
+        liberation-sans-fonts \
+        libstdc++ \
+        mediainfo \
+        procps-ng \
+        python3 \
+        python3-pip \
+        shadow-utils \
+        tar \
+        util-linux \
+        wget \
+        xz && \
+    fc-cache -f && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /tmp/*
+
+# 3. Install pinned FFmpeg stable release with explicit SHA-256 verification (no floating latest)
 ARG FFMPEG_RELEASE_TAG=autobuild-2026-11-30-12-45
 ARG FFMPEG_BUILD_PREFIX=ffmpeg-n8.1.3-1018-g945159fc5b
 ARG FFMPEG_VERSION=8.1
@@ -48,7 +82,7 @@ RUN arch=$(uname -m) && \
         *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
     esac && \
     pkg="${FFMPEG_BUILD_PREFIX}-linux${ff_arch}-gpl-${FFMPEG_VERSION}" && \
-    curl --proto '=https' --proto-redir '=https' -fsSL -o /tmp/ffmpeg.tar.xz \
+    curl -fsSL -o /tmp/ffmpeg.tar.xz \
         "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/${pkg}.tar.xz" && \
     printf '%s  /tmp/ffmpeg.tar.xz\n' "${expected_sha}" | sha256sum -c - && \
     tar -xf /tmp/ffmpeg.tar.xz -C /tmp && \
@@ -57,34 +91,80 @@ RUN arch=$(uname -m) && \
         "/tmp/${pkg}/bin/ffprobe" \
         /usr/local/bin/ && \
     rm -rf /tmp/ffmpeg.tar.xz "/tmp/${pkg}"
-COPY v3/ v3/
-COPY milestone2/ milestone2/
-COPY milestone1/contracts.json milestone1/
-COPY milestone3/ milestone3/
-COPY milestone4/policies.json milestone4/
-COPY bot/web/ bot/web/
-RUN cargo build --manifest-path v3/Cargo.toml --locked --release -j2 --bin daemon
-FROM fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
-RUN dnf -y --setopt=install_weak_deps=False install python3 python3-pip libseccomp ca-certificates libgcc libstdc++ shadow-utils tzdata \
-    dejavu-sans-fonts fontconfig google-noto-sans-arabic-fonts liberation-sans-fonts && \
-    useradd --no-create-home --uid 65532 --shell /sbin/nologin appuser && dnf clean all && \
-    umask 022 && echo 'yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974' | python3 -m pip install --prefix /usr --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
-COPY --from=build /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
-COPY --from=build /src/v3/target/release/daemon /usr/local/bin/
-WORKDIR /opt/enc
-COPY milestone4/worker.py milestone4/
-COPY bot/utils/nsfw_visual_worker.py bot/utils/engine_adapters.py bot/utils/filehost_extractors.py bot/utils/pornhub_extractor.py bot/utils/
-COPY bot/utils/media_registry.py bot/utils/media_naming.py bot/utils/
-COPY milestone2/shadow.py milestone2/
-COPY bot/web/ bot/web/
-COPY filters/ filters/
-COPY fonts/ fonts/
-COPY version.txt ./
+
+# 4. Install Python dependencies (layer-cached cleanly before copying app code; strip build toolchain in-layer)
+COPY requirements.txt .
+RUN dnf -qq -y install --setopt=install_weak_deps=False gcc python3-devel && \
+    python3 -m pip install --no-cache-dir --upgrade pip setuptools && \
+    python3 -m pip install --no-cache-dir -r requirements.txt \
+        'faster-whisper==1.2.1' 'ctranslate2==4.6.0' && \
+    dnf -qq -y remove gcc python3-devel && \
+    dnf -qq -y autoremove && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /root/.cache /tmp/*
+
+# 4b. Pre-provision the local English-only STT model at build time.
+# Auto-Sub remains opt-in in runtime settings; no model transfer at runtime.
+ARG AUTOSUB_MODEL_REV=b9aa26eecb911386885c475d79736c5e76dd09bd
+RUN set -eu; \
+    mkdir -p /opt/enc-stt/base.en; \
+    cd /opt/enc-stt/base.en; \
+    for f in config.json tokenizer.json vocabulary.txt model.bin; do \
+        curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 \
+            "https://huggingface.co/Systran/faster-whisper-base.en/resolve/${AUTOSUB_MODEL_REV}/${f}" -o "${f}"; \
+    done; \
+    printf '%s\n' \
+        'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb  config.json' \
+        '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df  tokenizer.json' \
+        'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf  vocabulary.txt' \
+        '2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef  model.bin' \
+        | sha256sum -c -; \
+    chmod 0755 /opt/enc-stt /opt/enc-stt/base.en; \
+    chmod 0644 config.json tokenizer.json vocabulary.txt model.bin; \
+    python3 -c "import faster_whisper, ctranslate2"
+
+# Separate opt-in English Tiny model for small containers (no runtime downloads).
+ARG AUTOSUB_TINY_MODEL_REV=0d3d19a32d3338f10357c0889762bd8d64bbdeba
+RUN set -eu; \
+    mkdir -p /opt/enc-stt/tiny.en; \
+    cd /opt/enc-stt/tiny.en; \
+    for f in config.json tokenizer.json vocabulary.txt model.bin; do \
+        curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 \
+            "https://huggingface.co/Systran/faster-whisper-tiny.en/resolve/${AUTOSUB_TINY_MODEL_REV}/${f}" -o "${f}"; \
+    done; \
+    printf '%s\n' \
+        '14b1b421a90349bc551b881461426b561a874049cb9e4c4864f2ca384f6a7cc5  config.json' \
+        '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df  tokenizer.json' \
+        'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf  vocabulary.txt' \
+        '1a5afae06a4db91c975c9a9d78be5cc110ee4ea022ad57d55492e4550e936b2a  model.bin' \
+        | sha256sum -c -; \
+    chmod 0755 /opt/enc-stt/tiny.en; \
+    chmod 0644 config.json tokenizer.json vocabulary.txt model.bin
+
 COPY --from=stt-native-build /opt/enc-stt-native/ /opt/enc-stt-native/
-ENV MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072 TZ=Africa/Cairo
-RUN ln -s /opt/enc-stt-native/whisper-cli /usr/local/bin/whisper-cli && fc-cache -f
+
+ENV AUTOSUB_BACKEND=faster-whisper \
+    AUTOSUB_MODEL=/opt/enc-stt/base.en \
+    AUTOSUB_LOW_RAM_MODEL=/opt/enc-stt/tiny.en \
+    AUTOSUB_ULTRA_MODEL=/opt/enc-stt-native/ggml-tiny.en-q5_1.bin \
+    AUTOSUB_ULTRA_WHISPER_CLI=/opt/enc-stt-native/whisper-cli \
+    AUTOSUB_ULTRA_VAD_MODEL=/opt/enc-stt-native/ggml-silero-v6.2.0.bin \
+    AUTOSUB_MEMORY_MIB=512
+
+# 5. Copy application source & switch to non-root runtime user with writable workspace dirs
+COPY . .
+RUN useradd --system --uid 1000 --create-home --home-dir /home/appuser --shell /bin/bash appuser && \
+    sed -i 's/\r$//' /bot/run.sh && chmod 0755 /bot/run.sh && \
+    mkdir -p /bot/downloads /bot/dump /bot/encode /bot/minfo /bot/mux /bot/temp /bot/logs && \
+    chown -R appuser:appuser /bot /home/appuser
+
 USER appuser
-EXPOSE 8080
-STOPSIGNAL SIGTERM
-RUN ffmpeg -version | grep -F 'n8.1.3' && python3 -I -c 'import yt_dlp'
-ENTRYPOINT ["/usr/local/bin/daemon"]
+
+# Catch a missing or unreadable STT entry point in the final image at build time.
+RUN python3 /bot/scripts/transcribe_video.py --help > /dev/null && \
+    /opt/enc-stt-native/whisper-cli --help >/dev/null 2>&1 && \
+    test -r /opt/enc-stt-native/ggml-tiny.en-q5_1.bin && \
+    test -r /opt/enc-stt-native/ggml-silero-v6.2.0.bin
+
+# 6. Start bot cleanly (exec preserves PID 1 signal handling)
+CMD ["bash", "run.sh"]

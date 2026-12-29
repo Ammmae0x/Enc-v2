@@ -54,7 +54,6 @@ pub enum Request {
     },
     Check,
     Text(PeerRef, String),
-    Edit(PeerRef, i32, String),
     Dismiss(PeerRef, i32),
     Panel(PeerRef, String, Vec<(String, String)>),
     Forward {
@@ -86,19 +85,6 @@ pub struct Telegram {
     files: Gate,
 }
 impl Telegram {
-    pub async fn identity(&self, bot: i64) -> Result<String> {
-        let client = self.client.clone();
-        self.control
-            .submit(async move {
-                let me = client
-                    .get_me()
-                    .await
-                    .map_err(|_| anyhow::anyhow!("bot identity unavailable"))?;
-                ensure!(me.is_bot() && me.id().bot_api_dialog_id() == Some(bot));
-                Ok(me.username().unwrap_or_default().to_owned())
-            })
-            .await
-    }
     pub async fn stream(&mut self) -> Result<grammers_client::client::UpdateStream> {
         let rx = self
             .updates
@@ -117,7 +103,7 @@ impl Telegram {
             })
             .await
     }
-    pub fn new(
+    pub fn disconnected(
         session: Arc<BotSession>,
         api: i32,
     ) -> (Self, impl FnOnce(), impl Future<Output = ()>) {
@@ -372,11 +358,6 @@ impl Transport for Telegram {
                         .flatten()
                         .ok_or_else(|| anyhow::anyhow!("message missing"))?
                         .id()
-                }
-                Request::Edit(peer,id,text)=>{
-                    ensure!(text.len()<=4096);
-                    c.edit_message(peer,id,text).await.map_err(|_|anyhow::anyhow!("edit failed"))?;
-                    id
                 }
                 Request::Text(peer, t) => {
                     ensure!(t.len() <= 4096);

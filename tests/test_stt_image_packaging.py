@@ -13,7 +13,7 @@ def test_docker_includes_only_required_stt_script_and_checks_it():
     assert 'scripts/*' in patterns
     assert patterns.index('scripts/*') < patterns.index('!scripts/transcribe_video.py')
     assert [p for p in patterns if p.startswith('!scripts/')] == ['!scripts/transcribe_video.py']
-    dockerfile = (ROOT / 'Dockerfile.v2').read_text()
+    dockerfile = (ROOT / 'Dockerfile').read_text()
     smoke = 'RUN python3 /bot/scripts/transcribe_video.py --help > /dev/null'
     assert dockerfile.index('COPY . .') < dockerfile.index('USER appuser') < dockerfile.index(smoke)
     assert dockerfile.index(smoke) < dockerfile.index('CMD [')

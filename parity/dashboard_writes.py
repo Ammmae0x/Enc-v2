@@ -12,7 +12,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 key = secrets.token_hex(32)
 child = subprocess.Popen(
-    [root / "milestone2/target/release/daemon", "--offline", "3", "--dashboard-writes"],
+    [root / "milestone2/target/release/daemon", "3", "--dashboard-writes"],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     env={},

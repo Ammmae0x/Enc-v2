@@ -11,7 +11,6 @@ use tokio_util::sync::CancellationToken;
 pub enum Destination<'a> {
     Telegram(PeerRef),
     Turbo(&'a str, Option<u64>),
-    TurboNamed(&'a str, &'a str),
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Receipt {
@@ -31,7 +30,6 @@ impl Receipt {
 enum Target {
     Telegram(i64),
     Turbo(Option<u64>),
-    TurboNamed(String),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -50,7 +48,6 @@ fn destination(d: Destination<'_>) -> Result<(&'static str, Target)> {
                     .ok_or_else(|| anyhow::anyhow!("invalid delivery peer"))?,
             ),
         ),
-        Destination::TurboNamed(_, name) => ("turbo", Target::TurboNamed(name.to_owned())),
         Destination::Turbo(_, folder) => ("turbo", Target::Turbo(folder)),
     };
     Ok((channel, target))
@@ -74,7 +71,7 @@ impl<T: Transport> Coordinator<'_, T> {
         let result = if let Some(receipt) = confirmed {
             ensure!(
                 matches!((&target,&receipt),(Target::Telegram(_),Receipt::Telegram{message}) if *message>0)
-                    || matches!((&target,&receipt),(Target::Turbo(_)|Target::TurboNamed(_),Receipt::Turbo(r)) if !r.video_id.is_empty())
+                    || matches!((&target,&receipt),(Target::Turbo(_),Receipt::Turbo(r)) if !r.video_id.is_empty())
             );
             let value = serde_json::to_string(&StoredReceipt { target, receipt })?;
             sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=? AND receipt=?")
@@ -135,7 +132,6 @@ impl<T: Transport> Coordinator<'_, T> {
             let result = tokio::select! {biased;r=async{
             match d{
             Destination::Telegram(peer)=>self.transport.call(Request::File(peer,path.to_owned())).await.map(|message|Receipt::Telegram{message}),
-            Destination::TurboNamed(key,name)=>turbo::upload_to(key,path,Some(name)).await.map(Receipt::Turbo),
             Destination::Turbo(key,folder)=>turbo::upload_receipt(key,path,folder).await.map(Receipt::Turbo)
             }}=>r,_=stop.cancelled()=>{
             sqlx::query("UPDATE receipts SET receipt=? WHERE job=? AND dest=? AND receipt IS NULL").bind(&uncertain).bind(job).bind(channel).execute(db).await?;
@@ -205,7 +201,7 @@ impl<T: Transport> Coordinator<'_, T> {
     ) -> Result<Vec<Result<Receipt>>> {
         ensure!(!job.is_empty() && job.len() <= 128 && (1..=2).contains(&targets.len()));
         if let [a, b] = targets {
-            ensure!(destination(*a)?.0 != destination(*b)?.0);
+            ensure!(std::mem::discriminant(a) != std::mem::discriminant(b));
             let (x, y) = tokio::join!(
                 self.once(job, path, *a, stop),
                 self.once(job, path, *b, stop)

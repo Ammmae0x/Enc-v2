@@ -475,3 +475,27 @@ def test_auto_tune_and_deinterlace(profile):
     )
     assert vi.option(b, "-vf") == "bwdif=mode=0:parity=-1:deint=1"
     assert "aq-mode=3" in vi.option(b, "-x265-params")
+
+
+@pytest.mark.parametrize(("codec", "codec_flag", "original", "delta", "explicit", "expected"), [
+    ("libsvtav1", "-c:v", 55, 2, False, 57),
+    ("libsvtav1", "-c:v:0", 55, -2, False, 53),
+    ("libsvtav1", "-codec:v:0", 62, 3, False, 63),
+    ("libsvtav1", "-c:v", 55, 2, True, 55),
+    ("libsvtav1", "-c:v", 38, 2, False, 40),
+    ("libaom-av1", "-c:v", 54, 2, False, 56),
+    ("libx265", "-c:v", 50, 3, False, 51),
+    ("libx264", "-c:v", 50, 3, False, 51),
+])
+def test_category_crf_override_respects_software_encoder_range(
+    profile, codec, codec_flag, original, delta, explicit, expected,
+):
+    settings = options(
+        content_classifier_mode="auto_tune",
+        classifier_overrides={"custom": {"crf_delta": delta}},
+    )
+    original_cmd = ["ffmpeg", "-i", "src", codec_flag, codec, "-crf", str(original), "test.mp4", "-y"]
+    result = vi.transform(original_cmd, "test.mp4", profile, settings,
+                          {"category": "custom", "explicit_preset": explicit})
+    assert vi.option(result, "-crf") == str(expected)
+    assert vi.option(original_cmd, "-crf") == str(original)

@@ -103,3 +103,8 @@ Independent 90-second follow-up for the Q33.5/QPC3 candidate (same verified sour
 - 70.326 s elapsed, 91.943 CPU s, 282,528 KiB peak RSS, 13,038,961 bytes (+3.07% versus x265).
 - Mean VMAF 95.065193, mean SSIM .998808; all 2,700 frame PTS matched. Compared to P9 Q36 tune4, loss >2 improved from 136 to 110 frames and the worst individual VMAF delta from -9.035 to -6.443. Negative one-second VMAF windows narrowed from 14 to 13; negative SSIM windows 22 to 12. The worst one-second VMAF delta improved from -0.647 to -0.473.
 - The candidate was run in a later lab session, so measured elapsed time should not be presented as a fresh paired-host comparison against the earlier x265 timing. A matched-size Q33.75/QPC3 follow-up is in progress. Q33.5 has not passed the byte or strict quality-tail gates.
+
+Independent 90-second matched-size Q33.75/QPC3 result:
+- 69.567 s elapsed, 91.276 CPU s, 282,956 KiB peak RSS, 12,672,374 bytes (+0.17% versus the 12,650,725-byte x265 reference).
+- Mean VMAF 95.009580, mean SSIM .998790; all 2,700 normalized frame PTS matched. 126 frames lose more than 2 VMAF points, versus 136 for plain Q36 and 110 for Q33.5/QPC3. Minimum per-frame delta -7.583, 16/90 negative VMAF windows, 16/90 negative SSIM windows. Worst VMAF window -0.534.
+- Near-identical size is encouraging, but the strict per-frame and byte targets remain unmet. This is a later lab run, not a fresh same-host timing pair. Q34.25/QPC2 is the remaining matched-size follow-up, after which a distinct native 720p24 HEVC10 source is needed to avoid overfitting this H.264 fixture.

@@ -443,3 +443,65 @@ def test_lowercase_video_map_cannot_use_visible_stream_geometry_for_cover_art():
     assert measured_scaled_av1_floor(cmd, profile) is None
     cmd[cmd.index("-map") + 1] = "0:V:0?"
     assert measured_scaled_av1_floor(cmd, profile) == 704 * MIB
+
+
+@pytest.mark.parametrize("extra", [
+    ["-r", "60"],
+    ["-r:v:0", "60"],
+    ["-fps_mode", "cfr"],
+    ["-vsync", "cfr"],
+    ["-g", "240"],
+    ["-g", "120", "-g:v", "60"],
+    ["-keyint_min", "240"],
+    ["-threads:v:0", "8"],
+    ["-b:v", "1000k"],
+    ["-maxrate:v", "1000k", "-bufsize:v", "2000k"],
+])
+def test_measured_p9_floor_does_not_admit_unmeasured_output_options(extra):
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    cmd[cmd.index("out.mkv"):cmd.index("out.mkv")] = extra
+    before = cmd.copy()
+    assert measured_scaled_av1_floor(cmd, HD) is None
+    assert lower_measured_av1_parallelism(cmd, HD) is None
+    assert cmd == before
+
+
+@pytest.mark.parametrize(("fps", "gop"), [(30, "120"), (24, "96"), (24, "120")])
+def test_measured_p9_floor_retains_known_four_second_or_test_gop(fps, gop):
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    cmd[cmd.index("out.mkv"):cmd.index("out.mkv")] = ["-g", gop]
+    assert measured_scaled_av1_floor(cmd, dict(HD, fps=fps)) == 640 * MIB
+
+
+def test_measured_scaled_floor_rejects_input_fps_override_or_multiple_outputs():
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    changed = cmd.copy()
+    changed[changed.index("-i"):changed.index("-i")] = ["-r", "60"]
+    assert measured_scaled_av1_floor(changed, HD) is None
+    assert measured_scaled_av1_floor(cmd + ["second.mkv"], HD) is None
+    assert measured_scaled_av1_floor(cmd + ["-c:v", "copy", "second.mkv"], HD) is None
+
+
+def test_output_fps_override_does_not_receive_p9_boost_at_measured_headroom():
+    from bot.workers.encoders.encode_cmd import apply_cgroup_tune
+
+    cmd = command(2, 38)
+    cmd[cmd.index("-preset") + 1] = "9"
+    mem = dict(memory(700), pct=31,
+               stat={"anon": 100 * MIB, "file": 20 * MIB},
+               psi={"some": {"avg10": 0}, "full": {"avg10": 0}})
+    exact, changed = {}, {}
+    kwargs = dict(src_width=1920, src_height=1080, src_codec="h264", src_fps=30,
+                  pix_fmt="yuv420p", bit_depth=8, cgroup_vcpus=2, memory=mem)
+    apply_cgroup_tune(cmd, decisions=exact, **kwargs)
+    altered = cmd.copy()
+    altered[altered.index("out.mkv"):altered.index("out.mkv")] = ["-r", "60"]
+    actual, _ = apply_cgroup_tune(altered, decisions=changed, **kwargs)
+    assert exact["ram_launch_tier"] == "BOOST" and exact["ram_lp"] == 2
+    assert changed["ram_launch_tier"] == "BALANCED" and changed["ram_lp"] == 1
+    assert actual[actual.index("-r") + 1] == "60"
+    assert actual[actual.index("-crf") + 1] == "38"
+    assert actual[actual.index("-preset") + 1] == "9"

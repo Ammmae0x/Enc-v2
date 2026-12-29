@@ -256,11 +256,34 @@ def measured_scaled_av1_floor(cmd, profile):
     fps = profile.get("fps")
     if type(fps) not in (int, float) or not 23.9 <= fps <= 30:
         return None
+    from bot.workers.encoders.encode_cmd import _find_ffmpeg_output_pos
+
     start = cmd.index("-i") + 2
-    after = cmd[start:]
+    output_pos = _find_ffmpeg_output_pos(list(cmd))
+    if not start < output_pos < len(cmd) or any(t not in ("-y", "-n") for t in cmd[output_pos + 1:]):
+        return None
+    after = cmd[start:output_pos]
+    before = cmd[:start]
 
     def values(*flags):
         return [after[i + 1] for i in range(len(after) - 1) if after[i] in flags]
+
+    def flag_variants(tokens, flags):
+        return [t for t in tokens if any(t == f or t.startswith((f + ":", f + "=")) for f in flags)]
+
+    # Source fps alone does not identify output fps: e.g. -r 60 on a
+    # measured 30fps source produces 60fps. Do not apply the lower measured
+    # allocation floor to alternate cadence, GOP, or rate-control modes.
+    if flag_variants(cmd, ("-r", "-framerate", "-fps_mode", "-vsync", "-keyint_min")):
+        return None
+    if flag_variants(after, ("-b:v", "-maxrate", "-minrate", "-bufsize", "-qp", "-cq", "-global_quality")):
+        return None
+    gop_flags = ("-g", "-g:v", "-g:v:0")
+    all_gop = flag_variants(after, ("-g",))
+    gop = values(*gop_flags)
+    if (flag_variants(before, ("-g",)) or len(all_gop) != len(gop) or len(gop) > 1
+            or (gop and gop[0] not in (str(round(fps * 4)), "120"))):
+        return None
 
     if values("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") != ["libsvtav1"]:
         return None
@@ -313,13 +336,16 @@ def measured_scaled_av1_floor(cmd, profile):
             or any(m not in ("0:V", "0:V?", "0:V:0", "0:V:0?", "0:v:0", "0:v:0?", "0:a?", "0:s?") for m in maps)):
         return None
 
-    # Require known bounded concurrency, including input decoder options.
-    before = cmd[:start]
+    # Require known bounded concurrency, not a generic -threads value
+    # subsequently overridden by an unmeasured output stream specifier.
     dec = [before[i + 1] for i in range(len(before) - 1)
            if before[i] in ("-threads", "-threads:v", "-threads:v:0")]
-    if dec not in (["1"], ["2"]) or values("-threads") != ["2"]:
+    if (dec not in (["1"], ["2"]) or len(flag_variants(before, ("-threads",))) != 1
+            or flag_variants(after, ("-threads",)) != ["-threads"]
+            or values("-threads") != ["2"]):
         return None
-    if values("-filter_threads") not in (["1"], ["2"]):
+    if (flag_variants(after, ("-filter_threads",)) != ["-filter_threads"]
+            or values("-filter_threads") not in (["1"], ["2"])):
         return None
     params = values("-svtav1-params")
     if len(params) != 1:

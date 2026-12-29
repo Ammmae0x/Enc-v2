@@ -128,6 +128,9 @@ pub struct Plan {
     pub frame_threads: u32,
 }
 pub fn plan(s: Sample, v: &Video) -> Plan {
+    plan_with_preset(s, v, None)
+}
+pub fn plan_with_preset(s: Sample, v: &Video, preset: Option<u8>) -> Plan {
     let cpu = v.cpus.max(1);
     let x264 = matches!(v.codec.as_str(), "libx264" | "libx264rgb");
     let hevc = v.codec == "libx265";
@@ -174,7 +177,17 @@ pub fn plan(s: Sample, v: &Video) -> Plan {
     if balanced > s.available {
         return strict("frame_budget");
     }
-    let upper = minimum(boost_floor, if x264 { 56 } else { 72 });
+    let mut upper = minimum(boost_floor, if x264 { 56 } else { 72 });
+    if svt
+        && !large
+        && cpu == 2
+        && v.deep
+        && v.width <= 1920
+        && v.height <= 1080
+        && (v.ow, v.oh) == (1280, 720)
+    {
+        upper = upper.max(if preset == Some(8) { 704 } else { 768 } * MIB)
+    }
     let sd = v.oh <= 720 && v.ow <= 1280;
     let fits = sd || (v.oh <= 1080 && v.ow <= 1920 && (x264 || hevc && !v.deep));
     let boost = fits && s.low() && s.available >= upper;

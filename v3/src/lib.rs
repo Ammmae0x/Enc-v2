@@ -21,6 +21,7 @@ pub mod ops;
 pub mod process;
 pub mod projection;
 pub mod queue_admin;
+mod railway;
 pub mod reports;
 pub mod session;
 pub mod studio;

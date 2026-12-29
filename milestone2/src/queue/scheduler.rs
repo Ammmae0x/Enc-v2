@@ -130,6 +130,9 @@ pub fn text(v: &V) -> &str {
 pub fn cost(meta: &V, speed: &V) -> f64 {
     let dur = number(&meta["media_seconds"]);
     let size = number(&meta["size_bytes"]);
+    if dur == 0. && size == 0. {
+        return f64::INFINITY;
+    }
     let bucket = match int(&meta["height"], 0) {
         ..=0 => "any",
         1..=540 => "480p",
@@ -540,4 +543,9 @@ pub async fn choose(
         }
     }
     Ok(best)
+}
+
+#[test]
+fn no_timing_inputs() {
+    assert!(cost(&serde_json::json!({"height":720}), &V::Null).is_infinite());
 }

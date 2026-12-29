@@ -6,9 +6,7 @@ isolated `python3 -I` worker (`ytdlp_worker.py`) can all share a single source o
 
 from __future__ import annotations
 
-import hashlib
 import re
-from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 DEFAULT_BROWSER_UA = (
@@ -81,3765 +79,1241 @@ CHIBISAFE_DOMAINS = (
 )
 
 # Tier 1: Primary tube networks & regional/mobile mirrors (built-in yt-dlp + hardened profiles).
-TIER1_TUBE_DOMAINS = (
-    # Aylo / MindGeek
-    "pornhub.com",
-    "pornhub.net",
-    "pornhub.org",
-    "pornhubpremium.com",
-    "redtube.com",
-    "youporn.com",
-    "tube8.com",
-    "thumbzilla.com",
-    # WGCZ
-    "xvideos.com",
-    "xvideos2.com",
-    "xvideos3.com",
-    "xvideos4.com",
-    "xvideos5.com",
-    "xvideos9.com",
-    "xvideos.es",
-    "xnxx.com",
-    "xnxx2.com",
-    "xnxx3.com",
-    "xnxx.tv",
-    # xHamster
-    "xhamster.com",
-    "xhamster2.com",
-    "xhamster3.com",
-    "xhamster4.com",
-    "xhamster5.com",
-    "xhamster8.com",
-    "xhamster12.com",
-    "xhamster13.com",
-    "xhamster17.com",
-    "xhamster18.com",
-    "xhamster19.com",
-    "xhamster.desi",
-    "xhamster1.desi",
-    "xhamster2.desi",
-    "xhamster3.desi",
-    "xhamster4.desi",
-    "xhamster19.desi",
-    "xhamster42.desi",
-    "xhms.pro",
-    "xhvid.com",
-    # SpankBang & Eporner
-    "spankbang.com",
-    "spankbang.party",
-    "eporner.com",
-    # Live-verified Wave 2 expansion & mirrors
-    "redtube.net",
-    "xhamster18.desi",
-    "xhamster20.desi",
-    "xhamster43.desi",
-    "xhamster44.desi",
-    "xhamster7.desi",
-    "xhamster8.desi",
-    "xhchannel.com",
-    "xhofficial.com",
-    "xhopen.com",
-    "xhspot.com",
-    "xhtotal.com",
-    "xhwebsite.com",
-    "xhwide.com",
-    "xv-ru.com",
-    "xvideos-ar.com",
-    # Live-verified Wave 3 expansion & official mirrors
-    "xhadult.com",
-    "xhamster11.desi",
-    "xhamster12.desi",
-    "xhamster14.desi",
-    "xhamster15.desi",
-    "xhamster16.desi",
-    "xhamster17.desi",
-    "xhreal.com",
-    "xvideos.in",
-    # Live-verified Wave 4 expansion & official mirrors
-    "xhamster40.desi",
-    "xhamster41.desi",
-    "xhamster45.desi",
-    "xhamster46.desi",
-    "xhamster49.com",
-    "xnxx.es",
-    "xnxx.xxx",
-    "xnxx20.com",
-    "xnxx40.com",
-    "xnxx45.com",
-    "xnxx59.com",
-    "xnxx74.com",
-    "xvideos.tube",
-    "xvideos47.com",
-    "xvideos51.com",
-    "xvideos53.com",
-    "xvideos61.com",
-    "xvideos67.com",
-    "xvideos74.com",
-    # Live-verified Wave 5 expansion & official mirrors
-    "xhaccess.com",
-    "xhamster.me",
-    "xhamster.org",
-    "xnxx.health",
-    "xnxx100.com",
-    "xnxx101.com",
-    "xnxx103.com",
-    "xnxx104.com",
-    "xvideos91.com",
-    "xvideos92.com",
-    # Live-verified Wave 6 official redirecting & canonical-verified mirrors
-    "pornhub.it",
-    "pornhub.live",
-    "pornhub.me",
-    "pornhub.pro",
-    "pornhub.tube",
-    "pornhub.tv",
-    "redtube.cc",
-    "redtube.de",
-    "redtube.es",
-    "redtube.fr",
-    "redtube.it",
-    "redtube.me",
-    "redtube.org",
-    "redtube.pl",
-    "redtube.pro",
-    "redtube.tube",
-    "redtube.tv",
-    "redtube.vip",
-    "tube8.cc",
-    "tube8.it",
-    "tube8.org",
-    "tube8.tube",
-    "xhamster.best",
-    "xhstream.com",
-    "xnxx105.com",
-    "xnxx107.com",
-    "xnxx108.com",
-    "xnxx109.com",
-    "xnxx111.com",
-    "xnxx114.com",
-    "xnxx115.com",
-    "xnxx116.com",
-    "youporn.tube",
+# Live-verified Wave 9 official redirecting mirrors of Tier 1 networks.
+WAVE9_TIER1_MIRROR_DOMAINS: tuple[str, ...] = tuple(
+    """
+    8tube.pro adrianachechik.xxx alexarydell.xxx amateursau.com amateuryouporn.net
+    amateuryouporn.org amateuryouporns.com apexfetish.com artsporn.com
+    bestfreepornstarmovies.com bestmilfxxx.com biqle.com cangay.com caseycumz.xxx daft.sex
+    daftsex.com extremetube.com fapdu.com fapdu.video fapdugay.com freematureporn.top
+    freematuresexxx.com freematurexxxporn.com freemilfsexxx.com freemilfxxxporn.com
+    freepornsexmature.com freepornsexmilf.com freepornxxxmature.com freepornxxxmilf.com
+    freexxxsexmature.com freexxxsexmilf.com freeyouporno.com freeyoupornos.com
+    freshporno.net frprn.com gaypornovidz.com gaypornovidz.mobi gayredtube.com
+    gayyouporn.net hdpornhub.co hdpornhub.net hdpornhubz.com hdsextube.com homexvideo.com
+    jacquieblu.xxx keezmovies.com kiaralord.xxx mariellekarlman.xxx mypornhub.com
+    myyouporn.com ponhub.pro porhub.com porn-hab.com porn-hub.live porndb.video pornhits.com
+    pornhub-deutsch.com pornhub.co pornhubdeutsch.info pornhubdeutsch.net pornhubgay.co
+    pornhubgay.pro pornhubpremium.co pornhubpremium.net pornhubpremium.org pornhubs.video
+    pornhubshemale.pro pornhubxxxhd.com pornhutdeutsch.com pornmovieshub.pro
+    pornohutdeutsch.net pornxp.cc pornxp.com pornxp.me pornxp.net pornxp.org pornxp.pro
+    pornxp.tube pornxp.tv pornxp.video pronhub.video red-tube.xxx redtube.co redtube.movie
+    redtube.porn redtube.sex redtube.to redtubee.co redtubehd.tv redtuber.co redtubes.co
+    redtubes.xxx spankwire.com taissiashanti.xxx thumbzilla.net thumbzilla.xxx tube8.com.co
+    tube8.net vandalvyxen.xxx xh.partners xh.video xhaccess.tv xhamster1.tv xhamster19.tv
+    xhamster2.tv xhamster3.tv xhopen.tv xhspot.tv xhtotal.tv xtapes.to youpornos.tv
+    yourporno.co
+    """.split()
+)
+
+# Tier 1: Primary tube networks & regional/mobile mirrors (built-in yt-dlp + hardened profiles).
+TIER1_TUBE_DOMAINS: tuple[str, ...] = (
+    *"""
+    pornhub.com pornhub.net pornhub.org pornhubpremium.com redtube.com youporn.com tube8.com
+    thumbzilla.com xvideos.com xvideos2.com xvideos3.com xvideos4.com xvideos5.com
+    xvideos9.com xvideos.es xnxx.com xnxx2.com xnxx3.com xnxx.tv xhamster.com xhamster2.com
+    xhamster3.com xhamster4.com xhamster5.com xhamster8.com xhamster12.com xhamster13.com
+    xhamster17.com xhamster18.com xhamster19.com xhamster.desi xhamster1.desi xhamster2.desi
+    xhamster3.desi xhamster4.desi xhamster19.desi xhamster42.desi xhms.pro xhvid.com
+    spankbang.com spankbang.party eporner.com redtube.net xhamster18.desi xhamster20.desi
+    xhamster43.desi xhamster44.desi xhamster7.desi xhamster8.desi xhchannel.com
+    xhofficial.com xhopen.com xhspot.com xhtotal.com xhwebsite.com xhwide.com xv-ru.com
+    xvideos-ar.com xhadult.com xhamster11.desi xhamster12.desi xhamster14.desi
+    xhamster15.desi xhamster16.desi xhamster17.desi xhreal.com xvideos.in xhamster40.desi
+    xhamster41.desi xhamster45.desi xhamster46.desi xhamster49.com xnxx.es xnxx.xxx
+    xnxx20.com xnxx40.com xnxx45.com xnxx59.com xnxx74.com xvideos.tube xvideos47.com
+    xvideos51.com xvideos53.com xvideos61.com xvideos67.com xvideos74.com xhaccess.com
+    xhamster.me xhamster.org xnxx.health xnxx100.com xnxx101.com xnxx103.com xnxx104.com
+    xvideos91.com xvideos92.com pornhub.it pornhub.live pornhub.me pornhub.pro pornhub.tube
+    pornhub.tv redtube.cc redtube.de redtube.es redtube.fr redtube.it redtube.me redtube.org
+    redtube.pl redtube.pro redtube.tube redtube.tv redtube.vip tube8.cc tube8.it tube8.org
+    tube8.tube xhamster.best xhstream.com xnxx105.com xnxx107.com xnxx108.com xnxx109.com
+    xnxx111.com xnxx114.com xnxx115.com xnxx116.com youporn.tube
+    """.split(),
+    *WAVE9_TIER1_MIRROR_DOMAINS,
+)
+
+# Live-verified Wave 9 non-KVS adult tube domains and flat mirrors.
+WAVE9_TIER2_DOMAINS: tuple[str, ...] = tuple(
+    """
+    101gaytwinks.com 18chinesehentai.live 18prontube.live 18tube.cc 18tube.me 18tube.org
+    18tube.pro 18tube.tv 18tube.vip 1asiporno.top 1fetish.org 1glamour.com 1porn.org
+    1sylviasaint.com 1tbporno.com 1xxxpics.com 21sextury.cc 24porno.video 3dhentai.org
+    44sex.com 4kporno.xxx 6porn.cc 91porny.org absoluporn.com absolustreaming.com
+    accessmatures.com actiongirlsxxx.com adultpornothumbs.info adultpornoxxx.info
+    adultsexporno.info adulttimefilms.com adulttimegay.net adultvideoshd.com
+    adultworktube.com ahentaitv.com aifapper.com aifapper.net aifapper.org aigayporntool.com
+    aigeneratedpornvideo.com aiimagetovideoporn.com aishemaleporn.com aivrpornpro.com
+    aixxxtube.com aliengays.com alledepornos.com allthingsamateur.com allxhentai.net
+    allxporno.net allxxxsite.com alt-fickt-jung.com alterotic.com altyaziliporno.org
+    amateuralluretube.com amateurbigsex.com amateurfapper.com amateurgalore.net
+    amateurgirlfriends.net amateurgirlsvideos.net amateurhd.com amateurjav.com
+    amateurmasturbations.com amateurmex.com amateurpussytube.com amateurs-next-door.com
+    amateurscrush.com amateursex.win amateursexvidz.com amateursubs.com amateurvids.net
+    amateurwivesvideos.com amateurxxx.one amature.cc amazingfilms.com amercanporno.info
+    amoursextube.com analbigass.vip analcave.com analcreampie.net analfuckvidz.com
+    analpornobaza.fans analporntubes.com analsexvideos.xxx analsexvids.com analvids.net
+    angienoirfilms.com animatedpornoclip.info animehentaivideos.xxx animeporn.org
+    animeporn.red animeporn.xxx animesex.me anonvault.video anothergaymovie.com
+    antarvasnapornvideos.com aphera.co arabshentai.net arabysexy.com armenian-porn.cc
+    armporno.cc arquivoporno.com.br arteya.xxx asianboobsvideos.com asianclips.com
+    asiancutie.vip asiangay.vip asianpornfilms.com asianporntubes.com asianrawvideo.com
+    asianshemaletube.net asiporno.click asiporno.com asiporno5.top ass-hole.vip
+    ass-parade-sex.info assstretching.vip atube.sex atube.xxx autoerotic-asphyxiation.com
+    av911.tv avantajados.com avideos.xxx avjav.bz axothots.com azersex.top azmen.com
+    aznude.co azwakeboardassoc.com babelka.com babesbang.com baddietube.com badjav.com
+    badmilfstube.com balkanjizz.com banned.porn barebackplus.com bbcpornonly.com
+    bbcuckold.com bbwporn.sex bbwvideos.cc bdsexvideo.com bdsmculture.com bdsmkings.com
+    bdsmporn.one bdsmporn.top bdsmporndeals.com bdsmsextapes.com bdsmstreak.net
+    bdsmtubevids.com bdsmxxx.net bearporn.top bedroom-amateurgirls.com beegvideoshd.net
+    bemefi.com benefitmonkey.com beriporno.ru beriporno.xyz bestmalevideos.com
+    bestpornweb.site bestvideoporntube.com bestvrporn.net between-legs.com
+    bezmaksasporno.com bffstube.com bfvideo.co bigassporn.me bigasstubes.com
+    bigblackcockvidz.com bigcockstubehd.com biggaysingdublin.com biggestmaturetube.com
+    biglesbiantits.org bigsexvideos.com bigtitsporntubes.com bigtitsraw.com
+    bigtitsroundassmovies.com bigtittytube.com bingato.com bisexualpornhdtube.com
+    bitolgayasor.com bjraw.com bjtube.info blackasspornclips.com blackfused.com blackgay.top
+    blackgay.tube blackgaypersonals.net blackmaturevideos.com blackonblackcrimetube.com
+    blackpaybacktube.com blackrawed.com bladowxxx.com blondesexvidz.com blowjobit.pro
+    blowjobporn.top blowjobporntubes.com blowvr.com boafoda.porn bokepboz.co bokepboz.com
+    bokepboz.mom bokepboz.net bokepboz.org bokepboz.tv bokepboz.vip bokephq.cc bokephq.co
+    bokephq.com bokephq.live bokephq.net bokephq.org bokephq.tv bokepi.com bokepkamu.com
+    bokepud.in bondagevideoz.com boobalicious.info boppingbabes.com brasilhentai.club
+    bravopornos.com breedmaterial.com britishgrannyfuck.com brunettesexvidz.com
+    brutaljav.com bubbaporn.com bubblebutt.tv bubbleclips.com bubbleclips.net
+    bubbleclips.org bucetaflix.com bucetaflix.site bucetinhas.net bunnylust.com busgay.com
+    bustylatina.net buttfuckingbunch.com buzzporn.video bwcporn.top bwlesbians.com
+    caldamoglie.com callmehot.com canadagayrealestateagent.com cartoonporno.art
+    cartoonporno.cc cartoonporno.net cartoonporno.sbs cartoonporno.xxx cartoonpornz.com
+    cartoonprn.com cat3movie.club caucasian.xxx cavporn.com cenasporno.com chaosgay.com
+    charlesnewmandesigner.com chechenporno.pro chilenateca.com chillfap.com
+    chinasexgirls.com chinasexmovies.live chinesegay.vip chubbyboobstube.com
+    cinemaporntv.com clickto.money clip2vip.co cliphotss.com clipxvk.com clubblue.xyz
+    cmilf.com cnporno.com collegeporn.xxx collegerula.com colombiancastingcouch.com
+    cordobagay.ar cordobagay.com.ar cosplaypornvideos.com cosplaythots.com crankers.com
+    creamgangs.com creampiedasians.com crossdresserhub.com cuckoldinterracialporn.com
+    cuckonly.com cumshotsexvidz.com cumsluts.vip curebdsm.com customfetishclips.com
+    czechdeviant.com czechgays.com dachix.com daddies.top daddygaymovies.com daftxxxtube.com
+    dailyhotshots.com dailyxporno.com deadlockhentai.com deepthroattube.org
+    deluxepornstarmovies.com desi-xnxx.cc desi.kim desi.net desibf.net desichudai.org
+    desifakesedit.work desifap.net desijerk.com desikamababa.com desimms.com.co desinx.com
+    desiporn.com.co desipornvideo.net desipornvideos.xyz desisex.cloud desisex.top
+    desisexclips.net desisexvdo.com desivideo.net desivideo.us desiwebporn.com desixxn.com
+    desixxx.biz desixxxvideo.com desixxxvideos.cc desixxxzone.com detentiongirls.tube
+    deutsche.video deutschpornokino.com devildommes.com dhdtube.com diaryofamilfpage.com
+    dilfgayporn.com dirtyee.com dirtyrhino.com dirtyship.com dojki.tube domfap.net
+    dominam.com domsexy.com donkparty.com donna-nuda.it donsfreeporn.com dontwatchporn.pro
+    doodhwali.com dpfanatics.tube dpporntube.com ducksfeetlinks.com dvdgayporn.com
+    dykedtube.com ebonyassclips.com ebonyuncut.com ebumku.com ebun.tv ecoporno.cc
+    ecoporno.ru ecoporno.top efukt.net efukt.org einpornodeutsche.com eispop.com
+    elitepornos.com emogay.com empflix.cc empireamateur.com enjoyx.com enjoyx.me
+    enstagirls.com epornerhd.com eroasmr.com erodama.fyi erogarga.cc eromeporno.com
+    erostreaming.com erothots1.com eroticaphd.com eroticasearch.net eroticax.org
+    eroticbeauties.com eroticezine.com erotichentaihub.com eroticheseks.nl erotichna.com
+    erotichna.live eroticmv.cc eroticmv.me erotictube.com.br eroticwifes.com
+    erotik-von-nebenan.com erotika.nl erotikashow.hu erotique.nu erotischekontakte.org
+    errrotica.com esvideosporno.com eveningerotica.com evilerotic.com evvivaporno.com
+    experiencedmom.vip extbdsm.com facefuckingtube.com fagalicious.com fansex.cc
+    fansporno.com fantasygf.com fantasygf.net fantasygf.org fapabelno.com fapabelno.org
+    fapadise.com fapdungeon.com fapello.pics fapguru.name fapguru.one fapguru.pro
+    faphaven.com faplane.com fapnut.com fapnut.net fappis.com fapreel.com fapreels.com
+    faptape.com faptuary.com fapups.com fapwiz.com fapyou.com fastmobilporno.info
+    favoritexxxvideos.com fcjav.com feetfootporn.com femdomxvideos.com femmenue.live
+    fetish-maniac.club fetish4all.com fetishblue.com fetishfights.com fetishjob.net
+    fetishpond.com fetishporntubes.com fetishsexpics.info fetishsexvidz.com fetishxxxtu.be
+    fetishxxxtube.de fetishz.com fightjav.com filmep.com filmesporno.blog filmesporno.co
+    filmesporno.tv filmikiporno.tv filmnudes.com filmx.info filmyxxx.pl first-time-sex.com
+    firstvideobabes.com fjbtube.com flashyvideos.com fleshed.net flixjunkie.com
+    folieporno.com foot-fetish.club footfetishforfree.com footfetishts.com footgoon.com
+    footsiebabes.tube foroporno.com forzaporno.com francetubersex.com freddiesworld.co.uk
+    freecumshothdtube.com freeczech.com freefemdomhdtube.com freeflashpornmovie.com
+    freeflashpornmovies.com freeflashpornmovies.net freeflashpornvideo.com
+    freeflashpornvideo.net freeflashpornvideos.net freegaypornvideos.org freehdvideos.xxx
+    freemature.tube freeporn-tube.com freepornfox.com freepornmovies.biz freepornok.com
+    freesexvideos.xxx freeuseporn.com freevideo.to freexxxvideo.ru freexxxvideo.win
+    freexxxvideos.cc freshfreepornvideos.com frpornosexe.com ftmfetish.com ftmplus.com
+    fucked1tube.pro fuckedtubexxxcn.com fucking-now.com full-hentai.net fullmovies.xxx
+    fullporn.xxx fullpornvideos.xxx funnypornomovie.info fuqster.com furbooru.com
+    fussfetisch.io futanari.vip futatube.com fyptt.com fyxporn.co fyxstream.cc
+    galacticbabes.com galacticsluts.com gapingbutt.com garotaporno.com gay-bareback.biz
+    gay0day.net gayadpros.com gayamericanporn.com gayasiananime.com gaybangtube.com
+    gaybears.xyz gaybisexporn.com gaybullies.com gaycelebstube.com gaychannel.one gayclub.cc
+    gaycocks.org gaycruisingporn.com gaydickclip.com gaydisruption.com gaydongtube.com
+    gayeroticmedia.com gayexam.com gayfap.net gayfetishxxx.com gayflood.com
+    gayfolksmovement.org gayforfans.eu gayforfans.men gayforfans.tv gayforfans.uk
+    gayforfans.xxx gayfrenchkiss.fr gayfucktube.click gayfuckvideos.click gayhardtube.com
+    gayhits.com gayhomepics.com gayhomestays.com gayinsitges.com gayisex.com
+    gaylatinleche.com gaymalebdsm.net gaymentality.com gaymonstercocks.net gaymuscle.xyz
+    gaynetwork.com gaynewengland.net gaynudes.fr gaypad.net gaypersonalss.org gayporn.de
+    gayporn1hdxxx.pro gaypornarchive.com gaypornbuddies.com gayporncorner.com
+    gaypornflicks.com gaypornforiphone.com gaypornhd.xxx gaypornhdin.com gayporno.blog
+    gayporno.pics gayporno.tv gaypornonline.com gaypornstarstube.xxx gaypornvideo.org
+    gayqx.com gayrhodeislandsingles.com gayrideger.com gaysandtwinks.com gaysass.com
+    gaysize.fr gaysmovie.com gayssingles.org gaytherapies.com gaythrills.com gaytrades.com
+    gaytube.fyi gaytube.net gaytube.tube gaytube.tv gaytube.xxx gaytubecock.com
+    gaytubenude.com gayvideosnetwork.com gayvideosxxx.com gayvisiontube.com gaywarwick.com
+    gayweddingguide.net gayweddingsdj.com gaywellington.org gayxo.co gayxps.com
+    geile-deutsche-pornos.com geilefilmpjes.eu genshinimpact-hentai.com germanpornos.com
+    germanpornos.de gfycatporn.com ghettogaggerstube.com giantess.video
+    giantesspornvideos.com gifsporno.com gigasextube.com girdlemilfs.com girlesonly.com
+    girlsofdesire.org girlspoopingtube.com girlswholie.tube glamcore.xxx
+    gloryholeswallow.com gloryholeswallow.net glowingdesires.com gogay.net
+    goindian2.com goloeporno.name goonity.com gorgeoushentai.com goroporn.com
+    gotanynudes.com gothvamps.com gotrizzma.com gozarxxx.com gozaxxx.com grahamcluley.com
+    grannychannel.com grannyfever.com grannymilfporn.com grannytubeclips.com grannyvsbbc.com
+    grannywildporn.com gratis-sex.tv gratiskutjes.nl gratisneukenin.nl gratispornofilme.org
+    gratiszeiger.com gratuit.xxx growbokep.co gsexytrans.com.br gtflix.cz gtflix.tv
+    guiagaycolombia.com gujaratixxxvideos.com gulfsexx.com halloporno.com handjobdom.com
+    handjobporn.top handjobsexmovies.com hardcore-fuck.info hardcoregaytubeporn.com
+    hardcorehdtube.com hardcorepartyingmovies.com hardcoresexvidz.com hardporn.tube
+    hardpornlinks.com hardrawsex.com hardwerk.com hcavideos.com hd-pornos.net hd-pornos.tv
+    hdgayporntube.com hdindianxvideos.com hdporn.gg hdporn.hu hdporn.org hdporn.watch
+    hdporn6.com hdporn92.com hdporn92.to hdporner.org hdpornos.net hdsvideo.com
+    hdtnaflix.com hdtube.sex hdtubexxx.net hdvideosite.com heartvids.com heavyfetish.fans
+    hentai-cosplay-xxx.com hentai-vip.com hentai.yoga hentai24h.tv hentai3d.vip
+    hentaianimeporn.com hentaianimezone.com hentaibaza.com hentaicos.com hentaienglish.com
+    hentaiera.com hentaiera.xxx hentaifox.com hentaifu.net hentaileague.com hentaimore.com
+    hentaimuse.com hentaipassword.com hentaisenpai.net hentaisenpai.org hentaisub.tv
+    hentaitoon.tv hentaivc.blog hentaivui.net hentaixxxmanga.net hentaiz.mobi hentaiz.tube
+    hentay.co hentsex.com henvids.com herfirstlesbiansex.com hetesexvideos.nl heydouga.com
+    heygayporn.com hijabporn.vip hindibfclips.com hindibfvideos.com hindisexxvideos.xyz
+    hip.porn hiperotica.com historicbondage.com historicerotica.net hobybuchanon.com
+    hoesporntube.com hohovideos.com hollandseporno.com homemadeanalporn.com
+    homemadegaymovies.com homemadesexvidz.com hornyfap.net hornygaymovies.com
+    hornymilfs.info horriblevideos.com horrorsex.net horrorvamps.com hot-cartoon.com
+    hot-matures.com hot-matures.tv hotbabeserotica.com hotbabesinstockings.com
+    hotbabessexy.com hotdesikahani.com hotdesivideos.com hotexboyfriend.com hotgayflicks.com
+    hotgaysex.pics hotgayvideos.com hotgfvideos.com hotlesbain.net hotlush.com
+    hotmilfmoms.info hotmilfs.sex hotmilfzone.com hotpornclips.com hotsouthindiansex.com
+    hottrans.vip hottube.cc hotxxxpics.net ibradome.com igayporn.com igaytube.tv
+    ilikegays.com illegallyblondes.com indianporn360.com indianpornxx.com
+    indiansexmovies.club ingyenporno.eu instagrammerin.de instragrameuse.fr
+    interactiveporn.porn irlsluts.com istudiosg.com janacovanude.com japanpornvideos.com
+    javenglish.cc javhd.com javhd.net javhub.com javplayer.org javsiri.com javtube.org
+    javuncensored.tv javuncensored.vip javvideos.com javx.cc jeena.net jerkdolls.com
+    jeuxdesexeenligne.com jiuselu72.com jiuselu74.com jockpack.com jockporn.top justporn.cc
+    justporn.vip justsext.com justswallows.live justthegays.cc justthegays.me
+    justthegays.porn justthegays.sex justthegays.tube justthegays.xxx kantotflix.ph
+    kantotflix.tv karlikporno.com katestube.net katorsex.me kavkazporn.org kayatan.cx
+    kayatan.org kellyfind.co kellyfind.net kif.tube kingbokep.cc kingbokep.com kingbokep.pro
+    kingbokep.tv kitanalure.xxx krossdressing.com kutombana.video kzpizda.cc ladyboy.kim
+    lalamasa.cc lalamasa.com lalamasa.mobi lalamasa.net lalamasa.org lapippa.com
+    latinahomemade.com latinx.me lbfmaddiction.com lechetube.net legalporn.porn
+    legalporn.xxx legalporno.movie legalporno.porn legalporno.sex legalporno.tv
+    legalporno.video lesbenpornos.tv lesbian-tube.tv lesbianlustvideos.com lesbianraw.com
+    lesbianvideotubes.com leslez.com lezcuties.tube lezkey.com libertines.me lootedpinay.com
+    loufeng1.com loveporn.xxx lucasentertainment.com luckyhumpers.com lustreels.net
+    lustreels.tube lustylist.com lxtube.com m-porn.xxx maalmasti.com made.porn malay.sex
+    maleserve.tv manebooru.com manebooru.net manebooru.org mangahentai.blog manurefetish.com
+    marilynchambersxxx.com mature.porn mature.sex mature.xxx maturemomspornxxx.com
+    maturepop.pro matureporntube.tv maturepornvideos1xxx.pro maturepornxxxsexvideo.com
+    maturesvr.com maturevideosexpornxxx.com maturexxxsexvideos.com mclassbrasil.com.br
+    megamilftube.com mein.sex mencelebrities.com mhentai.vip miasfeet.com middleeastporn.vip
+    milf.kim milfaffection.com milfclit.com milfcoaching.com milfdedicated.com milfdp.com
+    milfnut.com milfnut.vip milfonly.com milfsex.tv mixedwrestling.com mixedwrestling.video
+    mommahorny.com momporn.net mompov.porn moms.xxx momzr.com monporno.fr mostlyboobs.com
+    multporn.com multporn.net myebonygf.com mylesbogf.com myporn.tube myxxx.tube myxxx.vip
+    myxxxstars.com mzansitok.com nacktefrauen360.de naijauncut.com naijaxx.com
+    nakedmilfs.net nakedmusclegirls.com nakedonthestreets.com napiszex.com nastycarsex.com
+    nederporn.tv neporn.cc neswangy.to newporn.pro nextporn.com no-limits.biz nobita.me
+    nohandsbj.vip nomonkey.biz noodlemagazine.net nude-milf.info nudeceleb.video
+    nudeshare.cc nudeshare.com nudewomenpics.net nunuporn.com nworship.com ohgirlfriend.com
+    oldcocksarea.com olderfinger.com oldermommy.com olderwanker.com oldnanny.com omasex.tv
+    omegleporn.me onlydudes.tv onlygay.tv onlyhindisex.com onlypmv.com oolveris.com
+    oppaibby.video otakufans.co overpornwatch.com pampaporno.com pantyhose4u.net
+    pantyhosepinups.com paulstamatiou.com pawg.porn pawg.xxx pawgvideo.com picanteca.com
+    pinayhunter.org pinaykantot.cc pinaykantot.com pinaysource.tv pinklov.com pinuderest.com
+    pissvids.com planetsluts.com podjav.com podjav.tv pomporn.com porcore.com
+    porn-coupons.net porn-hd.xxx porn-video-clips.net porn15s.com porn3dx.com porn4days.biz
+    porn4days.cc porn4days.com porn4days.net porn4days.org porn4days.pw porn4days.red
+    porn6.vip porn67.com pornaar.com pornafilm.net pornbeurette.com pornbl.com pornbolt.com
+    pornborne.com pornbts.com pornbub62.com pornbus.com pornbusy.com porncastle.com
+    pornclips.top porncorporation.com porncoupons.org pornd.cc pornd.pro porndaily.video
+    porndr.tv pornenix.net porner.xxx pornfidelity.co pornfidelity.com pornfidelity.org
+    porngifs.tv porngosh.com porngutter.com pornhd8k.co pornhd8k.com.co pornhomemade.com
+    pornhubxxl.com pornid.pro pornmaturetube.tv pornmonde.com pornmovies2.net pornmz.com
+    pornmz.net porno-public.cc porno-report.com porno-rus.com porno.lease porno.vegas
+    porno365.cv porno365.sexy porno666.link pornoafricano.net pornoanal.top pornoara.cc
+    pornobrasil.xxx pornobrasileiro.tv pornocast.vip pornoculonas.net pornocurto.com
+    pornodor.vip pornoente.com pornoente.tv pornofaresi.com pornografiya.net
+    pornografiya.top pornogratis.fun pornogratis.vip pornohub.hu pornojet.pl pornok.hu
+    pornokura.ro pornoland.cc pornole.tv pornolegendado.net pornolegendado.org
+    pornolegendado.vip pornolena.net pornomadina.org pornomax.hu pornomonster.com
+    pornooblako.com pornooblako.space pornopark.de pornopicanton.com pornoplus.nl
+    pornorak.cc pornorak.com pornorama.porn pornorama.xxx pornososki.com pornotrans.net
+    pornotrans.xxx pornotribune.com pornotube.sk pornotumblr.com pornotut.cc pornouz.pro
+    pornouzz.com pornovzad.xyz pornoweb.hu pornox.hu pornoxota.blog pornoxxx.gr pornoz.cz
+    pornplays.com pornsearchtube.com pornshui.com porntester.com porntok.io pornvideohub.sex
+    pornvideos.is pornworld.to pornxp.co pornxp.ph pornxp.vip pornxvideosbr.com pornxxxhd.cc
+    pornxxxvideos.cc pornxxxvideos.net povjp.net pregnant-porn-videos.com prendiporno.tv
+    privatesextube.vip prop8isgay.com prostoporno.fun prostoporno.net prostoporno.red
+    prostoporno.tube ps-videos.com ps-videos.net ps-videos.org ps-videos.vip pubjav.com
+    puffynetwork.com punci.tv puremature.tv quadrinhoseroticos.com.br queercrush.com
+    quinn69.com r18hub.cc r18hub.com rahaporn.com rainbowswingers.net rapbeh.cc rawdicks.com
+    realamateurporntube.com recordbate.cc reelsmunkey.com roidedgoon.com rossoporn.com
+    roughfacials.com rubias19.com rubias19.tv rubsticks.com rule34.com.co rule34vault.com
+    rule34vault.xxx rule34video.co rule34video.io ruporn.xxx russkoe-porno.xxx russkoe.xxx
+    savitabhabhivideos.com seexux.com seksvideo.org semyana.club semyanaes.top
+    senepornobabi.com sex-4-you-wifes.com sex-hd.xxx sex-pornoclub.com sex-simulator.net
+    sexbaba.co sexfilme.xxx sexfilmekostenlos.top sexfilmsnl.nl sexgifs.tv sexgirlpron.live
+    sexic.net sexividio.fun sexjk.com sexmaturetube.tv sexpebune.net sexvid.me
+    sexy-streaming.com sexyandfunny.com sexychinaporngirls.click sexyhub.org sexymeet.tv
+    sexyvideo.com.co sexyxxxmovies.pro sezozz.com sfmcompile.com sharedcreamed.com
+    sharedpussy.com shemalegape.com shemalekeiraverga.com shemales.porn shemalesfucked.com
+    shesbed.com shodka.net shofsex.com silkengirl.net silverdaddies.porn slutchallenge.com
+    smutindia.com smutindia.net socialmediagirls.com software-fuer-engagierte.de soloq.xxx
+    some.porn sosalkino.pw sosveta.com spacexxx.com spankingtube.com spankwire1.com
+    spicy-box.com spicy-box.net spicygay.com sporno.cc sporno.net spornof.pro starjerk.com
+    streetvideos.com studfist.fans suckmevr.com superhentai.blog superporn.me svideos.xxx
+    swallowbay.com sweetlicious.net szex.me szex.tube szexfilmek.com tamilsexvdo.com
+    taxi69.com tbjav.com tenshigao.com terrorhouse.com tgirls.com the-joi-database.com
+    thehun.com thepornator.com thetittyfuck.com thickasshole.com thirsthub.cc
+    thisxvideos.com thotchicks.com thotchicks.video thothd.com.co thotsking.com
+    throatpie.vip tiashorts.com tikporno.blog tikporno.net tikporno.tv tiksexo.com
+    tikxvideo.com tikxvideo.net tikxvideos.com tikxvideos.net tinyavideo.com titanmen.info
+    titsintops.com tokfap.com topgayxxx.com trahkino.com trahkino.net trailertrashtv.com
+    transevil.com transfixed.tube transxxxtu.be trendyfap.com trixxx.hu tryboobs.com
+    tube-porno-mature.com tubeofmatureporn.com tubepornlist.net tubesex.cc tubev.pro
+    tubevs.pro tubezzz.net tukif.com tukif.porn tushanal.com twinkporntubehd.com
+    twunkporn.top tynkl.net ukporn.xxx ulmf.org ultrahorny.com uncensored-hentai.top
+    updatedpornsites.com uplust.com uplust.net uplust.org urdesi.com uzbekcha.cc
+    uzbporno.com uzporn.pro valoranthentai.net vazounudes.com velocityxfilms.com
+    vid2porn.com videoamateur.cc videobabes.club videohive.net videomatureporntube.com
+    videomonstr.com videopornogay.xxx videospornocolombiano.com videospornotrans.com
+    vidtube.tv vidway.com villagesexvideos3.com vintagecuties.com viralchut.com vireopub.org
+    virgingaysecrets.com vkusnyaha.com vkuvk.com vkuvk.net voglioporno.cc voyeurmonkey.org
+    voyeurmonkeyamateurs.com voyeurmonkeyvideos.com vrbgay.com vrbtrans.com vrlatina.com
+    vrpornlist.com vsexi.net w1mp.com wankitnow.com watchersweb.com watchporn.co
+    weliketosuck.com wetvibe.com whornyfilms.com wifetube.xxx wild-gay-college-parties.com
+    willie.nl wmaf.me wrecked.tube xerotica.com xgluz.com xhentaitube.com xisiso.com
+    xlecx.com xmegadrive.me xmissy.com xmoviesforyou.top xn--3dsq7teoyo9d.com
+    xn--94qy09a6nz5ui.com xn--porn-tqa.net xnxxfr.com xnxxhindi.com xnxxxvideosxxx.com
+    xorgasmo.com xorgasmo.net xpaja.net xporno.pl xtok.cc xtorjack.cc xtorjack.me xv-ru.net
+    xvideo.gratis xvideos-xxx.net xvideos.do xvideos10.blog xvideos2.cc xvideosamadores.com
+    xvideosbr.blog xvideoshd.tv xvideosonly.net xvideosonly.vip xvideosprive.net
+    xvids247.com xvix.eu xxx-galaxy.com xxx-gay.club xxx-scifi.com xxxalien.com
+    xxxalienbabes.com xxxaliengirls.com xxxcinema.tube xxxculonas.net xxxdarkworld.com
+    xxxdata.net xxxfashionmodels.com xxxfetishbabes.com xxxfetishstars.com xxxgalactic.com
+    xxxgothgirls.com xxxmaturesexporntube.com xxxmoviesonline.com xxxnu.com xxxpawn.xxx
+    xxxperuana.com xxxporner.com xxxpornstar.org xxxpornvideox.com xxxratedonline.com
+    xxxsatanic.com xxxspacebabes.com xxxspacechicks.com xxxspacegirls.net xxxsylviasaint.com
+    xxxterror.com xxxvamp.com xxxvampire.com xxxvdo.org xxxvdo.vip xxxvideo.boo
+    xxxvideos.asia xxxvideos.blog xxxvideos.porn xxxwwwcom.com xyi.mobi y3dfhentai.vip
+    yesporn.cc youperv.com yummyporntube.com zenra.co zoompussy.com
+    """.split()
 )
 
 # Tier 2: Extended public tube, amateur, high-bitrate & booru/anime ecosystems.
-TIER2_TUBE_DOMAINS = (
-    "hqporner.com",
-    "motherless.com",
-    "rule34video.com",
-    "beeg.com",
-    "drtuber.com",
-    "nuvid.com",
-    "sunporno.com",
-    "porntrex.com",
-    "pornone.com",
-    "pornflip.com",
-    "porntop.com",
-    "sexu.com",
-    "tnaflix.com",
-    "empflix.com",
-    "heavy-r.com",
-    "thisvid.com",
-    "camwhores.tv",
-    "gotporn.com",
-    "fuq.com",
-    "porn.com",
-    "pornhd.com",
-    "porn00.org",
-    "porn300.com",
-    "pornhat.com",
-    "porngo.com",
-    "vporn.com",
-    "xozilla.com",
-    "xfreehd.com",
-    "anysex.com",
-    "tubegalore.com",
-    "pornkai.com",
-    "4tube.com",
-    "fux.com",
-    "pornerbros.com",
-    "slutload.com",
-    "hellporno.com",
-    "xxxbunker.com",
-    "fapello.com",
-    "erome.com",
-    "iwara.tv",
-    "hanime.tv",
-    "rule34.xxx",
-    "gelbooru.com",
-    "danbooru.donmai.us",
-    "e621.net",
-    "pmvhaven.com",
-    "rexporn.pro",
-    "fullporn.to",
-    "youjizz.com",
-    "xbabe.com",
-    "noodlemagazine.com",
-    # Live-verified Wave 1-4 expansion
-    "3movs.com",
-    "7mmtv.sx",
-    "alotporn.com",
-    "alphaporno.com",
-    "bravoporn.com",
-    "bravoteens.com",
-    "cumlouder.com",
-    "erome.tv",
-    "gayboystube.com",
-    "hdporn.video",
-    "hdsex.org",
-    "hellmoms.com",
-    "hentaicity.com",
-    "hentaiworld.tv",
-    "homemoviestube.com",
-    "lovehomeporn.com",
-    "mature.nl",
-    "moviefap.com",
-    "nudevista.com",
-    "peekvids.com",
-    "playvids.com",
-    "porn00.tv",
-    "porn7.xxx",
-    "pornhd.tube",
-    "pornjam.com",
-    "pornovoisines.com",
-    "pornv.xxx",
-    "pornwhite.com",
-    "realbooru.com",
-    "sextvx.com",
-    "shameless.com",
-    "superporn.com",
-    "tabootube.xxx",
-    "teenxy.com",
-    "thothub.to",
-    "thothub.is",
-    "thothub.lol",
-    "thothub.mx",
-    "thothub.org",
-    "thothub.ru",
-    "tubev.sex",
-    "vikiporn.com",
-    "vporno.tv",
-    "watchmygf.me",
-    "watchporn.to",
-    "x-x-x.video",
-    "xhand.net",
-    "xmegadrive.com",
-    "xmegadrive.tv",
-    "xxxymovies.com",
-    "yespornplease.sexy",
-    "zbporn.com",
-    "zenporn.com",
-    # Live-verified Wave 2 expansion
-    "bdsmstreak.com",
-    "beeg.tv",
-    "daftsex.app",
-    "derpibooru.org",
-    "ebony8.com",
-    "eroprofile.com",
-    "fetishshrine.com",
-    "freepornvideos.xxx",
-    "fullxcinema.com",
-    "gaytube.com",
-    "hd-easyporn.com",
-    "hdporn.net",
-    "icegay.tv",
-    "justthegays.com",
-    "kaotic.com",
-    "leakgallery.com",
-    "littv.com",
-    "machotube.tv",
-    "megatube.xxx",
-    "porngem.com",
-    "pornhd.xxx",
-    "pornrewind.com",
-    "pornv.org",
-    "rule34.paheal.net",
-    "sfmcompile.club",
-    "shemale6.com",
-    "shemalestube.com",
-    "thothub.vip",
-    "xrares.com",
-    "xshemale.tv",
-    "xxxfiles.com",
-    "zbporn.tv",
-    # Live-verified Wave 3 expansion (tubes, hentai, boorus)
-    "amateur8.com",
-    "analvids.com",
-    "freeporn8.com",
-    "furbooru.org",
-    "gay0day.com",
-    "hentaisea.com",
-    "hentaiworld.me",
-    "jizzonme.org",
-    "lesbian8.com",
-    "manebooru.art",
-    "manporn.xxx",
-    "mygaytube.com",
-    "naughtymachinima.com",
-    "nudez.com",
-    "porncake.com",
-    "pornway.com",
-    "pornwex.tv",
-    "recordbate.com",
-    "rule34.us",
-    "rule34.world",
-    "rule34.xyz",
-    "rule34hentai.net",
-    "sakugabooru.com",
-    "tabooporn.tv",
-    "tantabus.ai",
-    "tokyomotion.net",
-    "trendyporn.com",
-    "xbooru.com",
-    "xlecx.one",
-    "xtits.com",
-    "xxxshake.com",
-    "xxxvogue.net",
-    # Live-verified Wave 4 expansion
-    "beeg.click",
-    "beeg.today",
-    "erome.boo",
-    "manyvids.com",
-    "pervclips.com",
-    "shooshtime.com",
-    # Live-verified Wave 5 expansion (tubes, KVS, hentai, niche & public cam)
-    "91porny.com",
-    "cam4.com",
-    "daftsex.porn",
-    "efukt.com",
-    "fapguru.com",
-    "gayporn.name",
-    "hdpornvideo.xxx",
-    "heavyfetish.com",
-    "hentaicloud.com",
-    "hornyfap.com",
-    "hotscope.tv",
-    "mylust.com",
-    "onlygayvideo.com",
-    "porndroids.com",
-    "pornhd.cc",
-    "pornoflix.com",
-    "pornorama.com",
-    "pornreels.tv",
-    "porntry.com",
-    "rule34.tube",
-    "taboodude.com",
-    "tabooporn.xxx",
-    "thehun.net",
-    "thothub.tube",
-    "vnxvideos.com",
-    "vrsmash.com",
-    "xdporn.com",
-    "xpee.com",
-    "xporntv.com",
-    "xvideos-fr.com",
-    "xxxfollow.com",
-    "youramateurporn.com",
-    # Live-verified Wave 6 expansion (pure-brand tubes, KVS/HTML5, hentai, VR, gay/trans/lesbian & niche)
-    "12milf.com",
-    "3dhentai.tube",
-    "8kmilfs.com",
-    "8kteens.com",
-    "abchoes.com",
-    "aflamaljins.com",
-    "ah-me.com",
-    "aliensfuckedme.com",
-    "allmatureporn.tv",
-    "amateurest.com",
-    "amateurporn.me",
-    "amateurtvx.com",
-    "analacrobats.com",
-    "analbitching.com",
-    "analporn.com",
-    "animationsxxx.com",
-    "animesex.club",
-    "anygay.com",
-    "anyshemale.com",
-    "arabxn.com",
-    "arporntube.com",
-    "asianporn.tube",
-    "asianxxx.tv",
-    "assfocused.com",
-    "babes34.me",
-    "babestare.com",
-    "baddies.xxx",
-    "ballsandboobs.com",
-    "bigassporn.tv",
-    "bigassporni.com",
-    "bigcocker.com",
-    "bjchicks.com",
-    "blacksexvideos.xxx",
-    "blowjobit.com",
-    "blowjobs.pro",
-    "bravoerotica.net",
-    "buzz.porn",
-    "cartoonporn.pro",
-    "cartoonporn.tv",
-    "celebsnudeworld.com",
-    "celebsroulette.com",
-    "chinesexxxporns.com",
-    "chinesexxxtube.com",
-    "clicporn.com",
-    "cougarpornic.com",
-    "cremz.com",
-    "cuckold69.com",
-    "cuckoldsporn.com",
-    "daftsextube.com",
-    "damplips.com",
-    "danude.com",
-    "deinesexfilme.com",
-    "desiporn.one",
-    "dirtydirtyangels.com",
-    "draftsex.porn",
-    "drpornofilme.com",
-    "dyketube.com",
-    "edgequeens.com",
-    "epicgfs.com",
-    "erogarga.com",
-    "eropornx.com",
-    "erosberry.com",
-    "eroticbeauties.net",
-    "faapy.com",
-    "fapbraze.com",
-    "fapdig.com",
-    "feet9.com",
-    "femdomhd.net",
-    "femefun.com",
-    "filmepornonline.org",
-    "filmy69.pl",
-    "finishhim.com",
-    "fleshed.com",
-    "fpo.xxx",
-    "freeblackporn.net",
-    "freehdinterracialporn.in",
-    "freexcafe.com",
-    "friskysluts.com",
-    "fuqqt.com",
-    "fyxxr.to",
-    "gay3x.com",
-    "gayjuice.com",
-    "gaymenring.com",
-    "gaypornhd.com",
-    "gayporno.fm",
-    "gayporntube.com",
-    "gayxo.com",
-    "gayxxxporns.com",
-    "gogonu.com",
-    "halloporno.net",
-    "handjobhub.com",
-    "hardsexvids.com",
-    "hcbdsm.com",
-    "hdporner.me",
-    "hdpornos.xxx",
-    "hdporntube.xxx",
-    "hdpornvideo.net",
-    "hdpussy.xxx",
-    "hdtube.porn",
-    "hello.porn",
-    "hentai-moon.com",
-    "hentai0day.com",
-    "hentaianime.tv",
-    "hentaied.com",
-    "hentaimovie.tv",
-    "hentaiplay.net",
-    "hentaiprno.com",
-    "hentaisex.tv",
-    "heureporno.com",
-    "highheelsporno.com",
-    "himmangood.com",
-    "hokagay.com",
-    "homo.xxx",
-    "hoodamateurs.com",
-    "hotamateurporn.com",
-    "hothdsex.xxx",
-    "hotporn.tube",
-    "hotshag.com",
-    "hqporn.xxx",
-    "ikisoda.com",
-    "interracialporn.xxx",
-    "inxxx.com",
-    "japonporn.top",
-    "javsiri.cc",
-    "javx.org",
-    "just.xxx",
-    "katestube.com",
-    "kellyfind.com",
-    "kisshentaiz.com",
-    "koloporno.com",
-    "koreanpornmovie.com",
-    "kusowanka.com",
-    "kutjeporno.com",
-    "legitclips.com",
-    "lesbianporn8.net",
-    "lesbians-porno.com",
-    "letsporn.com",
-    "milffabrik.com",
-    "milfporn.tube",
-    "milfporn8.net",
-    "milftvx.com",
-    "milfzr.com",
-    "mixputaria.com",
-    "modporn.com",
-    "mypornhere.com",
-    "naughtyhentai.com",
-    "nu-bay.com",
-    "ohsesso.com",
-    "ohsexfilm.com",
-    "ok.porn",
-    "ok.xxx",
-    "okxxx1.com",
-    "onlyrule34.com",
-    "oppai.stream",
-    "outdoorporn.one",
-    "perfectgirls.xxx",
-    "perfektdamen.co",
-    "perkybabes.com",
-    "pinayflix.me",
-    "pokingblondes.com",
-    "poldertube.nl",
-    "porn-center.com",
-    "porn-star.com",
-    "porn102.com",
-    "pornb.com",
-    "pornbeaver.com",
-    "pornblade.com",
-    "porncharlie.com",
-    "porndd.com",
-    "porndrake.com",
-    "pornekip.com",
-    "pornenix.com",
-    "porngap.com",
-    "pornhd.sex",
-    "pornid.tv",
-    "pornid.xxx",
-    "pornkickme.com",
-    "pornmehd.com",
-    "pornmike.com",
-    "pornobebe.com",
-    "pornobrand.com",
-    "pornodoido.com",
-    "pornoente.net",
-    "pornofisch.com",
-    "pornogemist.nl",
-    "pornohammer.com",
-    "pornoits.com",
-    "pornojon.com",
-    "pornoklinge.com",
-    "pornoritze.com",
-    "pornos4.com",
-    "pornos5.top",
-    "pornosusi.com",
-    "pornozebra.com",
-    "pornpapa.com",
-    "pornsack.com",
-    "pornsexload.com",
-    "porntommy.com",
-    "pornvider.com",
-    "pornwereld.com",
-    "pornxxx.tv",
-    "pornzone.com",
-    "povgay.com",
-    "projectvoyeur.com",
-    "publicsexhub.com",
-    "punishbang.com",
-    "rat.xxx",
-    "redpornotube.com",
-    "relax-sex.com",
-    "relaxporn.net",
-    "ruleporn.com",
-    "seemyporn.com",
-    "sensualgirls.org",
-    "serviporno.com",
-    "sex-filmleri.com",
-    "sexente.com",
-    "sexetag.com",
-    "sexfilme.net",
-    "sexfilmetube.net",
-    "sexsaoy.com",
-    "sextube.nl",
-    "sextube.video",
-    "sexvid.pro",
-    "sexvid.ws",
-    "sexvid.xxx",
-    "sexvideo5.com",
-    "sexvideo9.com",
-    "sexvideos-hd.com",
-    "sexvids.net",
-    "sexvr.com",
-    "shegg.com",
-    "shemale-porno.com",
-    "shesfreaky.com",
-    "silkengirl.com",
-    "slackholes.com",
-    "sleazyneasy.com",
-    "swapsmut.com",
-    "taboovideos.tv",
-    "tatbabes.com",
-    "teenporn.tube",
-    "teentvx.com",
-    "tgirls.xxx",
-    "thetranny.com",
-    "theyarehuge.com",
-    "titanicporn.com",
-    "titstvx.com",
-    "transdoe.com",
-    "transfap.com",
-    "transflix.net",
-    "tubepornlist.com",
-    "tubewolf.com",
-    "twistedporn.com",
-    "upyourdooper.com",
-    "usersporn.com",
-    "videoxxx.tv",
-    "vintageporn.tube",
-    "voglioporno.com",
-    "vrpornseek.com",
-    "watch-hentai.com",
-    "watch-my-gf.com",
-    "watchanime.video",
-    "wetsins.com",
-    "wildfanny.com",
-    "x-fetish.tube",
-    "x-video.tube",
-    "xcum.com",
-    "xgroovy.com",
-    "xlilith.com",
-    "xmoviesforyou.com",
-    "xtoks.com",
-    "xvidioxx.com",
-    "xxx-porn.net",
-    "xxxasianporni.com",
-    "xxxfucker.com",
-    "xxxhomeporntube.com",
-    "xxxjepanporn.com",
-    "xxxporn300.com",
-    "xxxpornvideostube.org",
-    "xxxshemaleporn.com",
-    "xxxtubeporni.com",
-    "xxxvidso.com",
-    "yesporn.vip",
-    "yougoggle.com",
-    "youhd-porn.com",
-    "youramateurtube.com",
-    "yourlesbians.com",
-    "zeenite.com",
-    "zzcartoon.com",
-    "zzgays.com",
-    # Live-verified Wave 7 expansion (pure-brand tubes, intl KVS/HTML5/iframe embeds, flat mirrors)
-    "0porn.org",
-    "18teenporno.tv",
-    "18tubehd.com",
-    "19teensex.tv",
-    "1porn.tv",
-    "2busty.net",
-    "2jav.com",
-    "3dxxxtoonporn.com",
-    "3movs.xxx",
-    "3pornstarmovies.com",
-    "4gay.com",
-    "4kpornvideos.tv",
-    "4porn4.com",
-    "6indianxxx.mobi",
-    "adult-movies.cc",
-    "adultpublicporn.com",
-    "adultzonexxx.info",
-    "african-porn.info",
-    "africanporn.tv",
-    "alfaporno.ru",
-    "allclassic.porn",
-    "allpornomovies.net",
-    "allsex.xxx",
-    "alpenporno.com",
-    "amaporn.com",
-    "amateur-pornos.me",
-    "amateur.red",
-    "amateuretsexe.com",
-    "amateurfrancais.fr",
-    "amateurporn.ooo",
-    "amorporno.net",
-    "anal-pornos.com",
-    "analbabes.porn",
-    "analegg.com",
-    "analfuck.top",
-    "analpornovideos.net",
-    "analpornvideos.xxx",
-    "analpornxl.com",
-    "analxxx.one",
-    "angeltransex.com",
-    "anontube.com",
-    "antarvasnabf.com",
-    "anyhdmovie.com",
-    "anyporn.com",
-    "apornvideo.com",
-    "arabx.tv",
-    "arabxmovies.net",
-    "ashemaletv.com",
-    "asianpornpussy.xxx",
-    "asianssex.com",
-    "asianstreetmeat.com",
-    "asianviralhub.com",
-    "asianxxx.one",
-    "ateenporn.net",
-    "ateentube.tv",
-    "azerporn.com",
-    "aznude.com",
-    "aznude.net",
-    "babeporn.org",
-    "babevideos.org",
-    "babextube.com",
-    "baddielatina.com",
-    "balancetonporn.com",
-    "ballzdeep.xxx",
-    "bang-movies.com",
-    "bangyoulater.net",
-    "bannedporntube.com",
-    "bbwporn.love",
-    "bbwtube.porn",
-    "bbwvideos.net",
-    "bdsmvilla.com",
-    "beeporntube.net",
-    "best18porn.com",
-    "best3dporn.org",
-    "bestsexpornx.com",
-    "bestsexpositions.com",
-    "bestsexpositions.net",
-    "bestsexpositions.org",
-    "bestsexxxporn.com",
-    "bigassmonster.com",
-    "bigassnude.com",
-    "bigassporn.love",
-    "bigbootytube.xxx",
-    "bigindiansex.mobi",
-    "bigtitslust.com",
-    "bigtitsporn.xxx",
-    "bigtitstokyo.com",
-    "bigtitstube.xxx",
-    "bigtitsxl.com",
-    "blackporn.ooo",
-    "blackxxx.org",
-    "blendporn.com",
-    "blowjobfreeporn.com",
-    "blowjobvideos.xxx",
-    "boafoda.com",
-    "bokepvidz.com",
-    "bokepxsex.com",
-    "bolly-tube.com",
-    "bonporn.com",
-    "boobsradar.com",
-    "boom.porn",
-    "boxjav.net",
-    "boy18tube.com",
-    "boymoviedome.com",
-    "boysontube.com",
-    "boyvideotube.com",
-    "brattymilf.tube",
-    "bravotube.net",
-    "britishbukkake.com",
-    "britishteenporn.info",
-    "broporno.org",
-    "bustygranny.org",
-    "camboystube.net",
-    "camporn.tube",
-    "cartoonpornvids.com",
-    "cartoontube.xxx",
-    "ceskeporno.cz",
-    "check.porn",
-    "checkporno.com",
-    "checkporno.me",
-    "checkporno.org",
-    "classicpornscenes.com",
-    "clipsexhot.org",
-    "cockmeter.com",
-    "cockyboys.com",
-    "collegegaymovies.com",
-    "cosplayfreeporn.com",
-    "creampiepornstars.com",
-    "crocotube.com",
-    "csakporno.hu",
-    "cuckoldplace.xxx",
-    "cuckoldplacetube.com",
-    "cuckoldsporn.porn",
-    "culonasxxx.cc",
-    "cumcoming.com",
-    "cumeatingcuckolds.com",
-    "cumgloryhole.se",
-    "cumshotfreeporn.com",
-    "cuteboytube.com",
-    "daleporno.com",
-    "desibhabhiporn.com",
-    "desichudaixxx.com",
-    "desimyhub.net",
-    "desipapa.xxx",
-    "desiporn.site",
-    "desisex.xxx",
-    "desisexy.org",
-    "desitelugusex.com",
-    "deutsche-pornos-kostenlos.xxx",
-    "deutschepornos-tube.org",
-    "deutschepornos.tv",
-    "deutschesporno.net",
-    "dickefrauen.info",
-    "doeda.video",
-    "donpornovideos.com",
-    "doodhwali.xxx",
-    "drporntube.com",
-    "dump.xxx",
-    "dvdgayonline.com",
-    "easyxporn.com",
-    "einfachmilfpornos.com",
-    "elitesporno.com",
-    "enjoyvids.com",
-    "epawg.com",
-    "eroticmedia.com",
-    "eroticporn.net",
-    "erotictube.xxx",
-    "eurotwinkmovies.com",
-    "evexxx.com",
-    "exeporno.club",
-    "fapaine.com",
-    "fapality.com",
-    "faphdporn.com",
-    "faponhd.com",
-    "fapsrc.com",
-    "faptrex.com",
-    "farawaybeauties.com",
-    "femdomvc.com",
-    "fetishburg.com",
-    "fetished.com",
-    "filmeporno.org",
-    "filmepornohd.xxx",
-    "filmesporno.com.br",
-    "filmesporno.xxx",
-    "filmespornos.net",
-    "filmexxx.info",
-    "filmexxx.tube",
-    "filmpornohd.xxx",
-    "filmsexeporno.com",
-    "filthflix.com",
-    "findgaytube.com",
-    "findhername.net",
-    "folieporno.fr",
-    "footfetishdaily.com",
-    "footfetishvid.com",
-    "footjobaddict.com",
-    "footstockings.com",
-    "freeporn.info",
-    "freeporno.asia",
-    "freesex-clips.com",
-    "freesexarab.com",
-    "freesexdoor.com",
-    "freeteen.sex",
-    "freexxporn.net",
-    "frenchporn.fr",
-    "fuckedtube.xxx",
-    "fuckteen.xxx",
-    "fuckyeahcurvygirls.com",
-    "fulladultmovies.com",
-    "fulldesisex.com",
-    "fullhdxxx.com",
-    "fullsexmovs.com",
-    "fulltube.xxx",
-    "fuqvids.com",
-    "futanariasex.com",
-    "fuxxx.co",
-    "fyptt.to",
-    "gay4porn.com",
-    "gayarabclub.com",
-    "gayasiannetwork.com",
-    "gayblowjob.tv",
-    "gayboyshd.com",
-    "gayck.com",
-    "gaydudesfucking.com",
-    "gayel.com",
-    "gayfuck.tv",
-    "gayfuckporn.com",
-    "gayguysfilm.com",
-    "gaymaleporno.com",
-    "gaymanflicks.com",
-    "gaymobile.fr",
-    "gayperv.com",
-    "gayteam.net",
-    "gaythebest.com",
-    "gayvideos.xxx",
-    "geileneuksex.nl",
-    "geiltubexxx.com",
-    "gfsvideos.com",
-    "gizmoxxx.com",
-    "go-gaytube.com",
-    "gogaytube.tv",
-    "goindiansex.com",
-    "gold-gay.com",
-    "goldgay.tv",
-    "good-gay.com",
-    "good-gay.tv",
-    "goodpornvids.com",
-    "gotcock.com",
-    "grannydump.com",
-    "grannymommy.com",
-    "grannynude.tv",
-    "grannypussy.com",
-    "grannysex.tube",
-    "gratis-sex-videos.net",
-    "grigtube.com",
-    "gulfsexxx.com",
-    "hammerporno.xxx",
-    "handjobcasting.com",
-    "hardcoreporn.tv",
-    "hardcoreville.com",
-    "havefunporn.com",
-    "hd-porno.tv",
-    "hdbigtitstube.com",
-    "hdefporn.com",
-    "hdhindisex.com",
-    "hdsex.xxx",
-    "hdsex2.com",
-    "hdteen.porn",
-    "hdteentube.xxx",
-    "hdtelugusex.com",
-    "hdxxxporn.net",
-    "heissepornos.net",
-    "hentaihorizon.com",
-    "hentaiprn.com",
-    "hentaipulse.com",
-    "hentaivideo.tube",
-    "heroine-xxx.com",
-    "hijabporn.xyz",
-    "hindiporn.tv",
-    "hindisexfilms.com",
-    "hisex.pro",
-    "homemadeporno.net",
-    "homepornmovies.net",
-    "hornygayvideos.com",
-    "hot-matures.net",
-    "hotcreampieporn.com",
-    "hothindisex.com",
-    "hotpornvideos.tv",
-    "house.porn",
-    "hugeboobs.tv",
-    "hugetits.me",
-    "icegaytube.tv",
-    "igayvideos.tv",
-    "indianhdporn.net",
-    "indianpornfast.com",
-    "indiansexmovies.com",
-    "indiansexsagar.com",
-    "indiansexy2.com",
-    "indiantube.porn",
-    "indiantvporn.com",
-    "indianxxxmovies.com",
-    "indianxxxporn.net",
-    "iporno.xxx",
-    "itpornit.com",
-    "iyottube.ph",
-    "japvid.xxx",
-    "javenspanish.com",
-    "javgiga.com",
-    "javhdr.com",
-    "javrom.com",
-    "javstudio.net",
-    "javsubbed.net",
-    "javvideos.xyz",
-    "javzeed.com",
-    "jerk-porn.com",
-    "jizz.us",
-    "jizzberry.com",
-    "jizzboom.com",
-    "joinporno.net",
-    "jpmilfs.com",
-    "kainpopoy.com",
-    "keekass.com",
-    "kenxxx.com",
-    "kostenlosexxx.com",
-    "latinacore.com",
-    "latinapatrol.com",
-    "latinaporn.one",
-    "lebianporn.net",
-    "lebiansex.net",
-    "lechetube.com",
-    "lentaporno.me",
-    "linkclipsex.com",
-    "lolsex.eu",
-    "lovehairypussy.com",
-    "lporn.org",
-    "machogaytube.com",
-    "mainfuckmovies.com",
-    "malina.xxx",
-    "mansurfer.com",
-    "masturbese.com",
-    "matureclub.com",
-    "maturenude.tv",
-    "maturepornvideos.xxx",
-    "maturepornxxxtube.me",
-    "matures.tube",
-    "maturesexporntube.com",
-    "maturetubehere.com",
-    "me-gay.com",
-    "meinsex.video",
-    "midiasexl.com",
-    "milf-porn.xxx",
-    "milf-pornos.biz",
-    "milf4tube.com",
-    "milfmoms.tv",
-    "milfready.com",
-    "milfs-xxx.com",
-    "milfspornsite.com",
-    "milfxxxhq.com",
-    "milkyvideo.com",
-    "mlookalporno.com",
-    "mobporno.org",
-    "momporn.video",
-    "mompornonly.com",
-    "momsex.tv",
-    "momstube.me",
-    "momxxx.org",
-    "mondetube.com",
-    "monstercock.info",
-    "monstercockland.com",
-    "morehardporn.com",
-    "moviesneek.com",
-    "moviessexscenes.com",
-    "mporn.pro",
-    "mrpornogratis.it",
-    "musasporno.com",
-    "musclegayclips.com",
-    "muy-porno.com",
-    "my18pussy.com",
-    "myhentaimovie.com",
-    "myhomesex.com",
-    "mymusclevideo.com",
-    "myred.tube",
-    "mzansipornvideos.com",
-    "neporn.com",
-    "neuedeutschepornos.com",
-    "newhdxxx.com",
-    "niceteengay.com",
-    "nineteenporn.com",
-    "nineteentube.com",
-    "nudeyoga.net",
-    "ofporno.ru",
-    "oldmaturegranny.com",
-    "omegleporn.to",
-    "only-brunettes.com",
-    "onlyarabporn.com",
-    "onlydesiporn.com",
-    "onlygaymen.com",
-    "onlyteens.porn",
-    "opornolar.org",
-    "oriental-tube.com",
-    "otomatikporno.org",
-    "overwatchporn.xxx",
-    "pantiesporntubez.com",
-    "pantyfreeporn.com",
-    "passionepiedi.com",
-    "patrolxxx.com",
-    "perfectgirls.net",
-    "pervertslut.com",
-    "phimheosex.cc",
-    "phimsexhanquoc.me",
-    "phimsexhay.pro",
-    "phimsexvip.vip",
-    "platinporno.com",
-    "play8porn.com",
-    "playhdporn.com",
-    "poppen-porno.net",
-    "porkytube.com",
-    "porn-bokep.com",
-    "porn-freewatch.com",
-    "porn-uk.com",
-    "porn300.net",
-    "porn3g.info",
-    "porncnn.com",
-    "porncrop.org",
-    "porncz.com",
-    "pornd.info",
-    "porndiff.com",
-    "pornditt.com",
-    "porndr.com",
-    "porndream.net",
-    "porneff.com",
-    "pornes.xxx",
-    "pornf.org",
-    "pornforindians.net",
-    "pornfriday.com",
-    "porngun.net",
-    "pornharbour.net",
-    "pornhd.porn",
-    "pornhere.net",
-    "pornhills.com",
-    "pornhindisex.com",
-    "pornicom.com",
-    "pornid.name",
-    "porniox.com",
-    "pornissimo.org",
-    "pornjk.com",
-    "pornjke.com",
-    "pornki.com",
-    "pornlab.cc",
-    "pornluxme.com",
-    "pornmedium.com",
-    "pornmega.com",
-    "pornmovies2.me",
-    "porno-allemand.com",
-    "porno-fest.ru",
-    "porno-jeans.com",
-    "porno-kran.ru",
-    "porno-videot.com",
-    "pornoadventure.com",
-    "pornoafricain.com",
-    "pornoamadorxxx.com",
-    "pornoanne.com",
-    "pornobengel.com",
-    "pornoblue.org",
-    "pornobomba.co",
-    "pornoboss.net",
-    "pornobriz.com",
-    "pornocuckold.com",
-    "pornoculonas.cc",
-    "pornoeggs.com",
-    "pornofiel.com",
-    "pornofilmehd.com",
-    "pornogen.ru",
-    "pornognomik.info",
-    "pornogramxxx.com",
-    "pornogratisdiario.com",
-    "pornogratuites.com",
-    "pornoitaliano.com",
-    "pornok.pro",
-    "pornokaef.tv",
-    "pornokrol.com",
-    "pornolampa.net",
-    "pornolandia.xxx",
-    "pornolena.cc",
-    "pornolove.ru",
-    "pornomamki.ru",
-    "pornomanoir.com",
-    "pornomiks.ru",
-    "pornomobi.xyz",
-    "pornoperso.com",
-    "pornopisa.com",
-    "pornopizza.it",
-    "pornoreino.com",
-    "pornoschweinchen.com",
-    "pornosex.vip",
-    "pornosexoamador.com",
-    "pornoshok.ru",
-    "pornotop.cc",
-    "pornototale.com",
-    "pornowatch.net",
-    "pornozing.net",
-    "pornrain.com",
-    "pornsv.com",
-    "porntb.com",
-    "porntubered.com",
-    "pornu.net",
-    "pornvcd.com",
-    "pornvee.com",
-    "pornvibe.org",
-    "pornvideomonster.com",
-    "pornvideos.tv",
-    "pornvideosbest.com",
-    "pornwize.com",
-    "pornworms.com",
-    "pornxp.eu",
-    "pornxpert.com",
-    "pornxxxweb.com",
-    "porny.info",
-    "poshgay.com",
-    "povjp.com",
-    "pporn.org",
-    "pretty.porn",
-    "prostoporno.art",
-    "psplesbians.com",
-    "publicfreeporn.com",
-    "pussyboy.net",
-    "pvideo.cz",
-    "qporn.info",
-    "radicaljizzlamtube.com",
-    "realsexpass.com",
-    "redporn.cc",
-    "redwap.sex",
-    "reference-sexe.com",
-    "ridtube.video",
-    "roadsexe.com",
-    "rosextube.com",
-    "rule34gen.com",
-    "rupornosex.com",
-    "rusfap.net",
-    "rusoska.com",
-    "ruvideos.net",
-    "segavideo.it",
-    "semyana.video",
-    "severeporn.com",
-    "sex2arab.com",
-    "sex3x.tv",
-    "sexarbada.com",
-    "sexbabesvr.com",
-    "sexbombo.com",
-    "sexelarab.com",
-    "sexgayvids.com",
-    "sexhd.xxx",
-    "sexlesbian.net",
-    "sexlilarab.com",
-    "sexmixxx.com",
-    "sexmoihay.pro",
-    "sexmoviesbox.com",
-    "sexnet1.com",
-    "sexng.com",
-    "sexo9.com",
-    "sexocasero.tv",
-    "sexpebune.com",
-    "sexpester.com",
-    "sexphimx.pro",
-    "sexplex.com",
-    "sexporn.pro",
-    "sexpornosng.com",
-    "sexprime.xxx",
-    "sextopone.org",
-    "sextrungquoc.pro",
-    "sextubespot.com",
-    "sexu.site",
-    "sexwithbhabhi.com",
-    "sexwithgrandma.com",
-    "sexy-matures.me",
-    "sexy-milf.net",
-    "sexy-naked.net",
-    "sexy-parade.com",
-    "sexybluefilm.com",
-    "sexygirlsporn.net",
-    "sexyhive.com",
-    "sexypixel.com",
-    "sexyxxxporn.net",
-    "sexzindian.com",
-    "sheflix.com",
-    "shemale.movie",
-    "shemalegape.net",
-    "shemaleporntube.net",
-    "shemaleporntube.xxx",
-    "shemalesin.com",
-    "shemaletv.net",
-    "simplyanal.com",
-    "simpsons-porn.com",
-    "sissyflix.com",
-    "skyrim-porn.com",
-    "softcoretube.net",
-    "solopornoitaliani.xxx",
-    "sortporn.com",
-    "spankjizz.com",
-    "sporn.info",
-    "spycock.com",
-    "suptube.com",
-    "surfgayvideo.com",
-    "swingerpornfun.com",
-    "tamilporn.tv",
-    "teenporn.info",
-    "teenpornhottie.com",
-    "teenporno.xxx",
-    "teenporntube.xxx",
-    "teenpornvideo.me",
-    "teenpornvideo.sex",
-    "teenpornvideo.xxx",
-    "teensexporno.org",
-    "teenslikecocks.com",
-    "teluguporn.cc",
-    "teluguporn.tv",
-    "thematureporn.net",
-    "theporntube.net",
-    "thicktube.com",
-    "throatlust.com",
-    "titshub.com",
-    "topratedmilfs.com",
-    "topstransbrasil.com.br",
-    "tpornstars.com",
-    "trahkino.me",
-    "trannyvideosxxx.com",
-    "transfap.org",
-    "trashyneverclassy.com",
-    "trendpornvids.com",
-    "tsplayground.com",
-    "tubehan.com",
-    "tubewankers.com",
-    "twinkmovies.xxx",
-    "twinkporn.one",
-    "ujizz.xxx",
-    "uporno.xxx",
-    "userporn.com",
-    "veporn.com",
-    "veryfreeporn.com",
-    "verygayboys.com",
-    "videojav.com",
-    "videoporn.tube",
-    "videoputaria.com",
-    "videospornogratisx.net",
-    "videoxxx.sex",
-    "vintagepornvideos.cc",
-    "vipporns.com",
-    "vrsumo.com",
-    "vrxtube.com",
-    "watch-porn.net",
-    "watch.porn",
-    "watcherotic.com",
-    "weloveporn.net",
-    "wetandpuffy.com",
-    "wild-pornstars.com",
-    "wildindiantube.info",
-    "worldsex.com",
-    "xcafe.com",
-    "xemsexhd.pro",
-    "xgaytube.com",
-    "xhorno.com",
-    "xl-gaytube.com",
-    "xlgaytube.tv",
-    "xlx.xxx",
-    "xmissy.nl",
-    "xsafadas.net",
-    "xtits.xxx",
-    "xvxxtube.com",
-    "xxhdvideos.com",
-    "xxxbfvideo.net",
-    "xxxcasero.tv",
-    "xxxculonas.com",
-    "xxxflare.com",
-    "xxxhdporn.org",
-    "xxxi.porn",
-    "xxxmaturepornsextube.com",
-    "xxxmatures.me",
-    "xxxmilfs.net",
-    "xxxner.com",
-    "xxxpenguin.com",
-    "xxxporn.tube",
-    "xxxporner.net",
-    "xxxpornfull.com",
-    "xxxrolik.net",
-    "xxxshort.tv",
-    "xxxziz.com",
-    "yeswegays.com",
-    "yougfsporn.com",
-    "yourpornflare.com",
-    "yporn.info",
-    "yporn.org",
-    "yufap.com",
-    "zapzapdosexo.com",
-    "zavatrash.xxx",
-    "zblackporn.com",
-    "zedporn.com",
-    "zenra.net",
-    "zhaoporn.com",
-    "zoig.com",
-    "zporn.info",
-    "zteenporn.com",
+TIER2_TUBE_DOMAINS: tuple[str, ...] = (
+    *"""
+    hqporner.com motherless.com rule34video.com beeg.com drtuber.com nuvid.com sunporno.com
+    porntrex.com pornone.com pornflip.com porntop.com sexu.com tnaflix.com empflix.com
+    heavy-r.com thisvid.com camwhores.tv gotporn.com fuq.com porn.com pornhd.com porn00.org
+    porn300.com pornhat.com porngo.com vporn.com xozilla.com xfreehd.com anysex.com
+    tubegalore.com pornkai.com 4tube.com fux.com pornerbros.com slutload.com hellporno.com
+    xxxbunker.com fapello.com erome.com iwara.tv hanime.tv rule34.xxx gelbooru.com
+    danbooru.donmai.us e621.net pmvhaven.com rexporn.pro fullporn.to youjizz.com xbabe.com
+    noodlemagazine.com 3movs.com 7mmtv.sx alotporn.com alphaporno.com bravoporn.com
+    bravoteens.com cumlouder.com erome.tv gayboystube.com hdporn.video hdsex.org
+    hellmoms.com hentaicity.com hentaiworld.tv homemoviestube.com lovehomeporn.com mature.nl
+    moviefap.com nudevista.com peekvids.com playvids.com porn00.tv porn7.xxx pornhd.tube
+    pornjam.com pornovoisines.com pornv.xxx pornwhite.com realbooru.com sextvx.com
+    shameless.com superporn.com tabootube.xxx teenxy.com thothub.to thothub.is thothub.lol
+    thothub.mx thothub.org thothub.ru tubev.sex vikiporn.com vporno.tv watchmygf.me
+    watchporn.to x-x-x.video xhand.net xmegadrive.com xmegadrive.tv xxxymovies.com
+    yespornplease.sexy zbporn.com zenporn.com bdsmstreak.com beeg.tv daftsex.app
+    derpibooru.org ebony8.com eroprofile.com fetishshrine.com freepornvideos.xxx
+    fullxcinema.com gaytube.com hd-easyporn.com hdporn.net icegay.tv justthegays.com
+    kaotic.com leakgallery.com littv.com machotube.tv megatube.xxx porngem.com pornhd.xxx
+    pornrewind.com pornv.org rule34.paheal.net sfmcompile.club shemale6.com shemalestube.com
+    thothub.vip xrares.com xshemale.tv xxxfiles.com zbporn.tv amateur8.com analvids.com
+    freeporn8.com furbooru.org gay0day.com hentaisea.com hentaiworld.me jizzonme.org
+    lesbian8.com manebooru.art manporn.xxx mygaytube.com naughtymachinima.com nudez.com
+    porncake.com pornway.com pornwex.tv recordbate.com rule34.us rule34.world rule34.xyz
+    rule34hentai.net sakugabooru.com tabooporn.tv tantabus.ai tokyomotion.net trendyporn.com
+    xbooru.com xlecx.one xtits.com xxxshake.com xxxvogue.net beeg.click beeg.today erome.boo
+    manyvids.com pervclips.com shooshtime.com 91porny.com cam4.com daftsex.porn efukt.com
+    fapguru.com gayporn.name hdpornvideo.xxx heavyfetish.com hentaicloud.com hornyfap.com
+    hotscope.tv mylust.com onlygayvideo.com porndroids.com pornhd.cc pornoflix.com
+    pornorama.com pornreels.tv porntry.com rule34.tube taboodude.com tabooporn.xxx
+    thehun.net thothub.tube vnxvideos.com vrsmash.com xdporn.com xpee.com xporntv.com
+    xvideos-fr.com xxxfollow.com youramateurporn.com 12milf.com 3dhentai.tube 8kmilfs.com
+    8kteens.com abchoes.com aflamaljins.com ah-me.com aliensfuckedme.com allmatureporn.tv
+    amateurest.com amateurporn.me amateurtvx.com analacrobats.com analbitching.com
+    analporn.com animationsxxx.com animesex.club anygay.com anyshemale.com arabxn.com
+    arporntube.com asianporn.tube asianxxx.tv assfocused.com babes34.me babestare.com
+    baddies.xxx ballsandboobs.com bigassporn.tv bigassporni.com bigcocker.com bjchicks.com
+    blacksexvideos.xxx blowjobit.com blowjobs.pro bravoerotica.net buzz.porn cartoonporn.pro
+    cartoonporn.tv celebsnudeworld.com celebsroulette.com chinesexxxporns.com
+    chinesexxxtube.com clicporn.com cougarpornic.com cremz.com cuckold69.com
+    cuckoldsporn.com daftsextube.com damplips.com danude.com deinesexfilme.com desiporn.one
+    dirtydirtyangels.com draftsex.porn drpornofilme.com dyketube.com edgequeens.com
+    epicgfs.com erogarga.com eropornx.com erosberry.com eroticbeauties.net faapy.com
+    fapbraze.com fapdig.com feet9.com femdomhd.net femefun.com filmepornonline.org
+    filmy69.pl finishhim.com fleshed.com fpo.xxx freeblackporn.net freehdinterracialporn.in
+    freexcafe.com friskysluts.com fuqqt.com fyxxr.to gay3x.com gayjuice.com gaymenring.com
+    gaypornhd.com gayporno.fm gayporntube.com gayxo.com gayxxxporns.com gogonu.com
+    halloporno.net handjobhub.com hardsexvids.com hcbdsm.com hdporner.me hdpornos.xxx
+    hdporntube.xxx hdpornvideo.net hdpussy.xxx hdtube.porn hello.porn hentai-moon.com
+    hentai0day.com hentaianime.tv hentaied.com hentaimovie.tv hentaiplay.net hentaiprno.com
+    hentaisex.tv heureporno.com highheelsporno.com himmangood.com hokagay.com homo.xxx
+    hoodamateurs.com hotamateurporn.com hothdsex.xxx hotporn.tube hotshag.com hqporn.xxx
+    ikisoda.com interracialporn.xxx inxxx.com japonporn.top javsiri.cc javx.org just.xxx
+    katestube.com kellyfind.com kisshentaiz.com koloporno.com koreanpornmovie.com
+    kusowanka.com kutjeporno.com legitclips.com lesbianporn8.net lesbians-porno.com
+    letsporn.com milffabrik.com milfporn.tube milfporn8.net milftvx.com milfzr.com
+    mixputaria.com modporn.com mypornhere.com naughtyhentai.com nu-bay.com ohsesso.com
+    ohsexfilm.com ok.porn ok.xxx okxxx1.com onlyrule34.com oppai.stream outdoorporn.one
+    perfectgirls.xxx perfektdamen.co perkybabes.com pinayflix.me pokingblondes.com
+    poldertube.nl porn-center.com porn-star.com porn102.com pornb.com pornbeaver.com
+    pornblade.com porncharlie.com porndd.com porndrake.com pornekip.com pornenix.com
+    porngap.com pornhd.sex pornid.tv pornid.xxx pornkickme.com pornmehd.com pornmike.com
+    pornobebe.com pornobrand.com pornodoido.com pornoente.net pornofisch.com pornogemist.nl
+    pornohammer.com pornoits.com pornojon.com pornoklinge.com pornoritze.com pornos4.com
+    pornos5.top pornosusi.com pornozebra.com pornpapa.com pornsack.com pornsexload.com
+    porntommy.com pornvider.com pornwereld.com pornxxx.tv pornzone.com povgay.com
+    projectvoyeur.com publicsexhub.com punishbang.com rat.xxx redpornotube.com relax-sex.com
+    relaxporn.net ruleporn.com seemyporn.com sensualgirls.org serviporno.com
+    sex-filmleri.com sexente.com sexetag.com sexfilme.net sexfilmetube.net sexsaoy.com
+    sextube.nl sextube.video sexvid.pro sexvid.ws sexvid.xxx sexvideo5.com sexvideo9.com
+    sexvideos-hd.com sexvids.net sexvr.com shegg.com shemale-porno.com shesfreaky.com
+    silkengirl.com slackholes.com sleazyneasy.com swapsmut.com taboovideos.tv tatbabes.com
+    teenporn.tube teentvx.com tgirls.xxx thetranny.com theyarehuge.com titanicporn.com
+    titstvx.com transdoe.com transfap.com transflix.net tubepornlist.com tubewolf.com
+    twistedporn.com upyourdooper.com usersporn.com videoxxx.tv vintageporn.tube
+    voglioporno.com vrpornseek.com watch-hentai.com watch-my-gf.com watchanime.video
+    wetsins.com wildfanny.com x-fetish.tube x-video.tube xcum.com xgroovy.com xlilith.com
+    xmoviesforyou.com xtoks.com xvidioxx.com xxx-porn.net xxxasianporni.com xxxfucker.com
+    xxxhomeporntube.com xxxjepanporn.com xxxporn300.com xxxpornvideostube.org
+    xxxshemaleporn.com xxxtubeporni.com xxxvidso.com yesporn.vip yougoggle.com
+    youhd-porn.com youramateurtube.com yourlesbians.com zeenite.com zzcartoon.com zzgays.com
+    0porn.org 18teenporno.tv 18tubehd.com 19teensex.tv 1porn.tv 2busty.net 2jav.com
+    3dxxxtoonporn.com 3movs.xxx 3pornstarmovies.com 4gay.com 4kpornvideos.tv 4porn4.com
+    6indianxxx.mobi adult-movies.cc adultpublicporn.com adultzonexxx.info african-porn.info
+    africanporn.tv alfaporno.ru allclassic.porn allpornomovies.net allsex.xxx alpenporno.com
+    amaporn.com amateur-pornos.me amateur.red amateuretsexe.com amateurfrancais.fr
+    amateurporn.ooo amorporno.net anal-pornos.com analbabes.porn analegg.com analfuck.top
+    analpornovideos.net analpornvideos.xxx analpornxl.com analxxx.one angeltransex.com
+    anontube.com antarvasnabf.com anyhdmovie.com anyporn.com apornvideo.com arabx.tv
+    arabxmovies.net ashemaletv.com asianpornpussy.xxx asianssex.com asianstreetmeat.com
+    asianviralhub.com asianxxx.one ateenporn.net ateentube.tv azerporn.com aznude.com
+    aznude.net babeporn.org babevideos.org babextube.com baddielatina.com balancetonporn.com
+    ballzdeep.xxx bang-movies.com bangyoulater.net bannedporntube.com bbwporn.love
+    bbwtube.porn bbwvideos.net bdsmvilla.com beeporntube.net best18porn.com best3dporn.org
+    bestsexpornx.com bestsexpositions.com bestsexpositions.net bestsexpositions.org
+    bestsexxxporn.com bigassmonster.com bigassnude.com bigassporn.love bigbootytube.xxx
+    bigindiansex.mobi bigtitslust.com bigtitsporn.xxx bigtitstokyo.com bigtitstube.xxx
+    bigtitsxl.com blackporn.ooo blackxxx.org blendporn.com blowjobfreeporn.com
+    blowjobvideos.xxx boafoda.com bokepvidz.com bokepxsex.com bolly-tube.com bonporn.com
+    boobsradar.com boom.porn boxjav.net boy18tube.com boymoviedome.com boysontube.com
+    boyvideotube.com brattymilf.tube bravotube.net britishbukkake.com britishteenporn.info
+    broporno.org bustygranny.org camboystube.net camporn.tube cartoonpornvids.com
+    cartoontube.xxx ceskeporno.cz check.porn checkporno.com checkporno.me checkporno.org
+    classicpornscenes.com clipsexhot.org cockmeter.com cockyboys.com collegegaymovies.com
+    cosplayfreeporn.com creampiepornstars.com crocotube.com csakporno.hu cuckoldplace.xxx
+    cuckoldplacetube.com cuckoldsporn.porn culonasxxx.cc cumcoming.com cumeatingcuckolds.com
+    cumgloryhole.se cumshotfreeporn.com cuteboytube.com daleporno.com desibhabhiporn.com
+    desichudaixxx.com desimyhub.net desipapa.xxx desiporn.site desisex.xxx desisexy.org
+    desitelugusex.com deutsche-pornos-kostenlos.xxx deutschepornos-tube.org
+    deutschepornos.tv deutschesporno.net dickefrauen.info doeda.video donpornovideos.com
+    doodhwali.xxx drporntube.com dump.xxx dvdgayonline.com easyxporn.com
+    einfachmilfpornos.com elitesporno.com enjoyvids.com epawg.com eroticmedia.com
+    eroticporn.net erotictube.xxx eurotwinkmovies.com evexxx.com exeporno.club fapaine.com
+    fapality.com faphdporn.com faponhd.com fapsrc.com faptrex.com farawaybeauties.com
+    femdomvc.com fetishburg.com fetished.com filmeporno.org filmepornohd.xxx
+    filmesporno.com.br filmesporno.xxx filmespornos.net filmexxx.info filmexxx.tube
+    filmpornohd.xxx filmsexeporno.com filthflix.com findgaytube.com findhername.net
+    folieporno.fr footfetishdaily.com footfetishvid.com footjobaddict.com footstockings.com
+    freeporn.info freeporno.asia freesex-clips.com freesexarab.com freesexdoor.com
+    freeteen.sex freexxporn.net frenchporn.fr fuckedtube.xxx fuckteen.xxx
+    fuckyeahcurvygirls.com fulladultmovies.com fulldesisex.com fullhdxxx.com fullsexmovs.com
+    fulltube.xxx fuqvids.com futanariasex.com fuxxx.co fyptt.to gay4porn.com gayarabclub.com
+    gayasiannetwork.com gayblowjob.tv gayboyshd.com gayck.com gaydudesfucking.com gayel.com
+    gayfuck.tv gayfuckporn.com gayguysfilm.com gaymaleporno.com gaymanflicks.com
+    gaymobile.fr gayperv.com gayteam.net gaythebest.com gayvideos.xxx geileneuksex.nl
+    geiltubexxx.com gfsvideos.com gizmoxxx.com go-gaytube.com gogaytube.tv goindiansex.com
+    gold-gay.com goldgay.tv good-gay.com good-gay.tv goodpornvids.com gotcock.com
+    grannydump.com grannymommy.com grannynude.tv grannypussy.com grannysex.tube
+    gratis-sex-videos.net grigtube.com gulfsexxx.com hammerporno.xxx handjobcasting.com
+    hardcoreporn.tv hardcoreville.com havefunporn.com hd-porno.tv hdbigtitstube.com
+    hdefporn.com hdhindisex.com hdsex.xxx hdsex2.com hdteen.porn hdteentube.xxx
+    hdtelugusex.com hdxxxporn.net heissepornos.net hentaihorizon.com hentaiprn.com
+    hentaipulse.com hentaivideo.tube heroine-xxx.com hijabporn.xyz hindiporn.tv
+    hindisexfilms.com hisex.pro homemadeporno.net homepornmovies.net hornygayvideos.com
+    hot-matures.net hotcreampieporn.com hothindisex.com hotpornvideos.tv house.porn
+    hugeboobs.tv hugetits.me icegaytube.tv igayvideos.tv indianhdporn.net indianpornfast.com
+    indiansexmovies.com indiansexsagar.com indiansexy2.com indiantube.porn indiantvporn.com
+    indianxxxmovies.com indianxxxporn.net iporno.xxx itpornit.com iyottube.ph japvid.xxx
+    javenspanish.com javgiga.com javhdr.com javrom.com javstudio.net javsubbed.net
+    javvideos.xyz javzeed.com jerk-porn.com jizz.us jizzberry.com jizzboom.com joinporno.net
+    jpmilfs.com kainpopoy.com keekass.com kenxxx.com kostenlosexxx.com latinacore.com
+    latinapatrol.com latinaporn.one lebianporn.net lebiansex.net lechetube.com lentaporno.me
+    linkclipsex.com lolsex.eu lovehairypussy.com lporn.org machogaytube.com
+    mainfuckmovies.com malina.xxx mansurfer.com masturbese.com matureclub.com maturenude.tv
+    maturepornvideos.xxx maturepornxxxtube.me matures.tube maturesexporntube.com
+    maturetubehere.com me-gay.com meinsex.video midiasexl.com milf-porn.xxx milf-pornos.biz
+    milf4tube.com milfmoms.tv milfready.com milfs-xxx.com milfspornsite.com milfxxxhq.com
+    milkyvideo.com mlookalporno.com mobporno.org momporn.video mompornonly.com momsex.tv
+    momstube.me momxxx.org mondetube.com monstercock.info monstercockland.com
+    morehardporn.com moviesneek.com moviessexscenes.com mporn.pro mrpornogratis.it
+    musasporno.com musclegayclips.com muy-porno.com my18pussy.com myhentaimovie.com
+    myhomesex.com mymusclevideo.com myred.tube mzansipornvideos.com neporn.com
+    neuedeutschepornos.com newhdxxx.com niceteengay.com nineteenporn.com nineteentube.com
+    nudeyoga.net ofporno.ru oldmaturegranny.com omegleporn.to only-brunettes.com
+    onlyarabporn.com onlydesiporn.com onlygaymen.com onlyteens.porn opornolar.org
+    oriental-tube.com otomatikporno.org overwatchporn.xxx pantiesporntubez.com
+    pantyfreeporn.com passionepiedi.com patrolxxx.com perfectgirls.net pervertslut.com
+    phimheosex.cc phimsexhanquoc.me phimsexhay.pro phimsexvip.vip platinporno.com
+    play8porn.com playhdporn.com poppen-porno.net porkytube.com porn-bokep.com
+    porn-freewatch.com porn-uk.com porn300.net porn3g.info porncnn.com porncrop.org
+    porncz.com pornd.info porndiff.com pornditt.com porndr.com porndream.net porneff.com
+    pornes.xxx pornf.org pornforindians.net pornfriday.com porngun.net pornharbour.net
+    pornhd.porn pornhere.net pornhills.com pornhindisex.com pornicom.com pornid.name
+    porniox.com pornissimo.org pornjk.com pornjke.com pornki.com pornlab.cc pornluxme.com
+    pornmedium.com pornmega.com pornmovies2.me porno-allemand.com porno-fest.ru
+    porno-jeans.com porno-kran.ru porno-videot.com pornoadventure.com pornoafricain.com
+    pornoamadorxxx.com pornoanne.com pornobengel.com pornoblue.org pornobomba.co
+    pornoboss.net pornobriz.com pornocuckold.com pornoculonas.cc pornoeggs.com pornofiel.com
+    pornofilmehd.com pornogen.ru pornognomik.info pornogramxxx.com pornogratisdiario.com
+    pornogratuites.com pornoitaliano.com pornok.pro pornokaef.tv pornokrol.com
+    pornolampa.net pornolandia.xxx pornolena.cc pornolove.ru pornomamki.ru pornomanoir.com
+    pornomiks.ru pornomobi.xyz pornoperso.com pornopisa.com pornopizza.it pornoreino.com
+    pornoschweinchen.com pornosex.vip pornosexoamador.com pornoshok.ru pornotop.cc
+    pornototale.com pornowatch.net pornozing.net pornrain.com pornsv.com porntb.com
+    porntubered.com pornu.net pornvcd.com pornvee.com pornvibe.org pornvideomonster.com
+    pornvideos.tv pornvideosbest.com pornwize.com pornworms.com pornxp.eu pornxpert.com
+    pornxxxweb.com porny.info poshgay.com povjp.com pporn.org pretty.porn prostoporno.art
+    psplesbians.com publicfreeporn.com pussyboy.net pvideo.cz qporn.info
+    radicaljizzlamtube.com realsexpass.com redporn.cc redwap.sex reference-sexe.com
+    ridtube.video roadsexe.com rosextube.com rule34gen.com rupornosex.com rusfap.net
+    rusoska.com ruvideos.net segavideo.it semyana.video severeporn.com sex2arab.com sex3x.tv
+    sexarbada.com sexbabesvr.com sexbombo.com sexelarab.com sexgayvids.com sexhd.xxx
+    sexlesbian.net sexlilarab.com sexmixxx.com sexmoihay.pro sexmoviesbox.com sexnet1.com
+    sexng.com sexo9.com sexocasero.tv sexpebune.com sexpester.com sexphimx.pro sexplex.com
+    sexporn.pro sexpornosng.com sexprime.xxx sextopone.org sextrungquoc.pro sextubespot.com
+    sexu.site sexwithbhabhi.com sexwithgrandma.com sexy-matures.me sexy-milf.net
+    sexy-naked.net sexy-parade.com sexybluefilm.com sexygirlsporn.net sexyhive.com
+    sexypixel.com sexyxxxporn.net sexzindian.com sheflix.com shemale.movie shemalegape.net
+    shemaleporntube.net shemaleporntube.xxx shemalesin.com shemaletv.net simplyanal.com
+    simpsons-porn.com sissyflix.com skyrim-porn.com softcoretube.net solopornoitaliani.xxx
+    sortporn.com spankjizz.com sporn.info spycock.com suptube.com surfgayvideo.com
+    swingerpornfun.com tamilporn.tv teenporn.info teenpornhottie.com teenporno.xxx
+    teenporntube.xxx teenpornvideo.me teenpornvideo.sex teenpornvideo.xxx teensexporno.org
+    teenslikecocks.com teluguporn.cc teluguporn.tv thematureporn.net theporntube.net
+    thicktube.com throatlust.com titshub.com topratedmilfs.com topstransbrasil.com.br
+    tpornstars.com trahkino.me trannyvideosxxx.com transfap.org trashyneverclassy.com
+    trendpornvids.com tsplayground.com tubehan.com tubewankers.com twinkmovies.xxx
+    twinkporn.one ujizz.xxx uporno.xxx userporn.com veporn.com veryfreeporn.com
+    verygayboys.com videojav.com videoporn.tube videoputaria.com videospornogratisx.net
+    videoxxx.sex vintagepornvideos.cc vipporns.com vrsumo.com vrxtube.com watch-porn.net
+    watch.porn watcherotic.com weloveporn.net wetandpuffy.com wild-pornstars.com
+    wildindiantube.info worldsex.com xcafe.com xemsexhd.pro xgaytube.com xhorno.com
+    xl-gaytube.com xlgaytube.tv xlx.xxx xmissy.nl xsafadas.net xtits.xxx xvxxtube.com
+    xxhdvideos.com xxxbfvideo.net xxxcasero.tv xxxculonas.com xxxflare.com xxxhdporn.org
+    xxxi.porn xxxmaturepornsextube.com xxxmatures.me xxxmilfs.net xxxner.com xxxpenguin.com
+    xxxporn.tube xxxporner.net xxxpornfull.com xxxrolik.net xxxshort.tv xxxziz.com
+    yeswegays.com yougfsporn.com yourpornflare.com yporn.info yporn.org yufap.com
+    zapzapdosexo.com zavatrash.xxx zblackporn.com zedporn.com zenra.net zhaoporn.com
+    zoig.com zporn.info zteenporn.com erothots.co erothots.is
+    """.split(),
+    *WAVE9_TIER2_DOMAINS,
 )
 
 PMVHAVEN_DOMAINS = ("pmvhaven.com",)
 
 # Tier 3: TXXX / TubeCorporate network & KVS (kt_player) ecosystems.
-TIER3_KVS_DOMAINS = (
-    "txxx.com",
-    "txxx.tube",
-    "hclips.com",
-    "upornia.com",
-    "upornia.tube",
-    "hotmovs.com",
-    "hotmovs.tube",
-    "voyeurhit.com",
-    "voyeurhit.tube",
-    "tubepornclassic.com",
-    "vjav.com",
-    "vjav.tube",
-    "shemalez.com",
-    "thegay.com",
-    "inporn.com",
-    "pornzog.com",
-    "manysex.com",
-    "uiporn.com",
-    "pervertium.com",
-    "squirting.world",
-    "josporn.net",
-    "camstreams.tv",
-    "hdzog.com",
-    "hdzog.tube",
-    "tubedupe.com",
-    "vxxx.com",
-    # Live-verified Wave 1-4 expansion & mirrors
-    "camwhores.biz",
-    "camwhores.film",
-    "camwhores.lol",
-    "camwhores.shop",
-    "camwhores.video",
-    "camwhores.ws",
-    "camwhoresbay.org",
-    "hellporno.net",
-    "theclassicporn.com",
-    "xozilla.xxx",
-    # Live-verified Wave 2 expansion & CamWhores mirrors
-    "camwhores.art",
-    "camwhores.bar",
-    "camwhores.best",
-    "camwhores.cc",
-    "camwhores.click",
-    "camwhores.cloud",
-    "camwhores.cool",
-    "camwhores.day",
-    "camwhores.dev",
-    "camwhores.digital",
-    "camwhores.fans",
-    "camwhores.fit",
-    "camwhores.guru",
-    "camwhores.help",
-    "camwhores.in",
-    "camwhores.info",
-    "camwhores.io",
-    "camwhores.love",
-    "camwhores.one",
-    "camwhores.online",
-    "camwhores.pink",
-    "camwhores.porn",
-    "camwhores.red",
-    "camwhores.rest",
-    "camwhores.rocks",
-    "camwhores.run",
-    "camwhores.sex",
-    "camwhores.social",
-    "camwhores.store",
-    "camwhores.stream",
-    "camwhores.studio",
-    "camwhores.tech",
-    "camwhores.today",
-    "camwhores.top",
-    "camwhores.tube",
-    "camwhores.vc",
-    "camwhores.vip",
-    "camwhores.website",
-    "camwhores.wiki",
-    "camwhores.work",
-    "camwhores.wtf",
-    "camwhores.zone",
-    "camwhoresbay.net",
-    "camwhoresbay.tv",
-    "fapbase.com",
-    "privatehomeclips.com",
-    "strip2.co",
-    # Live-verified Wave 3 expansion & CamWhores mirrors
-    "camshows.tv",
-    "camwhores.boo",
-    "camwhores.center",
-    "camwhores.city",
-    "camwhores.codes",
-    "camwhores.company",
-    "camwhores.earth",
-    "camwhores.expert",
-    "camwhores.fail",
-    "camwhores.global",
-    "camwhores.gold",
-    "camwhores.media",
-    "camwhores.money",
-    "camwhores.place",
-    "camwhores.pub",
-    "camwhores.review",
-    "camwhores.rip",
-    "camwhores.services",
-    "camwhores.show",
-    "camwhores.support",
-    "camwhores.team",
-    "camwhores.tips",
-    "camwhores.tools",
-    "camwhores.trade",
-    "camwhores.watch",
-    # Live-verified Wave 5 CamWhores byte-identical mirrors
-    "camwhores.adult",
-    "camwhores.bz",
-    "camwhores.id",
-    "camwhoresbay.porn",
-    "camwhoresbay.sex",
+# Live-verified Wave 9 KVS (kt_player) adult tube domains and flat mirrors.
+WAVE9_TIER3_DOMAINS: tuple[str, ...] = tuple(
+    """
+    18pussy.porn 18tube.sex adulttube.xxx aicartoonporn.pro allhentaigals.com
+    amateurguysfuck.com amateursxxx.porn analporn.me analporn.tv analvideogif.com
+    animefreehentai.com animeporn.me animexvideos.com.es arabsex.xxx arabsexvideo.net
+    arabxn.sex araby69.com area51.porn asianss.com assvideogif.com auntyxxxvideos.com
+    beachvoyeurclips.com beauties.xxx bemyhole.com bestgayporn.com.es
+    besthentaivideoworld.com bestpornflix.com bigboobs.xxx bigbootyporn.tv
+    blackbrazilianshemales.com blackcholly.com blackporn24.com blackshemalesonly.com
+    boobvideogif.com brutalporn.tv buddyporn.com bulkyoutube.com celebritytube.com
+    celebvideos.net cherrygasp.com chinatube.com.es chinaxvideos.com.es chinesebdsm.com.es
+    clickamateur.com clipspornofrais.com clipsxxx.wtf coprofap.com darwintube.com
+    datamovs.com desibee.org dickflixxx.com ebalkino.org ebasos.club ebasos.com ebasos.net
+    ebonysexmovies.com ebuchka.cc eroticen.com eroticen.net eroticen.pro
+    erotikkoleksiyon.com excluzilla.com extreme.adult fapdump.com fapfappy.tv fapforher.com
+    fapmansion.com faponhd.net fayneporno.com femdomtube.de femdomvideos.co femdomxtube.com
+    fetishxxx.tube filmadult.org filmyfantasy.com filmyporno.tv fnxtube.com
+    footfetishgifs.com footjobtube.com.es free18porn.tv freehqpornmovies.com freepornhot.com
+    freepornvideos.com.es freesexvideosonline.info freshporno.org fuckpornwatch.com
+    gayasian.net gayditt.com gayhardfuck.com gayhaus.com gayhub.com gayhub.porn gayjack.com
+    gayjavu.com gaymoka.com gayoh.com gaypornvideo.xxx gaypornvideos.club gayqueer.com
+    gayrection.com gaysex.com.es gaysexhd.net gayvd.com gayvideos.com.es gayvids.tv
+    gayxx.net geilegratisporno.com gettubetv.com giantess.porn gifmilf.com gig.sex
+    girlsfapping.com goodporno.net gotanynudes.tv hclips.net hentai4k.com hentaieye.com
+    hentaigem.com hentaipic.com hentaisx.com hentaixxx.com.es herehottube.com heroero.com
+    homemade.adult homepornfun.com hornyfans.to hornyfap.tv hornysharks.com
+    indiansexvideo.xxx interracialporn.tv japaneseporn.xxx japangaysex.com japanporn.tv
+    javgifz.com klaymour.xxx lesbi.xxx lustlounge.live mastibaba.com mastibaba.site
+    milkgay.com mulherespeladasvip.com mydesixxx5.com myporntape.com nachovideo.com
+    needgayporn.com nevyda.com nudebabes.tube nudecelebgifs.com nudeleted.com nudes7.com
+    okayporno.one onlyhentaistuff.com painfulvideo.co playporn.xxx pornclipshd.com
+    porndr.asia porno-bomba.net porno-zhena.today porno1.hu porno1.pro porno1.sex
+    porno1.video porno24.to pornobomba.club pornobomba.me pornobomba.net pornodevki.com
+    pornokino.tv pornovidea.sk pornozinho.xxx pornvideos.xxx prndot.com puffynipples.video
+    pussiesgif.com qep.me realxgirls.com reviewshemales.com ru2videos.com rudeguyz.com
+    ruhub.me rusporno-tv.com rusporno.one rusporno.rest russianporno.tv russkoeporno24.casa
+    russkoeporno24.cc se.video sexlist.tv sexsq.com sexy-egirls.com sexy-egirls.tv
+    shareanynudes.com sheeshfans.com shemaleheaven.xxx stickamvids.net strip2.in strip2.me
+    tableterotica.com tgtsporn.com thecuckoldporn.com theshocker.xxx thethothub.com
+    thethothub.top thots.cc thots.tv toptubeporn.com trahkino.cc trahkino.tube trahkino.tv
+    transporn.top transtube.tv transvids.tv tsthots.com turkporno.com txxx.tv txxx.video
+    uiporn.net ultrathots.com urduchudai.com videocelebs.com videocelebs.net videocelebs.org
+    videomanysex.com videoporno.cc videopornoitaliani.com videotxxx.com videoupornia.com
+    viewmature.com viralthots.tv viralxxxporn.com viralxxxporn.net viralxxxporn.tv wa9k.com
+    wankoz.com wickedsick.tv x-tg.tube x-x-x.tube x1080hd.com xbondage.porn xfemboy.com
+    xhand.com xhomealone.com xnxarb.com xporn.tube xstream.cc xtvporn.com xxthots.com
+    xxxfetish.tube xxxsextube.tv xxxx4k.com xxxx8k.com yespornplease.xxx yourlust.com
+    yourporndump.com youxxxtube.net zagruz.tv
+    """.split()
+)
+
+TIER3_KVS_DOMAINS: tuple[str, ...] = (
+    *"""
+    txxx.com txxx.tube hclips.com upornia.com upornia.tube hotmovs.com hotmovs.tube
+    voyeurhit.com voyeurhit.tube tubepornclassic.com vjav.com vjav.tube shemalez.com
+    thegay.com inporn.com pornzog.com manysex.com uiporn.com pervertium.com squirting.world
+    josporn.net camstreams.tv hdzog.com hdzog.tube tubedupe.com vxxx.com camwhores.biz
+    camwhores.film camwhores.lol camwhores.shop camwhores.video camwhores.ws
+    camwhoresbay.org hellporno.net theclassicporn.com xozilla.xxx camwhores.art
+    camwhores.bar camwhores.best camwhores.cc camwhores.click camwhores.cloud camwhores.cool
+    camwhores.day camwhores.dev camwhores.digital camwhores.fans camwhores.fit
+    camwhores.guru camwhores.help camwhores.in camwhores.info camwhores.io camwhores.love
+    camwhores.one camwhores.online camwhores.pink camwhores.porn camwhores.red
+    camwhores.rest camwhores.rocks camwhores.run camwhores.sex camwhores.social
+    camwhores.store camwhores.stream camwhores.studio camwhores.tech camwhores.today
+    camwhores.top camwhores.tube camwhores.vc camwhores.vip camwhores.website camwhores.wiki
+    camwhores.work camwhores.wtf camwhores.zone camwhoresbay.net camwhoresbay.tv fapbase.com
+    privatehomeclips.com strip2.co camshows.tv camwhores.boo camwhores.center camwhores.city
+    camwhores.codes camwhores.company camwhores.earth camwhores.expert camwhores.fail
+    camwhores.global camwhores.gold camwhores.media camwhores.money camwhores.place
+    camwhores.pub camwhores.review camwhores.rip camwhores.services camwhores.show
+    camwhores.support camwhores.team camwhores.tips camwhores.tools camwhores.trade
+    camwhores.watch camwhores.adult camwhores.bz camwhores.id camwhoresbay.porn
+    camwhoresbay.sex xxbrits.com xxbrits.tv
+    """.split(),
+    *WAVE9_TIER3_DOMAINS,
 )
 
 # Tier 4: Short-form clip, GIF-to-video, mainstream, open-video & social video hosts.
-TIER4_SOCIAL_DOMAINS = (
-    "redgifs.com",
-    "reddit.com",
-    "v.redd.it",
-    "redd.it",
-    "x.com",
-    "twitter.com",
-    "imgur.com",
-    "streamable.com",
-    "vimeo.com",
-    "dailymotion.com",
-    "rumble.com",
-    "youtube.com",
-    "youtu.be",
-    "tiktok.com",
-    "twitch.tv",
-    "kick.com",
-    "bilibili.com",
-    "ok.ru",
-    "vk.com",
-    "vk.ru",
-    "vkvideo.ru",
-    "coub.com",
-    "giphy.com",
-    "tenor.com",
-    # Live-verified Wave 1-4 expansion (mainstream, social, open-video, broadcast & clips)
-    "1news.co.nz",
-    "24tv.ua",
-    "3cat.cat",
-    "abc7news.com",
-    "aeon.co",
-    "aloula.sba.sa",
-    "altcensored.com",
-    "amc.com",
-    "americastestkitchen.com",
-    "antenna.gr",
-    "aph.gov.au",
-    "archive.org",
-    "ardmediathek.de",
-    "areena.yle.fi",
-    "arhiiv.err.ee",
-    "atresplayer.com",
-    "balkans.aljazeera.net",
-    "bbc.com",
-    "bbc.co.uk",
-    "beacon.tv",
-    "bndestem.nl",
-    "boosty.to",
-    "boxcast.tv",
-    "bpb.de",
-    "breitbart.com",
-    "bsky.app",
-    "buffalobills.com",
-    "bundesliga.com",
-    "canalalpha.ch",
-    "canalsurmas.es",
-    "cbc.ca",
-    "cda.pl",
-    "cdnapisec.kaltura.com",
-    "charlierose.com",
-    "chilloutzone.net",
-    "classics.nascar.com",
-    "cnbc.com",
-    "cnn.com",
-    "commons.wikimedia.org",
-    "content.jwplatform.com",
-    "cookingchanneltv.com",
-    "craftsy.com",
-    "ctvnews.ca",
-    "cultureunplugged.com",
-    "curiositystream.com",
-    "dailymail.co.uk",
-    "dbtg.tv",
-    "dctp.tv",
-    "democracynow.org",
-    "dumpert.nl",
-    "dw.com",
-    "dzen.ru",
-    "egghead.io",
-    "eltrecetv.com.ar",
-    "ethnos.gr",
-    "expressen.se",
-    "facebook.com",
-    "filmarchiv.at",
-    "filmon.com",
-    "formula1.com",
-    "foxnews.com",
-    "framatube.org",
-    "francetvinfo.fr",
-    "g1.globo.com",
-    "gamejolt.com",
-    "gaskrank.tv",
-    "gem.cbc.ca",
-    "germanupa.de",
-    "gettr.com",
-    "globoplay.globo.com",
-    "harpodeon.com",
-    "hessenschau.de",
-    "hitrecord.org",
-    "iflix.com",
-    "iframe.mediadelivery.net",
-    "iltalehti.fi",
-    "ina.fr",
-    "infoq.com",
-    "instagram.com",
-    "internazionale.it",
-    "jupiter.err.ee",
-    "la7play.it",
-    "lbry.tv",
-    "lego.com",
-    "leitv.it",
-    "linkedin.com",
-    "livestreamfails.com",
-    "loco.com",
-    "loom.com",
-    "magellantv.com",
-    "masters.com",
-    "matchi.tv",
-    "mbn.co.kr",
-    "mdstrm.com",
-    "medal.tv",
-    "media.ccc.de",
-    "media.cms.nova.cz",
-    "media.joj.sk",
-    "megatv.com",
-    "mgtv.com",
-    "mojevideo.sk",
-    "nowcanal.pt",
-    "nrk.no",
-    "odysee.com",
-    "peertube.debian.social",
-    "pinterest.com",
-    "raiplay.it",
-    "rtve.es",
-    "rutube.ru",
-    "shemaroome.com",
-    "store.steampowered.com",
-    "stream.new",
-    "teachertube.com",
-    "ted.com",
-    "televizeseznam.cz",
-    "tv.sohu.com",
-    "videa.hu",
-    "video.aktualne.cz",
-    "video.arnes.si",
-    "video.blender.org",
-    "video.corriere.it",
-    "video.fc2.com",
-    "video.foxnews.com",
-    "video.glomex.com",
-    "video.golem.de",
-    "video.lastampa.it",
-    "video.rcs.it",
-    "video.sky.it",
-    "video.tv.adobe.com",
-    "video.twentythree.net",
-    "videolectures.net",
-    "videopress.com",
-    "vidlii.com",
-    "vkplay.live",
-    "weibo.com",
-    "winsports.co",
-    "wistia.com",
-    "zdf.de",
-    "zen.yandex.ru",
-    # Live-verified Wave 2 expansion (social aliases, yt-dlp extractors & PeerTube)
-    "17.live",
-    "3sat.de",
-    "7sur7.be",
-    "abc.net.au",
-    "abcnews.go.com",
-    "aitv.hulo.site",
-    "amica.it",
-    "angeltales.angellive.ru",
-    "ant1news.gr",
-    "aperi.tube",
-    "api.nexx.cloud",
-    "archive.hitness.club",
-    "autonomy.tube",
-    "b23.tv",
-    "bahry.com",
-    "bfmtv.com",
-    "bideoak.argia.eus",
-    "bilibili.tv",
-    "blurt.media",
-    "bundestag.de",
-    "canard.tube",
-    "cctv.cntv.cn",
-    "chzzk.naver.com",
-    "classe.iro.umontreal.ca",
-    "cuddly.tube",
-    "dai.ly",
-    "digitalcourage.video",
-    "diler.tube",
-    "diode.zone",
-    "dr.dk",
-    "ebay.com",
-    "embed.cloudflarestream.com",
-    "embed.cloudycdn.services",
-    "embed.crooksandliars.com",
-    "espertubo.eu",
-    "exode.me",
-    "exquisite.tube",
-    "fair.tube",
-    "fathom.video",
-    "fb.com",
-    "fedimovie.com",
-    "fediverse.tv",
-    "film.node9.org",
-    "francetube.infojournal.fr",
-    "friprogramvarusyndikatet.tv",
-    "ge.globo.com",
-    "gelderlander.nl",
-    "globalplayer.com",
-    "grypstube.uni-greifswald.de",
-    "huya.com",
-    "hyperreal.tube",
-    "ici.radio-canada.ca",
-    "iframe.dacast.com",
-    "indymotion.fr",
-    "instagr.am",
-    "joeltube.com",
-    "k-pop.22x22.ru",
-    "kino.schuerz.at",
-    "kolektiva.media",
-    "koreus.tv",
-    "kyiv.tube",
-    "lasteekraan.err.ee",
-    "live.zawiya.one",
-    "logo.de",
-    "lokalmedial.de",
-    "lone.earth",
-    "lostpod.space",
-    "lrt.lt",
-    "makertube.net",
-    "media.apc.org",
-    "media.fade-to-black.eu",
-    "media.krashboyz.org",
-    "mediathek.fs1.tv",
-    "mixch.tv",
-    "mlb.com",
-    "mlssoccer.com",
-    "music.163.com",
-    "n1info.rs",
-    "n1info.si",
-    "nbcboston.com",
-    "nbcnews.com",
-    "nebula.tv",
-    "news.cgtn.com",
-    "nfhsnetwork.com",
-    "nfl.com",
-    "nico.ms",
-    "nicovideo.jp",
-    "nobelprize.org",
-    "nova.rs",
-    "nowness.com",
-    "nrl.com",
-    "ntv.ru",
-    "nytimes.com",
-    "nzherald.co.nz",
-    "on.orf.at",
-    "onefootball.com",
-    "oplay.radiomercure.fr",
-    "outsidetv.com",
-    "p.eertu.be",
-    "p.lu",
-    "p2b.drjpdns.com",
-    "pallenberg.video",
-    "parliamentlive.tv",
-    "partners.eqtube.org",
-    "patreon.com",
-    "pbs.org",
-    "peer.madiator.cloud",
-    "peertube.arch-linux.cz",
-    "peertube.art3mis.de",
-    "peertube.astral0pitek.synology.me",
-    "peertube.be",
-    "peertube.beeldengeluid.nl",
-    "peertube.casually.cat",
-    "peertube.dngr.us",
-    "peertube.doesstuff.social",
-    "peertube.dsmouse.net",
-    "peertube.eqver.se",
-    "peertube.eus",
-    "peertube.fenarinarsa.com",
-    "peertube.galasmayren.com",
-    "peertube.great-service.de",
-    "peertube.heise.de",
-    "peertube.hlpnet.dk",
-    "peertube.in.ua",
-    "peertube.kinob.be",
-    "peertube.laas.fr",
-    "peertube.lagbag.com",
-    "peertube.local.tilera.xyz",
-    "peertube.lyceeconnecte.fr",
-    "peertube.lyclpg.itereva.pf",
-    "peertube.mgtow.pl",
-    "peertube.netzbegruenung.de",
-    "peertube.opencloud.lu",
-    "peertube.openstreetmap.fr",
-    "peertube.org",
-    "peertube.parenti.net",
-    "peertube.pcservice46.fr",
-    "peertube.pueseso.club",
-    "peertube.r2.enst.fr",
-    "peertube.slat.org",
-    "peertube.stream",
-    "peertube.tv",
-    "peertube.uno",
-    "peertube.vlaki.cz",
-    "peertube.watch",
-    "peertube.we-keys.fr",
-    "peertube.world",
-    "peertube2.cpy.re",
-    "peervideo.ru",
-    "pgatour.com",
-    "phijkchu.com",
-    "philharmoniedeparis.fr",
-    "phpc.tv",
-    "picarto.tv",
-    "pin.it",
-    "play.kth.se",
-    "player.cnevids.com",
-    "player.maariv.co.il",
-    "player.mux.com",
-    "player.piksel.tech",
-    "player.zype.com",
-    "players.brightcove.net",
-    "playout.3qsdn.com",
-    "po0.online",
-    "pony.tube",
-    "pt.mezzo.moe",
-    "pt.thishorsie.rocks",
-    "rai.it",
-    "raicultura.it",
-    "rankett.net",
-    "rctiplus.com",
-    "redeglobo.globo.com",
-    "rokfin.com",
-    "rottentomatoes.com",
-    "rts.ch",
-    "rtvs.sk",
-    "sat7plus.org",
-    "screencast.com",
-    "sen.com",
-    "servustv.com",
-    "share.tube",
-    "sovietscloset.com",
-    "spectra.video",
-    "spiegel.de",
-    "spook.tube",
-    "srf.ch",
-    "stream.cz",
-    "stream.ilc.upd.edu.ph",
-    "stream.udk-berlin.de",
-    "streams.bitmovin.com",
-    "studio.lrnz.it",
-    "studyflix.de",
-    "svtplay.se",
-    "t.me",
-    "taptap.cn",
-    "taptap.io",
-    "tarchivist.drjpdns.com",
-    "tbh.co-shaoghal.net",
-    "teamcoco.com",
-    "teamtreehouse.com",
-    "techlore.tv",
-    "telemundoarizona.com",
-    "theepochtimes.com",
-    "thehighwire.com",
-    "tilvids.com",
-    "tmz.com",
-    "toobnix.org",
-    "toutiao.com",
-    "trailers.ddigest.com",
-    "trtcocuk.net.tr",
-    "tube-cycle-2.apps.education.fr",
-    "tube-cycle-3.apps.education.fr",
-    "tube-enseignement-professionnel.apps.education.fr",
-    "tube-langues-vivantes.apps.education.fr",
-    "tube-numerique-educatif.apps.education.fr",
-    "tube-sciences-technologies.apps.education.fr",
-    "tube.4e6a.ru",
-    "tube.aquilenet.fr",
-    "tube.beit.hinrichs.cc",
-    "tube.blueben.net",
-    "tube.doortofreedom.org",
-    "tube.fede.re",
-    "tube.futuretic.fr",
-    "tube.kh-berlin.de",
-    "tube.kher.nl",
-    "tube.kockatoo.org",
-    "tube.linkse.media",
-    "tube.loping.net",
-    "tube.moment.at",
-    "tube.numerique.gouv.fr",
-    "tube.p2p.legal",
-    "tube.p3x.de",
-    "tube.rebellion.global",
-    "tube.reseau-canope.fr",
-    "tube.rsi.cnr.it",
-    "tube.sasek.tv",
-    "tube.shela.nu",
-    "tube.sp-codes.de",
-    "tube.taz.de",
-    "tube.tchncs.de",
-    "tube.thechangebook.org",
-    "tube.tinfoil-hat.net",
-    "tube.undernet.uy",
-    "tube.virtuelle-ph.at",
-    "tube.waag.org",
-    "tubefree.org",
-    "tv.cctv.com",
-    "tv.jtbc.co.kr",
-    "tv.nate.com",
-    "tv.nrksuper.no",
-    "tv.pirati.cz",
-    "tv.santic-zombie.ru",
-    "tvanouvelles.ca",
-    "tvo.org",
-    "tvopen.gr",
-    "tvp.pl",
-    "u2be.ovh",
-    "ufasofilmebi.net",
-    "ultimedia.com",
-    "universal-music.de",
-    "urbanists.video",
-    "urplay.se",
-    "urskola.se",
-    "uvp.apa.at",
-    "v.basspistol.org",
-    "v.qq.com",
-    "vbox7.com",
-    "vhsky.cz",
-    "vid.amat.us",
-    "vid.freedif.org",
-    "vid.ly",
-    "vid.northbound.online",
-    "video.anartist.org",
-    "video.asgardius.company",
-    "video.audiovisuel-participatif.org",
-    "video.blast-info.fr",
-    "video.canadiancivil.com",
-    "video.davduf.net",
-    "video.dragoncat.org",
-    "video.dresden.network",
-    "video.dronegeneration.xyz",
-    "video.echelon.pl",
-    "video.edu.nl",
-    "video.europalestine.com",
-    "video.expiredpopsicle.com",
-    "video.fraxoweb.com",
-    "video.gamerstavern.online",
-    "video.hoou.de",
-    "video.igem.org",
-    "video.irem.univ-paris-diderot.fr",
-    "video.kenh14.vn",
-    "video.lemediatv.fr",
-    "video.lern.link",
-    "video.liberta.vip",
-    "video.linux.it",
-    "video.lqdn.fr",
-    "video.lundi.am",
-    "video.marcorennmaus.de",
-    "video.medienzentrum-harburg.de",
-    "video.megaphone.news",
-    "video.mondoweiss.net",
-    "video.nest.com",
-    "video.nyc",
-    "video.omniatv.com",
-    "video.osgeo.org",
-    "video.pavel-english.ru",
-    "video.pcf.fr",
-    "video.qlub.social",
-    "video.rijnijssel.nl",
-    "video.riquy.dev",
-    "video.sadrarin.com",
-    "video.tedomum.net",
-    "video.telemillevaches.net",
-    "video.triplea.fr",
-    "video.ut0pia.org",
-    "videoarchive.wawax.info",
-    "videocampus.sachsen.de",
-    "videos-libr.es",
-    "videos.capitoledulibre.org",
-    "videos.cemea.org",
-    "videos.domainepublic.net",
-    "videos.draculo.net",
-    "videos.erg.be",
-    "videos.globenet.org",
-    "videos.irrelevant.me.uk",
-    "videos.lescommuns.org",
-    "videos.pair2jeux.tube",
-    "videos.scanlines.xyz",
-    "videos.shmalls.pw",
-    "videos.trom.tf",
-    "videos.yeswiki.net",
-    "videotheque.uness.fr",
-    "vidyard.com",
-    "virtual-girls-are.definitely-for.me",
-    "visir.is",
-    "vod.newellijay.tv",
-    "vod.sooplive.com",
-    "vods.moonbunny.cafe",
-    "volej.tv",
-    "washingtonpost.com",
-    "watch.makearmy.io",
-    "watch.monerotalk.live",
-    "watch.thechosen.tv",
-    "wdrmaus.de",
-    "weather.com",
-    "webofstories.com",
-    "weibo.cn",
-    "weverse.io",
-    "wiwi.video",
-    "www3.nhk.or.jp",
-    "xxivproduction.video",
-    "yaktube.yakhub.com.tr",
-    "yfanefa.com",
-    "youreporter.it",
-    "youtube-nocookie.com",
-    "zapiks.com",
-    "zappiens.br",
-    "zdfheute.de",
-    # Live-verified Wave 3 expansion (yt-dlp revival, PeerTube, open-video, social)
-    "5-tv.ru",
-    "aipi.video",
-    "all.electric.kitchen",
-    "alternatywa.fedihost.io",
-    "alterscope.fr",
-    "anarchy.tube",
-    "andyrush.fedihost.io",
-    "angelsoft.angellive.ru",
-    "apertatube.net",
-    "apollo.lanofthedead.xyz",
-    "app.screencastify.com",
-    "arc-a-7-cordes.fr",
-    "archive.fosdem.org",
-    "arkm.tv",
-    "astrotube-ufe.obspm.fr",
-    "astrotube.obspm.fr",
-    "ballhaus.media",
-    "bark.video",
-    "battlepenguin.video",
-    "beardedtek.net",
-    "bee-tube.fr",
-    "bellestudio.org",
-    "benslightofday.com",
-    "biblion.refchat.net",
-    "bideoteka.eus",
-    "bonn.video",
-    "bravotv.com",
-    "brioco.live",
-    "c-tube.c-base.org",
-    "c3kurze.tv",
-    "canal.bizarro.cc",
-    "canal.facil.services",
-    "cec-ptube.mpu.edu.mo",
-    "cellebrite.com",
-    "cfnumerique.tv",
-    "codec.au",
-    "communitymedia.video",
-    "content.haacksnetworking.org",
-    "content.wissen-ist-relevant.com",
-    "coverr.co",
-    "crank.recoil.org",
-    "creemoseducacioninclusiva.uma.es",
-    "crystalstream.mk16.de",
-    "cumraci.tv",
-    "d.tube",
-    "dagbladet.no",
-    "dalliance.network",
-    "dangly.parts",
-    "di.se",
-    "djtv.es",
-    "dreamspace.video",
-    "dreiecksnebel.alex-detsch.de",
-    "dud-video.inf.tu-dresden.de",
-    "dudelike.wtf",
-    "edflix.nl",
-    "elltube.gr",
-    "eloquer.de",
-    "emeryxp.fedihost.io",
-    "etube.cnull.net",
-    "eu.bbcollab.com",
-    "euskirchen.video",
-    "faf.watch",
-    "fau.tv",
-    "fedi.video",
-    "film.k-prod.fr",
-    "filmspace.lightcurvefilms.com",
-    "fire.itwien.net",
-    "flimmerstunde.moellus.net",
-    "flipboard.video",
-    "fontube.fr",
-    "foss.video",
-    "fotogramas.politicaconciencia.org",
-    "franceinfo.fr",
-    "garr.tv",
-    "glan.no",
-    "gnulinux.tube",
-    "greatview.video",
-    "gultsch.video",
-    "hauntshadetube.nl",
-    "hitchtube.fr",
-    "hive-tube.f5.htw-berlin.de",
-    "homoplaza.tv",
-    "hosers.isurf.ca",
-    "hpstube.fr",
-    "hse.de",
-    "ibbwstream.schule-bw.de",
-    "ifunny.co",
-    "igmetall-video.de",
-    "imgur.io",
-    "intratube-u25541.vm.elestio.app",
-    "irrsinn.video",
-    "jnuk-peertube-u52747.vm.elestio.app",
-    "jnuk.media",
-    "johnydeep.net",
-    "joj.foundation",
-    "kadras.live",
-    "kika.de",
-    "kino.kompot.si",
-    "kinowolnosc.pl",
-    "kodcast.com",
-    "komitid.tv",
-    "kotikoff.net",
-    "kviz.leemoon.network",
-    "learn.microsoft.com",
-    "leffler.video",
-    "librepoop.de",
-    "libretube.ru",
-    "literatube.com",
-    "lounges.monster",
-    "lucarne.balsamine.be",
-    "m4sport.hu",
-    "mavofilms.video",
-    "media.caladona.org",
-    "media.chch.it",
-    "media.cooleysekula.net",
-    "media.emacsconf.org",
-    "media.freifunk.net",
-    "media.fsfe.org",
-    "media.gzevd.de",
-    "media.inno3.eu",
-    "media.interior.edu.uy",
-    "media.nolog.cz",
-    "media.notfunk.radio",
-    "media.opendigital.info",
-    "media.outline.rocks",
-    "media.privacyinternational.org",
-    "media.smz-ma.de",
-    "media.undeadnetwork.de",
-    "media.xiph.org",
-    "media.zat.im",
-    "medias.debrouillonet.org",
-    "medias.pingbase.net",
-    "mediasetinfinity.mediaset.it",
-    "mediatn.cms.nova.cz",
-    "merci-la-police.fr",
-    "mirar.comun.red",
-    "mirtube.ru",
-    "mixkit.co",
-    "monitor.grossermensch.eu",
-    "mosk.tube",
-    "mplayer.demouliere.eu",
-    "ms.nf",
-    "murduk.thundercleess.com",
-    "mv.vannilla.org",
-    "my.mail.ru",
-    "myspace.com",
-    "mytube.kn-cloud.de",
-    "nbcolympics.com",
-    "neat.tube",
-    "neon.cybre.stream",
-    "neshweb.tv",
-    "nightshift.minnix.dev",
-    "nyltube.nylarea.com",
-    "odysee.tv",
-    "oetube.service.tib.eu",
-    "onair.sbs",
-    "ondemandkorea.com",
-    "onlyeddie.net",
-    "open.movie",
-    "openmedia.edunova.it",
-    "opsis.kyanos.one",
-    "oslo.kommunetv.no",
-    "ourtube.africa",
-    "p-js.efg-ober-ramstadt.de",
-    "p.nintendojo.fr",
-    "p2b3.n0tja.com",
-    "pablo.tube",
-    "pbssocal.org",
-    "pbvideo.ru",
-    "peer.acidfog.com",
-    "peer.pvddhhnk.nl",
-    "peer.raise-uav.com",
-    "peer.tube",
-    "peerate.fr",
-    "peertube-demo.lern.link",
-    "peertube-ecogather-u20874.vm.elestio.app",
-    "peertube.0011.lt",
-    "peertube.1312.media",
-    "peertube.1984.cz",
-    "peertube.30p87.de",
-    "peertube.aegrel.ee",
-    "peertube.alpaga-libre.fr",
-    "peertube.amicale.net",
-    "peertube.anasodon.com",
-    "peertube.anduin.net",
-    "peertube.apse-asso.fr",
-    "peertube.arknet.media",
-    "peertube.artica.center",
-    "peertube.astrolabe.coop",
-    "peertube.atilla.org",
-    "peertube.atsuchan.page",
-    "peertube.aukfood.net",
-    "peertube.awit.at",
-    "peertube.baptistentiel.nl",
-    "peertube.baucum.me",
-    "peertube.bbrks.me",
-    "peertube.behostings.net",
-    "peertube.bgeneric.net",
-    "peertube.bildung-ekhn.de",
-    "peertube.birner.cloud",
-    "peertube.blablalinux.be",
-    "peertube.blindskeleton.one",
-    "peertube.boc47.org",
-    "peertube.boger.dev",
-    "peertube.ch",
-    "peertube.chickenmunt.com",
-    "peertube.chuggybumba.com",
-    "peertube.cipherbliss.com",
-    "peertube.cloud.nerdraum.de",
-    "peertube.cloud.sans.pub",
-    "peertube.cloud68.co",
-    "peertube.cluster.wtf",
-    "peertube.codeheap.dev",
-    "peertube.communecter.org",
-    "peertube.conangle.org",
-    "peertube.cpy.re",
-    "peertube.craftum.pl",
-    "peertube.crazy-to-bike.de",
-    "peertube.csparker.co.uk",
-    "peertube.ctseuro.com",
-    "peertube.cube4fun.net",
-    "peertube.dair-institute.org",
-    "peertube.dansu.org",
-    "peertube.dc.pini.fr",
-    "peertube.deadpilots.net",
-    "peertube.demonix.fr",
-    "peertube.designersethiques.org",
-    "peertube.desmu.fr",
-    "peertube.dk",
-    "peertube.doronichi.com",
-    "peertube.duckarmada.moe",
-    "peertube.dynlinux.io",
-    "peertube.eom.dev",
-    "peertube.ethibox.fr",
-    "peertube.eticadigital.eu",
-    "peertube.eu.org",
-    "peertube.european-pirates.eu",
-    "peertube.euskarabildua.eus",
-    "peertube.f-si.org",
-    "peertube.ferox.cc",
-    "peertube.fifthdread.com",
-    "peertube.fourangrydachshunds.nohost.me",
-    "peertube.funkfeuer.at",
-    "peertube.futo.org",
-    "peertube.gaialabs.ch",
-    "peertube.gd-events.fr",
-    "peertube.geekgalaxy.fr",
-    "peertube.giftedmc.com",
-    "peertube.giz.berlin",
-    "peertube.graafschapcollege.nl",
-    "peertube.gravitywell.xyz",
-    "peertube.gsugambit.com",
-    "peertube.guillaumeleguen.xyz",
-    "peertube.guiofamily.fr",
-    "peertube.gymnasium-ditzingen.de",
-    "peertube.gyoo.ca",
-    "peertube.hackerfoo.com",
-    "peertube.hacktech.dev",
-    "peertube.hameln.social",
-    "peertube.headcrashing.eu",
-    "peertube.heraut.eu",
-    "peertube.hethapsishuis.nl",
-    "peertube.inparadise.se",
-    "peertube.interhop.org",
-    "peertube.intrapology.com",
-    "peertube.it-arts.net",
-    "peertube.jackbot.fr",
-    "peertube.jameszeng.work",
-    "peertube.jarmvl.net",
-    "peertube.jimmy-b.se",
-    "peertube.jmsquared.net",
-    "peertube.joas.fr",
-    "peertube.jussak.net",
-    "peertube.kaleidos.net",
-    "peertube.katholisch.social",
-    "peertube.keazilla.net",
-    "peertube.keisanki.net",
-    "peertube.klaewyss.fr",
-    "peertube.klemtu.ca",
-    "peertube.kleph.eu",
-    "peertube.kuenet.ch",
-    "peertube.kx.studio",
-    "peertube.lab.how",
-    "peertube.lagvoid.com",
-    "peertube.lanterne-rouge.info",
-    "peertube.laveinal.cat",
-    "peertube.le-cem.com",
-    "peertube.lhc.net.br",
-    "peertube.libretic.fr",
-    "peertube.lightnode.ru",
-    "peertube.linuxrocks.online",
-    "peertube.liodie.fr",
-    "peertube.livespotting.com",
-    "peertube.louisematic.site",
-    "peertube.luanti.ru",
-    "peertube.luga.at",
-    "peertube.lykle.stellarhosted.com",
-    "peertube.m2.nz",
-    "peertube.magdowski.de",
-    "peertube.makotoworkshop.org",
-    "peertube.manalejandro.com",
-    "peertube.marcelsite.com",
-    "peertube.marienschule.de",
-    "peertube.marud.fr",
-    "peertube.meditationsteps.org",
-    "peertube.metalbanana.net",
-    "peertube.metalhorreur.fr",
-    "peertube.miguelcr.me",
-    "peertube.miniwue.de",
-    "peertube.mit.edu",
-    "peertube.mitikas.de",
-    "peertube.mpu.edu.mo",
-    "peertube.musicstudio.pro",
-    "peertube.naln1.ca",
-    "peertube.nashitut.ru",
-    "peertube.netlogon.dk",
-    "peertube.nextcloud.com",
-    "peertube.nicolastissot.fr",
-    "peertube.nighty.name",
-    "peertube.nomagic.uk",
-    "peertube.nordicanimism.com",
-    "peertube.officebot.io",
-    "peertube.on6zq.be",
-    "peertube.ontomy.tv",
-    "peertube.openrightsgroup.org",
-    "peertube.pineappleman.ynh.fr",
-    "peertube.pix-n-chill.fr",
-    "peertube.plataformess.org",
-    "peertube.pnpde.social",
-    "peertube.pogmom.me",
-    "peertube.protagio.org",
-    "peertube.public.cat",
-    "peertube.qontinuum.space",
-    "peertube.quasarke.net",
-    "peertube.r5c3.fr",
-    "peertube.ra.no",
-    "peertube.rainbowswingers.net",
-    "peertube.rosariabooks.com",
-    "peertube.rougevertbleu.tv",
-    "peertube.rural-it.org",
-    "peertube.sarg.dev",
-    "peertube.scd31.com",
-    "peertube.sct.pf",
-    "peertube.sensin.eu",
-    "peertube.servserv.net",
-    "peertube.shi4home.com",
-    "peertube.shir.one",
-    "peertube.sieprawski.pl",
-    "peertube.sinistraverso.org",
-    "peertube.sironi.xyz",
-    "peertube.sjml.de",
-    "peertube.skorpil.cz",
-    "peertube.snarkytechlab.com",
-    "peertube.snyssen.be",
-    "peertube.socinfo.fr",
-    "peertube.solidev.net",
-    "peertube.stattzeitung.org",
-    "peertube.staudt.bayern",
-    "peertube.sushi.ynh.fr",
-    "peertube.swarm.solvingmaz.es",
-    "peertube.swrs.net",
-    "peertube.takeko.cyou",
-    "peertube.tallulah.fi",
-    "peertube.talnerds.de",
-    "peertube.tech",
-    "peertube.teftera.com",
-    "peertube.terranout.mine.nu",
-    "peertube.teutronic-services.de",
-    "peertube.th3rdsergeevich.xyz",
-    "peertube.tiennot.net",
-    "peertube.tn",
-    "peertube.touhoppai.moe",
-    "peertube.treffler.cloud",
-    "peertube.tspu.ru",
-    "peertube.un-ihe.org",
-    "peertube.underworld.fr",
-    "peertube.v1.root42.de",
-    "peertube.vapronva.pw",
-    "peertube.viviers-fibre.net",
-    "peertube.weindl.biz",
-    "peertube.wheelsbot.dev",
-    "peertube.wirenboard.com",
-    "peertube.wivodaim.ch",
-    "peertube.wumato.de",
-    "peertube.wvs.schule",
-    "peertube.xn--gribschi-o4a.ch",
-    "peertube.xwiki.com",
-    "peertube.zalasur.media",
-    "peertube.zergy.net",
-    "peertube.zmuuf.org",
-    "peertube.zveronline.ru",
-    "peertube2.assomption.bzh",
-    "peertube3.cpy.re",
-    "peertube33.ethibox.fr",
-    "peertubevdb.de",
-    "pfideo.pfriedma.org",
-    "piraten.space",
-    "play.cotv.org.br",
-    "play.dfri.se",
-    "play.funk.net",
-    "play.kontrabanda.net",
-    "play.rejas.se",
-    "player.glomex.com",
-    "ploux.freeboxos.fr",
-    "plus.nasa.gov",
-    "pod.u-pec.fr",
-    "pod.unistra.fr",
-    "pon.tv",
-    "portal.digilab.nfa.cz",
-    "praxis.tube",
-    "prtb.komaniya.work",
-    "prunedeprune.fr",
-    "pt.crystalsky.dev",
-    "pt.erb.pw",
-    "pt.gogreenit.net",
-    "pt.huegelstein.eu",
-    "pt.ilyamikcoder.com",
-    "pt.irnok.net",
-    "pt.lnklnx.com",
-    "pt.minhinprom.ru",
-    "pt.oops.wtf",
-    "pt.rikkalab.net",
-    "pt.sarahgebauer.com",
-    "pt.scrunkly.cat",
-    "pt01.lehrerfortbildung-bw.de",
-    "ptb.ndu.wtf",
-    "publicvideo.nl",
-    "puhutv.com",
-    "punktube.net",
-    "puppet.zone",
-    "qtube.qlyoung.net",
-    "raiders.com",
-    "rainews.it",
-    "raptube.antipub.org",
-    "refuznik.video",
-    "regarder.sans.pub",
-    "ribbit.pitools.org",
-    "sc07.tv",
-    "screenrec.com",
-    "see.ellipsenpark.de",
-    "see.lab148.xyz",
-    "seka.pona.la",
-    "senate.gov",
-    "sermons.luctorcrc.org",
-    "sfba.video",
-    "skeptikon.fr",
-    "skilltech.tube",
-    "skiptube.redskip.sbs",
-    "smartcity.tube",
-    "snipesearch.video",
-    "sonyliv.com",
-    "sovran.video",
-    "sports.cntv.cn",
-    "stream.22x22.ru",
-    "stream.antv.abyaya.la",
-    "stream.conesphere.cloud",
-    "stream.edmonson.kyschools.us",
-    "stream.homelab.gabb.fr",
-    "stream.indieagora.com",
-    "stream.litera.tools",
-    "stream.messerli.ch",
-    "stream.nuemedia.se",
-    "stream.uxd.uni-bamberg.de",
-    "stvr.sk",
-    "subscribeto.me",
-    "swannrack.tv",
-    "syfy.com",
-    "systemofchips.net",
-    "taclive.takeachance.studio",
-    "tempbeefgoofing.fedihost.io",
-    "thenewoil.tv",
-    "tiktube.com",
-    "titannebula.com",
-    "trentontube.trentonhoshiko.com",
-    "tube-action-educative.apps.education.fr",
-    "tube-education-physique-et-sportive.apps.education.fr",
-    "tube-institutionnel.apps.education.fr",
-    "tube-maternelle.apps.education.fr",
-    "tube.absturz.net",
-    "tube.alff.xyz",
-    "tube.alphonso.fr",
-    "tube.anjara.eu",
-    "tube.arthack.nz",
-    "tube.articfox.cc",
-    "tube.asmu.ru",
-    "tube.asulia.fr",
-    "tube.attyc.de",
-    "tube.azbyka.ru",
-    "tube.balamb.fr",
-    "tube.baraans-corner.de",
-    "tube.benzo.online",
-    "tube.bit-friends.de",
-    "tube.bitsnbytes.dev",
-    "tube.boneste.ch",
-    "tube.bstly.de",
-    "tube.buchstoa-tv.at",
-    "tube.calculate.social",
-    "tube.cchgeu.ru",
-    "tube.chispa.fr",
-    "tube.cms.garden",
-    "tube.cnr.it",
-    "tube.collver.biz",
-    "tube.communia.org",
-    "tube.contactsplus.live",
-    "tube.cosmicflow.space",
-    "tube.crapaud-fou.org",
-    "tube.cyano.at",
-    "tube.dahedo.de",
-    "tube.dddug.in",
-    "tube.destiny.boats",
-    "tube.devwithzachary.com",
-    "tube.dirt.social",
-    "tube.distrilab.fr",
-    "tube.drimplausible.com",
-    "tube.dt-miet.ru",
-    "tube.edufor.me",
-    "tube.elemac.fr",
-    "tube.extinctionrebellion.fr",
-    "tube.f3a.net",
-    "tube.fantastic-rolls.fr",
-    "tube.fdn.fr",
-    "tube.fediverse.at",
-    "tube.felinn.org",
-    "tube.foi.hr",
-    "tube.friloux.me",
-    "tube.froth.zone",
-    "tube.fstpn.eu",
-    "tube.fulda.social",
-    "tube.funfacts.de",
-    "tube.funil.de",
-    "tube.g4rf.net",
-    "tube.gaiac.io",
-    "tube.gen-europe.org",
-    "tube.ghk-academy.info",
-    "tube.grap.coop",
-    "tube.graz.social",
-    "tube.grin.hu",
-    "tube.gryf-kujawy.pl",
-    "tube.hamakor.org.il",
-    "tube.hamdorf.org",
-    "tube.helpsolve.org",
-    "tube.hoga.fr",
-    "tube.homecomputing.fr",
-    "tube.hunter.camera",
-    "tube.hunterjozwiak.com",
-    "tube.informatique.u-paris.fr",
-    "tube.inlinestyle.it",
-    "tube.interhacker.space",
-    "tube.interior.edu.uy",
-    "tube.jeena.net",
-    "tube.kaiserflur.de",
-    "tube.kdy.ch",
-    "tube.kersnikova.org",
-    "tube.kicou.info",
-    "tube.kotocoop.org",
-    "tube.kotur.org",
-    "tube.koweb.fr",
-    "tube.kx-home.su",
-    "tube.lab.nrw",
-    "tube.labus.life",
-    "tube.leetdreams.ch",
-    "tube.leshley.ca",
-    "tube.libre.gal",
-    "tube.liftedpixel.net",
-    "tube.magaflix.fr",
-    "tube.mathe.social",
-    "tube.mc-thomas3.de",
-    "tube.mcld.eu",
-    "tube.me.jon-e.net",
-    "tube.mgppu.ru",
-    "tube.midwaytrades.com",
-    "tube.move-it-online.net",
-    "tube.nestor.coop",
-    "tube.nopescope.ch",
-    "tube.nox-rhea.org",
-    "tube.nuages.cloud",
-    "tube.octaplex.net",
-    "tube.onlinekirche.net",
-    "tube.opentech-auc.org",
-    "tube.org.il",
-    "tube.parinux.org",
-    "tube.penzberg.me",
-    "tube.picasoft.net",
-    "tube.pilgerweg-21.de",
-    "tube.pmj.rocks",
-    "tube.polytech-reseau.org",
-    "tube.pompat.us",
-    "tube.portes-imaginaire.org",
-    "tube.raccoon.quest",
-    "tube.rdan.net",
-    "tube.retronerd.at",
-    "tube.rfc1149.net",
-    "tube.rhythms-of-resistance.org",
-    "tube.risedsky.ovh",
-    "tube.rooty.fr",
-    "tube.sador.me",
-    "tube.safegrow.eu",
-    "tube.schule.social",
-    "tube.sebastix.social",
-    "tube.sekretaerbaer.net",
-    "tube.sinux.pl",
-    "tube.solidairesfinancespubliques.org",
-    "tube.swee.codes",
-    "tube.switch.ch",
-    "tube.systerserver.net",
-    "tube.t-dose.org",
-    "tube.taker.fr",
-    "tube.teckids.org",
-    "tube.the-morpheus.de",
-    "tube.tilera.xyz",
-    "tube.transgirl.fr",
-    "tube.traydent.info",
-    "tube.tylerdavis.xyz",
-    "tube.ullihome.de",
-    "tube.unif.app",
-    "tube.utzer.de",
-    "tube.verysocial.nl",
-    "tube.vikezor.click",
-    "tube.vrpnet.org",
-    "tube.webcontact.de",
-    "tube.whatsgoingdom.de",
-    "tube.xn--baw-joa.social",
-    "tube.xrtv.nl",
-    "tube.yahweasel.com",
-    "tube.yourdata.network",
-    "tube.zendit.digital",
-    "tubedu.org",
-    "tubitv.com",
-    "tubocatodico.bida.im",
-    "tubulus.openlatin.org",
-    "tututu.tube",
-    "tuvideo.txs.es",
-    "tv.404again.com",
-    "tv.atmx.ca",
-    "tv.cuates.net",
-    "tv.dilstories.com",
-    "tv.dyne.org",
-    "tv.filmfreedom.net",
-    "tv.hs3.pl",
-    "tv.kiba.be",
-    "tv.lumbung.space",
-    "tv.maechler.cloud",
-    "tv.manuelmaag.de",
-    "tv.naturceredigion.cymru",
-    "tv.nizika.tv",
-    "tv.ruesche.de",
-    "tv.solarpunk.land",
-    "tv.terrapreta.org.br",
-    "tv.undersco.re",
-    "tv.ursal.nl",
-    "tvc.ru",
-    "tvculturaviva.org.br",
-    "tvox.ru",
-    "uk.flerf.to",
-    "utube.ro",
-    "v.kretschmann.social",
-    "v.ocsf.in",
-    "v.rakow.pl",
-    "vamzdis.group.lt",
-    "varis.tv",
-    "veoh.com",
-    "vhs.absturztau.be",
-    "viaggi.corriere.it",
-    "vid.beesbuzz.biz",
-    "vid.cthos.dev",
-    "vid.cult9.xyz",
-    "vid.fbxl.net",
-    "vid.hspoz.pl",
-    "vid.meow.boutique",
-    "vid.mkp.ca",
-    "vid.pathsecho.quest",
-    "vid.pretok.tv",
-    "vid.prometheus.systems",
-    "vid.shadowkat.net",
-    "vid.suqu.be",
-    "vid.y-y.li",
-    "vid.zeroes.ca",
-    "videakid.hu",
-    "video-api.wsj.com",
-    "video.1146.nohost.me",
-    "video.2bpencil.online",
-    "video.383.su",
-    "video.admtz.fr",
-    "video.ados.accoord.fr",
-    "video.adullact.org",
-    "video.airikr.me",
-    "video.akk.moe",
-    "video.aldeapucela.org",
-    "video.alpinechain.xyz",
-    "video.altertek.org",
-    "video.amassaro.eu",
-    "video.amiga-ng.org",
-    "video.anaproy.nl",
-    "video.angrynerdspodcast.nl",
-    "video.app.nexedi.net",
-    "video.apz.fi",
-    "video.asonix.dog",
-    "video.bashdays.ru",
-    "video.benetou.fr",
-    "video.bilecik.edu.tr",
-    "video.bl.ag",
-    "video.blinkyparts.com",
-    "video.blois.fr",
-    "video.blueline.mg",
-    "video.botconf.eu",
-    "video.canc.at",
-    "video.cat-jump.xyz",
-    "video.catgirl.biz",
-    "video.cats-home.net",
-    "video.causa-arcana.com",
-    "video.chasmcity.net",
-    "video.chbmeyer.de",
-    "video.cnil.fr",
-    "video.cnnumerique.fr",
-    "video.cnr.it",
-    "video.coales.co",
-    "video.colibris-outilslibres.org",
-    "video.collectifpinceoreilles.com",
-    "video.consultatron.com",
-    "video.coop",
-    "video.copinmalin.top",
-    "video.csc49.fr",
-    "video.d20.social",
-    "video.diachron.net",
-    "video.digisprong.be",
-    "video.dlearning.nl",
-    "video.drcassone.com",
-    "video.echirolles.fr",
-    "video.eientei.org",
-    "video.eleuthera.it",
-    "video.elfhosted.com",
-    "video.ellijaymakerspace.org",
-    "video.emergeheart.info",
-    "video.fabriquedelatransition.fr",
-    "video.fassberg.app",
-    "video.fedihost.co",
-    "video.firehawk-systems.com",
-    "video.folkdata.se",
-    "video.fox-romka.ru",
-    "video.franzgraf.de",
-    "video.fredix.xyz",
-    "video.fuss.bz.it",
-    "video.gangneux.net",
-    "video.gemeinde-pflanzen.net",
-    "video.graine-pdl.org",
-    "video.gresille.org",
-    "video.gustavlindqvist.se",
-    "video.hacklab.fi",
-    "video.hammons.llc",
-    "video.hardlimit.com",
-    "video.heathenlab.net",
-    "video.igloo.hosting",
-    "video.index.ngo",
-    "video.infiniteloop.tv",
-    "video.internet-czas-dzialac.pl",
-    "video.iphodase.fr",
-    "video.ipng.ch",
-    "video.ironsysadmin.com",
-    "video.itsmy.social",
-    "video.jacen.moe",
-    "video.jadin.me",
-    "video.joostrekveld.net",
-    "video.k2pk.com",
-    "video.kamloops.social",
-    "video.katehildenbrand.com",
-    "video.kopp-verlag.de",
-    "video.kuba-orlik.name",
-    "video.kultur-b-digital.de",
-    "video.lanceurs-alerte.fr",
-    "video.latavernedejohnjohn.fr",
-    "video.latribunedelart.com",
-    "video.laurahargreaves.com",
-    "video.lavolte.net",
-    "video.leiwand.space",
-    "video.lernado-base.ru",
-    "video.linc.systems",
-    "video.linuxmatters.net",
-    "video.linuxtrent.it",
-    "video.livecchi.cloud",
-    "video.lono.space",
-    "video.lowtechlab.org",
-    "video.lykledevries.nl",
-    "video.macver.org",
-    "video.manu.quebec",
-    "video.martin-riedl.de",
-    "video.mateuaguilo.com",
-    "video.matomocamp.org",
-    "video.mendoresist.org",
-    "video.mikepj.dev",
-    "video.mobile-adenum.fr",
-    "video.monsieurbidouille.fr",
-    "video.mpei.ru",
-    "video.mttv.it",
-    "video.mxtthxw.art",
-    "video.na-prostem.si",
-    "video.ndqsphub.org",
-    "video.neliger.com",
-    "video.nesven.eu",
-    "video.ngi.eu",
-    "video.niboe.info",
-    "video.nintendolesite.com",
-    "video.no707.space",
-    "video.nomadische-erzaehlkunst.de",
-    "video.off-investigation.fr",
-    "video.offgridcom.net",
-    "video.olos311.org",
-    "video.onjase.quebec",
-    "video.openriver.net",
-    "video.opensourcesociety.net",
-    "video.openstudio.su",
-    "video.ourcommon.cloud",
-    "video.outputarts.com",
-    "video.pa3weg.nl",
-    "video.passageenseine.fr",
-    "video.patiosocial.es",
-    "video.pcgaldo.com",
-    "video.ploss-ra.fr",
-    "video.podur.org",
-    "video.pop.coop",
-    "video.procolix.eu",
-    "video.pronkiewicz.pl",
-    "video.publicspaces.net",
-    "video.r3s.nrw",
-    "video.radiodar.ru",
-    "video.raft-network.one",
-    "video.rastapuls.com",
-    "video.reimu.info",
-    "video.resolutions.it",
-    "video.retroedge.tech",
-    "video.rhizome.org",
-    "video.root66.net",
-    "video.rs-einrich.de",
-    "video.rubdos.be",
-    "video.sadmin.io",
-    "video.sbo.systems",
-    "video.seasonsofjason.com",
-    "video.selea.se",
-    "video.sethgoldstein.me",
-    "video.sharebright.net",
-    "video.sidh.bzh",
-    "video.silex.me",
-    "video.simplex-software.ru",
-    "video.snug.moe",
-    "video.software-fuer-engagierte.de",
-    "video.sorokin.music",
-    "video.sotamedia.org",
-    "video.starysacz.um.gov.pl",
-    "video.stevesworld.co",
-    "video.strathspey.org",
-    "video.strona-czynna.pl",
-    "video.stwst.at",
-    "video.systems.cogsys.wiai.uni-bamberg.de",
-    "video.taboulisme.com",
-    "video.terrestris.nl",
-    "video.thepolarbear.co.uk",
-    "video.tierslieux.re",
-    "video.tkz.es",
-    "video.tmmd.club",
-    "video.turbo-kermis.fr",
-    "video.unige.it",
-    "video.uweb.ch",
-    "video.valme.io",
-    "video.veen.world",
-    "video.veloma.org",
-    "video.versammeln-antirassismus.org",
-    "video.vhs.social",
-    "video.vide.li",
-    "video.vyzu.net",
-    "video.windfluechter.org",
-    "video.writeas.org",
-    "video.xorp.hu",
-    "video.zonawarpa.it",
-    "video.zonepl.net",
-    "video2.jigmedatse.com",
-    "videomachine.eu",
-    "videos-passages.huma-num.fr",
-    "videos.2mg.club",
-    "videos.adhocmusic.com",
-    "videos.alamaisondulibre.org",
-    "videos.alexhyett.com",
-    "videos.apprendre-delphi.fr",
-    "videos.avency.de",
-    "videos.coletivos.org",
-    "videos.conferences-gesticulees.net",
-    "videos.courat.fr",
-    "videos.danksquad.org",
-    "videos.devteams.at",
-    "videos.elenarossini.com",
-    "videos.enisa.europa.eu",
-    "videos.evoludata.com",
-    "videos.explain-it.org",
-    "videos.fairetilt.co",
-    "videos.fsci.in",
-    "videos.gainorway.com",
-    "videos.gamercast.net",
-    "videos.gamolf.fr",
-    "videos.geo-ict.nl",
-    "videos.gianmarco.gg",
-    "videos.hack2g2.fr",
-    "videos.ijug.eu",
-    "videos.ikacode.com",
-    "videos.im.allmendenetz.de",
-    "videos.iut-orsay.fr",
-    "videos.jacksonchen666.com",
-    "videos.john-livingston.fr",
-    "videos.kaz.bzh",
-    "videos.keyedlimepie.org",
-    "videos.koumoul.com",
-    "videos.lacontrevoie.fr",
-    "videos.laliguepaysdelaloire.org",
-    "videos.librescrum.org",
-    "videos.luke.killarny.net",
-    "videos.miliukhin.xyz",
-    "videos.miolo.org",
-    "videos.olfsoftware.fr",
-    "videos.parleur.net",
-    "videos.projets-libres.org",
-    "videos.qwast-gis.com",
-    "videos.rights.ninja",
-    "videos.ritimo.org",
-    "videos.sabbai.one",
-    "videos.shendrick.net",
-    "videos.solomon.tech",
-    "videos.spacebar.ca",
-    "videos.squat.net",
-    "videos.stackgui.de",
-    "videos.supertuxkart.net",
-    "videos.tcit.fr",
-    "videos.thegreenwizard.win",
-    "videos.triceraprog.fr",
-    "videos.triplebit.net",
-    "videos.trucs-de-developpeur-web.fr",
-    "videos.tusnio.me",
-    "videos.ubuntu-paris.org",
-    "videos.v4rg.io",
-    "videoteca.ibict.br",
-    "videoteca.kenobit.it",
-    "videotvlive.nemethstarproductions.eu",
-    "videowisent.maw.best",
-    "vids.stary.pc.pl",
-    "vids.tekdmn.me",
-    "vidz.dou.bet",
-    "viste.pt",
-    "vod.communitybroadcasting.uk",
-    "vod.jtbc.co.kr",
-    "vods.198x.eu",
-    "vstation.hsu.edu.hk",
-    "vulgarisation-informatique.fr",
-    "vv.rdgx.fr",
-    "watch.2mr.social",
-    "watch.cloudflarestream.com",
-    "watch.easya.solutions",
-    "watch.eeg.cl.cam.ac.uk",
-    "watch.imthehumanoid.xyz",
-    "watch.linuxrenaissance.com",
-    "watch.nuked.social",
-    "watch.ocaml.org",
-    "watch.otherwise.one",
-    "watch.softinio.com",
-    "watch.tacticaltech.org",
-    "watch.traubeminze.xyz",
-    "webtv.univ-lille.fr",
-    "webtv.vandoeuvre.net",
-    "wtfayla.com",
-    "yaba.bayliss.ai",
-    "yappy.media",
-    "yawawi.com",
-    "yiny.org",
-    "ysm.info",
-    "yt.orokoro.ru",
-    "yuitobe.wikiwiki.li",
-    "zapiks.fr",
-    "zensky-pj.com",
-    "zentube.org",
-    "zhihu.com",
-    # Live-verified Wave 4 expansion (PeerTube, PBS, broadcast, sports, open archives, audio/podcast)
-    "0ch.tv",
-    "6abc.com",
-    "810video.com",
-    "acast.com",
-    "ace-deec.inspe-bretagne.fr",
-    "acfun.cn",
-    "ai-stage1.ph-burgenland.at",
-    "allav.me",
-    "anchor.fm",
-    "apathy.tv",
-    "api.simplecast.com",
-    "app.idagio.com",
-    "ardaudiothek.de",
-    "arnautube.castellvirtual.com",
-    "arte.tv",
-    "atlutd.com",
-    "au.bbcollab.com",
-    "audioboom.com",
-    "audiodraft.com",
-    "audius.co",
-    "audycje.tokfm.pl",
-    "austinfc.com",
-    "av.giplt.nl",
-    "av.tib.eu",
-    "avone.me",
-    "bandlab.com",
-    "barrons.com",
-    "bedheadbernie.net",
-    "bewegte-bilder.berlin",
-    "bideoak.zeorri.eus",
-    "bigcitytv.de",
-    "bobine.ciebicyclette.fr",
-    "bog.watch",
-    "bogmedia.org",
-    "brown.hosted.panopto.com",
-    "buehne-ptube.channel.org",
-    "buscemi-nowka-peertube.fedihost.io",
-    "businessinsider.com",
-    "canti.kmeuh.fr",
-    "caseyandbros.walker.id",
-    "cbsnews.com",
-    "cbssports.com",
-    "cfmontreal.com",
-    "chicagofirefc.com",
-    "clip.place",
-    "clips.regenpfeifer.net",
-    "clyp.it",
-    "coloradorapids.com",
-    "columbuscrew.com",
-    "cookscountry.com",
-    "cooksillustrated.com",
-    "criticalpast.com",
-    "dalek.zone",
-    "datagueule.framasoft.org",
-    "dcunited.com",
-    "den.wtf",
-    "derby.fm",
-    "deutschlandfunk.de",
-    "dioxitube.com",
-    "discovery.com",
-    "disk.360.yandex.ru",
-    "dissidencetv.video",
-    "diynetwork.com",
-    "dresden.ratstv.com",
-    "duoplay.ee",
-    "dvidshub.net",
-    "dvojka.rozhlas.cz",
-    "earthshiptv.nl",
-    "egee.tv",
-    "eggs.mu",
-    "embed.videodelivery.net",
-    "env-0499245.wc.reclaim.cloud",
-    "epidemicsound.com",
-    "evuo.online",
-    "exo.tube",
-    "extra.cz",
-    "falkmx.ddns.net",
-    "fast.wistia.net",
-    "fccincinnati.com",
-    "fcdallas.com",
-    "fedtv.girolab.foo",
-    "fettube.org",
-    "fightforinfo.com",
-    "film.fjerland.no",
-    "fltr.media",
-    "foodnetwork.com",
-    "foodschmooze.org",
-    "fox9.com",
-    "francaisfacile.rfi.fr",
-    "freedomtv.pro",
-    "freetube.guomengyao.pw",
-    "fstube.net",
-    "furries.tube",
-    "gabtoken.noho.st",
-    "gade.o-k-i.net",
-    "gallaghertube.com",
-    "gegenstimme.tv",
-    "goetterfunkentv.peertube-host.de",
-    "gq.globo.com",
-    "handcuffedgirls.me",
-    "hearthis.at",
-    "houstondynamofc.com",
-    "html5-player.libsyn.com",
-    "hypem.com",
-    "iheart.com",
-    "iheartpodcastnetwork.com",
-    "intelligentia.tv",
-    "intermiamicf.com",
-    "itvplus.iiens.net",
-    "jamendo.com",
-    "jedynka.polskieradio.pl",
-    "jiosaavn.com",
-    "kaltura.com",
-    "kinder.wdr.de",
-    "kiwi.froggirl.club",
-    "kulturbanause.video",
-    "lafc.com",
-    "lagalaxy.com",
-    "lakupatukka.tunk.org",
-    "lemonkitune.com",
-    "lightchannel.tv",
-    "live.oldskool.fi",
-    "live.solari.com",
-    "live.virtualabs.fr",
-    "m.bbbdn.jp",
-    "media.assassinate-you.net",
-    "media.commonshub.social",
-    "media.crcsuchitoto.com",
-    "media.drgnz.club",
-    "media.kimbook.cc",
-    "media.neustadt-keller.de",
-    "media.nsh.is",
-    "media.repeat.is",
-    "media.tildefriends.net",
-    "media.vzst.nl",
-    "mediathek.archivumapertum.org",
-    "meshtube.net",
-    "metro.cz",
-    "micanal.encanarias.info",
-    "minecraftvideos.net",
-    "mix.video",
-    "monster-siren.hypergryph.com",
-    "monstercat.com",
-    "motube.online",
-    "mov.spc.org",
-    "movie.nael-brun.com",
-    "muenchen.tv",
-    "muku.dk",
-    "mypeer.tube",
-    "mytube.pyramix.ca",
-    "nadajemy.com",
-    "svs.gsfc.nasa.gov",
-    "nashvillesc.com",
-    "nastub.cz",
-    "ndr.de",
-    "nekohacker.com",
-    "new.godresource.com",
-    "news.cctv.com",
-    "newyorkredbulls.com",
-    "novatube.net",
-    "npr.org",
-    "nrksuper.no",
-    "nts.live",
-    "nycfc.com",
-    "ocfedtest.hosted.spacebear.ee",
-    "oe1.orf.at",
-    "oglobo.globo.com",
-    "omny.fm",
-    "omnycontent.com",
-    "on-demand.wvia.org",
-    "onenews.co.nz",
-    "oneplace.com",
-    "openbeelden.nl",
-    "orlandocitysc.com",
-    "outcast.am",
-    "ovaltube.codinglab.ch",
-    "oxygen.com",
-    "p.efg-ober-ramstadt.de",
-    "pbs.kixe.org",
-    "peer.adalta.social",
-    "peer.mrschneeball.xyz",
-    "peer.tv",
-    "peertube-ardlead-u29325.vm.elestio.app",
-    "peertube-myvideos.de",
-    "peertube-peertube.yovvpg.easypanel.host",
-    "peertube.020.pl",
-    "peertube.10mn.space",
-    "peertube.2026.nook-luebeck.de",
-    "peertube.21314.de",
-    "peertube.9183672.xyz",
-    "peertube.alexdebosnia.eu",
-    "peertube.alexma.top",
-    "peertube.anon-kenkai.com",
-    "peertube.apo33.org",
-    "peertube.archive.pocketnet.app",
-    "peertube.arnhome.ovh",
-    "peertube.bgzashtita.es",
-    "peertube.bingo-ev.de",
-    "peertube.boomjacky.art",
-    "peertube.brian70.tw",
-    "peertube.bubuit.net",
-    "peertube.bunseed.org",
-    "peertube.busana.lu",
-    "peertube.carmin.tv",
-    "peertube.cevn.io",
-    "peertube.chrskly.net",
-    "peertube.cif.su",
-    "peertube.civl.cc",
-    "peertube.cyber-tribal.com",
-    "peertube.dixvaha.com",
-    "peertube.evilmeow.com",
-    "peertube.familleboisteau.fr",
-    "peertube.fediversity.eu",
-    "peertube.foxfam.club",
-    "peertube.fr",
-    "peertube.freenet.ru",
-    "peertube.ghis94.ovh",
-    "peertube.grambo.fr",
-    "peertube.hayes.software",
-    "peertube.helvetet.eu",
-    "peertube.henrywithu.com",
-    "peertube.home.x0r.fr",
-    "peertube.immae.eu",
-    "peertube.iridescent.nz",
-    "peertube.iriseden.eu",
-    "peertube.itsokayto.be",
-    "peertube.jackz.me",
-    "peertube.johntheserg.al",
-    "peertube.kalua.im",
-    "peertube.kat.directory",
-    "peertube.kawateam.fr",
-    "peertube.kevinperelman.com",
-    "peertube.komunomo.fr",
-    "peertube.lacambre.be",
-    "peertube.latourbillonnante.fr",
-    "peertube.lebenswert.social",
-    "peertube.libertus.duckdns.org",
-    "peertube.linagora.com",
-    "peertube.ltnrkns.com",
-    "peertube.macnemo.social",
-    "peertube.magicstone.dev",
-    "peertube.mauve.haus",
-    "peertube.mdg-hamburg.de",
-    "peertube.monicz.dev",
-    "peertube.monlycee.net",
-    "peertube.msal.ru",
-    "peertube.my2007.net",
-    "peertube.mygaia.org",
-    "peertube.nadeko.net",
-    "peertube.nightshvde.duckdns.org",
-    "peertube.nudecri.unicamp.br",
-    "peertube.offerman.com",
-    "peertube.openculturas.org",
-    "peertube.paahtimo.games",
-    "peertube.paladyn.org",
-    "peertube.palermo.nohost.me",
-    "peertube.paul42.de",
-    "peertube.piwalker.net",
-    "peertube.pixnbits.de",
-    "peertube.radres.xyz",
-    "peertube.redgate.tv",
-    "peertube.researchinstitute.at",
-    "peertube.rezel.net",
-    "peertube.ronin.org.ua",
-    "peertube.s2s.video",
-    "peertube.sbbz-luise.de",
-    "peertube.sciphy.de",
-    "peertube.se",
-    "peertube.securelab.eu",
-    "peertube.seitendan.com",
-    "peertube.semperpax.com",
-    "peertube.shadowfr69.eu",
-    "peertube.simounet.net",
-    "peertube.skbpunk.de",
-    "peertube.smertrios.com",
-    "peertube.socleo.org",
-    "peertube.spv.sh",
-    "peertube.swiecanski.eu",
-    "peertube.tinksic.com",
-    "peertube.turningheadsfilme.de",
-    "peertube.vhack.eu",
-    "peertube.videoformes.com",
-    "peertube.vladexa.xyz",
-    "peertube.weidensees.net",
-    "peertube.weiling.de",
-    "peertube.zell-mbc.com",
-    "peertube.zerowasteplanet.com",
-    "peertube322.pocketnet.app",
-    "peertube331.pocketnet.app",
-    "peertube900.pocketnet.app",
-    "peripheria.video",
-    "philadelphiaunion.com",
-    "phoenixproject.group",
-    "piapro.jp",
-    "pinterest.ca",
-    "piratentube.de",
-    "pire.artisanlogiciel.net",
-    "play-my.video",
-    "play.dotlan.net",
-    "play.mittdata.se",
-    "player.fm",
-    "player.megaphone.fm",
-    "player.simplecast.com",
-    "podcasts.apple.com",
-    "podchaser.com",
-    "polskieradio24.pl",
-    "portal.knme.org",
-    "posson.me",
-    "prtb95.dhooge.fr",
-    "pt.bsuir.by",
-    "pt.netcraft.ch",
-    "pt.opensourceisawesome.com",
-    "pt.pube.tk",
-    "pt.xut.pl",
-    "pt8.dev.cyber4edu.org",
-    "puptube.rodeo",
-    "qingting.fm",
-    "qtfm.cn",
-    "radiofrance.fr",
-    "radiokierowcow.pl",
-    "radiotv.lazarzamora.abyaya.la",
-    "raiplaysound.it",
-    "rajith.network",
-    "raveboy.messiah.cz",
-    "reallibertymedia.xyz",
-    "regardons.logaton.fr",
-    "reverbnation.com",
-    "revolutionsoccer.net",
-    "rinse.fm",
-    "ritatube.ritacollege.be",
-    "rrgeorge.video",
-    "rsl.com",
-    "rss.art19.com",
-    "rtd.rt.com",
-    "rtr.ch",
-    "rudo.video",
-    "runeclaw.net",
-    "runtube.re",
-    "saavn.com",
-    "sjearthquakes.com",
-    "sooplive.com",
-    "soundcloud.com",
-    "soundersfc.com",
-    "soundgasm.net",
-    "spitzohrs.tv",
-    "sportingkc.com",
-    "spreaker.com",
-    "sr-mediathek.de",
-    "st.fdel.moe",
-    "stl1988.peertube-host.de",
-    "stream.biovisata.lt",
-    "stream.elven.pw",
-    "stream.gigaohm.bio",
-    "stream.housatonic.live",
-    "stream.rlp-media.de",
-    "stream.vrse.be",
-    "streamarchive.manicphase.me",
-    "streamsource.video",
-    "streetvoice.com",
-    "supremecourt.gov",
-    "sv.jvideos.top",
-    "tankie.tube",
-    "telebaern.tv",
-    "televisie.planb.coop",
-    "testube.distrilab.fr",
-    "the-re-bind-io-podcast.simplecast.com",
-    "thecool.tube",
-    "theroyalwhee.video",
-    "thevoid.video",
-    "timbers.com",
-    "torontofc.ca",
-    "travelchannel.com",
-    "tube-arts-lettres-sciences-humaines.apps.education.fr",
-    "tube.aetherial.xyz",
-    "tube.alado.space",
-    "tube.app.srv5.at",
-    "tube.bigpicture.watch",
-    "tube.bishoptech.dedyn.io",
-    "tube.bitwaves.de",
-    "tube.blackneon.net",
-    "tube.bsd.cafe",
-    "tube.cara.news",
-    "tube.chach.org",
-    "tube.chaoszone.tv",
-    "tube.chaun14.fr",
-    "tube.diagonale.org",
-    "tube.eggmoe.de",
-    "tube.emy.world",
-    "tube.engagetv.com",
-    "tube.ericwaetke.de",
-    "tube.erzbistum-hamburg.de",
-    "tube.feministech.eu.org",
-    "tube.fiveart.at",
-    "tube.flokinet.is",
-    "tube.foxarmy.org",
-    "tube.freiheit247.de",
-    "tube.fsx.one",
-    "tube.gi-it.de",
-    "tube.golemmedicine.tech",
-    "tube.guilwen.fr",
-    "tube.gummientenmann.de",
-    "tube.hadan.social",
-    "tube.hurjala.fi",
-    "tube.illustietor.com",
-    "tube.isambard.social",
-    "tube.kai-stuht.com",
-    "tube.kansanvalta.org",
-    "tube.keithsachs.com",
-    "tube.kenfm.de",
-    "tube.kjernsmo.net",
-    "tube.kla.tv",
-    "tube.logidroflex.com",
-    "tube.maddesjg.social",
-    "tube.martins-almeida.com",
-    "tube.matheor.com",
-    "tube.mfraters.net",
-    "tube.miltank.club",
-    "tube.moep.tv",
-    "tube.moncollege-valdoise.fr",
-    "tube.nekoden.fr",
-    "tube.nicfab.eu",
-    "tube.nogafa.org",
-    "tube.nx-pod.de",
-    "tube.oisux.org",
-    "tube.otter.sh",
-    "tube.portitzer.de",
-    "tube.public.apolut.net",
-    "tube.pustule.org",
-    "tube.ramforth.net",
-    "tube.reszka.org",
-    "tube.revertron.com",
-    "tube.sector1.fr",
-    "tube.sheepfreak.freeddns.org",
-    "tube.solidcharity.net",
-    "tube.spb.ru",
-    "tube.spottedturtle.info",
-    "tube.ssh.club",
-    "tube.steffo.cloud",
-    "tube.techniverse.net",
-    "tube.theplattform.net",
-    "tube.thierrytalbert.fr",
-    "tube.timmofto.dev",
-    "tube.todon.eu",
-    "tube.trender.net.au",
-    "tube.villejuif.fr",
-    "tube.vocedemos.org",
-    "tube.whytheyfight.com",
-    "tube.zala-aero.com",
-    "tube4.apolut.net",
-    "tubular.tube",
-    "tueb.telent.net",
-    "tun.in",
-    "tunein.com",
-    "tutos-video.atd16.fr",
-    "tv.adn.life",
-    "tv.anarchy.bg",
-    "tv.dromeadhere.media",
-    "tv.gaya.vision",
-    "tv.kobold-cave.eu",
-    "tv.lalalatvchannel.com",
-    "tv.navi.social",
-    "tv.speleo.mooo.com",
-    "tv.volktech.online",
-    "tviplayer.iol.pt",
-    "ucc.cloud.panopto.eu",
-    "uncast.net",
-    "unisa.au.panopto.com",
-    "unknownportal.com",
-    "ursulablicklevideoarchiv.com",
-    "utopist.com",
-    "utsa.hosted.panopto.com",
-    "uvp-kleinezeitung.sf.apa.at",
-    "uvp-rma.sf.apa.at",
-    "v.idtech.space",
-    "v.keven.fyi",
-    "v.mbius.io",
-    "v1.smartit.nu",
-    "vid.mattedwards.org",
-    "vid.mawuki.de",
-    "vid.samtripoli.com",
-    "vid.sofita.noho.st",
-    "vid.theender.net",
-    "vid.tstoll.me",
-    "vid.ttwsyfree.org",
-    "video.9wd.eu",
-    "video.abraum.de",
-    "video.adamwilbert.com",
-    "video.adf.xyz",
-    "video.administrieren.net",
-    "video.alaskapublic.org",
-    "video.aokami.codelib.re",
-    "video.aptv.org",
-    "video.aria.dog",
-    "video.asturias.red",
-    "video.atkin.engineer",
-    "video.azpbs.org",
-    "video.basinpbs.org",
-    "video.benedetta.com.br",
-    "video.chainagnostic.org",
-    "video.chobycat.com",
-    "video.chomps.you",
-    "video.citizen4.eu",
-    "video.clairemedeiros.com",
-    "video.codefor.de",
-    "video.comune.trento.it",
-    "video.cptv.org",
-    "video.crem.in",
-    "video.davidsterry.com",
-    "video.demorose.me",
-    "video.dhamdomum.ynh.fr",
-    "video.discountbucketwarehouse.com",
-    "video.dnfi.no",
-    "video.eerlijkdigitaalonderwijs.nl",
-    "video.eksploracja.org.pl",
-    "video.elbacho.de",
-    "video.exon.name",
-    "video.explorewilder.com",
-    "video.fedi.bzh",
-    "video.fedi.ovh",
-    "video.feep.org",
-    "video.fiskur.ru",
-    "video.fj25.de",
-    "video.floor9.com",
-    "video.foofus.com",
-    "video.genky.duckdns.org",
-    "video.ggalenko.ru",
-    "video.gofer.social",
-    "video.gpb.org",
-    "video.grayarea.org",
-    "video.hikamers.net",
-    "video.holosapiens.earth",
-    "video.holtwick.de",
-    "video.home.thomsen-jones.dk",
-    "video.hspv.nrw.de",
-    "video.huffingtonpost.it",
-    "video.idahoptv.org",
-    "video.ideastream.org",
-    "video.immenhofkinder.social",
-    "video.indianapublicmedia.org",
-    "video.infinito.nexus",
-    "video.janastu.org",
-    "video.jeffmcbride.net",
-    "video.kayzoka.net",
-    "video.kbtc.org",
-    "video.kcostv.org",
-    "video.keet.org",
-    "video.kenw.org",
-    "video.kera.org",
-    "video.klrn.org",
-    "video.kmos.org",
-    "video.kms.social",
-    "video.kpbs.org",
-    "video.kqed.org",
-    "video.krwg.org",
-    "video.ksps.org",
-    "video.lacalligramme.fr",
-    "video.lala.ovh",
-    "video.landtag.ltsh.de",
-    "video.lasentinella.gelocal.it",
-    "video.lhed.fr",
-    "video.lolihouse.top",
-    "video.lpb.org",
-    "video.lptv.org",
-    "video.lunago.net",
-    "video.lw1.at",
-    "video.marcocappato.it",
-    "video.mariorojo.es",
-    "video.mentallyinterruptedplus.com.au",
-    "video.metaccount.de",
-    "video.miekeroth.org",
-    "video.millironx.com",
-    "video.mipla.ch",
-    "video.motoreitaliacarlonegri.it",
-    "video.mountainlake.org",
-    "video.mpbonline.org",
-    "video.mpt.tv",
-    "video.mugoreve.fr",
-    "video.mundodesconocido.com",
-    "video.musilogue.com",
-    "video.neondystopia.world",
-    "video.nikau.io",
-    "video.notizlab.de",
-    "video.nstr.no",
-    "video.oh14.de",
-    "video.optv.org",
-    "video.pba.org",
-    "video.pbshawaii.org",
-    "video.pioneer.org",
-    "video.querdenken-711.de",
-    "video.quibcoding.fr",
-    "video.qutic.com",
-    "video.relaypub.net",
-    "video.repubblica.it",
-    "video.revlibertaire.com",
-    "video.rmpbs.org",
-    "video.sabatino.cloud",
-    "video.sanin.dev",
-    "video.scetv.org",
-    "video.sebastien-dupire.info",
-    "video.shig.de",
-    "video.simoneviaggiatore.com",
-    "video.smokeyou.org",
-    "video.sos-info-88.fr",
-    "video.staging.blender.org",
-    "video.stws.co.uk",
-    "video.sudden.ninja",
-    "video.sueneeuniverse.cz",
-    "video.taskcards.eu",
-    "video.technicalartservices.xyz",
-    "video.teqqy.de",
-    "video.thinktv.org",
-    "video.thoshis.net",
-    "video.trollmandsforeningen.dk",
-    "video.tsundere.love",
-    "video.uriopss-pdl.fr",
-    "video.ustim.ru",
-    "video.valleypbs.org",
-    "video.vegaspbs.org",
-    "video.violoncello.ch",
-    "video.voiceover.bar",
-    "video.wakkeren.nl",
-    "video.wcmu.org",
-    "video.wcny.org",
-    "video.wcte.tv",
-    "video.wedu.org",
-    "video.westernreservepublicmedia.org",
-    "video.wfsu.org",
-    "video.wfwa.org",
-    "video.wfyi.org",
-    "video.wgbh.org",
-    "video.wgcu.org",
-    "video.wgvu.org",
-    "video.whut.org",
-    "video.whyy.org",
-    "video.will.illinois.edu",
-    "video.witf.org",
-    "video.wkar.org",
-    "video.wkno.org",
-    "video.wkyupbs.org",
-    "video.wlrn.org",
-    "video.wlvt.org",
-    "video.wmht.org",
-    "video.wnin.org",
-    "video.wnit.org",
-    "video.wnpt.org",
-    "video.wordpress.com",
-    "video.worteks.com",
-    "video.wosu.org",
-    "video.woub.org",
-    "video.wpsu.org",
-    "video.wqpt.org",
-    "video.wskg.org",
-    "video.wtcitv.org",
-    "video.wtjx.org",
-    "video.wtvi.org",
-    "video.wucftv.org",
-    "video.wuft.org",
-    "video.wxxi.org",
-    "video.wyomingpbs.org",
-    "video.zeitung.social",
-    "videohaven.com",
-    "videomedia.ntrx.top",
-    "videomensoif.ynh.fr",
-    "videos.abudu.garden",
-    "videos.ardmoreleader.com",
-    "videos.b4tech.org",
-    "videos.cassidypunchmachine.com",
-    "videos.coopix.eu",
-    "videos.disiere.social",
-    "videos.engs.am",
-    "videos.fb3i.fr",
-    "videos.figucarolina.org",
-    "videos.foundmediaarchive.com",
-    "videos.gnieh.org",
-    "videos.homeserverhq.com",
-    "videos.joelavalos.me",
-    "videos.joinmastodon.org",
-    "videos.lasuite.coop",
-    "videos.leslionsfloorball.fr",
-    "videos.libervia.org",
-    "videos.livewyre.org",
-    "videos.lukazeljko.xyz",
-    "videos.maitregeek.eu",
-    "videos.metschkoll.de",
-    "videos.mgnosv.org",
-    "videos.minifiddlers.org",
-    "videos.myclassiccarblog.com",
-    "videos.nerdout.online",
-    "videos.netwaver.xyz",
-    "videos.noeontheend.com",
-    "videos.notnapoleon.net",
-    "videos.nunesdennis.me",
-    "videos.oeta.tv",
-    "videos.opensource-experts.com",
-    "videos.pcorp.us",
-    "videos.phegan.live",
-    "videos.poweron.dk",
-    "videos.rampin.org",
-    "videos.ranjithvenkatesh.com",
-    "videos.realnephestate.xyz",
-    "videos.renematter.se",
-    "videos.shift-friends.community",
-    "videos.side-ways.net",
-    "videos.soyuzkerman.net",
-    "videos.sutcliffe.xyz",
-    "videos.tbqdrn.de",
-    "videos.testimonia.org",
-    "videos.thinkerview.com",
-    "videos.toromedia.com",
-    "videos.upr.fr",
-    "videos.utsukta.org",
-    "videos.wikilibriste.fr",
-    "videos.yesil.club",
-    "viditube.site",
-    "vids.lesbianunix.dev",
-    "vids.roshless.me",
-    "vigilante.tv",
-    "vn.jvideos.top",
-    "vocaroo.com",
-    "watch.cetconnect.org",
-    "watch.easttennesseepbs.org",
-    "watch.kpts.org",
-    "watch.ktwu.org",
-    "watch.montanapbs.org",
-    "watch.opb.org",
-    "watch.revolutionize.social",
-    "watch.sdpb.org",
-    "watch.weanimatethings.com",
-    "watch.weta.org",
-    "watch.wliw.org",
-    "watch.wpbstv.org",
-    "watch.wqed.org",
-    "watch.wsiu.org",
-    "wave.rozhlas.cz",
-    "weare.dcnh.tv",
-    "whitecapsfc.com",
-    "whyp.it",
-    "widemus.de",
-    "wideo.fedika.pl",
-    "wnmuvideo.nmu.edu",
-    "woodland.video",
-    "worldofvids.com",
-    "wuma.vc",
-    "www2.univ-sba.dz",
-    "wyborcza.pl",
-    "wysokieobcasy.pl",
-    "ximalaya.com",
-    "xn--6sclm5c.net",
-    "xn--fsein-zqa5f.xn--nead-na-bhfinleog-hpb.ie",
-    "youix.com",
-    # Live-verified Wave 5 expansion (social mirrors, Fediverse Mastodon, live streaming)
-    "adultswim.com",
-    "aus.social",
-    "c.im",
-    "defcon.social",
-    "kolektiva.social",
-    "mastodon.cloud",
-    "mastodon.de",
-    "mastodon.social",
-    "mastodon.top",
-    "mastox.eu",
-    "piaille.fr",
-    "pinterest.at",
-    "pinterest.ch",
-    "pinterest.cl",
-    "pinterest.co.in",
-    "pinterest.co.uk",
-    "pinterest.com.au",
-    "pinterest.com.mx",
-    "pinterest.de",
-    "pinterest.dk",
-    "pinterest.es",
-    "pinterest.fr",
-    "pinterest.ie",
-    "pinterest.it",
-    "pinterest.jp",
-    "pinterest.nl",
-    "pinterest.nz",
-    "pinterest.ph",
-    "pinterest.pt",
-    "pinterest.ru",
-    "sfba.social",
-    "sooplive.co.kr",
-    "techhub.social",
-    "vimeopro.com",
-    "watch.owncast.online",
+TIER4_SOCIAL_DOMAINS: tuple[str, ...] = tuple(
+    """
+    redgifs.com reddit.com v.redd.it redd.it x.com twitter.com imgur.com streamable.com
+    vimeo.com dailymotion.com rumble.com youtube.com youtu.be tiktok.com twitch.tv kick.com
+    bilibili.com ok.ru vk.com vk.ru vkvideo.ru coub.com giphy.com tenor.com 1news.co.nz
+    24tv.ua 3cat.cat abc7news.com aeon.co aloula.sba.sa altcensored.com amc.com
+    americastestkitchen.com antenna.gr aph.gov.au archive.org ardmediathek.de areena.yle.fi
+    arhiiv.err.ee atresplayer.com balkans.aljazeera.net bbc.com bbc.co.uk beacon.tv
+    bndestem.nl boosty.to boxcast.tv bpb.de breitbart.com bsky.app buffalobills.com
+    bundesliga.com canalalpha.ch canalsurmas.es cbc.ca cda.pl cdnapisec.kaltura.com
+    charlierose.com chilloutzone.net classics.nascar.com cnbc.com cnn.com
+    commons.wikimedia.org content.jwplatform.com cookingchanneltv.com craftsy.com ctvnews.ca
+    cultureunplugged.com curiositystream.com dailymail.co.uk dbtg.tv dctp.tv
+    democracynow.org dumpert.nl dw.com dzen.ru egghead.io eltrecetv.com.ar ethnos.gr
+    expressen.se facebook.com filmarchiv.at filmon.com formula1.com foxnews.com
+    framatube.org francetvinfo.fr g1.globo.com gamejolt.com gaskrank.tv gem.cbc.ca
+    germanupa.de gettr.com globoplay.globo.com harpodeon.com hessenschau.de hitrecord.org
+    iflix.com iframe.mediadelivery.net iltalehti.fi ina.fr infoq.com instagram.com
+    internazionale.it jupiter.err.ee la7play.it lbry.tv lego.com leitv.it linkedin.com
+    livestreamfails.com loco.com loom.com magellantv.com masters.com matchi.tv mbn.co.kr
+    mdstrm.com medal.tv media.ccc.de media.cms.nova.cz media.joj.sk megatv.com mgtv.com
+    mojevideo.sk nowcanal.pt nrk.no odysee.com peertube.debian.social pinterest.com
+    raiplay.it rtve.es rutube.ru shemaroome.com store.steampowered.com stream.new
+    teachertube.com ted.com televizeseznam.cz tv.sohu.com videa.hu video.aktualne.cz
+    video.arnes.si video.blender.org video.corriere.it video.fc2.com video.foxnews.com
+    video.glomex.com video.golem.de video.lastampa.it video.rcs.it video.sky.it
+    video.tv.adobe.com video.twentythree.net videolectures.net videopress.com vidlii.com
+    vkplay.live weibo.com winsports.co wistia.com zdf.de zen.yandex.ru 17.live 3sat.de
+    7sur7.be abc.net.au abcnews.go.com aitv.hulo.site amica.it angeltales.angellive.ru
+    ant1news.gr aperi.tube api.nexx.cloud archive.hitness.club autonomy.tube b23.tv
+    bahry.com bfmtv.com bideoak.argia.eus bilibili.tv blurt.media bundestag.de canard.tube
+    cctv.cntv.cn chzzk.naver.com classe.iro.umontreal.ca cuddly.tube dai.ly
+    digitalcourage.video diler.tube diode.zone dr.dk ebay.com embed.cloudflarestream.com
+    embed.cloudycdn.services embed.crooksandliars.com espertubo.eu exode.me exquisite.tube
+    fair.tube fathom.video fb.com fedimovie.com fediverse.tv film.node9.org
+    francetube.infojournal.fr friprogramvarusyndikatet.tv ge.globo.com gelderlander.nl
+    globalplayer.com grypstube.uni-greifswald.de huya.com hyperreal.tube ici.radio-canada.ca
+    iframe.dacast.com indymotion.fr instagr.am joeltube.com k-pop.22x22.ru kino.schuerz.at
+    kolektiva.media koreus.tv kyiv.tube lasteekraan.err.ee live.zawiya.one logo.de
+    lokalmedial.de lone.earth lostpod.space lrt.lt makertube.net media.apc.org
+    media.fade-to-black.eu media.krashboyz.org mediathek.fs1.tv mixch.tv mlb.com
+    mlssoccer.com music.163.com n1info.rs n1info.si nbcboston.com nbcnews.com nebula.tv
+    news.cgtn.com nfhsnetwork.com nfl.com nico.ms nicovideo.jp nobelprize.org nova.rs
+    nowness.com nrl.com ntv.ru nytimes.com nzherald.co.nz on.orf.at onefootball.com
+    oplay.radiomercure.fr outsidetv.com p.eertu.be p.lu p2b.drjpdns.com pallenberg.video
+    parliamentlive.tv partners.eqtube.org patreon.com pbs.org peer.madiator.cloud
+    peertube.arch-linux.cz peertube.art3mis.de peertube.astral0pitek.synology.me peertube.be
+    peertube.beeldengeluid.nl peertube.casually.cat peertube.dngr.us
+    peertube.doesstuff.social peertube.dsmouse.net peertube.eqver.se peertube.eus
+    peertube.fenarinarsa.com peertube.galasmayren.com peertube.great-service.de
+    peertube.heise.de peertube.hlpnet.dk peertube.in.ua peertube.kinob.be peertube.laas.fr
+    peertube.lagbag.com peertube.local.tilera.xyz peertube.lyceeconnecte.fr
+    peertube.lyclpg.itereva.pf peertube.mgtow.pl peertube.netzbegruenung.de
+    peertube.opencloud.lu peertube.openstreetmap.fr peertube.org peertube.parenti.net
+    peertube.pcservice46.fr peertube.pueseso.club peertube.r2.enst.fr peertube.slat.org
+    peertube.stream peertube.tv peertube.uno peertube.vlaki.cz peertube.watch
+    peertube.we-keys.fr peertube.world peertube2.cpy.re peervideo.ru pgatour.com
+    phijkchu.com philharmoniedeparis.fr phpc.tv picarto.tv pin.it play.kth.se
+    player.cnevids.com player.maariv.co.il player.mux.com player.piksel.tech player.zype.com
+    players.brightcove.net playout.3qsdn.com po0.online pony.tube pt.mezzo.moe
+    pt.thishorsie.rocks rai.it raicultura.it rankett.net rctiplus.com redeglobo.globo.com
+    rokfin.com rottentomatoes.com rts.ch rtvs.sk sat7plus.org screencast.com sen.com
+    servustv.com share.tube sovietscloset.com spectra.video spiegel.de spook.tube srf.ch
+    stream.cz stream.ilc.upd.edu.ph stream.udk-berlin.de streams.bitmovin.com studio.lrnz.it
+    studyflix.de svtplay.se t.me taptap.cn taptap.io tarchivist.drjpdns.com
+    tbh.co-shaoghal.net teamcoco.com teamtreehouse.com techlore.tv telemundoarizona.com
+    theepochtimes.com thehighwire.com tilvids.com tmz.com toobnix.org toutiao.com
+    trailers.ddigest.com trtcocuk.net.tr tube-cycle-2.apps.education.fr
+    tube-cycle-3.apps.education.fr tube-enseignement-professionnel.apps.education.fr
+    tube-langues-vivantes.apps.education.fr tube-numerique-educatif.apps.education.fr
+    tube-sciences-technologies.apps.education.fr tube.4e6a.ru tube.aquilenet.fr
+    tube.beit.hinrichs.cc tube.blueben.net tube.doortofreedom.org tube.fede.re
+    tube.futuretic.fr tube.kh-berlin.de tube.kher.nl tube.kockatoo.org tube.linkse.media
+    tube.loping.net tube.moment.at tube.numerique.gouv.fr tube.p2p.legal tube.p3x.de
+    tube.rebellion.global tube.reseau-canope.fr tube.rsi.cnr.it tube.sasek.tv tube.shela.nu
+    tube.sp-codes.de tube.taz.de tube.tchncs.de tube.thechangebook.org tube.tinfoil-hat.net
+    tube.undernet.uy tube.virtuelle-ph.at tube.waag.org tubefree.org tv.cctv.com
+    tv.jtbc.co.kr tv.nate.com tv.nrksuper.no tv.pirati.cz tv.santic-zombie.ru
+    tvanouvelles.ca tvo.org tvopen.gr tvp.pl u2be.ovh ufasofilmebi.net ultimedia.com
+    universal-music.de urbanists.video urplay.se urskola.se uvp.apa.at v.basspistol.org
+    v.qq.com vbox7.com vhsky.cz vid.amat.us vid.freedif.org vid.ly vid.northbound.online
+    video.anartist.org video.asgardius.company video.audiovisuel-participatif.org
+    video.blast-info.fr video.canadiancivil.com video.davduf.net video.dragoncat.org
+    video.dresden.network video.dronegeneration.xyz video.echelon.pl video.edu.nl
+    video.europalestine.com video.expiredpopsicle.com video.fraxoweb.com
+    video.gamerstavern.online video.hoou.de video.igem.org video.irem.univ-paris-diderot.fr
+    video.kenh14.vn video.lemediatv.fr video.lern.link video.liberta.vip video.linux.it
+    video.lqdn.fr video.lundi.am video.marcorennmaus.de video.medienzentrum-harburg.de
+    video.megaphone.news video.mondoweiss.net video.nest.com video.nyc video.omniatv.com
+    video.osgeo.org video.pavel-english.ru video.pcf.fr video.qlub.social
+    video.rijnijssel.nl video.riquy.dev video.sadrarin.com video.tedomum.net
+    video.telemillevaches.net video.triplea.fr video.ut0pia.org videoarchive.wawax.info
+    videocampus.sachsen.de videos-libr.es videos.capitoledulibre.org videos.cemea.org
+    videos.domainepublic.net videos.draculo.net videos.erg.be videos.globenet.org
+    videos.irrelevant.me.uk videos.lescommuns.org videos.pair2jeux.tube videos.scanlines.xyz
+    videos.shmalls.pw videos.trom.tf videos.yeswiki.net videotheque.uness.fr vidyard.com
+    virtual-girls-are.definitely-for.me visir.is vod.newellijay.tv vod.sooplive.com
+    vods.moonbunny.cafe volej.tv washingtonpost.com watch.makearmy.io watch.monerotalk.live
+    watch.thechosen.tv wdrmaus.de weather.com webofstories.com weibo.cn weverse.io
+    wiwi.video www3.nhk.or.jp xxivproduction.video yaktube.yakhub.com.tr yfanefa.com
+    youreporter.it youtube-nocookie.com zapiks.com zappiens.br zdfheute.de 5-tv.ru
+    aipi.video all.electric.kitchen alternatywa.fedihost.io alterscope.fr anarchy.tube
+    andyrush.fedihost.io angelsoft.angellive.ru apertatube.net apollo.lanofthedead.xyz
+    app.screencastify.com arc-a-7-cordes.fr archive.fosdem.org arkm.tv
+    astrotube-ufe.obspm.fr astrotube.obspm.fr ballhaus.media bark.video battlepenguin.video
+    beardedtek.net bee-tube.fr bellestudio.org benslightofday.com biblion.refchat.net
+    bideoteka.eus bonn.video bravotv.com brioco.live c-tube.c-base.org c3kurze.tv
+    canal.bizarro.cc canal.facil.services cec-ptube.mpu.edu.mo cellebrite.com cfnumerique.tv
+    codec.au communitymedia.video content.haacksnetworking.org
+    content.wissen-ist-relevant.com coverr.co crank.recoil.org
+    creemoseducacioninclusiva.uma.es crystalstream.mk16.de cumraci.tv d.tube dagbladet.no
+    dalliance.network dangly.parts di.se djtv.es dreamspace.video
+    dreiecksnebel.alex-detsch.de dud-video.inf.tu-dresden.de dudelike.wtf edflix.nl
+    elltube.gr eloquer.de emeryxp.fedihost.io etube.cnull.net eu.bbcollab.com
+    euskirchen.video faf.watch fau.tv fedi.video film.k-prod.fr
+    filmspace.lightcurvefilms.com fire.itwien.net flimmerstunde.moellus.net flipboard.video
+    fontube.fr foss.video fotogramas.politicaconciencia.org franceinfo.fr garr.tv glan.no
+    gnulinux.tube greatview.video gultsch.video hauntshadetube.nl hitchtube.fr
+    hive-tube.f5.htw-berlin.de homoplaza.tv hosers.isurf.ca hpstube.fr hse.de
+    ibbwstream.schule-bw.de ifunny.co igmetall-video.de imgur.io
+    intratube-u25541.vm.elestio.app irrsinn.video jnuk-peertube-u52747.vm.elestio.app
+    jnuk.media johnydeep.net joj.foundation kadras.live kika.de kino.kompot.si
+    kinowolnosc.pl kodcast.com komitid.tv kotikoff.net kviz.leemoon.network
+    learn.microsoft.com leffler.video librepoop.de libretube.ru literatube.com
+    lounges.monster lucarne.balsamine.be m4sport.hu mavofilms.video media.caladona.org
+    media.chch.it media.cooleysekula.net media.emacsconf.org media.freifunk.net
+    media.fsfe.org media.gzevd.de media.inno3.eu media.interior.edu.uy media.nolog.cz
+    media.notfunk.radio media.opendigital.info media.outline.rocks
+    media.privacyinternational.org media.smz-ma.de media.undeadnetwork.de media.xiph.org
+    media.zat.im medias.debrouillonet.org medias.pingbase.net mediasetinfinity.mediaset.it
+    mediatn.cms.nova.cz merci-la-police.fr mirar.comun.red mirtube.ru mixkit.co
+    monitor.grossermensch.eu mosk.tube mplayer.demouliere.eu ms.nf murduk.thundercleess.com
+    mv.vannilla.org my.mail.ru myspace.com mytube.kn-cloud.de nbcolympics.com neat.tube
+    neon.cybre.stream neshweb.tv nightshift.minnix.dev nyltube.nylarea.com odysee.tv
+    oetube.service.tib.eu onair.sbs ondemandkorea.com onlyeddie.net open.movie
+    openmedia.edunova.it opsis.kyanos.one oslo.kommunetv.no ourtube.africa
+    p-js.efg-ober-ramstadt.de p.nintendojo.fr p2b3.n0tja.com pablo.tube pbssocal.org
+    pbvideo.ru peer.acidfog.com peer.pvddhhnk.nl peer.raise-uav.com peer.tube peerate.fr
+    peertube-demo.lern.link peertube-ecogather-u20874.vm.elestio.app peertube.0011.lt
+    peertube.1312.media peertube.1984.cz peertube.30p87.de peertube.aegrel.ee
+    peertube.alpaga-libre.fr peertube.amicale.net peertube.anasodon.com peertube.anduin.net
+    peertube.apse-asso.fr peertube.arknet.media peertube.artica.center
+    peertube.astrolabe.coop peertube.atilla.org peertube.atsuchan.page peertube.aukfood.net
+    peertube.awit.at peertube.baptistentiel.nl peertube.baucum.me peertube.bbrks.me
+    peertube.behostings.net peertube.bgeneric.net peertube.bildung-ekhn.de
+    peertube.birner.cloud peertube.blablalinux.be peertube.blindskeleton.one
+    peertube.boc47.org peertube.boger.dev peertube.ch peertube.chickenmunt.com
+    peertube.chuggybumba.com peertube.cipherbliss.com peertube.cloud.nerdraum.de
+    peertube.cloud.sans.pub peertube.cloud68.co peertube.cluster.wtf peertube.codeheap.dev
+    peertube.communecter.org peertube.conangle.org peertube.cpy.re peertube.craftum.pl
+    peertube.crazy-to-bike.de peertube.csparker.co.uk peertube.ctseuro.com
+    peertube.cube4fun.net peertube.dair-institute.org peertube.dansu.org peertube.dc.pini.fr
+    peertube.deadpilots.net peertube.demonix.fr peertube.designersethiques.org
+    peertube.desmu.fr peertube.dk peertube.doronichi.com peertube.duckarmada.moe
+    peertube.dynlinux.io peertube.eom.dev peertube.ethibox.fr peertube.eticadigital.eu
+    peertube.eu.org peertube.european-pirates.eu peertube.euskarabildua.eus
+    peertube.f-si.org peertube.ferox.cc peertube.fifthdread.com
+    peertube.fourangrydachshunds.nohost.me peertube.funkfeuer.at peertube.futo.org
+    peertube.gaialabs.ch peertube.gd-events.fr peertube.geekgalaxy.fr peertube.giftedmc.com
+    peertube.giz.berlin peertube.graafschapcollege.nl peertube.gravitywell.xyz
+    peertube.gsugambit.com peertube.guillaumeleguen.xyz peertube.guiofamily.fr
+    peertube.gymnasium-ditzingen.de peertube.gyoo.ca peertube.hackerfoo.com
+    peertube.hacktech.dev peertube.hameln.social peertube.headcrashing.eu peertube.heraut.eu
+    peertube.hethapsishuis.nl peertube.inparadise.se peertube.interhop.org
+    peertube.intrapology.com peertube.it-arts.net peertube.jackbot.fr
+    peertube.jameszeng.work peertube.jarmvl.net peertube.jimmy-b.se peertube.jmsquared.net
+    peertube.joas.fr peertube.jussak.net peertube.kaleidos.net peertube.katholisch.social
+    peertube.keazilla.net peertube.keisanki.net peertube.klaewyss.fr peertube.klemtu.ca
+    peertube.kleph.eu peertube.kuenet.ch peertube.kx.studio peertube.lab.how
+    peertube.lagvoid.com peertube.lanterne-rouge.info peertube.laveinal.cat
+    peertube.le-cem.com peertube.lhc.net.br peertube.libretic.fr peertube.lightnode.ru
+    peertube.linuxrocks.online peertube.liodie.fr peertube.livespotting.com
+    peertube.louisematic.site peertube.luanti.ru peertube.luga.at
+    peertube.lykle.stellarhosted.com peertube.m2.nz peertube.magdowski.de
+    peertube.makotoworkshop.org peertube.manalejandro.com peertube.marcelsite.com
+    peertube.marienschule.de peertube.marud.fr peertube.meditationsteps.org
+    peertube.metalbanana.net peertube.metalhorreur.fr peertube.miguelcr.me
+    peertube.miniwue.de peertube.mit.edu peertube.mitikas.de peertube.mpu.edu.mo
+    peertube.musicstudio.pro peertube.naln1.ca peertube.nashitut.ru peertube.netlogon.dk
+    peertube.nextcloud.com peertube.nicolastissot.fr peertube.nighty.name
+    peertube.nomagic.uk peertube.nordicanimism.com peertube.officebot.io peertube.on6zq.be
+    peertube.ontomy.tv peertube.openrightsgroup.org peertube.pineappleman.ynh.fr
+    peertube.pix-n-chill.fr peertube.plataformess.org peertube.pnpde.social
+    peertube.pogmom.me peertube.protagio.org peertube.public.cat peertube.qontinuum.space
+    peertube.quasarke.net peertube.r5c3.fr peertube.ra.no peertube.rainbowswingers.net
+    peertube.rosariabooks.com peertube.rougevertbleu.tv peertube.rural-it.org
+    peertube.sarg.dev peertube.scd31.com peertube.sct.pf peertube.sensin.eu
+    peertube.servserv.net peertube.shi4home.com peertube.shir.one peertube.sieprawski.pl
+    peertube.sinistraverso.org peertube.sironi.xyz peertube.sjml.de peertube.skorpil.cz
+    peertube.snarkytechlab.com peertube.snyssen.be peertube.socinfo.fr peertube.solidev.net
+    peertube.stattzeitung.org peertube.staudt.bayern peertube.sushi.ynh.fr
+    peertube.swarm.solvingmaz.es peertube.swrs.net peertube.takeko.cyou peertube.tallulah.fi
+    peertube.talnerds.de peertube.tech peertube.teftera.com peertube.terranout.mine.nu
+    peertube.teutronic-services.de peertube.th3rdsergeevich.xyz peertube.tiennot.net
+    peertube.tn peertube.touhoppai.moe peertube.treffler.cloud peertube.tspu.ru
+    peertube.un-ihe.org peertube.underworld.fr peertube.v1.root42.de peertube.vapronva.pw
+    peertube.viviers-fibre.net peertube.weindl.biz peertube.wheelsbot.dev
+    peertube.wirenboard.com peertube.wivodaim.ch peertube.wumato.de peertube.wvs.schule
+    peertube.xn--gribschi-o4a.ch peertube.xwiki.com peertube.zalasur.media
+    peertube.zergy.net peertube.zmuuf.org peertube.zveronline.ru peertube2.assomption.bzh
+    peertube3.cpy.re peertube33.ethibox.fr peertubevdb.de pfideo.pfriedma.org piraten.space
+    play.cotv.org.br play.dfri.se play.funk.net play.kontrabanda.net play.rejas.se
+    player.glomex.com ploux.freeboxos.fr plus.nasa.gov pod.u-pec.fr pod.unistra.fr pon.tv
+    portal.digilab.nfa.cz praxis.tube prtb.komaniya.work prunedeprune.fr pt.crystalsky.dev
+    pt.erb.pw pt.gogreenit.net pt.huegelstein.eu pt.ilyamikcoder.com pt.irnok.net
+    pt.lnklnx.com pt.minhinprom.ru pt.oops.wtf pt.rikkalab.net pt.sarahgebauer.com
+    pt.scrunkly.cat pt01.lehrerfortbildung-bw.de ptb.ndu.wtf publicvideo.nl puhutv.com
+    punktube.net puppet.zone qtube.qlyoung.net raiders.com rainews.it raptube.antipub.org
+    refuznik.video regarder.sans.pub ribbit.pitools.org sc07.tv screenrec.com
+    see.ellipsenpark.de see.lab148.xyz seka.pona.la senate.gov sermons.luctorcrc.org
+    sfba.video skeptikon.fr skilltech.tube skiptube.redskip.sbs smartcity.tube
+    snipesearch.video sonyliv.com sovran.video sports.cntv.cn stream.22x22.ru
+    stream.antv.abyaya.la stream.conesphere.cloud stream.edmonson.kyschools.us
+    stream.homelab.gabb.fr stream.indieagora.com stream.litera.tools stream.messerli.ch
+    stream.nuemedia.se stream.uxd.uni-bamberg.de stvr.sk subscribeto.me swannrack.tv
+    syfy.com systemofchips.net taclive.takeachance.studio tempbeefgoofing.fedihost.io
+    thenewoil.tv tiktube.com titannebula.com trentontube.trentonhoshiko.com
+    tube-action-educative.apps.education.fr
+    tube-education-physique-et-sportive.apps.education.fr
+    tube-institutionnel.apps.education.fr tube-maternelle.apps.education.fr tube.absturz.net
+    tube.alff.xyz tube.alphonso.fr tube.anjara.eu tube.arthack.nz tube.articfox.cc
+    tube.asmu.ru tube.asulia.fr tube.attyc.de tube.azbyka.ru tube.balamb.fr
+    tube.baraans-corner.de tube.benzo.online tube.bit-friends.de tube.bitsnbytes.dev
+    tube.boneste.ch tube.bstly.de tube.buchstoa-tv.at tube.calculate.social tube.cchgeu.ru
+    tube.chispa.fr tube.cms.garden tube.cnr.it tube.collver.biz tube.communia.org
+    tube.contactsplus.live tube.cosmicflow.space tube.crapaud-fou.org tube.cyano.at
+    tube.dahedo.de tube.dddug.in tube.destiny.boats tube.devwithzachary.com tube.dirt.social
+    tube.distrilab.fr tube.drimplausible.com tube.dt-miet.ru tube.edufor.me tube.elemac.fr
+    tube.extinctionrebellion.fr tube.f3a.net tube.fantastic-rolls.fr tube.fdn.fr
+    tube.fediverse.at tube.felinn.org tube.foi.hr tube.friloux.me tube.froth.zone
+    tube.fstpn.eu tube.fulda.social tube.funfacts.de tube.funil.de tube.g4rf.net
+    tube.gaiac.io tube.gen-europe.org tube.ghk-academy.info tube.grap.coop tube.graz.social
+    tube.grin.hu tube.gryf-kujawy.pl tube.hamakor.org.il tube.hamdorf.org tube.helpsolve.org
+    tube.hoga.fr tube.homecomputing.fr tube.hunter.camera tube.hunterjozwiak.com
+    tube.informatique.u-paris.fr tube.inlinestyle.it tube.interhacker.space
+    tube.interior.edu.uy tube.jeena.net tube.kaiserflur.de tube.kdy.ch tube.kersnikova.org
+    tube.kicou.info tube.kotocoop.org tube.kotur.org tube.koweb.fr tube.kx-home.su
+    tube.lab.nrw tube.labus.life tube.leetdreams.ch tube.leshley.ca tube.libre.gal
+    tube.liftedpixel.net tube.magaflix.fr tube.mathe.social tube.mc-thomas3.de tube.mcld.eu
+    tube.me.jon-e.net tube.mgppu.ru tube.midwaytrades.com tube.move-it-online.net
+    tube.nestor.coop tube.nopescope.ch tube.nox-rhea.org tube.nuages.cloud tube.octaplex.net
+    tube.onlinekirche.net tube.opentech-auc.org tube.org.il tube.parinux.org
+    tube.penzberg.me tube.picasoft.net tube.pilgerweg-21.de tube.pmj.rocks
+    tube.polytech-reseau.org tube.pompat.us tube.portes-imaginaire.org tube.raccoon.quest
+    tube.rdan.net tube.retronerd.at tube.rfc1149.net tube.rhythms-of-resistance.org
+    tube.risedsky.ovh tube.rooty.fr tube.sador.me tube.safegrow.eu tube.schule.social
+    tube.sebastix.social tube.sekretaerbaer.net tube.sinux.pl
+    tube.solidairesfinancespubliques.org tube.swee.codes tube.switch.ch
+    tube.systerserver.net tube.t-dose.org tube.taker.fr tube.teckids.org
+    tube.the-morpheus.de tube.tilera.xyz tube.transgirl.fr tube.traydent.info
+    tube.tylerdavis.xyz tube.ullihome.de tube.unif.app tube.utzer.de tube.verysocial.nl
+    tube.vikezor.click tube.vrpnet.org tube.webcontact.de tube.whatsgoingdom.de
+    tube.xn--baw-joa.social tube.xrtv.nl tube.yahweasel.com tube.yourdata.network
+    tube.zendit.digital tubedu.org tubitv.com tubocatodico.bida.im tubulus.openlatin.org
+    tututu.tube tuvideo.txs.es tv.404again.com tv.atmx.ca tv.cuates.net tv.dilstories.com
+    tv.dyne.org tv.filmfreedom.net tv.hs3.pl tv.kiba.be tv.lumbung.space tv.maechler.cloud
+    tv.manuelmaag.de tv.naturceredigion.cymru tv.nizika.tv tv.ruesche.de tv.solarpunk.land
+    tv.terrapreta.org.br tv.undersco.re tv.ursal.nl tvc.ru tvculturaviva.org.br tvox.ru
+    uk.flerf.to utube.ro v.kretschmann.social v.ocsf.in v.rakow.pl vamzdis.group.lt varis.tv
+    veoh.com vhs.absturztau.be viaggi.corriere.it vid.beesbuzz.biz vid.cthos.dev
+    vid.cult9.xyz vid.fbxl.net vid.hspoz.pl vid.meow.boutique vid.mkp.ca vid.pathsecho.quest
+    vid.pretok.tv vid.prometheus.systems vid.shadowkat.net vid.suqu.be vid.y-y.li
+    vid.zeroes.ca videakid.hu video-api.wsj.com video.1146.nohost.me video.2bpencil.online
+    video.383.su video.admtz.fr video.ados.accoord.fr video.adullact.org video.airikr.me
+    video.akk.moe video.aldeapucela.org video.alpinechain.xyz video.altertek.org
+    video.amassaro.eu video.amiga-ng.org video.anaproy.nl video.angrynerdspodcast.nl
+    video.app.nexedi.net video.apz.fi video.asonix.dog video.bashdays.ru video.benetou.fr
+    video.bilecik.edu.tr video.bl.ag video.blinkyparts.com video.blois.fr video.blueline.mg
+    video.botconf.eu video.canc.at video.cat-jump.xyz video.catgirl.biz video.cats-home.net
+    video.causa-arcana.com video.chasmcity.net video.chbmeyer.de video.cnil.fr
+    video.cnnumerique.fr video.cnr.it video.coales.co video.colibris-outilslibres.org
+    video.collectifpinceoreilles.com video.consultatron.com video.coop video.copinmalin.top
+    video.csc49.fr video.d20.social video.diachron.net video.digisprong.be
+    video.dlearning.nl video.drcassone.com video.echirolles.fr video.eientei.org
+    video.eleuthera.it video.elfhosted.com video.ellijaymakerspace.org
+    video.emergeheart.info video.fabriquedelatransition.fr video.fassberg.app
+    video.fedihost.co video.firehawk-systems.com video.folkdata.se video.fox-romka.ru
+    video.franzgraf.de video.fredix.xyz video.fuss.bz.it video.gangneux.net
+    video.gemeinde-pflanzen.net video.graine-pdl.org video.gresille.org
+    video.gustavlindqvist.se video.hacklab.fi video.hammons.llc video.hardlimit.com
+    video.heathenlab.net video.igloo.hosting video.index.ngo video.infiniteloop.tv
+    video.internet-czas-dzialac.pl video.iphodase.fr video.ipng.ch video.ironsysadmin.com
+    video.itsmy.social video.jacen.moe video.jadin.me video.joostrekveld.net video.k2pk.com
+    video.kamloops.social video.katehildenbrand.com video.kopp-verlag.de
+    video.kuba-orlik.name video.kultur-b-digital.de video.lanceurs-alerte.fr
+    video.latavernedejohnjohn.fr video.latribunedelart.com video.laurahargreaves.com
+    video.lavolte.net video.leiwand.space video.lernado-base.ru video.linc.systems
+    video.linuxmatters.net video.linuxtrent.it video.livecchi.cloud video.lono.space
+    video.lowtechlab.org video.lykledevries.nl video.macver.org video.manu.quebec
+    video.martin-riedl.de video.mateuaguilo.com video.matomocamp.org video.mendoresist.org
+    video.mikepj.dev video.mobile-adenum.fr video.monsieurbidouille.fr video.mpei.ru
+    video.mttv.it video.mxtthxw.art video.na-prostem.si video.ndqsphub.org video.neliger.com
+    video.nesven.eu video.ngi.eu video.niboe.info video.nintendolesite.com video.no707.space
+    video.nomadische-erzaehlkunst.de video.off-investigation.fr video.offgridcom.net
+    video.olos311.org video.onjase.quebec video.openriver.net video.opensourcesociety.net
+    video.openstudio.su video.ourcommon.cloud video.outputarts.com video.pa3weg.nl
+    video.passageenseine.fr video.patiosocial.es video.pcgaldo.com video.ploss-ra.fr
+    video.podur.org video.pop.coop video.procolix.eu video.pronkiewicz.pl
+    video.publicspaces.net video.r3s.nrw video.radiodar.ru video.raft-network.one
+    video.rastapuls.com video.reimu.info video.resolutions.it video.retroedge.tech
+    video.rhizome.org video.root66.net video.rs-einrich.de video.rubdos.be video.sadmin.io
+    video.sbo.systems video.seasonsofjason.com video.selea.se video.sethgoldstein.me
+    video.sharebright.net video.sidh.bzh video.silex.me video.simplex-software.ru
+    video.snug.moe video.software-fuer-engagierte.de video.sorokin.music video.sotamedia.org
+    video.starysacz.um.gov.pl video.stevesworld.co video.strathspey.org
+    video.strona-czynna.pl video.stwst.at video.systems.cogsys.wiai.uni-bamberg.de
+    video.taboulisme.com video.terrestris.nl video.thepolarbear.co.uk video.tierslieux.re
+    video.tkz.es video.tmmd.club video.turbo-kermis.fr video.unige.it video.uweb.ch
+    video.valme.io video.veen.world video.veloma.org video.versammeln-antirassismus.org
+    video.vhs.social video.vide.li video.vyzu.net video.windfluechter.org video.writeas.org
+    video.xorp.hu video.zonawarpa.it video.zonepl.net video2.jigmedatse.com videomachine.eu
+    videos-passages.huma-num.fr videos.2mg.club videos.adhocmusic.com
+    videos.alamaisondulibre.org videos.alexhyett.com videos.apprendre-delphi.fr
+    videos.avency.de videos.coletivos.org videos.conferences-gesticulees.net
+    videos.courat.fr videos.danksquad.org videos.devteams.at videos.elenarossini.com
+    videos.enisa.europa.eu videos.evoludata.com videos.explain-it.org videos.fairetilt.co
+    videos.fsci.in videos.gainorway.com videos.gamercast.net videos.gamolf.fr
+    videos.geo-ict.nl videos.gianmarco.gg videos.hack2g2.fr videos.ijug.eu
+    videos.ikacode.com videos.im.allmendenetz.de videos.iut-orsay.fr
+    videos.jacksonchen666.com videos.john-livingston.fr videos.kaz.bzh
+    videos.keyedlimepie.org videos.koumoul.com videos.lacontrevoie.fr
+    videos.laliguepaysdelaloire.org videos.librescrum.org videos.luke.killarny.net
+    videos.miliukhin.xyz videos.miolo.org videos.olfsoftware.fr videos.parleur.net
+    videos.projets-libres.org videos.qwast-gis.com videos.rights.ninja videos.ritimo.org
+    videos.sabbai.one videos.shendrick.net videos.solomon.tech videos.spacebar.ca
+    videos.squat.net videos.stackgui.de videos.supertuxkart.net videos.tcit.fr
+    videos.thegreenwizard.win videos.triceraprog.fr videos.triplebit.net
+    videos.trucs-de-developpeur-web.fr videos.tusnio.me videos.ubuntu-paris.org
+    videos.v4rg.io videoteca.ibict.br videoteca.kenobit.it
+    videotvlive.nemethstarproductions.eu videowisent.maw.best vids.stary.pc.pl
+    vids.tekdmn.me vidz.dou.bet viste.pt vod.communitybroadcasting.uk vod.jtbc.co.kr
+    vods.198x.eu vstation.hsu.edu.hk vulgarisation-informatique.fr vv.rdgx.fr
+    watch.2mr.social watch.cloudflarestream.com watch.easya.solutions watch.eeg.cl.cam.ac.uk
+    watch.imthehumanoid.xyz watch.linuxrenaissance.com watch.nuked.social watch.ocaml.org
+    watch.otherwise.one watch.softinio.com watch.tacticaltech.org watch.traubeminze.xyz
+    webtv.univ-lille.fr webtv.vandoeuvre.net wtfayla.com yaba.bayliss.ai yappy.media
+    yawawi.com yiny.org ysm.info yt.orokoro.ru yuitobe.wikiwiki.li zapiks.fr zensky-pj.com
+    zentube.org zhihu.com 0ch.tv 6abc.com 810video.com acast.com ace-deec.inspe-bretagne.fr
+    acfun.cn ai-stage1.ph-burgenland.at allav.me anchor.fm apathy.tv api.simplecast.com
+    app.idagio.com ardaudiothek.de arnautube.castellvirtual.com arte.tv atlutd.com
+    au.bbcollab.com audioboom.com audiodraft.com audius.co audycje.tokfm.pl austinfc.com
+    av.giplt.nl av.tib.eu avone.me bandlab.com barrons.com bedheadbernie.net
+    bewegte-bilder.berlin bideoak.zeorri.eus bigcitytv.de bobine.ciebicyclette.fr bog.watch
+    bogmedia.org brown.hosted.panopto.com buehne-ptube.channel.org
+    buscemi-nowka-peertube.fedihost.io businessinsider.com canti.kmeuh.fr
+    caseyandbros.walker.id cbsnews.com cbssports.com cfmontreal.com chicagofirefc.com
+    clip.place clips.regenpfeifer.net clyp.it coloradorapids.com columbuscrew.com
+    cookscountry.com cooksillustrated.com criticalpast.com dalek.zone
+    datagueule.framasoft.org dcunited.com den.wtf derby.fm deutschlandfunk.de dioxitube.com
+    discovery.com disk.360.yandex.ru dissidencetv.video diynetwork.com dresden.ratstv.com
+    duoplay.ee dvidshub.net dvojka.rozhlas.cz earthshiptv.nl egee.tv eggs.mu
+    embed.videodelivery.net env-0499245.wc.reclaim.cloud epidemicsound.com evuo.online
+    exo.tube extra.cz falkmx.ddns.net fast.wistia.net fccincinnati.com fcdallas.com
+    fedtv.girolab.foo fettube.org fightforinfo.com film.fjerland.no fltr.media
+    foodnetwork.com foodschmooze.org fox9.com francaisfacile.rfi.fr freedomtv.pro
+    freetube.guomengyao.pw fstube.net furries.tube gabtoken.noho.st gade.o-k-i.net
+    gallaghertube.com gegenstimme.tv goetterfunkentv.peertube-host.de gq.globo.com
+    handcuffedgirls.me hearthis.at houstondynamofc.com html5-player.libsyn.com hypem.com
+    iheart.com iheartpodcastnetwork.com intelligentia.tv intermiamicf.com itvplus.iiens.net
+    jamendo.com jedynka.polskieradio.pl jiosaavn.com kaltura.com kinder.wdr.de
+    kiwi.froggirl.club kulturbanause.video lafc.com lagalaxy.com lakupatukka.tunk.org
+    lemonkitune.com lightchannel.tv live.oldskool.fi live.solari.com live.virtualabs.fr
+    m.bbbdn.jp media.assassinate-you.net media.commonshub.social media.crcsuchitoto.com
+    media.drgnz.club media.kimbook.cc media.neustadt-keller.de media.nsh.is media.repeat.is
+    media.tildefriends.net media.vzst.nl mediathek.archivumapertum.org meshtube.net metro.cz
+    micanal.encanarias.info minecraftvideos.net mix.video monster-siren.hypergryph.com
+    monstercat.com motube.online mov.spc.org movie.nael-brun.com muenchen.tv muku.dk
+    mypeer.tube mytube.pyramix.ca nadajemy.com svs.gsfc.nasa.gov nashvillesc.com nastub.cz
+    ndr.de nekohacker.com new.godresource.com news.cctv.com newyorkredbulls.com novatube.net
+    npr.org nrksuper.no nts.live nycfc.com ocfedtest.hosted.spacebear.ee oe1.orf.at
+    oglobo.globo.com omny.fm omnycontent.com on-demand.wvia.org onenews.co.nz oneplace.com
+    openbeelden.nl orlandocitysc.com outcast.am ovaltube.codinglab.ch oxygen.com
+    p.efg-ober-ramstadt.de pbs.kixe.org peer.adalta.social peer.mrschneeball.xyz peer.tv
+    peertube-ardlead-u29325.vm.elestio.app peertube-myvideos.de
+    peertube-peertube.yovvpg.easypanel.host peertube.020.pl peertube.10mn.space
+    peertube.2026.nook-luebeck.de peertube.21314.de peertube.9183672.xyz
+    peertube.alexdebosnia.eu peertube.alexma.top peertube.anon-kenkai.com peertube.apo33.org
+    peertube.archive.pocketnet.app peertube.arnhome.ovh peertube.bgzashtita.es
+    peertube.bingo-ev.de peertube.boomjacky.art peertube.brian70.tw peertube.bubuit.net
+    peertube.bunseed.org peertube.busana.lu peertube.carmin.tv peertube.cevn.io
+    peertube.chrskly.net peertube.cif.su peertube.civl.cc peertube.cyber-tribal.com
+    peertube.dixvaha.com peertube.evilmeow.com peertube.familleboisteau.fr
+    peertube.fediversity.eu peertube.foxfam.club peertube.fr peertube.freenet.ru
+    peertube.ghis94.ovh peertube.grambo.fr peertube.hayes.software peertube.helvetet.eu
+    peertube.henrywithu.com peertube.home.x0r.fr peertube.immae.eu peertube.iridescent.nz
+    peertube.iriseden.eu peertube.itsokayto.be peertube.jackz.me peertube.johntheserg.al
+    peertube.kalua.im peertube.kat.directory peertube.kawateam.fr peertube.kevinperelman.com
+    peertube.komunomo.fr peertube.lacambre.be peertube.latourbillonnante.fr
+    peertube.lebenswert.social peertube.libertus.duckdns.org peertube.linagora.com
+    peertube.ltnrkns.com peertube.macnemo.social peertube.magicstone.dev peertube.mauve.haus
+    peertube.mdg-hamburg.de peertube.monicz.dev peertube.monlycee.net peertube.msal.ru
+    peertube.my2007.net peertube.mygaia.org peertube.nadeko.net
+    peertube.nightshvde.duckdns.org peertube.nudecri.unicamp.br peertube.offerman.com
+    peertube.openculturas.org peertube.paahtimo.games peertube.paladyn.org
+    peertube.palermo.nohost.me peertube.paul42.de peertube.piwalker.net peertube.pixnbits.de
+    peertube.radres.xyz peertube.redgate.tv peertube.researchinstitute.at peertube.rezel.net
+    peertube.ronin.org.ua peertube.s2s.video peertube.sbbz-luise.de peertube.sciphy.de
+    peertube.se peertube.securelab.eu peertube.seitendan.com peertube.semperpax.com
+    peertube.shadowfr69.eu peertube.simounet.net peertube.skbpunk.de peertube.smertrios.com
+    peertube.socleo.org peertube.spv.sh peertube.swiecanski.eu peertube.tinksic.com
+    peertube.turningheadsfilme.de peertube.vhack.eu peertube.videoformes.com
+    peertube.vladexa.xyz peertube.weidensees.net peertube.weiling.de peertube.zell-mbc.com
+    peertube.zerowasteplanet.com peertube322.pocketnet.app peertube331.pocketnet.app
+    peertube900.pocketnet.app peripheria.video philadelphiaunion.com phoenixproject.group
+    piapro.jp pinterest.ca piratentube.de pire.artisanlogiciel.net play-my.video
+    play.dotlan.net play.mittdata.se player.fm player.megaphone.fm player.simplecast.com
+    podcasts.apple.com podchaser.com polskieradio24.pl portal.knme.org posson.me
+    prtb95.dhooge.fr pt.bsuir.by pt.netcraft.ch pt.opensourceisawesome.com pt.pube.tk
+    pt.xut.pl pt8.dev.cyber4edu.org puptube.rodeo qingting.fm qtfm.cn radiofrance.fr
+    radiokierowcow.pl radiotv.lazarzamora.abyaya.la raiplaysound.it rajith.network
+    raveboy.messiah.cz reallibertymedia.xyz regardons.logaton.fr reverbnation.com
+    revolutionsoccer.net rinse.fm ritatube.ritacollege.be rrgeorge.video rsl.com
+    rss.art19.com rtd.rt.com rtr.ch rudo.video runeclaw.net runtube.re saavn.com
+    sjearthquakes.com sooplive.com soundcloud.com soundersfc.com soundgasm.net spitzohrs.tv
+    sportingkc.com spreaker.com sr-mediathek.de st.fdel.moe stl1988.peertube-host.de
+    stream.biovisata.lt stream.elven.pw stream.gigaohm.bio stream.housatonic.live
+    stream.rlp-media.de stream.vrse.be streamarchive.manicphase.me streamsource.video
+    streetvoice.com supremecourt.gov sv.jvideos.top tankie.tube telebaern.tv
+    televisie.planb.coop testube.distrilab.fr the-re-bind-io-podcast.simplecast.com
+    thecool.tube theroyalwhee.video thevoid.video timbers.com torontofc.ca travelchannel.com
+    tube-arts-lettres-sciences-humaines.apps.education.fr tube.aetherial.xyz
+    tube.alado.space tube.app.srv5.at tube.bigpicture.watch tube.bishoptech.dedyn.io
+    tube.bitwaves.de tube.blackneon.net tube.bsd.cafe tube.cara.news tube.chach.org
+    tube.chaoszone.tv tube.chaun14.fr tube.diagonale.org tube.eggmoe.de tube.emy.world
+    tube.engagetv.com tube.ericwaetke.de tube.erzbistum-hamburg.de tube.feministech.eu.org
+    tube.fiveart.at tube.flokinet.is tube.foxarmy.org tube.freiheit247.de tube.fsx.one
+    tube.gi-it.de tube.golemmedicine.tech tube.guilwen.fr tube.gummientenmann.de
+    tube.hadan.social tube.hurjala.fi tube.illustietor.com tube.isambard.social
+    tube.kai-stuht.com tube.kansanvalta.org tube.keithsachs.com tube.kenfm.de
+    tube.kjernsmo.net tube.kla.tv tube.logidroflex.com tube.maddesjg.social
+    tube.martins-almeida.com tube.matheor.com tube.mfraters.net tube.miltank.club
+    tube.moep.tv tube.moncollege-valdoise.fr tube.nekoden.fr tube.nicfab.eu tube.nogafa.org
+    tube.nx-pod.de tube.oisux.org tube.otter.sh tube.portitzer.de tube.public.apolut.net
+    tube.pustule.org tube.ramforth.net tube.reszka.org tube.revertron.com tube.sector1.fr
+    tube.sheepfreak.freeddns.org tube.solidcharity.net tube.spb.ru tube.spottedturtle.info
+    tube.ssh.club tube.steffo.cloud tube.techniverse.net tube.theplattform.net
+    tube.thierrytalbert.fr tube.timmofto.dev tube.todon.eu tube.trender.net.au
+    tube.villejuif.fr tube.vocedemos.org tube.whytheyfight.com tube.zala-aero.com
+    tube4.apolut.net tubular.tube tueb.telent.net tun.in tunein.com tutos-video.atd16.fr
+    tv.adn.life tv.anarchy.bg tv.dromeadhere.media tv.gaya.vision tv.kobold-cave.eu
+    tv.lalalatvchannel.com tv.navi.social tv.speleo.mooo.com tv.volktech.online
+    tviplayer.iol.pt ucc.cloud.panopto.eu uncast.net unisa.au.panopto.com unknownportal.com
+    ursulablicklevideoarchiv.com utopist.com utsa.hosted.panopto.com
+    uvp-kleinezeitung.sf.apa.at uvp-rma.sf.apa.at v.idtech.space v.keven.fyi v.mbius.io
+    v1.smartit.nu vid.mattedwards.org vid.mawuki.de vid.samtripoli.com vid.sofita.noho.st
+    vid.theender.net vid.tstoll.me vid.ttwsyfree.org video.9wd.eu video.abraum.de
+    video.adamwilbert.com video.adf.xyz video.administrieren.net video.alaskapublic.org
+    video.aokami.codelib.re video.aptv.org video.aria.dog video.asturias.red
+    video.atkin.engineer video.azpbs.org video.basinpbs.org video.benedetta.com.br
+    video.chainagnostic.org video.chobycat.com video.chomps.you video.citizen4.eu
+    video.clairemedeiros.com video.codefor.de video.comune.trento.it video.cptv.org
+    video.crem.in video.davidsterry.com video.demorose.me video.dhamdomum.ynh.fr
+    video.discountbucketwarehouse.com video.dnfi.no video.eerlijkdigitaalonderwijs.nl
+    video.eksploracja.org.pl video.elbacho.de video.exon.name video.explorewilder.com
+    video.fedi.bzh video.fedi.ovh video.feep.org video.fiskur.ru video.fj25.de
+    video.floor9.com video.foofus.com video.genky.duckdns.org video.ggalenko.ru
+    video.gofer.social video.gpb.org video.grayarea.org video.hikamers.net
+    video.holosapiens.earth video.holtwick.de video.home.thomsen-jones.dk video.hspv.nrw.de
+    video.huffingtonpost.it video.idahoptv.org video.ideastream.org
+    video.immenhofkinder.social video.indianapublicmedia.org video.infinito.nexus
+    video.janastu.org video.jeffmcbride.net video.kayzoka.net video.kbtc.org
+    video.kcostv.org video.keet.org video.kenw.org video.kera.org video.klrn.org
+    video.kmos.org video.kms.social video.kpbs.org video.kqed.org video.krwg.org
+    video.ksps.org video.lacalligramme.fr video.lala.ovh video.landtag.ltsh.de
+    video.lasentinella.gelocal.it video.lhed.fr video.lolihouse.top video.lpb.org
+    video.lptv.org video.lunago.net video.lw1.at video.marcocappato.it video.mariorojo.es
+    video.mentallyinterruptedplus.com.au video.metaccount.de video.miekeroth.org
+    video.millironx.com video.mipla.ch video.motoreitaliacarlonegri.it
+    video.mountainlake.org video.mpbonline.org video.mpt.tv video.mugoreve.fr
+    video.mundodesconocido.com video.musilogue.com video.neondystopia.world video.nikau.io
+    video.notizlab.de video.nstr.no video.oh14.de video.optv.org video.pba.org
+    video.pbshawaii.org video.pioneer.org video.querdenken-711.de video.quibcoding.fr
+    video.qutic.com video.relaypub.net video.repubblica.it video.revlibertaire.com
+    video.rmpbs.org video.sabatino.cloud video.sanin.dev video.scetv.org
+    video.sebastien-dupire.info video.shig.de video.simoneviaggiatore.com video.smokeyou.org
+    video.sos-info-88.fr video.staging.blender.org video.stws.co.uk video.sudden.ninja
+    video.sueneeuniverse.cz video.taskcards.eu video.technicalartservices.xyz video.teqqy.de
+    video.thinktv.org video.thoshis.net video.trollmandsforeningen.dk video.tsundere.love
+    video.uriopss-pdl.fr video.ustim.ru video.valleypbs.org video.vegaspbs.org
+    video.violoncello.ch video.voiceover.bar video.wakkeren.nl video.wcmu.org video.wcny.org
+    video.wcte.tv video.wedu.org video.westernreservepublicmedia.org video.wfsu.org
+    video.wfwa.org video.wfyi.org video.wgbh.org video.wgcu.org video.wgvu.org
+    video.whut.org video.whyy.org video.will.illinois.edu video.witf.org video.wkar.org
+    video.wkno.org video.wkyupbs.org video.wlrn.org video.wlvt.org video.wmht.org
+    video.wnin.org video.wnit.org video.wnpt.org video.wordpress.com video.worteks.com
+    video.wosu.org video.woub.org video.wpsu.org video.wqpt.org video.wskg.org
+    video.wtcitv.org video.wtjx.org video.wtvi.org video.wucftv.org video.wuft.org
+    video.wxxi.org video.wyomingpbs.org video.zeitung.social videohaven.com
+    videomedia.ntrx.top videomensoif.ynh.fr videos.abudu.garden videos.ardmoreleader.com
+    videos.b4tech.org videos.cassidypunchmachine.com videos.coopix.eu videos.disiere.social
+    videos.engs.am videos.fb3i.fr videos.figucarolina.org videos.foundmediaarchive.com
+    videos.gnieh.org videos.homeserverhq.com videos.joelavalos.me videos.joinmastodon.org
+    videos.lasuite.coop videos.leslionsfloorball.fr videos.libervia.org videos.livewyre.org
+    videos.lukazeljko.xyz videos.maitregeek.eu videos.metschkoll.de videos.mgnosv.org
+    videos.minifiddlers.org videos.myclassiccarblog.com videos.nerdout.online
+    videos.netwaver.xyz videos.noeontheend.com videos.notnapoleon.net videos.nunesdennis.me
+    videos.oeta.tv videos.opensource-experts.com videos.pcorp.us videos.phegan.live
+    videos.poweron.dk videos.rampin.org videos.ranjithvenkatesh.com
+    videos.realnephestate.xyz videos.renematter.se videos.shift-friends.community
+    videos.side-ways.net videos.soyuzkerman.net videos.sutcliffe.xyz videos.tbqdrn.de
+    videos.testimonia.org videos.thinkerview.com videos.toromedia.com videos.upr.fr
+    videos.utsukta.org videos.wikilibriste.fr videos.yesil.club viditube.site
+    vids.lesbianunix.dev vids.roshless.me vigilante.tv vn.jvideos.top vocaroo.com
+    watch.cetconnect.org watch.easttennesseepbs.org watch.kpts.org watch.ktwu.org
+    watch.montanapbs.org watch.opb.org watch.revolutionize.social watch.sdpb.org
+    watch.weanimatethings.com watch.weta.org watch.wliw.org watch.wpbstv.org watch.wqed.org
+    watch.wsiu.org wave.rozhlas.cz weare.dcnh.tv whitecapsfc.com whyp.it widemus.de
+    wideo.fedika.pl wnmuvideo.nmu.edu woodland.video worldofvids.com wuma.vc
+    www2.univ-sba.dz wyborcza.pl wysokieobcasy.pl ximalaya.com xn--6sclm5c.net
+    xn--fsein-zqa5f.xn--nead-na-bhfinleog-hpb.ie youix.com adultswim.com aus.social c.im
+    defcon.social kolektiva.social mastodon.cloud mastodon.de mastodon.social mastodon.top
+    mastox.eu piaille.fr pinterest.at pinterest.ch pinterest.cl pinterest.co.in
+    pinterest.co.uk pinterest.com.au pinterest.com.mx pinterest.de pinterest.dk pinterest.es
+    pinterest.fr pinterest.ie pinterest.it pinterest.jp pinterest.nl pinterest.nz
+    pinterest.ph pinterest.pt pinterest.ru sfba.social sooplive.co.kr techhub.social
+    vimeopro.com watch.owncast.online
+    """.split()
+)
+
+# Wave 8a live-verified public federated PeerTube instances (strict TLS, non-NSFW, magic-byte verified).
+WAVE8A_PEERTUBE_DOMAINS = (
+    "bolha.tube",
+    "flooftube.net",
+    "gas.tube.sh",
+    "kamtube.ru",
+    "media.mzhd.de",
+    "media.no42.org",
+    "meyon.com.ye",
+    "mytube.cooltux.net",
+    "mytube.madzel.de",
+    "peertube.dryusdan.fr",
+    "peertube.gidikroon.eu",
+    "peertube.iterikviscelanova.com",
+    "peertube.party",
+    "peertube.quent1.fr",
+    "peertube.rlp.schule",
+    "peertube.turlup.in",
+    "peertube.wtf",
+    "poast.tv",
+    "ptube.moyo.bzh",
+    "secure.icn.press",
+    "social.fedimovie.com",
+    "swebbtv.se",
+    "test.garr.tv",
+    "tube-eval.kotocoop.org",
+    "tube.cybertopia.xyz",
+    "tube.fediverse.games",
+    "tube.foad.me.uk",
+    "tube.hinox.de",
+    "tube.int5.net",
+    "tube.shanti.cafe",
+    "unknownportal.net",
+    "veedeo.org",
+    "video.argentwolf.org",
+    "video.bytessea.com",
+    "video.caruso.one",
+    "video.fdlibre.eu",
+    "video.infosec.exchange",
+    "video.kikowiwu.com",
+    "video.mysticalvoid.site",
+    "video.nglink.org",
+    "video.okeso.eu",
+    "video.ploud.fr",
+    "video.typesafe.org",
+    "video.vibep1073r.com",
+    "videos.codingotaku.com",
+    "videos.lukesmith.xyz",
+    "videos.midiatatica.net",
+    "videos.novoa.nagoya",
+    "videos.ookami.space",
+    "videos.webcoaches.net",
+    "videos.wirtube.de",
+    "vidli.eu",
+    "voluntarytube.com",
+    "watch.leonardaisfunny.com",
+    "westergaard.video",
+    "wirtube.de",
+    "youtivan.gallaisivan.com",
+)
+
+# Wave 8a live-verified public Owncast HLS livestream instances.
+WAVE8A_OWNCAST_DOMAINS = (
+    "live.northwestw.in",
+    "live.retrostrange.com",
+    "radio.worldofdjschannel.com.br",
+    "shrimpcam.app",
+    "theupperleft.thesprawl.online",
+    "tv.fusil.uk",
+    "tv.kenobisboch.it",
+    "tv.theindiebeat.fm",
+)
+
+# Wave 8a live-verified public MediaCMS video portals (HTTP 206 MP4 ftyp verified).
+WAVE8A_MEDIACMS_DOMAINS = (
+    "demo.mediacms.io",
+    "media.huettinger.de",
+    "media.uvt.tn",
+    "mediacms.preyer.net",
+    "mediathek-sh.de",
+    "video.ktu.lt",
+)
+
+# Wave 8a live-verified clip hosts, mirrors, and public open-media archives.
+WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS = (
+    "brighteon.com",
+    "dubz.co",
+    "dubz.link",
+    "dubz.live",
+    "images.nasa.gov",
+    "peertube.devol.it",
+    "upload.wikimedia.org",
+    "videos.cern.ch",
 )
 
 # Tier 5: Native public filehosts, creator archives, and audited video-host embeds.
@@ -3860,6 +1334,11 @@ TIER5_FILEHOST_DOMAINS = (
     *CHIBISAFE_DOMAINS,
     # Live-verified Wave 2 expansion
     "drive.google.com",
+    # Live-verified Wave 8a expansion (PeerTube, Owncast, MediaCMS, clip/archive/open video hosts)
+    *WAVE8A_PEERTUBE_DOMAINS,
+    *WAVE8A_OWNCAST_DOMAINS,
+    *WAVE8A_MEDIACMS_DOMAINS,
+    *WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS,
 )
 
 BUNKR_DOMAINS_SET = frozenset(BUNKR_DOMAINS)
@@ -4208,6 +1687,176 @@ _MIRROR_MAP: dict[str, str] = {
     "perfectgirls.net": "perfectgirls.xxx",
     "porn300.net": "porn300.com",
     "transfap.org": "transfap.com",
+    # Wave 8a live-verified flat official mirror aliases
+    "dubz.link": "dubz.co",
+    "dubz.live": "dubz.co",
+    "erothots.is": "erothots.co",
+    "peertube.devol.it": "peertube.uno",
+    "videos.wirtube.de": "wirtube.de",
+    "xxbrits.tv": "xxbrits.com",
+    # Wave 9 live-verified flat official mirror aliases (0 chains)
+    **dict(_p.split("=", 1) for _p in """
+    18tube.cc=18tube.tv 18tube.me=18tube.tv 18tube.org=18tube.tv 18tube.pro=18tube.tv
+    18tube.vip=18tube.tv 8tube.pro=tube8.com accessmatures.com=inxxx.com
+    adrianachechik.xxx=eporner.com aifapper.net=aifapper.com aifapper.org=aifapper.com
+    alexarydell.xxx=eporner.com allthingsamateur.com=realsexpass.com
+    allxxxsite.com=inxxx.com amateurs-next-door.com=realsexpass.com
+    amateursau.com=eporner.com amateursexvidz.com=xxxymovies.com
+    amateuryouporn.net=youporn.com amateuryouporn.org=youporn.com
+    amateuryouporns.com=youporn.com analfuckvidz.com=xxxymovies.com
+    analporntubes.com=xxxymovies.com analvids.net=analvids.com
+    angienoirfilms.com=manyvids.com animefreehentai.com=hentai4k.com
+    animeporn.org=animeporn.red animesex.me=animesex.club animexvideos.com.es=hentai4k.com
+    anonvault.video=anontube.com anothergaymovie.com=userporn.com
+    antarvasnapornvideos.com=antarvasnabf.com apexfetish.com=xvideos.com
+    arquivoporno.com.br=filmesporno.com.br arteya.xxx=theyarehuge.com
+    artsporn.com=redtube.com asianporntubes.com=xxxymovies.com asiporno.click=asiporno5.top
+    avideos.xxx=pornid.xxx aznude.co=aznude.com barebackplus.com=jockpack.com
+    bdsmtubevids.com=userporn.com bdsmxxx.net=naughtymachinima.com
+    beriporno.ru=beriporno.xyz bestfreepornstarmovies.com=pornhub.com
+    bestgayporn.com.es=buddyporn.com besthentaivideoworld.com=viralxxxporn.com
+    bestmilfxxx.com=xnxx.com bestpornweb.site=inxxx.com bezmaksasporno.com=porno-videot.com
+    bigassporn.me=animesex.club bigblackcockvidz.com=xxxymovies.com
+    bigtitsporntubes.com=xxxymovies.com bigtitsroundassmovies.com=analvids.com
+    bigtittytube.com=monstercockland.com bingato.com=hornyfap.net biqle.com=redtube.com
+    blackbrazilianshemales.com=bemyhole.com bladowxxx.com=porn15s.com
+    blondesexvidz.com=xxxymovies.com blowjobporntubes.com=xxxymovies.com
+    bokepboz.co=bokepboz.mom bokepboz.com=bokepboz.mom bokepboz.net=bokepboz.mom
+    bokepboz.org=bokepboz.mom bokepboz.tv=bokepboz.mom bokepboz.vip=bokepboz.mom
+    bokephq.cc=bokephq.live bokephq.co=bokephq.live bokephq.com=bokephq.live
+    bokephq.net=bokephq.live bokephq.org=bokephq.live bokephq.tv=bokephq.live
+    brunettesexvidz.com=xxxymovies.com bubbaporn.com=superporn.com
+    bubbleclips.net=bubbleclips.com bubbleclips.org=bubbleclips.com
+    bulkyoutube.com=ebasos.club buzzporn.video=buzz.porn bwlesbians.com=thicktube.com
+    cangay.com=pornhub.com cartoonporno.sbs=cartoonporno.cc cartoonpornz.com=animeporn.xxx
+    caseycumz.xxx=eporner.com celebvideos.net=videocelebs.net
+    cenasporno.com=filmesporno.com.br chinatube.com.es=xtvporn.com
+    chinaxvideos.com.es=xtvporn.com chinesebdsm.com.es=xtvporn.com
+    clickamateur.com=playporn.xxx cumshotsexvidz.com=xxxymovies.com
+    customfetishclips.com=manyvids.com czechdeviant.com=porncz.com daft.sex=redtube.com
+    daftsex.com=redtube.com deluxepornstarmovies.com=3pornstarmovies.com
+    desifap.net=desichudai.org desivideo.us=desivideo.net desixxx.biz=gizmoxxx.com
+    dpporntube.com=xxxymovies.com ebasos.com=ebasos.club ebasos.net=ebasos.club
+    ecoporno.ru=ecoporno.cc efukt.net=efukt.com efukt.org=efukt.com enjoyx.me=enjoyx.com
+    eroticbeauties.com=eroticbeauties.net eroticen.com=eroticen.pro
+    eroticen.net=eroticen.pro erotichna.live=erotichna.com extremetube.com=youporn.com
+    fantasygf.net=fantasygf.com fantasygf.org=fantasygf.com fapdu.com=pornhub.com
+    fapdu.video=pornhub.com fapdugay.com=pornhub.com fapnut.com=fapnut.net
+    fapreels.com=fapreel.com fetishporntubes.com=xxxymovies.com
+    fetishsexvidz.com=xxxymovies.com filmesporno.co=filmesporno.com.br
+    filmesporno.tv=filmesporno.com.br filmikiporno.tv=porn300.com fleshed.net=fleshed.com
+    footfetishforfree.com=footfetishdaily.com footjobtube.com.es=xtvporn.com
+    freeflashpornmovie.com=analvids.com freeflashpornmovies.com=analvids.com
+    freeflashpornmovies.net=analvids.com freeflashpornvideo.com=analvids.com
+    freeflashpornvideo.net=analvids.com freeflashpornvideos.net=analvids.com
+    freematureporn.top=xnxx.com freematuresexxx.com=xnxx.com freematurexxxporn.com=xnxx.com
+    freemilfsexxx.com=xnxx.com freemilfxxxporn.com=xnxx.com freepornmovies.biz=gizmoxxx.com
+    freepornok.com=xxxymovies.com freepornsexmature.com=xnxx.com
+    freepornsexmilf.com=xnxx.com freepornvideos.com.es=xtvporn.com
+    freepornxxxmature.com=xnxx.com freepornxxxmilf.com=xnxx.com
+    freesexvideosonline.info=gig.sex freexxxsexmature.com=xnxx.com
+    freexxxsexmilf.com=xnxx.com freexxxvideo.ru=freexxxvideo.win
+    freeyouporno.com=youporn.com freeyoupornos.com=pornhub.com freshporno.net=youporn.com
+    frprn.com=youporn.com ftmfetish.com=ftmplus.com fucked1tube.pro=fuckedtube.xxx
+    fuckedtubexxxcn.com=fuckedtube.xxx fullporn.xxx=fullporn.to furbooru.com=furbooru.org
+    fyptt.com=fyptt.to fyxstream.cc=fyxxr.to garotaporno.com=superporn.com
+    gay0day.net=gay0day.com gayadpros.com=gayxo.com gayamericanporn.com=gayxo.com
+    gayasiananime.com=gayasiannetwork.com gayeroticmedia.com=eroticmedia.com
+    gayforfans.eu=justthegays.com gayforfans.men=justthegays.com
+    gayforfans.tv=justthegays.com gayforfans.uk=justthegays.com
+    gayforfans.xxx=justthegays.com gayhomestays.com=gayxo.com
+    gayporn1hdxxx.pro=gaypornhd.xxx gaypornhdin.com=gaypornhd.xxx gaypornovidz.com=tube8.com
+    gaypornovidz.mobi=tube8.com gayredtube.com=redtube.com gaysex.com.es=buddyporn.com
+    gaysexhd.net=gayxx.net gaytube.net=gaytube.com gaytube.tube=gaytube.com
+    gaytube.tv=gaytube.com gaytube.xxx=gaytube.com gayvideos.com.es=buddyporn.com
+    gayvideosnetwork.com=gayxo.com gayxo.co=gayxo.com gayyouporn.net=youporn.com
+    germanpornos.de=germanpornos.com gigasextube.com=xxxymovies.com
+    gloryholeswallow.net=gloryholeswallow.com grannychannel.com=mature.nl
+    grannyvsbbc.com=porngutter.com gratispornofilme.org=xxxi.porn gtflix.cz=analvids.com
+    gtflix.tv=analvids.com gulfsexx.com=gulfsexxx.com halloporno.com=halloporno.net
+    hardcorepartyingmovies.com=analvids.com hardcoresexvidz.com=xxxymovies.com
+    hclips.net=hclips.com hd-pornos.net=hdpornos.xxx hd-pornos.tv=hdpornos.xxx
+    hdpornhub.co=pornhub.com hdpornhub.net=pornhub.com hdpornhubz.com=pornhub.com
+    hdpornos.net=hdpornos.xxx hdsextube.com=redtube.com hdsvideo.com=hdsex.org
+    hdtube.sex=seksvideo.org hdtubexxx.net=inxxx.com hentai24h.tv=sunporno.com
+    hentaiera.xxx=hentaiera.com hentaieye.com=hentai4k.com hentaimuse.com=hentaitoon.tv
+    hentaipassword.com=theyarehuge.com hentaipic.com=hentai4k.com
+    hentaisenpai.net=hentaisenpai.org hentaisub.tv=vnxvideos.com hentaivc.blog=vnxvideos.com
+    hentaivui.net=vnxvideos.com hentaixxx.com.es=hentai4k.com hentaiz.tube=vnxvideos.com
+    hoesporntube.com=xxxymovies.com homemadesexvidz.com=xxxymovies.com
+    homexvideo.com=youporn.com hotpornclips.com=hardrawsex.com
+    hotsouthindiansex.com=desichudai.org jacquieblu.xxx=eporner.com
+    japanpornvideos.com=javhd.com javhd.net=javhd.com javsiri.com=javsiri.cc
+    javvideos.com=javhd.com justthegays.cc=justthegays.com justthegays.me=justthegays.com
+    justthegays.porn=justthegays.com justthegays.sex=justthegays.com
+    justthegays.tube=justthegays.com justthegays.xxx=justthegays.com
+    kayatan.org=pinayhunter.org keezmovies.com=youporn.com kellyfind.co=kellyfind.com
+    kellyfind.net=kellyfind.com kiaralord.xxx=eporner.com kingbokep.com=kingbokep.tv
+    kingbokep.pro=kingbokep.tv kitanalure.xxx=ps-videos.org klaymour.xxx=bemyhole.com
+    lalamasa.cc=lalamasa.mobi lalamasa.com=lalamasa.mobi lalamasa.net=lalamasa.mobi
+    lechetube.net=lechetube.com legalporn.porn=analvids.com legalporn.xxx=analvids.com
+    legalporno.movie=analvids.com legalporno.porn=analvids.com legalporno.sex=analvids.com
+    legalporno.tv=analvids.com legalporno.video=analvids.com lesbianvideotubes.com=xxxi.porn
+    loveporn.xxx=pornofaresi.com lustreels.net=lustreels.tube manebooru.com=manebooru.art
+    manebooru.net=manebooru.art manebooru.org=manebooru.art mariellekarlman.xxx=eporner.com
+    mastibaba.com=mastibaba.site mature.porn=mature.nl mature.sex=mature.nl
+    mature.xxx=mature.nl maturepornvideos1xxx.pro=maturepornvideos.xxx mein.sex=beeg.com
+    milfdp.com=mostlyboobs.com mypornhub.com=pornhub.com myyouporn.com=youporn.com
+    nastycarsex.com=theyarehuge.com noodlemagazine.net=noodlemagazine.com
+    nudes7.com=shareanynudes.com nudewomenpics.net=theyarehuge.com
+    oppaibby.video=manyvids.com pampaporno.com=superporn.com pinaykantot.com=pinaykantot.cc
+    podjav.com=podjav.tv ponhub.pro=pornhub.com porhub.com=pornhub.com
+    porn-hab.com=tube8.com porn-hub.live=pornhub.com porn4days.biz=porn4days.pw
+    porn4days.cc=porn4days.pw porn4days.com=porn4days.pw porn4days.net=porn4days.pw
+    porn4days.org=porn4days.pw porn4days.red=porn4days.pw pornd.pro=pornd.cc
+    porndb.video=pornhub.com porndr.tv=porndr.com pornenix.net=pornenix.com
+    pornfidelity.co=pornfidelity.com pornfidelity.org=pornfidelity.com
+    pornhd8k.co=pornhd8k.com.co pornhits.com=pornhub.com pornhub-deutsch.com=pornhub.com
+    pornhub.co=pornhub.com pornhubdeutsch.info=pornhub.com pornhubdeutsch.net=pornhub.com
+    pornhubgay.co=pornhub.com pornhubgay.pro=tube8.com pornhubpremium.co=pornhubpremium.com
+    pornhubpremium.net=pornhubpremium.com pornhubpremium.org=pornhubpremium.com
+    pornhubs.video=pornhub.com pornhubshemale.pro=redtube.com pornhubxxxhd.com=pornhub.com
+    pornhutdeutsch.com=pornhub.com pornid.pro=pornid.name pornmovieshub.pro=pornhub.com
+    porno1.sex=porno1.pro porno1.video=porno1.pro pornoente.com=pornoente.net
+    pornoente.tv=pornoente.net pornografiya.net=pornografiya.top pornogratis.fun=xxxi.porn
+    pornohutdeutsch.net=pornhub.com pornolena.net=pornolena.cc
+    pornooblako.com=pornooblako.space pornorak.com=pornorak.cc pornorama.porn=pornorama.com
+    pornorama.xxx=pornorama.com pornotribune.com=ah-me.com pornxp.cc=youporn.com
+    pornxp.com=youporn.com pornxp.me=youporn.com pornxp.net=youporn.com
+    pornxp.org=youporn.com pornxp.pro=youporn.com pornxp.tube=tube8.com
+    pornxp.tv=youporn.com pornxp.video=youporn.com povjp.net=javhd.com
+    prendiporno.tv=superporn.com pronhub.video=pornhub.com prostoporno.fun=prostoporno.art
+    prostoporno.net=prostoporno.art prostoporno.red=prostoporno.art
+    prostoporno.tube=prostoporno.art ps-videos.com=ps-videos.org ps-videos.net=ps-videos.org
+    ps-videos.vip=ps-videos.org recordbate.cc=recordbate.com red-tube.xxx=redtube.com
+    redtube.co=redtube.com redtube.movie=redtube.com redtube.porn=redtube.com
+    redtube.sex=redtube.com redtube.to=redtube.com redtubee.co=redtube.com
+    redtubehd.tv=redtube.com redtuber.co=redtube.com redtubes.co=redtube.com
+    redtubes.xxx=redtube.com reviewshemales.com=trahkino.cc rubias19.tv=rubias19.com
+    rusporno.one=rusporno.rest russkoeporno24.cc=russkoeporno24.casa
+    sexfilmsnl.nl=sextube.nl sexjk.com=aflamaljins.com sexpebune.net=sexpebune.com
+    sexvid.me=sexvid.ws sfmcompile.com=sfmcompile.club shemalegape.com=shemalegape.net
+    shemaleheaven.xxx=bemyhole.com spankwire.com=youporn.com sporno.cc=spornof.pro
+    sporno.net=spornof.pro strip2.in=strip2.co strip2.me=strip2.co svideos.xxx=sexvid.xxx
+    taissiashanti.xxx=eporner.com tgirls.com=tgirls.xxx thehun.com=thehun.net
+    thotchicks.video=thotchicks.com thumbzilla.net=thumbzilla.com
+    thumbzilla.xxx=thumbzilla.com trahkino.com=trahkino.me trahkino.net=trahkino.me
+    trahkino.tube=trahkino.cc trahkino.tv=trahkino.cc tryboobs.com=theyarehuge.com
+    tube8.com.co=tube8.com tube8.net=redtube.com tubepornlist.net=tubepornlist.com
+    tubev.pro=tubev.sex tubevs.pro=tubev.sex tukif.com=tukif.porn txxx.tv=txxx.com
+    uiporn.net=uiporn.com uplust.net=uplust.com uplust.org=uplust.com
+    vandalvyxen.xxx=eporner.com videocelebs.com=videocelebs.net
+    videocelebs.org=videocelebs.net videomanysex.com=manysex.com videoporno.cc=gig.sex
+    videotxxx.com=txxx.com videoupornia.com=upornia.com viralxxxporn.net=viralxxxporn.com
+    viralxxxporn.tv=viralxxxporn.com vkuvk.com=vkuvk.net xh.partners=xhamster.com
+    xh.video=xhamster.com xhaccess.tv=xhamster.com xhamster1.tv=xhamster.com
+    xhamster19.tv=xhamster.com xhamster2.tv=xhamster.com xhamster3.tv=xhamster.com
+    xhopen.tv=xhamster.com xhspot.tv=xhamster.com xhtotal.tv=xhamster.com
+    xlecx.com=xlecx.one xmegadrive.me=xmegadrive.com xmissy.com=xmissy.nl
+    xorgasmo.net=xorgasmo.com xtapes.to=pornhub.com xtorjack.cc=xtorjack.me
+    xvideoshd.tv=pornhd.sex xxx-gay.club=xxxi.porn xxxperuana.com=inxxx.com
+    xyi.mobi=rusoska.com youpornos.tv=youporn.com yourporno.co=youporn.com
+    """.split()),
     **dict.fromkeys(BUNKR_DOMAINS, "bunkr.cr"),
 }
 
@@ -4358,17 +2007,71 @@ _PMVHAVEN_COLLECTION_RE = re.compile(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
 class HostPolicy:
-    """Data-driven transfer and header policy for a destination host."""
+    """Data-driven transfer and header policy for a destination host (frozen, zero dataclasses overhead)."""
 
-    tier: str
-    range_connections: int = 4
-    concurrent_fragments: int = 6
-    referer: str | None = None
-    origin: str | None = None
-    throttle_backoff_s: float = 1.5
-    stall_timeout_s: float = 50.0
+    __slots__ = (
+        "tier",
+        "range_connections",
+        "concurrent_fragments",
+        "referer",
+        "origin",
+        "throttle_backoff_s",
+        "stall_timeout_s",
+    )
+
+    def __init__(
+        self,
+        tier: str,
+        range_connections: int = 4,
+        concurrent_fragments: int = 6,
+        referer: str | None = None,
+        origin: str | None = None,
+        throttle_backoff_s: float = 1.5,
+        stall_timeout_s: float = 50.0,
+    ) -> None:
+        object.__setattr__(self, "tier", tier)
+        object.__setattr__(self, "range_connections", range_connections)
+        object.__setattr__(self, "concurrent_fragments", concurrent_fragments)
+        object.__setattr__(self, "referer", referer)
+        object.__setattr__(self, "origin", origin)
+        object.__setattr__(self, "throttle_backoff_s", throttle_backoff_s)
+        object.__setattr__(self, "stall_timeout_s", stall_timeout_s)
+
+    def _as_tuple(self) -> tuple[str, int, int, str | None, str | None, float, float]:
+        return (
+            self.tier,
+            self.range_connections,
+            self.concurrent_fragments,
+            self.referer,
+            self.origin,
+            self.throttle_backoff_s,
+            self.stall_timeout_s,
+        )
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"cannot delete field {name!r}")
+
+    def __eq__(self, other: object) -> bool:
+        if other is self:
+            return True
+        if isinstance(other, HostPolicy):
+            return self._as_tuple() == other._as_tuple()
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self._as_tuple())
+
+    def __repr__(self) -> str:
+        return (
+            f"HostPolicy(tier={self.tier!r}, range_connections={self.range_connections!r}, "
+            f"concurrent_fragments={self.concurrent_fragments!r}, referer={self.referer!r}, "
+            f"origin={self.origin!r}, throttle_backoff_s={self.throttle_backoff_s!r}, "
+            f"stall_timeout_s={self.stall_timeout_s!r})"
+        )
 
 
 _BUNKR_CDN_SUFFIXES = (".cdn.cr", ".scdn.st", ".bunkr.ru", ".bunkr.ac", ".bunkrr.su")
@@ -4454,6 +2157,22 @@ _REQUIRED_REFERER_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("xhorno.com", "tier2_tube", "https://xhorno.com"),
     ("xxxculonas.com", "tier2_tube", "https://xxxculonas.com"),
     ("zedporn.com", "tier2_tube", "https://zedporn.com"),
+    # Wave 9 live-verified Referer/Origin-required hosts (empirical With-vs-Without probe)
+    ("blackgay.top", "tier2_tube", "https://blackgay.top"),
+    ("daddies.top", "tier2_tube", "https://daddies.top"),
+    ("milfclit.com", "tier2_tube", "https://milfclit.com"),
+    ("milkgay.com", "tier3_kvs", "https://milkgay.com"),
+    ("olderfinger.com", "tier2_tube", "https://www.olderfinger.com"),
+    ("oldermommy.com", "tier2_tube", "https://oldermommy.com"),
+    ("olderwanker.com", "tier2_tube", "https://www.olderwanker.com"),
+    ("porn6.vip", "tier2_tube", "https://hot.porn6.vip"),
+    ("pornaar.com", "tier2_tube", "https://pornaar.com"),
+    ("pornclips.top", "tier2_tube", "https://pornclips.top"),
+    ("porngosh.com", "tier2_tube", "https://porngosh.com"),
+    ("porno-rus.com", "tier2_tube", "https://sex.porno-rus.com"),
+    ("pornooblako.space", "tier2_tube", "https://vip.pornooblako.space"),
+    ("pussiesgif.com", "tier3_kvs", "https://pussiesgif.com"),
+    ("xmoviesforyou.top", "tier2_tube", "https://xmoviesforyou.top"),
 )
 _REQUIRED_REFERER_MAP: dict[str, tuple[str, str]] = {
     _d: (_t, _o) for _d, _t, _o in _REQUIRED_REFERER_POLICIES
@@ -4662,6 +2381,8 @@ def dedup_url_key(raw_url: str) -> str:
     host, path, query = canonicalize_dedup_url(raw_url)
     if not host:
         return ""
+    import hashlib
+
     canonical = f"{host}{path}?{query}" if query else f"{host}{path}"
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
     return f"yturl:{digest}"
@@ -4887,6 +2608,12 @@ _ADULT_CAM_HLS_POLICY = HostPolicy(
     concurrent_fragments=4,
     throttle_backoff_s=2.0,
 )
+_TIER5_HLS_POLICY = HostPolicy(
+    tier="tier5_filehost",
+    range_connections=2,
+    concurrent_fragments=4,
+    throttle_backoff_s=2.0,
+)
 
 # Unified O(labels) policy dispatch table (exact precedence order preserved).
 _POLICY_MAP: dict[str, HostPolicy | str] = {}
@@ -4925,6 +2652,9 @@ for _live_dom in (
 ):
     _POLICY_MAP[_live_dom] = _LIVE_VOD_HLS_POLICY
 _POLICY_MAP["cam4.com"] = _ADULT_CAM_HLS_POLICY
+# Wave 8a live-verified public Owncast and Brighteon HLS hosts capped safely at rc=2, cf=4.
+for _t5_hls_dom in (*WAVE8A_OWNCAST_DOMAINS, "brighteon.com"):
+    _POLICY_MAP[_t5_hls_dom] = _TIER5_HLS_POLICY
 # Sustained benchmarks for dynamic-origin hosts:
 # fullporn.to (rc=8: 2.02 -> 3.97 MB/s), tubedupe.com (rc=8: 1.80 -> 3.60 MB/s),
 # josporn.net (rc=6: 5.98 -> 7.19 MB/s; rc=8 regressed TTFB).
@@ -4987,6 +2717,15 @@ _POLICY_MAP["teenpornhottie.com"] = HostPolicy(
     concurrent_fragments=4,
     throttle_backoff_s=2.0,
 )
+# Wave 9 live-verified HLS Referer-required hosts capped safely at rc=2, cf=4.
+_POLICY_MAP["xmoviesforyou.top"] = HostPolicy(
+    tier="tier2_tube",
+    range_connections=2,
+    concurrent_fragments=4,
+    referer="https://xmoviesforyou.top/",
+    origin="https://xmoviesforyou.top",
+    throttle_backoff_s=2.0,
+)
 _POLICY_MAP["archive.org"] = _ARCHIVE_POLICY
 _POLICY_MAP["erome.com"] = _EROME_POLICY
 for _d in PMVHAVEN_DOMAINS:
@@ -5017,25 +2756,92 @@ _BALBUMS_POLICY = HostPolicy(
 for _d in BALBUMS_DOMAINS:
     _POLICY_MAP[_d] = _BALBUMS_POLICY
 
+# Single-pass lookup table unifying _POLICY_MAP and _HOST_TIER_MAP (exact precedence preserved).
+_POLICY_OR_TIER_MAP: dict[str, HostPolicy | str] = dict(_HOST_TIER_MAP)
+for _h in _HOST_TIER_MAP:
+    _dot = _h.find(".")
+    while _dot != -1:
+        _pol = _POLICY_MAP.get(_h[_dot + 1 :])
+        if _pol is not None:
+            _POLICY_OR_TIER_MAP[_h] = _pol
+            break
+        _dot = _h.find(".", _dot + 1)
+_POLICY_OR_TIER_MAP.update(_POLICY_MAP)
+
+
+def _fast_parse_origin_host(raw_url: str) -> tuple[str, str, str]:
+    """Fast-path `(scheme, netloc, host)` extraction for simple HTTP(S) URLs, falling back to `urlsplit`."""
+    s = raw_url if isinstance(raw_url, str) else str(raw_url or "")
+    if not s:
+        return "", "", ""
+    if s[0].isspace() or s[-1].isspace():
+        s = s.strip()
+        if not s:
+            return "", "", ""
+    if s.startswith("https://"):
+        scheme = "https"
+        rest = s[8:]
+    elif s.startswith("http://"):
+        scheme = "http"
+        rest = s[7:]
+    else:
+        parsed = urlsplit(s)
+        return (parsed.scheme or "https").lower(), parsed.netloc, _strip_host(parsed.hostname or "")
+    end = rest.find("/")
+    if end == -1:
+        end = len(rest)
+    qpos = rest.find("?", 0, end)
+    if qpos != -1:
+        end = qpos
+    hpos = rest.find("#", 0, end)
+    if hpos != -1:
+        end = hpos
+    netloc = rest[:end]
+    if netloc and "@" not in netloc and "[" not in netloc and "\\" not in netloc:
+        colon = netloc.find(":")
+        host_raw = netloc[:colon] if colon != -1 else netloc
+        host = host_raw.lower()
+        if host.endswith("."):
+            host = host.rstrip(".")
+        return scheme, netloc, host
+    parsed = urlsplit(s)
+    return (parsed.scheme or "https").lower(), parsed.netloc, _strip_host(parsed.hostname or "")
+
 
 def get_host_policy(raw_url: str) -> HostPolicy:
     """Return adaptive concurrency, stall watchdog, and header policy for `raw_url` in O(labels)."""
-    parsed = urlsplit(str(raw_url or "").strip())
-    host = _strip_host(parsed.hostname or "")
+    scheme, netloc, host = _fast_parse_origin_host(raw_url)
     if not host:
         return _UNKNOWN_DEFAULT_POLICY
 
     # Bunkr CDN mirrors throttle hard at >2 parallel ranged streams.
     if (
-        host == "cdn.cr"
-        or host.endswith(_BUNKR_CDN_SUFFIXES)
-        or _BUNKR_DL_HOST_RE.match(host) is not None
+        "bunkr" in host
+        and (host.endswith(_BUNKR_CDN_SUFFIXES) or (host.startswith("dl.bunkr") and _BUNKR_DL_HOST_RE.match(host) is not None))
+        or host == "cdn.cr"
+        or host.endswith(".cdn.cr")
+        or host.endswith(".scdn.st")
     ):
         return _BUNKR_POLICY
 
-    entry = _suffix_lookup(host, _POLICY_MAP)
+    entry = _POLICY_OR_TIER_MAP.get(host)
+    if entry is None:
+        dot = host.find(".")
+        while dot != -1:
+            entry = _POLICY_OR_TIER_MAP.get(host[dot + 1 :])
+            if entry is not None:
+                break
+            dot = host.find(".", dot + 1)
+    if entry is None:
+        return _UNKNOWN_DEFAULT_POLICY
     if isinstance(entry, HostPolicy):
         return entry
+    if entry == "tier1_tube":
+        return _TIER1_DEFAULT_POLICY
+    if entry == "tier4_social":
+        return _TIER4_DEFAULT_POLICY
+    if entry == "tier5_filehost":
+        return _TIER5_DEFAULT_POLICY
     if entry == "filester":
         origin = f"https://{host}" if host in FILESTER_DOMAINS_SET else "https://filester.si"
         return HostPolicy(
@@ -5045,9 +2851,22 @@ def get_host_policy(raw_url: str) -> HostPolicy:
             referer=f"{origin}/",
             origin=origin,
         )
-
-    scheme = (parsed.scheme or "https").lower()
-    base_origin = f"{scheme}://{parsed.netloc}" if parsed.netloc else None
+    base_origin = f"{scheme}://{netloc}" if netloc else None
+    if entry == "tier2_tube":
+        return HostPolicy(
+            tier="tier2_tube",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else None,
+        )
+    if entry == "tier3_kvs":
+        return HostPolicy(
+            tier="tier3_kvs",
+            range_connections=4,
+            concurrent_fragments=6,
+            referer=f"{base_origin}/" if base_origin else None,
+            origin=base_origin,
+        )
     if entry == "fullporn":
         origin = base_origin or "https://www.fullporn.to"
         return HostPolicy(tier="tier2_tube", range_connections=8, concurrent_fragments=6, referer=f"{origin}/", origin=origin)
@@ -5057,30 +2876,7 @@ def get_host_policy(raw_url: str) -> HostPolicy:
     if entry == "josporn":
         origin = base_origin or "https://josporn.net"
         return HostPolicy(tier="tier3_kvs", range_connections=6, concurrent_fragments=6, referer=f"{origin}/", origin=origin)
-
-    tier = _suffix_lookup(host, _HOST_TIER_MAP)
-    if tier == "tier3_kvs":
-        return HostPolicy(
-            tier="tier3_kvs",
-            range_connections=4,
-            concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin else None,
-            origin=base_origin,
-        )
-    if tier == "tier1_tube":
-        return _TIER1_DEFAULT_POLICY
-    if tier == "tier4_social":
-        return _TIER4_DEFAULT_POLICY
-    if tier == "tier2_tube":
-        return HostPolicy(
-            tier="tier2_tube",
-            range_connections=4,
-            concurrent_fragments=6,
-            referer=f"{base_origin}/" if base_origin else None,
-        )
-    if tier == "tier5_filehost":
-        return _TIER5_DEFAULT_POLICY
-    return _UNKNOWN_DEFAULT_POLICY if not isinstance(tier, str) else HostPolicy(tier=tier, range_connections=4, concurrent_fragments=6)
+    return HostPolicy(tier=entry, range_connections=4, concurrent_fragments=6)
 
 
 # ---------------------------------------------------------------------------

@@ -1095,12 +1095,343 @@ _KVS_FALLBACK_DOMAINS = (
     "zoig.com",
     "zporn.info",
     "zteenporn.com",
+    # Wave 8a live-verified public clip, video, and MediaCMS portals (no built-in yt-dlp extractor).
+    "brighteon.com",
+    "demo.mediacms.io",
+    "dubz.co",
+    "dubz.link",
+    "dubz.live",
+    "media.huettinger.de",
+    "media.uvt.tn",
+    "mediacms.preyer.net",
+    "mediathek-sh.de",
+    "video.ktu.lt",
+    # Wave 8a live-verified adult tube/KVS hosts and mirrors (no built-in yt-dlp extractor).
+    "erothots.co",
+    "erothots.is",
+    "xxbrits.com",
+    "xxbrits.tv",
+    # Wave 9 live-verified non-builtin adult tube/KVS hosts and flat mirrors.
+    *"""
+    101gaytwinks.com 18chinesehentai.live 18prontube.live 18pussy.porn 18tube.cc 18tube.me
+    18tube.org 18tube.pro 18tube.sex 18tube.tv 18tube.vip 1asiporno.top 1fetish.org
+    1glamour.com 1porn.org 1sylviasaint.com 1tbporno.com 1xxxpics.com 21sextury.cc
+    24porno.video 3dhentai.org 44sex.com 4kporno.xxx 6porn.cc 91porny.org absoluporn.com
+    absolustreaming.com accessmatures.com actiongirlsxxx.com adultpornothumbs.info
+    adultpornoxxx.info adultsexporno.info adulttimefilms.com adulttimegay.net adulttube.xxx
+    adultvideoshd.com adultworktube.com ahentaitv.com aicartoonporn.pro aifapper.com
+    aifapper.net aifapper.org aigayporntool.com aigeneratedpornvideo.com
+    aiimagetovideoporn.com aishemaleporn.com aivrpornpro.com aixxxtube.com aliengays.com
+    alledepornos.com allhentaigals.com allthingsamateur.com allxhentai.net allxporno.net
+    allxxxsite.com alt-fickt-jung.com alterotic.com altyaziliporno.org amateuralluretube.com
+    amateurbigsex.com amateurfapper.com amateurgalore.net amateurgirlfriends.net
+    amateurgirlsvideos.net amateurguysfuck.com amateurhd.com amateurjav.com
+    amateurmasturbations.com amateurmex.com amateurpussytube.com amateurs-next-door.com
+    amateurscrush.com amateursex.win amateursexvidz.com amateursubs.com amateursxxx.porn
+    amateurvids.net amateurwivesvideos.com amateurxxx.one amature.cc amazingfilms.com
+    amercanporno.info amoursextube.com analbigass.vip analcave.com analcreampie.net
+    analfuckvidz.com analporn.me analporn.tv analpornobaza.fans analporntubes.com
+    analsexvideos.xxx analsexvids.com analvideogif.com analvids.net angienoirfilms.com
+    animatedpornoclip.info animefreehentai.com animehentaivideos.xxx animeporn.me
+    animeporn.org animeporn.red animeporn.xxx animesex.me animexvideos.com.es
+    anonvault.video anothergaymovie.com antarvasnapornvideos.com aphera.co arabsex.xxx
+    arabsexvideo.net arabshentai.net arabxn.sex araby69.com arabysexy.com area51.porn
+    armenian-porn.cc armporno.cc arquivoporno.com.br arteya.xxx asianboobsvideos.com
+    asianclips.com asiancutie.vip asiangay.vip asianpornfilms.com asianporntubes.com
+    asianrawvideo.com asianshemaletube.net asianss.com asiporno.click asiporno.com
+    asiporno5.top ass-hole.vip ass-parade-sex.info assstretching.vip assvideogif.com
+    atube.sex atube.xxx auntyxxxvideos.com autoerotic-asphyxiation.com av911.tv
+    avantajados.com avideos.xxx avjav.bz axothots.com azersex.top azmen.com aznude.co
+    azwakeboardassoc.com babelka.com babesbang.com baddietube.com badjav.com
+    badmilfstube.com balkanjizz.com banned.porn barebackplus.com bbcpornonly.com
+    bbcuckold.com bbwporn.sex bbwvideos.cc bdsexvideo.com bdsmculture.com bdsmkings.com
+    bdsmporn.one bdsmporn.top bdsmporndeals.com bdsmsextapes.com bdsmstreak.net
+    bdsmtubevids.com bdsmxxx.net beachvoyeurclips.com bearporn.top beauties.xxx
+    bedroom-amateurgirls.com beegvideoshd.net bemefi.com bemyhole.com benefitmonkey.com
+    beriporno.ru beriporno.xyz bestgayporn.com.es besthentaivideoworld.com
+    bestmalevideos.com bestpornflix.com bestpornweb.site bestvideoporntube.com
+    bestvrporn.net between-legs.com bezmaksasporno.com bffstube.com bfvideo.co bigassporn.me
+    bigasstubes.com bigblackcockvidz.com bigboobs.xxx bigbootyporn.tv bigcockstubehd.com
+    biggaysingdublin.com biggestmaturetube.com biglesbiantits.org bigsexvideos.com
+    bigtitsporntubes.com bigtitsraw.com bigtitsroundassmovies.com bigtittytube.com
+    bingato.com bisexualpornhdtube.com bitolgayasor.com bjraw.com bjtube.info
+    blackasspornclips.com blackbrazilianshemales.com blackcholly.com blackfused.com
+    blackgay.top blackgay.tube blackgaypersonals.net blackmaturevideos.com
+    blackonblackcrimetube.com blackpaybacktube.com blackporn24.com blackrawed.com
+    blackshemalesonly.com bladowxxx.com blondesexvidz.com blowjobit.pro blowjobporn.top
+    blowjobporntubes.com blowvr.com boafoda.porn bokepboz.co bokepboz.com bokepboz.mom
+    bokepboz.net bokepboz.org bokepboz.tv bokepboz.vip bokephq.cc bokephq.co bokephq.com
+    bokephq.live bokephq.net bokephq.org bokephq.tv bokepi.com bokepkamu.com bokepud.in
+    bondagevideoz.com boobalicious.info boobvideogif.com boppingbabes.com brasilhentai.club
+    bravopornos.com breedmaterial.com britishgrannyfuck.com brunettesexvidz.com
+    brutaljav.com brutalporn.tv bubbaporn.com bubblebutt.tv bubbleclips.com bubbleclips.net
+    bubbleclips.org bucetaflix.com bucetaflix.site bucetinhas.net buddyporn.com
+    bulkyoutube.com bunnylust.com busgay.com bustylatina.net buttfuckingbunch.com
+    buzzporn.video bwcporn.top bwlesbians.com caldamoglie.com callmehot.com
+    canadagayrealestateagent.com cartoonporno.art cartoonporno.cc cartoonporno.net
+    cartoonporno.sbs cartoonporno.xxx cartoonpornz.com cartoonprn.com cat3movie.club
+    caucasian.xxx cavporn.com celebritytube.com celebvideos.net cenasporno.com chaosgay.com
+    charlesnewmandesigner.com chechenporno.pro cherrygasp.com chilenateca.com chillfap.com
+    chinasexgirls.com chinasexmovies.live chinatube.com.es chinaxvideos.com.es
+    chinesebdsm.com.es chinesegay.vip chubbyboobstube.com cinemaporntv.com clickamateur.com
+    clickto.money clip2vip.co cliphotss.com clipspornofrais.com clipsxxx.wtf clipxvk.com
+    clubblue.xyz cmilf.com cnporno.com collegeporn.xxx collegerula.com
+    colombiancastingcouch.com coprofap.com cordobagay.ar cordobagay.com.ar
+    cosplaypornvideos.com cosplaythots.com crankers.com creamgangs.com creampiedasians.com
+    crossdresserhub.com cuckoldinterracialporn.com cuckonly.com cumshotsexvidz.com
+    cumsluts.vip curebdsm.com customfetishclips.com czechdeviant.com czechgays.com
+    dachix.com daddies.top daddygaymovies.com daftxxxtube.com dailyhotshots.com
+    dailyxporno.com darwintube.com datamovs.com deadlockhentai.com deepthroattube.org
+    deluxepornstarmovies.com desi-xnxx.cc desi.kim desi.net desibee.org desibf.net
+    desichudai.org desifakesedit.work desifap.net desijerk.com desikamababa.com
+    desimms.com.co desinx.com desiporn.com.co desipornvideo.net desipornvideos.xyz
+    desisex.cloud desisex.top desisexclips.net desisexvdo.com desivideo.net desivideo.us
+    desiwebporn.com desixxn.com desixxx.biz desixxxvideo.com desixxxvideos.cc
+    desixxxzone.com detentiongirls.tube deutsche.video deutschpornokino.com devildommes.com
+    dhdtube.com diaryofamilfpage.com dickflixxx.com dilfgayporn.com dirtyee.com
+    dirtyrhino.com dirtyship.com dojki.tube domfap.net dominam.com domsexy.com donkparty.com
+    donna-nuda.it donsfreeporn.com dontwatchporn.pro doodhwali.com dpfanatics.tube
+    dpporntube.com ducksfeetlinks.com dvdgayporn.com dykedtube.com ebalkino.org ebasos.club
+    ebasos.com ebasos.net ebonyassclips.com ebonysexmovies.com ebonyuncut.com ebuchka.cc
+    ebumku.com ebun.tv ecoporno.cc ecoporno.ru ecoporno.top efukt.net efukt.org
+    einpornodeutsche.com eispop.com elitepornos.com emogay.com empflix.cc empireamateur.com
+    enjoyx.com enjoyx.me enstagirls.com epornerhd.com eroasmr.com erodama.fyi erogarga.cc
+    eromeporno.com erostreaming.com erothots1.com eroticaphd.com eroticasearch.net
+    eroticax.org eroticbeauties.com eroticen.com eroticen.net eroticen.pro eroticezine.com
+    erotichentaihub.com eroticheseks.nl erotichna.com erotichna.live eroticmv.cc eroticmv.me
+    erotictube.com.br eroticwifes.com erotik-von-nebenan.com erotika.nl erotikashow.hu
+    erotikkoleksiyon.com erotique.nu erotischekontakte.org errrotica.com esvideosporno.com
+    eveningerotica.com evilerotic.com evvivaporno.com excluzilla.com experiencedmom.vip
+    extbdsm.com extreme.adult facefuckingtube.com fagalicious.com fansex.cc fansporno.com
+    fantasygf.com fantasygf.net fantasygf.org fapabelno.com fapabelno.org fapadise.com
+    fapdump.com fapdungeon.com fapello.pics fapfappy.tv fapforher.com fapguru.name
+    fapguru.one fapguru.pro faphaven.com faplane.com fapmansion.com fapnut.com fapnut.net
+    faponhd.net fappis.com fapreel.com fapreels.com faptape.com faptuary.com fapups.com
+    fapwiz.com fapyou.com fastmobilporno.info favoritexxxvideos.com fayneporno.com fcjav.com
+    feetfootporn.com femdomtube.de femdomvideos.co femdomxtube.com femdomxvideos.com
+    femmenue.live fetish-maniac.club fetish4all.com fetishblue.com fetishfights.com
+    fetishjob.net fetishpond.com fetishporntubes.com fetishsexpics.info fetishsexvidz.com
+    fetishxxx.tube fetishxxxtu.be fetishxxxtube.de fetishz.com fightjav.com filmadult.org
+    filmep.com filmesporno.blog filmesporno.co filmesporno.tv filmikiporno.tv filmnudes.com
+    filmx.info filmyfantasy.com filmyporno.tv filmyxxx.pl first-time-sex.com
+    firstvideobabes.com fjbtube.com flashyvideos.com fleshed.net flixjunkie.com fnxtube.com
+    folieporno.com foot-fetish.club footfetishforfree.com footfetishgifs.com
+    footfetishts.com footgoon.com footjobtube.com.es footsiebabes.tube foroporno.com
+    forzaporno.com francetubersex.com freddiesworld.co.uk free18porn.tv
+    freecumshothdtube.com freeczech.com freefemdomhdtube.com freeflashpornmovie.com
+    freeflashpornmovies.com freeflashpornmovies.net freeflashpornvideo.com
+    freeflashpornvideo.net freeflashpornvideos.net freegaypornvideos.org freehdvideos.xxx
+    freehqpornmovies.com freemature.tube freeporn-tube.com freepornfox.com freepornhot.com
+    freepornmovies.biz freepornok.com freepornvideos.com.es freesexvideos.xxx
+    freesexvideosonline.info freeuseporn.com freevideo.to freexxxvideo.ru freexxxvideo.win
+    freexxxvideos.cc freshfreepornvideos.com freshporno.org frpornosexe.com ftmfetish.com
+    ftmplus.com fucked1tube.pro fuckedtubexxxcn.com fucking-now.com fuckpornwatch.com
+    full-hentai.net fullmovies.xxx fullporn.xxx fullpornvideos.xxx funnypornomovie.info
+    fuqster.com furbooru.com fussfetisch.io futanari.vip futatube.com fyptt.com fyxporn.co
+    fyxstream.cc galacticbabes.com galacticsluts.com gapingbutt.com garotaporno.com
+    gay-bareback.biz gay0day.net gayadpros.com gayamericanporn.com gayasian.net
+    gayasiananime.com gaybangtube.com gaybears.xyz gaybisexporn.com gaybullies.com
+    gaycelebstube.com gaychannel.one gayclub.cc gaycocks.org gaycruisingporn.com
+    gaydickclip.com gaydisruption.com gayditt.com gaydongtube.com gayeroticmedia.com
+    gayexam.com gayfap.net gayfetishxxx.com gayflood.com gayfolksmovement.org gayforfans.eu
+    gayforfans.men gayforfans.tv gayforfans.uk gayforfans.xxx gayfrenchkiss.fr
+    gayfucktube.click gayfuckvideos.click gayhardfuck.com gayhardtube.com gayhaus.com
+    gayhits.com gayhomepics.com gayhomestays.com gayhub.com gayhub.porn gayinsitges.com
+    gayisex.com gayjack.com gayjavu.com gaylatinleche.com gaymalebdsm.net gaymentality.com
+    gaymoka.com gaymonstercocks.net gaymuscle.xyz gaynetwork.com gaynewengland.net
+    gaynudes.fr gayoh.com gaypad.net gaypersonalss.org gayporn.de gayporn1hdxxx.pro
+    gaypornarchive.com gaypornbuddies.com gayporncorner.com gaypornflicks.com
+    gaypornforiphone.com gaypornhd.xxx gaypornhdin.com gayporno.blog gayporno.pics
+    gayporno.tv gaypornonline.com gaypornstarstube.xxx gaypornvideo.org gaypornvideo.xxx
+    gaypornvideos.club gayqueer.com gayqx.com gayrection.com gayrhodeislandsingles.com
+    gayrideger.com gaysandtwinks.com gaysass.com gaysex.com.es gaysexhd.net gaysize.fr
+    gaysmovie.com gayssingles.org gaytherapies.com gaythrills.com gaytrades.com gaytube.fyi
+    gaytube.net gaytube.tube gaytube.tv gaytube.xxx gaytubecock.com gaytubenude.com
+    gayvd.com gayvideos.com.es gayvideosnetwork.com gayvideosxxx.com gayvids.tv
+    gayvisiontube.com gaywarwick.com gayweddingguide.net gayweddingsdj.com gaywellington.org
+    gayxo.co gayxps.com gayxx.net geile-deutsche-pornos.com geilefilmpjes.eu
+    geilegratisporno.com genshinimpact-hentai.com germanpornos.com germanpornos.de
+    gettubetv.com gfycatporn.com ghettogaggerstube.com giantess.porn giantess.video
+    giantesspornvideos.com gifmilf.com gifsporno.com gig.sex gigasextube.com girdlemilfs.com
+    girlesonly.com girlsfapping.com girlsofdesire.org girlspoopingtube.com girlswholie.tube
+    glamcore.xxx gloryholeswallow.com gloryholeswallow.net glowingdesires.com gogay.net
+    goindian2.com goloeporno.name goodporno.net goonity.com gorgeoushentai.com goroporn.com
+    gotanynudes.com gotanynudes.tv gothvamps.com gotrizzma.com gozarxxx.com gozaxxx.com
+    grahamcluley.com grannychannel.com grannyfever.com grannymilfporn.com
+    grannytubeclips.com grannyvsbbc.com grannywildporn.com gratis-sex.tv gratiskutjes.nl
+    gratisneukenin.nl gratispornofilme.org gratiszeiger.com gratuit.xxx growbokep.co
+    gsexytrans.com.br gtflix.cz gtflix.tv guiagaycolombia.com gujaratixxxvideos.com
+    gulfsexx.com halloporno.com handjobdom.com handjobporn.top handjobsexmovies.com
+    hardcore-fuck.info hardcoregaytubeporn.com hardcorehdtube.com hardcorepartyingmovies.com
+    hardcoresexvidz.com hardporn.tube hardpornlinks.com hardrawsex.com hardwerk.com
+    hcavideos.com hclips.net hd-pornos.net hd-pornos.tv hdgayporntube.com
+    hdindianxvideos.com hdporn.gg hdporn.hu hdporn.org hdporn.watch hdporn6.com hdporn92.com
+    hdporn92.to hdporner.org hdpornos.net hdsvideo.com hdtnaflix.com hdtube.sex
+    hdtubexxx.net hdvideosite.com heartvids.com heavyfetish.fans hentai-cosplay-xxx.com
+    hentai-vip.com hentai.yoga hentai24h.tv hentai3d.vip hentai4k.com hentaianimeporn.com
+    hentaianimezone.com hentaibaza.com hentaicos.com hentaienglish.com hentaiera.com
+    hentaiera.xxx hentaieye.com hentaifox.com hentaifu.net hentaigem.com hentaileague.com
+    hentaimore.com hentaimuse.com hentaipassword.com hentaipic.com hentaisenpai.net
+    hentaisenpai.org hentaisub.tv hentaisx.com hentaitoon.tv hentaivc.blog hentaivui.net
+    hentaixxx.com.es hentaixxxmanga.net hentaiz.mobi hentaiz.tube hentay.co hentsex.com
+    henvids.com herehottube.com herfirstlesbiansex.com heroero.com hetesexvideos.nl
+    heydouga.com heygayporn.com hijabporn.vip hindibfclips.com hindibfvideos.com
+    hindisexxvideos.xyz hip.porn hiperotica.com historicbondage.com historicerotica.net
+    hobybuchanon.com hoesporntube.com hohovideos.com hollandseporno.com homemade.adult
+    homemadeanalporn.com homemadegaymovies.com homemadesexvidz.com homepornfun.com
+    hornyfans.to hornyfap.net hornyfap.tv hornygaymovies.com hornymilfs.info hornysharks.com
+    horriblevideos.com horrorsex.net horrorvamps.com hot-cartoon.com hot-matures.com
+    hot-matures.tv hotbabeserotica.com hotbabesinstockings.com hotbabessexy.com
+    hotdesikahani.com hotdesivideos.com hotexboyfriend.com hotgayflicks.com hotgaysex.pics
+    hotgayvideos.com hotgfvideos.com hotlesbain.net hotlush.com hotmilfmoms.info
+    hotmilfs.sex hotmilfzone.com hotpornclips.com hotsouthindiansex.com hottrans.vip
+    hottube.cc hotxxxpics.net ibradome.com igayporn.com igaytube.tv ilikegays.com
+    illegallyblondes.com indianporn360.com indianpornxx.com indiansexmovies.club
+    indiansexvideo.xxx ingyenporno.eu instagrammerin.de instragrameuse.fr
+    interactiveporn.porn interracialporn.tv irlsluts.com istudiosg.com janacovanude.com
+    japaneseporn.xxx japangaysex.com japanporn.tv japanpornvideos.com javenglish.cc
+    javgifz.com javhd.com javhd.net javhub.com javplayer.org javsiri.com javtube.org
+    javuncensored.tv javuncensored.vip javvideos.com javx.cc jeena.net jerkdolls.com
+    jeuxdesexeenligne.com jiuselu72.com jiuselu74.com jockpack.com jockporn.top justporn.cc
+    justporn.vip justsext.com justswallows.live justthegays.cc justthegays.me
+    justthegays.porn justthegays.sex justthegays.tube justthegays.xxx kantotflix.ph
+    kantotflix.tv karlikporno.com katestube.net katorsex.me kavkazporn.org kayatan.cx
+    kayatan.org kellyfind.co kellyfind.net kif.tube kingbokep.cc kingbokep.com kingbokep.pro
+    kingbokep.tv kitanalure.xxx klaymour.xxx krossdressing.com kutombana.video kzpizda.cc
+    ladyboy.kim lalamasa.cc lalamasa.com lalamasa.mobi lalamasa.net lalamasa.org lapippa.com
+    latinahomemade.com latinx.me lbfmaddiction.com lechetube.net legalporn.porn
+    legalporn.xxx legalporno.movie legalporno.porn legalporno.sex legalporno.tv
+    legalporno.video lesbenpornos.tv lesbi.xxx lesbian-tube.tv lesbianlustvideos.com
+    lesbianraw.com lesbianvideotubes.com leslez.com lezcuties.tube lezkey.com libertines.me
+    lootedpinay.com loufeng1.com loveporn.xxx lucasentertainment.com luckyhumpers.com
+    lustlounge.live lustreels.net lustreels.tube lustylist.com lxtube.com m-porn.xxx
+    maalmasti.com made.porn malay.sex maleserve.tv manebooru.com manebooru.net manebooru.org
+    mangahentai.blog manurefetish.com marilynchambersxxx.com mastibaba.com mastibaba.site
+    mature.porn mature.sex mature.xxx maturemomspornxxx.com matureporntube.tv
+    maturepornvideos1xxx.pro maturepornxxxsexvideo.com maturesvr.com
+    maturevideosexpornxxx.com maturexxxsexvideos.com mclassbrasil.com.br megamilftube.com
+    mein.sex mencelebrities.com mhentai.vip miasfeet.com middleeastporn.vip milf.kim
+    milfaffection.com milfclit.com milfcoaching.com milfdedicated.com milfdp.com milfnut.com
+    milfnut.vip milfonly.com milfsex.tv milkgay.com mixedwrestling.com mixedwrestling.video
+    mommahorny.com momporn.net mompov.porn moms.xxx momzr.com monporno.fr mostlyboobs.com
+    mulherespeladasvip.com multporn.com multporn.net mydesixxx5.com myebonygf.com
+    mylesbogf.com myporn.tube myporntape.com myxxx.tube myxxx.vip myxxxstars.com
+    mzansitok.com nachovideo.com nacktefrauen360.de naijauncut.com naijaxx.com
+    nakedmilfs.net nakedmusclegirls.com nakedonthestreets.com napiszex.com nastycarsex.com
+    nederporn.tv needgayporn.com neporn.cc neswangy.to nevyda.com newporn.pro nextporn.com
+    no-limits.biz nobita.me nohandsbj.vip nomonkey.biz noodlemagazine.net nude-milf.info
+    nudebabes.tube nudeceleb.video nudecelebgifs.com nudeleted.com nudes7.com nudeshare.cc
+    nudeshare.com nudewomenpics.net nunuporn.com nworship.com ohgirlfriend.com okayporno.one
+    oldcocksarea.com olderfinger.com oldermommy.com olderwanker.com oldnanny.com omasex.tv
+    omegleporn.me onlydudes.tv onlygay.tv onlyhentaistuff.com onlyhindisex.com onlypmv.com
+    oolveris.com oppaibby.video otakufans.co overpornwatch.com painfulvideo.co
+    pampaporno.com pantyhose4u.net pantyhosepinups.com paulstamatiou.com pawg.porn pawg.xxx
+    pawgvideo.com picanteca.com pinayhunter.org pinaykantot.cc pinaykantot.com
+    pinaysource.tv pinklov.com pinuderest.com pissvids.com planetsluts.com playporn.xxx
+    podjav.com podjav.tv pomporn.com porcore.com porn-coupons.net porn-hd.xxx
+    porn-video-clips.net porn15s.com porn3dx.com porn4days.biz porn4days.cc porn4days.com
+    porn4days.net porn4days.org porn4days.pw porn4days.red porn6.vip porn67.com pornaar.com
+    pornafilm.net pornbeurette.com pornbl.com pornbolt.com pornborne.com pornbts.com
+    pornbub62.com pornbus.com pornbusy.com porncastle.com pornclips.top pornclipshd.com
+    porncorporation.com porncoupons.org pornd.cc pornd.pro porndaily.video porndr.asia
+    porndr.tv pornenix.net porner.xxx pornfidelity.co pornfidelity.com pornfidelity.org
+    porngifs.tv porngosh.com porngutter.com pornhd8k.co pornhd8k.com.co pornhomemade.com
+    pornhubxxl.com pornid.pro pornmaturetube.tv pornmonde.com pornmovies2.net pornmz.com
+    pornmz.net porno-bomba.net porno-public.cc porno-report.com porno-rus.com
+    porno-zhena.today porno.lease porno.vegas porno1.hu porno1.pro porno1.sex porno1.video
+    porno24.to porno365.cv porno365.sexy porno666.link pornoafricano.net pornoanal.top
+    pornoara.cc pornobomba.club pornobomba.me pornobomba.net pornobrasil.xxx
+    pornobrasileiro.tv pornocast.vip pornoculonas.net pornocurto.com pornodevki.com
+    pornodor.vip pornoente.com pornoente.tv pornofaresi.com pornografiya.net
+    pornografiya.top pornogratis.fun pornogratis.vip pornohub.hu pornojet.pl pornok.hu
+    pornokino.tv pornokura.ro pornoland.cc pornole.tv pornolegendado.net pornolegendado.org
+    pornolegendado.vip pornolena.net pornomadina.org pornomax.hu pornomonster.com
+    pornooblako.com pornooblako.space pornopark.de pornopicanton.com pornoplus.nl
+    pornorak.cc pornorak.com pornorama.porn pornorama.xxx pornososki.com pornotrans.net
+    pornotrans.xxx pornotribune.com pornotube.sk pornotumblr.com pornotut.cc pornouz.pro
+    pornouzz.com pornovidea.sk pornovzad.xyz pornoweb.hu pornox.hu pornoxota.blog
+    pornoxxx.gr pornoz.cz pornozinho.xxx pornplays.com pornsearchtube.com pornshui.com
+    porntester.com porntok.io pornvideohub.sex pornvideos.is pornvideos.xxx pornworld.to
+    pornxp.co pornxp.ph pornxp.vip pornxvideosbr.com pornxxxhd.cc pornxxxvideos.cc
+    pornxxxvideos.net povjp.net pregnant-porn-videos.com prendiporno.tv privatesextube.vip
+    prndot.com prop8isgay.com prostoporno.fun prostoporno.net prostoporno.red
+    prostoporno.tube ps-videos.com ps-videos.net ps-videos.org ps-videos.vip pubjav.com
+    puffynetwork.com puffynipples.video punci.tv puremature.tv pussiesgif.com qep.me
+    quadrinhoseroticos.com.br queercrush.com quinn69.com r18hub.cc r18hub.com rahaporn.com
+    rapbeh.cc rawdicks.com realamateurporntube.com realxgirls.com recordbate.cc
+    reelsmunkey.com reviewshemales.com roidedgoon.com rossoporn.com roughfacials.com
+    ru2videos.com rubias19.com rubias19.tv rubsticks.com rudeguyz.com ruhub.me rule34.com.co
+    rule34vault.com rule34vault.xxx rule34video.co rule34video.io ruporn.xxx rusporno-tv.com
+    rusporno.one rusporno.rest russianporno.tv russkoe-porno.xxx russkoe.xxx
+    russkoeporno24.casa russkoeporno24.cc savitabhabhivideos.com se.video seexux.com
+    seksvideo.org semyana.club semyanaes.top senepornobabi.com sex-4-you-wifes.com
+    sex-hd.xxx sex-pornoclub.com sex-simulator.net sexbaba.co sexfilme.xxx
+    sexfilmekostenlos.top sexfilmsnl.nl sexgifs.tv sexgirlpron.live sexic.net sexividio.fun
+    sexjk.com sexlist.tv sexmaturetube.tv sexpebune.net sexsq.com sexvid.me sexy-egirls.com
+    sexy-egirls.tv sexy-streaming.com sexyandfunny.com sexychinaporngirls.click sexyhub.org
+    sexymeet.tv sexyvideo.com.co sexyxxxmovies.pro sezozz.com sfmcompile.com
+    shareanynudes.com sharedcreamed.com sharedpussy.com sheeshfans.com shemalegape.com
+    shemaleheaven.xxx shemalekeiraverga.com shemales.porn shemalesfucked.com shesbed.com
+    shodka.net shofsex.com silkengirl.net silverdaddies.porn slutchallenge.com smutindia.com
+    smutindia.net socialmediagirls.com software-fuer-engagierte.de soloq.xxx some.porn
+    sosalkino.pw sosveta.com spacexxx.com spankingtube.com spankwire1.com spicy-box.com
+    spicy-box.net spicygay.com sporno.cc sporno.net spornof.pro starjerk.com stickamvids.net
+    streetvideos.com strip2.in strip2.me studfist.fans suckmevr.com superhentai.blog
+    superporn.me svideos.xxx swallowbay.com sweetlicious.net szex.me szex.tube
+    szexfilmek.com tableterotica.com tamilsexvdo.com taxi69.com tbjav.com tenshigao.com
+    terrorhouse.com tgirls.com tgtsporn.com the-joi-database.com thecuckoldporn.com
+    thehun.com thepornator.com theshocker.xxx thethothub.com thethothub.top thetittyfuck.com
+    thickasshole.com thirsthub.cc thisxvideos.com thotchicks.com thotchicks.video
+    thothd.com.co thots.cc thots.tv thotsking.com throatpie.vip tiashorts.com tikporno.blog
+    tikporno.net tikporno.tv tiksexo.com tikxvideo.com tikxvideo.net tikxvideos.com
+    tikxvideos.net tinyavideo.com titanmen.info titsintops.com tokfap.com topgayxxx.com
+    toptubeporn.com trahkino.cc trahkino.com trahkino.net trahkino.tube trahkino.tv
+    trailertrashtv.com transevil.com transfixed.tube transporn.top transtube.tv transvids.tv
+    transxxxtu.be trendyfap.com trixxx.hu tryboobs.com tsthots.com tube-porno-mature.com
+    tubeofmatureporn.com tubepornlist.net tubesex.cc tubev.pro tubevs.pro tubezzz.net
+    tukif.com tukif.porn turkporno.com tushanal.com twinkporntubehd.com twunkporn.top
+    txxx.tv txxx.video tynkl.net uiporn.net ukporn.xxx ulmf.org ultrahorny.com
+    ultrathots.com uncensored-hentai.top updatedpornsites.com uplust.com uplust.net
+    uplust.org urdesi.com urduchudai.com uzbekcha.cc uzbporno.com uzporn.pro
+    valoranthentai.net vazounudes.com velocityxfilms.com vid2porn.com videoamateur.cc
+    videobabes.club videocelebs.com videocelebs.net videocelebs.org videohive.net
+    videomanysex.com videomatureporntube.com videomonstr.com videoporno.cc videopornogay.xxx
+    videopornoitaliani.com videospornocolombiano.com videospornotrans.com videotxxx.com
+    videoupornia.com vidtube.tv vidway.com viewmature.com villagesexvideos3.com
+    vintagecuties.com viralchut.com viralthots.tv viralxxxporn.com viralxxxporn.net
+    viralxxxporn.tv vireopub.org virgingaysecrets.com vkusnyaha.com vkuvk.com vkuvk.net
+    voglioporno.cc voyeurmonkey.org voyeurmonkeyamateurs.com voyeurmonkeyvideos.com
+    vrbgay.com vrbtrans.com vrlatina.com vrpornlist.com vsexi.net w1mp.com wa9k.com
+    wankitnow.com wankoz.com watchersweb.com watchporn.co weliketosuck.com wetvibe.com
+    whornyfilms.com wickedsick.tv wifetube.xxx wild-gay-college-parties.com willie.nl
+    wmaf.me wrecked.tube x-tg.tube x-x-x.tube x1080hd.com xbondage.porn xerotica.com
+    xfemboy.com xgluz.com xhand.com xhentaitube.com xhomealone.com xisiso.com xlecx.com
+    xmegadrive.me xmissy.com xmoviesforyou.top xn--3dsq7teoyo9d.com xn--94qy09a6nz5ui.com
+    xn--porn-tqa.net xnxarb.com xnxxfr.com xnxxhindi.com xnxxxvideosxxx.com xorgasmo.com
+    xorgasmo.net xpaja.net xporn.tube xporno.pl xstream.cc xtok.cc xtorjack.cc xtorjack.me
+    xtvporn.com xv-ru.net xvideo.gratis xvideos-xxx.net xvideos.do xvideos10.blog
+    xvideos2.cc xvideosamadores.com xvideosbr.blog xvideoshd.tv xvideosonly.net
+    xvideosonly.vip xvideosprive.net xvids247.com xvix.eu xxthots.com xxx-galaxy.com
+    xxx-gay.club xxx-scifi.com xxxalien.com xxxalienbabes.com xxxaliengirls.com
+    xxxcinema.tube xxxculonas.net xxxdarkworld.com xxxdata.net xxxfashionmodels.com
+    xxxfetish.tube xxxfetishbabes.com xxxfetishstars.com xxxgalactic.com xxxgothgirls.com
+    xxxmaturesexporntube.com xxxmoviesonline.com xxxnu.com xxxpawn.xxx xxxperuana.com
+    xxxporner.com xxxpornstar.org xxxpornvideox.com xxxratedonline.com xxxsatanic.com
+    xxxsextube.tv xxxspacebabes.com xxxspacechicks.com xxxspacegirls.net xxxsylviasaint.com
+    xxxterror.com xxxvamp.com xxxvampire.com xxxvdo.org xxxvdo.vip xxxvideo.boo
+    xxxvideos.asia xxxvideos.blog xxxvideos.porn xxxwwwcom.com xxxx4k.com xxxx8k.com
+    xyi.mobi y3dfhentai.vip yesporn.cc yespornplease.xxx youperv.com yourlust.com
+    yourporndump.com youxxxtube.net yummyporntube.com zagruz.tv zenra.co zoompussy.com
+    """.split(),
 )
 
 MAX_GENERIC_HTML_BYTES = 2 * 1024 * 1024
+MAX_CONFIG_JSON_BYTES = 256 * 1024
+MIN_PROGRESSIVE_MEDIA_BYTES = 500 * 1024
 GENERIC_FALLBACK_TIMEOUT_S = 15.0
 _GENERIC_ERROR_READ_BYTES = 32 * 1024
 _GENERIC_READ_CHUNK_BYTES = 64 * 1024
+_ALLOWED_CONFIG_CONTENT_TYPES = frozenset({"application/json", "text/plain"})
 _FORBIDDEN_HOST_SUFFIXES = (".localhost", ".local", ".internal")
 _FORBIDDEN_HOSTNAMES = frozenset({"localhost", "metadata.google.internal", "metadata"})
 
@@ -1277,6 +1608,18 @@ def _kvs_decode_stdlib(video_url: str, license_code: str) -> str:
         gf_idx = urlparts.index("get_file")
         if gf_idx + 2 < len(urlparts):
             hash_idx = gf_idx + 2
+        if len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
+            for cand_idx in range(gf_idx + 1, min(len(urlparts), gf_idx + 5)):
+                seg = urlparts[cand_idx]
+                if len(seg) >= 32 and all(ch in "0123456789abcdefABCDEF" for ch in seg[:32]):
+                    hash_idx = cand_idx
+                    break
+    elif len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
+        for cand_idx in range(1, min(len(urlparts), 6)):
+            seg = urlparts[cand_idx]
+            if len(seg) >= 32 and all(ch in "0123456789abcdefABCDEF" for ch in seg[:32]):
+                hash_idx = cand_idx
+                break
     if len(urlparts) <= hash_idx or len(urlparts[hash_idx]) < 32:
         return raw
     license_values = [int(ch) for ch in lc]
@@ -1405,13 +1748,128 @@ _DEAN_PACKED_ARGS_RE = re.compile(
     re.DOTALL,
 )
 _PACKED_WORD_RE = re.compile(r"\b[0-9A-Za-z]+\b")
-_ATOB_CALL_RE = re.compile(r"""atob\s*\(\s*['"]([A-Za-z0-9+/=_-]{16,1024})['"]\s*\)""")
+_ATOB_CALL_RE = re.compile(r"""(?:atob|Base64\.decode)\s*\(\s*['"]([A-Za-z0-9+/=_-]{16,1024})['"]\s*\)""")
+_HEX_ESCAPE_STR_RE = re.compile(r"""['"]((?:\\x[0-9A-Fa-f]{2}|[A-Za-z0-9:/._?=&%+-]){16,2048})['"]""")
+_UNI_ESCAPE_STR_RE = re.compile(r"""['"]((?:\\u00[0-9A-Fa-f]{2}|[A-Za-z0-9:/._?=&%+-]){16,2048})['"]""")
+_RAW_HEX_URL_RE = re.compile(r"""['"](68747470(?:3[Aa]|733[Aa])[0-9A-Fa-f]{24,1024})['"]""")
+_JS_REV_JOIN_RE = re.compile(
+    r"""['"]([^'"\r\n]{16,1024})['"]\s*\.split\(\s*['"]['"]\s*\)\s*\.reverse\(\s*\)\s*\.join\(\s*['"]['"]\s*\)"""
+)
+_REV_CALL_RE = re.compile(r"""(?:strrev|reverse)\s*\(\s*['"]([^'"\r\n]{16,1024})['"]\s*\)""", re.IGNORECASE)
+_SPA_WINDOW_STATE_RE = re.compile(
+    r"""window\s*(?:\.\s*(?:__NUXT__|__INITIAL_STATE__|__PRELOADED_STATE__|__APP_STATE__)|\[\s*['"](?:__NUXT__|__INITIAL_STATE__|__PRELOADED_STATE__|__APP_STATE__)['"]\s*\])\s*=\s*\{""",
+    re.IGNORECASE,
+)
+_CONFIG_ENDPOINT_LITERAL_RE = re.compile(
+    r"""['"]((?:https?://[^'"\s<>]{4,512}|/)[^'"\s<>]{0,256}(?:/player/config|/player_config|/video_config|/get_video(?:\.php|\?)|/api/videos?/|/api/v\d+/videos?/|/ajax/video|/ajax/player|/embed/config)[^'"\s<>]{0,256})['"]""",
+    re.IGNORECASE,
+)
+_SKIP_CONFIG_PATH_RE = re.compile(
+    r"(?:/(?:login|signin|sign-in|logout|register|signup|auth|oauth|admin|upload|delete|account|billing|checkout|pay|ads?|vast|vpaid|analytics|telemetry|track)(?:/|\?|$))",
+    re.IGNORECASE,
+)
 _BASE62_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _MAX_PACKED_BLOCKS = 4
 _MAX_PACKED_BODY_LEN = 1200
 _MAX_PACKED_OUTPUT = 262_144
 _MAX_ATOB_HITS = 32
+_MAX_HEX_HITS = 24
+_MAX_REV_HITS = 24
 _MAX_IFRAME_CANDIDATES = 3
+_MAX_CONFIG_CANDIDATES = 1
+_MAX_SPA_JSON_BLOCKS = 4
+_MAX_SPA_JSON_BYTES = 512 * 1024
+_MAX_SPA_WALK_NODES = 400
+_MAX_SPA_WALK_DEPTH = 8
+_SPA_SKIP_KEYS = frozenset(
+    {
+        "advertising",
+        "vast",
+        "vpaid",
+        "adlist",
+        "vastoptions",
+        "ads",
+        "ima",
+        "related",
+        "recommendations",
+        "suggested",
+        "comments",
+        "analytics",
+        "telemetry",
+        "tracking",
+    }
+)
+_SPA_MEDIA_KEYS = frozenset(
+    {
+        "contenturl",
+        "content_url",
+        "videourl",
+        "video_url",
+        "hlsurl",
+        "hls_url",
+        "mp4url",
+        "mp4_url",
+        "webmurl",
+        "webm_url",
+        "streamurl",
+        "stream_url",
+        "mediaurl",
+        "media_url",
+        "playbackurl",
+        "playback_url",
+        "manifesturl",
+        "manifest_url",
+        "sourceurl",
+        "source_url",
+        "directurl",
+        "direct_url",
+        "downloadurl",
+        "download_url",
+        "file",
+        "src",
+        "url",
+        "hd_url",
+        "sd_url",
+        "hls",
+        "hls2",
+        "hls3",
+        "hls4",
+        "mp4",
+        "dash",
+        "playlist",
+    }
+)
+_SPA_EMBED_KEYS = frozenset(
+    {
+        "embedurl",
+        "embed_url",
+        "iframeurl",
+        "iframe_url",
+        "playerurl",
+        "player_url",
+    }
+)
+_SPA_CONFIG_KEYS = frozenset(
+    {
+        "configurl",
+        "config_url",
+        "playerconfigurl",
+        "player_config_url",
+    }
+)
+_SPA_SIZE_BYTE_KEYS = frozenset(
+    {
+        "filesize",
+        "file_size",
+        "filesizebytes",
+        "file_size_bytes",
+        "sizebytes",
+        "size_bytes",
+        "content_length",
+        "contentlength",
+        "bytes",
+    }
+)
 
 
 def _to_base_str(num: int, radix: int) -> str:
@@ -1425,9 +1883,11 @@ def _to_base_str(num: int, radix: int) -> str:
     return "".join(reversed(digits))
 
 
-def _unpack_dean_edwards_packed(page_html: str) -> list[str]:
+def _unpack_dean_edwards_packed(page_html: str, *, _depth: int = 0) -> list[str]:
     """Safely unpack bounded Dean Edwards `p,a,c,k,e,d` blocks via pure-stdlib token substitution."""
     out: list[str] = []
+    if _depth >= 2 or not page_html:
+        return out
     for m in _DEAN_PACKED_HEAD_RE.finditer(page_html):
         if len(out) >= _MAX_PACKED_BLOCKS:
             break
@@ -1475,11 +1935,16 @@ def _unpack_dean_edwards_packed(page_html: str) -> list[str]:
             unpacked = unpacked[:_MAX_PACKED_OUTPUT]
         unpacked = unpacked.replace(r"\/", "/").replace(r"\'", "'").replace(r'\"', '"')
         out.append(unpacked)
+        if _depth == 0 and len(out) < _MAX_PACKED_BLOCKS and "eval(" in unpacked:
+            for nested in _unpack_dean_edwards_packed(unpacked, _depth=1):
+                if len(out) >= _MAX_PACKED_BLOCKS:
+                    break
+                out.append(nested)
     return out
 
 
 def _extract_atob_media_urls(text: str) -> list[str]:
-    """Decode bounded `atob("...")` string literals that decode to clean HTTP(S) URLs."""
+    """Decode bounded `atob("...")` / `Base64.decode("...")` literals that yield clean HTTP(S) URLs."""
     urls: list[str] = []
     for idx, m in enumerate(_ATOB_CALL_RE.finditer(text)):
         if idx >= _MAX_ATOB_HITS:
@@ -1502,12 +1967,127 @@ def _extract_atob_media_urls(text: str) -> list[str]:
     return urls
 
 
+def _extract_hex_media_urls(text: str) -> list[str]:
+    """Decode bounded JS `\\xHH`, `\\u00HH`, and raw hex HTTP(S) media URL literals (zero eval)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    def _keep(decoded: str) -> None:
+        if len(urls) >= _MAX_HEX_HITS:
+            return
+        d = decoded.strip()
+        if d.startswith(("http://", "https://")) and d not in seen and len(d) <= 1024:
+            if any(ext in d.lower() for ext in (".m3u8", ".mpd", ".mp4", ".webm", ".m4v", "get_file")):
+                seen.add(d)
+                urls.append(d)
+
+    for m in _HEX_ESCAPE_STR_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        lit = m.group(1)
+        if lit.count(r"\x") < 6:
+            continue
+        try:
+            decoded = re.sub(r"\\x([0-9A-Fa-f]{2})", lambda hm: chr(int(hm.group(1), 16)), lit)
+        except ValueError:
+            continue
+        _keep(decoded)
+
+    for m in _UNI_ESCAPE_STR_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        lit = m.group(1)
+        if lit.count(r"\u00") < 6:
+            continue
+        try:
+            decoded = re.sub(r"\\u(00[0-9A-Fa-f]{2})", lambda hm: chr(int(hm.group(1), 16)), lit)
+        except ValueError:
+            continue
+        _keep(decoded)
+
+    for m in _RAW_HEX_URL_RE.finditer(text):
+        if len(urls) >= _MAX_HEX_HITS:
+            break
+        hex_str = m.group(1)
+        if len(hex_str) % 2 != 0:
+            continue
+        try:
+            decoded = bytes.fromhex(hex_str).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        _keep(decoded)
+
+    return urls
+
+
+def _extract_reversed_media_urls(text: str) -> list[str]:
+    """Decode bounded reversed-string URL literals (`.split('').reverse().join('')`, `strrev(...)`)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    for pat in (_JS_REV_JOIN_RE, _REV_CALL_RE):
+        for m in pat.finditer(text):
+            if len(urls) >= _MAX_REV_HITS:
+                return urls
+            cand = m.group(1)[::-1].strip()
+            if cand.startswith(("http://", "https://", "//")) and cand not in seen and len(cand) <= 1024:
+                seen.add(cand)
+                urls.append(cand)
+    return urls
+
+
+def is_decoy_media_size(raw_size: Any, *, is_manifest: bool = False) -> bool:
+    """Return True when metadata explicitly reports a progressive clip smaller than 500 KB."""
+    if is_manifest or isinstance(raw_size, bool) or raw_size is None:
+        return False
+    try:
+        size_int = int(raw_size)
+    except (TypeError, ValueError):
+        return False
+    return 0 < size_int < MIN_PROGRESSIVE_MEDIA_BYTES
+
+
+def _is_same_origin(base_url: str, cand_url: str) -> bool:
+    """Strict origin match (scheme, lowercased hostname, and effective port)."""
+    try:
+        b = urllib.parse.urlsplit(str(base_url or ""))
+        c = urllib.parse.urlsplit(str(cand_url or ""))
+    except ValueError:
+        return False
+    b_scheme = (b.scheme or "").lower()
+    c_scheme = (c.scheme or "").lower()
+    if b_scheme not in ("http", "https") or b_scheme != c_scheme:
+        return False
+    b_host = (b.hostname or "").strip().lower().rstrip(".")
+    c_host = (c.hostname or "").strip().lower().rstrip(".")
+    if not b_host or b_host != c_host:
+        return False
+    b_port = b.port or (443 if b_scheme == "https" else 80)
+    c_port = c.port or (443 if c_scheme == "https" else 80)
+    return b_port == c_port
+
+
+_PREVIEW_CONTAINER_RE = re.compile(
+    r"(?:^|[\s_-])(?:thumb_?vid(?:eo)?s?|thumb(?:s)?[-_](?:list|grid|block|card|item|video)|"
+    r"video[-_](?:thumb(?:s)?|preview)|hover[-_]video|preview[-_]video|"
+    r"related[-_]videos?|recommended[-_]videos?|suggested[-_]videos?|"
+    r"mediabook|teaser[-_]video|trailer[-_]video)(?:$|[\s_-])",
+    re.IGNORECASE,
+)
+_PREVIEW_CONTAINER_TAGS = frozenset({"div", "section", "article", "aside", "li", "a", "figure", "span"})
+
+
 class _Html5MediaParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.sources: list[dict[str, Any]] = []
         self.iframes: list[str] = []
+        self.srcdoc_blocks: list[str] = []
+        self.embed_urls: list[str] = []
+        self.microdata_videos: list[str] = []
+        self.microdata_duration: str = ""
         self.json_ld_blocks: list[str] = []
+        self.next_data_blocks: list[str] = []
+        self.config_urls: list[str] = []
         self.videojs_configs: list[str] = []
         self.og_title = ""
         self.og_thumb = ""
@@ -1515,62 +2095,173 @@ class _Html5MediaParser(HTMLParser):
         self.title_parts: list[str] = []
         self._in_title = False
         self._in_json_ld = False
+        self._in_next_data = False
         self._cur_ld: list[str] = []
+        self._cur_next: list[str] = []
+        self._cur_next_bytes = 0
+        self._preview_stack: list[tuple[str, bool]] = []
+        self._preview_depth = 0
+        self.saw_preview_tag = False
+
+    def _is_preview_attrs(self, ad: dict[str, str]) -> bool:
+        for attr_k in ("data-preview", "data-hover", "data-mediabook", "data-thumb-video"):
+            val = ad.get(attr_k, "").lower()
+            if val and val not in ("0", "false", "no"):
+                return True
+        cls_id = f"{ad.get('class', '')} {ad.get('id', '')}".strip()
+        if cls_id and _PREVIEW_CONTAINER_RE.search(cls_id):
+            return True
+        return False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
         ad = {k.lower(): (v or "").strip() for k, v in attrs}
+        if tag_l in _PREVIEW_CONTAINER_TAGS and len(self._preview_stack) < 256:
+            is_prev = self._is_preview_attrs(ad)
+            self._preview_stack.append((tag_l, is_prev))
+            if is_prev:
+                self._preview_depth += 1
         if tag_l == "title":
             self._in_title = True
         elif tag_l == "script":
             stype = ad.get("type", "").lower()
+            sid = ad.get("id", "")
             if "ld+json" in stype:
                 self._in_json_ld = True
                 self._cur_ld = []
+            elif sid == "__NEXT_DATA__" and len(self.next_data_blocks) < 2:
+                self._in_next_data = True
+                self._cur_next = []
+                self._cur_next_bytes = 0
         elif tag_l == "iframe":
             if len(self.iframes) < 12:
                 isrc = ad.get("src") or ad.get("data-src") or ad.get("data-lazy-src") or ""
                 if isrc and not isrc.lower().startswith(("about:", "javascript:", "data:", "blob:")):
                     self.iframes.append(isrc)
-        elif tag_l == "meta":
-            prop = (ad.get("property") or ad.get("name") or "").lower()
-            content = ad.get("content") or ""
-            if not content:
-                return
-            if prop == "og:title" and not self.og_title:
-                self.og_title = content
-            elif prop == "og:image" and not self.og_thumb:
-                self.og_thumb = content
-            elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
-                self.og_videos.append(content)
-        elif tag_l in ("video", "source"):
-            if tag_l == "video":
-                for cfg_attr in ("data-setup", "data-options"):
+            srcdoc = ad.get("srcdoc") or ""
+            if (
+                srcdoc
+                and self._preview_depth == 0
+                and len(self.srcdoc_blocks) < 4
+                and len(srcdoc) <= 131_072
+            ):
+                self.srcdoc_blocks.append(srcdoc)
+        elif tag_l in ("meta", "link"):
+            itemprop = ad.get("itemprop", "").lower()
+            val = ad.get("content") or (ad.get("href") if tag_l == "link" else "") or ""
+            if itemprop and val:
+                if itemprop == "contenturl" and len(self.microdata_videos) < 16:
+                    self.microdata_videos.append(val)
+                elif itemprop == "embedurl" and len(self.embed_urls) < 12:
+                    if not val.lower().startswith(("about:", "javascript:", "data:", "blob:")):
+                        self.embed_urls.append(val)
+                elif itemprop == "thumbnailurl" and not self.og_thumb and val.startswith(("http://", "https://")):
+                    self.og_thumb = val
+                elif itemprop == "name" and not self.og_title:
+                    self.og_title = val
+                elif itemprop == "duration" and not self.microdata_duration:
+                    self.microdata_duration = val
+            if tag_l == "meta":
+                prop = (ad.get("property") or ad.get("name") or "").lower()
+                content = ad.get("content") or ""
+                if not content:
+                    return
+                if prop == "og:title" and not self.og_title:
+                    self.og_title = content
+                elif prop == "og:image" and not self.og_thumb:
+                    self.og_thumb = content
+                elif prop in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
+                    self.og_videos.append(content)
+        elif tag_l in ("video", "video-js", "source", "div", "section", "main"):
+            for cfg_attr in ("data-config", "data-player-url", "data-video-config", "data-ajax-url"):
+                cval = ad.get(cfg_attr) or ""
+                if not cval:
+                    continue
+                if cval.startswith("{") and len(cval) <= 65536:
+                    self.videojs_configs.append(cval)
+                elif len(self.config_urls) < 8 and not cval.lower().startswith(("javascript:", "data:", "blob:")):
+                    self.config_urls.append(cval)
+            if tag_l in ("video", "video-js", "div"):
+                for cfg_attr in ("data-setup", "data-options", "data-plyr-config", "data-player-config", "data-mejsoptions"):
                     setup = ad.get(cfg_attr) or ""
                     if setup.startswith("{") and len(setup) <= 65536:
                         self.videojs_configs.append(setup)
+            in_preview = self._preview_depth > 0 or self._is_preview_attrs(ad)
+            if tag_l not in ("video", "video-js", "source"):
+                if len(self.sources) >= 24:
+                    return
+                div_src = (
+                    ad.get("data-video-url")
+                    or ad.get("data-video-source")
+                    or ad.get("data-hls")
+                    or ad.get("data-hls-url")
+                    or ad.get("data-m3u8")
+                    or ad.get("data-mp4")
+                    or ad.get("data-mp4-url")
+                    or ad.get("data-src-hd")
+                    or ad.get("data-src-sd")
+                    or ad.get("data-webm")
+                    or ad.get("data-stream")
+                    or ad.get("data-source")
+                    or ""
+                )
+                if not div_src and ad.get("data-url"):
+                    du = ad["data-url"].lower()
+                    if any(ext in du for ext in (".mp4", ".m3u8", ".mpd", ".webm", "get_file")):
+                        div_src = ad["data-url"]
+                if not div_src:
+                    return
+                if in_preview:
+                    self.saw_preview_tag = True
+                    return
+                self.sources.append(
+                    {
+                        "url": div_src,
+                        "type": ad.get("type", ""),
+                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "rank": 2,
+                        "label": (
+                            ad.get("data-res")
+                            or ad.get("data-label")
+                            or ad.get("data-quality")
+                            or ad.get("data-height")
+                            or ""
+                        ),
+                    }
+                )
+                return
             src_type = ad.get("type", "")
             if src_type.lower().startswith("image/"):
                 return
-            if ad.get("data-preview") and ad.get("data-preview", "").lower() not in ("0", "false", "no"):
+            if in_preview:
+                self.saw_preview_tag = True
                 return
-            src = (
+            primary_src = (
                 ad.get("src")
                 or ad.get("data-src")
                 or ad.get("data-video-url")
+                or ad.get("data-video-source")
                 or ad.get("data-file")
                 or ad.get("data-mp4")
+                or ad.get("data-mp4-url")
                 or ad.get("data-hls")
+                or ad.get("data-hls-url")
+                or ad.get("data-m3u8")
+                or ad.get("data-src-hd")
+                or ad.get("data-src-sd")
                 or ad.get("data-webm")
-                or ad.get("data-video")
+                or ad.get("data-stream")
                 or ""
             )
+            src_rank = 2 if primary_src else 0
+            src = primary_src or ad.get("data-video") or ""
             if src:
                 self.sources.append(
                     {
                         "url": src,
                         "type": src_type,
-                        "fluid_hd": "data-fluid-hd" in ad,
+                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "rank": src_rank,
                         "label": (
                             ad.get("label")
                             or ad.get("title")
@@ -1587,24 +2278,238 @@ class _Html5MediaParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         tag_l = tag.lower()
+        if tag_l in _PREVIEW_CONTAINER_TAGS and self._preview_stack:
+            for idx in range(len(self._preview_stack) - 1, -1, -1):
+                if self._preview_stack[idx][0] == tag_l:
+                    for _, was_prev in self._preview_stack[idx:]:
+                        if was_prev and self._preview_depth > 0:
+                            self._preview_depth -= 1
+                    del self._preview_stack[idx:]
+                    break
         if tag_l == "title":
             self._in_title = False
-        elif tag_l == "script" and self._in_json_ld:
-            self._in_json_ld = False
-            self.json_ld_blocks.append("".join(self._cur_ld))
-            self._cur_ld = []
+        elif tag_l == "script":
+            if self._in_json_ld:
+                self._in_json_ld = False
+                self.json_ld_blocks.append("".join(self._cur_ld))
+                self._cur_ld = []
+            elif self._in_next_data:
+                self._in_next_data = False
+                if self._cur_next_bytes <= _MAX_SPA_JSON_BYTES:
+                    self.next_data_blocks.append("".join(self._cur_next))
+                self._cur_next = []
+                self._cur_next_bytes = 0
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title_parts.append(data)
         elif self._in_json_ld:
             self._cur_ld.append(data)
+        elif self._in_next_data:
+            self._cur_next_bytes += len(data)
+            if self._cur_next_bytes <= _MAX_SPA_JSON_BYTES:
+                self._cur_next.append(data)
+
+
+def _extract_spa_script_json_blocks(page_html: str) -> list[str]:
+    """Extract bounded `window.__NUXT__` / `__INITIAL_STATE__` / `__PRELOADED_STATE__` object literals."""
+    blocks: list[str] = []
+    for m in _SPA_WINDOW_STATE_RE.finditer(page_html):
+        if len(blocks) >= _MAX_SPA_JSON_BLOCKS:
+            break
+        chunk = _extract_balanced_obj(page_html, m.end() - 1, max_len=_MAX_SPA_JSON_BYTES)
+        if chunk:
+            blocks.append(chunk)
+    return blocks
+
+
+def _collect_subtree_urls(obj: Any, out: set[str], *, max_nodes: int = 64, max_depth: int = 4) -> None:
+    """Bounded helper to record URLs under skipped ad/decoy JSON subtrees so regex fallbacks ignore them."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    seen = 0
+    while stack and seen < max_nodes:
+        cur, depth = stack.pop()
+        seen += 1
+        if isinstance(cur, str):
+            sv = cur.strip()
+            if sv.startswith(("http://", "https://", "//", "/")):
+                out.add(sv)
+        elif isinstance(cur, dict) and depth < max_depth:
+            for val in cur.values():
+                if isinstance(val, (str, dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(cur, list) and depth < max_depth:
+            for item in cur[:32]:
+                if isinstance(item, (str, dict, list)):
+                    stack.append((item, depth + 1))
+
+
+def _walk_json_media_and_embeds(
+    obj: Any,
+    *,
+    max_nodes: int = _MAX_SPA_WALK_NODES,
+    max_depth: int = _MAX_SPA_WALK_DEPTH,
+    rejected_urls: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[str], dict[str, Any]]:
+    """Iteratively walk bounded JSON state to collect playable media URLs, embed URLs, and config endpoints."""
+    media_items: list[dict[str, Any]] = []
+    embed_urls: list[str] = []
+    config_urls: list[str] = []
+    meta: dict[str, Any] = {}
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    visited = 0
+    seen_media: set[str] = set()
+    seen_embed: set[str] = set()
+    seen_cfg: set[str] = set()
+
+    while stack and visited < max_nodes:
+        node, depth = stack.pop()
+        visited += 1
+        if depth > max_depth:
+            continue
+        if isinstance(node, list):
+            for item in reversed(node[:64]):
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+        elif isinstance(node, dict):
+            mime = str(node.get("type") or node.get("encodingFormat") or node.get("mimeType") or node.get("mimetype") or "")
+            label = str(node.get("label") or node.get("quality") or node.get("res") or "")
+            height = _safe_height_int(node.get("height"))
+            raw_filesize: Any = None
+            for skey, sval in node.items():
+                if str(skey).lower() in _SPA_SIZE_BYTE_KEYS:
+                    raw_filesize = sval
+                    break
+            if not meta.get("title") and isinstance(node.get("name"), str) and "video" in str(node.get("@type") or "").lower():
+                meta["title"] = node["name"].strip()
+            for k, v in node.items():
+                kl = str(k).lower()
+                if kl in _SPA_SKIP_KEYS:
+                    if rejected_urls is not None:
+                        _collect_subtree_urls(v, rejected_urls)
+                    continue
+                if isinstance(v, str):
+                    sv = v.strip()
+                    if not sv or len(sv) > 2048:
+                        continue
+                    if kl in _SPA_CONFIG_KEYS and len(config_urls) < 4 and sv not in seen_cfg:
+                        seen_cfg.add(sv)
+                        config_urls.append(sv)
+                        continue
+                    if kl in _SPA_EMBED_KEYS and len(embed_urls) < 12 and sv not in seen_embed:
+                        if sv.startswith(("http://", "https://", "//", "/")):
+                            seen_embed.add(sv)
+                            embed_urls.append(sv)
+                        continue
+                    if kl in _SPA_MEDIA_KEYS and sv not in seen_media:
+                        if sv.startswith(("http://", "https://", "//", "/")):
+                            low = sv.lower()
+                            is_manifest = ".m3u8" in low or ".mpd" in low or "mpegurl" in mime.lower() or "dash+xml" in mime.lower()
+                            if not (
+                                is_manifest
+                                or any(ext in low for ext in (".mp4", ".webm", ".m4v", ".mov", "get_file"))
+                                or mime.lower().startswith("video/")
+                            ):
+                                continue
+                            if is_decoy_media_size(raw_filesize, is_manifest=is_manifest):
+                                if rejected_urls is not None:
+                                    rejected_urls.add(sv)
+                                continue
+                            seen_media.add(sv)
+                            media_items.append(
+                                {
+                                    "url": sv,
+                                    "mime": mime,
+                                    "label": label,
+                                    "height": height,
+                                    "source_rank": 2 if kl not in ("url", "file", "src") else 1,
+                                }
+                            )
+                elif isinstance(v, (dict, list)) and depth < max_depth:
+                    stack.append((v, depth + 1))
+    return media_items, embed_urls, config_urls, meta
+
+
+def _iter_json_ld_video_nodes(blocks: list[str], *, max_nodes: int = 80, max_depth: int = 3) -> list[dict[str, Any]]:
+    """Bounded iterative walker finding schema.org VideoObject nodes in JSON-LD blocks."""
+    out: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    stack: list[tuple[Any, int]] = []
+    for block in blocks[:8]:
+        try:
+            obj = json.loads(block)
+        except ValueError:
+            continue
+        stack.append((obj, 0))
+    visited = 0
+    while stack and visited < max_nodes:
+        cur, depth = stack.pop()
+        visited += 1
+        if id(cur) in seen_ids:
+            continue
+        seen_ids.add(id(cur))
+        if isinstance(cur, list):
+            for item in reversed(cur[:32]):
+                if isinstance(item, (dict, list)) and depth <= max_depth:
+                    stack.append((item, depth))
+        elif isinstance(cur, dict):
+            tval = str(cur.get("@type") or "").lower()
+            if "video" in tval:
+                out.append(cur)
+            if depth < max_depth:
+                for nested_k in ("@graph", "mainEntity", "video", "subjectOf", "hasPart", "itemListElement"):
+                    nval = cur.get(nested_k)
+                    if isinstance(nval, (dict, list)):
+                        stack.append((nval, depth + 1))
+    return out
+
+
+def _collect_json_ld_embed_urls(parser: _Html5MediaParser) -> list[str]:
+    embeds: list[str] = []
+    for node in _iter_json_ld_video_nodes(parser.json_ld_blocks):
+        eu = node.get("embedUrl")
+        if isinstance(eu, str) and eu.strip():
+            embeds.append(eu.strip())
+    return embeds
+
+
+def _collect_spa_state(
+    page_html: str,
+    parser: _Html5MediaParser,
+    *,
+    rejected_urls: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[str], list[str], dict[str, Any]]:
+    """Collect bounded SPA media items, embed URLs, config endpoints, and raw JS-literal state chunks."""
+    media_items: list[dict[str, Any]] = []
+    embed_urls: list[str] = []
+    config_urls: list[str] = []
+    raw_js_chunks: list[str] = []
+    meta: dict[str, Any] = {}
+
+    all_blocks = [*parser.next_data_blocks, *_extract_spa_script_json_blocks(page_html)]
+    for blk in all_blocks[: _MAX_SPA_JSON_BLOCKS + 2]:
+        try:
+            parsed = json.loads(blk)
+        except ValueError:
+            raw_js_chunks.append(blk)
+            continue
+        m_items, e_urls, c_urls, m_meta = _walk_json_media_and_embeds(
+            parsed,
+            rejected_urls=rejected_urls,
+        )
+        media_items.extend(m_items)
+        embed_urls.extend(e_urls)
+        config_urls.extend(c_urls)
+        for mk, mv in m_meta.items():
+            if mv and not meta.get(mk):
+                meta[mk] = mv
+    return media_items, embed_urls, config_urls, raw_js_chunks, meta
 
 
 _PREVIEW_MEDIA_URL_RE = re.compile(
-    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|trailer|trailers|teaser|teasers|storyboard|storyboards|sprites)/|heatmap_preview|"
-    r"/(?:preview|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
-    r"[_-](?:preview|trailer|teaser)\d*p?\.(?:mp4|webm|m3u8)|"
+    r"(?:/(?:tmb|preview|previews|previewclips|heat-preview|vpreview|hover|mediabook|clip_thumb|thumb_?vid(?:eo)?s?|trailer|trailers|teaser|teasers|storyboard|storyboards|sprites)/|heatmap_preview|"
+    r"/(?:thumb(?:_?vid(?:eo)?s?|nail)?|mini[_-]?preview|preview(?:[_-](?:hover|clip|video))?|hover[_-](?:preview|video)|trailer|teaser)(?:[_-]video)?[_-]?\d*p?\.(?:mp4|webm|m3u8)|"
+    r"[_-](?:thumb[_-]?vid|preview(?:[_-]?(?:clip|hover))?|hover[_-]?preview|trailer|teaser)\d*p?\.(?:mp4|webm|m3u8)|"
     r"_pr\d+\.(?:mp4|webm|m3u8)|^https?://preview\.|"
     r"faphouse\.com/.*(?:trailer|preview)|cdn\.faphouse)",
     re.IGNORECASE,
@@ -1612,21 +2517,31 @@ _PREVIEW_MEDIA_URL_RE = re.compile(
 _AD_MEDIA_URL_RE = re.compile(
     r"(?:doubleclick\.net|googlesyndication\.com|exoclick\.com|exosrv\.com|realsrv\.com|"
     r"magsrv\.com|pemsrv\.com|twinrd(?:engine|cdn)\.com|adtng\.com|adsterra\.com|"
+    r"highperformanceformat\.com|profitabledisplaynetwork\.com|monetag\.com|a-ads\.com|"
+    r"ad-?maven\.com|galaksion\.com|richads\.com|bidvertiser\.com|onclkds\.com|"
+    r"revcontent\.com|mgid\.com|taboola\.com|outbrain\.com|growcdnssedge\.com|"
     r"popcash\.net|plugrush\.com|clickadu\.com|hilltopads\.com|propellerads\.com|"
     r"erosadvertising\.com|trafficjunky\.(?:net|com)|juicyads\.com|tsyndicate\.com|"
-    r"popads\.net|/(?:vast|vpaid|preroll|midroll|postroll|adserver|adtag)/)",
+    r"popads\.net|/(?:vast|vpaid|preroll|midroll|postroll|adserver|adtag|popunder|fakeplayer|decoy|advert)/|"
+    r"/(?:blank|empty|dummy|decoy|loading|removed|deleted|placeholder|novideo|no[_-]video|fake[_-]?player|preroll|midroll|postroll)\.(?:mp4|webm|m4v|mov|m3u8)|"
+    r"[/_-](?:popunder|fake[_-]?player|decoy|sample[_-]?ad)[/_.-])",
     re.IGNORECASE,
 )
 _SKIP_IFRAME_RE = re.compile(
     r"(?:doubleclick|googlesyndication|googletagmanager|recaptcha|hcaptcha|turnstile|"
     r"challenges\.cloudflare|exoclick|exosrv|realsrv|magsrv|pemsrv|twinrd|adtng|"
     r"trafficjunky|juicyads|tsyndicate|popads|adsterra|popcash|plugrush|clickadu|"
-    r"hilltopads|propellerads|erosadvertising|facebook\.com|twitter\.com|instagram\.com|"
+    r"hilltopads|propellerads|erosadvertising|monetag|ad-?maven|galaksion|richads|"
+    r"highperformanceformat|profitabledisplaynetwork|bidvertiser|onclkds|popunder|"
+    r"fakeplayer|clicktrack|facebook\.com|twitter\.com|instagram\.com|"
     r"disqus\.com|chaturbate|stripchat|bongacams|camsoda|livejasmin|myfreecams|"
     r"creative\.|banner|/ads?/|/spot/|/promo/)",
     re.IGNORECASE,
 )
-_EMBED_HINT_RE = re.compile(r"(?:/embed/|/embed\?|/player/|/e/|/v/\w)", re.IGNORECASE)
+_EMBED_HINT_RE = re.compile(
+    r"(?:/embed/|/embed\?|/embed\.php|/player/|/player\.php|/iframe/|/vplay/|/e/|/v/\w)",
+    re.IGNORECASE,
+)
 _KVS_VIDEO_ID_PATH_RE = re.compile(r"^/(?:[a-z]{2}/)?videos?/(\d{2,12})(?:/|$)", re.IGNORECASE)
 _EXPLICIT_RES_P_RE = re.compile(r"(?<!\d)(\d{3,4})p(?![A-Za-z0-9])", re.IGNORECASE)
 _LEAF_KNOWN_HEIGHT_RE = re.compile(
@@ -1634,7 +2549,7 @@ _LEAF_KNOWN_HEIGHT_RE = re.compile(
     re.IGNORECASE,
 )
 _KVS_VAR_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(video_(?:url|alt_url(?:_?\d+)?)(?:_hd)?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
+    r"""(?<![A-Za-z0-9_])(video_(?:hls_url|url\d*|alt_url(?:_?\d+)?)(?:_(?:hd|sd|fhd|4k|hls|\d{3,4}p))?)['"]?\s*[:=]\s*['"]([^'"]+)['"]"""
 )
 _KVS_BLOCK_INIT_RE = re.compile(
     r"""(?:kt_player\s*\([^)]*?,\s*|var\s+(?:flashvars|kvs_player)\s*=\s*|window\.(?:flashvars|kvs_player)\s*=\s*)\{""",
@@ -1642,18 +2557,29 @@ _KVS_BLOCK_INIT_RE = re.compile(
 )
 _JW_SETUP_RE = re.compile(r"""jwplayer\s*\([^)]{0,120}\)\s*\.setup\s*\(\s*\{""", re.IGNORECASE)
 _FLUID_INIT_RE = re.compile(r"""fluidPlayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
-_VIDEOJS_INIT_RE = re.compile(r"""videojs\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_VIDEOJS_INIT_RE = re.compile(r"""videojs(?:\.getPlayer)?\s*\([^,)]+,\s*\{""", re.IGNORECASE)
 _CLAPPR_INIT_RE = re.compile(r"""Clappr\.Player\s*\(\s*\{""", re.IGNORECASE)
 _DPLAYER_INIT_RE = re.compile(r"""new\s+DPlayer\s*\(\s*\{""", re.IGNORECASE)
 _ARTPLAYER_INIT_RE = re.compile(r"""new\s+Artplayer\s*\(\s*\{""", re.IGNORECASE)
 _FLOWPLAYER_INIT_RE = re.compile(r"""flowplayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_MEJS_INIT_RE = re.compile(r"""new\s+MediaElementPlayer\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_PLYR_INIT_RE = re.compile(r"""new\s+Plyr\s*\([^,)]+,\s*\{""", re.IGNORECASE)
+_PLYR_SOURCE_RE = re.compile(r"""\.source\s*=\s*\{""", re.IGNORECASE)
+_HLS_LOAD_SOURCE_RE = re.compile(
+    r"""loadSource\s*\(\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]\s*\)""",
+    re.IGNORECASE,
+)
+_PLAYER_SRC_CALL_RE = re.compile(
+    r"""\.src\s*\(\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]\s*\)""",
+    re.IGNORECASE,
+)
 _CMS_MEDIA_ASSIGN_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|src_hd|src_sd|source_url|video_hd|video_sd|webm_url|file_hd|file_sd)['"]?\s*[:=]\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024})['"]""",
+    r"""(?<![A-Za-z0-9_])(mp4_url(?:_hd|_sd)?|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|src_hd|src_sd|src_(?:1080|720|480|360)p|source_url|source_mp4|video_hd|video_sd|video_mp4|video_webm|video_file|file_url|file_hd|file_sd|file_(?:1080|720|480|360)p|video_(?:1080|720|480|360|240)p|video_fhd|video_4k|webm_url|m3u8_url|dash_url|mpd_url|hls_src|hls_playlist|playlist_url|mp4_hd|mp4_sd|html5_src|vsrc|videoSrc|hls[234]|direct_url|play_url|video_src)['"]?\s*[:=]\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_SOURCE_OBJ_RE = re.compile(r"\{[^{}]{10,1200}\}")
 _PLAYER_URL_FIELD_RE = re.compile(
-    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|media_url|contentUrl)['"]?\s*:\s*['"]((?:https?:|/)[^'"]{4,1024})['"]""",
+    r"""['"]?(?:file|src|url|video_url|mp4_url|videoUrl|hlsUrl|hd_url|sd_url|hq_url|lq_url|stream_url|streamUrl|media_url|contentUrl|m3u8_url|dash_url|mpd_url|video_file|file_url|source_mp4|hls_src|hls[234]?|backup|direct_url|download_url|play_url|video_src|videoSrc)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"]{4,1024})['"]""",
     re.IGNORECASE,
 )
 _PLAYER_TYPE_FIELD_RE = re.compile(r"""['"]?type['"]?\s*:\s*['"]([^'"]{2,64})['"]""", re.IGNORECASE)
@@ -1666,14 +2592,20 @@ _PLAYER_SIZE_FIELD_RE = re.compile(
     re.IGNORECASE,
 )
 _PLAYER_AD_KEY_RE = re.compile(
-    r"""['"]?(?:vast|vpaid|adtag|ad_url|ad_video|preroll|midroll|postroll)['"]?\s*:""",
+    r"""['"]?(?:vast|vpaid|adtag|ad_url|ad_video|preroll|midroll|postroll|popunder)['"]?\s*:""",
     re.IGNORECASE,
 )
 _DIRECT_MEDIA_LITERAL_RE = re.compile(
     r"""['"](https?:(?://|\\\/\\\/)(?:[^'"\s<>\\]|\\/)+\.(?:m3u8|mpd|mp4|webm)(?:\?(?:[^'"\s<>\\]|\\/)*)?)['"]""",
     re.IGNORECASE,
 )
-_CMS_HIGH_RANK_KEYS = frozenset({"hd_url", "src_hd", "video_hd", "file_hd", "hq_url"})
+_CMS_HIGH_RANK_KEYS = frozenset(
+    {
+        "hd_url", "src_hd", "video_hd", "file_hd", "hq_url", "mp4_hd",
+        "mp4_url_hd", "video_1080p", "video_fhd", "video_4k", "file_1080p",
+        "src_1080p", "hls4", "hls2",
+    }
+)
 
 
 def _is_preview_media_url(url: str) -> bool:
@@ -1683,6 +2615,48 @@ def _is_preview_media_url(url: str) -> bool:
 
 def _is_ad_media_url(url: str) -> bool:
     return bool(_AD_MEDIA_URL_RE.search(str(url or "")))
+
+
+def extract_player_config_endpoints(
+    page_html: str,
+    page_url: str,
+    *,
+    max_endpoints: int = _MAX_CONFIG_CANDIDATES,
+) -> list[str]:
+    """Return bounded, SSRF-validated, strictly same-origin JSON/AJAX player-config URLs."""
+    parser = _Html5MediaParser()
+    parser.feed(page_html)
+    parser.close()
+
+    _, spa_embeds, spa_configs, _, _ = _collect_spa_state(page_html, parser)
+    del spa_embeds
+    raw_cands: list[str] = [*parser.config_urls, *spa_configs]
+    for m in _CONFIG_ENDPOINT_LITERAL_RE.finditer(page_html):
+        if len(raw_cands) >= 16:
+            break
+        raw_cands.append(m.group(1))
+
+    out: list[str] = []
+    seen: set[str] = {page_url}
+    limit = max(1, min(_MAX_CONFIG_CANDIDATES, int(max_endpoints)))
+    for raw_u in raw_cands:
+        u = _unescape_html_url(str(raw_u or "")).strip().replace(r"\/", "/")
+        if not u or u.lower().startswith(("about:", "javascript:", "data:", "blob:", "{")):
+            continue
+        full_u = urllib.parse.urljoin(page_url, u)
+        try:
+            full_u, _ = _validate_public_http_url(full_u)
+        except PermissionError:
+            continue
+        if full_u in seen or not _is_same_origin(page_url, full_u):
+            continue
+        if _SKIP_CONFIG_PATH_RE.search(full_u) or _AD_MEDIA_URL_RE.search(full_u) or _SKIP_IFRAME_RE.search(full_u):
+            continue
+        seen.add(full_u)
+        out.append(full_u)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def extract_embed_iframe_candidates(
@@ -1726,6 +2700,16 @@ def extract_embed_iframe_candidates(
 
     for iframe_src in parser.iframes:
         _consider(iframe_src, 2)
+
+    for md_embed in parser.embed_urls:
+        _consider(md_embed, 2)
+
+    for ld_embed in _collect_json_ld_embed_urls(parser):
+        _consider(ld_embed, 2)
+
+    _, spa_embeds, _, _, _ = _collect_spa_state(page_html, parser)
+    for sp_embed in spa_embeds:
+        _consider(sp_embed, 2)
 
     # Automatic KVS /embed/<id> fallback when watch page wraps or hides flashvars.
     m_kvs = _KVS_VIDEO_ID_PATH_RE.match(parsed_page.path or "")
@@ -1777,6 +2761,8 @@ def _safe_height_int(raw: Any) -> int:
 def _extract_html5_or_kvs_detail(
     page_html: str,
     page_url: str,
+    *,
+    _allow_srcdoc: bool = True,
 ) -> tuple[dict[str, Any], PermissionError | None, bool]:
     """Extract playable public media URLs, recording any SSRF block and preview-only hit."""
     parser = _Html5MediaParser()
@@ -1789,6 +2775,7 @@ def _extract_html5_or_kvs_detail(
     formats: list[dict[str, Any]] = []
     rank_by_url: dict[str, int] = {}
     seen_urls: set[str] = set()
+    rejected_spa_urls: set[str] = set()
     blocked_ssrf: PermissionError | None = None
     saw_preview_media = False
     title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
@@ -1817,7 +2804,7 @@ def _extract_html5_or_kvs_detail(
             if blocked_ssrf is None:
                 blocked_ssrf = exc
             return
-        if _is_ad_media_url(full_u):
+        if full_u in rejected_spa_urls or _is_ad_media_url(full_u):
             return
         # Never treat thumbnail hover loops, teasers, trailers, or preview clips as full video sources.
         if _is_preview_media_url(full_u):
@@ -1864,15 +2851,20 @@ def _extract_html5_or_kvs_detail(
         rank_by_url[full_u] = eff_rank
 
     def _scan_kvs_block(block_text: str, default_lc: str) -> None:
-        m_blc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", block_text)
+        m_blc = re.search(r"""license_code\\?['"]?\s*\]?\s*[:=]\s*\\?['"]([^'"\\]+)\\?['"]""", block_text)
         eff_lc = m_blc.group(1) if m_blc else default_lc
         for m in _KVS_VAR_RE.finditer(block_text):
             key, raw_val = m.group(1), m.group(2)
-            if not raw_val or raw_val.startswith(("function/1", "#")) or raw_val in ("0", "1"):
+            norm_val = _unescape_html_url(raw_val).strip().replace(r"\/", "/")
+            if not norm_val or norm_val.startswith(("function/1", "#")) or norm_val in ("0", "1"):
                 continue
-            decoded = decode_kvs_url(raw_val, eff_lc) if raw_val.startswith("function/0/") else raw_val
+            decoded = decode_kvs_url(norm_val, eff_lc) if norm_val.startswith("function/0/") else norm_val
             text_m = re.search(rf"""(?<![A-Za-z0-9_]){re.escape(key)}_text['"]?\s*[:=]\s*['"]([^'"]+)['"]""", block_text)
             lbl = text_m.group(1) if text_m else ""
+            if not lbl:
+                m_kl = re.search(r"(?:_(\d{3,4}p)|_(4k))$", key, re.IGNORECASE)
+                if m_kl:
+                    lbl = "2160p" if m_kl.group(2) else m_kl.group(1)
             _add(decoded, label=lbl, source_rank=3)
 
     def _scan_player_config_chunk(chunk: str, *, skip_blocks: tuple[str, ...] = (), rank: int = 2) -> None:
@@ -1909,14 +2901,14 @@ def _extract_html5_or_kvs_detail(
                 source_rank=rank,
             )
         for dm in re.finditer(
-            r"""['"]?(?:source|url)['"]?\s*:\s*['"]((?:https?:|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]""",
+            r"""['"]?(?:source|url|file|src)['"]?\s*:\s*['"]((?:https?:(?://|\\\/\\\/)|//|/)[^'"\s<>]{4,1024}\.(?:mp4|m3u8|mpd|webm)(?:\?[^'"\s<>]*)?)['"]""",
             cleaned,
             re.IGNORECASE,
         ):
             _add(dm.group(1), source_rank=rank)
 
     # 1. KVS kt_player / kvs_player / flashvars blocks (ranked above JSON-LD/HTML5)
-    m_lc = re.search(r"""license_code['"]?\s*[:=]\s*['"]([^'"]+)['"]""", scan_corpus)
+    m_lc = re.search(r"""license_code\\?['"]?\s*\]?\s*[:=]\s*\\?['"]([^'"\\]+)\\?['"]""", scan_corpus)
     license_code = m_lc.group(1) if m_lc else ""
     for bm in _KVS_BLOCK_INIT_RE.finditer(scan_corpus):
         block = _extract_balanced_obj(scan_corpus, bm.end() - 1)
@@ -1924,60 +2916,54 @@ def _extract_html5_or_kvs_detail(
             _scan_kvs_block(block, license_code)
     _scan_kvs_block(scan_corpus, license_code)
 
-    # 2. JSON-LD VideoObject (contentUrl + encoding/associatedMedia + direct-media embedUrl)
-    for block in parser.json_ld_blocks:
-        try:
-            obj = json.loads(block)
-        except ValueError:
-            continue
-        objs = obj if isinstance(obj, list) else [obj]
-        for entry in objs:
-            if not isinstance(entry, dict):
-                continue
-            graph = entry.get("@graph")
-            candidates = list(graph) if isinstance(graph, list) else [entry]
-            for node in candidates:
-                if not isinstance(node, dict):
-                    continue
-                if "video" in str(node.get("@type") or "").lower():
-                    if node.get("contentUrl"):
-                        _add(str(node["contentUrl"]), source_rank=2)
-                    for media_key in ("encoding", "associatedMedia"):
-                        media_items = node.get(media_key)
-                        items = media_items if isinstance(media_items, list) else [media_items] if isinstance(media_items, dict) else []
-                        for item in items:
-                            if isinstance(item, dict) and item.get("contentUrl"):
-                                _add(
-                                    str(item["contentUrl"]),
-                                    mime=str(item.get("encodingFormat") or ""),
-                                    height=_safe_height_int(item.get("height")),
-                                    source_rank=2,
-                                )
-                    if node.get("embedUrl"):
-                        _add(str(node["embedUrl"]), source_rank=1)
-                    if not title and node.get("name"):
-                        title = str(node["name"]).strip()
-                    if not thumb:
-                        tn = node.get("thumbnailUrl")
-                        if isinstance(tn, str) and tn.startswith(("http://", "https://")):
-                            thumb = tn
-                        elif isinstance(tn, list):
-                            for t_item in tn:
-                                if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
-                                    thumb = t_item
-                                    break
-                    if duration is None and isinstance(node.get("duration"), str):
-                        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
-                        if dm:
-                            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+    # 2. JSON-LD VideoObject (including nested @graph / mainEntity / video / hasPart / itemListElement)
+    for node in _iter_json_ld_video_nodes(parser.json_ld_blocks):
+        if node.get("contentUrl"):
+            _add(str(node["contentUrl"]), source_rank=2)
+        for media_key in ("encoding", "associatedMedia"):
+            media_items = node.get(media_key)
+            items = media_items if isinstance(media_items, list) else [media_items] if isinstance(media_items, dict) else []
+            for item in items:
+                if isinstance(item, dict) and item.get("contentUrl"):
+                    _add(
+                        str(item["contentUrl"]),
+                        mime=str(item.get("encodingFormat") or ""),
+                        height=_safe_height_int(item.get("height")),
+                        source_rank=2,
+                    )
+        if node.get("embedUrl"):
+            _add(str(node["embedUrl"]), source_rank=1)
+        if not title and node.get("name"):
+            title = str(node["name"]).strip()
+        if not thumb:
+            tn = node.get("thumbnailUrl")
+            if isinstance(tn, str) and tn.startswith(("http://", "https://")):
+                thumb = tn
+            elif isinstance(tn, list):
+                for t_item in tn:
+                    if isinstance(t_item, str) and t_item.startswith(("http://", "https://")):
+                        thumb = t_item
+                        break
+        if duration is None and isinstance(node.get("duration"), str):
+            dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", node["duration"].strip())
+            if dm:
+                duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
 
-    # 3. HTML5 <video> / <source> (FluidPlayer data-fluid-hd, Video.js data-setup, Plyr data-options)
+    # 2b. HTML Microdata (`<meta itemprop="contentUrl">` / `<link itemprop="contentUrl">`)
+    for md_vid in parser.microdata_videos:
+        _add(md_vid, source_rank=2)
+    if duration is None and parser.microdata_duration:
+        dm = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", parser.microdata_duration.strip())
+        if dm:
+            duration = float(int(dm.group(1) or 0) * 3600 + int(dm.group(2) or 0) * 60 + int(dm.group(3) or 0))
+
+    # 3. HTML5 <video> / <video-js> / <source> (FluidPlayer data-fluid-hd, Video.js data-setup, Plyr/MediaElement options)
     for src in parser.sources:
         _add(
             src["url"],
             label=src["label"],
             mime=src["type"],
-            source_rank=2,
+            source_rank=int(src.get("rank", 2)),
             hd_hint=bool(src.get("fluid_hd")),
         )
     for setup_json in parser.videojs_configs:
@@ -1995,8 +2981,43 @@ def _extract_html5_or_kvs_detail(
                         height=_safe_height_int(s_item.get("height") or s_item.get("size")),
                         source_rank=2,
                     )
+        elif isinstance(cfg, (dict, list)):
+            raw_rejected: set[str] = set()
+            m_items, _, _, _ = _walk_json_media_and_embeds(cfg, rejected_urls=raw_rejected)
+            for ru in raw_rejected:
+                rejected_spa_urls.add(urllib.parse.urljoin(page_url, _unescape_html_url(ru).strip().replace(r"\/", "/")))
+            for mi in m_items:
+                _add(
+                    mi["url"],
+                    label=mi["label"],
+                    mime=mi["mime"],
+                    height=mi["height"],
+                    source_rank=mi["source_rank"],
+                )
 
-    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer blocks
+    # 3b. Modern SPA JSON-state (`__NEXT_DATA__`, `window.__NUXT__`, `window.__INITIAL_STATE__`)
+    raw_spa_rejected: set[str] = set()
+    spa_media, _, _, spa_raw_chunks, spa_meta = _collect_spa_state(
+        page_html,
+        parser,
+        rejected_urls=raw_spa_rejected,
+    )
+    for ru in raw_spa_rejected:
+        rejected_spa_urls.add(urllib.parse.urljoin(page_url, _unescape_html_url(ru).strip().replace(r"\/", "/")))
+    if not title and spa_meta.get("title"):
+        title = str(spa_meta["title"])
+    for mi in spa_media:
+        _add(
+            mi["url"],
+            label=mi["label"],
+            mime=mi["mime"],
+            height=mi["height"],
+            source_rank=mi["source_rank"],
+        )
+    for raw_spa in spa_raw_chunks:
+        _scan_player_config_chunk(raw_spa, skip_blocks=tuple(_SPA_SKIP_KEYS), rank=2)
+
+    # 4. Bounded JWPlayer / FluidPlayer / Video.js / Clappr / DPlayer / Artplayer / Flowplayer / MediaElement / Plyr blocks
     for pat, skip_keys in (
         (_JW_SETUP_RE, ("advertising", "related", "tracks", "captions", "sharing")),
         (_FLUID_INIT_RE, ("vastOptions", "adList", "miniPlayer")),
@@ -2005,18 +3026,35 @@ def _extract_html5_or_kvs_detail(
         (_DPLAYER_INIT_RE, ("danmaku", "subtitle", "highlight")),
         (_ARTPLAYER_INIT_RE, ("subtitle", "thumbnails", "highlight", "plugins")),
         (_FLOWPLAYER_INIT_RE, ("ima", "ads", "vast", "analytics")),
+        (_MEJS_INIT_RE, ("ads", "vast", "features")),
+        (_PLYR_INIT_RE, ("ads", "previewThumbnails", "tracks")),
+        (_PLYR_SOURCE_RE, ("ads", "previewThumbnails", "tracks")),
     ):
         for bm in pat.finditer(scan_corpus):
             cfg_chunk = _extract_balanced_obj(scan_corpus, bm.end() - 1)
             if cfg_chunk:
                 _scan_player_config_chunk(cfg_chunk, skip_blocks=skip_keys, rank=3)
 
-    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, Plyr, etc.)
-    _scan_player_config_chunk(scan_corpus, skip_blocks=("vastOptions", "advertising", "adList"), rank=2)
+    # 4b. Direct `hls.loadSource(...)` and `player.src(...)` calls
+    for lm in _HLS_LOAD_SOURCE_RE.finditer(scan_corpus):
+        _add(lm.group(1), source_rank=3)
+    for sm in _PLAYER_SRC_CALL_RE.finditer(scan_corpus):
+        _add(sm.group(1), source_rank=3)
 
-    # 6. Bounded base64 `atob("...")` media URL literals (SSRF-validated inside _add)
+    # 5. Structured CMS / JS source objects (AVS, MechBunny, WP-Script, SmartCJ, TubeAce, AdultScriptPro, XFS, Plyr, etc.)
+    _scan_player_config_chunk(
+        scan_corpus,
+        skip_blocks=("vastOptions", "advertising", "adList", "related", "recommendations", "suggested"),
+        rank=2,
+    )
+
+    # 6. Bounded base64, hex-escaped, and reverse-string obfuscated media URL literals (SSRF-validated inside _add)
     for b64_url in _extract_atob_media_urls(scan_corpus):
         _add(b64_url, source_rank=2)
+    for hex_url in _extract_hex_media_urls(scan_corpus):
+        _add(hex_url, source_rank=2)
+    for rev_url in _extract_reversed_media_urls(scan_corpus):
+        _add(rev_url, source_rank=2)
 
     # 7. og:video meta tags (ranked below direct <source> / JSON-LD / KVS flashvars / player configs)
     for ogv in parser.og_videos:
@@ -2028,6 +3066,30 @@ def _extract_html5_or_kvs_detail(
         if "+" not in cand and "{" not in cand and not cand.lower().endswith((".jpg", ".png", ".webp")):
             _add(cand, source_rank=1)
 
+    # 9. Non-recursive bounded `<iframe srcdoc="...">` fallback (WP-Script FluidPlayer/DPlayer wrappers)
+    if _allow_srcdoc and parser.srcdoc_blocks and (not formats or max(rank_by_url.values(), default=0) <= 1):
+        for sd_html in parser.srcdoc_blocks[:4]:
+            sd_ext, sd_ssrf, sd_prev = _extract_html5_or_kvs_detail(sd_html, page_url, _allow_srcdoc=False)
+            if sd_ssrf is not None and blocked_ssrf is None:
+                blocked_ssrf = sd_ssrf
+            if sd_prev:
+                saw_preview_media = True
+            for sfmt in sd_ext.get("formats") or ():
+                if isinstance(sfmt, dict) and sfmt.get("url"):
+                    _add(
+                        str(sfmt["url"]),
+                        height=int(sfmt.get("height") or 0),
+                        source_rank=2,
+                    )
+            if not title and sd_ext.get("title"):
+                title = str(sd_ext["title"])
+            if not thumb and sd_ext.get("thumbnail"):
+                thumb = str(sd_ext["thumbnail"])
+            if duration is None and sd_ext.get("duration") is not None:
+                duration = sd_ext["duration"]
+            if formats:
+                break
+
     formats.sort(
         key=lambda f: (
             int(f.get("height") or 0),
@@ -2038,8 +3100,81 @@ def _extract_html5_or_kvs_detail(
     return (
         {"title": title[:200], "thumbnail": thumb, "duration": duration, "formats": formats},
         blocked_ssrf,
-        saw_preview_media and not formats,
+        (saw_preview_media or parser.saw_preview_tag) and not formats,
     )
+
+
+def _extract_from_config_response(
+    body_text: str,
+    config_url: str,
+    content_type_base: str,
+) -> tuple[dict[str, Any], PermissionError | None, bool, list[str]]:
+    """Extract media formats (and optional embed candidates) from a 1-hop same-origin JSON/text config body."""
+    embed_cands: list[str] = []
+    if content_type_base == "application/json" or body_text.lstrip().startswith(("{", "[")):
+        try:
+            payload = json.loads(body_text)
+        except ValueError:
+            payload = None
+        if payload is not None:
+            m_items, e_urls, _, meta = _walk_json_media_and_embeds(payload)
+            embed_cands.extend(e_urls)
+            formats: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            blocked_ssrf: PermissionError | None = None
+            saw_preview = False
+            for mi in m_items:
+                u = _unescape_html_url(str(mi["url"] or "")).strip().replace(r"\/", "/")
+                full_u = urllib.parse.urljoin(config_url, u)
+                try:
+                    full_u, _ = _validate_public_http_url(full_u)
+                except PermissionError as exc:
+                    if blocked_ssrf is None:
+                        blocked_ssrf = exc
+                    continue
+                if _is_ad_media_url(full_u):
+                    continue
+                if _is_preview_media_url(full_u):
+                    saw_preview = True
+                    continue
+                if full_u in seen:
+                    continue
+                seen.add(full_u)
+                path_low = urllib.parse.urlsplit(full_u).path.lower()
+                mime = mi["mime"]
+                is_hls = path_low.endswith(".m3u8") or "mpegurl" in mime.lower()
+                is_mpd = path_low.endswith(".mpd") or "dash+xml" in mime.lower()
+                if not (is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low):
+                    continue
+                h = mi["height"] or _extract_height_from_label(mi["label"]) or _extract_height_from_url_path(path_low)
+                fmt: dict[str, Any] = {
+                    "url": full_u,
+                    "format_id": f"hls-{h}" if (is_hls and h) else "hls" if is_hls else f"mpd-{h}" if (is_mpd and h) else f"http-{h}" if h else f"http-{len(formats)}",
+                    "ext": "mp4" if (is_hls or is_mpd) else _ext_from_name(full_u, mime),
+                    "protocol": "m3u8_native" if is_hls else "http_dash_segments" if is_mpd else None,
+                }
+                if fmt["protocol"] is None:
+                    fmt.pop("protocol")
+                if h:
+                    fmt["height"] = h
+                formats.append(fmt)
+            formats.sort(key=lambda f: int(f.get("height") or 0))
+            return (
+                {"title": str(meta.get("title") or "")[:200], "thumbnail": "", "duration": None, "formats": formats},
+                blocked_ssrf,
+                saw_preview and not formats,
+                embed_cands,
+            )
+    if content_type_base == "text/plain" and any(ext in body_text.lower() for ext in (".m3u8", ".mpd", ".mp4", ".webm")):
+        bare_urls = re.findall(r"""https?://[^\s"'<>]{8,1024}""", body_text)[:16]
+        text_for_parse = (
+            body_text + "\n" + "\n".join(f'"{u}"' for u in bare_urls)
+            if bare_urls
+            else body_text
+        )
+        res, ssrf, prev = _extract_html5_or_kvs_detail(text_for_parse, config_url)
+        return res, ssrf, prev, embed_cands
+    return {"title": "", "thumbnail": "", "duration": None, "formats": []}, None, False, embed_cands
 
 
 def _extract_html5_or_kvs_with_ssrf(page_html: str, page_url: str) -> tuple[dict[str, Any], PermissionError | None]:
@@ -2850,8 +3985,7 @@ def _match_kvs_fallback_host(url: str) -> str | None:
 
 class KvsHtml5AdapterIE(InfoExtractor):
     IE_NAME = "kvs:html5"
-    _HOSTS_RE = "|".join(re.escape(d) for d in _KVS_FALLBACK_DOMAINS)
-    _VALID_URL = rf"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>{_HOSTS_RE})/(?P<path>.+)"
+    _VALID_URL = r"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/(?P<path>.+)"
 
     @classmethod
     def suitable(cls, url: str) -> bool:
@@ -2895,6 +4029,81 @@ class KvsHtml5AdapterIE(InfoExtractor):
         embed_title = extracted["title"]
         embed_thumb = extracted["thumbnail"]
         embed_dur = extracted["duration"]
+        if not extracted["formats"] and blocked_ssrf is None:
+            # Bounded 1-hop same-origin JSON/AJAX player-config resolution (max 1 request).
+            cfg_hdrs_req = (
+                {"User-Agent": ua, "Accept": "application/json, text/plain"}
+                if omit_referer
+                else {"User-Agent": ua, "Referer": final_url, "Accept": "application/json, text/plain"}
+            )
+            for cfg_url in extract_player_config_endpoints(page_html, final_url, max_endpoints=1):
+                try:
+                    cfg_url, cfg_host = _validate_public_http_url(cfg_url)
+                except PermissionError:
+                    break
+                if not _is_same_origin(final_url, cfg_url):
+                    break
+                try:
+                    use_handle = (
+                        callable(handle_fn)
+                        and "_download_webpage" not in self.__dict__
+                        and type(self)._download_webpage is InfoExtractor._download_webpage
+                    )
+                    if use_handle:
+                        cfg_body, cfg_urlh = handle_fn(
+                            cfg_url,
+                            cfg_url.rsplit("/", 1)[-1] or cfg_host,
+                            note=f"Fetching player config on {cfg_host}",
+                            headers=cfg_hdrs_req,
+                            fatal=False,
+                        )
+                        cfg_hdrs = {str(k).lower(): str(v) for k, v in dict(getattr(cfg_urlh, "headers", None) or {}).items()} if cfg_urlh is not None else {}
+                        cfg_final = str(getattr(cfg_urlh, "url", None) or cfg_url)
+                    else:
+                        cfg_body = self._download_webpage(
+                            cfg_url,
+                            cfg_url.rsplit("/", 1)[-1] or cfg_host,
+                            note=f"Fetching player config on {cfg_host}",
+                            headers=cfg_hdrs_req,
+                            fatal=False,
+                        )
+                        cfg_hdrs = {}
+                        cfg_final = cfg_url
+                except (ExtractorError, OSError, ValueError):
+                    break
+                if not cfg_body or len(cfg_body.encode("utf-8", errors="ignore")) > MAX_CONFIG_JSON_BYTES:
+                    break
+                try:
+                    cfg_final, cfg_fhost = _validate_public_http_url(cfg_final)
+                except PermissionError as exc:
+                    if blocked_ssrf is None:
+                        blocked_ssrf = exc
+                    break
+                if not _is_same_origin(final_url, cfg_final):
+                    break
+                cfg_ctype_base = cfg_hdrs.get("content-type", "").lower().split(";", 1)[0].strip()
+                if use_handle and cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                if not use_handle and cfg_ctype_base and cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                try:
+                    _check_js_wall(cfg_body, cfg_fhost, headers=cfg_hdrs)
+                except ExtractorError:
+                    break
+                c_ext, c_ssrf, c_prev, _ = _extract_from_config_response(cfg_body, cfg_final, cfg_ctype_base or "application/json")
+                if c_ext["formats"]:
+                    extracted = {
+                        "title": embed_title or c_ext["title"],
+                        "thumbnail": embed_thumb or c_ext["thumbnail"],
+                        "duration": embed_dur if embed_dur is not None else c_ext["duration"],
+                        "formats": c_ext["formats"],
+                    }
+                    break
+                if c_ssrf is not None and blocked_ssrf is None:
+                    blocked_ssrf = c_ssrf
+                if c_prev:
+                    saw_preview_only = True
+                break
         if not extracted["formats"] and blocked_ssrf is None:
             # Bounded 1-hop SSRF-guarded iframe / KVS /embed/<id> fallback (never recursive).
             embed_hdrs = {"User-Agent": ua} if omit_referer else {"User-Agent": ua, "Referer": final_url}
@@ -3218,6 +4427,75 @@ def extract_generic_kvs_html5(
 
     extracted, blocked_ssrf, saw_preview_only = _extract_html5_or_kvs_detail(page_html, final_url)
     raw_formats = extracted.get("formats") or []
+    if not raw_formats and blocked_ssrf is None:
+        # Bounded 1-hop same-origin JSON/AJAX player-config resolution (max 1 request).
+        cfg_hdrs_req = (
+            {"User-Agent": ua, "Accept": "application/json, text/plain"}
+            if omit_referer
+            else {"User-Agent": ua, "Referer": final_url, "Accept": "application/json, text/plain"}
+        )
+        for cfg_url in extract_player_config_endpoints(page_html, final_url, max_endpoints=1):
+            try:
+                cfg_url, cfg_host = _validate_public_http_url(cfg_url)
+            except PermissionError:
+                break
+            if not _is_same_origin(final_url, cfg_url):
+                break
+            cfg_resp = None
+            try:
+                cfg_req = Request(cfg_url, headers=cfg_hdrs_req, extensions={"timeout": eff_timeout})
+                cfg_resp = ydl.urlopen(cfg_req)
+                cfg_final = str(getattr(cfg_resp, "url", None) or cfg_url)
+                cfg_final, cfg_fhost = _validate_public_http_url(cfg_final)
+                if not _is_same_origin(final_url, cfg_final):
+                    break
+                cfg_resp_hdrs = dict(getattr(cfg_resp, "headers", None) or {})
+                cfg_hdr_low = {str(k).lower(): str(v) for k, v in cfg_resp_hdrs.items()}
+                cfg_ctype_full = cfg_hdr_low.get("content-type", "").lower()
+                cfg_ctype_base = cfg_ctype_full.split(";", 1)[0].strip()
+                _check_js_wall("", cfg_fhost, headers=cfg_hdr_low)
+                if cfg_ctype_base not in _ALLOWED_CONFIG_CONTENT_TYPES:
+                    break
+                cfg_cl = cfg_hdr_low.get("content-length", "").strip()
+                if cfg_cl.isdigit() and int(cfg_cl) > MAX_CONFIG_JSON_BYTES:
+                    break
+                cfg_bytes, cfg_exceeded = _read_bounded_response(cfg_resp, MAX_CONFIG_JSON_BYTES)
+                if cfg_exceeded:
+                    break
+            except PermissionError as exc:
+                if blocked_ssrf is None:
+                    blocked_ssrf = exc
+                break
+            except (YdlHTTPError, ExtractorError, OSError, ValueError):
+                break
+            finally:
+                if cfg_resp is not None:
+                    close_fn = getattr(cfg_resp, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except (OSError, ValueError):
+                            pass
+            cfg_text = _decode_html_bytes(cfg_bytes, cfg_ctype_full)
+            try:
+                _check_js_wall(cfg_text, cfg_fhost, headers=cfg_hdr_low)
+            except ExtractorError:
+                break
+            c_ext, c_ssrf, c_prev, _ = _extract_from_config_response(cfg_text, cfg_final, cfg_ctype_base)
+            if c_ext.get("formats"):
+                extracted = {
+                    "title": extracted.get("title") or c_ext.get("title") or "",
+                    "thumbnail": extracted.get("thumbnail") or c_ext.get("thumbnail") or "",
+                    "duration": extracted.get("duration") if extracted.get("duration") is not None else c_ext.get("duration"),
+                    "formats": c_ext["formats"],
+                }
+                raw_formats = extracted["formats"]
+                break
+            if c_ssrf is not None and blocked_ssrf is None:
+                blocked_ssrf = c_ssrf
+            if c_prev:
+                saw_preview_only = True
+            break
     if not raw_formats and blocked_ssrf is None:
         embed_hdrs = {"User-Agent": ua} if omit_referer else {"User-Agent": ua, "Referer": final_url}
         for cand_url in extract_embed_iframe_candidates(page_html, final_url, max_candidates=2):

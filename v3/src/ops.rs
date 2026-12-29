@@ -17,6 +17,11 @@ pub async fn snapshot(db: &State) -> Result<Queue> {
     let mut tx = db.local.readers.begin().await?;
     let h = wal::head(&mut tx).await?;
     let mut q = Queue::default();
+    q.presets = crate::railway::PRESETS
+        .into_iter()
+        .chain(["hevc720_10bit", "svtav1"])
+        .map(String::from)
+        .collect();
     q.revision = h.generation as u64;
     q.paused = h.control.paused;
     q.draining = h.control.draining;

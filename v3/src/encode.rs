@@ -1,6 +1,6 @@
 //! Workspaces are private per job. No user strings enter the filter graph.
 use crate::{
-    governor::{Governor, MIB, Video, Window, plan},
+    governor::{Governor, MIB, Video, Window, plan_with_preset},
     process::Group,
 };
 use anyhow::{Context, Result, ensure};
@@ -176,7 +176,15 @@ pub async fn execute_observed(
     };
     let s = gov.tick(Path::new("/sys/fs/cgroup"))?;
     ensure!(s.available >= 260 * MIB, "defer launch");
-    let p = plan(
+    let opts = options.unwrap_or(&Value::Null);
+    let railway = opts["railway"] == true && codec == "libsvtav1";
+    let hevc720 = codec == "libx265" && opts["railway_hevc"] == true && oh == 720;
+    let cpus = std::thread::available_parallelism()?.get() as u32;
+    let geometry = crate::railway::Geometry {
+        input: (w, h),
+        output: (ow, oh),
+    };
+    let p = plan_with_preset(
         s,
         &Video {
             codec: codec.into(),
@@ -184,10 +192,30 @@ pub async fn execute_observed(
             height: h,
             ow,
             oh,
-            deep: !matches!(source["pix_fmt"].as_str(), Some("yuv420p" | "nv12")),
-            cpus: std::thread::available_parallelism()?.get() as u32,
+            deep: railway
+                || hevc720
+                || !matches!(source["pix_fmt"].as_str(), Some("yuv420p" | "nv12")),
+            cpus,
         },
+        railway.then_some(8),
     );
+    let decoder = if hevc720
+        && r.crop.is_none()
+        && !r.logo
+        && !r.subtitles
+        && opts["subtitle_asset"].is_null()
+        && studio.as_ref().is_none_or(|p| p.video_filters().is_empty())
+    {
+        crate::railway::decoder(
+            source,
+            geometry,
+            &p,
+            cpus == 2 && s.limit <= 1024 * MIB,
+            r.crf,
+        )
+    } else {
+        2
+    };
     let mut c = command(dir, "ffmpeg");
     c.args([
         "-nostdin",
@@ -197,7 +225,7 @@ pub async fn execute_observed(
         "-filter_complex_threads",
         "1",
         "-threads",
-        "2",
+        &decoder.to_string(),
         "-i",
         "input",
     ]);
@@ -211,7 +239,13 @@ pub async fn execute_observed(
             c.args(["-af", &studio.audio_filters().join(","), "-b:a", "192k"]);
         }
     }
-    graph.push_str(&format!(",scale={ow}:{oh},setsar=1"));
+    if railway || hevc720 {
+        graph.push_str(&format!(
+            ",scale={ow}:{oh}:flags=lanczos,hqdn3d=1.2:1.2:4:4,setsar=1"
+        ))
+    } else {
+        graph.push_str(&format!(",scale={ow}:{oh},setsar=1"))
+    }
     if r.logo {
         c.args([
             "-protocol_whitelist",
@@ -278,7 +312,11 @@ pub async fn execute_observed(
     let audio = options
         .and_then(|o| o["audio_map"].as_u64())
         .map_or_else(|| "0:a?".to_owned(), |i| format!("0:a:{i}"));
-    graph.push_str(",format=yuv420p[v]");
+    graph.push_str(if railway || hevc720 || opts["native_av1"] == true {
+        ",format=yuv420p10le[v]"
+    } else {
+        ",format=yuv420p[v]"
+    });
     c.args([
         "-filter_complex",
         &graph,
@@ -291,13 +329,25 @@ pub async fn execute_observed(
         "-map_chapters",
         "-1",
         "-c:a",
-        "aac",
+        if railway && studio.as_ref().is_none_or(|p| p.audio_filters().is_empty()) {
+            "copy"
+        } else {
+            "aac"
+        },
         "-c:v",
         codec,
         "-preset",
-        if codec == "libsvtav1" { "10" } else { "fast" },
+        if railway {
+            "8"
+        } else if opts["native_av1"] == true {
+            "6"
+        } else if codec == "libsvtav1" {
+            "10"
+        } else {
+            "fast"
+        },
         "-threads",
-        &p.threads.to_string(),
+        &if railway { 2 } else { p.threads }.to_string(),
         "-crf",
         &r.crf.to_string(),
     ]);
@@ -305,11 +355,48 @@ pub async fn execute_observed(
         Codec::Hevc => c.args([
             "-x265-params",
             &format!(
-                "pools={}:frame-threads={}:rc-lookahead={}",
-                p.pools, p.frame_threads, p.lookahead
+                "pools={}:frame-threads={}:rc-lookahead={}{}",
+                p.pools,
+                p.frame_threads,
+                p.lookahead,
+                if hevc720 {
+                    ":aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
+                } else {
+                    ""
+                }
             ),
         ]),
         Codec::Avc => c.args(["-rc-lookahead", &p.lookahead.to_string()]),
+        Codec::Av1 if railway || opts["optional_probe"] == true || opts["native_av1"] == true => {
+            let root = Path::new("/sys/fs/cgroup");
+            let fresh = gov.tick(root)?;
+            let raw = fresh.limit.saturating_sub(
+                std::fs::read_to_string(root.join("memory.current"))?
+                    .trim()
+                    .parse::<u64>()?,
+            );
+            let lp = crate::railway::admission(
+                geometry,
+                source,
+                r.crf,
+                fresh,
+                raw,
+                if fresh.limit > 1024 * MIB {
+                    2
+                } else if h >= 2160 {
+                    cpus.min(2)
+                } else if p.tier == "BOOST" {
+                    2
+                } else {
+                    1
+                },
+                opts["optional_probe"] == true,
+            )?;
+            c.args([
+                "-svtav1-params",
+                &format!("lp={lp}:lookahead={}", p.lookahead.clamp(8, 10)),
+            ])
+        }
         Codec::Av1 => c.args([
             "-svtav1-params",
             &format!("lp={}:lookahead={}", p.threads, p.lookahead),
@@ -397,6 +484,27 @@ mod tests {
 /// Build a launcher from durable queue metadata. Only typed parameters survive.
 pub fn from_metadata(meta: &Value) -> Result<(Recipe, Value)> {
     let mut opts = meta["studio"].as_object().cloned().unwrap_or_default();
+    if let Some(index) = crate::railway::PRESETS
+        .iter()
+        .position(|name| meta["preset"] == *name)
+    {
+        opts.insert("railway".into(), json!(true));
+        opts.insert("codec".into(), json!("av1"));
+        opts.insert("height".into(), json!(720));
+        opts.entry("crf").or_insert(json!([40, 38][index]));
+    }
+    if meta["preset"] == "svtav1" {
+        opts.insert("native_av1".into(), json!(true));
+        opts.insert("codec".into(), json!("av1"));
+        opts.insert("height".into(), json!(8192));
+        opts.entry("crf").or_insert(json!(28));
+    }
+    if meta["preset"] == "hevc720_10bit" {
+        opts.insert("railway_hevc".into(), json!(true));
+        opts.insert("codec".into(), json!("hevc"));
+        opts.insert("height".into(), json!(720));
+        opts.entry("crf").or_insert(json!(26));
+    }
     if !meta["subtitle_asset"].is_null() {
         for key in ["subtitle_asset", "subtitle_mode"] {
             opts.insert(key.into(), meta[key].clone());

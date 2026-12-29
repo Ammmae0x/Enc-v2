@@ -205,12 +205,12 @@ for n, line in enumerate(source.splitlines(), 1):
 assert expected == counts, [
     (s, expected[s], n) for s, n in counts.items() if n != expected[s]
 ]
-assert len(routes) == 154 and len(policies) == 3774 and len(adapters) == 18
+assert len(routes) == 154 and len(policies) == 5639 and len(adapters) == 18
 summary = Counter(row["status"] for row in rows)
 artifact = dict(
     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
     release="BLOCKED",
-    wave7_registry_domains=len(policies),
+    wave9_registry_domains=len(policies),
     gates={
         "telegram": "PENDING_LIVE_VERIFICATION",
         "fedora42": "ENV_BLOCKED",

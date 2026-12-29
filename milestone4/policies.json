@@ -39,6 +39,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "13porno.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://13porno.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "17.live": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -269,6 +279,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "2005porn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://2005porn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "21porner.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://21porner.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "21sextury.cc": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -398,6 +428,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "44porno.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://44porno.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "44sex.com": {
   "concurrent_fragments": 6,
@@ -688,6 +728,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "admin.mcoctv.us": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "adrianachechik.xxx": {
   "concurrent_fragments": 6,
@@ -1049,6 +1099,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "aljazeera.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "all.electric.kitchen": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -1104,6 +1164,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://allmatureporn.tv/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "allpornhere.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://allpornhere.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -1199,6 +1269,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "alpenrammler.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://alpenrammler.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "alphaporno.com": {
   "concurrent_fragments": 6,
   "origin": "https://www.alphaporno.com",
@@ -1264,6 +1344,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://altyaziliporno.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "alyporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://alyporn.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -1374,6 +1464,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://amateurgalore.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "amateurgirlfriendporn.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://amateurgirlfriendporn.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -1799,6 +1899,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "analpetiteass.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://analpetiteass.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "analporn.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -2048,6 +2158,26 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "animehentaixhub.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://animehentaixhub.com",
+  "range_connections": 4,
+  "referer": "https://animehentaixhub.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
+ "animeporn.best": {
+  "concurrent_fragments": 6,
+  "origin": "https://animeporn.best",
+  "range_connections": 4,
+  "referer": "https://animeporn.best/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "animeporn.me": {
   "concurrent_fragments": 6,
@@ -2429,6 +2559,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
  },
+ "arabxn.watch": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://arabxn.watch/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "araby69.com": {
   "concurrent_fragments": 6,
   "origin": "https://araby69.com",
@@ -2528,6 +2668,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "arena.bawnet.io": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "arhiiv.err.ee": {
   "concurrent_fragments": 6,
@@ -2629,6 +2779,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier1_tube"
  },
+ "asex.nl": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://asex.nl/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "asharq.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "ashemaletv.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -2728,6 +2898,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "asiansgif.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://asiansgif.com",
+  "range_connections": 4,
+  "referer": "https://asiansgif.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "asianshemaletube.net": {
   "concurrent_fragments": 6,
@@ -3139,6 +3319,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "azeraseks.online": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://azeraseks.online/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "azerporn.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -3544,6 +3734,26 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://bbcuckold.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "bbwgfporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://bbwgfporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "bbwlesbianporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://bbwlesbianporn.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -4679,6 +4889,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
  },
+ "blackpornmovies.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://blackpornmovies.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "blackrawed.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -4849,6 +5069,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "bnt.bg": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "boafoda.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -4878,6 +5108,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "bodyxcapes.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://bodyxcapes.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "bog.watch": {
   "concurrent_fragments": 6,
@@ -5269,6 +5509,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "br.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "brasilhentai.club": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -5404,6 +5654,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://britishgrannyfuck.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "britishporn.site": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://britishporn.site/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -5588,6 +5848,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "bukkakefreeporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://bukkakefreeporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "bulkyoutube.com": {
   "concurrent_fragments": 6,
@@ -6099,6 +6369,16 @@
   "throttle_backoff_s": 2.0,
   "tier": "tier2_tube"
  },
+ "camara.leg.br": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "camboystube.net": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -6124,6 +6404,16 @@
   "origin": "https://camshows.tv",
   "range_connections": 4,
   "referer": "https://camshows.tv/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
+ "camstank.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://camstank.com",
+  "range_connections": 4,
+  "referer": "https://camstank.com/",
   "root_tier": "tier3_kvs",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -7219,6 +7509,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "ccma.cat": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "cctv.cntv.cn": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -7340,6 +7640,16 @@
   "tier": "tier4_social"
  },
  "cfnumerique.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "cgtn.com": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -7579,6 +7889,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "chubbyfreeporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://chubbyfreeporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "chzzk.naver.com": {
   "concurrent_fragments": 4,
   "origin": null,
@@ -7739,6 +8059,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "clitlickinglesbianporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://clitlickinglesbianporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "clubblue.xyz": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -7864,6 +8194,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://colombiancastingcouch.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "colonized.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://colonized.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -8229,6 +8569,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "cuckold.red": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://cuckold.red/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "cuckold69.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -8319,6 +8669,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "cultura.uol.com.br": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "cultureunplugged.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -8384,6 +8744,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://cumshotfreeporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "cumshotporntubez.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://cumshotporntubez.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -8849,6 +9219,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "deporno.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://deporno.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "derby.fm": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -9014,6 +9394,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://desinx.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "desipapa.cam": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://desipapa.cam/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -9529,6 +9919,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "dollface.video": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://dollface.video/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "domfap.net": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -9628,6 +10028,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "doublegif.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://doublegif.com",
+  "range_connections": 4,
+  "referer": "https://doublegif.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "dpfanatics.tube": {
   "concurrent_fragments": 6,
@@ -9999,6 +10409,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "ebc.com.br": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "ebony8.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -10014,6 +10434,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://ebonyassclips.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "ebonypornmovies.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://ebonypornmovies.org/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -10250,6 +10680,16 @@
   "tier": "tier4_social"
  },
  "eltrecetv.com.ar": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "emaratalyoum.com": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -10829,6 +11269,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "erotikaweb.hu": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://erotikaweb.hu/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "erotikaweb.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://erotikaweb.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "erotikkoleksiyon.com": {
   "concurrent_fragments": 6,
   "origin": "https://erotikkoleksiyon.com",
@@ -10868,6 +11328,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "ertflix.gr": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
  },
  "espertubo.eu": {
   "concurrent_fragments": 6,
@@ -10910,6 +11380,46 @@
   "tier": "tier4_social"
  },
  "eu.bbcollab.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "euronews.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "euronews.info": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "euronews.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "euronews.org": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -11159,6 +11669,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "fairytailporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fairytailporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "fak.xxx": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fak.xxx/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "falkmx.ddns.net": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -11364,6 +11894,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://fapello.pics/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "fapfans.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fapfans.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -12159,6 +12699,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "filmeporno.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://filmeporno.tv/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "filmepornohd.xxx": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -12177,6 +12727,16 @@
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 2.0,
+  "tier": "tier2_tube"
+ },
+ "filmepornox.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://filmepornox.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
  "filmesporno.blog": {
@@ -12204,6 +12764,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://filmesporno.com.br/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "filmesporno.net.br": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://filmesporno.net.br/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -12239,11 +12809,31 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "filmexxl.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://filmexxl.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "filmexxx.info": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
   "referer": "https://filmexxx.info/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "filmexxx.mobi": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://filmexxx.mobi/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -12449,6 +13039,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "fkbae.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fkbae.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "fkbae.to": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fkbae.to/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "flashyvideos.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -12599,6 +13209,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "footfetish.kim": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://footfetish.kim/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "footfetishdaily.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -12664,6 +13284,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://footjobaddict.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "footjobporntubez.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://footjobporntubez.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -13089,6 +13719,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "freeporn.us": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://freeporn.us/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "freeporn8.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -13234,6 +13874,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://freesexdoor.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "freesexonvideo.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://freesexonvideo.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -13494,6 +14144,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://ftmplus.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "fucked.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://fucked.tv/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -13818,6 +14478,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "fuyin.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
  },
  "fyptt.com": {
   "concurrent_fragments": 6,
@@ -14449,6 +15119,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gayfuror.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayfuror.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "gayguyporn.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayguyporn.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "gayguysfilm.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -14659,6 +15349,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gaymobilepornvideos.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gaymobilepornvideos.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "gaymoka.com": {
   "concurrent_fragments": 6,
   "origin": "https://gaymoka.com",
@@ -14759,6 +15459,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gayplace.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayplace.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "gayporn.de": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -14809,6 +15519,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gayporncartoon.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayporncartoon.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "gayporncorner.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -14834,6 +15554,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://gaypornforiphone.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "gaypornformobile.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gaypornformobile.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -14954,6 +15684,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://gayporntube.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "gayporntwink.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayporntwink.org/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -15104,6 +15844,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://gaysmovie.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "gaysource.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gaysource.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -15359,6 +16109,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gayxhub.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://gayxhub.com",
+  "range_connections": 4,
+  "referer": "https://gayxhub.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "gayxo.co": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -15408,6 +16168,26 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "gayxxxtube.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gayxxxtube.de/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "gayxxxworld.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://gayxxxworld.com",
+  "range_connections": 4,
+  "referer": "https://gayxxxworld.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "gayyouporn.net": {
   "concurrent_fragments": 6,
@@ -15704,6 +16484,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://girlesonly.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "girlfriendpornhd.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://girlfriendpornhd.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -16119,6 +16909,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "grandmaporn.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://grandmaporn.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "grannychannel.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -16279,6 +17079,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gratispornosites.nl": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gratispornosites.nl/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "gratiszeiger.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -16309,11 +17119,31 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "greekpornovideos.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://greekpornovideos.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "grigtube.com": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
   "referer": "https://grigtube.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "groupfreeporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://groupfreeporn.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -16369,6 +17199,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "gtsporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gtsporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "guiagaycolombia.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -16418,6 +17258,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "gymporn.top": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://gymporn.top/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "halloporno.com": {
   "concurrent_fragments": 6,
@@ -16909,6 +17759,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "hdpornh.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://hdpornh.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "hdpornhub.co": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -17284,6 +18144,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://hentai-vip.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "hentai.movie": {
+  "concurrent_fragments": 6,
+  "origin": "https://hentai.movie",
+  "range_connections": 4,
+  "referer": "https://hentai.movie/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -17684,6 +18554,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://hentaivideo.tube/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "hentaivideos.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://hentaivideos.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -18289,6 +19169,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "hornyraw.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://hornyraw.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "hornysharks.com": {
   "concurrent_fragments": 6,
   "origin": "https://hornysharks.com",
@@ -18298,6 +19188,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
+ },
+ "hornywombat.pro": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://hornywombat.pro/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "horriblevideos.com": {
   "concurrent_fragments": 6,
@@ -18669,11 +19569,31 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "hotwife.red": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://hotwife.red/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "hotxxxpics.net": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
   "referer": "https://hotxxxpics.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "house-porn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://house-porn.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -18894,6 +19814,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://igayporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "igayporn.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://igayporn.tv/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -19189,6 +20119,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "ingyenporno.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://ingyenporno.tv/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "inporn.com": {
   "concurrent_fragments": 6,
   "origin": "https://inporn.com",
@@ -19449,6 +20389,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
  },
+ "japanies.red": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://japanies.red/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "japanporn.tv": {
   "concurrent_fragments": 6,
   "origin": "https://japanporn.tv",
@@ -19488,6 +20438,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "javcalientexhub.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://javcalientexhub.com",
+  "range_connections": 4,
+  "referer": "https://javcalientexhub.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "javenglish.cc": {
   "concurrent_fragments": 6,
@@ -19569,11 +20529,31 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "javmix.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://javmix.com",
+  "range_connections": 4,
+  "referer": "https://javmix.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "javplayer.org": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
   "referer": "https://javplayer.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "javporn24.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://javporn24.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -19749,6 +20729,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "jerkporn.top": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://jerkporn.top/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "jeuxdesexeenligne.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -19908,6 +20898,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "jopaonline.mobi": {
+  "concurrent_fragments": 6,
+  "origin": "https://jopaonline.mobi",
+  "range_connections": 4,
+  "referer": "https://jopaonline.mobi/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
  },
  "josporn.net": {
   "concurrent_fragments": 6,
@@ -20118,6 +21118,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier5_filehost"
+ },
+ "kanaalxxx.nl": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://kanaalxxx.nl/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "kantotflix.ph": {
   "concurrent_fragments": 6,
@@ -20539,6 +21549,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "kosexy.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "kostenlosexxx.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -20769,6 +21789,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "latinagif.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://latinagif.com",
+  "range_connections": 4,
+  "referer": "https://latinagif.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "latinahomemade.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -20989,6 +22019,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "leighton.prcht.host": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "leitv.it": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -21014,6 +22054,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://lentaporno.me/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "lesb8.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://lesb8.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -21229,6 +22279,66 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "live.anna.nyc": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.beat-zentrale.de": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.bollenstreekomroep.nl": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.gmpclive.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.iolambc.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.junglekitten.nl": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "live.northwestw.in": {
   "concurrent_fragments": 4,
   "origin": null,
@@ -21249,7 +22359,37 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "live.omroepnet.nl": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "live.retrostrange.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.rokjok.fm": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "live.smittystream.com": {
   "concurrent_fragments": 4,
   "origin": null,
   "range_connections": 2,
@@ -21268,6 +22408,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "live.thegummiway.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "live.virtualabs.fr": {
   "concurrent_fragments": 6,
@@ -21288,6 +22438,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "liverobradio204.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "livestreamfails.com": {
   "concurrent_fragments": 6,
@@ -22099,6 +23259,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "mdr.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "mdstrm.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -22659,6 +23829,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "mengem.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://mengem.com",
+  "range_connections": 4,
+  "referer": "https://mengem.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "merci-la-police.fr": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -22969,6 +24149,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "milfxporn.net": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "milfxxxhq.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -23099,6 +24289,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "mixxxtv.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://mixxxtv.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "mlb.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -23128,6 +24328,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "mobilepartyporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://mobilepartyporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "mobporno.org": {
   "concurrent_fragments": 6,
@@ -23329,6 +24539,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "moozporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://moozporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "morehardporn.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -23408,6 +24628,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "moviepilot.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
  },
  "moviesneek.com": {
   "concurrent_fragments": 6,
@@ -24099,6 +25329,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "nenyda.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://nenyda.com",
+  "range_connections": 4,
+  "referer": "https://nenyda.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "neon.cybre.stream": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -24108,6 +25348,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "nepalisex.one": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://nepalisex.one/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "neporn.cc": {
   "concurrent_fragments": 6,
@@ -24239,6 +25489,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "nezyda.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://nezyda.com",
+  "range_connections": 4,
+  "referer": "https://nezyda.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "nfhsnetwork.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -24344,6 +25604,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://nobita.me/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "nochesporno.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://nochesporno.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -24549,6 +25819,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
  },
+ "nuderole.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://nuderole.com",
+  "range_connections": 4,
+  "referer": "https://nuderole.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "nudes7.com": {
   "concurrent_fragments": 6,
   "origin": "https://nudes7.com",
@@ -24658,6 +25938,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "nylonporntubez.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://nylonporntubez.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "nyltube.nylarea.com": {
   "concurrent_fragments": 6,
@@ -24784,6 +26074,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://ohsexfilm.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "oiporno.mobi": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://oiporno.mobi/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -25019,6 +26319,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "oneporn.mobi": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://oneporn.mobi/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "online.geyetv.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "only-brunettes.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -25119,6 +26439,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "onlynuas.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://onlynuas.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "onlypmv.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -25144,6 +26474,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://onlyteens.porn/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "onporno.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://onporno.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -25279,6 +26619,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "otcs.minuspoint.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "otomatikporno.org": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -25358,6 +26708,36 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
+ },
+ "owncast.leshkov.su": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "owncast.zalasur.media": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
+ "owncast3.zuidwest.cloud": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "oxygen.com": {
   "concurrent_fragments": 6,
@@ -28729,6 +30109,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "peertube.semweb.pro": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier5_filehost"
+ },
  "peertube.sensin.eu": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -30119,6 +31509,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pisulis.life": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pisulis.life/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pixeldrain.com": {
   "concurrent_fragments": 4,
   "origin": "https://pixeldrain.com",
@@ -30924,6 +32324,16 @@
   "origin": "https://pornaar.com",
   "range_connections": 4,
   "referer": "https://pornaar.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "pornafilm.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornafilm.de/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -32089,6 +33499,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pornmixer.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornmixer.org/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pornmonde.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -32539,6 +33959,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pornocalcinha.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornocalcinha.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pornocast.vip": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -32604,6 +34034,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://pornodoido.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "pornodom.top": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornodom.top/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -32684,6 +34124,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://pornofilmehd.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "pornofilmek.tv": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornofilmek.tv/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -33159,6 +34609,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pornopeak.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornopeak.net/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pornoperso.com": {
   "concurrent_fragments": 6,
   "origin": "https://pornoperso.com",
@@ -33274,6 +34734,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://pornoritze.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "pornorusi.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pornorusi.org/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -33929,6 +35399,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pornwitch.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://pornwitch.com",
+  "range_connections": 4,
+  "referer": "https://pornwitch.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pornwize.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -34229,6 +35709,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "povbj.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://povbj.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "povgay.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -34284,6 +35774,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://pregnant-porn-videos.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "premiumhd.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://premiumhd.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -34879,6 +36379,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "pussypornhd.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://pussypornhd.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "pvideo.cz": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -34928,6 +36438,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "qttube.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://qttube.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "qtube.qlyoung.net": {
   "concurrent_fragments": 6,
@@ -34984,6 +36504,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://r18hub.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "racktube.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://racktube.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -35659,6 +37189,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "retroflix.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "reverbnation.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -35714,6 +37254,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://ridtube.video/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "rimporn.top": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://rimporn.top/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -35868,6 +37418,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "rtv.opensalerno.it": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "rtve.es": {
   "concurrent_fragments": 6,
@@ -36119,6 +37679,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "rummp.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://rummp.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "runeclaw.net": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -36260,6 +37830,16 @@
   "tier": "tier3_kvs"
  },
  "rutube.ru": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "ruv.is": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -36639,6 +38219,46 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "sexalarab.me": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexalarab.me/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sexarab.art": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexarab.art/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sexarab.me": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexarab.me/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sexarab.vip": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexarab.vip/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "sexarbada.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -36754,6 +38374,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://sexfilmsnl.nl/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sexfilmy9.pl": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexfilmy9.pl/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -37019,6 +38649,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "sexpunt.nl": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexpunt.nl/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "sexsaoy.com": {
   "concurrent_fragments": 6,
   "origin": "https://sexsaoy.com",
@@ -37229,6 +38869,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "sexxxvampires.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sexxxvampires.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "sexy-egirls.com": {
   "concurrent_fragments": 6,
   "origin": "https://sexy-egirls.com",
@@ -37314,6 +38964,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://sexybluefilm.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sexybunny.cc": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -37709,6 +39369,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "sheridanmedia.tv": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "shesbed.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -37869,6 +39539,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "skynewsarabia.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "skyrim-porn.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -37914,6 +39594,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://slutload.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "sluts.kim": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://sluts.kim/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -38479,6 +40169,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "stream.cosigo.io": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "stream.cz": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -38508,6 +40208,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "stream.flash-radio.de": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "stream.gigaohm.bio": {
   "concurrent_fragments": 6,
@@ -38539,6 +40249,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "stream.ijmond360.it": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "stream.ilc.upd.edu.ph": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -38558,6 +40278,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "stream.kdlc.click": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "stream.litera.tools": {
   "concurrent_fragments": 6,
@@ -38609,6 +40339,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "stream.schwwaaa.net": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "stream.udk-berlin.de": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -38618,6 +40358,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "stream.unusualart.net": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "stream.uxd.uni-bamberg.de": {
   "concurrent_fragments": 6,
@@ -38659,6 +40409,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "streamlive.ntrx.top": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "streams.bitmovin.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -38678,6 +40438,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "streetmeatasia.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://streetmeatasia.com",
+  "range_connections": 4,
+  "referer": "https://streetmeatasia.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "streetvideos.com": {
   "concurrent_fragments": 6,
@@ -38999,11 +40769,31 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "szexbook.hu": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://szexbook.hu/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "szexfilmek.com": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
   "referer": "https://szexfilmek.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "szexvideok.me": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://szexvideok.me/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -39398,6 +41188,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "telebulbo.sinistraverso.org": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "telemundoarizona.com": {
   "concurrent_fragments": 6,
@@ -40409,6 +42209,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "trannygem.com": {
+  "concurrent_fragments": 6,
+  "origin": "https://trannygem.com",
+  "range_connections": 4,
+  "referer": "https://trannygem.com/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "trannyvideosxxx.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -40434,6 +42244,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://transevil.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "transexporno.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://transexporno.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -40519,6 +42339,26 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "transxxxtube.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://transxxxtube.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "transxxxtube.de": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://transxxxtube.de/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "trashyneverclassy.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -40590,6 +42430,16 @@
   "tier": "tier2_tube"
  },
  "trtcocuk.net.tr": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "trtworld.com": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -43779,6 +45629,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "tv.channel62online.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "tv.cuates.net": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -43889,6 +45749,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "tv.kittiwake-radio.eu": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "tv.kobold-cave.eu": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -43969,6 +45839,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "tv.nilustv.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "tv.nizika.tv": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -44018,6 +45898,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "tv.sleutelstad.nl": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "tv.sohu.com": {
   "concurrent_fragments": 6,
@@ -44099,6 +45989,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "tv2lorry.dk": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
  "tvanouvelles.ca": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -44110,6 +46010,16 @@
   "tier": "tier4_social"
  },
  "tvc.ru": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "tvcultura.com.br": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -44178,6 +46088,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "tvrestaurandovidas.ovalcast.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "twinkmovies.xxx": {
   "concurrent_fragments": 6,
@@ -44328,6 +46248,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "uflashporn.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://uflashporn.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "uiporn.com": {
   "concurrent_fragments": 6,
@@ -47459,6 +49389,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "video.lpam.be": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "video.lpb.org": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -47958,6 +49898,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "video.noderunnersradio.com": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "video.nomadische-erzaehlkunst.de": {
   "concurrent_fragments": 6,
@@ -51229,6 +53179,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "videosdesexo.com.br": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://videosdesexo.com.br/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "videospornocolombiano.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -52179,6 +54139,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "watch.chiptune.fm": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "watch.cloudflarestream.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -52389,6 +54359,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "watch.stevensonmediagroup.ca": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
+ },
  "watch.tacticaltech.org": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -52418,6 +54398,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
+ },
+ "watch.vapor.fm": {
+  "concurrent_fragments": 4,
+  "origin": null,
+  "range_connections": 2,
+  "referer": null,
+  "root_tier": "tier5_filehost",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 2.0,
+  "tier": "tier5_filehost"
  },
  "watch.weanimatethings.com": {
   "concurrent_fragments": 6,
@@ -52540,6 +54530,16 @@
   "tier": "tier2_tube"
  },
  "wave.rozhlas.cz": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier4_social",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier4_social"
+ },
+ "wdr.de": {
   "concurrent_fragments": 6,
   "origin": null,
   "range_connections": 4,
@@ -52764,6 +54764,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://wifetube.xxx/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "wifewantstoplay.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://wifewantstoplay.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -53048,6 +55058,16 @@
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
+ },
+ "xaoxoi.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xaoxoi.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
  },
  "xbabe.com": {
   "concurrent_fragments": 6,
@@ -54549,6 +56569,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "xvds.mobi": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xvds.mobi/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "xvideo.gratis": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -54909,6 +56939,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier3_kvs"
  },
+ "xxdesire.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xxdesire.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "xxhdvideos.com": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -55004,6 +57044,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://xxxaliengirls.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "xxxarab.org": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xxxarab.org/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -55659,6 +57709,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier2_tube"
  },
+ "xxxx.click": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xxxx.click/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
  "xxxx4k.com": {
   "concurrent_fragments": 6,
   "origin": "https://xxxx4k.com",
@@ -55704,6 +57764,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://xyi.mobi/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "xyzmilfs.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://xyzmilfs.com/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,
@@ -55909,6 +57979,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier1_tube"
  },
+ "youporngay.com": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": null,
+  "root_tier": "tier1_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier1_tube"
+ },
  "youpornos.tv": {
   "concurrent_fragments": 6,
   "origin": null,
@@ -56039,6 +58119,16 @@
   "throttle_backoff_s": 1.5,
   "tier": "tier4_social"
  },
+ "youxxxtube.de": {
+  "concurrent_fragments": 6,
+  "origin": "https://youxxxtube.de",
+  "range_connections": 4,
+  "referer": "https://youxxxtube.de/",
+  "root_tier": "tier3_kvs",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier3_kvs"
+ },
  "youxxxtube.net": {
   "concurrent_fragments": 6,
   "origin": "https://youxxxtube.net",
@@ -56114,6 +58204,16 @@
   "origin": null,
   "range_connections": 4,
   "referer": "https://yummyporntube.com/",
+  "root_tier": "tier2_tube",
+  "stall_timeout_s": 50.0,
+  "throttle_backoff_s": 1.5,
+  "tier": "tier2_tube"
+ },
+ "yyporn.net": {
+  "concurrent_fragments": 6,
+  "origin": null,
+  "range_connections": 4,
+  "referer": "https://yyporn.net/",
   "root_tier": "tier2_tube",
   "stall_timeout_s": 50.0,
   "throttle_backoff_s": 1.5,

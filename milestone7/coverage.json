@@ -2,7 +2,8 @@
  "source_sha256": "82ab5cb9ad791bf2e31fef48ca8ee77cc800fc69c9ddfeff2cdaadf85a503b48",
  "release": "BLOCKED",
  "wave9_registry_domains": 5639,
- "extraction_source": "7c25ee6d",
+ "wave10_registry_domains": 5849,
+ "extraction_source": "e34041d9",
  "alternate_http_smoke": {
   "torrent_upload": "parity/continuous_http.py",
   "transient_retry": "parity/continuous_http.py"

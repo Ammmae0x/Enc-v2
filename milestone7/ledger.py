@@ -322,13 +322,14 @@ for n, line in enumerate(source.splitlines(), 1):
 assert expected == counts, [
     (s, expected[s], n) for s, n in counts.items() if n != expected[s]
 ]
-assert len(routes) == 154 and len(policies) == 5639 and len(adapters) == 18
+assert len(routes) == 154 and len(policies) == 5849 and len(adapters) == 18
 summary = Counter(row["status"] for row in rows)
 artifact = dict(
     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
     release="BLOCKED",
-    wave9_registry_domains=len(policies),
-    extraction_source="7c25ee6d",
+    wave9_registry_domains=5639,
+    wave10_registry_domains=len(policies),
+    extraction_source="e34041d9",
     alternate_http_smoke={
         "torrent_upload": "parity/continuous_http.py",
         "transient_retry": "parity/continuous_http.py",

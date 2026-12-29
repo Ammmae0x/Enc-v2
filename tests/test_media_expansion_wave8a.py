@@ -115,20 +115,20 @@ def test_wave8a_registry_counts_disjoint_and_valid():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 5639
-    assert len(mr.TIER1_TUBE_DOMAINS) == 241
-    assert len(mr.TIER2_TUBE_DOMAINS) == 2612
-    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 2853
-    assert len(mr.TIER3_KVS_DOMAINS) == 371
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2281
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 134
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 5849
+    assert len(mr.TIER1_TUBE_DOMAINS) == 242
+    assert len(mr.TIER2_TUBE_DOMAINS) == 2739
+    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) == 2981
+    assert len(mr.TIER3_KVS_DOMAINS) == 388
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2306
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 174
     assert len(mr.WAVE8A_PEERTUBE_DOMAINS) == 57
     assert len(mr.WAVE8A_OWNCAST_DOMAINS) == 8
     assert len(mr.WAVE8A_MEDIACMS_DOMAINS) == 6
     assert len(mr.WAVE8A_CLIP_AND_OPEN_VIDEO_DOMAINS) == 8
     assert set(mr.BUNKR_DOMAINS) == set(fe.BUNKR_DOMAINS)
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 2725
-    assert len(mr._REQUIRED_REFERER_POLICIES) == 88
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 2869
+    assert len(mr._REQUIRED_REFERER_POLICIES) == 98
 
     # Developer test-stream / sample-video domains removed from Tier 5 must stay absent.
     for removed_sample in (
@@ -212,7 +212,7 @@ def test_wave8a_registry_counts_disjoint_and_valid():
 
 
 def test_wave8a_mirror_map_flat_and_canonicalizes():
-    assert len(mr._MIRROR_MAP) == 749
+    assert len(mr._MIRROR_MAP) == 764
     for alias, target in mr._MIRROR_MAP.items():
         assert alias in mr.ALL_EXTRACTOR_DOMAINS
         assert target in mr.ALL_EXTRACTOR_DOMAINS

@@ -1422,6 +1422,32 @@ _KVS_FALLBACK_DOMAINS = (
     xxxvideos.asia xxxvideos.blog xxxvideos.porn xxxwwwcom.com xxxx4k.com xxxx8k.com
     xyi.mobi y3dfhentai.vip yesporn.cc yespornplease.xxx youperv.com yourlust.com
     yourporndump.com youxxxtube.net yummyporntube.com zagruz.tv zenra.co zoompussy.com
+    13porno.com 2005porn.com 21porner.com 44porno.com allpornhere.com alpenrammler.com
+    alyporn.com amateurgirlfriendporn.net analpetiteass.com animehentaixhub.com animeporn.best
+    arabxn.watch asex.nl asiansgif.com azeraseks.online bbwgfporn.com bbwlesbianporn.com
+    blackpornmovies.org bodyxcapes.com britishporn.site bukkakefreeporn.com camstank.com
+    chubbyfreeporn.com clitlickinglesbianporn.com colonized.net cuckold.red
+    cumshotporntubez.com deporno.net desipapa.cam dollface.video doublegif.com
+    ebonypornmovies.org erotikaweb.hu erotikaweb.net fairytailporn.com fak.xxx fapfans.net
+    filmeporno.tv filmepornox.org filmesporno.net.br filmexxl.org filmexxx.mobi fkbae.com
+    fkbae.to footfetish.kim footjobporntubez.com freeporn.us freesexonvideo.com fucked.tv
+    gayfuror.com gayguyporn.org gaymobilepornvideos.com gayplace.com gayporncartoon.com
+    gaypornformobile.com gayporntwink.org gaysource.com gayxhub.com gayxxxtube.de
+    gayxxxworld.com girlfriendpornhd.com grandmaporn.net gratispornosites.nl
+    greekpornovideos.com groupfreeporn.com gtsporn.com gymporn.top hdpornh.com hentai.movie
+    hentaivideos.net hornyraw.com hornywombat.pro hotwife.red house-porn.com igayporn.tv
+    ingyenporno.tv japanies.red javcalientexhub.com javmix.com javporn24.com jerkporn.top
+    jopaonline.mobi kanaalxxx.nl kosexy.com latinagif.com lesb8.com mengem.com milfxporn.net
+    mixxxtv.com mobilepartyporn.com moozporn.com nenyda.com nepalisex.one nezyda.com
+    nochesporno.com nuderole.com nylonporntubez.com oiporno.mobi oneporn.mobi onlynuas.com
+    onporno.net pisulis.life pornafilm.de pornmixer.org pornocalcinha.com pornodom.top
+    pornofilmek.tv pornopeak.net pornorusi.org pornwitch.com povbj.com premiumhd.net
+    pussypornhd.com qttube.com racktube.com rimporn.top rummp.com sexalarab.me sexarab.art
+    sexarab.me sexarab.vip sexfilmy9.pl sexpunt.nl sexxxvampires.com sexybunny.cc sluts.kim
+    streetmeatasia.com szexbook.hu szexvideok.me trannygem.com transexporno.com
+    transxxxtube.com transxxxtube.de uflashporn.com videosdesexo.com.br wifewantstoplay.com
+    xaoxoi.com xvds.mobi xxdesire.com xxxarab.org xxxx.click xyzmilfs.com youxxxtube.de
+    yyporn.net
     """.split(),
 )
 
@@ -1450,6 +1476,10 @@ _NO_REFERER_DOMAINS: frozenset[str] = frozenset(
         "pornditt.com",
         "pvideo.cz",
         "watch.porn",
+        # Wave 10 empirical no-Referer HLS overrides (HTTP 200 without Referer vs 403 with)
+        "kosexy.com",
+        "milfxporn.net",
+        "sexybunny.cc",
     }
 )
 
@@ -2068,7 +2098,7 @@ def _is_same_origin(base_url: str, cand_url: str) -> bool:
 
 _PREVIEW_CONTAINER_RE = re.compile(
     r"(?:^|[\s_-])(?:thumb_?vid(?:eo)?s?|thumb(?:s)?[-_](?:list|grid|block|card|item|video)|"
-    r"video[-_](?:thumb(?:s)?|preview)|hover[-_]video|preview[-_]video|"
+    r"video[-_](?:thumb(?:s)?|preview(?:[-_]item)?)|hover[-_]video|preview[-_](?:video|item)|loop[-_]video|"
     r"related[-_]videos?|recommended[-_]videos?|suggested[-_]videos?|"
     r"mediabook|teaser[-_]video|trailer[-_]video)(?:$|[\s_-])",
     re.IGNORECASE,
@@ -2080,6 +2110,7 @@ class _Html5MediaParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.sources: list[dict[str, Any]] = []
+        self.preview_urls: set[str] = set()
         self.iframes: list[str] = []
         self.srcdoc_blocks: list[str] = []
         self.embed_urls: list[str] = []
@@ -2121,6 +2152,11 @@ class _Html5MediaParser(HTMLParser):
             self._preview_stack.append((tag_l, is_prev))
             if is_prev:
                 self._preview_depth += 1
+            if (is_prev or self._preview_depth > 0) and len(self.preview_urls) < 128:
+                for p_attr in ("data-trailer", "data-preview", "data-preview-url", "data-preview-video", "data-hover-video", "data-mediabook", "data-thumb-video", "data-video-trailer"):
+                    pval = ad.get(p_attr) or ""
+                    if pval and pval.startswith(("http://", "https://", "//", "/")):
+                        self.preview_urls.add(pval)
         if tag_l == "title":
             self._in_title = True
         elif tag_l == "script":
@@ -2193,13 +2229,18 @@ class _Html5MediaParser(HTMLParser):
                 div_src = (
                     ad.get("data-video-url")
                     or ad.get("data-video-source")
+                    or ad.get("data-video-src")
                     or ad.get("data-hls")
                     or ad.get("data-hls-url")
+                    or ad.get("data-hls-src")
                     or ad.get("data-m3u8")
                     or ad.get("data-mp4")
                     or ad.get("data-mp4-url")
+                    or ad.get("data-mp4-src")
                     or ad.get("data-src-hd")
+                    or ad.get("data-source-hd")
                     or ad.get("data-src-sd")
+                    or ad.get("data-source-sd")
                     or ad.get("data-webm")
                     or ad.get("data-stream")
                     or ad.get("data-source")
@@ -2213,12 +2254,14 @@ class _Html5MediaParser(HTMLParser):
                     return
                 if in_preview:
                     self.saw_preview_tag = True
+                    if len(self.preview_urls) < 128:
+                        self.preview_urls.add(div_src)
                     return
                 self.sources.append(
                     {
                         "url": div_src,
                         "type": ad.get("type", ""),
-                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd")),
+                        "fluid_hd": "data-fluid-hd" in ad or bool(ad.get("data-src-hd") or ad.get("data-source-hd")),
                         "rank": 2,
                         "label": (
                             ad.get("data-res")
@@ -2233,26 +2276,34 @@ class _Html5MediaParser(HTMLParser):
             src_type = ad.get("type", "")
             if src_type.lower().startswith("image/"):
                 return
-            if in_preview:
-                self.saw_preview_tag = True
-                return
             primary_src = (
                 ad.get("src")
                 or ad.get("data-src")
                 or ad.get("data-video-url")
                 or ad.get("data-video-source")
+                or ad.get("data-video-src")
                 or ad.get("data-file")
                 or ad.get("data-mp4")
                 or ad.get("data-mp4-url")
+                or ad.get("data-mp4-src")
                 or ad.get("data-hls")
                 or ad.get("data-hls-url")
+                or ad.get("data-hls-src")
                 or ad.get("data-m3u8")
                 or ad.get("data-src-hd")
+                or ad.get("data-source-hd")
                 or ad.get("data-src-sd")
+                or ad.get("data-source-sd")
                 or ad.get("data-webm")
                 or ad.get("data-stream")
                 or ""
             )
+            if in_preview:
+                self.saw_preview_tag = True
+                prev_cand = primary_src or ad.get("data-video") or ""
+                if prev_cand and len(self.preview_urls) < 128:
+                    self.preview_urls.add(prev_cand)
+                return
             src_rank = 2 if primary_src else 0
             src = primary_src or ad.get("data-video") or ""
             if src:
@@ -2401,21 +2452,24 @@ def _walk_json_media_and_embeds(
                             seen_embed.add(sv)
                             embed_urls.append(sv)
                         continue
-                    if kl in _SPA_MEDIA_KEYS and sv not in seen_media:
-                        if sv.startswith(("http://", "https://", "//", "/")):
+                    if kl in _SPA_MEDIA_KEYS:
+                        mime_low = mime.lower()
+                        is_manifest = ".m3u8" in sv.lower() or ".mpd" in sv.lower() or "mpegurl" in mime_low or "dash+xml" in mime_low
+                        has_typed_video = mime_low.startswith("video/") or is_manifest
+                        dedup_k = f"{sv}\x00{1 if has_typed_video else 0}"
+                        if dedup_k not in seen_media and sv.startswith(("http://", "https://", "//", "/")):
                             low = sv.lower()
-                            is_manifest = ".m3u8" in low or ".mpd" in low or "mpegurl" in mime.lower() or "dash+xml" in mime.lower()
                             if not (
                                 is_manifest
                                 or any(ext in low for ext in (".mp4", ".webm", ".m4v", ".mov", "get_file"))
-                                or mime.lower().startswith("video/")
+                                or mime_low.startswith("video/")
                             ):
                                 continue
                             if is_decoy_media_size(raw_filesize, is_manifest=is_manifest):
                                 if rejected_urls is not None:
                                     rejected_urls.add(sv)
                                 continue
-                            seen_media.add(sv)
+                            seen_media.add(dedup_k)
                             media_items.append(
                                 {
                                     "url": sv,
@@ -2758,6 +2812,33 @@ def _safe_height_int(raw: Any) -> int:
     return val if 144 <= val <= 4320 else 0
 
 
+def _encode_iri_url(raw_url: str) -> str:
+    """Percent-encode raw non-ASCII path/query characters (e.g., Arabic/CJK/Cyrillic filenames) safely."""
+    text = str(raw_url or "")
+    try:
+        text.encode("ascii")
+        return text
+    except UnicodeEncodeError:
+        pass
+    try:
+        parsed = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    host = parsed.hostname or ""
+    netloc = parsed.netloc
+    try:
+        host.encode("ascii")
+    except UnicodeEncodeError:
+        try:
+            idna_host = host.encode("idna").decode("ascii")
+            netloc = netloc.replace(host, idna_host, 1)
+        except (UnicodeError, ValueError):
+            pass
+    path = urllib.parse.quote(parsed.path, safe="/:@!$&'()*+,;=-._~%")
+    query = urllib.parse.quote(parsed.query, safe="=&:@!$'()*+,;/-._~%?")
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, ""))
+
+
 def _extract_html5_or_kvs_detail(
     page_html: str,
     page_url: str,
@@ -2776,6 +2857,10 @@ def _extract_html5_or_kvs_detail(
     rank_by_url: dict[str, int] = {}
     seen_urls: set[str] = set()
     rejected_spa_urls: set[str] = set()
+    for pu in parser.preview_urls:
+        p_norm = _unescape_html_url(str(pu or "")).strip().replace(r"\/", "/")
+        if p_norm and not p_norm.startswith(("data:", "blob:", "javascript:")):
+            rejected_spa_urls.add(_encode_iri_url(urllib.parse.urljoin(page_url, p_norm)))
     blocked_ssrf: PermissionError | None = None
     saw_preview_media = False
     title = html.unescape(parser.og_title or " ".join("".join(parser.title_parts).split())).strip()
@@ -2797,7 +2882,7 @@ def _extract_html5_or_kvs_detail(
             return
         if u.lower() in ("0", "1", "true", "false", "null", "none"):
             return
-        full_u = urllib.parse.urljoin(page_url, u)
+        full_u = _encode_iri_url(urllib.parse.urljoin(page_url, u))
         try:
             full_u, _ = _validate_public_http_url(full_u)
         except PermissionError as exc:
@@ -2828,13 +2913,13 @@ def _extract_html5_or_kvs_detail(
                             existing_fmt["format_id"] = f"http-{cand_h}"
                         break
             return
-        seen_urls.add(full_u)
         path_low = urllib.parse.urlsplit(full_u).path.lower()
         is_hls = path_low.endswith(".m3u8") or "mpegurl" in mime.lower()
         is_mpd = path_low.endswith(".mpd") or "dash+xml" in mime.lower()
         is_vid = is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low
         if not is_vid:
             return
+        seen_urls.add(full_u)
         path_height = _extract_height_from_url_path(path_low)
         h = height or _extract_height_from_label(label) or path_height
         fmt: dict[str, Any] = {
@@ -3125,7 +3210,7 @@ def _extract_from_config_response(
             saw_preview = False
             for mi in m_items:
                 u = _unescape_html_url(str(mi["url"] or "")).strip().replace(r"\/", "/")
-                full_u = urllib.parse.urljoin(config_url, u)
+                full_u = _encode_iri_url(urllib.parse.urljoin(config_url, u))
                 try:
                     full_u, _ = _validate_public_http_url(full_u)
                 except PermissionError as exc:
@@ -3139,13 +3224,13 @@ def _extract_from_config_response(
                     continue
                 if full_u in seen:
                     continue
-                seen.add(full_u)
                 path_low = urllib.parse.urlsplit(full_u).path.lower()
                 mime = mi["mime"]
                 is_hls = path_low.endswith(".m3u8") or "mpegurl" in mime.lower()
                 is_mpd = path_low.endswith(".mpd") or "dash+xml" in mime.lower()
                 if not (is_hls or is_mpd or _is_video_name(full_u, mime) or "get_file" in path_low):
                     continue
+                seen.add(full_u)
                 h = mi["height"] or _extract_height_from_label(mi["label"]) or _extract_height_from_url_path(path_low)
                 fmt: dict[str, Any] = {
                     "url": full_u,
@@ -4324,6 +4409,15 @@ def _decode_html_bytes(data: bytes, content_type: str) -> str:
             return data.decode(charset, errors="replace")
         except LookupError:
             pass
+    head = data[:2048]
+    mm = re.search(rb"""<meta[^>]{0,120}\bcharset\s*=\s*["']?([A-Za-z0-9._-]{2,32})""", head, re.IGNORECASE)
+    if mm:
+        charset = mm.group(1).decode("ascii", errors="ignore").strip()
+        if charset:
+            try:
+                return data.decode(charset, errors="replace")
+            except LookupError:
+                pass
     return data.decode("utf-8", errors="replace")
 
 

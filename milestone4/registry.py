@@ -13,7 +13,7 @@ policies = {
     for host in sorted(m.ALL_EXTRACTOR_DOMAINS)
     for policy in [m.get_host_policy("https://" + host + "/")]
 }
-assert len(policies) == 5639
+assert len(policies) == 5849
 Path(__file__).with_name("policies.json").write_text(
     json.dumps(policies, sort_keys=True, indent=1) + "\n"
 )

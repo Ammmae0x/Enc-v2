@@ -1,0 +1,600 @@
+use crate::{
+    ingress,
+    ops::mutate,
+    projection::{Row, digest},
+    web::Shared,
+};
+use axum::http::StatusCode as S;
+use enc_state::{
+    queue::{
+        admission::Entry,
+        dedup,
+        mutations::{Action, pinned},
+        scheduler::{Mode, plain},
+    },
+    storage::{Manifest, State},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+type Reply = Result<Value, S>;
+
+struct Review {
+    actor: String,
+    role: String,
+    action: Action,
+    count: usize,
+    finished: Instant,
+    revision: i64,
+}
+
+#[derive(Default)]
+pub struct QueueAdmin {
+    reviews: BTreeMap<String, Review>,
+}
+
+#[derive(Clone)]
+pub struct Command {
+    pub path: String,
+    pub body: Value,
+    pub actor: String,
+    pub role: String,
+    pub owner: u64,
+}
+
+pub fn managed_path(path: &str, write: bool) -> bool {
+    if write {
+        matches!(
+            path,
+            "/api/queue/bulk"
+                | "/api/queue/enqueue"
+                | "/api/queue/enqueue_bulk"
+                | "/api/quarantine/replay"
+                | "/api/quarantine/replay_all"
+                | "/api/quarantine/clear"
+                | "/api/quarantine/clear_all"
+                | "/api/ops/memory/reclaim"
+        )
+    } else {
+        path == "/api/quarantine"
+    }
+}
+
+fn unavailable(_: impl std::fmt::Display) -> S {
+    S::SERVICE_UNAVAILABLE
+}
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
+fn encode(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => json!([
+            "dict",
+            map.iter()
+                .map(|(key, value)| json!([key, encode(value)]))
+                .collect::<Vec<_>>()
+        ]),
+        Value::Array(items) => json!(["list", items.iter().map(encode).collect::<Vec<_>>()]),
+        _ => v.clone(),
+    }
+}
+
+pub(crate) fn display_id(raw: &str) -> Option<String> {
+    let key: Value = serde_json::from_str(raw).ok()?;
+    let key = plain(&key);
+    let second = match &key[1] {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) if s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {
+            format!("'{s}'")
+        }
+        _ => return None,
+    };
+    Some(digest(format!("({}, {second})", key[0]))[..24].to_owned())
+}
+
+fn held_revision(head: &Manifest) -> String {
+    digest(serde_json::to_vec(&head.control.quarantine).expect("manifest serializable"))[..16]
+        .to_owned()
+}
+
+pub fn quarantine_view(head: &Manifest) -> Value {
+    let items: Vec<_> = head.control.quarantine.iter().filter(|(_,f)|f.held).map(|(key,f)| {
+        let reason=if f.record["category"]=="CORRUPT_MEDIA" { "Corrupt media" } else { "Other" };
+        json!({"id":display_id(key).unwrap_or_else(||digest(key)[..24].to_owned()),
+            "count":f.count,"name":f.record["name"],"error_group":reason,"reason":reason,
+            "error_message":f.record["reason"].as_str().unwrap_or_default().chars().take(300).collect::<String>(),
+            "err_type":f.record["err_type"],
+            "timestamp":f.record.get("timestamp").unwrap_or(&f.record["failed_at"])})
+    }).collect();
+    json!({"revision":held_revision(head),"items":items})
+}
+
+impl QueueAdmin {
+    pub async fn run(&mut self, db: &mut State, web: &Shared, command: Command) -> Reply {
+        let head = db.local.current().await.map_err(unavailable)?;
+        match command.path.as_str() {
+            "/api/queue/bulk" => self.bulk(db, web, head, command).await,
+            "/api/queue/enqueue" | "/api/queue/enqueue_bulk" => {
+                self.enqueue(db, web, head, command).await
+            }
+            "/api/quarantine" => Ok(quarantine_view(&head)),
+            "/api/quarantine/replay"
+            | "/api/quarantine/replay_all"
+            | "/api/quarantine/clear"
+            | "/api/quarantine/clear_all" => self.quarantine(db, web, head, command).await,
+            "/api/ops/memory/reclaim" => self.reclaim(db, web).await,
+            _ => Err(S::NOT_FOUND),
+        }
+    }
+
+    async fn bulk(
+        &mut self,
+        db: &mut State,
+        web: &Shared,
+        head: Manifest,
+        command: Command,
+    ) -> Reply {
+        let data = &command.body;
+        let time = Instant::now();
+        self.reviews.retain(|_, r| r.finished > time);
+        if let Some(token) = data.get("review") {
+            let token = token.as_str().ok_or(S::CONFLICT)?;
+            let review = self
+                .reviews
+                .get(token)
+                .filter(|r| r.actor == command.actor && r.role == command.role)
+                .ok_or(S::CONFLICT)?;
+            if review.revision != head.generation {
+                self.reviews.remove(token);
+                return Err(S::CONFLICT);
+            }
+            let review = self.reviews.remove(token).expect("review exists");
+            let revision = mutate(db, web, review.action).await.map_err(unavailable)?;
+            return Ok(json!({"ok":true,"affected":review.count,"revision":revision}));
+        }
+        let op = data["action"]
+            .as_str()
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "top" | "pri" | "pause" | "resume" | "dedup" | "retry_transient"
+                )
+            })
+            .ok_or(S::BAD_REQUEST)?;
+        if op == "retry_transient" {
+            return Err(if matches!(command.role.as_str(), "admin" | "owner") {
+                S::NOT_IMPLEMENTED
+            } else {
+                S::FORBIDDEN
+            });
+        }
+        let priority = match (op, data["priority"].as_str()) {
+            ("pri", Some("high")) => json!(2),
+            ("pri", Some("normal")) => json!(1),
+            ("pri", Some("low")) => json!(0),
+            ("pri", _) => return Err(S::BAD_REQUEST),
+            _ => Value::Null,
+        };
+        let filters = filters(data.get("filters"))?;
+        let ids = data
+            .get("ids")
+            .map(|ids| {
+                ids.as_array()
+                    .filter(|items| items.len() <= 5000)
+                    .ok_or(S::BAD_REQUEST)?
+                    .iter()
+                    .map(|id| id.as_str().ok_or(S::BAD_REQUEST))
+                    .collect::<Result<BTreeSet<_>, _>>()
+            })
+            .transpose()?;
+        if data["revision"].as_i64() != Some(head.generation) {
+            return Err(S::CONFLICT);
+        }
+        let mut conn = db.local.readers.acquire().await.map_err(unavailable)?;
+        let pins = pinned(&mut conn, &head).await.map_err(unavailable)?;
+        let duplicates = if op == "dedup" {
+            Some(
+                dedup::duplicates(&mut conn, &head, "queue_only")
+                    .await
+                    .map_err(unavailable)?
+                    .into_iter()
+                    .collect::<BTreeSet<_>>(),
+            )
+        } else {
+            None
+        };
+        let mut rows=sqlx::query_as::<_,(String,String,Option<String>)>(
+            "SELECT q.key,q.value,m.value FROM records q LEFT JOIN records m ON m.epoch=q.epoch AND m.store='queue_meta' AND m.key=q.key WHERE q.epoch=? AND q.store='queue' ORDER BY q.pos"
+        ).bind(&head.epoch).fetch(&mut *conn);
+        use futures_util::TryStreamExt;
+        let mut keys = Vec::new();
+        while let Some((key, value, metadata)) = rows.try_next().await.map_err(unavailable)? {
+            let meta = plain(
+                &serde_json::from_str(metadata.as_deref().unwrap_or("null"))
+                    .map_err(unavailable)?,
+            );
+            let paused = enc_state::queue::scheduler::truth(&meta["host_paused"]);
+            if head.control.owns(&key)
+                || (pins.contains(&key) && !(paused && op == "resume"))
+                || (op == "pause" && paused)
+                || (op == "resume" && !paused)
+                || ids
+                    .as_ref()
+                    .is_some_and(|ids| display_id(&key).is_none_or(|id| !ids.contains(id.as_str())))
+                || duplicates.as_ref().is_some_and(|ids| !ids.contains(&key))
+            {
+                continue;
+            }
+            let entry = plain(&serde_json::from_str(&value).map_err(unavailable)?);
+            let row = Row::from_job(
+                0,
+                "",
+                &entry,
+                &meta,
+                if paused { "paused" } else { "queued" },
+                false,
+            );
+            if row.matches(&filters) {
+                keys.push(key);
+                if keys.len() > 5000 {
+                    return Err(S::BAD_REQUEST);
+                }
+            }
+        }
+        if keys.is_empty() {
+            return Ok(json!({"review":null,"count":0,"revision":head.generation}));
+        }
+        if self.reviews.len() == 8
+            && let Some(oldest) = self
+                .reviews
+                .iter()
+                .min_by_key(|(_, r)| r.finished)
+                .map(|(key, _)| key.clone())
+        {
+            self.reviews.remove(&oldest);
+        }
+        let token = format!("{:032x}", rand::random::<u128>());
+        let count = keys.len();
+        let action = Action::Bulk {
+            keys,
+            kind: if op == "dedup" {
+                "del".into()
+            } else {
+                op.into()
+            },
+            now: now(),
+            mode: Mode::Fifo,
+            value: priority,
+        };
+        self.reviews.insert(
+            token.clone(),
+            Review {
+                actor: command.actor,
+                role: command.role,
+                action,
+                count,
+                revision: head.generation,
+                finished: time + Duration::from_secs(600),
+            },
+        );
+        Ok(json!({"review":token,"count":count,"revision":head.generation}))
+    }
+
+    async fn quarantine(
+        &self,
+        db: &mut State,
+        web: &Shared,
+        head: Manifest,
+        command: Command,
+    ) -> Reply {
+        let all = command.path.ends_with("_all");
+        let clear = command.path.contains("/clear");
+        let data = &command.body;
+        if data["revision"].as_str() != Some(held_revision(&head).as_str()) {
+            return Err(S::CONFLICT);
+        }
+        if (all || clear) && data["confirm"] != true {
+            return Err(S::BAD_REQUEST);
+        }
+        let held: Vec<_> = head
+            .control
+            .quarantine
+            .iter()
+            .filter(|(key, f)| {
+                f.held
+                    && (all
+                        || data["id"].as_str()
+                            == Some(
+                                display_id(key)
+                                    .unwrap_or_else(|| digest(key)[..24].to_owned())
+                                    .as_str(),
+                            ))
+            })
+            .collect();
+        if held.is_empty() {
+            return Err(S::CONFLICT);
+        }
+        let mut jobs = Vec::new();
+        let mut keys = Vec::new();
+        for (key, failure) in held {
+            if head.control.owns(key) {
+                return Err(S::CONFLICT);
+            }
+            if clear {
+                keys.push(key.clone());
+                continue;
+            }
+            let Some(entry) = failure.record.get("job_entry").and_then(Value::as_array) else {
+                continue;
+            };
+            if entry.len() < 3
+                || !entry[0].is_string()
+                || !entry[1].is_array()
+                || !entry[2].is_array()
+            {
+                continue;
+            }
+            // V2 requires renewed file selection on batch replay.
+            if entry[2]
+                .get(2)
+                .is_some_and(|mode| mode[0] == "batch" || mode[0] == "qbit" || mode[0] == "aria2")
+            {
+                continue;
+            }
+            let raw_url = entry
+                .get(2)
+                .and_then(|v| v.get(4))
+                .and_then(|v| v.get(1))
+                .and_then(Value::as_str);
+            if let Some(raw_url) = raw_url.filter(|s| !s.is_empty()) {
+                let url = ingress::parse(raw_url).map_err(|_| S::BAD_REQUEST)?;
+                ingress::resolve(&url).await.map_err(|_| S::BAD_REQUEST)?;
+            }
+            let mut metadata = failure.record["queue_meta"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for field in [
+                "retry",
+                "skip",
+                "retry_crf",
+                "target_size",
+                "target_size_bytes",
+                "aux_subtitle_path",
+                "subtitle_path",
+            ] {
+                metadata.remove(field);
+            }
+            jobs.push((
+                key.clone(),
+                Entry {
+                    key: key.clone(),
+                    entry: encode(&Value::Array(entry.clone())).to_string(),
+                    metadata: Some(encode(&Value::Object(metadata)).to_string()),
+                    batch: None,
+                },
+            ));
+        }
+        let count = if clear { keys.len() } else { jobs.len() };
+        if count == 0 {
+            return Err(S::CONFLICT);
+        }
+        let action = if clear {
+            Action::QuarantineClear { keys }
+        } else {
+            Action::QuarantineReplay { jobs }
+        };
+        mutate(db, web, action).await.map_err(unavailable)?;
+        let message = if clear {
+            format!("Cleared {count} quarantined jobs.")
+        } else {
+            format!("Requeued {count} quarantined jobs.")
+        };
+        Ok(if all {
+            json!({"ok":true,"message":message})
+        } else {
+            json!({"message":message})
+        })
+    }
+
+    async fn enqueue(
+        &self,
+        db: &mut State,
+        web: &Shared,
+        head: Manifest,
+        command: Command,
+    ) -> Reply {
+        let data = &command.body;
+        let bulk = command.path.ends_with("_bulk");
+        let urls = if bulk {
+            data["urls"]
+                .as_array()
+                .filter(|items| (1..=100).contains(&items.len()))
+                .ok_or(S::BAD_REQUEST)?
+                .clone()
+        } else {
+            vec![data["url"].clone()]
+        };
+        if data["yt"].as_bool() == Some(true)
+            || data["collection"] == true
+            || data.get("ladder").is_some()
+            || data.get("target_size").is_some()
+        {
+            return Err(S::NOT_IMPLEMENTED);
+        }
+        for field in ["yt", "allow_duplicate"] {
+            if data.get(field).is_some_and(|v| !v.is_boolean()) {
+                return Err(S::BAD_REQUEST);
+            }
+        }
+        let allow_duplicate = data["allow_duplicate"] == true;
+        let preset = data["preset"].as_str().filter(|name| !name.is_empty());
+        if !data["preset"].is_null() && !data["preset"].is_string() {
+            return Err(S::BAD_REQUEST);
+        }
+        if let Some(preset) = preset
+            && !web.lock().unwrap().has_preset(preset)
+        {
+            return Err(S::BAD_REQUEST);
+        }
+        let mut seen = BTreeSet::new();
+        if !allow_duplicate {
+            let rows:Vec<String>=sqlx::query_scalar("SELECT value FROM records WHERE epoch=? AND store='queue' ORDER BY pos LIMIT 25001")
+                .bind(&head.epoch).fetch_all(&db.local.readers).await.map_err(unavailable)?;
+            if rows.len() > 25000 {
+                return Err(S::SERVICE_UNAVAILABLE);
+            }
+            for row in rows {
+                let entry = plain(&serde_json::from_str(&row).map_err(unavailable)?);
+                if let Some(key) = entry[2][4][1].as_str().and_then(dedup::url_key) {
+                    seen.insert(key);
+                }
+            }
+        }
+        let mut entries = Vec::new();
+        let mut ids = Vec::new();
+        let mut names = Vec::new();
+        let mut skipped = 0;
+        for raw in urls {
+            let url =
+                ingress::parse(raw.as_str().ok_or(S::BAD_REQUEST)?).map_err(|_| S::BAD_REQUEST)?;
+            ingress::resolve(&url).await.map_err(|_| S::BAD_REQUEST)?;
+            if !allow_duplicate && dedup::url_key(url.as_str()).is_some_and(|key| !seen.insert(key))
+            {
+                skipped += 1;
+                continue;
+            }
+            let name = local_name(data, url.path())?;
+            let key = json!([
+                "tuple",
+                [
+                    command.owner,
+                    format!("web_{:032x}", rand::random::<u128>())
+                ]
+            ])
+            .to_string();
+            ids.push(display_id(&key).ok_or(S::INTERNAL_SERVER_ERROR)?);
+            names.push(name.clone());
+            entries.push(Entry{
+                key,
+                entry:json!(["list",[name,["tuple",[command.owner,null]],
+                    ["tuple",[null,null,["tuple",["aria2","None"]],null,["tuple",[true,url.as_str()]]]]]]).to_string(),
+                metadata:Some(encode(&json!({"preset":preset,"force_dup":allow_duplicate,"source_url":url.as_str()})).to_string()),
+                batch:None,
+            });
+        }
+        if !bulk && skipped != 0 {
+            return Ok(
+                json!({"ok":true,"duplicate":true,"enqueued":0,"duplicates_skipped":1,
+                "detected_mode":"direct","revision":head.generation,"name":null,
+                "message":"Duplicate URL skipped (already in queue or history)."}),
+            );
+        }
+        let revision = if entries.is_empty() {
+            head.generation
+        } else {
+            mutate(db, web, Action::EnqueueMany { entries })
+                .await
+                .map_err(unavailable)?
+        };
+        Ok(
+            json!({"ok":true,"detected_mode":"direct","collection":false,"enqueued":ids.len(),
+            "id":ids.first(),"ids":ids,"duplicates_skipped":skipped,"name":names.first(),"revision":revision,"preset":preset}),
+        )
+    }
+
+    async fn reclaim(&self, db: &mut State, web: &Shared) -> Reply {
+        let undo: i64 = sqlx::query_scalar("SELECT count(*) FROM undo")
+            .fetch_one(&db.local.readers)
+            .await
+            .map_err(unavailable)?;
+        if undo != 0 {
+            mutate(
+                db,
+                web,
+                Action::ClearUndo {
+                    now: now(),
+                    pressure: 80.,
+                },
+            )
+            .await
+            .map_err(unavailable)?;
+        }
+        let mut web = web.lock().unwrap();
+        Ok(web.reclaim(undo != 0))
+    }
+}
+
+fn local_name(data: &Value, path: &str) -> Result<String, S> {
+    if data.get("rename").is_some() && !data["rename"].is_null() && !data["rename"].is_string() {
+        return Err(S::BAD_REQUEST);
+    }
+    let name = data["rename"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            path.rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("media.mkv")
+        });
+    if name.len() > 255
+        || name.starts_with('.')
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(S::BAD_REQUEST);
+    }
+    Ok(name.to_owned())
+}
+
+fn filters(value: Option<&Value>) -> Result<BTreeMap<String, String>, S> {
+    let Some(value) = value else {
+        return Ok(BTreeMap::new());
+    };
+    value
+        .as_object()
+        .ok_or(S::BAD_REQUEST)?
+        .iter()
+        .map(|(key, value)| {
+            if !matches!(
+                key.as_str(),
+                "host" | "status" | "preset" | "priority" | "q"
+            ) {
+                return Err(S::BAD_REQUEST);
+            }
+            let value = match value {
+                Value::String(s) => s.clone(),
+                Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
+                _ => return Err(S::BAD_REQUEST),
+            };
+            if value.len() > 256 {
+                return Err(S::BAD_REQUEST);
+            }
+            Ok((key.clone(), value))
+        })
+        .collect()
+}
+
+#[test]
+fn parses_review_filters_and_web_identity() {
+    assert_eq!(
+        filters(Some(&json!({"priority":2}))).unwrap()["priority"],
+        "2"
+    );
+    assert_eq!(filters(Some(&json!({"active":true}))), Err(S::BAD_REQUEST));
+    assert_eq!(
+        display_id(r#"["tuple",[101,"web_2"]]"#).unwrap(),
+        digest("(101, 'web_2')")[..24]
+    );
+    assert!(local_name(&json!({"rename":"../outside"}), "/example.mkv").is_err());
+}

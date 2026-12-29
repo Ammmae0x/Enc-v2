@@ -18,6 +18,15 @@ pub enum Action {
         control: Control,
     },
     Enqueue(super::admission::Entry),
+    EnqueueMany {
+        entries: Vec<super::admission::Entry>,
+    },
+    QuarantineClear {
+        keys: Vec<String>,
+    },
+    QuarantineReplay {
+        jobs: Vec<(String, super::admission::Entry)>,
+    },
     Claim {
         now: f64,
         #[serde(default)]
@@ -143,7 +152,7 @@ async fn remove(c: &mut SqliteConnection, e: &str, k: &str) -> Result<()> {
         .await?;
     Ok(())
 }
-pub(super) async fn pinned(c: &mut SqliteConnection, h: &Manifest) -> Result<Vec<String>> {
+pub async fn pinned(c: &mut SqliteConnection, h: &Manifest) -> Result<Vec<String>> {
     let mut p = h.control.uploads.clone();
     p.extend(h.control.active.clone());
     if let Some(k) =
@@ -181,6 +190,23 @@ async fn reorder(
     sqlx::query("WITH ranked AS MATERIALIZED (SELECT key,row_number() OVER(ORDER BY CASE WHEN key IN (SELECT value FROM json_each(?)) THEN 0 WHEN (key IN (SELECT value FROM json_each(?)))=? THEN 1 ELSE 2 END,pos DESC)-1 n FROM records WHERE epoch=? AND store='queue') UPDATE records AS r SET pos=ranked.n FROM ranked WHERE r.epoch=? AND r.store='queue' AND r.key=ranked.key").bind(serde_json::to_string(pins)?).bind(serde_json::to_string(keys)?).bind(top).bind(e).bind(e).execute(c).await?;
     Ok(())
 }
+async fn insert_admission(
+    c: &mut SqliteConnection,
+    epoch: &str,
+    control: &Control,
+    entry: &super::admission::Entry,
+) -> Result<()> {
+    entry.insert(c, epoch, control).await?;
+    if let Some(undo) = sqlx::query_scalar::<_, String>("SELECT epoch FROM undo")
+        .fetch_optional(&mut *c)
+        .await?
+    {
+        remove(c, &undo, &entry.key).await?;
+        entry.insert(c, &undo, control).await?;
+    }
+    Ok(())
+}
+
 impl Action {
     pub fn digest(&self) -> Result<String> {
         Ok(hex(&serde_json::to_vec(self)?))
@@ -213,14 +239,78 @@ impl Action {
             Enqueue(entry) => {
                 ensure!(old.generation > 0, "initial import required");
                 copy_epoch(c, old, h).await?;
-                entry.insert(c, &h.epoch, &old.control).await?;
-                // Preserve later arrivals on undo, including a reused identity.
-                if let Some(e) = sqlx::query_scalar::<_, String>("SELECT epoch FROM undo")
+                insert_admission(c, &h.epoch, &old.control, entry).await?;
+                return Ok(true);
+            }
+            EnqueueMany { entries } => {
+                ensure!(
+                    old.generation > 0 && (1..=100).contains(&entries.len()),
+                    "admission limit"
+                );
+                copy_epoch(c, old, h).await?;
+                for entry in entries {
+                    insert_admission(c, &h.epoch, &old.control, entry).await?;
+                }
+                return Ok(true);
+            }
+            QuarantineClear { keys } => {
+                ensure!(
+                    (1..=5000).contains(&keys.len()),
+                    "quarantine selection limit"
+                );
+                for key in keys {
+                    ensure!(
+                        !ctrl.owns(key) && ctrl.quarantine.get(key).is_some_and(|f| f.held),
+                        "hold changed"
+                    );
+                    ctrl.quarantine.remove(key);
+                }
+                copy_epoch(c, old, h).await?;
+                // A later queue undo must not reintroduce the cleared job.
+                if let Some(epoch) = sqlx::query_scalar::<_, String>("SELECT epoch FROM undo")
                     .fetch_optional(&mut *c)
                     .await?
                 {
-                    remove(c, &e, &entry.key).await?;
-                    entry.insert(c, &e, &old.control).await?;
+                    for key in keys {
+                        remove(c, &epoch, key).await?;
+                    }
+                }
+                for key in keys {
+                    remove(c, &h.epoch, key).await?;
+                }
+                return Ok(true);
+            }
+            QuarantineReplay { jobs } => {
+                ensure!(
+                    (1..=5000).contains(&jobs.len()),
+                    "quarantine selection limit"
+                );
+                copy_epoch(c, old, h).await?;
+                let ctrl = &mut h.control;
+                for (key, entry) in jobs {
+                    ensure!(
+                        key == &entry.key
+                            && !ctrl.owns(key)
+                            && ctrl.quarantine.get(key).is_some_and(|f| f.held),
+                        "hold changed"
+                    );
+                    let existing: Option<String> = sqlx::query_scalar(
+                        "SELECT value FROM records WHERE epoch=? AND store='queue' AND key=?",
+                    )
+                    .bind(&h.epoch)
+                    .bind(key)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if let Some(existing) = existing {
+                        ensure!(
+                            plain(&serde_json::from_str(&existing)?)
+                                == plain(&serde_json::from_str(&entry.entry)?),
+                            "queue identity collision"
+                        );
+                    } else {
+                        insert_admission(c, &h.epoch, &old.control, entry).await?;
+                    }
+                    ctrl.quarantine.remove(key);
                 }
                 return Ok(true);
             }
@@ -581,4 +671,72 @@ async fn clear_markers(
     };
     sqlx::query("UPDATE records AS m SET value=json_set(value,'$[1]',json((SELECT json_group_array(json(v.value)) FROM json_each(m.value,'$[1]') v WHERE json_extract(v.value,'$[0]')<>?))) WHERE epoch=? AND store='queue_meta' AND json_extract(value,'$[0]')='dict' AND key IN (SELECT key FROM jobs WHERE epoch=? AND (? IS NULL OR series=?))").bind(field).bind(&h.epoch).bind(&old.epoch).bind(group).bind(group).execute(c).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod admin_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quarantine_clear_removes_stranded_metadata_and_retains_other_rows() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = wal::Wal::open(&dir.path().join("test.sqlite")).await?;
+        let key = r#"["tuple",[1,2]]"#.to_owned();
+        let other = r#"["tuple",[1,3]]"#.to_owned();
+        let base = Manifest {
+            epoch: "old".to_owned(),
+            generation: 1,
+            control: Control {
+                quarantine: [(
+                    key.clone(),
+                    Failure {
+                        count: 2,
+                        held: true,
+                        record: json!({"name":"bad.mkv"}),
+                    },
+                )]
+                .into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut tx = db.writer.begin().await?;
+        let mut rows = vec![];
+        for (pos, k) in [&key, &other].into_iter().enumerate() {
+            rows.push(crate::storage::Record {
+                store: "queue".into(),
+                key: k.clone(),
+                pos: pos as i64,
+                value: r#"["list",["test.mkv",[1,null]]]"#.into(),
+            });
+        }
+        rows.push(crate::storage::Record {
+            store: "queue_meta".into(),
+            key: key.clone(),
+            pos: 0,
+            value: r#"["dict",[]]"#.into(),
+        });
+        wal::insert(&mut tx, &base.epoch, &mut rows).await?;
+        let mut head = base.clone();
+        assert!(
+            Action::QuarantineClear {
+                keys: vec![key.clone()]
+            }
+            .stage(&mut tx, &base, &mut head)
+            .await?
+        );
+        assert!(head.control.quarantine.is_empty());
+        let remaining: Vec<String> =
+            sqlx::query_scalar("SELECT key FROM records WHERE epoch=? ORDER BY pos")
+                .bind(&head.epoch)
+                .fetch_all(&mut *tx)
+                .await?;
+        assert_eq!(remaining, [other]);
+        let source: i64 = sqlx::query_scalar("SELECT count(*) FROM records WHERE epoch=?")
+            .bind(&base.epoch)
+            .fetch_one(&mut *tx)
+            .await?;
+        assert_eq!(source, 3);
+        Ok(())
+    }
 }

@@ -22,6 +22,11 @@ static DEFAULTS: std::sync::LazyLock<V> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../milestone3/settings.json")).unwrap()
 });
 impl Catalog {
+    pub(crate) fn has_preset(&self, name: &str) -> bool {
+        self.collections
+            .get("presets")
+            .is_some_and(|presets| presets.keys().any(|key| key.eq_ignore_ascii_case(name)))
+    }
     pub fn dedup_scope(&self) -> &str {
         self.settings
             .get("queue_dedup_scope")

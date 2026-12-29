@@ -142,6 +142,7 @@ pub struct Access {
 pub enum QueueWrite {
     Drain,
     Dedup(String),
+    Managed(crate::queue_admin::Command),
 }
 pub struct QueueRequest {
     pub action: QueueWrite,
@@ -158,6 +159,9 @@ pub struct Web {
     pending: Option<(String, String, Instant, bool)>,
     budget: VecDeque<(Instant, u8)>,
     audit: VecDeque<(String, u16)>,
+    logs: VecDeque<V>,
+    errors: VecDeque<V>,
+    log_sequence: u64,
     events: broadcast::Sender<u64>,
     slots: Arc<Semaphore>,
 }
@@ -174,12 +178,75 @@ impl Web {
             pending: None,
             budget: VecDeque::new(),
             audit: VecDeque::new(),
+            logs: VecDeque::new(),
+            errors: VecDeque::new(),
+            log_sequence: 0,
             events: broadcast::channel(8).0,
             slots: Arc::new(Semaphore::new(8)),
         }
     }
     pub fn set_queue_writer(&mut self, writer: mpsc::Sender<QueueRequest>) {
         self.queue_writer = Some(writer);
+    }
+    pub(crate) fn has_preset(&self, name: &str) -> bool {
+        let (queue, catalog) = (&self.queue, &self.catalog);
+        queue.presets.iter().any(|p| p.eq_ignore_ascii_case(name)) || catalog.has_preset(name)
+    }
+    pub(crate) fn reclaim(&mut self, undo: bool) -> V {
+        let rss = || {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find_map(|line| line.strip_prefix("VmRSS:"))
+                        .and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok())
+                })
+                .unwrap_or(0)
+                .saturating_mul(1024)
+        };
+        let before = rss();
+        self.queue.prune();
+        #[cfg(target_env = "gnu")]
+        // SAFETY: malloc_trim is thread-safe and takes a byte padding count.
+        let trimmed = unsafe { libc::malloc_trim(0) != 0 };
+        #[cfg(not(target_env = "gnu"))]
+        let trimmed = false;
+        let after = rss();
+        json!({"ok":true,"reason":"dashboard_ops","collected":0,"malloc_trimmed":trimmed,
+            "undo_cleared":undo,"rss_before_bytes":before,"rss_after_bytes":after,"freed_bytes":before.saturating_sub(after)})
+    }
+    fn record_request(&mut self, route: &str, status: S) {
+        // Capture an allowlisted route identity and status. User payloads,
+        // URLs, credentials and arbitrary error strings never enter the log.
+        if self.audit.len() == 1024 {
+            self.audit.pop_front();
+        }
+        let tag = digest(route);
+        self.audit.push_back((tag.clone(), status.as_u16()));
+        self.log_sequence = self.log_sequence.saturating_add(1);
+        let level = if status.is_server_error() {
+            "ERROR"
+        } else if status.is_client_error() {
+            "WARN"
+        } else {
+            "INFO"
+        };
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64();
+        let entry = json!({"seq":self.log_sequence,"timestamp":timestamp,"level":level,
+            "source":"dashboard","message":format!("Dashboard operation returned {}",status.as_u16()),"operation":tag});
+        if status.is_server_error() {
+            if self.errors.len() == 100 {
+                self.errors.pop_front();
+            }
+            self.errors.push_back(entry.clone());
+        }
+        if self.logs.len() == 250 {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(entry);
     }
     pub fn approve(&mut self, id: &str) {
         if let Some((key, _, time, flag)) = &mut self.pending
@@ -353,6 +420,27 @@ impl Web {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        if crate::queue_admin::managed_path(p, write) {
+            if self.queue_writer.is_some() {
+                let actor = one(h, "authorization")
+                    .and_then(|value| value.strip_prefix("Bearer "))
+                    .map(digest)
+                    .unwrap_or_else(|| sid.clone());
+                let action = QueueWrite::Managed(crate::queue_admin::Command {
+                    path: p.into(),
+                    body: data,
+                    actor,
+                    role,
+                    owner: self.access.owner,
+                });
+                let mut deferred = Response::new(axum::body::Body::empty());
+                deferred.extensions_mut().insert(action);
+                return Ok(deferred);
+            }
+            if p != "/api/quarantine" && p != "/api/ops/memory/reclaim" {
+                return Err(S::SERVICE_UNAVAILABLE);
+            }
+        }
         match p{
  "/login/request_code"=>{
  if self.pending.as_ref().is_some_and(|r|r.2.elapsed().as_secs()<30){return Err(S::TOO_MANY_REQUESTS)}
@@ -378,7 +466,14 @@ impl Web {
  "/api/auth/revoke"=>{if data["all"]==true{self.sessions.clear()}else{let prefix=data["session_id"].as_str().filter(|v|v.len()==16).ok_or(S::BAD_REQUEST)?;self.sessions.retain(|k,_|!k.starts_with(prefix));}Ok(Json(json!({"ok":true})).into_response())}
  "/api/keys"|"/api/keys/create"|"/api/keys/revoke"=>Ok(Json(self.keys.run(p,&data)?).into_response()),
  "/api/queue/inspect"=>{let id=q.get("id").ok_or(S::BAD_REQUEST)?;let row=self.queue.rows.iter().find(|r|&r.id==id).ok_or(S::NOT_FOUND)?;Ok(Json(json!({"revision":self.queue.revision,"item":row})).into_response())}
- "/api/ops"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"audit":self.audit,"sessions":self.sessions.len(),"subscribers":self.events.receiver_count()})).into_response()),
+ "/api/ops"=>Ok(Json(json!({"queue_size":self.queue.rows.len(),"audit":self.audit,
+ "sessions":self.sessions.len(),"subscribers":self.events.receiver_count(),
+ "errors":self.errors.iter().rev().take(50).collect::<Vec<_>>(),"error_count":self.errors.len(),
+ "logs":self.logs,"log_count":self.logs.len(),"log_seq":self.log_sequence,
+ "host_health":crate::host_health::snapshot()})).into_response()),
+ "/api/ops/host_health"=>Ok(Json(crate::host_health::snapshot()).into_response()),
+ "/api/ops/clear_logs"=>{self.logs.clear();Ok(Json(json!({"ok":true})).into_response())}
+ "/api/ops/clear_errors"=>{self.errors.clear();Ok(Json(json!({"ok":true})).into_response())}
  "/api/history/export"=>Ok(([("content-type","text/csv; charset=utf-8"),("content-disposition","attachment; filename=history.csv")],"id,name,size_bytes,media_seconds\r\n").into_response()),
  "/api/queue"=>{
  let gzip=one(h,"accept-encoding").is_some_and(|v|v.split(',').any(|s|s.trim().eq_ignore_ascii_case("gzip")));
@@ -397,6 +492,7 @@ impl Web {
  if p.ends_with("current"){self.queue.armed=data["enabled"].as_bool().ok_or(S::BAD_REQUEST)?}else{self.queue.paused=p.ends_with("pause");}
  self.queue.invalidate();let _=self.events.send(self.queue.revision);Ok(Json(json!({"ok":true,"revision":self.queue.revision})).into_response())
  }
+ "/api/ops/memory/reclaim"=>Ok(Json(self.reclaim(false)).into_response()),
  "/api/ops/host_health/reset"=>{
  let reset=data["host"].as_str().filter(|s|s.len()<=253).and_then(crate::ingress::reset_host).ok_or(S::BAD_REQUEST)?;
  Ok(Json(json!({"ok":true,"reset":reset})).into_response())
@@ -435,11 +531,17 @@ async fn dispatch(
     };
     if method == Method::POST {
         let mut web = shared.lock().unwrap();
-        if web.audit.len() == 1024 {
-            web.audit.pop_front();
+        if !matches!(uri.path(), "/api/ops/clear_logs" | "/api/ops/clear_errors")
+            || !response.status().is_success()
+        {
+            web.record_request(pattern(uri.path()), response.status());
+        } else {
+            if web.audit.len() == 1024 {
+                web.audit.pop_front();
+            }
+            web.audit
+                .push_back((digest(pattern(uri.path())), response.status().as_u16()));
         }
-        let tag = digest(pattern(uri.path()));
-        web.audit.push_back((tag, response.status().as_u16()));
     }
     for (k, v) in [
         ("cache-control", "no-store"),
@@ -563,6 +665,70 @@ mod tests {
             serde_json::from_slice::<V>(&actual).unwrap(),
             json!({"ok":true,"reset":false})
         );
+    }
+
+    #[tokio::test]
+    async fn operations_clear_logs_without_erasing_dashboard_audit() {
+        let (mut web, _) = web();
+        web.record_request("/api/encode/preview", S::BAD_GATEWAY);
+        web.record_request("/api/queue/drain", S::OK);
+        let web = Arc::new(Mutex::new(web));
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", "https://fixture.invalid".parse().unwrap());
+        headers.insert("authorization", "Bearer test".parse().unwrap());
+        headers.insert("x-enc-dashboard", "1".parse().unwrap());
+        for route in ["/api/ops/clear_errors", "/api/ops/clear_logs"] {
+            let response = dispatch(
+                State(web.clone()),
+                Method::POST,
+                OriginalUri(route.parse().unwrap()),
+                headers.clone(),
+                Bytes::from_static(b"{}"),
+            )
+            .await;
+            assert_eq!(response.status(), S::OK);
+        }
+        let guard = web.lock().unwrap();
+        assert!(guard.logs.is_empty() && guard.errors.is_empty());
+        assert_eq!(guard.audit.len(), 4);
+        assert_eq!(guard.log_sequence, 2);
+    }
+
+    #[tokio::test]
+    async fn studio_http_has_typed_arguments_and_rejects_graph_injection() {
+        let (web, _) = web();
+        let web = Arc::new(Mutex::new(web));
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", "https://fixture.invalid".parse().unwrap());
+        headers.insert("authorization", "Bearer test".parse().unwrap());
+        headers.insert("x-enc-dashboard", "1".parse().unwrap());
+        let path = || OriginalUri("/api/studio/plan".parse().unwrap());
+        let response = dispatch(
+            State(web.clone()),
+            Method::POST,
+            path(),
+            headers.clone(),
+            Bytes::from_static(br#"{"denoise_preset":"light","scale_filter":"1920:1080"}"#),
+        )
+        .await;
+        assert_eq!(response.status(), S::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let doc: V = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            doc["ffmpeg_args"],
+            json!(["-vf", "hqdn3d=1.2:1.2:4:4,scale=1920:1080"])
+        );
+        let response = dispatch(
+            State(web),
+            Method::POST,
+            path(),
+            headers,
+            Bytes::from_static(br#"{"scale_filter":"1280:720;movie=local"}"#),
+        )
+        .await;
+        assert_eq!(response.status(), S::BAD_REQUEST);
     }
 
     #[tokio::test]

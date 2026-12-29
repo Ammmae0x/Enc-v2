@@ -144,6 +144,18 @@ pub fn reset_host(raw: &str) -> Option<bool> {
     )
 }
 
+pub(crate) fn circuits() -> Vec<serde_json::Value> {
+    let now = Instant::now();
+    let hosts = HOSTS.lock().unwrap();
+    hosts.iter().filter_map(|(host,circuit)| {
+        let failures=circuit.errors.iter().filter(|time|now.duration_since(**time)<Duration::from_secs(1800)).count();
+        let remaining=circuit.until.map_or(Duration::ZERO,|until|until.saturating_duration_since(now));
+        let state=if !remaining.is_zero() {"OPEN"}else if circuit.until.is_some() && failures!=0 {"HALF_OPEN"}else if failures!=0 {"DEGRADED"}else{return None};
+        Some(serde_json::json!({"host":host,"state":state,"cooldown_s":remaining.as_secs_f64().ceil(),
+            "reason":"upstream failure","failures":failures,"attempts":failures}))
+    }).collect()
+}
+
 struct Attempt(String);
 impl Attempt {
     fn start(host: &str) -> Result<Self> {
@@ -544,7 +556,28 @@ pub async fn fetch(
         ensure!(item == raw || mirror(&primary, &u), "untrusted mirror");
         let tmp = tempfile::NamedTempFile::new_in(dest.parent().ok_or(anyhow!("destination"))?)?;
         let mut file = tokio::fs::File::from_std(tmp.reopen()?);
-        match download(&u, &mut file, cap).await {
+        let started = Instant::now();
+        let result = download(&u, &mut file, cap).await;
+        let mode = if u.path().to_ascii_lowercase().ends_with(".m3u8") {
+            "hls"
+        } else {
+            "direct"
+        };
+        let category = if result.as_ref().is_err_and(|e| e.is::<Retry>()) {
+            "temporary"
+        } else {
+            "transfer"
+        };
+        if let Some(host) = u.host_str() {
+            crate::host_health::record(
+                host,
+                started.elapsed(),
+                result.as_ref().ok().copied(),
+                mode,
+                category,
+            );
+        }
+        match result {
             Ok(size) => {
                 tmp.persist_noclobber(dest)?;
                 return Ok(size);

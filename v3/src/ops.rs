@@ -32,14 +32,24 @@ pub async fn snapshot(db: &State) -> Result<Queue> {
         let entry = plain(&serde_json::from_str(&v)?);
         let meta = plain(&serde_json::from_str(m.as_deref().unwrap_or("null"))?);
         let active = h.control.active.as_ref() == Some(&k);
-        q.rows.push(Row::from_job(
+        let mut row = Row::from_job(
             q.rows.len() + 1,
             &format!("({}, {})", key[0], key[1]),
             &entry,
             &meta,
-            if active { "reserved" } else { "queued" },
+            if active {
+                "reserved"
+            } else if enc_state::queue::scheduler::truth(&meta["host_paused"]) {
+                "paused"
+            } else {
+                "queued"
+            },
             active,
-        ));
+        );
+        if let Some(id) = crate::queue_admin::display_id(&k) {
+            row.id = id;
+        }
+        q.rows.push(row);
     }
     Ok(q)
 }
@@ -70,6 +80,7 @@ pub async fn queue_write(
     action: QueueWrite,
 ) -> Result<serde_json::Value> {
     match action {
+        QueueWrite::Managed(_) => anyhow::bail!("managed request requires queue admin"),
         QueueWrite::Drain => {
             mutate(db, web, Action::Drain).await?;
             Ok(json!({"ok":true}))

@@ -128,13 +128,18 @@ async fn main() -> Result<()> {
         json!({"origin":origin,"startup_ms":start.elapsed().as_millis()})
     );
     let mut alerts = Alerts::default();
+    let mut admin = enc_v3::queue_admin::QueueAdmin::default();
     loop {
         let line = tokio::select! {
             biased;
             _=term.recv()=>break,
             Some(request)=writes.recv()=>{
-                let result=enc_v3::ops::queue_write(&mut db,&web,request.action).await;
-                let _=request.reply.send(result.map_err(|_|axum::http::StatusCode::SERVICE_UNAVAILABLE));
+                let result=match request.action {
+                    enc_v3::web::QueueWrite::Managed(action)=>admin.run(&mut db,&web,action).await,
+                    action=>enc_v3::ops::queue_write(&mut db,&web,action).await
+                        .map_err(|_|axum::http::StatusCode::SERVICE_UNAVAILABLE),
+                };
+                let _=request.reply.send(result);
                 continue;
             }
             line=rx.recv()=>match line{None=>break,Some(s)=>s}
@@ -210,7 +215,14 @@ async fn allow_queue_writes(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     if req.method() == axum::http::Method::POST
-        && matches!(req.uri().path(), "/api/queue/drain" | "/api/queue/dedup")
+        && (matches!(
+            req.uri().path(),
+            "/api/queue/drain"
+                | "/api/queue/dedup"
+                | "/api/ops/clear_logs"
+                | "/api/ops/clear_errors"
+                | "/api/ops/host_health/reset"
+        ) || enc_v3::queue_admin::managed_path(req.uri().path(), true))
     {
         return next.run(req).await;
     }

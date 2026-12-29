@@ -85,14 +85,20 @@ impl Row {
             ladder: m["ladder"].clone(),
         }
     }
-    fn matches(&self, q: &BTreeMap<String, String>) -> bool {
+    pub(crate) fn matches(&self, q: &BTreeMap<String, String>) -> bool {
         q.iter().all(|(k, v)| {
             v.is_empty()
                 || match k.as_str() {
                     "host" => self.source_host.as_deref() == Some(v.trim_start_matches("www.")),
                     "status" => v == "all" || v == &self.stage || v == "protected" && self.active,
                     "preset" => v == self.preset.as_str().unwrap_or("default"),
-                    "priority" => v == self.priority.to_string().trim_matches('"'),
+                    "priority" => {
+                        v == self
+                            .priority
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| self.priority.as_i64().unwrap_or(1).to_string())
+                    }
                     "id" => v == &self.id,
                     "q" => format!(
                         "{} {} {}",
@@ -163,6 +169,9 @@ impl Queue {
                     .collect(),
             ..Self::default()
         }
+    }
+    pub(crate) fn prune(&mut self) {
+        self.cache.clear();
     }
     pub fn invalidate(&mut self) {
         self.revision += 1;

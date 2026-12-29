@@ -141,21 +141,21 @@ def test_wave9_registry_counts_disjoint_and_safe():
             seen[d] = tier_name
 
     assert set(seen) == set(mr.ALL_EXTRACTOR_DOMAINS)
-    assert len(mr.TIER1_TUBE_DOMAINS) == 242
-    assert len(mr.TIER2_TUBE_DOMAINS) == 2739
-    assert len(mr.TIER3_KVS_DOMAINS) == 388
-    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) + len(mr.TIER3_KVS_DOMAINS) == 3369
-    assert len(mr.TIER4_SOCIAL_DOMAINS) == 2306
-    assert len(mr.TIER5_FILEHOST_DOMAINS) == 174
-    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 5849
+    assert len(mr.TIER1_TUBE_DOMAINS) == 252
+    assert len(mr.TIER2_TUBE_DOMAINS) == 2890
+    assert len(mr.TIER3_KVS_DOMAINS) == 455
+    assert len(mr.TIER1_TUBE_DOMAINS) + len(mr.TIER2_TUBE_DOMAINS) + len(mr.TIER3_KVS_DOMAINS) == 3597
+    assert len(mr.TIER4_SOCIAL_DOMAINS) == 3238
+    assert len(mr.TIER5_FILEHOST_DOMAINS) == 283
+    assert len(mr.ALL_EXTRACTOR_DOMAINS) == 7118
     assert len(mr.WAVE9_TIER1_MIRROR_DOMAINS) == 112
     assert len(mr.WAVE9_TIER2_DOMAINS) == 1414
     assert len(mr.WAVE9_TIER3_DOMAINS) == 256
     assert mr.BUNKR_DOMAINS == fe.BUNKR_DOMAINS
     assert len(mr.BUNKR_DOMAINS) == 31
-    assert len(ea._KVS_FALLBACK_DOMAINS) == 2869
-    assert len(mr._REQUIRED_REFERER_POLICIES) == 98
-    assert len(ea._NO_REFERER_DOMAINS) == 8
+    assert len(ea._KVS_FALLBACK_DOMAINS) == 3087
+    assert len(mr._REQUIRED_REFERER_POLICIES) == 116
+    assert len(ea._NO_REFERER_DOMAINS) == 19
 
     # Ensure zero Tier 1 built-in domains leaked into _KVS_FALLBACK_DOMAINS
     assert not (set(mr.WAVE9_TIER1_MIRROR_DOMAINS) & ea._KVS_FALLBACK_DOMAINS_SET)
@@ -219,7 +219,7 @@ def test_wave9_registry_counts_disjoint_and_safe():
 
 
 def test_wave9_mirror_map_flat_and_canonicalizes():
-    assert len(mr._MIRROR_MAP) == 764
+    assert len(mr._MIRROR_MAP) == 924
     for alias, target in mr._MIRROR_MAP.items():
         assert alias in mr.ALL_EXTRACTOR_DOMAINS, f"Alias missing: {alias}"
         assert target in mr.ALL_EXTRACTOR_DOMAINS, f"Target missing: {target}"

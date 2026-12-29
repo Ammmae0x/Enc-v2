@@ -47,7 +47,7 @@ def test_railway_av1_profiles_validate_and_preserve_tracks(name, crf, preset):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
                     reason="FFmpeg required")
-@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_fast", "av1_railway720_uhd8"])
+@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_fast", "av1_railway720_uhd8", "av1_railway720_hq_lowmem"])
 def test_railway_av1_preset_encodes_odd_source_and_retains_audio(tmp_path, name):
     ffmpeg = shutil.which("ffmpeg")
     available = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
@@ -92,3 +92,24 @@ def test_uhd8_stock_profile_keeps_measured_decoder_and_lp():
     profile = {"width": 3840, "height": 2160, "vcodec": "hevc",
                "pix_fmt": "yuv420p", "bit_depth": 8, "fps": 30}
     assert measured_scaled_av1_floor(cmd, profile) == 640 * 1024**2
+
+
+def test_hq_lowmem_stock_profile_retains_quality_and_memory_floor():
+    from bot.utils.av1_admission import measured_scaled_av1_floor
+
+    stock = BUILTIN_PRESETS["av1_railway720_hq"]["command"]
+    candidate = BUILTIN_PRESETS["av1_railway720_hq_lowmem"]["command"]
+    assert candidate == stock.replace("lp=2:lookahead=10", "lp=2:lookahead=10:hierarchical-levels=4")
+    assert validate_preset_command(candidate)
+    cmd = shlex.split(candidate.format("in.mkv", "out.mkv"))
+    profile = {"width": 1920, "height": 1080, "vcodec": "h264",
+               "pix_fmt": "yuv420p", "bit_depth": 8, "fps": 30}
+    assert measured_scaled_av1_floor(cmd, profile) == 704 * 1024**2
+    mem = {"source": "cgroup_v2", "explicit_limit": True, "effective_limit_bytes": 1024**3,
+           "available_bytes": 750 * 1024**2, "pct": 30,
+           "stat": {"anon": 100 * 1024**2, "file": 20 * 1024**2},
+           "psi": {"some": {"avg10": 0}, "full": {"avg10": 0}}}
+    tuned, _ = apply_cgroup_tune(cmd, src_width=1920, src_height=1080,
+                                 src_codec="h264", src_fps=30, pix_fmt="yuv420p", bit_depth=8,
+                                 cgroup_vcpus=2, memory=mem)
+    assert "lp=2:lookahead=10:hierarchical-levels=4" in tuned

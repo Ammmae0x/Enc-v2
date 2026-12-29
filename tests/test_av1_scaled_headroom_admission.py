@@ -80,6 +80,28 @@ def test_unmeasured_command_does_not_acquire_new_gate(flag, value):
     assert measured_scaled_av1_floor(cmd, HD) is None
 
 
+def test_measured_hq_hierarchy_keeps_existing_conservative_floors():
+    cmd = command(2, 38)
+    cmd[cmd.index("-svtav1-params") + 1] = "lp=2:lookahead=10:hierarchical-levels=4"
+    assert measured_scaled_av1_floor(cmd, HD) == 704 * MIB
+    lowered = lower_measured_av1_parallelism(cmd, HD)
+    assert lowered[lowered.index("-svtav1-params") + 1] == "lp=1:lookahead=10:hierarchical-levels=4"
+    assert measured_scaled_av1_floor(lowered, HD) == 512 * MIB
+
+
+@pytest.mark.parametrize("profile,options,crf", [
+    (dict(HD, fps=24), "lp=2:lookahead=10:hierarchical-levels=4", 38),
+    (UHD, "lp=2:lookahead=10:hierarchical-levels=4", 38),
+    (HD, "lp=2:lookahead=10:hierarchical-levels=3", 38),
+    (HD, "lp=2:lookahead=10:hierarchical-levels=4", 40),
+    (HD, "lp=2:lookahead=10:lp=1", 38),
+])
+def test_hq_hierarchy_does_not_generalize_to_unmeasured_recipes(profile, options, crf):
+    cmd = command(2, crf)
+    cmd[cmd.index("-svtav1-params") + 1] = options
+    assert measured_scaled_av1_floor(cmd, profile) is None
+
+
 @pytest.mark.parametrize("mem", [None, {}, dict(memory(700), explicit_limit=False),
                                  dict(memory(700), stat_complete=False),
                                  dict(memory(700), source="host"),

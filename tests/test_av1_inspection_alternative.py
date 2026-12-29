@@ -118,15 +118,18 @@ def test_hd_advice_separates_measured_speed_compression_and_fidelity_choices():
     assert "180s" in info["comparison"] and "36s" in info["comparison"]
     assert "LP2" in info["reason"]
     choices = {option["preset"]: option for option in info["other_presets"]}
-    assert set(choices) == {"av1_railway720", "av1_railway720_hq"}
+    assert set(choices) == {"av1_railway720", "av1_railway720_hq", "av1_railway720_hq_lowmem"}
     assert choices["av1_railway720"]["crf"] == 40
     assert "25%" in choices["av1_railway720"]["comparison"]
     assert choices["av1_railway720_hq"]["crf"] == 38
     assert "no sampled frame" in choices["av1_railway720_hq"]["comparison"]
+    assert choices["av1_railway720_hq_lowmem"]["crf"] == 38
+    assert "versus ordinary HQ" in choices["av1_railway720_hq_lowmem"]["comparison"]
+    assert "not a guarantee versus x265" in choices["av1_railway720_hq_lowmem"]["comparison"]
     assert "not a production prediction" in info["caveat"]
 
 
-@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_hq"])
+@pytest.mark.parametrize("name", ["av1_railway720", "av1_railway720_hq", "av1_railway720_hq_lowmem"])
 def test_secondary_advice_respects_modified_or_deleted_stock_profiles(name):
     for entry in (None, {"custom": True, **BUILTINS[name]}, {"command": "ffmpeg altered"}):
         loaded = dict(BUILTINS)

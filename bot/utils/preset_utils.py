@@ -59,6 +59,10 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
         "description": "Railway 720p-height 10-bit AV1, higher-fidelity option (audio copy)",
     },
+    "av1_railway720_hq_lowmem": {
+        "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10:hierarchical-levels=4 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
+        "description": "Railway 720p-height 10-bit AV1 HQ, measured lower RAM with 1080p30 H.264 SDR (mini-GOP 16, audio copy)",
+    },
     "av1_railway720_fast": {
         "command": '''ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4" -filter_threads 2 -c:v libsvtav1 -preset 9 -crf 38 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=2:lookahead=10 -map 0:V:0 -map 0:a? -map 0:s? -c:a copy -c:s copy "{}" -y''',
         "description": "Railway 720p-height 10-bit AV1, speed-first measured option (audio copy)",

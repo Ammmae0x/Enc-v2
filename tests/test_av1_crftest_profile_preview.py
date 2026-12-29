@@ -40,6 +40,7 @@ def test_no_preview_option_retains_legacy_arguments():
     ("av1_railway720_hq", [36, 38, 40]),
     ("av1_railway720_fast", [36, 38, 40]),
     ("av1_railway720_uhd8", [36, 38, 40]),
+    ("av1_railway720_hq_lowmem", [36, 38, 40]),
 ])
 async def test_named_preview_uses_exact_stock_profile_without_apply(monkeypatch, name, defaults):
     active = Mock(side_effect=AssertionError("preview must not read or change active recipe"))
@@ -89,6 +90,15 @@ async def test_unavailable_or_modified_profile_rejected_before_acquire(monkeypat
 def test_catalog_lookup_is_read_only_for_unchanged_builtins(monkeypatch, tmp_path):
     catalog = tmp_path / "presets.json"
     monkeypatch.setattr(preset_utils, "PRESETS_FILE", str(catalog))
-    for name in ("av1_railway720", "av1_railway720_hq", "av1_railway720_fast", "av1_railway720_uhd8"):
+    for name in ("av1_railway720", "av1_railway720_hq", "av1_railway720_fast", "av1_railway720_uhd8", "av1_railway720_hq_lowmem"):
         assert sample_utils.crftest_profile_template(name) == preset_utils.BUILTIN_PRESETS[name]["command"]
     assert not catalog.exists()
+
+
+def test_hq_lowmem_preview_preserves_measured_encoder_options():
+    template = sample_utils.crftest_profile_template("av1_railway720_hq_lowmem")
+    settings = sample_utils.extract_base_encoder_settings(template)
+    assert "lp=2:lookahead=10:hierarchical-levels=4" in settings["extra_v_args"]
+    assert settings["thread_caps"] == {
+        "decoder_threads": 2, "filter_threads": 2, "encoder_threads": 2,
+    }

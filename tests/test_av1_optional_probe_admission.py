@@ -149,3 +149,22 @@ async def test_real_uhd_ten_bit_source_disposable_probe_checks_new_floor(monkeyp
         patch.setattr(telemetry, "read_container_memory", lambda **kw: memory(750))
         with pytest.raises(RuntimeError, match="768 MiB required"):
             await prepare_av1_optional_probe(cmd(source, "out", "-vf", "scale=-2:720"))
+
+
+@pytest.mark.asyncio
+async def test_real_two_video_source_rejects_unbounded_disposable_mapping(monkeypatch, tmp_path):
+    source = real_neutral_fixture(tmp_path, "1920x1080")
+    dual = tmp_path / "two.mkv"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(source),
+                    "-map", "0:V:0", "-map", "0:V:0", "-c", "copy", str(dual)],
+                   check=True, capture_output=True, timeout=20)
+    with monkeypatch.context() as patch:
+        patch.setattr(telemetry, "read_container_memory", lambda **kw: memory())
+        for maps in (["-map", "0:V"], ["-map", "0:V:0", "-map", "0:V:0"], []):
+            with pytest.raises(RuntimeError, match="single-video output"):
+                await prepare_av1_optional_probe(cmd(dual, "out", "-vf", "scale=-2:720", *maps))
+        bounded, floor = await prepare_av1_optional_probe(
+            cmd(dual, "out", "-vf", "scale=-2:720", "-map", "0:V:0?"),
+        )
+        assert floor == 512 * MIB
+        assert "0:V:0?" in bounded

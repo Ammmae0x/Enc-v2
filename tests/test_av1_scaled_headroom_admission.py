@@ -408,3 +408,38 @@ async def test_uhd_ten_bit_does_not_launch_below_conservative_lp1_floor(monkeypa
             assert admitted is None
         retry.assert_awaited_once()
         assert ctx.keep_cached_download and ctx.keep_journal_ckpt and ctx.keep_job_map
+
+
+@pytest.mark.parametrize("maps,tracks,expected", [
+    (["0:V:0?"], 1, 704),
+    (["0:V"], 1, 704),
+    (["0:V"], 2, None),
+    (["0:V:0", "0:V:0"], 1, None),
+    (["0:V:0", "0:V:0?"], 1, None),
+    (["0:V:0", "0:V:1"], 2, None),
+    (["0"], 2, None),
+    ([], 2, None),
+])
+def test_scaled_floor_requires_a_single_selected_video(maps, tracks, expected):
+    cmd = command()
+    idx = cmd.index("-map")
+    cmd[idx:idx+2] = [x for m in maps for x in ("-map", m)]
+    if not maps:
+        # FFmpeg uses default selection only when all maps are absent.
+        while "-map" in cmd:
+            i = cmd.index("-map")
+            del cmd[i:i+2]
+    profile = dict(HD, video_streams=[{"index": i} for i in range(tracks)])
+    assert measured_scaled_av1_floor(cmd, profile) == (expected * MIB if expected else None)
+
+
+def test_lowercase_video_map_cannot_use_visible_stream_geometry_for_cover_art():
+    cmd = command()
+    cmd[cmd.index("-map") + 1] = "0:v:0"
+    profile = dict(HD, video_streams=[{"index": 1}], streams=[
+        {"index": 0, "codec_type": "video", "disposition": {"attached_pic": 1}},
+        {"index": 1, "codec_type": "video", "disposition": {"attached_pic": 0}},
+    ])
+    assert measured_scaled_av1_floor(cmd, profile) is None
+    cmd[cmd.index("-map") + 1] = "0:V:0?"
+    assert measured_scaled_av1_floor(cmd, profile) == 704 * MIB

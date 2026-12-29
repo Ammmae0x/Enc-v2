@@ -200,7 +200,9 @@ def native_uhd_av1_block_reason(cmd, profile, memory):
     )
 
 
-_AV1_720_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
+_AV1_720_SCALE_FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos"
+_AV1_720_FILTER = _AV1_720_SCALE_FILTER + ",hqdn3d=1.2:1.2:4:4"
+_AV1_VMAF_TRIAL_PARAMS = {"lp": "1", "lookahead": "8", "hierarchical-levels": "4", "tune": "5"}
 _MIB = 1024**2
 
 
@@ -360,6 +362,16 @@ def measured_scaled_av1_floor(cmd, profile):
     )
     quality = values("-crf")
     preset = values("-preset")
+    trial_vmaf = (
+        geometry == (1920, 1080) and source_codec == "h264"
+        and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
+        and fps >= 29.9 and profile.get("rotation") in (None, 0)
+        and not profile.get("is_hdr") and not profile.get("interlaced")
+        and str(profile.get("field_order") or "").lower() in ("", "unknown", "progressive")
+        and str(profile.get("color_transfer") or "").lower() not in ("smpte2084", "arib-std-b67")
+        and not gop and quality == ["43"] and preset == ["8"]
+        and values("-vf", "-filter:v", "-filter:v:0") == [_AV1_720_SCALE_FILTER]
+    )
     if preset == ["9"]:
         # P9/CRF38 has a one-minute 1080p H.264 measurement, plus
         # shorter neutral UHD HEVC 8/10-bit and portrait H.264 tests.
@@ -379,11 +391,11 @@ def measured_scaled_av1_floor(cmd, profile):
             crfs = {str(q) for q in range(36, 42)}
     elif preset != ["8"] or av1_uhd:
         return None
-    if len(quality) != 1 or quality[0] not in crfs:
+    if not trial_vmaf and (len(quality) != 1 or quality[0] not in crfs):
         return None
     if values("-pix_fmt") != ["yuv420p10le"]:
         return None
-    if values("-vf", "-filter:v", "-filter:v:0") != [_AV1_720_FILTER]:
+    if not trial_vmaf and values("-vf", "-filter:v", "-filter:v:0") != [_AV1_720_FILTER]:
         return None
     if any(
         t.startswith(("-filter_complex", "-lavfi", "-filter_script", "-vf=", "-vf:",
@@ -418,11 +430,25 @@ def measured_scaled_av1_floor(cmd, profile):
     if len(params) != 1:
         return None
     pairs = params[0].split(":")
-    if len(pairs) not in (2, 3) or any(part.count("=") != 1 for part in pairs):
+    if len(pairs) not in ((4,) if trial_vmaf else (2, 3)) or any(part.count("=") != 1 for part in pairs):
         return None
     options = dict(part.split("=") for part in pairs)
     if len(options) != len(pairs):
         return None
+    if trial_vmaf:
+        # Foreground-only trial: independent 24/60/90s H.264 clips on
+        # the pinned build peaked around 288 MiB; retain >=288 MiB margin.
+        # This is not a general tune5, UHD, high-frame-rate or HDR floor.
+        if (options != _AV1_VMAF_TRIAL_PARAMS or dec != ["2"]
+                or values("-filter_threads") != ["2"]
+                or "0:V:0" not in maps
+                or flag_variants(after, ("-pix_fmt",)) != ["-pix_fmt"]
+                or any(t in ("-q", "-qscale", "-b") for t in after)
+                or flag_variants(after, ("-q:v", "-qscale:v", "-b:v", "-g",
+                                         "-tune", "-pass", "-passlogfile", "-profile",
+                                         "-level", "-refs", "-bf", "-rc", "-aq-mode"))):
+            return None
+        return 576 * _MIB
     if set(options) == {"lp", "lookahead", "hierarchical-levels"}:
         # Opt-in HQ mini-GOP 16 was measured for P8/38, 1080p30
         # H.264 SDR and the separately scoped HEVC10 BT.709 path.
@@ -524,7 +550,10 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
     available = small_cgroup_av1_headroom(memory)
     # Adding a foreground HEVC10 HD safety gate does not opt this newly
     # measured source family into additional full-length quality retries.
-    if is_hd_hevc10_bt709_source(profile):
+    if is_hd_hevc10_bt709_source(profile) or any(
+        t == "-svtav1-params" and i + 1 < len(cmd)
+        and isinstance(cmd[i + 1], str) and "tune=5" in cmd[i + 1].split(":") for i, t in enumerate(cmd)
+    ):
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"
     floor = measured_scaled_av1_floor(cmd, profile)
     if floor is None:

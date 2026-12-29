@@ -112,6 +112,147 @@ impl Telegram {
         )
     }
 }
+impl Telegram {
+    pub async fn history_response(
+        &self,
+        peer: PeerRef,
+        request: crate::web::HistoryRequest,
+    ) -> axum::response::Response {
+        let crate::web::HistoryRequest {
+            message,
+            thumbnail,
+            head,
+            range,
+            download,
+            compatible,
+        } = request;
+        use axum::{
+            body::Body,
+            http::{StatusCode as S, header},
+            response::IntoResponse,
+        };
+        let Ok(permit) = self.files.0.clone().try_acquire_owned() else {
+            return S::SERVICE_UNAVAILABLE.into_response();
+        };
+        let client = self.client.clone();
+        let Ok(Ok(document)) = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::telegram_media::source_document(&client, peer, message),
+        )
+        .await
+        else {
+            return S::NOT_FOUND.into_response();
+        };
+        if thumbnail {
+            let result = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                for thumb in document.thumbs().into_iter().rev().take(8) {
+                    if thumb.size() > 262144 {
+                        continue;
+                    }
+                    let mut stream = client.iter_download(&thumb);
+                    let mut image = Vec::new();
+                    while let Ok(Some(data)) = stream.next().await {
+                        if image.len() + data.len() > 262144 {
+                            image.clear();
+                            break;
+                        }
+                        image.extend_from_slice(&data);
+                    }
+                    if image.starts_with(&[0xff, 0xd8, 0xff]) {
+                        return Some(("image/jpeg", image));
+                    }
+                    if image.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        return Some(("image/png", image));
+                    }
+                }
+                None
+            })
+            .await;
+            return match result {
+                Ok(Some((mime, bytes))) => ([(header::CONTENT_TYPE, mime)], bytes).into_response(),
+                _ => S::NOT_FOUND.into_response(),
+            };
+        }
+        let Some(size) = document.size() else {
+            return S::NOT_FOUND.into_response();
+        };
+        let filename = document
+            .name()
+            .unwrap_or("video")
+            .rsplit(['/', char::from(92)])
+            .next()
+            .unwrap_or("video");
+        let mime = match document.mime_type().unwrap_or_default() {
+            "video/mp4" => "video/mp4",
+            "video/x-matroska" => "video/x-matroska",
+            "video/webm" => "video/webm",
+            "video/quicktime" => "video/quicktime",
+            _ => match std::path::Path::new(filename)
+                .extension()
+                .and_then(|s| s.to_str())
+            {
+                Some("mp4" | "m4v") => "video/mp4",
+                Some("mkv") => "video/x-matroska",
+                Some("webm") => "video/webm",
+                Some("mov") => "video/quicktime",
+                _ => "application/octet-stream",
+            },
+        };
+        if compatible && !download && !matches!(mime, "video/mp4" | "video/webm") {
+            return S::NOT_FOUND.into_response();
+        }
+        let Ok((start, end, partial)) = crate::telegram_media::range(range.as_deref(), size) else {
+            return (
+                S::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response();
+        };
+        let name: String = url::form_urlencoded::byte_serialize(filename.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        let disposition = if download { "attachment" } else { "inline" };
+        let mut response = axum::http::Response::builder()
+            .status(if partial { S::PARTIAL_CONTENT } else { S::OK })
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, end - start)
+            .header(
+                header::CONTENT_DISPOSITION,
+                format!("{disposition}; filename*=UTF-8''{name}"),
+            );
+        if partial {
+            response = response.header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{}/{size}", end - 1),
+            );
+        }
+        if head || start == end {
+            return response.body(Body::empty()).expect("static headers");
+        }
+        let (reader, mut writer) = tokio::io::duplex(131072);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(3600),
+                crate::telegram_media::download_range(
+                    &client,
+                    peer,
+                    message,
+                    document,
+                    start,
+                    end,
+                    &mut writer,
+                ),
+            )
+            .await;
+        });
+        response
+            .body(Body::from_stream(tokio_util::io::ReaderStream::new(reader)))
+            .expect("static headers")
+    }
+}
+
 impl Transport for Telegram {
     async fn call(&self, r: Request) -> Result<i32> {
         let c = self.client.clone();

@@ -149,6 +149,26 @@ pub struct QueueRequest {
     pub reply: oneshot::Sender<Result<V, S>>,
 }
 
+pub struct HistoryRequest {
+    pub message: i32,
+    pub thumbnail: bool,
+    pub head: bool,
+    pub range: Option<String>,
+    pub download: bool,
+    pub compatible: bool,
+}
+
+#[derive(Clone)]
+struct HistoryRead {
+    pending: crate::queue_admin::Command,
+    transport: Option<Arc<crate::telegram::Telegram>>,
+    thumbnail: bool,
+    head: bool,
+    range: Option<String>,
+    download: bool,
+    compatible: bool,
+}
+
 #[derive(Clone)]
 struct BackupRequest {
     command: crate::queue_admin::Command,
@@ -167,6 +187,7 @@ struct MediaRequest {
 pub struct Web {
     queue_writer: Option<mpsc::Sender<QueueRequest>>,
     media: crate::media_control::MediaControl,
+    telegram_media: Option<Arc<crate::telegram::Telegram>>,
     keys: crate::keys::Keys,
     catalog: crate::catalog::Catalog,
     access: Access,
@@ -188,6 +209,7 @@ impl Web {
             access,
             queue_writer: None,
             media: Default::default(),
+            telegram_media: None,
             keys: Default::default(),
             catalog: Default::default(),
             queue,
@@ -204,6 +226,9 @@ impl Web {
     }
     pub fn media(&self) -> crate::media_control::MediaControl {
         self.media.clone()
+    }
+    pub fn set_telegram_media(&mut self, transport: Arc<crate::telegram::Telegram>) {
+        self.telegram_media = Some(transport);
     }
     pub fn set_queue_writer(&mut self, writer: mpsc::Sender<QueueRequest>) {
         self.queue_writer = Some(writer);
@@ -502,6 +527,37 @@ impl Web {
             });
             return Ok(deferred);
         }
+        if let Some((kind, id)) = p
+            .strip_prefix("/api/media/")
+            .and_then(|p| p.split_once('/'))
+        {
+            if !matches!(kind, "stream" | "thumb") {
+                return Err(S::NOT_FOUND);
+            }
+            if self.queue_writer.is_none() {
+                return Err(S::NOT_FOUND);
+            }
+            let command = crate::queue_admin::Command {
+                path: "/api/media/locator".into(),
+                body: json!({"id":id,"original":kind=="stream"&&q.get("source").is_some_and(|s|s=="original")}),
+                actor: sid.clone(),
+                role,
+                owner: self.access.owner,
+            };
+            let mut deferred = Response::new(axum::body::Body::empty());
+            deferred.extensions_mut().insert(HistoryRead {
+                pending: command,
+                transport: self.telegram_media.clone(),
+                thumbnail: kind == "thumb",
+                head: *method == Method::HEAD,
+                range: one(h, "range")
+                    .filter(|range| range.len() <= 128)
+                    .map(str::to_owned),
+                download: q.get("download").is_some_and(|s| s == "1"),
+                compatible: q.get("compatible").is_some_and(|s| s == "1"),
+            });
+            return Ok(deferred);
+        }
         if let Some(id) = p.strip_prefix("/api/history/storyboard/") {
             if !crate::reports::storyboard_id(id) {
                 return Err(S::BAD_REQUEST);
@@ -653,6 +709,13 @@ async fn dispatch(
         )
     };
     let mut response = match result {
+        Ok(mut response) if response.extensions().get::<HistoryRead>().is_some() => {
+            let request = response
+                .extensions_mut()
+                .remove::<HistoryRead>()
+                .expect("history read");
+            history_read(writer, request).await
+        }
         Ok(mut response) => match response.extensions_mut().remove::<QueueWrite>() {
             Some(action) => durable_write(writer, action, uri.path()).await,
             None => match response.extensions_mut().remove::<MediaRequest>() {
@@ -779,24 +842,60 @@ fn report_response(path: &str, value: V) -> Result<Response, S> {
     }
 }
 
+async fn history_read(
+    writer: Option<mpsc::Sender<QueueRequest>>,
+    request: HistoryRead,
+) -> Response {
+    let locator = match submit(writer, QueueWrite::Managed(request.pending)).await {
+        Ok(locator) => locator,
+        Err(status) => return status.into_response(),
+    };
+    let peer = locator["chat"]
+        .as_i64()
+        .and_then(grammers_session::types::PeerId::from_bot_api_dialog_id)
+        .map(|id| id.to_ambient_ref());
+    let message = locator["message"]
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok());
+    let (Some(peer), Some(message)) = (peer, message) else {
+        return S::NOT_FOUND.into_response();
+    };
+    let Some(transport) = request.transport else {
+        return S::SERVICE_UNAVAILABLE.into_response();
+    };
+    transport
+        .history_response(
+            peer,
+            HistoryRequest {
+                message,
+                thumbnail: request.thumbnail,
+                head: request.head,
+                range: request.range,
+                download: request.download,
+                compatible: request.compatible,
+            },
+        )
+        .await
+}
+
+async fn submit(writer: Option<mpsc::Sender<QueueRequest>>, action: QueueWrite) -> Result<V, S> {
+    let writer = writer.ok_or(S::SERVICE_UNAVAILABLE)?;
+    let (reply, result) = oneshot::channel();
+    writer
+        .try_send(QueueRequest { action, reply })
+        .map_err(|_| S::SERVICE_UNAVAILABLE)?;
+    result.await.map_err(|_| S::SERVICE_UNAVAILABLE)?
+}
+
 async fn durable_write(
     writer: Option<mpsc::Sender<QueueRequest>>,
     action: QueueWrite,
     path: &str,
 ) -> Response {
-    if let Some(writer) = writer {
-        let (reply, result) = oneshot::channel();
-        if writer.try_send(QueueRequest { action, reply }).is_ok() {
-            return match result.await {
-                Ok(Ok(body)) => {
-                    report_response(path, body).unwrap_or_else(|status| status.into_response())
-                }
-                Ok(Err(status)) => status.into_response(),
-                Err(_) => S::SERVICE_UNAVAILABLE.into_response(),
-            };
-        }
-    }
-    S::SERVICE_UNAVAILABLE.into_response()
+    submit(writer, action)
+        .await
+        .and_then(|body| report_response(path, body))
+        .unwrap_or_else(|status| status.into_response())
 }
 
 pub fn app(web: Shared) -> Router {

@@ -192,6 +192,48 @@ impl QueueAdmin {
                 .map_err(unavailable)?;
                 Ok(json!({"ok":true,"revision":revision}))
             }
+            "/api/media/locator" => {
+                let history = logical_value(db, &head, "history").await?;
+                let id = command.body["id"].as_str().ok_or(S::NOT_FOUND)?;
+                let row = history["records"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|row| {
+                        if row["history_id"] == id {
+                            return true;
+                        }
+                        let field = |key: &str| match &row[key] {
+                            Value::String(v) => v.to_owned(),
+                            Value::Null => "None".to_owned(),
+                            v => v.to_string(),
+                        };
+                        let token = digest(format!(
+                            "{}:{}:{}",
+                            field("output_chat"),
+                            field("output_msg"),
+                            field("timestamp")
+                        ));
+                        &token[..24] == id
+                    })
+                    .ok_or(S::NOT_FOUND)?;
+                let (chat, msg) = if command.body["original"] == true {
+                    ("source_chat", "source_msg")
+                } else {
+                    ("output_chat", "output_msg")
+                };
+                let integer = |key: &str| {
+                    row[key]
+                        .as_i64()
+                        .or_else(|| row[key].as_str()?.trim().parse().ok())
+                };
+                let chat = integer(chat).filter(|id| *id != 0).ok_or(S::NOT_FOUND)?;
+                let message = integer(msg)
+                    .filter(|id| (1..=i64::from(i32::MAX)).contains(id))
+                    .ok_or(S::NOT_FOUND)?;
+                Ok(json!({"chat":chat,"message":message}))
+            }
             "/api/backup/download" => crate::backup::export(db, &head).await,
             "/api/backup/restore" => crate::backup::restore(db, web, &head, command.body).await,
             "/api/wrapped" | "/api/wrapped.png" => {

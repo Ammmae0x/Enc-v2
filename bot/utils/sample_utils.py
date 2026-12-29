@@ -1068,6 +1068,51 @@ async def generate_sample_montage(
 # ---------------------------------------------------------------------------
 
 
+_AV1_CRFTEST_PREVIEW_PROFILES = frozenset((
+    "av1_railway720", "av1_railway720_hq", "av1_railway720_fast",
+))
+
+
+def parse_crftest_profile_args(args_str: str | None) -> tuple[str | None, str]:
+    """Read the optional stock AV1 preview selector, preserving other args."""
+    original = args_str or ""
+    tokens = _tokenize_cli(original)
+    profile = None
+    kept = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.lower() in ("-profile", "--profile"):
+            if profile is not None:
+                raise ValueError("Specify only one preview profile")
+            if i + 1 >= len(tokens) or tokens[i + 1].startswith("-"):
+                raise ValueError(f"Missing value after {tok}")
+            profile = tokens[i + 1].strip().lower()
+            if profile not in _AV1_CRFTEST_PREVIEW_PROFILES:
+                raise ValueError(
+                    "AV1 preview profile must be av1_railway720, "
+                    "av1_railway720_hq or av1_railway720_fast"
+                )
+            i += 2
+            continue
+        kept.append(tok)
+        i += 1
+    return profile, shlex.join(kept) if profile else original
+
+
+def crftest_profile_template(name: str) -> str:
+    """Resolve an unchanged stock AV1 profile without activating it."""
+    from bot.utils.preset_utils import BUILTIN_PRESETS, get_preset
+
+    if name not in _AV1_CRFTEST_PREVIEW_PROFILES:
+        raise ValueError("Unknown AV1 preview profile")
+    entry = get_preset(name)
+    command = BUILTIN_PRESETS[name]["command"]
+    if not entry or entry.get("custom") or entry.get("command") != command:
+        raise ValueError("AV1 preview profile is unavailable or modified; restore the stock profile first")
+    return command
+
+
 def crftest_quality_options(base_template: str | None) -> tuple[list[int], int]:
     """Return default CRFs and valid upper bound for the sampled encoder.
 

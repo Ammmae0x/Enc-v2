@@ -136,8 +136,15 @@ try:
     assert "Saved" in send("telegram /permit_m1 314159")["reply"]
     assert "Saved" in send("telegram /pause_m1 0")["reply"]
     assert "paused" in send("telegram /pause_m1")["reply"]
+    assert "quiet_mode = true" in send("telegram /quiet_m1 on")["reply"]
+    assert "quiet_mode = false" in send("callback cfg_tog_quiet_pipeline")["reply"]
+    assert "fixture" in send("callback qpage_1")["reply"]
+    assert "Disk free" in send("callback hlth_ref")["reply"]
+    assert "fixture" in send("telegram /qfilter_m1 fixture")["reply"]
+    assert request("POST", "/api/settings", {"auto_crop": True})["values"]["auto_crop"]
     assert send("rehydrate")["restored"] >= 5
     assert request("GET", "/api/overview")["queue_size"] == 5
+    assert request("GET", "/api/settings")["values"]["auto_crop"]
     assert request("GET", "/api/overview")["paused"]
     print(
         "Durable review, one-time execution, backup/restore, Telegram permissions and pause, and Mongo hydration passed"

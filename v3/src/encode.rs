@@ -275,6 +275,7 @@ pub async fn execute_observed(
         ensure!(to > from);
         c.args(["-ss", &from.to_string(), "-t", &(to - from).to_string()]);
     }
+    let audio=options.and_then(|o|o["audio_map"].as_u64()).map_or_else(||"0:a?".to_owned(),|i|format!("0:a:{i}"));
     graph.push_str(",format=yuv420p[v]");
     c.args([
         "-filter_complex",
@@ -282,7 +283,7 @@ pub async fn execute_observed(
         "-map",
         "[v]",
         "-map",
-        "0:a?",
+        &audio,
         "-map_metadata",
         "-1",
         "-map_chapters",
@@ -397,6 +398,7 @@ pub fn from_metadata(meta:&Value)->Result<(Recipe,Value)>{
  if !meta["subtitle_asset"].is_null(){
  for key in ["subtitle_asset","subtitle_mode"]{opts.insert(key.into(),meta[key].clone());}
  }
+ if let Some(track)=meta["audio_map"].as_u64(){ensure!(track<64);opts.insert("audio_map".into(),json!(track));}
  let opts=Value::Object(opts);
  crate::studio::StudioPlan::build(&opts)?;
  let trim=match (&meta["trim_from"],&meta["trim_to"]){

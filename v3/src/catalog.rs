@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct Catalog {
     collections: BTreeMap<String, BTreeMap<String, V>>,
-    settings: BTreeMap<String, V>,
+    pub(crate) settings: BTreeMap<String, V>,
     active: String,
 }
 fn name(d: &V) -> Result<String, S> {
@@ -18,7 +18,7 @@ fn name(d: &V) -> Result<String, S> {
         .map(str::to_owned)
         .ok_or(S::BAD_REQUEST)
 }
-static DEFAULTS: std::sync::LazyLock<V> = std::sync::LazyLock::new(|| {
+pub(crate) static DEFAULTS: std::sync::LazyLock<V> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../milestone3/settings.json")).unwrap()
 });
 impl Catalog {
@@ -60,14 +60,14 @@ impl Catalog {
             .and_then(V::as_str)
             .unwrap_or("both")
     }
-    fn settings(&self) -> V {
+    pub(crate) fn settings(&self) -> V {
         let mut state = DEFAULTS.clone();
         for (key, val) in &self.settings {
             state["values"][key] = val.clone()
         }
         state
     }
-    fn update(&mut self, data: &V) -> Result<V, S> {
+    pub(crate) fn update(&mut self, data: &V) -> Result<V, S> {
         let updates = data
             .as_object()
             .filter(|m| !m.is_empty())

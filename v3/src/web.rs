@@ -183,7 +183,7 @@ pub struct Web {
     media: crate::media_control::MediaControl,
     telegram_media: Option<Arc<crate::telegram::Telegram>>,
     keys: crate::keys::Keys,
-    catalog: crate::catalog::Catalog,
+    pub(crate) catalog: crate::catalog::Catalog,
     access: Access,
     queue: Queue,
     sessions: BTreeMap<String, (Instant, u64)>,
@@ -296,6 +296,15 @@ impl Web {
         }
         self.logs.push_back(entry);
     }
+    pub(crate) fn login_decision(&mut self,key:&str,allow:bool)->bool{
+        if !self.pending.as_ref().is_some_and(|(id,_,time,_)|id==key&&time.elapsed().as_secs()<300){return false}
+        if allow{self.approve(key)}else{self.pending=None}
+        true
+    }
+    pub(crate) fn log_summary(&self)->String{
+        format!("{} requests, {} recent errors",self.log_sequence,self.errors.len())
+    }
+    pub(crate) fn origin(&self)->String{self.access.origin.clone()}
     pub fn approve(&mut self, id: &str) {
         if let Some((key, _, time, flag)) = &mut self.pending
             && key == id
@@ -506,7 +515,7 @@ impl Web {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        if self.queue_writer.is_some()&&(p=="/api/encode/cancel"||p=="/api/queue/configure"){
+        if self.queue_writer.is_some()&&(p=="/api/encode/cancel"||p=="/api/queue/configure"||write&&matches!(p,"/api/settings"|"/api/settings/profile")){
             let mut deferred=Response::new(axum::body::Body::empty());
             deferred.extensions_mut().insert(QueueWrite::Managed(crate::queue_admin::Command{path:p.into(),body:data,actor:sid,role,owner:self.access.owner}));
             return Ok(deferred)

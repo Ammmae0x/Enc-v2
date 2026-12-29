@@ -132,9 +132,35 @@ pub fn quarantine_view(head: &Manifest) -> Value {
 }
 
 impl QueueAdmin {
+    pub async fn restore_settings(db:&State,web:&Shared)->Result<(),S>{
+        let head=db.local.current().await.map_err(unavailable)?;
+        let overrides=logical_value(db,&head,"overrides").await?;
+        let mut staged=crate::catalog::Catalog::default();
+        if let Some(map)=overrides.as_object(){
+          for (key,v) in map{if crate::catalog::DEFAULTS["values"].get(key).is_some(){staged.settings.insert(key.clone(),v.clone());}}
+        }
+        web.lock().unwrap().catalog.settings=staged.settings;
+        Ok(())
+    }
+
     pub async fn run(&mut self, db: &mut State, web: &Shared, command: Command) -> Reply {
         let head = db.local.current().await.map_err(unavailable)?;
         match command.path.as_str() {
+            "/api/settings"|"/api/settings/profile"=>{
+                let mut overrides=logical_value(db,&head,"overrides").await?;
+                if overrides.is_null(){overrides=json!({})}
+                let map=overrides.as_object_mut().ok_or(S::CONFLICT)?;
+                let mut staged=crate::catalog::Catalog::default();
+                for (k,v) in map.iter(){
+                    if crate::catalog::DEFAULTS["values"].get(k).is_some(){staged.settings.insert(k.clone(),v.clone());}
+                }
+                let changes=if command.path.ends_with("profile"){&crate::catalog::DEFAULTS["profile_details"][command.body["profile"].as_str().ok_or(S::BAD_REQUEST)?]}else{&command.body};
+                let response=staged.update(changes)?;
+                map.extend(staged.settings.clone());
+                write_store(db,web,"overrides",&overrides).await?;
+                web.lock().unwrap().catalog.settings=staged.settings;
+                Ok(response)
+            }
             "/api/encode/cancel"=>{
                 let key=head.control.active.ok_or(S::CONFLICT)?;
                 let media=web.lock().unwrap().media();
@@ -932,7 +958,7 @@ impl QueueAdmin {
     }
 }
 
-async fn write_store(db: &mut State, web: &Shared, store: &str, value: &Value) -> Result<(), S> {
+pub(crate) async fn write_store(db: &mut State, web: &Shared, store: &str, value: &Value) -> Result<(), S> {
     mutate(
         db,
         web,
@@ -946,7 +972,7 @@ async fn write_store(db: &mut State, web: &Shared, store: &str, value: &Value) -
     .map_err(unavailable)
 }
 
-async fn logical_value(db: &State, head: &Manifest, store: &str) -> Result<Value, S> {
+pub(crate) async fn logical_value(db: &State, head: &Manifest, store: &str) -> Result<Value, S> {
     let raw: Option<String> = sqlx::query_scalar(
         "SELECT value FROM records WHERE epoch=? AND store=? ORDER BY pos LIMIT 1",
     )

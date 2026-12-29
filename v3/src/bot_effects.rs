@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct Effects {
     dispatch: Dispatch,
     owner: i64,
+    suffix:String,
 }
 
 fn unix() -> f64 {
@@ -31,7 +32,7 @@ impl Effects {
     pub fn new(suffix: &str, bot: &str, owner: i64) -> Self {
         Self {
             dispatch: Dispatch::new(suffix, bot),
-            owner,
+            owner,suffix:suffix.into(),
         }
     }
 
@@ -240,7 +241,7 @@ impl Effects {
             }
             _ => match ops::control(handler, args, now) {
                 Some(action) => action,
-                None => return Ok(None),
+                None => return crate::bot_actions::Actions{db,web,admin,owner:self.owner}.run(handler,args,now).await,
             },
         };
         let revision = mutate(db, web, action).await?;
@@ -273,6 +274,25 @@ impl Effects {
         } else {
             Some("This encode is no longer available.".into())
         }
+    }
+
+    pub async fn button(&self,db:&mut State,web:&Shared,admin:&mut QueueAdmin,sender:i64,data:&str)->Result<Option<String>>{
+        if sender!=self.owner||self.dispatch.callback(data).is_none(){return Ok(None)}
+        if let Some(rest)=data.strip_prefix("web_"){
+            let (decision,id)=rest.split_once('_').context("missing challenge")?;
+            ensure!(matches!(decision,"yes"|"no"));
+            let accepted=web.lock().unwrap().login_decision(id,decision=="yes");
+            return Ok(Some(if accepted{"Decision saved."}else{"Expired challenge."}.into()))
+        }
+        if let Some((handler,args))=crate::bot_actions::button_action(data){
+            let command=match handler{
+                "help_"=>"help","listqueue"=>"queue","status"=>"status","settings_cmd"=>"settings","health_cmd"=>"health","disk_cmd"=>"disk","quiet_cmd"=>"quiet","failed_cmd"=>"failed",_=>return Ok(None)
+            };
+            let reply=self.command(db,web,admin,sender,&format!("/{command}{} {args}",self.suffix)).await?;
+            return Ok(reply.map(|v|v.chars().take(190).collect()))
+        }
+        let media=web.lock().unwrap().media();
+        Ok(self.callback(&media,sender,data).await)
     }
 
     pub async fn update<T: Transport>(
@@ -308,8 +328,7 @@ impl Effects {
                 let Ok(data) = std::str::from_utf8(query.data()) else {
                     return Ok(false);
                 };
-                let media = web.lock().unwrap().media();
-                let Some(reply) = self.callback(&media, sender, data).await else {
+                let Some(reply) = self.button(db,web,admin,sender,data).await? else {
                     return Ok(false);
                 };
                 let query_id = match query.raw {

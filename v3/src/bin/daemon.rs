@@ -149,6 +149,11 @@ async fn main() -> Result<()> {
             }
             line=rx.recv()=>match line{None=>break,Some(s)=>s}
         };
+        if let Some(data)=line.strip_prefix("callback "){
+            let reply=effects.button(&mut db,&web,&mut admin,101,data).await;
+            println!("{}",json!({"reply":reply.ok().flatten()}));
+            continue
+        }
         if let Some(text) = line.strip_prefix("telegram ") {
             let reply = effects.command(&mut db, &web, &mut admin, 101, text).await;
             println!(
@@ -187,6 +192,7 @@ async fn main() -> Result<()> {
             let head = recovered.hydrate().await?;
             ensure!(head == h);
             db = recovered;
+            enc_v3::queue_admin::QueueAdmin::restore_settings(&db,&web).await.map_err(|_|anyhow::anyhow!("settings restoration failed"))?;
             let q = snapshot(&db).await?;
             web.lock().unwrap().replace(q);
             json!({"restored":head.generation,"paused":head.control.paused})
@@ -278,7 +284,7 @@ async fn allow_queue_writes(
                 | "/api/ops/host_health/reset"
                 | "/api/encode/pause"
                 | "/api/encode/resume"
-                | "/api/encode/cancel" | "/api/queue/configure"
+                | "/api/encode/cancel" | "/api/queue/configure" | "/api/settings" | "/api/settings/profile"
                 | "/api/backup/restore"
                 | "/api/queue/upload_aux"
                 | "/api/queue/probe_url"

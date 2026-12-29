@@ -1068,8 +1068,31 @@ async def generate_sample_montage(
 # ---------------------------------------------------------------------------
 
 
-def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str | None, list[str]]:
-    """Parse /crftest args returning `(crf_list, sample_points, clip_seconds, preset_override, positional)`."""
+def crftest_quality_options(base_template: str | None) -> tuple[list[int], int]:
+    """Return default CRFs and valid upper bound for the sampled encoder.
+
+    Keep legacy behavior for non-SVT templates. The SVT path tests around
+    the selected CRF, not H.26x defaults that can inflate the AV1 samples.
+    """
+    if not base_template:
+        return [24, 27, 30], 51
+    settings = extract_base_encoder_settings(base_template)
+    if settings["vcodec"].lower() != "libsvtav1" or settings["rc_flag"] != "-crf":
+        return [24, 27, 30], 51
+    from bot.utils.target_size import _extract_numeric_crf, software_crf_upper_bound
+
+    ceiling = software_crf_upper_bound(settings["vcodec"])
+    selected = _extract_numeric_crf(base_template)
+    center = round(selected[1]) if selected and selected[0] in ("-crf", "-crf:v") else 38
+    start = max(0, min(ceiling - 4, center - 2))
+    return [start, start + 2, start + 4], ceiling
+
+
+def parse_crftest_args(
+    args_str: str | None, *, base_template: str | None = None,
+) -> tuple[list[int], int, float, str | None, list[str]]:
+    """Parse options using the sampled encoder's quality range, when known."""
+    defaults, max_crf = crftest_quality_options(base_template)
     tokens = _tokenize_cli(args_str or "")
     crfs: list[int] = []
     points = 3
@@ -1083,8 +1106,8 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
             if not part:
                 continue
             val = int(part)
-            if val < 0 or val > 51:
-                raise ValueError(f"CRF must be 0..51, got {val}")
+            if val < 0 or val > max_crf:
+                raise ValueError(f"CRF must be 0..{max_crf}, got {val}")
             if val not in crfs:
                 crfs.append(val)
 
@@ -1133,7 +1156,7 @@ def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str
         i += 1
 
     if not crfs:
-        crfs = [24, 27, 30]
+        crfs = defaults
     crfs = crfs[:6]
     return crfs, points, clip_s, preset, positional
 
@@ -1182,7 +1205,7 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if tok in ("-c:v", "-codec:v", "-vcodec") and nxt:
+        if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
             vcodec = nxt
             i += 2
             continue
@@ -1195,8 +1218,8 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
             pix_fmt = nxt
             i += 2
             continue
-        if tok in ("-crf", "-cq", "-qp", "-global_quality") and nxt:
-            rc_flag = tok
+        if tok in ("-crf", "-cq", "-qp", "-global_quality", "-crf:v", "-cq:v", "-qp:v", "-global_quality:v") and nxt:
+            rc_flag = tok.removesuffix(":v")
             i += 2
             continue
         if tok in ("-vf", "-filter:v") and nxt:
@@ -1205,8 +1228,10 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
                 vf_filters.append(cleaned_vf)
             i += 2
             continue
-        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params", "-svtav1-params") and nxt:
-            extra_v_args.extend([tok, nxt])
+        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params", "-svtav1-params", "-g", "-g:v") and nxt:
+            # The single-video sample keeps an explicit output GOP instead
+            # of silently measuring a different encoder keyframe interval.
+            extra_v_args.extend(["-g" if tok == "-g:v" else tok, nxt])
             i += 2
             continue
         i += 1
@@ -1352,6 +1377,9 @@ async def run_crftest(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
+    _, max_crf = crftest_quality_options(base_template)
+    if not crfs or any(type(q) is not int or not 0 <= q <= max_crf for q in crfs):
+        raise ValueError(f"CRF must be 0..{max_crf}")
     await file_io(os.makedirs, work_dir, exist_ok=True)
     # All generated clips are disposable; isolate them from any files the
     # caller already owns in work_dir and clean them on every exit.

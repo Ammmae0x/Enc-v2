@@ -53,4 +53,17 @@ Compare every normalized presentation timestamp from ffprobe, then pair identica
 
 ## Safety
 
-No production settings, codec selection, admission thresholds, Docker dependencies, queue behavior or fallback policy are changed by these results. The current measured recognizer does not admit these custom tune4 variants merely because their peak RSS is lower. Retain the existing effective x265 configuration until a candidate passes wider quality, throughput, and memory qualification. An independent 90-second validation is the next step.
+No production settings, codec selection, admission thresholds, Docker dependencies, queue behavior or fallback policy are changed by these results. The current measured recognizer does not admit these custom tune4 variants merely because their peak RSS is lower. Retain the existing effective x265 configuration until a candidate passes wider quality, throughput, and memory qualification. An independent 90-second comparison replicated a useful average-quality and throughput advantage, but still fails the strict tail-quality gate (below).
+
+## Independent 90-second validation (2,700 frames)
+
+The independent mixed-contrast H.264 source was generated with the alternate seed and two contrast windows described in the CRF28 study. Source SHA-256 `abb8175ca9d161d79caf9e054f316051bb8b6acd33c29e851d5b0054351243a1`; pinned FFmpeg executable SHA-256 `080f4ec79a5f2a28e59cbacb4be1319dbefb7cf31fd5656418a9429c1b553e51`. Exact same effective CRF26 filter, decoder and output bounds as the 24-second experiment. Both outputs preserved all 2,700 normalized presentation timestamps.
+
+| Recipe | Encode s | CPU s | Peak KiB | Bytes | Mean VMAF | Mean SSIM | Loss >2 frames | Negative VMAF 1s windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x265 effective CRF26 | 78.615 | 153.139 | 401,408 | 12,650,725 | 94.310110 | .998621 | — | — |
+| P9 CRF36 tune4, LP1 H4 LA8 | 67.809 | 87.973 | 286,048 | 12,732,072 | 95.025466 | .998762 | 136/2700 | 14/90 |
+
+The AV1 candidate was 13.7% faster in wall time, consumed 42.6% less CPU and 28.7% less peak process RSS, with 0.64% more bytes. Mean VMAF/SSIM increased, but the minimum VMAF delta was -9.035, p05 -2.003, worst 1-second mean delta -0.647, and 136 corresponding frames lost >2 VMAF. AV1's steady-state RSS was around 262,296 KiB after warm-up, with brief observed excursions around 286,000 KiB (sampled max 286,296 KiB). These were local measurements only; they do not guarantee safety with concurrent Railway workloads.
+
+This independently confirms the throughput/average quality/size tradeoff, **not** strict framewise quality equivalence. Do not promote Q36 globally or lower its admission headroom. Investigate alternative non-sharpening tune modes and repeat both timing and quality before a production recommendation.

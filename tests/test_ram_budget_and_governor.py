@@ -764,8 +764,9 @@ def test_av1_private_preset_override_never_uses_smaller_boost_floor():
     (768, "h264", 60, "", "BOOST", 2),
 ])
 def test_p9_fast_preset_lower_boost_floor_requires_exact_measured_path(available, codec, fps, extra, tier, lp):
-    from bot.utils.preset_utils import BUILTIN_PRESETS
     import shlex
+
+    from bot.utils.preset_utils import BUILTIN_PRESETS
 
     cmd = shlex.split(BUILTIN_PRESETS["av1_railway720_fast"]["command"].format("in.mkv", "out.mkv"))
     cmd[cmd.index("-svtav1-params") + 1] += extra

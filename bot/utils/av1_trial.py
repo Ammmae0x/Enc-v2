@@ -1,0 +1,76 @@
+"""Opt-in, source-scoped trial for the measured AV1 VMAF profile."""
+from __future__ import annotations
+
+import shlex
+
+from bot.utils.av1_admission import measured_scaled_av1_floor, single_av1_video_output
+
+TRIAL_NAME = "av1_railway720_vmaf_trial"
+TRIAL_FLOOR = 576 * 1024**2
+TRIAL_TEMPLATE = """ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 43 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=1:lookahead=8:hierarchical-levels=4:tune=5 -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 64k -vbr on -ac 2 -c:s copy "{}" -y"""
+_REFERENCE_PARAMS = "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
+
+
+def is_trial_template(name, template):
+    """Do not reinterpret an owner's custom override with the same name."""
+    return name == TRIAL_NAME and isinstance(template, str) and template.strip() == TRIAL_TEMPLATE
+
+
+def source_qualifies(profile):
+    """Use the exact foreground admission recognizer, not source dimensions alone."""
+    return measured_scaled_av1_floor(shlex.split(TRIAL_TEMPLATE), profile) == TRIAL_FLOOR
+
+
+def build_reference_hevc_fallback(cmd, profile):
+    """Translate one qualified trial output without modifying stream maps or filters.
+
+    Used only when a late transform makes an explicitly selected trial recipe
+    unqualified for SVT. Unknown/multiple codec or rate-control overrides are
+    not rewritten. The caller reapplies the existing cgroup governor.
+    """
+    if not isinstance(cmd, (list, tuple)) or not all(isinstance(t, str) for t in cmd):
+        return None
+    if cmd.count("-i") != 1 or not isinstance(profile, dict):
+        return None
+    from bot.workers.encoders.encode_cmd import _find_ffmpeg_output_pos
+
+    start = cmd.index("-i") + 2
+    stop = _find_ffmpeg_output_pos(list(cmd))
+    if not start < stop < len(cmd):
+        return None
+    after = list(cmd[start:stop])
+    if not single_av1_video_output(after, profile):
+        return None
+    codecs = ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0")
+    codec_indices = [i for i, t in enumerate(after[:-1]) if t in codecs]
+    if len(codec_indices) != 1 or after[codec_indices[0] + 1] != "libsvtav1":
+        return None
+    if any(
+        (t.startswith(("-c:v:", "-codec:v:", "-c:v=", "-codec:v=", "-svtav1-params:", "-svtav1-params=",
+                       "-crf:", "-crf=", "-preset:", "-preset=", "-pix_fmt:", "-pix_fmt="))
+         and t not in codecs)
+        or t in ("-c", "-codec", "-q", "-qscale", "-b", "-qp", "-cq", "-global_quality",
+                 "-x265-params", "-x264-params", "-pass", "-passlogfile")
+        or t.startswith(("-b:v", "-q:v", "-qscale:v", "-maxrate", "-minrate", "-bufsize"))
+        for t in after
+    ):
+        return None
+    for flag in ("-preset", "-crf", "-svtav1-params", "-pix_fmt"):
+        if after.count(flag) != 1 or after.index(flag) + 1 >= len(after):
+            return None
+    if after[after.index("-pix_fmt") + 1] != "yuv420p10le":
+        return None
+    result = list(cmd[:start])
+    i = 0
+    while i < len(after):
+        token = after[i]
+        if i == codec_indices[0]:
+            result += ["-c:v", "libx265", "-preset", "fast", "-crf", "28",
+                       "-x265-params", _REFERENCE_PARAMS]
+            i += 2
+        elif token in ("-preset", "-crf", "-svtav1-params"):
+            i += 2
+        else:
+            result.append(token)
+            i += 1
+    return result + list(cmd[stop:])

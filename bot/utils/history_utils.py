@@ -618,6 +618,18 @@ async def _persist_history_change(snapshot, prev_hist, *, clearing: bool) -> boo
     return False
 
 
+def telegram_delivered_output_uid(result: Any) -> str:
+    """Return the exact ID of a successfully delivered, unsplit Telegram file."""
+    if not getattr(result, "success", False) or getattr(result, "part_count", None) != 1:
+        return ""
+    message = getattr(result, "message", None)
+    for field in ("video", "document"):
+        value = getattr(getattr(message, field, None), "file_unique_id", None)
+        if isinstance(value, str) and 0 < len(value.strip()) <= 256:
+            return value.strip()
+    return ""
+
+
 async def record_encode_history(
     *,
     name: str,
@@ -633,6 +645,7 @@ async def record_encode_history(
     up_seconds: float = 0.0,
     height: int = 0,
     file_unique_id: str = "",
+    output_file_unique_id: str = "",
     avg_fps: float = 0.0,
     delivery_receipt: dict | None = None,
     lineage: dict | None = None,
@@ -647,6 +660,9 @@ async def record_encode_history(
     up_s = max(0.0, float(up_seconds or 0.0))
     h_px = _coerce_nonneg_int(height)
     uid_str = str(file_unique_id or "").strip()
+    output_uid = output_file_unique_id.strip() if isinstance(output_file_unique_id, str) else ""
+    if len(output_uid) > 256:
+        output_uid = ""
     saved_pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else 0.0
 
     async with _get_history_lock():
@@ -692,6 +708,7 @@ async def record_encode_history(
             hist["records"].append(
                 {
                     **(lineage or {}),
+                    **({"output_file_unique_id": output_uid} if output_uid else {}),
                     "name": str(name or "output"),
                     "input_bytes": in_b,
                     "output_bytes": out_b,
@@ -819,13 +836,25 @@ def _get_history_mapping_fast(field: str) -> dict[str, Any]:
 
 
 def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
-    """O(1) lookup of a previously encoded Telegram `file_unique_id`."""
+    """Find a prior input UID or an exact retained delivered output UID."""
     uid = str(file_unique_id or "").strip()
     if not uid:
         return None
     seen = _get_history_mapping_fast("seen_unique_ids")
     entry = seen.get(uid)
-    return dict(entry) if isinstance(entry, dict) else None
+    if isinstance(entry, dict):
+        return dict(entry)
+    # The uploaded file has a different unique ID from its original input.
+    # Search only retained successful output records on an input-ledger miss.
+    # No extra persistent map, no changes to the existing recipe receipts.
+    for row in reversed(retained_history_records_snapshot()):
+        if is_completed_history_record(row) and row.get("output_file_unique_id") == uid:
+            return {
+                "name": row.get("name") or "output",
+                "ts": row.get("timestamp", 0.0),
+                "size": row.get("output_bytes", 0),
+            }
+    return None
 
 
 _SPEED_CODEC_ALIASES = {

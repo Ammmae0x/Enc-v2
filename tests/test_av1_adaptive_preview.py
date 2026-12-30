@@ -543,6 +543,7 @@ async def test_h264_quick_direct_fallback_and_full_staging(monkeypatch, tmp_path
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("phase", "full", "staged"), [
     ("before_candidate", False, False),
+    ("during_prepare", False, False),
     ("during_scout", False, False),
     ("during_full", True, False),
     ("replace_inode", False, False),
@@ -560,12 +561,16 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
     monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
     monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
     async def prepare(cmd):
+        if phase == "during_prepare":
+            change_file()
         return cmd, None
     monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
     def change_file():
         source.write_bytes(b"neutralB")  # same bytes length, different source data
+    launched = []
     async def bounded(argv, *_args, **_kwargs):
         out = Path(argv[-1])
+        launched.append(out.name)
         out.write_bytes(b"x" * (9 if out.name == "candidate.mkv" else 10))
         if out.name == "reference.mkv":
             if phase == "before_candidate":
@@ -600,4 +605,6 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
         assert (report["status"], report["reason"]) == ("inconclusive", "source_changed")
         assert report["findings"] == []
         assert "measurements discarded" in preview.format_av1_adaptive_preview(report)
+    if phase in ("before_candidate", "during_prepare", "replace_inode", "disappear"):
+        assert "candidate.mkv" not in launched
     assert not list(workspace.iterdir())

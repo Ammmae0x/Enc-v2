@@ -14,6 +14,7 @@ from bot.utils.av1_trial import (
     source_qualifies,
     trial_source_geometry_class,
     trial_source_rejection_detail,
+    trial_source_research_classes,
 )
 from bot.utils.av1_admission import lower_measured_av1_parallelism, measured_scaled_av1_floor, optional_av1_retry_command
 
@@ -69,6 +70,25 @@ class TestTrialPolicy(unittest.TestCase):
                 profile = dict(HD, width=width, height=height, path="private-path")
                 self.assertEqual(trial_source_geometry_class(profile), expected)
         self.assertEqual(trial_source_geometry_class(None), "unknown")
+
+    def test_geometry_research_classes_are_bounded_and_do_not_admit(self):
+        cases = [
+            (dict(HD, width=640, height=360, fps=60), ("up_to_360", "above_30", "h264_8bit")),
+            (dict(HD, width=854, height=480, fps=24), ("up_to_480", "below_30", "h264_8bit")),
+            (dict(HD, width=1280, height=720, r_frame_rate="60000/1001"), ("up_to_720", "nominal_above_30", "h264_8bit")),
+            (dict(HD, width=1280, height=720, vcodec="hevc", pix_fmt="yuv420p10le", bit_depth=10),
+             ("up_to_720", "around_30", "hevc_10bit")),
+            (dict(HD, width=1280, height=720, fps=float("nan"), vcodec="private-codec"),
+             ("up_to_720", "unknown", "other")),
+            (dict(HD, width=1920, height=800), ("other_geometry", "around_30", "h264_8bit")),
+            (dict(HD, width="private-width", height=800, fps=True, vcodec=None),
+             ("unknown", "unknown", "unknown")),
+            (None, ("unknown", "unknown", "unknown")),
+        ]
+        for profile, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(trial_source_research_classes(profile), expected)
+                self.assertFalse(source_qualifies(profile))
 
     def test_rejection_detail_is_bounded_and_does_not_admit(self):
         controls = [

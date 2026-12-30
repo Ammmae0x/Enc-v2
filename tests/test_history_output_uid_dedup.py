@@ -21,6 +21,29 @@ def test_only_successful_unsplit_telegram_delivery_provides_uid():
     assert history_utils.telegram_delivered_output_uid(None) == ""
 
 
+@pytest.mark.parametrize(
+    "destination,part_count,success,uid,expected",
+    [
+        ("telegram", 1, True, "exact-output", "exact-output"),
+        ("telegram", 1, True, None, ""),
+        ("telegram", 1, True, 123, ""),
+        ("telegram", 1, True, "x" * 257, ""),
+        ("telegram", 2, True, "exact-output", ""),
+        ("telegram", True, True, "exact-output", ""),
+        ("telegram", 1, False, "exact-output", ""),
+        ("other", 1, True, "exact-output", ""),
+    ],
+)
+def test_recovered_uid_requires_exact_successful_unsplit_telegram_receipt(
+    destination, part_count, success, uid, expected,
+):
+    result = SimpleNamespace(
+        destination=destination, part_count=part_count, success=success,
+        message=None, message_ids=(321,), output_file_unique_id=uid,
+    )
+    assert history_utils.telegram_delivered_output_uid(result) == expected
+
+
 def test_exact_output_identity_detected_without_input_ledger_change(monkeypatch):
     history = {
         "seen_unique_ids": {"original": {"name": "encoded.mkv", "ts": 1, "size": 100}},

@@ -1207,3 +1207,18 @@ Dec 30, still on the pinned FFmpeg/SVT build, 2-CPU affinity and allocator setti
 All candidates used less CPU/child RSS, but all were larger than x265. Q43/T5: +3.23% bytes with SSIM lower across all windows. Q43/T4: +3.21% bytes and 51 weak VMAF frames despite higher SSIM. Q42/T5: +12.32% bytes and persistent SSIM regression. One same-session run per recipe; wall ratios are unreplicated. No production eligibility expansion, preset or floor change. This independent holdout adds counterevidence to the earlier native 720p30 comparison: lower RSS/CPU alone is not sufficient to satisfy the joint size and quality requirement.
 
 Additional narrow negative guard controls on the same pinned build: a 6s neutral H264 1080p30 fixture remuxed with SAR4:3/DAR64:27 produced 1280x720 with identical SAR/DAR metadata in both exact nominal reference and trial outputs (single short video-only run, not quality validation). Three 12s neutral video fixtures with 2/16/32 duplicated synthetic silent stereo AAC tracks mapped to 2/16/32 Opus tracks successfully; respectively 293792/311868/331532 KiB child peak, 9.074/9.305/11.248s wall, 11.763/12.719/15.686s CPU. These short synthetic process peaks are not total cgroup measurements and do not certify hours of real mixed/multichannel audio. No new runtime guard warranted from these controls.
+
+
+#### Matched effective CRF26/denoise control after verifying the actual fallback command
+
+The nine production encoder start records on Dec 30 all indicated x265 fast CRF26, pools2/frame-threads1; most LA14/G96–121, two LA12 with filter threads1. The ninth used decoder/filter/output threads2, LA14/G120 and the existing Lanczos + hqdn3d=1.2:1.2:4:4 chain. No private source media was accessed or used. This is why the nominal scale-only CRF28 test above is not an effective production comparison.
+
+Fresh same-generation neutral 720p30 24s input (container SHA `c82dfc203611765cb62d526529b07414b91aa4c5c781057f2a89a466a82c8cdf`), same pinned binary/allocator/2-CPU affinity, both encoders use the verified denoise chain and G120, video-only. All 720 decoded source/output normalized timestamps and full-frame metric alignments verified. Compare P9/T4 LP1/H4/LA8 independent of the guarded nominal trial:
+
+| Recipe | Wall s | CPU s | Peak child KiB | Bytes | VMAF | SSIM | PSNR-Y | Weak frames >2 | Negative VMAF/SSIM/PSNR windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| x265 effective CRF26/LA14 | 26.526 | 50.785 | 367060 | 6109772 | 94.676501 | .998389 | 43.195755 | — | — |
+| P9/Q38/T4 LP1/H4/LA8 | 21.269 | 24.465 | 260184 | 6073958 | 95.301205 | .998355 | 42.883777 | 36 | 2/16/24 |
+| P9/Q39/T4 LP1/H4/LA8 | 20.266 | 23.635 | 260416 | 5388030 | 94.762731 | .998166 | 42.329456 | 85 | 9/23/24 |
+
+Q38 is only .59% smaller, with ~19.8% lower wall and 29.1% lower child RSS, but negative SSIM/PSNR and per-frame VMAF tails. Q39 ~11.8% smaller, ~23.6% faster and ~29.1% lower child RSS, but worse quality tails. Both reject strict fidelity. These are single within-session timing comparisons, not a runtime or universal codec claim. No admission expansion, new preset or floor change. #930 prior docs commit `d9bc485cb414cb9db0e8abf07265a515a80c0ef4` CI52749394930 passed 9/9 checks.

@@ -44,6 +44,17 @@ async def test_scheduled_backup_streams_to_owned_file(monkeypatch, check):
     monkeypatch.setattr(db_utils, "export_portable_backup", export)
     if check == "no_bytesio":
         monkeypatch.setattr(maintenance, "io", SimpleNamespace(BytesIO=forbidden_buffer))
+    else:
+        # Deterministically model a completed executor work item whose callable
+        # and arguments have not yet been released by the worker thread.
+        retained_calls = []
+        real_file_io = maintenance.file_io
+
+        async def retaining_file_io(operation, *args, **kwargs):
+            retained_calls.append((operation, args, kwargs))
+            return await real_file_io(operation, *args, **kwargs)
+
+        monkeypatch.setattr(maintenance, "file_io", retaining_file_io)
     client = SimpleNamespace(send_document=AsyncMock(side_effect=send))
     await maintenance.send_backup(123456789, client)
     assert client.send_document.await_count == 1

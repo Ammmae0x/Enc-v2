@@ -61,13 +61,20 @@ async def send_backup(owner, client=None):
             # workspace until the admitted compressor has finished, even on
             # cancellation or timeout.
             pending = Path(folder) / "backup.json.gz"
-            await file_io(_compress, payload, pending)
+            caption_prefix = format_backup_export_caption(payload)
+            batches = len(payload.get("batch_queue") or [])
+            # Executor work items can retain their argument tuple briefly after
+            # the awaited future completes. Transfer the payload to a one-shot
+            # holder and empty it in the worker, not in the event-loop caller.
+            owned_payload = [payload]
+            del payload
+
+            def compress_owned():
+                return _compress(owned_payload.pop(), pending)
+
+            await file_io(compress_owned)
             stamp = datetime.now(UTC)
-            caption = (
-                format_backup_export_caption(payload)
-                + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {len(payload.get('batch_queue') or [])}"
-            )
-            del payload  # Upload only needs the completed file and caption.
+            caption = caption_prefix + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {batches}"
             target = Path(folder) / f"enc_backup_{stamp:%Y%m%d_%H%M%S}.json.gz"
             await file_io(pending.replace, target)
             async with tg_gate.media_upload_slot():

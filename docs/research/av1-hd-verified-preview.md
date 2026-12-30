@@ -6,10 +6,10 @@
 
 ## Scope and correctness
 
-The existing adaptive preview prefilters 1080p H.264 sources to 720p lossless FFV1, then decodes the intermediate repeatedly during x265/AV1 comparison. [UHD research](./av1-uhd-verified-lossless-stage.md) identified a faster lossless H.264 intermediate. The new route is deliberately restricted to the independently measured landscape `1920×1080` H.264 input with yuv420p, exact 30/1 nominal and average frame rates, progressive field order, SAR 1:1, TV range, left chroma location, no explicit color primaries/transfer/matrix, one non-attached video stream and a zero-origin video/container. Other prefiltered sources retain FFV1; native direct-source routes are unchanged.
+The existing adaptive preview prefilters 1080p H.264 sources to 720p lossless FFV1, then decodes the intermediate repeatedly during x265/AV1 comparison. [UHD research](./av1-uhd-verified-lossless-stage.md) identified a faster lossless H.264 intermediate. The new route is deliberately restricted to the independently measured landscape `1920×1080` H.264 input with yuv420p, exact matching 25/1 or 30/1 nominal and average frame rates (25 fps separately validated below), progressive field order, SAR 1:1, TV range, left chroma location, no explicit color primaries/transfer/matrix, one non-attached video stream and a zero-origin video/container. Other prefiltered sources retain FFV1; native direct-source routes are unchanged.
 
 1. Decode and apply the **existing** scale/denoise filter once. Split the exact filtered yuv420p10le pixels into libx264 ultrafast QP0 and an independent SHA-256 framehash output.
-2. Decode the compressed stage separately and verify all 120 ordered pixel hashes, frame geometry/SAR, raw frame size and normalized rational PTS. Independently probe the stage's actual metadata and timestamps. Reject missing, oversized or mismatched evidence before launching encoders.
+2. Decode the compressed stage separately and verify all 120 ordered pixel hashes at 30 fps or 100 at 25 fps, frame geometry/SAR, raw frame size and normalized rational PTS. Independently probe the stage's actual metadata and timestamps. Reject missing, oversized or mismatched evidence before launching encoders.
 3. The unnormalized H.264 stage set a left chroma location where FFV1 supplied unspecified. An output option alone did not restore packet and container size equivalence. For **this verified stage only**, both x265 and AV1 comparisons use `setparams=chroma_location=unspecified` plus `-chroma_sample_location unspecified`. Require expected output metadata before any size/speed/quality report. This restores exactly the measured FFV1 outputs, without changing the real production encoder.
 4. Keep the same 512 MiB encoder admission floor, 320 MiB witness/scout floor, process timeouts, local-file protocol, source identity checks and temporary-directory cleanup. Stage copy capped at 384 MiB; framehash files capped and read with a 32 KiB limit. Cancellation and verification failure never switch to an unverified direct sample.
 
@@ -25,3 +25,19 @@ Local FFmpeg 8.1 / SVT-AV1 4.3, taskset two CPUs, serial invocations, current pr
 Both produce byte-identical reported metrics, including full sampled fidelity on the distinct pattern (worst VMAF −0.0196456, SSIM −0.0000021333, all PSNR planes positive but still **rejected**). Motion's worst Y/U/V PSNR deltas are exactly −0.5026667/−0.0500000/−1.9270000 dB on both routes. A separate early-size-reject synthetic comparison measured 10.125 → 9.163 s, and a quick PSNR path 21.051 → 14.334 s; exact encoded packet signatures, output sizes and paired PSNR logs where executed. Intermediate sizes decreased from 26,477,764 to 16,135,344 bytes and from 4,359,238 to 2,457,505 bytes in two separately measured 8-second fixtures. Quick-path subprocess x265/AV1 peaks increased slightly (A: 353,500→361,144 KiB and 233,256→240,404 KiB), so this is a **preview wall-time/disk** improvement, not a production RSS reduction or Railway performance claim.
 
 Local isolated fault checks covered a changed hash, missing frame, wrong stage chroma, wrong output chroma, and cancellation. The first three exit without launching either encoder; wrong output metadata exits before reporting evidence; cancellation cleans the workspace. Hosted tests additionally cover strict source eligibility and bounded hashing. The user's active encode and production preset remain untouched.
+
+
+## Independently measured integer 25 fps extension
+
+![Measured 25 fps coverage](./av1-hd25-verified-preview.svg)
+
+The same source metadata restrictions and zero-origin requirement apply. Both nominal and average raw stream clocks must equal 25/1; a rounded fps alone is insufficient. A four-second witness is exactly **100** raw pixel hashes at 25 fps (40 ms rational cadence), versus 120 at 30 fps. All bounds, SHA-256 geometry checks, metadata normalization, memory admission and quality gates remain unchanged. Fractional clocks and the other unmeasured families stay off this route.
+
+Actual preview entrypoint (`full=True`), same pinned local FFmpeg/SVT and modeled cgroup headroom as above; two new 32-second fixtures at integer 25 fps, x265 reference CRF26/LA14/GOP100 and same SVT P9 Q38 tune4/LP1/GOP100:
+
+| Generated source | FFV1 wall | Verified stage wall | Reduction | x265 / AV1 bytes (identical both routes) | Result (identical) |
+|---|---:|---:|---:|---:|---|
+| Motion | 17.969 s | 13.493 s | 24.91% | 684,290 / 445,680 | `local_psnr` |
+| Distinct pattern | 8.637 s | 7.621 s | 11.76% | 39,995 / 40,735 | `sample_size` |
+
+The motion paired PSNR deltas remain −1.1020 / −0.7748 / −2.3100 dB (Y/U/V); it is rejected in both runs. The distinct candidate is larger and is rejected before metrics in both. A separate 8-second fixture experiment verified the same 100-packet signatures and exact output sizes (motion 684,290 / 445,680; distinct 44,213 / 48,615 bytes), exact paired PSNR statistics on motion, and unchanged early size reject: 17.677 → 12.735 s (27.96%) and 9.119 → 8.178 s (10.32%). All 100 SHA-256 filtered-source and decoded raw-frame witnesses matched. No production codec admission, no change to x265 or AV1 settings, and no Railway performance claim. The 25 fps fail-closed witness was repeated for mismatched/missing hashes, wrong stage/output metadata, and cancellation.

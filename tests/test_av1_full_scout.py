@@ -73,3 +73,16 @@ def test_invalid_full_direct_window(offset):
 def test_full_direct_window_cannot_reseek_filtered_sample():
     with pytest.raises(ValueError, match="Unqualified direct"):
         full_vmaf_argv("original", "encoded", source_window_offset=9, prefiltered=True)
+
+
+@pytest.mark.parametrize(("needle", "replacement"), [
+    ('"vmaf": 95.0', '"vmaf": 80.0, "vmaf": 95.0'),
+    ('"frameNum": 0', '"frameNum": 999, "frameNum": 0'),
+    ('"metrics": {', '"metrics": {}, "metrics": {'),
+])
+def test_full_decision_rejects_duplicate_fields_instead_of_last_value(needle, replacement):
+    valid = stats()
+    malformed = valid.replace(needle, replacement, 1)
+    assert malformed != valid
+    with pytest.raises(ValueError, match="Ambiguous full fidelity stats"):
+        full_scout_decision(valid, malformed, 24)

@@ -661,3 +661,15 @@ Source containers: motion `532722eadeb8cbacead8884fe90140c21bcc66c8b9ba48e4618c5
 ### Screen-content anti-alias aware control
 
 The upstream [SVT parameters](https://github.com/AOMediaCodec/SVT-AV1/blob/main/Docs/Parameters.md) describe `scm=3` as an anti-alias aware adaptive screen-content mode. Test it as the only change from P9Q41T4 LP1/H4/LA8 on the earlier moving grid/text 1080p30 H.264 neutral control, same effective CRF26/G96/denoise x265. Source container SHA `42b96e9f23ebdb31e353cf2e5ff0c48b92cdf1c54d9a640be4aba50d5a923ca9`; 720 independent decoded PTS. Fresh x265 18.276 s, CPU 34.783 s, peak 391164 KiB, 615442 bytes. AV1 13.735 s, CPU 17.231 s, peak 281488 KiB, 526967 bytes, −24.847% wall / −50.461% CPU / −28.038% peak / −14.376% bytes. Both reference and candidate reproduce prior packet fingerprints exactly; AV1 fingerprint `c9e1615f1a7818d376ed0ee0f280f789d4479379583e66ece9fbdfacbc62d616` and all quality means match the default screen-detection test. Thus this setting did **not** change encoded video packets on this fixture, and time variation is not evidence of a speed improvement from the toggle. Mean deltas +0.195300 VMAF / +0.00064422 SSIM / −0.008003 PSNR-Y; 0 >2 VMAF loss, 7/0/13 negative windows. Strict reject; do not adopt or broaden production settings from a no-effect control.
+
+### Exact-video AV1 input queue-size control (current trial recipe)
+
+Instead of changing codec quality or CRF, compare FFmpeg input packet queue defaults to explicit sizes 8 and 256, two repeats in mirrored order (default, 8, 256, 256, 8, default). Neutral previously generated 24-second H.264 source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, pinned build/allocator/two CPUs. P8Q43T5 LP1/H4/LA8 scale-only matches trial video recipe; **video-only** (no audio/subtitle output). All six results are exactly equivalent: identical 2095306 output bytes, packet fingerprint `895f7bc349fa875c74a6e11a4faafd0d6c07ca44a564548ece70a106a7498cb9`, complete stream metadata/extradata and all 720 independently source-aligned decoded frame timestamps and frame hashes `54cf3358da3e43d2c42c08dda02bbe8f05cd40c69413210ab7115f99064baead`.
+
+| Input queue | Wall seconds (two runs) | CPU seconds | Peak child KiB |
+| --- | --- | --- | --- |
+| Default (no explicit flag) | 18.041 / 17.446 | 23.451 / 22.838 | 295572 / 295848 |
+| 8 | 17.337 / 17.446 | 22.571 / 22.735 | 295604 / 296232 |
+| 256 | 18.142 / 17.341 | 23.394 / 22.804 | 295892 / 296248 |
+
+Queue 8 median wall about 2% lower than default, but repeat timings overlap and memory is slightly higher; all six peaks span less than 0.7 MiB. No meaningful repeatable improvement, no justification to alter the current default or admission floor. This is an exact-output AV1-vs-AV1 execution experiment only; it does not establish AV1-vs-x265 quality superiority or production cgroup behavior.

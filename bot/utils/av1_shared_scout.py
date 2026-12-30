@@ -154,8 +154,17 @@ def parse_shared_psnr_stats(text, fps):
         if n is None or int(n.group(1)) != idx or len(matches) != 3:
             raise ValueError("Invalid PSNR scout frame")
         row = {key: float(value) for key, value in matches}
-        if set(row) != set(_KEYS) or not all(math.isfinite(v) for v in row.values()):
+        if set(row) != set(_KEYS):
             raise ValueError("Unqualified PSNR scout metric")
+        for key, raw in matches:
+            if math.isfinite(row[key]):
+                continue
+            # FFmpeg emits +inf for a perfectly reconstructed plane (MSE
+            # zero). Require the corresponding zero-MSE witness as well;
+            # reject overflow, NaN, missing or ambiguous measurements.
+            mse = re.findall(rf"(?:^|\s)mse_{key[-1]}:([^\s]+)(?=\s|$)", line)
+            if raw != "inf" or len(mse) != 1 or re.fullmatch(r"0(?:\.0+)?", mse[0]) is None:
+                raise ValueError("Unqualified PSNR scout metric")
         result.append(row)
     return result
 
@@ -165,8 +174,18 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
     candidate = parse_shared_psnr_stats(candidate_stats, fps)
     worst = {}
     for k in _KEYS:
-        d = [b[k] - a[k] for a, b in zip(reference, candidate)]
-        worst[k] = min(sum(d[i:i + fps]) / fps for i in range(0, len(d), fps))
+        d = []
+        for a, b in zip(reference, candidate):
+            a_perfect, b_perfect = math.isinf(a[k]), math.isinf(b[k])
+            if a_perfect != b_perfect:
+                # An asymmetric infinity has no finite dB delta to average.
+                # Preserve the inconclusive path rather than invent a score.
+                raise ValueError("Asymmetric perfect PSNR scout metric")
+            d.append(0.0 if a_perfect else b[k] - a[k])
+        windows = [sum(d[i:i + fps]) / fps for i in range(0, len(d), fps)]
+        if not all(math.isfinite(value) for value in windows):
+            raise ValueError("Unqualified PSNR scout delta")
+        worst[k] = min(windows)
     # Rounded stats are not full evidence. Only a definite local loss may
     # reject early; anything else needs full aligned quality evaluation.
     return {"status": "rejected" if min(worst.values()) < -0.05 else "full_evidence_required",

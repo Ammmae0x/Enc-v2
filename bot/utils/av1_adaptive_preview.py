@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
+from fractions import Fraction
 import json
 import math
 import time
@@ -15,8 +16,13 @@ from pathlib import Path
 
 from bot.utils.file_io import file_io, temporary_directory
 from bot.utils.av1_full_scout import MAX_FULL_STATS_BYTES, full_scout_decision, full_vmaf_argv
+from bot.utils.av1_lossless_stage import (
+    MAX_STAGE_BYTES, hd_lossless_stage_argv, hd_stage_decode_hash_argv,
+    measured_hd_stage_source, read_stage_hash, verify_hd_stage_hashes,
+)
 from bot.utils.av1_shared_scout import (
-    _FILTER, _shape, direct_source_shape, portrait_aspect_verified, run_shared_psnr_scout, sample_cadence,
+    _FILTER, _shape, direct_source_shape, measured_stage_metadata, portrait_aspect_verified,
+    run_shared_psnr_scout, sample_cadence,
 )
 
 _MIB = 1024**2
@@ -89,6 +95,8 @@ def preview_recipe(profile):
     # only a proposal to test; the per-source gates remain mandatory.
     if shape == (854, 480) and cadence_rate is None and direct_source_shape(profile, fps):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
+    if prefiltered and shape == (1280, 720) and cadence_rate is None and measured_hd_stage_source(profile):
+        recipe["verified_h264_stage"] = True
     return recipe
 
 
@@ -204,7 +212,12 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
     if window_offset is not None:
         argv.extend(["-t", str(_SAMPLE_SECONDS)])
     argv.extend(["-map", "0:V:0", "-an", "-sn", "-dn"])
-    if not recipe.get("prefiltered"):
+    if recipe.get("verified_h264_stage"):
+        # Restore the measured FFV1 stage's unspecified chroma location.
+        # An output flag alone did not reproduce AV1 packet/size identity.
+        argv.extend(["-vf", "setparams=chroma_location=unspecified",
+                     "-chroma_sample_location", "unspecified"])
+    elif not recipe.get("prefiltered"):
         argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
     argv.extend(["-pix_fmt", "yuv420p10le", "-g", str(4 * fps)])
     if av1:
@@ -275,7 +288,8 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
             raise RuntimeError("Unqualified direct AV1 witness")
         argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
     argv.extend(["-show_frames", "-show_streams", "-show_entries",
-        "frame=best_effort_timestamp_time:stream=codec_name,width,height,pix_fmt,field_order,color_transfer,sample_aspect_ratio",
+        "frame=best_effort_timestamp_time:stream=codec_name,width,height,pix_fmt,field_order,"
+        "color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries",
         "-of", "json", "-i", str(path),
     ])
     stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
@@ -398,6 +412,12 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         if recipe is None:
             return result("inconclusive", "unmatched_source")
         video_start, duration = visual_track_seek_window(profile)
+        # Verified stage research covered only zero-origin sources.
+        fmt = profile.get("format")
+        if recipe.get("verified_h264_stage") and (
+                video_start != 0 or not isinstance(fmt, dict)
+                or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
+            recipe.pop("verified_h264_stage", None)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
@@ -436,11 +456,39 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             # Failed seek evidence: use the established lossless route.
                             pass
                     if direct_offset is None:
-                        argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
-                                             prefiltered=recipe["prefiltered"])
-                        await _run_bounded(argv, runner)
+                        verified = recipe.get("verified_h264_stage", False)
+                        if verified:
+                            original_hash = scratch / "source.sha256"
+                            decoded_hash = scratch / "decoded.sha256"
+                            await _run_bounded(
+                                hd_lossless_stage_argv(path, src, original_hash, video_start + relative),
+                                runner, strict_stderr=True)
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if not 0 < (await file_io(src.stat)).st_size <= MAX_STAGE_BYTES:
+                                return result("inconclusive", "stage_verification")
+                            await _run_bounded(hd_stage_decode_hash_argv(src, decoded_hash), runner,
+                                               floor=320, strict_stderr=True)
+                            try:
+                                original_text = await file_io(read_stage_hash, original_hash)
+                                decoded_text = await file_io(read_stage_hash, decoded_hash)
+                                verified_pts = verify_hd_stage_hashes(original_text, decoded_text)
+                            except (OSError, ValueError):
+                                if not await source_unchanged():
+                                    return source_changed_result()
+                                return result("inconclusive", "stage_verification")
+                        else:
+                            argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
+                                                 prefiltered=recipe["prefiltered"])
+                            await _run_bounded(argv, runner)
                         sp, source_pts = await _sample_witness(
                             src, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                        if verified:
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if (not measured_stage_metadata(sp, "left", codec="h264")
+                                    or tuple(Fraction(p) for p in source_pts) != verified_pts):
+                                return result("inconclusive", "stage_verification")
                     expected_shape = _preview_source_shape(profile)[0]
                     if (_shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
@@ -463,6 +511,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             or (expected_shape == (406, 720) and not all(
                                 portrait_aspect_verified(p) for p in (rp, cp)))):
                         return result("inconclusive", "sample_alignment")
+                    if recipe.get("verified_h264_stage") and (
+                            not measured_stage_metadata(rp, "left", codec="hevc")
+                            or not measured_stage_metadata(cp, None, codec="av1")):
+                        return result("inconclusive", "stage_verification")
                     ref_size = (await file_io(ref.stat)).st_size
                     cand_size = (await file_io(cand.stat)).st_size
                     if min(ref_size, cand_size) <= 0:
@@ -483,6 +535,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
                         prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
                         source_window_offset=direct_offset,
+                        **({"verified_h264_stage": True} if recipe.get("verified_h264_stage") else {}),
                     )
                     if not await source_unchanged():
                         return source_changed_result()
@@ -544,6 +597,7 @@ def format_av1_adaptive_preview(report):
         "unmatched_source": "The source is outside the measured preview family.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
+        "stage_verification": "Lossless stage pixels, timestamps or metadata could not be verified.",
         "source_changed": "The local source changed during preview; measurements discarded.",
         "empty_sample": "A disposable sample was empty.",
         "sample_size": "At least one AV1 sample was larger than the reference.",
@@ -568,7 +622,9 @@ def format_av1_adaptive_preview(report):
         if recipe.get("av1_qpc") is not None:
             trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
         lines.append(f"Fixed reference: x265 CRF26; trial: {trial}, GOP {int(recipe['gop'])}.")
-        if recipe.get("prefiltered"):
+        if recipe.get("verified_h264_stage"):
+            lines.append("A verified lossless H.264 stage is shared only after complete SHA-256 and timestamp matching.")
+        elif recipe.get("prefiltered"):
             lines.append("A single lossless prefiltered 720-pixel-high source is shared by both encoders.")
         if recipe.get("cadence_rate"):
             num, den = recipe["cadence_rate"]
@@ -602,3 +658,4 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+

@@ -175,13 +175,16 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
     return sorted(offsets, key=lambda offset: -abs(values[offset] - median))
 
 
-def _direct_preview_source(profile, recipe, video_start, duration):
+def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
     fmt = profile.get("format")
     return (duration >= 45 and video_start == 0
             and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
-            and recipe["fps"] == 24 and recipe["cadence_rate"] is None
-            and not recipe["prefiltered"] and direct_source_shape(profile))
+            and recipe["cadence_rate"] is None and not recipe["prefiltered"]
+            # H.264 direct seeks saved time on quick samples; sequential full
+            # VMAF measurements were mixed, so keep full H.264 staging.
+            and (not full or profile.get("vcodec") == "hevc")
+            and direct_source_shape(profile, recipe["fps"]))
 
 
 def _encode_argv(source, output, recipe, *, av1, window_offset=None):
@@ -254,7 +257,7 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         "-select_streams", "V:0",
     ]
     if window_offset is not None:
-        if type(window_offset) is not int or window_offset < 0 or fps != 24 or cadence_rate is not None:
+        if type(window_offset) is not int or window_offset < 0 or fps not in (24, 30) or cadence_rate is not None:
             raise RuntimeError("Unqualified direct AV1 witness")
         argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
     argv.extend(["-show_frames", "-show_streams", "-show_entries",
@@ -383,10 +386,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     ref = scratch / "reference.mkv"
                     cand = scratch / "candidate.mkv"
                     direct_offset = None
-                    if _direct_preview_source(profile, recipe, video_start, duration):
+                    if _direct_preview_source(profile, recipe, video_start, duration, full=full):
                         try:
                             sp, source_pts = await _sample_witness(path, runner, recipe["fps"], window_offset=relative)
-                            if direct_source_shape(sp):
+                            if direct_source_shape(sp, recipe["fps"]):
                                 src, direct_offset = path, relative
                         except (OSError, RuntimeError, ValueError):
                             # Failed seek evidence: use the established lossless route.

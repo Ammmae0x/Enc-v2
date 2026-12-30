@@ -697,3 +697,14 @@ A new 18-second 1920x1080 H.264 8-bit neutral pan/rotation/texture/fade at 60fps
 | AV1 Q38 TF off | 31.268 | 38.613 | 243688 | 4390142 | 91.852751 / 0.99802577 / 43.339312 |
 
 AV1 −29.293% wall, −54.829% CPU, −37.907% peak, **+52.013% bytes**, mean metric deltas +0.221957/+0.00019696/+0.343536; 180/1080 weak VMAF frames, 9/1/1 negative windows (worst −0.731480 VMAF, −0.0000505 SSIM, −0.073178 PSNR-Y). Strict reject on both size and quality, even though average metrics and process memory improve. This does not justify expanding the measured 24–30fps admission rules to 60fps. Packet fingerprints x265 `a6eaf9ccb5b427de158994622a52b69e9ab5ed1cc274bb26527c10a3d3793fc2`, AV1 `c08e1464e538c00d045c33b84f506beafc7f7c34bf9311024e1fbdd5271a31dd`.
+
+### Multi-stream trial memory and preservation control
+
+Use the prior neutral synthetic canary, remux identical video with its original silent stereo AAC, an independently generated 5.1-channel silent AAC track and two neutral SRT cues (no private media). Remuxed source SHA `b1585db6b08d30a24b93282cd49a9dc9371e9a1a8598dffaa00d6e35918f337d`. Encode the same 720 input frames with the P8Q43T5 LP1/H4/LA8 trial video recipe, pinned two-CPU binary/allocator, default queue. Compare video-only to full maps twice in mirrored order; full mode maps both audio tracks to stereo 64k Opus and copies the subtitles, as in trial recipe.
+
+| Maps | Wall s (two runs) | CPU s | Peak child KiB | Total bytes |
+| --- | --- | --- | --- | ---: |
+| Video only | 18.040 / 17.044 | 23.448 / 22.245 | 296460 / 295712 | 2095306 |
+| Video + 2 audio + SRT | 17.440 / 17.835 | 23.049 / 23.238 | 305352 / 311504 | 2117593 |
+
+All four runs have identical **video packets and all 720 source-aligned decoded frame hashes** (same fingerprints as prior canary). Full map produced AV1 + Opus + Opus + SubRip, both audio tracks stereo, language tags eng/deu and subtitle eng preserved, extracted subtitle text exactly contains both test cues, output 24.008 s vs 24.000 s video-only. Full output size +22287 bytes for these deliberately silent streams, not a realistic audio bitrate estimate. Full map peak 8.7–15.4 MiB above the video-only repeats; max full peak 304.2 MiB. Wall timings overlap. This validates local multi-stream overhead and preservation for a short neutral fixture, not production total RAM or a reason to lower the existing 576 MiB admission floor. Sources with additional tracks, complex filters, higher bit depth or long durations require separate validation.

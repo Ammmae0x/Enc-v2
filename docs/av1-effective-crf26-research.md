@@ -404,3 +404,14 @@ The pinned FFmpeg is dynamically linked to local glibc 2.41 (Debian lab, not Rai
 | H26490 no override | 59.244 | 438,720 | 400,776 |
 
 The existing Docker environment reduced local LP2 process peak roughly 26.5% on both controls and dramatically tightened observed repeat spread (<0.5MiB for arena2). It also had a wall-time cost relative to the separate no-override runs; these are sequential non-randomized lab measurements, not production timing guarantees. Arena1 versus existing arena2 did not materially reduce peaks and timing varied; no reason to change Docker. Most reduction appears in anonymous RSS. This supports retaining the already-configured allocator variables and **matching them in subsequent local comparisons**. Earlier no-override LP2 tests remain legitimate local observations but should not be interpreted as actual deployed-process estimates. Whole-container headroom/page-cache/other workers and different deployment libc build remain unmeasured here. Next repeat LP1 and LP2 together under those exact existing environment variables; no new runtime floor or feature activation.
+
+### Paired LP1/LP2 under the current Docker allocator environment
+
+Re-ran the tightened exact-equivalence CLI under `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072` locally. Each source uses its known duration/origin and verifies every decoded output PTS against qualified source cadence, packet data hashes/PTS, stream metadata/extradata, and decoded frame fingerprints. All exact as before.
+
+| Neutral control | LP1 wall s / CPU s / peak KiB | LP2 wall s / CPU s / peak KiB | Wall reduction | Peak increment |
+| --- | --- | --- | ---: | ---: |
+| slow45 HEVC10 720p24 | 25.785 / 30.627 / 275,088 | 21.901 / 36.193 / 314,780 | 15.06% | 38.76 MiB |
+| H26490 1080p30 | 71.249 / 93.642 / 280,004 | 60.480 / 105.242 / 322,088 | 15.11% | 41.10 MiB |
+
+Under the existing environment the observed LP2 incremental peak is far smaller than earlier no-override runs; useful local throughput improvement without re-encoding differently. The absolute process peaks are about 307/315 MiB, still not proof of safe 1GiB container operation (other tasks, cgroup working set/file cache, allocator/libc build and actual source variability remain). The slow45 reference passes its prior strict quality study; the H26490 remains rejected versus x265 despite exact LP equivalence. Do not reduce current admission floors or activate LP2 on these local data. Existing Docker variables are not a new optimization to ship; they are already present. Next evaluate alternate local-only mmap threshold values to determine whether the existing 128KiB allocation boundary has any measurable speed/peak tradeoff, without changing global Docker settings.

@@ -183,6 +183,21 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         return {"status": status, "reason": reason, "recipe": recipe,
                 "findings": findings, "probe_wall_seconds": time.monotonic() - started}
 
+    def net_projection(duration):
+        # The minimum observed saving cannot rise as more samples arrive;
+        # elapsed probe cost cannot fall. Nonpositive net is conclusive for
+        # this conservative model, even before spending more on quality.
+        return (min(r["reference_encode_seconds"] - r["candidate_encode_seconds"] for r in findings)
+                / _SAMPLE_SECONDS * duration - (time.monotonic() - started))
+
+    def unprofitable(duration):
+        projected = net_projection(duration)
+        if projected > 0:
+            return None
+        report = result("rejected", "probe_overhead")
+        report["observed_projected_net_saving_seconds"] = projected
+        return report
+
     try:
         path = await file_io(Path(source).resolve, strict=True)
         if not await file_io(path.is_file):
@@ -232,6 +247,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return result("rejected", "sample_size")
                     if cand_time >= ref_time:
                         return result("rejected", "sample_speed")
+                    if rejected := unprofitable(duration):
+                        return rejected
                     verdict = await run_shared_psnr_scout(
                         src, ref, cand, work_dir=scratch, source_profile=sp,
                         reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
@@ -243,11 +260,11 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return result("rejected", "local_psnr")
                     if verdict["status"] != "full_evidence_required":
                         return result("inconclusive", "preview_unavailable")
+                    if rejected := unprofitable(duration):
+                        return rejected
         # Positive scout results cannot establish full fidelity. Also charge
         # all disposable probe time, including extraction, metadata and scout.
-        elapsed = time.monotonic() - started
-        conservative = min(r["reference_encode_seconds"] - r["candidate_encode_seconds"]
-                           for r in findings) / _SAMPLE_SECONDS * duration - elapsed
+        conservative = net_projection(duration)
         report = result("full_evidence_required" if conservative > 0 else "rejected",
                         "not_admitted" if conservative > 0 else "probe_overhead")
         report["observed_projected_net_saving_seconds"] = conservative

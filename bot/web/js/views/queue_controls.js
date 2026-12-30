@@ -104,6 +104,6 @@ function queueControls(toolbar, d) {
    node.dataset.key = key;
   }
  }
- toolbar.draw = () => { S.qAnchor = ""; refresh(); };
+ toolbar.draw = () => { S.qAnchor = ""; return refresh(); };
 }
 export { queueUrl, queueControls, selectionBox };

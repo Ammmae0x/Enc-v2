@@ -788,6 +788,19 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  const pageNext=walk($("view-root")).find(n=>n.textContent==="Next page");
  const pagePrev=walk($("view-root")).find(n=>n.textContent==="Previous page");
  assert.equal(pagePrev.disabled,true);
+ const jumpInput = walk($("view-root")).find(n => n["aria-label"] === "Queue page number");
+ const submitJump = page => {
+  jumpInput.valueAsNumber = page;
+  let prevented = false;
+  jumpInput.parent.events.submit({preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+ };
+ assert.equal(jumpInput.max, "10");
+ for (const invalid of [NaN, 0, 1.5, 11]) submitJump(invalid);
+ assert.equal(vars.S.qPage, 1, "invalid page entries cannot change the queue view");
+ submitJump(10);
+ assert.equal(rows()[0].dataset.queueJob, "large900");
+ submitJump(1);
  await pageNext.click();
  assert.equal(rows()[0].dataset.queueJob,"large100");
  assert.equal(rows()[0].querySelector(".queue-position").textContent,"#101");

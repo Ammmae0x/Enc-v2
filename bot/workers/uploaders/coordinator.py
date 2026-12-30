@@ -26,6 +26,7 @@ from typing import Any
 from bot import LOGS, pyro_errors
 from bot.config import _bot, conf
 from bot.utils.ui_utils import clamp_telegram_caption, nsfw_delivery_caption
+from bot.workers.uploaders.receipts import DeliverySettlementError
 from bot.workers.uploaders.turbo import (
     TurboUploadResult,
     upload_to_turbo_direct,
@@ -144,6 +145,7 @@ class UploadResult:
     retryable: bool = False
     # Exact Telegram file identity restored from a confirmed durable receipt.
     output_file_unique_id: str | None = None
+    receipt_unconfirmed: bool = False
 
 
 @dataclass
@@ -414,6 +416,11 @@ async def upload_to_all(
             stage.turbo = await deliver("turbo", _upload_turbo, filepath, title, eff_cancel_id)
             await _notify_done("turbo", stage.turbo)
 
+    if (
+        stage.turbo is not None and stage.turbo.receipt_unconfirmed
+        and delivery_receipts is not None and delivery_receipts.has_records()
+    ):
+        raise DeliverySettlementError("TurboViPlay upload receipt unavailable; awaiting reconciliation")
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
     return stage
 
@@ -713,15 +720,16 @@ async def _upload_turbo(
             turbo_title=res.title,
             error=res.error,
             retryable=res.retryable,
+            receipt_unconfirmed=res.receipt_unconfirmed,
         )
     except Exception as exc:
-        _err_str = str(exc) or type(exc).__name__
-        LOGS.error(f"[coordinator] TURBO DIRECT UPLOAD EXCEPTION | {_err_str}")
+        error_type = type(exc).__name__
+        LOGS.error("[coordinator] TurboViPlay upload exception (%s)", error_type)
         return UploadResult(
             destination="turbo",
             success=False,
             state="FAILED",
-            error=_err_str,
+            error=f"TurboViPlay upload failed ({error_type})",
             retryable=True,
         )
 

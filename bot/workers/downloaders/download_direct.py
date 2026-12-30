@@ -66,7 +66,7 @@ class DirectHTTP:
         def available_bytes():
             return facade.shutil.disk_usage(base_folder).free - reserve
 
-        req_headers = {"User-Agent": media_registry.DEFAULT_BROWSER_UA}
+        req_headers = {"User-Agent": media_registry.DEFAULT_BROWSER_UA, "Accept-Encoding": "identity"}
         if policy.referer:
             req_headers["Referer"] = policy.referer
         if policy.origin:
@@ -111,7 +111,12 @@ class DirectHTTP:
                 slices.append((off, end))
                 off = end + 1
 
-            fd = await facade.file_io(facade.os.open, tmp_path, facade.os.O_RDWR | facade.os.O_CREAT | facade.os.O_TRUNC, 0o600)
+            fd = None
+
+            def open_part():
+                nonlocal fd
+                fd = facade.os.open(tmp_path, facade.os.O_RDWR | facade.os.O_CREAT | facade.os.O_TRUNC, 0o600)
+
             bytes_done = [0]
             first_bytes = [b""]
             throttled = [False]
@@ -178,7 +183,10 @@ class DirectHTTP:
                                     abort.set()
                                     return False
                                 r_hdrs = getattr(r_resp, "headers", None) or {}
-                                if not _valid_content_range(r_hdrs.get("Content-Range"), pos, end_b, total):
+                                if (
+                                    str(r_hdrs.get("Content-Encoding") or "identity").lower() != "identity"
+                                    or not _valid_content_range(r_hdrs.get("Content-Range"), pos, end_b, total)
+                                ):
                                     abort.set()
                                     return False
                                 _reject_non_video_ctype(str(r_hdrs.get("Content-Type") or ""))
@@ -230,11 +238,14 @@ class DirectHTTP:
                             await facade.asyncio.sleep(float(1 << attempt))
                 return not abort.is_set()
 
-            tasks = [
-                facade.asyncio.create_task(_worker(), name=f"http-range-{idx}")
-                for idx in range(num_workers)
-            ]
+            tasks = []
             try:
+                await facade.file_io(open_part)
+                transfer_watchdog.restart_download_progress()
+                tasks = [
+                    facade.asyncio.create_task(_worker(), name=f"http-range-{idx}")
+                    for idx in range(num_workers)
+                ]
                 results = await facade.asyncio.gather(*tasks)
                 if all(results) and bytes_done[0] == total:
                     return True, False, None
@@ -256,12 +267,21 @@ class DirectHTTP:
                             await facade.asyncio.shield(drain)
                         except facade.asyncio.CancelledError:
                             continue
-                await facade.file_io(facade.os.close, fd)
+                if fd is not None:
+                    await facade.file_io(facade.os.close, fd)
 
         async def _stream_response_to_tmp(stream_resp, initial_remaining: int) -> int:
             stream_done = since_check = 0
             rem = initial_remaining
-            async with facade.aiofiles.open(tmp_path, "wb") as out_fh:
+            out_fh = None
+
+            def open_part():
+                nonlocal out_fh
+                out_fh = open(tmp_path, "wb")
+
+            try:
+                await facade.file_io(open_part)
+                transfer_watchdog.restart_download_progress()
                 async for chunk in stream_resp.content.iter_chunked(262_144):
                     if self.is_cancelled:
                         raise facade.asyncio.CancelledError()
@@ -274,9 +294,11 @@ class DirectHTTP:
                         raise RuntimeError("Insufficient disk space during HTTP download")
                     rem -= len(chunk)
                     since_check += len(chunk)
-                    stream_done += len(chunk)
+                    stream_done += await facade.file_io(out_fh.write, chunk)
                     transfer_watchdog.advance(stream_done)
-                    await out_fh.write(chunk)
+            finally:
+                if out_fh is not None:
+                    await facade.file_io(out_fh.close)
             return stream_done
 
         try:
@@ -320,7 +342,10 @@ class DirectHTTP:
                                 policy.range_connections, url=current_url
                             )
                             eff_range_conns = transfer_watchdog.transfer_limit(eff_range_conns)
-                            if "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1:
+                            if (
+                                "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1
+                                and str(headers.get("Content-Encoding") or "identity").lower() == "identity"
+                            ):
                                 etag = str(headers.get("ETag") or "").strip()
                                 validator = etag if etag and not etag.startswith("W/") else str(headers.get("Last-Modified") or "").strip()
                                 resp.close()
@@ -463,9 +488,8 @@ class DirectHTTP:
                     )
                 except Exception:
                     pass
-            if await facade.file_io(facade.os.path.exists, tmp_path):
-                try:
-                    await facade.file_io(facade.os.remove, tmp_path)
-                except OSError:
-                    pass
+            try:
+                await facade.file_io(facade.os.remove, tmp_path)
+            except OSError:
+                pass
             raise

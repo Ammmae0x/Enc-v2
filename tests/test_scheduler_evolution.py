@@ -90,3 +90,27 @@ async def test_review_and_rollback(monkeypatch):
             await run(dict(action="retry_transient", revision=10))
     finally:
         queue_query.clear_queue_undo_snapshot()
+
+
+async def test_oversized_bulk_review_stops_at_first_excess_match(monkeypatch):
+    from bot.web import queue_bulk
+
+    class CountedRows(dict):
+        visited = 0
+
+        def items(self):
+            for row in super().items():
+                self.visited += 1
+                yield row
+
+    rows = CountedRows.fromkeys(((1, idx) for idx in range(50_000)), ["Fixture", (1, None), []])
+    monkeypatch.setattr(_bot, "queue", rows)
+    monkeypatch.setattr(_bot, "queue_meta", {})
+    monkeypatch.setattr(_bot, "queue_version", 1)
+    monkeypatch.setattr(queue_bulk, "get_protected_qids", lambda *_args, **_kw: set())
+    reviews = Reviews()
+
+    with pytest.raises(web.HTTPBadRequest, match="Narrow the filter to 5000 jobs"):
+        await reviews.request({"action": "pause", "revision": 1}, "actor", "operator")
+    assert rows.visited == 5001
+    assert not reviews.pending

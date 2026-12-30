@@ -376,3 +376,62 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
         assert res.success is True
         assert res.video_id == "retry_success_code"
         assert attempts == 2
+
+
+async def test_discovery_rejects_oversized_response(start_server):
+    app = web.Application()
+
+    async def discover(_request):
+        return web.json_response({"url": "https://upload.example/path", "padding": "x" * 65_536})
+
+    app.router.add_get("/uploadserver", discover)
+    assert await get_turbo_upload_server("test-key", await start_server(app)) is None
+
+
+@pytest.mark.parametrize("status", [200, 403])
+async def test_turbo_rejection_keeps_server_text_out_of_logs_and_errors(
+    monkeypatch, caplog, start_server, temp_video_file, status
+):
+    app = web.Application()
+    key = "fixture-credential-keep-private"
+
+    async def discover(_request):
+        return web.json_response({"url": base_url.replace("http:", "https:") + "/upload"})
+
+    async def upload(request):
+        await request.read()
+        return web.json_response({"msg": key, "keyapi": key}, status=status)
+
+    app.router.add_get("/uploadserver", discover)
+    app.router.add_post("/upload", upload)
+    base_url = await start_server(app)
+    monkeypatch.setattr(conf, "TURBO_API_KEY", key)
+    result = await upload_to_turbo_direct(temp_video_file, api_base=base_url)
+    assert (result.success, result.retryable, result.http_status) == (False, False, status)
+    assert key not in result.error and key not in caplog.text
+    assert result.raw_response is None
+
+
+async def test_dropped_turbo_receipt_never_replays_complete_upload(monkeypatch, start_server, temp_video_file):
+    app = web.Application()
+    attempts = 0
+
+    async def discover(_request):
+        return web.json_response({"url": base_url.replace("http:", "https:") + "/upload"})
+
+    async def upload(request):
+        nonlocal attempts
+        attempts += 1
+        received = await request.read()
+        assert b"SAMPLE_VIDEO_DATA_FOR_TURBO" in received
+        request.transport.close()
+        return web.Response()
+
+    app.router.add_get("/uploadserver", discover)
+    app.router.add_post("/upload", upload)
+    base_url = await start_server(app)
+    monkeypatch.setattr(conf, "TURBO_API_KEY", "fixture-key")
+    result = await upload_to_turbo_direct(temp_video_file, api_base=base_url)
+    assert (result.state, result.retryable, result.error) == ("FAILED", False, "Upload receipt unavailable")
+    assert result.receipt_unconfirmed
+    assert attempts == 1

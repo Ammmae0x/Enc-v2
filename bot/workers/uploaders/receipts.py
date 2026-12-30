@@ -120,6 +120,8 @@ class DeliveryReceipts:
         await self._write(destination, chat_id, {"pending": True, "selection": self.selection}, start=True)
 
     async def finish(self, destination, chat_id, result):
+        if result.receipt_unconfirmed:
+            return
         if result.state == "CANCELLED" and getattr(_bot, "shutting_down", False):
             return
         receipt = None

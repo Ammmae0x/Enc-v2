@@ -5,6 +5,7 @@ from __future__ import annotations
 from bot.utils.file_io import file_io
 from bot.utils.process_lifecycle import reap_child, spawn_child
 import asyncio
+import math
 import os
 import re
 import shlex
@@ -639,26 +640,18 @@ def _parse_fps_value(raw: Any) -> float:
     """Parse an ffprobe FPS fraction string (e.g. '90000/7', '24000/1001') or float into float."""
     if raw is None or isinstance(raw, bool):
         return 0.0
-    if isinstance(raw, (int, float)):
-        v = float(raw)
-        return max(0.0, v)
-    txt = str(raw).strip()
-    if not txt or txt in ("0/0", "N/A", "na", "none"):
-        return 0.0
-    if "/" in txt:
-        num_s, den_s = txt.split("/", 1)
-        try:
-            num, den = float(num_s), float(den_s)
-            if den > 0.0 and num > 0.0:
-                return num / den
-        except (TypeError, ValueError):
-            return 0.0
-        return 0.0
+    numerator, slash, denominator = str(raw).strip().partition("/")
     try:
-        val = float(txt)
-        return max(0.0, val)
-    except (TypeError, ValueError):
+        fps = float(numerator)
+        if slash:
+            divisor = float(denominator)
+            if divisor <= 0 or not math.isfinite(divisor):
+                return 0.0
+            fps /= divisor
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+    return fps if fps > 0 and math.isfinite(fps) else 0.0
+
 
 
 def detect_corrupt_vfr_fps(probe_info: dict[str, Any] | None) -> tuple[bool, float, float]:
@@ -736,16 +729,23 @@ def apply_vfr_oom_guard(cmd: Any, probe_info: dict[str, Any] | None) -> tuple[An
     if vcodec == "copy":
         return cmd, None
 
-    for tok in tokens[ff_idx + 1:]:
-        low = str(tok).lower()
-        if low in ("-fps_mode", "-vsync", "-r") or low.startswith(("-fps_mode:", "-r:", "-fps_mode=", "-vsync=", "-r=")):
+    out_pos = _find_ffmpeg_output_pos(tokens)
+    last_input_end = max(
+        (idx + 2 for idx in range(ff_idx + 1, out_pos) if tokens[idx].lower() == "-i"),
+        default=ff_idx + 1,
+    )
+    for idx in range(ff_idx + 1, out_pos):
+        option = tokens[idx].lower().split("=", 1)[0]
+        if option == "-vsync" or (
+            idx >= last_input_end
+            and (option in ("-fps_mode", "-r") or option.startswith(("-fps_mode:", "-r:")))
+        ):
             return cmd, None
 
-    working_cmd = list(tokens) if is_list else cmd
-    capped = False
+    working_cmd = tokens
     if (avg_fps <= 0.0 or avg_fps > 120.0) and "fps=" not in existing_flt:
-        working_cmd = inject_vf_filter(working_cmd, "fps=fps=60", before_scale=True)
-        capped = True
+        working_cmd = inject_vf_filter(tokens, "fps=fps=60", before_scale=True)
+    capped = working_cmd != tokens
 
     rewritten = _cmd_tokens(working_cmd)
     out_pos = _find_ffmpeg_output_pos(rewritten)

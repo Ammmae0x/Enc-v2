@@ -432,7 +432,13 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
                     _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False, window_offset=direct_offset), runner)
+                    # Do not allocate a candidate encoder if reference sampling
+                    # or its admission probe raced a change to the original.
+                    if not await source_unchanged():
+                        return source_changed_result()
                     av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
+                    if not await source_unchanged():
+                        return source_changed_result()
                     _, cand_time = await _run_bounded(av1_cmd, runner,
                                                       floor=max(512, (floor or 0) // _MIB))
                     rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])

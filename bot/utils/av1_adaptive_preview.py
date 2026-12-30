@@ -95,7 +95,8 @@ def preview_recipe(profile):
     # only a proposal to test; the per-source gates remain mandatory.
     if shape == (854, 480) and cadence_rate is None and direct_source_shape(profile, fps):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
-    if prefiltered and shape == (1280, 720) and cadence_rate is None and measured_hd_stage_source(profile):
+    if (prefiltered and shape == (1280, 720) and cadence_rate in (None, (30000, 1001))
+            and measured_hd_stage_source(profile)):
         recipe["verified_h264_stage"] = True
     return recipe
 
@@ -464,7 +465,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             decoded_hash = scratch / "decoded.sha256"
                             await _run_bounded(
                                 hd_lossless_stage_argv(path, src, original_hash, video_start + relative,
-                                                       fps=recipe["fps"]),
+                                                       fps=recipe["fps"], cadence_rate=recipe["cadence_rate"]),
                                 runner, strict_stderr=True)
                             if not await source_unchanged():
                                 return source_changed_result()
@@ -476,7 +477,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                 original_text = await file_io(read_stage_hash, original_hash)
                                 decoded_text = await file_io(read_stage_hash, decoded_hash)
                                 verified_pts = verify_hd_stage_hashes(original_text, decoded_text,
-                                                                      fps=recipe["fps"])
+                                                                      fps=recipe["fps"],
+                                                                      cadence_rate=recipe["cadence_rate"])
                             except (OSError, ValueError):
                                 if not await source_unchanged():
                                     return source_changed_result()
@@ -666,5 +668,6 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+
 
 

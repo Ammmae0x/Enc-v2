@@ -7,6 +7,7 @@ hashes and exact normalized timestamps before any comparison uses it.
 from __future__ import annotations
 
 from fractions import Fraction
+import math
 import re
 
 from bot.utils.av1_shared_scout import _FILTER, measured_stage_metadata
@@ -16,13 +17,19 @@ MAX_STAGE_BYTES = 384 * 1024**2
 _FRAME_BYTES = 1280 * 720 * 3  # 10-bit 4:2:0 stored in 16-bit words
 
 
-def _stage_frames(fps):
+def _stage_clock(fps, cadence_rate):
     if type(fps) is not int or fps not in (25, 30):
         raise ValueError("Unmeasured HD stage cadence")
-    return 4 * fps
+    if cadence_rate is None:
+        return Fraction(fps, 1)
+    if (fps == 30 and isinstance(cadence_rate, tuple) and len(cadence_rate) == 2
+            and all(type(value) is int for value in cadence_rate) and cadence_rate == (30000, 1001)):
+        return Fraction(*cadence_rate)
+    raise ValueError("Unmeasured HD stage cadence")
 
 
-def hd_lossless_stage_argv(source, output, source_hash, start, *, fps=30):
+def hd_lossless_stage_argv(source, output, source_hash, start, *, fps=30, cadence_rate=None):
+    _stage_clock(fps, cadence_rate)
     graph = f"[0:V:0]{_FILTER},format=yuv420p10le,split=2[v][pixels]"
     return [
         "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
@@ -30,7 +37,7 @@ def hd_lossless_stage_argv(source, output, source_hash, start, *, fps=30):
         "-i", str(source), "-filter_complex_threads", "2", "-filter_complex", graph,
         "-map", "[v]", "-t", "4", "-an", "-sn", "-dn",
         "-fps_mode", "passthrough", "-enc_time_base", "demux",
-        "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", str(_stage_frames(fps)),
+        "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", str(4 * fps),
         "-pix_fmt", "yuv420p10le", "-threads", "2",
         "-fs", str(MAX_STAGE_BYTES), str(output),
         "-map", "[pixels]", "-t", "4", "-an",
@@ -51,9 +58,10 @@ def hd_stage_decode_hash_argv(source, decoded_hash):
     ]
 
 
-def parse_hd_stage_hash(text, *, fps=30):
-    """Validate bounded SHA-256 raw frame rows and measured integer cadence."""
-    frames = _stage_frames(fps)
+def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None):
+    """Validate bounded SHA-256 raw frame rows at the exact measured cadence."""
+    clock = _stage_clock(fps, cadence_rate)
+    frames = 4 * fps
     if not isinstance(text, str) or len(text) > MAX_STAGE_HASH_BYTES:
         raise ValueError("Oversized or invalid HD stage hash")
     lines = text.splitlines()
@@ -92,16 +100,16 @@ def parse_hd_stage_hash(text, *, fps=30):
         raise ValueError("Incomplete HD stage frame hash")
     origin = points[0][0]
     normalized = tuple((pts - origin, digest) for pts, digest in points)
-    if any(abs(pts - Fraction(i, fps)) > Fraction(1, 1000)
+    if any(abs(pts - Fraction(i) / clock) > Fraction(1, 1000)
            for i, (pts, _) in enumerate(normalized)):
         raise ValueError("Unverified HD stage cadence")
     return normalized
 
 
-def verify_hd_stage_hashes(source_text, decoded_text, *, fps=30):
+def verify_hd_stage_hashes(source_text, decoded_text, *, fps=30, cadence_rate=None):
     """Compare all raw pixel hashes and normalized frame timestamps."""
-    source = parse_hd_stage_hash(source_text, fps=fps)
-    if source != parse_hd_stage_hash(decoded_text, fps=fps):
+    source = parse_hd_stage_hash(source_text, fps=fps, cadence_rate=cadence_rate)
+    if source != parse_hd_stage_hash(decoded_text, fps=fps, cadence_rate=cadence_rate):
         raise ValueError("HD filtered source and decoded stage differ")
     return tuple(pts for pts, _ in source)
 
@@ -121,9 +129,14 @@ def measured_hd_stage_source(profile):
     if not isinstance(profile, dict):
         return False
     fps = profile.get("fps")
-    if type(fps) not in (int, float) or fps not in (25, 30):
+    if type(fps) not in (int, float) or not math.isfinite(fps):
         return False
-    rate = f"{int(fps)}/1"
+    if fps in (25, 30):
+        rate = f"{int(fps)}/1"
+    elif abs(fps - 30000 / 1001) <= .001:
+        rate = "30000/1001"
+    else:
+        return False
     if (profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
             or profile.get("width") != 1920 or profile.get("height") != 1080
             or type(profile.get("width")) is not int or type(profile.get("height")) is not int
@@ -137,4 +150,5 @@ def measured_hd_stage_source(profile):
     disposition = stream.get("disposition")
     return (stream.get("r_frame_rate") == stream.get("avg_frame_rate") == rate
             and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
+
 

@@ -12,13 +12,14 @@ from bot.utils.av1_lossless_stage import (
 )
 
 
-def framehash(*, altered=None, pts_offset=0, fps=30):
+def framehash(*, altered=None, pts_offset=0, fps=30, cadence_rate=None):
+    clock = Fraction(*(cadence_rate or (fps, 1)))
     rows = ["#format: frame checksums", "#hash: SHA256", "#tb 0: 1/1000",
             "#media_type 0: video", "#codec_id 0: rawvideo", "#dimensions 0: 1280x720", "#sar 0: 1/1"]
     for frame in range(fps * 4):
-        pts = pts_offset + round(frame * 1000 / fps)
+        pts = pts_offset + round(frame * 1000 / clock)
         digest = ("b" if frame == altered else "a") * 64
-        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, 2764800, {digest}")
+        rows.append(f"0, {pts}, {pts}, {round(1000 / clock)}, 2764800, {digest}")
     return "\n".join(rows)
 
 
@@ -130,4 +131,37 @@ def test_25fps_measured_source_needs_both_exact_clock_fields():
     p["video_streams"][0].update(r_frame_rate="25/1", avg_frame_rate="25/1")
     assert measured_hd_stage_source(p)
     p["video_streams"][0]["avg_frame_rate"] = "25000/1001"
+    assert not measured_hd_stage_source(p)
+
+
+def test_fractional_stage_clock_requires_all_120_aligned_frames():
+    rate = (30000, 1001)
+    text = framehash(cadence_rate=rate)
+    result = verify_hd_stage_hashes(text, framehash(pts_offset=500, cadence_rate=rate),
+                                    fps=30, cadence_rate=rate)
+    assert len(result) == 120 and result[1] == Fraction(33, 1000)
+    argv = hd_lossless_stage_argv("source", "stage", "hash", 4, fps=30, cadence_rate=rate)
+    assert argv[argv.index("-g") + 1] == "120"
+    with pytest.raises(ValueError):
+        verify_hd_stage_hashes(text, framehash(), fps=30, cadence_rate=rate)
+    with pytest.raises(ValueError):
+        verify_hd_stage_hashes(text, text, fps=30)
+
+
+@pytest.mark.parametrize(("fps", "clock"), [
+    (25, (30000, 1001)), (30, (30000, 1000)), (30, [30000, 1001]), (30, (30000.0, 1001)),
+])
+def test_fractional_stage_rejects_unmeasured_ratio(fps, clock):
+    with pytest.raises(ValueError, match="Unmeasured"):
+        parse_hd_stage_hash(framehash(), fps=fps, cadence_rate=clock)
+
+
+def test_exact_fractional_source_requires_matching_raw_and_normalized_clocks():
+    p = measured_source()
+    rate = "30000/1001"
+    p.update(fps=30000 / 1001, r_frame_rate=rate, avg_frame_rate=rate)
+    assert not measured_hd_stage_source(p)
+    p["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
+    assert measured_hd_stage_source(p)
+    p["avg_frame_rate"] = "30/1"
     assert not measured_hd_stage_source(p)

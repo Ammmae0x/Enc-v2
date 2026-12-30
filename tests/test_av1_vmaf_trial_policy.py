@@ -12,6 +12,7 @@ from bot.utils.av1_trial import (
     build_reference_hevc_fallback,
     is_trial_template,
     source_qualifies,
+    trial_source_geometry_class,
     trial_source_rejection_detail,
 )
 from bot.utils.av1_admission import lower_measured_av1_parallelism, measured_scaled_av1_floor, optional_av1_retry_command
@@ -46,6 +47,28 @@ class TestTrialPolicy(unittest.TestCase):
         for nominal in ("30/1", "30000/1001", "0/0", None, "N/A"):
             with self.subTest(nominal=nominal):
                 self.assertTrue(source_qualifies(dict(HD, r_frame_rate=nominal)))
+
+    def test_rejected_geometry_classes_are_fixed_and_bounded(self):
+        cases = [
+            (1280, 720, "landscape_720_or_less"),
+            (1920, 800, "landscape_hd_wide"),
+            (1440, 1080, "landscape_hd_other"),
+            (2560, 1440, "landscape_qhd"),
+            (3840, 2160, "landscape_uhd"),
+            (7680, 4320, "landscape_larger"),
+            (1080, 1920, "portrait_hd"),
+            (2160, 3840, "portrait_large"),
+            (1080, 1080, "square"),
+            (False, 1080, "unknown"),
+            (0, 1080, "unknown"),
+            (20000, 1080, "unknown"),
+            ("private-value", 1080, "unknown"),
+        ]
+        for width, height, expected in cases:
+            with self.subTest(expected=expected):
+                profile = dict(HD, width=width, height=height, path="private-path")
+                self.assertEqual(trial_source_geometry_class(profile), expected)
+        self.assertEqual(trial_source_geometry_class(None), "unknown")
 
     def test_rejection_detail_is_bounded_and_does_not_admit(self):
         controls = [

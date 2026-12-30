@@ -662,7 +662,8 @@ def test_verified_hd_recipe_preserves_existing_encoder_quality():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("fps", "cadence", "portrait"), [
-    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True), (30, (30000, 1001), True),
+    (25, None, False), (30, None, False), (30, (30000, 1001), False),
+    (25, None, True), (30, None, True), (30, (30000, 1001), True),
 ])
 @pytest.mark.parametrize("fault", ["none", "pixel", "missing_row", "stage_metadata", "output_metadata", "cancel"])
 async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps, cadence,
@@ -864,3 +865,37 @@ async def test_full_quality_reader_rejects_grown_reference_before_candidate(monk
                                            {"prefiltered": True, "fps": 30}, AsyncMock())
     bounded.assert_awaited_once()
     decision.assert_not_called()
+
+
+def portrait_25_source():
+    source = verified_hd_source()
+    source.update(width=1080, height=1920, fps=25, r_frame_rate="25/1", avg_frame_rate="25/1")
+    source["video_streams"][0].update(width=1080, height=1920, r_frame_rate="25/1", avg_frame_rate="25/1")
+    return source
+
+
+def test_verified_portrait_25_requires_exact_primary_metadata():
+    source = portrait_25_source()
+    recipe = preview.preview_recipe(source)
+    assert recipe["verified_h264_stage"] and recipe["prefiltered"] and recipe["gop"] == 100
+    assert recipe["reference_crf"] == 26 and recipe["av1_crf"] == 38
+    assert recipe["cadence_rate"] is None
+    source["video_streams"][0]["avg_frame_rate"] = "30/1"
+    assert preview.preview_recipe(source) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start", "format_start"), [(1, "0.000000"), (0, "1.000000"), (0, None)])
+async def test_portrait_25_never_falls_back_to_unmeasured_origin(monkeypatch, tmp_path, start, format_start):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    profile = portrait_25_source()
+    profile["format"] = {"start_time": format_start}
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (start, 60))
+    bounded = AsyncMock(side_effect=AssertionError("Must not allocate an unmeasured stage"))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    report = await preview.run_av1_adaptive_preview(source, workspace, runner=AsyncMock(),
+                                                     probe_profile=AsyncMock(return_value=profile))
+    assert report["reason"] == "unmatched_source" and not workspace.exists()
+    bounded.assert_not_awaited()

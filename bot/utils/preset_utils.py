@@ -164,6 +164,19 @@ def _summarize_preset_command(cmd: str) -> str:
             continue
         i += 1
 
+    if vcodec == "libsvtav1":
+        from bot.utils.svt_rate_control import svt_nested_crf
+
+        try:
+            nested = svt_nested_crf(tokens)
+        except ValueError:
+            # A conflicting or malformed custom dictionary must not show
+            # the shadowed wrapper value as verified effective quality.
+            quality = "crf=unverified"
+        else:
+            if nested is not None:
+                quality = f"crf={nested:.10g}"
+
     parts = [p for p in (vcodec, quality, preset, scale_tag) if p]
     if parts:
         return " | ".join(parts)

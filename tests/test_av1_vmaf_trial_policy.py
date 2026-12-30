@@ -29,6 +29,19 @@ class TestTrialPolicy(unittest.TestCase):
                 self.assertFalse(source_qualifies(dict(HD, **changes)))
         self.assertFalse(source_qualifies(None))
 
+    def test_nominal_rate_above_trial_range_rejected_despite_average_30(self):
+        cmd = shlex.split(TRIAL_TEMPLATE.format("in.mp4", "out.mkv"))
+        for nominal in ("60/1", "60000/1001", "30001/1000"):
+            with self.subTest(nominal=nominal):
+                profile = dict(HD, avg_frame_rate="30/1", r_frame_rate=nominal)
+                self.assertFalse(source_qualifies(profile))
+                self.assertIsNone(measured_scaled_av1_floor(cmd, profile))
+
+    def test_nominal_rate_in_range_or_unknown_retains_existing_trial_policy(self):
+        for nominal in ("30/1", "30000/1001", "0/0", None, "N/A"):
+            with self.subTest(nominal=nominal):
+                self.assertTrue(source_qualifies(dict(HD, r_frame_rate=nominal)))
+
     def test_late_hevc_conversion_preserves_maps_and_filters(self):
         original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))
         original[-2:-2] = ["-g", "120", "-metadata", "title=Neutral", "-map_metadata", "-1"]

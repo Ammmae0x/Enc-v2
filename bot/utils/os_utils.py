@@ -2158,6 +2158,8 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
             from bot.utils.media_profile import probe_media_profile
 
             profile = await probe_media_profile(str(file), raise_on_error=True)
+            if profile.get("av1_decode_error") is True:
+                return False, "Invalid AV1 bitstream reported by output probe"
             streams = profile.get("streams") or []
             if not streams:
                 return False, f"Output has no streams (corrupt output?): {file}"

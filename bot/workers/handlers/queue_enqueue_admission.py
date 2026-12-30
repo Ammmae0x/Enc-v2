@@ -33,6 +33,39 @@ def remove_active_queue_uid(qid: Any, uid: str | None = None) -> None:
             facade._active_queue_uids.pop(k, None)
 
 
+def lookup_active_queue_uid(uid: str, queue: dict, meta_map: dict, active_uids: dict) -> Any:
+    """Find an exact UID in the live queue; repair incomplete/stale index entries.
+
+    The index has one representative per UID. Removing that representative,
+    restoring rows, or forcing a duplicate can leave another live row without
+    an index entry. Never admit a duplicate solely because the cache missed.
+    Call under queue_lock; a valid hit remains O(1).
+    """
+    if not isinstance(uid, str) or not uid.strip():
+        return None
+    uid = uid.strip()
+
+    def matches(qid):
+        meta = meta_map.get(qid)
+        return isinstance(meta, dict) and str(meta.get("file_unique_id") or "").strip() == uid
+
+    cached = active_uids.get(uid)
+    if cached is not None:
+        try:
+            if cached in queue and matches(cached):
+                return cached
+        except TypeError:
+            # A malformed cached queue ID is never authoritative.
+            pass
+        active_uids.pop(uid, None)
+
+    for qid in queue:
+        if matches(qid):
+            active_uids[uid] = qid
+            return qid
+    return None
+
+
 def _extract_media_unique_id(message: Any) -> str | None:
     """Return real string `file_unique_id` from Telegram video/document (ignores mock placeholders)."""
     for attr in ("video", "document"):

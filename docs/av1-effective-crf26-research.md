@@ -1084,3 +1084,14 @@ Source: exact previously generated neutral24s H2648 1080p30 canary repeated30 ti
 The 720s child peak is 3.94MiB below the earlier 480s run, with anonymous-RSS quarter maxima269096/280368/265176/267732KiB, medians250788/256332/257444/258184KiB (292 usable samples, final5s excluded). Post-first-quarter slope +7.820KiB/wall-sec, observed endpoint delta+4,996KiB. Slower apparent growth over these particular repeated neutral runs is encouraging, **not proof of a plateau, arbitrary input quality, hours of production stability, or Railway cgroup headroom**. Wall speed varies between local runs; this was not a paired x265 speed experiment. Retain exact source qualification and conservative 576MiB headroom policy.
 
 Added [offline soak summary](research/research_av1_soak_summary.py) on this research branch. It reads only an explicitly supplied local checkpoint/result JSON (2MiB bound), rejects invalid timestamps/RSS values, distinguishes partial checkpoints (no reported child peak) from encode-complete records, omits final5s teardown only for complete records, and reports fixed30s/quarter windows and slopes without claiming runtime admission. Nine new deterministic tests plus previous49=58 local research tests; exact branch head `3bb195f2e2775135c9d1f44ba230b0bcc7213d6c`, CI52730055943 9/9 success. Full output/media witness remains separate from memory summary. No production changes.
+
+### Scoped video output worker-count control (retain existing setting)
+
+Neutral 24s canary remuxed into MKV with two seeded non-musical noise AAC inputs → 2 stereo Opus tracks and 2 copied subtitle cues. Exact source SHA `4936f860e815bf4189ac037afa2a7a24ad9418c613511ae2617d32bb18bd819f`, 720 CFR source PTS. Same actual trial canonical P8Q43T5 LP1/H4/LA8 scale-only, pinned build, 2 CPUs, decoder/filter2 and global `-threads 2` retained. Only add `-threads:v:0 1` in candidate to avoid altering audio output threads. Mirror 2→1→1→2.
+
+| Video output threads | Wall s | CPU s | Peak child KiB |
+| --- | --- | --- | --- |
+| 2 | 20.647 / 20.364 | 28.737 / 28.639 | 305408 / 305576 |
+| 1 (scoped) | 20.648 / 20.729 | 28.864 / 29.067 | 305176 / 305424 |
+
+All four exact source-aligned decoded 720 PTS; video packet payload `0fd83ac652b9d36fec3758b205c2d7eb7723cd91991adf2ee8627500cd10cc8d`, ordered decoded frame payload `11b0906c7703af5517210563b99602dd1285ba9aaa0e396c9a5c82c65d229a06`; both audio timed packet digests exact (1,201 packets per track; 1,152,000 decoded samples each, first0 / last23.994), subtitle timed digest identical, final duration24.008 and total2,407,178B exact. Scoped 1 max child reduction only 152KiB (~0.15MiB); median wall **+0.89%**, CPU +0.97%; no meaningful memory or speed win. Do not complicate current output thread policy or admission rules for negligible benefit. Retain proven decoder/filter/scope distinctions; no runtime edit.

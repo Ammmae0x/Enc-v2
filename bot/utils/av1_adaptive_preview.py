@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from bot.utils.file_io import file_io, temporary_directory
+from bot.utils.av1_full_scout import MAX_FULL_STATS_BYTES, full_scout_decision, full_vmaf_argv
 from bot.utils.av1_shared_scout import (
     _FILTER, _shape, portrait_aspect_verified, run_shared_psnr_scout, sample_cadence,
 )
@@ -193,7 +194,8 @@ def _encode_argv(source, output, recipe, *, av1):
     return argv + ["-threads", "2", str(output)]
 
 
-async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096):
+async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096,
+                       cwd=None, strict_stderr=False):
     from bot.utils.av1_admission import is_small_av1_cgroup, small_cgroup_av1_headroom
     from bot.utils.probe_memory import run_watched_probe
     from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
@@ -212,13 +214,16 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
         require_encode_probe_headroom(memory, floor)
 
     async def operation():
-        return await runner(argv, timeout=timeout, max_stdout=max_stdout, max_stderr=4096)
+        kwargs = {"timeout": timeout, "max_stdout": max_stdout, "max_stderr": 4096}
+        if cwd is not None:
+            kwargs["cwd"] = str(cwd)
+        return await runner(argv, **kwargs)
 
     start = time.monotonic()
     rc, stdout, stderr = await run_watched_probe(
         operation, memory=memory, read_memory=read_container_memory, stage="av1_adaptive_preview",
     )
-    if rc or not isinstance(stderr, str) or (argv[0] == "ffprobe" and stderr.strip()):
+    if rc or not isinstance(stderr, str) or ((argv[0] == "ffprobe" or strict_stderr) and stderr.strip()):
         raise RuntimeError("Adaptive AV1 preview media tool failed")
     return stdout, max(.001, time.monotonic() - start)
 
@@ -257,7 +262,24 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None):
         raise RuntimeError("Adaptive AV1 preview sample witness failed") from exc
 
 
-async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None):
+async def _full_quality_window(source, reference, candidate, scratch, recipe, runner):
+    async def metrics(path, is_candidate):
+        argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate)
+        await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
+        stats = scratch / ("candidate-vmaf.json" if is_candidate else "reference-vmaf.json")
+        def read():
+            if stats.stat().st_size > MAX_FULL_STATS_BYTES:
+                raise ValueError("Oversized full fidelity stats")
+            return stats.read_text(encoding="utf-8")
+        return await file_io(read)
+
+    ref_text = await metrics(reference, False)
+    candidate_text = await metrics(candidate, True)
+    return full_scout_decision(ref_text, candidate_text, recipe["fps"])
+
+
+async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None,
+                                   full=False):
     """Test three 4s local samples; reject early, never activate a codec.
 
     Uses an explicit experimental x265 CRF26 reference rather than assuming
@@ -281,7 +303,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     def result(status, reason):
         return {"status": status, "reason": reason, "recipe": recipe,
                 "findings": findings, "probe_wall_seconds": time.monotonic() - started,
-                "packet_ordered": packet_ordered}
+                "packet_ordered": packet_ordered, "full": bool(full)}
 
     def net_projection(duration):
         # The minimum observed saving cannot rise as more samples arrive;
@@ -311,7 +333,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
         await file_io(Path(work_dir).mkdir, parents=True, exist_ok=True)
-        async with get_media_tool_semaphore(), asyncio.timeout(90), temporary_directory(
+        async with get_media_tool_semaphore(), asyncio.timeout(120 if full else 90), temporary_directory(
             dir=work_dir, prefix="av1-preview-",
         ) as root:
             ordered = await _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner)
@@ -368,11 +390,23 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return result("inconclusive", "preview_unavailable")
                     if rejected := unprofitable(duration):
                         return rejected
-        # Positive scout results cannot establish full fidelity. Also charge
+                    if full:
+                        if on_status:
+                            await on_status(f"Evaluating full fidelity window {index}/3…")
+                        try:
+                            full_result = await _full_quality_window(src, ref, cand, scratch, recipe, runner)
+                        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+                            return result("inconclusive", "full_quality_unavailable")
+                        row["full_quality"] = full_result
+                        if full_result["status"] != "full_sample_passed":
+                            return result("rejected", "local_full_quality")
+                        if rejected := unprofitable(duration):
+                            return rejected
+        # Positive sampled results cannot establish full-video fidelity. Also charge
         # all disposable probe time, including extraction, metadata and scout.
         conservative = net_projection(duration)
-        report = result("full_evidence_required" if conservative > 0 else "rejected",
-                        "not_admitted" if conservative > 0 else "probe_overhead")
+        report = result(("full_sample_evidence" if full else "full_evidence_required") if conservative > 0 else "rejected",
+                        ("sample_only" if full else "not_admitted") if conservative > 0 else "probe_overhead")
         report["observed_projected_net_saving_seconds"] = conservative
         return report
     except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
@@ -385,6 +419,7 @@ def format_av1_adaptive_preview(report):
         "rejected": "Candidate rejected",
         "inconclusive": "Preview inconclusive",
         "full_evidence_required": "More fidelity evidence required",
+        "full_sample_evidence": "Sample fidelity passed; not admitted",
     }
     reasons = {
         "local_file_required": "A local video is required.",
@@ -395,6 +430,9 @@ def format_av1_adaptive_preview(report):
         "sample_size": "At least one AV1 sample was larger than the reference.",
         "sample_speed": "At least one AV1 sample was slower than the reference.",
         "local_psnr": "At least one local PSNR window lost fidelity.",
+        "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
+        "full_quality_unavailable": "Full sampled metrics were unavailable, incomplete or exceeded a resource limit.",
+        "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "probe_overhead": "The projected speed advantage does not repay the probe cost.",
         "not_admitted": "The quick scout did not reject; full aligned quality evidence is still required.",
         "preview_unavailable": "Sample verification, headroom, or the preview deadline prevented a reliable result.",
@@ -424,6 +462,17 @@ def format_av1_adaptive_preview(report):
                 f"encode {float(row['reference_encode_seconds']):.2f}s → {float(row['candidate_encode_seconds']):.2f}s."
             )
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
+    if report.get("full"):
+        for row in report.get("findings", ()):
+            fidelity = row.get("full_quality")
+            if fidelity:
+                lines.append(f"Window {int(row['offset'])}s full fidelity: {int(fidelity['weak_frames'])} weak VMAF frames.")
+                worst = fidelity.get("worst_second_delta")
+                if worst:
+                    lines.append(
+                        f"Worst local Δ: VMAF {worst['vmaf']:+.2f}, SSIM {worst['float_ssim']:+.6f}, "
+                        f"PSNR Y/Cb/Cr {worst['psnr_y']:+.2f}/{worst['psnr_cb']:+.2f}/{worst['psnr_cr']:+.2f} dB."
+                    )
     if report.get("observed_projected_net_saving_seconds") is not None:
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")

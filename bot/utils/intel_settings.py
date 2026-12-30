@@ -4,6 +4,8 @@ import json
 import re
 from types import MappingProxyType
 
+from bot.utils.media_registry import MAX_PLAYLIST_ITEMS_LIMIT
+
 CONTENT_FLAGS = ("smart_skip_efficient", "smart_skip_cross_codec", "auto_content_tune", "content_complexity_sample")
 CONTENT_LIMITS = {
     "smart_skip_h264_bppf": (0.060, 0.001, 0.25),
@@ -113,7 +115,7 @@ LIMITS = {
     "quick_wins_max_mb": (150, 1, 100000),
     "day_night_heavy_mb": (1024, 1, 100000),
     "ytdlp_concurrent_fragments": (6, 1, 12),
-    "ytdlp_max_playlist_items": (50, 1, 500),
+    "ytdlp_max_playlist_items": (MAX_PLAYLIST_ITEMS_LIMIT, 1, MAX_PLAYLIST_ITEMS_LIMIT),
     "adaptive_min_ssim_floor": (0.93, 0.85, 0.99),
     "adaptive_probe_slices": (2, 2, 3),
 }
@@ -262,7 +264,7 @@ CYCLES = {
     "quality_ssim_threshold": (0.90, 0.93, 0.95),
     "min_ssim_threshold": (0.88, 0.91, 0.93, 0.95, 0.97),
     "ytdlp_concurrent_fragments": (1, 2, 4, 6, 8, 12),
-    "ytdlp_max_playlist_items": (10, 25, 50, 100, 250, 500),
+    "ytdlp_max_playlist_items": (10, 25, 50, 100, 250, 500, MAX_PLAYLIST_ITEMS_LIMIT),
 }
 for key, (default, lo, hi) in LIMITS.items():
     step = max(1, abs(default) // 2)

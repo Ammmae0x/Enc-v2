@@ -296,8 +296,7 @@ def test_legacy_pickle_loads_all_queue_fields(collection):
 def test_dashboard_collection_limit_copy():
     js = (Path(__file__).resolve().parents[1] / "bot/web/js/views/queue.js").read_text()
     assert f"const MAX_PLAYLIST_ITEMS_LIMIT = {MAX_PLAYLIST_ITEMS_LIMIT:_};" in js
-    assert "or all, up to ${COLLECTION_LIMIT_LABEL}" in js
-    assert "raise limit up to ${COLLECTION_LIMIT_LABEL}" in js
+    assert "all (up to ${COLLECTION_LIMIT_LABEL})" in js
     assert "innerHTML" not in js
 
 

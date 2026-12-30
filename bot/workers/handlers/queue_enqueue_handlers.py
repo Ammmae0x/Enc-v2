@@ -490,13 +490,7 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                     "acrf_flag": acrf_flag,
                     "explicit_ar_fields": list(explicit_ar_fields),
                 }
-                from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
-
-                trunc_hint = (
-                    f" (limit reached — use --limit {MAX_PLAYLIST_ITEMS_LIMIT} or --limit all)"
-                    if extracted.get("truncated")
-                    else ""
-                )
+                trunc_hint = " (item limit reached)" if extracted.get("truncated") else ""
                 if len(fresh) == 1 or yt_skip_preview or direct:
                     added_n, dup_n, saved = await _enqueue_yt_collection_items(
                         fresh,

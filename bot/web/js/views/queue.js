@@ -212,7 +212,7 @@ function renderQueue(d) {
   pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
   const limitIn = el("input");
   limitIn.dataset.role = "q-limit";
-  limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = `50 (or all, up to ${COLLECTION_LIMIT_LABEL})`;
+  limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = `all (up to ${COLLECTION_LIMIT_LABEL})`;
   limitIn.value = S.qDraft.limit || "";
   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
   const parseLimit = () => {
@@ -361,7 +361,7 @@ function renderQueue(d) {
    if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
    if (c) {
     const kindLbl = c.kind === "profile" ? "Profile / Channel" : c.kind === "playlist" ? "Playlist" : "Single video";
-    const truncNote = c.truncated ? ` (limit reached — enter 'all' or raise limit up to ${COLLECTION_LIMIT_LABEL})` : "";
+    const truncNote = c.truncated ? " (item limit reached)" : "";
     panel.append(
      el("strong", "", [kindLbl, c.title || c.extractor || "Collection"].filter(Boolean).join(" · ")),
      el("div", "", `Discovered ${c.total_discovered}${truncNote} · ${c.new_count} new · ${c.duplicate_count} duplicate(s) skipped`),

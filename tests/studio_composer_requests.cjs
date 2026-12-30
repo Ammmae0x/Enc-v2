@@ -48,15 +48,32 @@ async function test() {
  await flush();
  assert.equal(copy.disabled, false);
  const codec = dropdown("Codec"), speed = dropdown("Preset Speed");
+ const originalCrf = slider.value;
+ assert.equal(slider.min,"14"); assert.equal(slider.max,"36");
  codec.value = "libsvtav1"; codec.events.change();
- for (const [label,numeric] of [["fast",8],["medium",6],["slow",4]]) {
+ assert.equal(slider.min,"0"); assert.equal(slider.max,"63");
+ assert.equal(slider.value,"38"); assert.equal(speed.value,"9");
+ assert.match(preview.textContent,/-c:v libsvtav1 -preset 9 -crf 38 /);
+ slider.value = "57"; slider.events.input();
+ assert.match(preview.textContent,/-crf 57 /);
+ assert.ok(speed.children.find(x=>x.value==="9") && !speed.children.find(x=>x.value==="9").hidden);
+ for (const [label,numeric] of [["fast",8],["medium",6],["slow",4],["9",9],["10",10]]) {
   speed.value = label; speed.events.change();
   assert.match(preview.textContent,new RegExp("-c:v libsvtav1 -preset " + numeric + " "));
  }
  codec.value = "libx264"; codec.events.change();
- assert.match(preview.textContent,/-c:v libx264 -preset slow /);
+ assert.equal(slider.min,"14"); assert.equal(slider.max,"36"); assert.equal(slider.value,originalCrf);
+ assert.equal(speed.value,"medium","AV1 numeric speed must not leak to x264");
+ assert.ok(speed.children.find(x=>x.value==="9").hidden);
+ assert.match(preview.textContent,/-c:v libx264 -preset medium /);
+ speed.value = "slow"; speed.events.change();
  codec.value = "libx265"; codec.events.change();
  assert.match(preview.textContent,/-c:v libx265 -preset slow /);
+ codec.value = "libsvtav1"; codec.events.change();
+ assert.equal(slider.value,"57"); assert.equal(speed.value,"10");
+ assert.match(preview.textContent,/-c:v libsvtav1 -preset 10 -crf 57 /);
+ codec.value = "libx265"; codec.events.change();
+ assert.equal(slider.value,originalCrf); assert.equal(speed.value,"slow");
  assert.equal(calls.length,1,"codec and speed are local edits");
 
  const scale = dropdown("Scale");

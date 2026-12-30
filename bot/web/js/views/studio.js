@@ -553,7 +553,39 @@ function openPresetComposer(baseCmd = "") {
  crf.addEventListener("input", () => { crfVal.textContent = "CRF " + crf.value; updatePreview(); });
  const speed = el("select");
  for (const v of ["fast", "medium", "slow"]) speed.append(Object.assign(el("option", "", v), { value: v }));
+ const av1Speeds = [["9", "AV1 P9 (Railway-oriented)"], ["10", "AV1 P10 (faster)"]].map(([value, label]) =>
+  Object.assign(el("option", "", label), { value, hidden: true, disabled: true }));
+ speed.append(...av1Speeds);
  speed.value = "medium";
+ const qualityHint = el("p", "kpi-meta", "H.264 / HEVC draft: CRF 14–36. Lower values target higher quality.");
+ let previousCodec = codec.value, h26xCrf = crf.value, av1Crf = "38", h26xSpeed = speed.value, av1Speed = "9";
+ const switchQualityControls = () => {
+  const isAv1 = codec.value === "libsvtav1";
+  const wasAv1 = previousCodec === "libsvtav1";
+  if (isAv1 !== wasAv1) {
+   if (wasAv1) {
+    av1Crf = crf.value;
+    av1Speed = speed.value;
+    crf.min = "14"; crf.max = "36"; crf.value = h26xCrf;
+    if (av1Speeds.some(option => option.value === speed.value)) speed.value = h26xSpeed;
+   } else {
+    h26xCrf = crf.value;
+    h26xSpeed = speed.value;
+    for (const option of av1Speeds) option.hidden = option.disabled = false;
+    crf.min = "0"; crf.max = "63"; crf.value = av1Crf;
+    speed.value = av1Speed;
+   }
+   if (wasAv1) {
+    for (const option of av1Speeds) option.hidden = option.disabled = true;
+   }
+   crfVal.textContent = "CRF " + crf.value;
+   qualityHint.textContent = isAv1
+    ? "SVT-AV1 draft: CRF 0–63; P9 / CRF 38 is a starting point, not a quality match. Validate your source."
+    : "H.264 / HEVC draft: CRF 14–36. Lower values target higher quality.";
+  }
+  previousCodec = codec.value;
+  updatePreview();
+ };
  const scale = el("select");
  for (const [lbl, v] of [["Native", "keep"], ["1080p", "-2:1080"], ["720p", "-2:720"], ["480p", "-2:480"]]) {
   scale.append(Object.assign(el("option", "", lbl), { value: v }));
@@ -591,7 +623,7 @@ function openPresetComposer(baseCmd = "") {
   const pixFmt = bitDepth.value === "10" ? "yuv420p10le" : "yuv420p";
   // SVT-AV1 takes numeric speed presets, unlike x264/x265. Match the
   // encoder's existing software fallback mapping for these three labels.
-  const preset = codec.value === "libsvtav1" ? ({fast:"8", medium:"6", slow:"4"}[speed.value] || "6") : speed.value;
+  const preset = codec.value === "libsvtav1" ? ({fast:"8", medium:"6", slow:"4", "9":"9", "10":"10"}[speed.value] || "9") : speed.value;
   const options = ["-c:v", codec.value, "-preset", preset, "-crf", crf.value, "-pix_fmt", pixFmt, ...extra].map(quoteArg);
   const cmdStr = ["ffmpeg", "-i", "input.mkv", ...options, "output.mkv"].join(" ");
   // The Preset Editor needs explicit input/output placeholders. Construct
@@ -667,7 +699,8 @@ function openPresetComposer(baseCmd = "") {
   requestController?.abort();
  }, { once: true });
 
- for (const ctl of [codec, bitDepth, speed, scale, hdr, denoise, lufs, hygiene]) ctl.addEventListener("change", () => updatePreview());
+ codec.addEventListener("change", switchQualityControls);
+ for (const ctl of [bitDepth, speed, scale, hdr, denoise, lufs, hygiene]) ctl.addEventListener("change", () => updatePreview());
  const grid = el("div", "studio-grid");
  const wrap = (label, node) => { const f = el("label", "field"); f.append(el("span", "field-label", label), node); return f; };
  grid.append(
@@ -681,7 +714,7 @@ function openPresetComposer(baseCmd = "") {
   wrap("Audio LUFS", lufs),
   wrap("Subtitle/ISO-639 Hygiene", hygiene),
  );
- dialog.append(grid, el("div", "card-label", "Live FFmpeg Command"), preview, diffBox, warnBox);
+ dialog.append(grid, qualityHint, el("div", "card-label", "Live FFmpeg Command"), preview, diffBox, warnBox);
  const copyActions = el("div", "toolbar");
  copyActions.append(copyButton, copyTemplateButton, retryButton);
  dialog.append(copyActions, el("p", "kpi-meta", "Paste the preset template into the Preset Editor, then Validate & Save."));

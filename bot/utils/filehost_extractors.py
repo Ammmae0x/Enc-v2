@@ -881,7 +881,10 @@ class BunkrAlbumIE(InfoExtractor):
             page = int(params.get("page", ["1"])[0])
         except ValueError:
             page = 1
-        page = max(1, min(page, _BUNKR_MAX_PAGES))
+        if not 1 <= page <= _BUNKR_MAX_PAGES:
+            raise ExtractorError(
+                f"Bunkr page must be between 1 and {_BUNKR_MAX_PAGES}", expected=True
+            )
         first_page = page
         max_page = page
 

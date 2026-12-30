@@ -606,6 +606,13 @@ def test_bunkr_album_accepts_more_than_one_thousand_videos():
     assert len(result["entries"]) == 1500
 
 
+def test_bunkr_album_out_of_range_page_is_not_silently_changed():
+    ie = fe.BunkrAlbumIE()
+    ie.set_downloader(_dummy_ydl())
+    with pytest.raises(fe.ExtractorError, match="Bunkr page must be"):
+        ie._real_extract("https://bunkr.cr/a/MIX1?page=999")
+
+
 def test_gofile_cookie_domain_boundary():
     def _cookie(domain, value, name="accountToken"):
         return SimpleNamespace(name=name, domain=domain, value=value)

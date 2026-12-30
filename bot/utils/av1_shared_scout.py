@@ -23,7 +23,7 @@ def _shape(profile):
         return None
     w, h = profile.get("width"), profile.get("height")
     if (type(w) is not int or type(h) is not int or not 0 < h <= 720
-            or not h < w <= 1280 or w % 2 or h % 2):
+            or not (h < w <= 1280 or (w, h) == (406, 720)) or w % 2 or h % 2):
         return None
     fmt = profile.get("pix_fmt")
     depth = profile.get("bit_depth")
@@ -39,10 +39,20 @@ def _shape(profile):
     streams = profile.get("video_streams")
     if isinstance(streams, list) and streams and isinstance(streams[0], dict):
         primary = streams[0]
+        allowed_sar = (None, "1:1", "N/A", "405:406") if (w, h) == (406, 720) else (None, "1:1", "N/A")
         if (primary.get("field_order") not in (None, "", "unknown", "progressive")
-                or primary.get("sample_aspect_ratio") not in (None, "1:1", "N/A")):
+                or primary.get("sample_aspect_ratio") not in allowed_sar):
             return None
     return w, h
+
+
+def portrait_aspect_verified(profile):
+    """The measured 406x720 sample preserves exactly 9:16 display aspect."""
+    if not isinstance(profile, dict):
+        return False
+    streams = profile.get("video_streams")
+    return (isinstance(streams, list) and bool(streams) and isinstance(streams[0], dict)
+            and streams[0].get("sample_aspect_ratio") == "405:406")
 
 
 def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
@@ -58,6 +68,10 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
     if (source_profile.get("vcodec") not in ("h264", "hevc", "ffv1")
             or reference_profile.get("vcodec") != "hevc"
             or candidate_profile.get("vcodec") != "av1"):
+        return False
+    if shape == (406, 720) and (source_profile.get("vcodec") != "ffv1" or fps != 30
+                                 or not all(portrait_aspect_verified(p) for p in (
+                                     source_profile, reference_profile, candidate_profile))):
         return False
     if (type(fps) is not int or fps not in (24, 25, 30, 60)
             or not all(isinstance(p, (tuple, list)) and len(p) == 4 * fps
@@ -137,6 +151,8 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
     if prefiltered and (not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
                         or source_profile.get("pix_fmt") != "yuv420p10le"):
         raise RuntimeError("Prefiltered AV1 scout requires a lossless 10-bit source sample")
+    if _shape(source_profile) == (406, 720) and not prefiltered:
+        raise RuntimeError("Portrait AV1 scout requires a prefiltered source sample")
     if not shared_scout_qualified(source_profile, reference_profile, candidate_profile,
                                   fps, source_pts, reference_pts, candidate_pts):
         raise RuntimeError("Shared AV1 scout requires verified aligned 720p-or-less samples")

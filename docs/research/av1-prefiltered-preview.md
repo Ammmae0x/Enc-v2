@@ -40,3 +40,5 @@ size −27.9%, 8.79s → 4.69s, but worst local Cr PSNR −1.67 dB.
 The complete preview took 26.1s. This is **not** production validation
 and cannot admit a codec. Continue to demand full fidelity evidence and
 retain x265 fallback.
+
+See also: [measured portrait 1080×1920 preview, exact aspect and packet equivalence](av1-portrait-adaptive-preview.md).

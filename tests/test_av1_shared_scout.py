@@ -133,3 +133,33 @@ async def test_prefiltered_scout_rejects_non_lossless_source(tmp_path):
             runner=runner, prefiltered=True,
         )
     runner.assert_not_awaited()
+
+
+def test_portrait_scout_only_verified_lossless_geometry():
+    p = pts(30)
+    source = dict(SOURCE, width=406, height=720, vcodec="ffv1",
+                  video_streams=[{"sample_aspect_ratio": "405:406"}])
+    ref = dict(REF, width=406, height=720, video_streams=[{"sample_aspect_ratio": "405:406"}])
+    av1 = dict(AV1, width=406, height=720, video_streams=[{"sample_aspect_ratio": "405:406"}])
+    assert shared_scout_qualified(source, ref, av1, 30, p, p, p)
+    assert not shared_scout_qualified(dict(source, vcodec="h264"), ref, av1, 30, p, p, p)
+    p25 = pts(25)
+    assert not shared_scout_qualified(source, ref, av1, 25, p25, p25, p25)
+    assert not shared_scout_qualified(dict(source, width=404), ref, av1, 30, p, p, p)
+    assert not shared_scout_qualified(source, ref, dict(av1, video_streams=[{"sample_aspect_ratio": "1:1"}]), 30, p, p, p)
+
+
+@pytest.mark.asyncio
+async def test_portrait_scout_cannot_repeat_source_filter(tmp_path):
+    p = pts(30)
+    runner = AsyncMock()
+    source = dict(SOURCE, width=406, height=720, vcodec="ffv1",
+                  video_streams=[{"sample_aspect_ratio": "405:406"}])
+    with pytest.raises(RuntimeError, match="prefiltered source"):
+        await run_shared_psnr_scout(
+            "source", "ref", "candidate", work_dir=tmp_path,
+            source_profile=source, reference_profile=dict(REF, width=406, height=720, video_streams=[{"sample_aspect_ratio": "405:406"}]),
+            candidate_profile=dict(AV1, width=406, height=720, video_streams=[{"sample_aspect_ratio": "405:406"}]),
+            fps=30, source_pts=p, reference_pts=p, candidate_pts=p, runner=runner,
+        )
+    runner.assert_not_awaited()

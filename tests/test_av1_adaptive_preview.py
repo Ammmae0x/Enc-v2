@@ -22,6 +22,11 @@ def profile(**changes):
     ({}, 36), ({"fps": 30}, 38), ({"fps": 25}, 38), ({"fps": 60}, 42),
     ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 25}, 38),
     ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 60}, None),
+    ({"width": 1080, "height": 1920, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, 38),
+    ({"width": 1080, "height": 1920, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 25}, None),
+    ({"width": 1080, "height": 1920, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30, "rotation": 90}, None),
+    ({"width": 720, "height": 1280, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, None),
+    ({"width": 406, "height": 720, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, None),
     ({"height": 480, "width": 854, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, 42),
     ({"width": 1920, "height": 1080}, None), ({"fps": 23.976}, None),
     ({"is_hdr": True}, None), ({"interlaced": True}, None), ({"vcodec": "av1"}, None),
@@ -179,3 +184,13 @@ async def test_nonpositive_projected_net_stops_remaining_preview_windows(monkeyp
     assert len(report["findings"]) == 1
     assert scout.await_count == scout_calls
     assert list(workspace.iterdir()) == []
+
+
+def test_portrait_projection_is_exact_and_prefilter_only():
+    src = profile(width=1080, height=1920, vcodec="h264", pix_fmt="yuv420p", fps=30)
+    assert preview._preview_source_shape(src) == ((406, 720), True)
+    recipe = preview.preview_recipe(src)
+    assert recipe["prefiltered"] and recipe["gop"] == 120
+    assert preview._preview_source_shape(dict(src, width=1078)) == (None, False)
+    assert preview._preview_source_shape(dict(src, width=1080.0)) == (None, False)
+    assert preview._preview_source_shape(dict(src, video_streams=[{"sample_aspect_ratio": "4:3"}])) == (None, False)

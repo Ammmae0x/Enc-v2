@@ -177,3 +177,22 @@ def test_shared_scout_uses_exact_fractional_clock(nominal):
     assert not shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, p, cadence_rate=(rate[0], 1000))
     changed = (p[0], p[1] + Decimal(".001"), *p[2:])
     assert not shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, changed, cadence_rate=rate)
+
+
+def test_direct_source_seek_is_only_applied_to_reference_input():
+    cmd = shared_psnr_scout_argv("original", "reference", "candidate", source_window_offset=9)
+    assert cmd.count("-ss") == cmd.count("-t") == 1
+    assert cmd[cmd.index("-ss"):cmd.index("-i") + 2] == ["-ss", "9", "-t", "4", "-i", "original"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offset", [-1, True, 1.5, 9])
+async def test_direct_scout_rejects_unqualified_source(tmp_path, offset):
+    p = pts()
+    runner = AsyncMock()
+    with pytest.raises(RuntimeError, match="Unqualified direct"):
+        await run_shared_psnr_scout(
+            "source", "reference", "candidate", work_dir=tmp_path, source_profile=SOURCE,
+            reference_profile=REF, candidate_profile=AV1, fps=24, source_pts=p,
+            reference_pts=p, candidate_pts=p, runner=runner, source_window_offset=offset)
+    runner.assert_not_awaited()

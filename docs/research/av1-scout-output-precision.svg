@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="510" viewBox="0 0 1060 510" role="img" aria-labelledby="title desc">
+<title id="title">AV1 scout output precision guard</title><desc id="desc">Actual isolated witness: original accepted three unexpected eight-bit output combinations; fixed version rejects all three before metric evaluation.</desc>
+<rect width="1060" height="510" rx="18" fill="#f8fafc"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#0f172a">
+<text x="40" y="53" font-size="30" font-weight="700">AV1 comparison: verify output precision first</text>
+<text x="40" y="84" font-size="17" fill="#475569">Actual isolated qualification witness · requested output: 10-bit YUV 4:2:0</text>
+<rect x="35" y="110" width="990" height="290" rx="14" fill="white"/>
+<text x="60" y="147" font-size="18" font-weight="700">Source / output pair</text><text x="555" y="147" font-size="18" font-weight="700">Before</text><text x="795" y="147" font-size="18" font-weight="700">After</text>
+<path d="M54 162H1006 M54 219H1006 M54 276H1006 M54 333H1006" stroke="#e2e8f0"/>
+<g font-size="17">
+<text x="60" y="197">8-bit source → both outputs 10-bit</text><text x="60" y="254">8-bit x265 / 10-bit AV1</text><text x="60" y="311">10-bit x265 / 8-bit AV1</text><text x="60" y="368">Both encoded outputs 8-bit</text>
+</g>
+<g font-size="17" font-weight="700">
+<rect x="534" y="175" width="180" height="32" rx="8" fill="#d1fae5"/><text x="624" y="197" text-anchor="middle" fill="#065f46">Qualified</text>
+<rect x="774" y="175" width="180" height="32" rx="8" fill="#d1fae5"/><text x="864" y="197" text-anchor="middle" fill="#065f46">Qualified</text>
+<rect x="534" y="232" width="180" height="32" rx="8" fill="#ffedd5"/><text x="624" y="254" text-anchor="middle" fill="#9a3412">Qualified</text><rect x="774" y="232" width="180" height="32" rx="8" fill="#fee2e2"/><text x="864" y="254" text-anchor="middle" fill="#991b1b">Rejected</text><rect x="534" y="289" width="180" height="32" rx="8" fill="#ffedd5"/><text x="624" y="311" text-anchor="middle" fill="#9a3412">Qualified</text><rect x="774" y="289" width="180" height="32" rx="8" fill="#fee2e2"/><text x="864" y="311" text-anchor="middle" fill="#991b1b">Rejected</text><rect x="534" y="346" width="180" height="32" rx="8" fill="#ffedd5"/><text x="624" y="368" text-anchor="middle" fill="#9a3412">Qualified</text><rect x="774" y="346" width="180" height="32" rx="8" fill="#fee2e2"/><text x="864" y="368" text-anchor="middle" fill="#991b1b">Rejected</text>
+</g>
+<rect x="35" y="417" width="990" height="62" rx="12" fill="#e0f2fe"/><text x="55" y="443" font-size="17" font-weight="700" fill="#075985">Why: the PSNR graph promotes to 10-bit, hiding an unexpected 8-bit encode.</text><text x="55" y="464" font-size="15" fill="#075985">The actual input may be 8-bit; only the disposable encoder outputs must match the recipe.</text>
+</g></svg>

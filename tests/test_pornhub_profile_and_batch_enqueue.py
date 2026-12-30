@@ -437,14 +437,14 @@ def test_worker_run_extract_canonicalizes_pornhub_dedups_and_slices(monkeypatch)
 def test_telegram_yt_limit_all_and_ceiling():
     _, lim_all, *_rest, err_all = qe._extract_yt_collection_flags("--limit all https://www.pornhub.com/model/x/videos")
     assert err_all is None
-    assert lim_all == yt.MAX_PLAYLIST_ITEMS_LIMIT == 2000
+    assert lim_all == yt.MAX_PLAYLIST_ITEMS_LIMIT == 50000
 
     _, lim_eq, *_rest, err_eq = qe._extract_yt_collection_flags("-limit=1500 https://www.pornhub.com/model/x/videos")
     assert err_eq is None
     assert lim_eq == 1500
 
-    *_, err_hi = qe._extract_yt_collection_flags("--limit 2001 https://www.pornhub.com/model/x/videos")
-    assert err_hi is not None and "2000" in err_hi
+    *_, err_hi = qe._extract_yt_collection_flags("--limit 50001 https://www.pornhub.com/model/x/videos")
+    assert err_hi is not None and "50000" in err_hi
 
 
 async def test_large_batch_250_telegram_enqueue_dedup_rollback_and_preview(monkeypatch):

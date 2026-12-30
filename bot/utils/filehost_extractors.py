@@ -30,8 +30,9 @@ _GOFILE_FALLBACK_SALT = "12af056dacea0b"
 _GOFILE_CACHE_TTL = 3600.0
 _GOFILE_MAX_DEPTH = 4
 _GOFILE_MAX_ITEMS = 1000
-_BUNKR_MAX_PAGES = 50
+_BUNKR_MAX_PAGES = 50000
 _BUNKR_MAX_ITEMS = 1000
+_BUNKR_ALBUM_MAX_ITEMS = 50001
 
 BUNKR_DOMAINS = (
     "bunkr.cr",
@@ -858,6 +859,22 @@ class BunkrAlbumIE(InfoExtractor):
         hdrs = self.get_param("http_headers") or {}
         return str(hdrs.get("User-Agent") or _DEFAULT_UA)
 
+    def _download_album_page(self, url, slug, *, note, headers):
+        response = self._request_webpage(url, slug, note=note, headers=headers)
+        limit = 4 * 1024 * 1024
+        chunks = bytearray()
+        try:
+            while len(chunks) <= limit:
+                chunk = response.read(min(65536, limit + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+            if len(chunks) > limit:
+                raise ExtractorError("Bunkr album page exceeded the 4 MiB limit", expected=True)
+            return chunks.decode("utf-8", errors="replace")
+        finally:
+            response.close()
+
     def _real_extract(self, url: str) -> dict[str, Any]:
         mobj = self._match_valid_url(url)
         host = mobj.group("host").lower()
@@ -866,28 +883,37 @@ class BunkrAlbumIE(InfoExtractor):
 
         playlist_end = self.get_param("playlistend")
         fetch_cap = (
-            min(_BUNKR_MAX_ITEMS, max(1, int(playlist_end)))
+            min(_BUNKR_ALBUM_MAX_ITEMS, max(1, int(playlist_end)))
             if isinstance(playlist_end, int) and playlist_end > 0
-            else _BUNKR_MAX_ITEMS
+            else _BUNKR_ALBUM_MAX_ITEMS
         )
 
         entries: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
         seen_pages: set[tuple[str, ...]] = set()
         album_title = slug
-        max_page = 1
-        page = 1
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        try:
+            page = int(params.get("page", ["1"])[0])
+        except ValueError:
+            page = 1
+        if not 1 <= page <= _BUNKR_MAX_PAGES:
+            raise ExtractorError(
+                f"Bunkr page must be between 1 and {_BUNKR_MAX_PAGES}", expected=True
+            )
+        first_page = page
+        max_page = page
 
         while page <= max_page and page <= _BUNKR_MAX_PAGES and len(entries) < fetch_cap:
             page_url = f"https://{host}/a/{slug}" if page == 1 else f"https://{host}/a/{slug}?page={page}"
-            page_html = self._download_webpage(
+            page_html = self._download_album_page(
                 page_url,
                 slug,
                 note=f"Downloading Bunkr album page {page}",
                 headers={"User-Agent": ua, "Referer": f"https://{host}/"},
             )
             title, page_videos, page_max, raw_ids = _parse_bunkr_album_page(page_html, host)
-            if page == 1:
+            if page == first_page:
                 album_title = title
             max_page = max(max_page, page_max)
             if not raw_ids or raw_ids in seen_pages:

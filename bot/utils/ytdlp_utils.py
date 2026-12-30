@@ -39,8 +39,7 @@ from bot.web.ops import APIError
 MIN_HEIGHT = 144
 MAX_HEIGHT = 4320
 DEFAULT_MAX_PLAYLIST_ITEMS = 50
-# Preserved at 2000 for PR #554 / large-profile completeness (supports -limit all).
-MAX_PLAYLIST_ITEMS_LIMIT = 2000
+MAX_PLAYLIST_ITEMS_LIMIT = 50000
 VALID_ORDERS = frozenset({"as-listed", "newest", "oldest"})
 
 _TRACKING_PARAMS = media_registry.TRACKING_PARAMS
@@ -614,7 +613,7 @@ async def _authorize(
             )
             proc.stdin.write(b"ok\n")
             await proc.stdin.drain()
-        elif mtype == "progress":
+        elif mtype in ("progress", "items"):
             if on_progress is not None:
                 res = on_progress(msg)
                 if asyncio.iscoroutine(res):
@@ -829,7 +828,7 @@ async def extract_collection(
     max_items = int(max_items)
 
     if timeout is None:
-        timeout = 360.0 if max_items > 1000 else 240.0 if max_items > 200 else 120.0
+        timeout = max(120.0, min(7200.0, 120.0 + max_items * 0.12))
 
     if start is not None:
         if isinstance(start, bool) or int(start) < 1:
@@ -850,8 +849,18 @@ async def extract_collection(
     async with temporary_directory(prefix=".yt-ext-") as folder:
         cookies_file, headers = _resolve_cookies_and_headers()
         result_box: dict[str, Any] = {}
+        item_batches: list[Any] = []
         error_box: dict[str, Any] = {}
         proc = reader = stderr_task = None
+
+        def receive_progress(message):
+            if message.get("type") != "items":
+                return
+            batch = message.get("items")
+            if not isinstance(batch, list) or len(batch) > 500 or len(item_batches) + len(batch) > max_items:
+                raise ValueError("Invalid collection batch from worker")
+            item_batches.extend(batch)
+
         try:
             payload: dict[str, Any] = {
                 "mode": "extract",
@@ -871,6 +880,7 @@ async def extract_collection(
             reader = asyncio.create_task(
                 _authorize(
                     proc,
+                    on_progress=receive_progress,
                     on_result=lambda m: result_box.update(m),
                     on_error=lambda m: error_box.update(m),
                 )
@@ -905,7 +915,8 @@ async def extract_collection(
                 )
                 msg = classified["summary"] if classified["category"] != "failed" else raw_msg
                 raise RuntimeError(msg)
-            items = _sanitize_extracted_items(list(result_box.get("items") or ()))
+            item_batches.extend(result_box.get("items") or ())
+            items = _sanitize_extracted_items(item_batches)
             if not items:
                 raise RuntimeError("No playable public video URLs found at this link.")
             kind = str(result_box.get("kind") or ("playlist" if len(items) > 1 else "single"))

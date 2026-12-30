@@ -1,6 +1,14 @@
 """Implementation for download direct."""
 
+import re
+
 from . import download as facade
+
+
+def _valid_content_range(value, start, end, total):
+    """Require the exact byte interval requested from the same sized resource."""
+    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", str(value or "").strip(), re.IGNORECASE)
+    return bool(match and tuple(map(int, match.groups())) == (start, end, total))
 
 
 class DirectHTTP:
@@ -83,6 +91,7 @@ class DirectHTTP:
             total: int,
             max_conns: int,
             initial_remaining: int | None = None,
+            validator: str | None = None,
         ) -> tuple[bool, bool, float | None]:
             if total < (8 << 20) or max_conns <= 1:
                 return False, False, None
@@ -136,6 +145,8 @@ class DirectHTTP:
                             abort.set()
                             raise facade.asyncio.CancelledError()
                         hdrs = {**req_headers, "Range": f"bytes={pos}-{end_b}"}
+                        if validator:
+                            hdrs["If-Range"] = validator
                         try:
                             async with session.get(
                                 final_url, headers=hdrs, timeout=timeout, allow_redirects=False
@@ -160,6 +171,9 @@ class DirectHTTP:
                                     abort.set()
                                     return False
                                 r_hdrs = getattr(r_resp, "headers", None) or {}
+                                if not _valid_content_range(r_hdrs.get("Content-Range"), pos, end_b, total):
+                                    abort.set()
+                                    return False
                                 _reject_non_video_ctype(str(r_hdrs.get("Content-Type") or ""))
                                 while pos <= end_b and not abort.is_set():
                                     async for chunk in r_resp.content.iter_chunked(262_144):
@@ -300,6 +314,8 @@ class DirectHTTP:
                             )
                             eff_range_conns = transfer_watchdog.transfer_limit(eff_range_conns)
                             if "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1:
+                                etag = str(headers.get("ETag") or "").strip()
+                                validator = etag if etag and not etag.startswith("W/") else str(headers.get("Last-Modified") or "").strip()
                                 resp.close()
                                 step_conns = [eff_range_conns]
                                 cur_c = eff_range_conns
@@ -311,7 +327,8 @@ class DirectHTTP:
                                 last_throttled = False
                                 for conns in step_conns:
                                     ok, was_throttled, ra_s = await _try_ranged_direct(
-                                        current_url, total, conns, initial_remaining=remaining
+                                        current_url, total, conns, initial_remaining=remaining,
+                                        validator=validator or None,
                                     )
                                     if ok:
                                         used_ranged = True

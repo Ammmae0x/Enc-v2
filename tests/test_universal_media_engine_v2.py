@@ -750,7 +750,7 @@ async def test_direct_http_ranged_mid_transfer_disk_reserve_abort(tmp_path, monk
             chunk_sz = 262_144
             n_chunks = span // chunk_sz
             chunks = [b"\x00\x00\x00\x18ftypisom" + b"A" * (chunk_sz - 12)] + [b"B" * chunk_sz] * (n_chunks - 1)
-            yield FakeResp(206, {"Content-Type": "video/mp4"}, chunks)
+            yield FakeResp(206, {"Content-Type": "video/mp4", "Content-Range": f"bytes {s_str}-{e_str}/{total_size}"}, chunks)
         else:
             yield FakeResp(200, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"}, [])
 
@@ -832,10 +832,12 @@ async def test_direct_http_ranged_cancels_and_awaits_siblings_before_fd_close(tm
     @asynccontextmanager
     async def _fake_get(url, headers=None, **kw):
         if headers and "Range" in headers:
+            requested = headers["Range"][6:]
+            range_headers = {"Content-Type": "video/mp4", "Content-Range": f"bytes {requested}/{total_size}"}
             if headers["Range"].startswith("bytes=0-"):
-                yield StaggeredResp(206, {"Content-Type": "video/mp4"}, is_html=True)
+                yield StaggeredResp(206, range_headers, is_html=True)
             else:
-                yield StaggeredResp(206, {"Content-Type": "video/mp4"}, is_slow=True)
+                yield StaggeredResp(206, range_headers, is_slow=True)
         else:
             yield StaggeredResp(200, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"})
 

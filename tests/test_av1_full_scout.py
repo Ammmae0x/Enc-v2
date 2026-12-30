@@ -55,3 +55,21 @@ def test_fixed_local_paths_and_no_double_filter():
     pre = full_vmaf_argv("source", "encoded", prefiltered=True, candidate=True)
     graph = pre[pre.index("-filter_complex") + 1]
     assert "hqdn3d" not in graph and "candidate-vmaf.json" in graph
+
+
+def test_full_direct_metric_witness_seeks_only_the_original():
+    cmd = full_vmaf_argv("original", "encoded", source_window_offset=9)
+    assert cmd.count("-ss") == cmd.count("-t") == 1
+    assert cmd[cmd.index("-ss"):cmd.index("-i") + 2] == ["-ss", "9", "-t", "4", "-i", "original"]
+    assert cmd.count("-i") == 2
+
+
+@pytest.mark.parametrize("offset", [-1, True, 1.2])
+def test_invalid_full_direct_window(offset):
+    with pytest.raises(ValueError, match="Unqualified direct"):
+        full_vmaf_argv("original", "encoded", source_window_offset=offset)
+
+
+def test_full_direct_window_cannot_reseek_filtered_sample():
+    with pytest.raises(ValueError, match="Unqualified direct"):
+        full_vmaf_argv("original", "encoded", source_window_offset=9, prefiltered=True)

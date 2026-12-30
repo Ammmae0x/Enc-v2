@@ -339,13 +339,20 @@ async def crf_delta(cmd, out, d, rate, settings=None, *, start_time=0.0):
     if d <= 0 or d < s.get("sample_crf_min_duration", 120) or not rate:
         return 0
     length = min(5, d)
+    rates = []
     async with temporary_directory() as tmp:
-        async with asyncio.timeout(90):
-            dest = Path(tmp) / ("sample" + Path(out).suffix)
-            rates = [
-                await sample(cmd, out, dest, start_time + min(d * f, d - length), length)
-                for f in (0.15, 0.50, 0.85)
-            ]
+        try:
+            async with asyncio.timeout(90):
+                dest = Path(tmp) / ("sample" + Path(out).suffix)
+                for f in (0.15, 0.50, 0.85):
+                    rates.append(await sample(cmd, out, dest, start_time + min(d * f, d - length), length))
+        except TimeoutError:
+            # asyncio's deadline can raise an empty TimeoutError. Report a
+            # bounded progress count without an FFmpeg command or media path.
+            # External task cancellation still propagates unchanged.
+            raise TimeoutError(
+                f"CRF sampling timed out ({len(rates)}/3 samples completed; 90s total budget)"
+            ) from None
     ratio = mean(rates) / rate
     low, mid, high, very_high = {
         "balanced": (0.25, 0.4, 0.8, 1),

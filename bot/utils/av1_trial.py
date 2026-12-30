@@ -64,6 +64,38 @@ def trial_source_geometry_class(profile):
     return "landscape_larger"
 
 
+def trial_source_research_classes(profile):
+    """Fixed source buckets for geometry-rejected research, not admission."""
+    if not isinstance(profile, dict):
+        return "unknown", "unknown", "unknown"
+    geometry = trial_source_geometry_class(profile)
+    low_height = "other_geometry"
+    if geometry == "landscape_720_or_less":
+        height = profile["height"]
+        low_height = "up_to_360" if height <= 360 else "up_to_480" if height <= 480 else "up_to_720"
+    elif geometry == "unknown":
+        low_height = "unknown"
+
+    fps = profile.get("fps")
+    if type(fps) in (int, float) and 0 < fps <= 240:
+        rate = "above_30" if fps > 30 else "around_30" if fps >= 29.9 else "below_30"
+    else:
+        rate = "unknown"
+    if rate != "above_30" and _trial_nominal_rate_exceeds_30(profile):
+        rate = "nominal_above_30"
+
+    codec = profile.get("vcodec")
+    if not isinstance(codec, str) or codec not in ("h264", "hevc", "av1", "vp9"):
+        codec_class = "other" if isinstance(codec, str) and codec else "unknown"
+    elif profile.get("pix_fmt") == "yuv420p" and profile.get("bit_depth") in (None, 8):
+        codec_class = codec + "_8bit"
+    elif profile.get("pix_fmt") == "yuv420p10le" and profile.get("bit_depth") in (None, 10):
+        codec_class = codec + "_10bit"
+    else:
+        codec_class = codec + "_other_format"
+    return low_height, rate, codec_class
+
+
 def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):
     """Bounded diagnostic for an already-rejected trial; not an admission check.
 

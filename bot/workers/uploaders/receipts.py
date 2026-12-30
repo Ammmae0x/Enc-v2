@@ -133,4 +133,10 @@ class DeliveryReceipts:
                 "video_id": str(result.video_id)[:256] if result.video_id else None,
                 "slug": str(result.slug)[:256] if result.slug else None,
             }
+            if destination == "telegram":
+                from bot.utils.history_utils import telegram_delivered_output_uid
+
+                output_uid = telegram_delivered_output_uid(result)
+                if output_uid:
+                    receipt["output_file_unique_id"] = output_uid
         await self._write(destination, chat_id, receipt)

@@ -211,7 +211,10 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
         return failure is None
 
     async def upload(**kwargs):
-        result = UploadResult("telegram", upload_state == "SUCCESS", upload_state)
+        result = UploadResult(
+            "telegram", upload_state == "SUCCESS", upload_state,
+            output_file_unique_id="stage3-output-uid",
+        )
         if result.success:
             await kwargs["on_target_done"]("telegram", result)
         return UploadStageResult(telegram=result)
@@ -229,6 +232,9 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
     else:
         await manager._process_job(ctx)
 
+    if upload_state == "SUCCESS" and failure is None:
+        transcode.record_encode_history.assert_awaited_once()
+        assert transcode.record_encode_history.await_args.kwargs["output_file_unique_id"] == "stage3-output-uid"
     assert not cover.exists()
     assert (QID in _bot.queue) == bool(failure)
     assert saves == ["queue"]

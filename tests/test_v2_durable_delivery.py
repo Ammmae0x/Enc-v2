@@ -65,6 +65,34 @@ async def test_ladder_delivers_only_missing_peer_after_restart(monkeypatch, dura
     assert not receipts.DeliveryReceipts(QID, "different", 1, 2, rung=720).confirmed(success, 101)
 
 
+@pytest.mark.parametrize("part_count,expected_uid", [(1, "neutral-output-uid"), (2, "")])
+async def test_telegram_durable_output_uid_survives_restore(
+    monkeypatch, durable_queue, part_count, expected_uid,
+):
+    from types import SimpleNamespace
+
+    from bot.utils.history_utils import telegram_delivered_output_uid
+
+    message = SimpleNamespace(id=321, video=SimpleNamespace(file_unique_id="neutral-output-uid"))
+    sent = coordinator.UploadResult(
+        "telegram", True, "SUCCESS", message=message, messages=[message], part_count=part_count,
+    )
+    upload = AsyncMock(return_value=sent)
+    monkeypatch.setattr(coordinator, "_upload_telegram", upload)
+    scope = receipts.DeliveryReceipts(QID, "recipe", 1, None)
+    args = dict(ARGS, targets=["telegram"])
+    first = await coordinator.upload_to_all(**args, delivery_receipts=scope)
+    assert telegram_delivered_output_uid(first.telegram) == expected_uid
+    monkeypatch.setattr(_bot, "queue_meta", deepcopy(durable_queue))
+    second = await coordinator.upload_to_all(
+        **args, delivery_receipts=receipts.DeliveryReceipts(QID, "recipe", 1, None),
+    )
+    assert upload.await_count == 1
+    assert second.telegram.message is None
+    assert second.telegram.message_ids == (321,)
+    assert telegram_delivered_output_uid(second.telegram) == expected_uid
+
+
 async def test_acknowledgement_write_failure_preserves_intent(monkeypatch, durable_queue):
     scope = receipts.DeliveryReceipts(QID, "recipe", 1, None)
     upload = AsyncMock(return_value=coordinator.UploadResult("turbo", True, "SUCCESS", video_id="123"))

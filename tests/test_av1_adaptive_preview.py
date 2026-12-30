@@ -748,3 +748,40 @@ def test_verified_stage_filter_memory_geometry_remains_exact():
     assert av1_probe_admission._sample_geometry(cmd, source) == (1280, 720, 1280, 720)
     cmd[cmd.index("-vf") + 1] = "setparams=chroma_location=center"
     assert av1_probe_admission._sample_geometry(cmd, source) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["direct", "staged", "direct_fallback"])
+async def test_preview_aborts_stale_source_before_reference_or_fallback(monkeypatch, tmp_path, mode):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutralA")
+    workspace = tmp_path / "work"
+    p = direct_profile(vcodec="h264", pix_fmt="yuv420p", fps=30) if mode == "staged" else direct_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare := AsyncMock())
+    launched = []
+    async def bounded(argv, *_args, **_kwargs):
+        out = Path(argv[-1])
+        launched.append(out.name)
+        out.write_bytes(b"x" * 10)
+        return "", 2.0
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    async def witness(*_args, **_kwargs):
+        source.write_bytes(b"neutralB")
+        if mode == "direct_fallback":
+            raise RuntimeError("controlled failed direct witness")
+        return p, (0, 1, 2)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock()
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p),
+        full=mode == "staged",
+    )
+    assert (report["status"], report["reason"]) == ("inconclusive", "source_changed")
+    assert not report["findings"]
+    assert launched == (["source.mkv"] if mode == "staged" else [])
+    prepare.assert_not_awaited()
+    scout.assert_not_awaited()
+    assert not list(workspace.iterdir())

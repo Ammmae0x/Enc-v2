@@ -23,6 +23,7 @@ from typing import Any
 from bot import LOGS
 from bot.utils.bot_utils import hbs
 from bot.utils.os_utils import _parse_positive_float, sanitize_filename
+from bot.utils.svt_rate_control import rewrite_svt_nested_crf, svt_nested_crf
 
 DEFAULT_SAMPLE_FONT = "fonts/Imprima_Love.ttf"
 DEFAULT_AUTO_SAMPLE_ARGS = "-res 480 -q 32 -preset superfast -fps 24"
@@ -1325,6 +1326,11 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
 
     if "svtav1" in vcodec.lower():
         preset = map_preset_for_sw_codec(vcodec, preset if explicit_preset else "8")
+        # The nested dictionary may override an external quality option.
+        # Inspect the complete template so unsupported per-stream or
+        # duplicate dictionaries cannot silently produce misleading tests.
+        if svt_nested_crf(tokens) is not None:
+            rc_flag = "-crf"
 
     if any(tag in vcodec.lower() for tag in ("_nvenc", "_qsv", "_amf", "_vaapi")) and rc_flag == "-crf":
         rc_flag = "-cq" if "_nvenc" in vcodec.lower() else "-global_quality"
@@ -1384,6 +1390,14 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
         src_no_bv = re.sub(r"(?:^|\s)-b:v(?::\d+)?\s+\S+", "", src, flags=re.IGNORECASE).strip()
     if src_no_bv:
         src = src_no_bv
+
+    if "libsvtav1" in vcodec:
+        tokens = shlex.split(src, posix=True)
+        nested = rewrite_svt_nested_crf(tokens, crf_f)
+        if nested is not None:
+            # An explicit SVT dictionary is authoritative. Keep its
+            # option order and any original wrapper flag untouched.
+            return " ".join(shlex.quote(tok) if tok != "{}" else '"{}"' for tok in nested)
 
     pattern = re.compile(r"(-(?:crf|cq|qp|global_quality)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
     if pattern.search(src):
@@ -1600,6 +1614,9 @@ async def run_crftest(
             output_threads = threads
             if "encoder_threads" in caps:
                 output_threads = min(threads or 2, caps["encoder_threads"])
+            extra = list(cur_settings.get("extra_v_args") or [])
+            nested = (rewrite_svt_nested_crf(extra, crf_val)
+                      if str(cur_settings["vcodec"]).lower() == "libsvtav1" else None)
             cmd_argv = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-threads", str(decoder), "-filter_threads", str(filters),
@@ -1607,15 +1624,18 @@ async def run_crftest(
                 "-map", "0:V:0",
                 "-c:v", str(cur_settings["vcodec"]),
                 "-preset", str(cur_settings["preset"]),
-                str(cur_settings["rc_flag"]), str(crf_val),
             ]
+            if nested is None:
+                cmd_argv.extend([str(cur_settings["rc_flag"]), str(crf_val)])
+            else:
+                extra = nested
             if cur_settings.get("vf"):
                 cmd_argv.extend(["-vf", str(cur_settings["vf"])])
             pix_fmt_val = cur_settings.get("pix_fmt")
             if pix_fmt_val and str(pix_fmt_val).lower() not in _HW_PIX_FMTS:
                 cmd_argv.extend(["-pix_fmt", str(pix_fmt_val)])
-            if cur_settings.get("extra_v_args"):
-                cmd_argv.extend(cur_settings["extra_v_args"])
+            if extra:
+                cmd_argv.extend(extra)
             if output_threads:
                 cmd_argv.extend(["-threads", str(output_threads)])
             cmd_argv.extend(["-an", test_out])

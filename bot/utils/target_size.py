@@ -13,6 +13,7 @@ from typing import Any
 from bot import LOGS
 from bot.utils.bot_utils import hbs
 from bot.utils.media_profile import probe_media_profile, visual_track_duration, visual_track_start_offset
+from bot.utils.svt_rate_control import rewrite_svt_nested_crf, svt_nested_crf
 from bot.utils.sample_utils import (
     build_crf_updated_template,
     extract_base_encoder_settings,
@@ -318,6 +319,9 @@ async def _run_probe_slices(
                         tune_budget = (limit, vcpus)
             except (OSError, TypeError, ValueError, AttributeError):
                 pass
+    nested = (rewrite_svt_nested_crf(enc_args, crf_val)
+              if _extract_vcodec_token(enc_args) == "libsvtav1" else None)
+    quality_args = nested if nested is not None else [*enc_args, rc_flag, str(int(round(crf_val)))]
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
         memory = {}
@@ -356,9 +360,7 @@ async def _run_probe_slices(
                 "-an",
                 "-sn",
                 "-dn",
-                *enc_args,
-                rc_flag,
-                str(int(round(crf_val))),
+                *quality_args,
                 out_p,
             ]
             if tune_budget is not None:
@@ -528,6 +530,14 @@ def _extract_numeric_crf(cmd: Any) -> tuple[str, float] | None:
     from bot.workers.encoders.encode import _cmd_tokens
 
     tokens = _cmd_tokens(cmd)
+    if _extract_vcodec_token(tokens) == "libsvtav1":
+        try:
+            nested = svt_nested_crf(tokens)
+        except ValueError:
+            # Do not nudge an ambiguous custom quality configuration.
+            return None
+        if nested is not None:
+            return "-crf", nested
     for idx, tok in enumerate(tokens):
         low = str(tok).strip().lower()
         if low in _ACRF_RC_FLAGS and idx + 1 < len(tokens):
@@ -565,6 +575,10 @@ def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
     if isinstance(cmd, (list, tuple)):
         tokens = [str(t) for t in cmd]
         vcodec = _extract_vcodec_token(tokens)
+        if vcodec == "libsvtav1":
+            nested = rewrite_svt_nested_crf(tokens, new_crf)
+            if nested is not None:
+                return nested
         supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
             hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
         )

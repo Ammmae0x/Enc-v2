@@ -123,3 +123,6 @@ See also: [prefiltered HD adaptive preview: measured packet and PSNR equivalence
 See also: [adaptive preview early cost rejection and measured time savings](research/av1-preview-early-cost.md).
 
 See also: [native 360p SVT and libaom comparative holdout](research/av1-native360-encoder-holdout.md).
+
+
+See [measured nested CRF precedence and parameter order](research/av1-nested-crf-probe.md) for why explicit custom dictionary ordering must remain unchanged during a quality sweep.

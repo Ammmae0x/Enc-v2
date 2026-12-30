@@ -34,6 +34,8 @@ async def sanity(out, expected, need_audio, *, reference=None, picture_duration=
             return False, "Empty output"
         invalidate_media_profile(out)
         p = await probe_media_profile(out, raise_on_error=True)
+        if p.get("av1_decode_error") is True:
+            return False, "Invalid AV1 bitstream reported by output probe"
         if (
             not p["video_streams"]
             or (p["video_streams"][0].get("disposition") or {}).get("attached_pic")

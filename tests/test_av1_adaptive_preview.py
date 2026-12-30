@@ -662,7 +662,7 @@ def test_verified_hd_recipe_preserves_existing_encoder_quality():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("fps", "cadence", "portrait"), [
-    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True),
+    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True), (30, (30000, 1001), True),
 ])
 @pytest.mark.parametrize("fault", ["none", "pixel", "missing_row", "stage_metadata", "output_metadata", "cancel"])
 async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps, cadence,
@@ -827,7 +827,7 @@ def test_verified_hd_fractional_recipe_preserves_exact_timestamps():
         assert argv[argv.index("-enc_time_base") + 1] == "demux"
 
 
-def test_verified_portrait_recipe_keeps_unmeasured_fractional_route_on_ffv1():
+def test_verified_portrait_recipe_requires_exact_fractional_clock():
     source = verified_hd_source()
     source.update(width=1080, height=1920)
     source["video_streams"][0].update(width=1080, height=1920)
@@ -837,4 +837,8 @@ def test_verified_portrait_recipe_keeps_unmeasured_fractional_route_on_ffv1():
     source.update(fps=30000 / 1001, r_frame_rate=rate, avg_frame_rate=rate)
     source["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
     recipe = preview.preview_recipe(source)
-    assert recipe["prefiltered"] and not recipe.get("verified_h264_stage")
+    assert recipe["prefiltered"] and recipe["verified_h264_stage"]
+    assert recipe["cadence_rate"] == (30000, 1001) and recipe["gop"] == 120
+    source["video_streams"][0]["avg_frame_rate"] = "30/1"
+    fallback = preview.preview_recipe(source)
+    assert fallback["prefiltered"] and not fallback.get("verified_h264_stage")

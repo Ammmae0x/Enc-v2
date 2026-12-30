@@ -444,3 +444,19 @@ This is a separate comparison of the actual selected guarded production recipe P
 | SVT trial P8 Q43 T5 LP1 | 112.756 | 151.092 | 296,564 | 15,312,795 | 240.29 / 236.90 / 238.18 / 231.12 |
 
 Observed AV1 wall -20.69%, CPU -44.82%, peak -25.28%, output bytes -6.89%; no upward anonymous RSS trend on this repeated 180s control. Exact source SHA abb8175ca9d161d79caf9e054f316051bb8b6acd33c29e851d5b0054351243a1; pinned FFmpeg SHA 080f4ec79a5f2a28e59cbacb4be1319dbefb7cf31fd5656418a9429c1b553e51. Packet SHA fingerprints x265 365cbf18576fe73d4bffd31e88c0996e8bdcebab4b134cfff8c302bd45a27272, AV1 42d7d90358cae6a5214bac065821064fa7529bb4835244bafe1542372df958c5. This time only cadence, frame count and encoding speed/size/memory were evaluated, not full-frame quality; prior 90s trial had a VMAF improvement and slight SSIM reduction. Repeated content, local Debian allocator and single FFmpeg process do not establish 2–3 hour content-dependent quality, Railway cgroup headroom, or a lower admission floor. Actual codec usage remains dependent on the existing exact production guard and is monitored separately. No code or deployment modification from this experiment.
+
+
+### Coverage holdouts outside the active 1080p30 H.264 trial
+
+Two new 24s neutral H.264 8-bit controls were locally generated and independently decoded, native 720p30 moving pattern and 1080p24 repeated-cadence mixed contrast/noise. The same current Docker allocator environment, pinned binary, 2-CPU affinity, decoder/filter/output threads2; all output PTS individually source-qualified. Nominal pair = web x265 CRF28 fast scale-only vs active P8/Q43/T5 LP1 scale-only, implicit GOP. Effective pair = observed x265 CRF26 denoise GOP96 vs research P9/Q36/T4 LP1 same denoise/GOP96. Full aligned VMAF, SSIM and luma PSNR for every frame, with one-second windows. These comparisons are not production eligibility tests.
+
+| Control / reference | AV1 wall / peak / bytes change | VMAF mean delta | SSIM mean delta | VMAF frames losing >2 | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | ---: | ---: | ---: | --- |
+| 720p30 nominal | -14.15% / -27.02% / -4.46% | +1.709 | -0.000641 | 18/720 | 0 / 24 / 7 |
+| 720p30 effective | -17.21% / -29.71% / +20.82% | +1.300 | +0.000319 | 12/720 | 0 / 0 / 1 |
+| 1080p24 nominal | -30.31% / -25.75% / -21.12% | +2.558 | -0.000563 | 2/576 | 0 / 24 / 13 |
+| 1080p24 effective | -19.96% / -27.71% / -2.45% | +0.524 | +0.000180 | 81/576 | 4 / 4 / 5 |
+
+720p30 source SHA 0afa76be2de0c69f30d5fe871ccc78e0123193cbc4386b20119f1a34e37bf516, 1080p24 source SHA e3c955ffc679d685d1d023dcfd71a53504c0f2c57734927f6b5a82659be6f6cb. All four candidates reject the strict size plus frame/window quality criterion. In particular, tune5 improves VMAF but lowers SSIM across every one-second window on both nominal holdouts; don't expand the production trial simply because mean VMAF is higher.
+
+A paired tune4 refinement on regenerated 1080p24 recipe (file SHA f0fff1ac9c9fd9b3647e8ca2fe20a42146767d190ab115f20725342ebfd9b1e3; different container bytes, independently re-qualified source; exact x265 output packet fingerprint and identical quality metrics to initial nominal control) held P8/LP1/H4/LA8 and changed only tune/CRF. x265 nominal 17.877s, 395,688KiB, 2,082,894 bytes. Q40 17.144s/297,028KiB/+15.58% bytes, 25 weak VMAF frames; Q41 15.952s/295,464KiB/+5.06%, 34 weak frames; Q42 15.836s/295,748KiB/-3.80%, 38 weak frames. All three have positive VMAF, SSIM, PSNR mean and every one-second window; Q42 is 11.42% faster, 25.26% lower peak RSS, +1.631 VMAF and +0.000445 SSIM, but still 38/576 frame losses >2 VMAF (worst -4.98). Thus even the closest nominal candidate is not strictly qualified; no expansion, no lower floor, no production change.

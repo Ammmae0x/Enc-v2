@@ -952,3 +952,14 @@ Neutral 24s canary and independent motion texture, exact P8Q43T5 LP2/H4/LA8 scal
 | Motion DEC1 | 19.656 / 18.440 | 31.621 / 29.444 | 322656 / 322888 |
 
 Canary source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, exact 2095306 bytes; motion regenerated SHA `00212eb879c11b77f6fa5ab222b6b725358eba33dd59e6d5e7f178cbf702b751`, exact 2692187 bytes. DEC1 max child savings 13.41 and 10.03 MiB with overlapping wall timing (median +0.43% and −1.56%). This is a small reproducible memory saving for this particular trial LP2 configuration, not a proven throughput gain or a reason to alter production headroom. Earlier P9 decoder tests did not show reliable benefit; do not generalize across profiles. Longer full-map replication required.
+
+### Longer heterogeneous full-map trial LP2 decoder-thread replication
+
+Regenerate the prior six-scene real-complexity synthetic 120s source with two non-musical diagnostic AAC tracks and SRT; source SHA `ec4b1eb675eff755695562d5514bec84aad35d8684b34d98c8ff93f39f850c91`. P8Q43T5 LP2/H4/LA8 scale-only/default TF, no explicit GOP, same decoder/filter/output recipe except input decoder threads 1 versus 2, all full maps. Same pinned two CPUs and allocator.
+
+| Decoder | Wall s | CPU s | Peak child KiB | Full bytes | Anon RSS quarter maximum KiB |
+| --- | ---: | ---: | ---: | ---: | --- |
+| DEC1 | 79.119 | 130.333 | 342808 | 8198413 | 273328 / 280336 / 286692 / 290916 |
+| DEC2 | 81.051 | 132.592 | 351980 | 8198413 | 280620 / 285108 / 292560 / 312812 |
+
+DEC1 reduced child peak by 9172 KiB (8.96 MiB), wall 2.38% lower and CPU 1.70% lower on this single adjacent pair. Exact all 3600 source-aligned decoded video PTS/frame hashes, video packet and stream metadata/extradata, both audio packet hashes/decoded sample counts and timing, copied subtitle hash/text/languages and full bytes; exact prior P8 varied output packet `651db95b0d9510fe2486a99942feb362f6decda1f97ac4ff19451c7f61cd7d77` and decoded hash `da436b2f7ed5447d1547596552a2784aa9ec4b1d76d32b115f034c47c086c6bf`, duration120.008. This confirms the modest ~9–13 MiB decoder memory saving on this specific LP2 recipe across short and longer fixtures, not a stable broad wall-speed gain. Still not enough evidence of actual Railway raw headroom, and prior canonical P8 diverse-source strict x265 fidelity rejection remains. Keep production decoder concurrency and safety floors unchanged.

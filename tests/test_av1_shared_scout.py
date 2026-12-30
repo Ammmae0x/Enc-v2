@@ -305,21 +305,24 @@ async def test_scout_does_not_launch_metrics_for_wrong_encoder_precision(tmp_pat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("fps", "cadence"), [(25, None), (30, None), (30, (30000, 1001))])
+@pytest.mark.parametrize(("fps", "cadence", "portrait"), [
+    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True),
+])
 @pytest.mark.parametrize("verified,wrong_chroma", [(False, False), (True, True), (True, False)])
 async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monkeypatch, tmp_path,
-                                                                            verified, wrong_chroma, fps, cadence):
+                                                                            verified, wrong_chroma, fps, cadence, portrait):
     monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory())
     paths = [tmp_path / name for name in ("source.mkv", "reference.mkv", "candidate.mkv")]
     for path in paths:
         path.touch()
 
+    width, sar = (406, "405:406") if portrait else (1280, "1:1")
     def metadata(codec, chroma):
-        stream = {"width": 1280, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
-                  "field_order": "progressive", "sample_aspect_ratio": "1:1", "color_range": "tv"}
+        stream = {"width": width, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
+                  "field_order": "progressive", "sample_aspect_ratio": sar, "color_range": "tv"}
         if chroma is not None:
             stream["chroma_location"] = chroma
-        return dict(SOURCE, vcodec=codec, video_streams=[stream])
+        return dict(SOURCE, width=width, height=720, vcodec=codec, video_streams=[stream])
 
     async def fake_runner(argv, **kwargs):
         cwd = Path(kwargs["cwd"])
@@ -344,3 +347,22 @@ async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monk
         run.assert_awaited_once()
 
 
+
+
+def test_verified_portrait_needs_exact_sar_and_integer_clock():
+    def metadata(codec, chroma, sar="405:406"):
+        stream = {"width": 406, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
+                  "field_order": "progressive", "sample_aspect_ratio": sar, "color_range": "tv"}
+        if chroma is not None:
+            stream["chroma_location"] = chroma
+        return dict(SOURCE, width=406, height=720, vcodec=codec, video_streams=[stream])
+    source, ref, candidate = metadata("h264", "left"), metadata("hevc", "left"), metadata("av1", None)
+    p = pts(30)
+    assert shared_scout_qualified(source, ref, candidate, 30, p, p, p, verified_h264_stage=True)
+    assert not shared_scout_qualified(source, ref, candidate, 30, p, p, p)
+    assert not shared_scout_qualified(source, ref, metadata("av1", None, "1:1"), 30, p, p, p,
+                                      verified_h264_stage=True)
+    cadence = (30000, 1001)
+    fractional = tuple(Decimal(i) * cadence[1] / cadence[0] for i in range(120))
+    assert not shared_scout_qualified(source, ref, candidate, 30, fractional, fractional, fractional,
+                                      cadence_rate=cadence, verified_h264_stage=True)

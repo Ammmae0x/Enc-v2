@@ -73,7 +73,7 @@ def test_url_normalization_and_collection_detection():
 def test_intel_settings_ytdlp_defaults_and_validation():
     assert intel_settings.DEFAULTS["ytdlp_default_quality"] == "best"
     assert intel_settings.DEFAULTS["ytdlp_concurrent_fragments"] == 6
-    assert intel_settings.DEFAULTS["ytdlp_max_playlist_items"] == 50
+    assert intel_settings.DEFAULTS["ytdlp_max_playlist_items"] == yt.MAX_PLAYLIST_ITEMS_LIMIT == 50_000
     for q in ("best", "1080", "720"):
         assert intel_settings.validate("ytdlp_default_quality", q) == q
         assert q in intel_settings.ENUMS["ytdlp_default_quality"]
@@ -82,9 +82,9 @@ def test_intel_settings_ytdlp_defaults_and_validation():
     assert intel_settings.validate("ytdlp_concurrent_fragments", 12) == 12
     with pytest.raises(ValueError):
         intel_settings.validate("ytdlp_concurrent_fragments", 13)
-    assert intel_settings.validate("ytdlp_max_playlist_items", 500) == 500
+    assert intel_settings.validate("ytdlp_max_playlist_items", 50_000) == 50_000
     with pytest.raises(ValueError):
-        intel_settings.validate("ytdlp_max_playlist_items", 501)
+        intel_settings.validate("ytdlp_max_playlist_items", 50_001)
     for k in ("ytdlp_default_quality", "ytdlp_concurrent_fragments", "ytdlp_max_playlist_items"):
         assert k in intel_settings.PROFILE_PRESERVED
         assert k in api.EDITABLE
@@ -115,7 +115,7 @@ def test_concurrent_fragments_ram_scaling(monkeypatch, pct, avail_mb, expected_m
 # ---------------------------------------------------------------------------
 
 
-def _run_extract_in_memory(monkeypatch, info_dict, config):
+def _run_extract_in_memory(monkeypatch, info_dict, config, *, expected_cap=None):
     events = []
     monkeypatch.setattr(worker, "emit_event", lambda t, p, blocking=True: events.append((t, p)) or True)
 
@@ -138,11 +138,39 @@ def _run_extract_in_memory(monkeypatch, info_dict, config):
             assert self.opts["enable_file_urls"] is False
             assert self.opts["js_runtimes"] == {}
             assert self.opts["retries"] == 3
+            if expected_cap is not None:
+                assert self.opts["playlistend"] == expected_cap + 1
             return info_dict
 
     worker._run_extract(FakeYDL, config)
     assert events and events[-1][0] == "result"
     return events[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected_cap"),
+    [
+        ({}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": None}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": ""}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": "  "}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": " All "}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": 25}, 25),
+    ],
+)
+def test_worker_collection_limit(monkeypatch, limit, expected_cap):
+    entries = [
+        {"url": f"https://example.com/video/{i}", "id": f"v{i}"}
+        for i in range(60)
+    ]
+    result = _run_extract_in_memory(
+        monkeypatch,
+        {"_type": "playlist", "title": "Playlist", "entries": entries},
+        {"url": PLAYLIST_URL, **limit},
+        expected_cap=expected_cap,
+    )
+    assert len(result["items"]) == min(len(entries), expected_cap)
+    assert result["truncated"] is (expected_cap < len(entries))
 
 
 def test_worker_extract_single_playlist_and_profile(monkeypatch):
@@ -267,7 +295,16 @@ def test_worker_format_selector_and_guarded_process_info(monkeypatch):
         Guarded({}).process_info({"id": "live", "is_live": True, "url": "https://cdn.example.com/l.m3u8"})
 
 
-async def test_extract_collection_subprocess_lifecycle_and_ssrf_filter(monkeypatch):
+@pytest.mark.parametrize(
+    ("limit", "expected_cap"),
+    [
+        ({}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": "  "}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": "all"}, yt.MAX_PLAYLIST_ITEMS_LIMIT),
+        ({"max_items": 25}, 25),
+    ],
+)
+async def test_extract_collection_subprocess_lifecycle_and_ssrf_filter(monkeypatch, limit, expected_cap):
     monkeypatch.setattr(yt, "resolve_and_validate_public_http_url", AsyncMock(return_value=PLAYLIST_URL))
     monkeypatch.setattr(yt.importlib.util, "find_spec", lambda _: object())
 
@@ -302,7 +339,9 @@ async def test_extract_collection_subprocess_lifecycle_and_ssrf_filter(monkeypat
     )
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc))
 
-    res = await yt.extract_collection(PLAYLIST_URL, max_items=10)
+    res = await yt.extract_collection(PLAYLIST_URL, **limit)
+    payload = json.loads(proc.stdin.write.call_args_list[0].args[0])
+    assert payload["max_items"] == expected_cap
     assert res["kind"] == "playlist"
     assert len(res["items"]) == 1
     assert res["items"][0]["id"] == "ph111"

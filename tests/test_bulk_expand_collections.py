@@ -23,7 +23,6 @@ def clean_state(monkeypatch):
     prev_paused = list(_bot.paused)
     prev_ver = getattr(_bot, "queue_version", 0)
     prev_hist = copy.deepcopy(getattr(_bot, "encode_history", {}))
-    prev_max = getattr(_bot, "ytdlp_max_playlist_items", 50)
     prev_owner = conf.OWNER
 
     _bot.queue.clear()
@@ -32,7 +31,6 @@ def clean_state(monkeypatch):
     _bot.paused.clear()
     _bot.queue_version = 10
     _bot.encode_history = {"seen_unique_ids": {}, "records": []}
-    _bot.ytdlp_max_playlist_items = 50
     conf.OWNER = "123456"
 
     monkeypatch.setattr(intake.bot_utils, "get_v", lambda: "-c:v libx265")
@@ -51,7 +49,6 @@ def clean_state(monkeypatch):
     _bot.paused[:] = prev_paused
     _bot.queue_version = prev_ver
     _bot.encode_history = prev_hist
-    _bot.ytdlp_max_playlist_items = prev_max
     conf.OWNER = prev_owner
 
 
@@ -332,7 +329,7 @@ async def test_per_collection_failure_records_error_and_continues(clean_state, m
 async def test_max_bulk_collections_and_item_caps_route_overflow_to_review(clean_state, monkeypatch):
     _allow_public_urls(monkeypatch)
     monkeypatch.setattr(intake, "MAX_BULK_COLLECTIONS", 2)
-    monkeypatch.setattr(intake, "MAX_BULK_EXPANDED_ITEMS", 5)
+    monkeypatch.setattr(intake, "MAX_BULK_EXPANDED_ITEMS", 55)
 
     urls = [
         "https://www.erome.com/a/col1",
@@ -348,7 +345,7 @@ async def test_max_bulk_collections_and_item_caps_route_overflow_to_review(clean
                 "kind": "playlist",
                 "title": "Col 1",
                 "extractor": "Erome",
-                "items": [_item(f"https://v1.erome.example/a{i}.mp4", f"a{i}", f"A{i}") for i in range(3)],
+                "items": [_item(f"https://v1.erome.example/a{i}.mp4", f"a{i}", f"A{i}") for i in range(min(53, max_items))],
             }
         return {
             "kind": "playlist",
@@ -359,14 +356,14 @@ async def test_max_bulk_collections_and_item_caps_route_overflow_to_review(clean
 
     monkeypatch.setattr(ytdlp_utils, "extract_collection", fake_extract)
     res = await intake.enqueue_bulk_urls(
-        {"urls": urls, "expand_collections": True, "limit": "all"},
+        {"urls": urls, "expand_collections": True},
         identity_fn=str,
         save_fn=AsyncMock(return_value=True),
     )
 
-    assert seen_caps == [5, 2]
+    assert seen_caps == [55, 2]
     assert res["collections_expanded"] == 2
-    assert res["enqueued"] == 5
+    assert res["enqueued"] == 55
     assert res["review_count"] == 2
     assert res["review"][0]["index"] == 1 and res["review"][0]["partial"]
     assert res["review"][1]["index"] == 2

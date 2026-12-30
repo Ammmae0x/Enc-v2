@@ -38,8 +38,8 @@ from bot.web.ops import APIError
 
 MIN_HEIGHT = 144
 MAX_HEIGHT = 4320
-DEFAULT_MAX_PLAYLIST_ITEMS = 50
-MAX_PLAYLIST_ITEMS_LIMIT = 50000
+MAX_PLAYLIST_ITEMS_LIMIT = media_registry.MAX_PLAYLIST_ITEMS_LIMIT
+DEFAULT_MAX_PLAYLIST_ITEMS = MAX_PLAYLIST_ITEMS_LIMIT
 VALID_ORDERS = frozenset({"as-listed", "newest", "oldest"})
 
 _TRACKING_PARAMS = media_registry.TRACKING_PARAMS
@@ -816,13 +816,10 @@ async def extract_collection(
         raise ValueError(
             "yt-dlp is not installed. Install the optional yt-dlp package to use -yt."
         )
-    if max_items is None:
-        max_items = int(
-            getattr(_bot, "ytdlp_max_playlist_items", DEFAULT_MAX_PLAYLIST_ITEMS)
-            or DEFAULT_MAX_PLAYLIST_ITEMS
-        )
-    elif isinstance(max_items, str) and max_items.strip().lower() == "all":
-        max_items = MAX_PLAYLIST_ITEMS_LIMIT
+    if max_items is None or (
+        isinstance(max_items, str) and max_items.strip().lower() in ("", "all")
+    ):
+        max_items = DEFAULT_MAX_PLAYLIST_ITEMS
     if isinstance(max_items, bool) or not 1 <= int(max_items) <= MAX_PLAYLIST_ITEMS_LIMIT:
         raise ValueError(f"Item limit must be between 1 and {MAX_PLAYLIST_ITEMS_LIMIT}")
     max_items = int(max_items)

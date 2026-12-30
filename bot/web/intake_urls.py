@@ -345,6 +345,7 @@ async def enqueue_bulk_urls(
 
     from bot.utils import media_registry
     from bot.utils.ytdlp_utils import (
+        DEFAULT_MAX_PLAYLIST_ITEMS,
         MAX_PLAYLIST_ITEMS_LIMIT,
         canonical_item_id,
         collect_existing_dedup_keys,
@@ -402,13 +403,8 @@ async def enqueue_bulk_urls(
         and not 1 <= max_items_arg <= MAX_PLAYLIST_ITEMS_LIMIT
     ):
         raise facade.APIError(f"Item limit must be between 1 and {MAX_PLAYLIST_ITEMS_LIMIT}", 400)
-    raw_default_cap = getattr(facade._bot, "ytdlp_max_playlist_items", 50)
-    try:
-        default_col_cap = max(1, int(raw_default_cap or 50))
-    except (TypeError, ValueError):
-        default_col_cap = 50
     base_per_collection_cap = (
-        max_items_arg if max_items_arg is not None else default_col_cap
+        max_items_arg if max_items_arg is not None else DEFAULT_MAX_PLAYLIST_ITEMS
     )
 
     raw_preset = data.get("preset")

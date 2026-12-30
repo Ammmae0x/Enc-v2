@@ -1453,12 +1453,13 @@ def _try_generic_kvs_fallback(ydl, target_url, *, trigger_exc=None, last_error="
 def _run_extract(GuardedDL, config):
     from yt_dlp.utils import DownloadError, UnsupportedError
 
-    max_cap = 50000
+    registry_mod = _load_media_registry()
+    max_cap = registry_mod.MAX_PLAYLIST_ITEMS_LIMIT if registry_mod is not None else 50_000
     raw_max = config.get("max_items")
-    if isinstance(raw_max, str) and raw_max.strip().lower() == "all":
+    if raw_max is None or (isinstance(raw_max, str) and raw_max.strip().lower() in ("", "all")):
         max_items = max_cap
     else:
-        max_items = max(1, min(max_cap, int(raw_max or 50)))
+        max_items = max(1, min(max_cap, int(raw_max)))
     start = config.get("start")
     end = config.get("end")
     order = str(config.get("order") or "as-listed").lower()
@@ -1486,7 +1487,6 @@ def _run_extract(GuardedDL, config):
         }
     )
     target_url = _normalize_url_scheme(config["url"])
-    registry_mod = _load_media_registry()
     if registry_mod is not None:
         policy = registry_mod.get_host_policy(target_url)
         hdrs = dict(opts.get("http_headers") or {})

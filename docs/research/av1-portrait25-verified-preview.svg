@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="690" viewBox="0 0 1100 690" role="img" aria-labelledby="title desc">
+<title id="title">25fps portrait preview verified lossless stage</title>
+<desc id="desc">Actual measured entrypoint speed improvement from FFV1 to verified H264 stage with identical output sizes and gate decisions.</desc>
+<rect width="1100" height="690" fill="#f5f7fb"/>
+<text x="34" y="46" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="28" font-weight="750" fill="#152138">25fps portrait: add exact verified preview coverage</text>
+<text x="34" y="76" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569">Three neutral 32-second H.264 1080×1920 fixtures · report-only entrypoint, new source coverage</text>
+<rect x="34" y="100" width="1032" height="320" rx="12" fill="#fff"/>
+<text x="52" y="137" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#152138">Elapsed time including stage verification</text>
+<rect x="746" y="123" width="15" height="15" rx="3" fill="#64748b"/>
+<text x="768" y="136" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">FFV1 (lab)</text>
+<rect x="861" y="123" width="15" height="15" rx="3" fill="#0f766e"/>
+<text x="882" y="136" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">Verified H.264</text>
+<text x="52" y="172" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" fill="#152138">Motion</text>
+<text x="52" y="198" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="22" font-weight="750" fill="#0f766e">−33.4% time</text>
+<rect x="380" y="164" width="476.0864284150193" height="23" rx="4" fill="#64748b"/>
+<text x="866.0864284150193" y="181" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#152138">7.32 s</text>
+<rect x="380" y="194" width="317.29369652513924" height="23" rx="4" fill="#0f766e"/>
+<text x="707.2936965251392" y="211" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#152138">4.88 s</text>
+<text x="52" y="252" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" fill="#152138">Distinct pattern</text>
+<text x="52" y="278" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="22" font-weight="750" fill="#0f766e">−10.4% time</text>
+<rect x="380" y="244" width="254.59634921502584" height="23" rx="4" fill="#64748b"/>
+<text x="644.5963492150258" y="261" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#152138">3.92 s</text>
+<rect x="380" y="274" width="228.04501570519278" height="23" rx="4" fill="#0f766e"/>
+<text x="618.0450157051928" y="291" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#152138">3.51 s</text>
+<text x="52" y="332" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" fill="#152138">Mixed contrast/noise</text>
+<text x="52" y="358" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="22" font-weight="750" fill="#0f766e">−34.1% time</text>
+<rect x="380" y="324" width="536.8286431950401" height="23" rx="4" fill="#64748b"/>
+<text x="926.8286431950401" y="341" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#152138">8.26 s</text>
+<rect x="380" y="354" width="353.64903379011594" height="23" rx="4" fill="#0f766e"/>
+<text x="743.6490337901159" y="371" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#152138">5.44 s</text>
+<rect x="34" y="442" width="1032" height="194" rx="12" fill="#fff"/>
+<text x="52" y="476" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#152138">What stays identical</text>
+<rect x="52" y="495" width="483" height="119" rx="9" fill="#e6f6ef"/>
+<text x="68" y="524" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534">100 source + decoded SHA-256 frame rows</text>
+<text x="68" y="551" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" fill="#166534">Exact normalized 25/1 cadence</text>
+<text x="68" y="576" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" fill="#166534">406×720 · SAR 405:406 · DAR 9:16</text>
+<text x="68" y="599" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#166534">Missing, altered or malformed rows reject safely.</text>
+<rect x="554" y="495" width="494" height="119" rx="9" fill="#eef5ff"/>
+<text x="570" y="524" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#1e40af">Same size rejection across all three fixtures</text>
+<text x="570" y="551" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#1e40af">Two forced full-metric checks: exact packet</text>
+<text x="570" y="574" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#1e40af">signatures, PSNR logs and frame metric hashes.</text>
+<text x="570" y="599" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#1e40af">No expansion to VFR or other unmeasured rates.</text>
+<text x="35" y="665" text-anchor="start" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#a16207">Previously unsupported 25fps family. FFV1 is a forced lab comparator, not previous production behavior.</text>
+</svg>

@@ -754,3 +754,16 @@ The [upstream SVT parameter reference](https://github.com/AOMediaCodec/SVT-AV1/b
 | AV1 T0 VQ, TF off | 18.152 | 23.908 | 245228 | 3702869 | −0.721255 / −0.00079533 / −0.379822 | 202 | 22 / 24 / 23 |
 
 T1 −50.138% wall/−66.432% CPU/−38.375% peak/−5.232% bytes; T0 −50.381%/−65.991%/−37.935%/−4.636%. Distinct packet fingerprints T1 `89158fa0bdd208a25eac6a6e9a882e54769531ee6d8a2fa1a29127cf50fed9ba`, T0 `a304aca17665d411b85df96f2e82275629d15b28409a0bbfb1a59b66925672a3`. Both fail strict fidelity despite substantial encode-speed and memory gains in this local run. No same-size/same-quality case established; do not promote either to a preset.
+
+### TF-off parallelism: exact-video LP1 versus LP2 on two neutral sources
+
+Keep all codec/filter/GOP options fixed (P9 tune4/H4/LA8, TF off, 720p scale/denoise, G96, video-only, default input queue) and only vary logical-process level LP1 versus LP2. Pinned build, allocator, two CPUs, mirror sequence LP1/LP2/LP2/LP1 for each of two distinct earlier 24s neutral H.264 1080p30 fixtures. Regenerated motion source SHA `9e5fed3c5089aa0f62805ab7f4f00a82a481c8c5a375dc0515508679c645878f`, slide SHA `16233dc1fe734979439b9ad2b9f500b3999c6344a8ad315140fff664587a3385`. All four results within each source have exactly the same compressed video packet bytes and timestamps, stream metadata/extradata, output sizes, and all 720 independently source-aligned decoded timestamps/frame hashes.
+
+| Source / LP | Wall s (two runs) | CPU s (two runs) | Peak child KiB (two runs) |
+| --- | --- | --- | --- |
+| Motion Q38 LP1 | 23.446 / 24.165 | 29.116 / 29.607 | 244912 / 245484 |
+| Motion Q38 LP2 | 18.475 / 18.354 | 31.958 / 31.657 | 286212 / 286940 |
+| Slides Q41 LP1 | 12.027 / 11.831 | 15.437 / 15.230 | 241612 / 242388 |
+| Slides Q41 LP2 | 9.517 / 9.219 | 16.669 / 16.206 | 278676 / 278392 |
+
+Motion LP2 median wall 18.4145 vs 23.8055 s (−22.65%), CPU +8.33%, max child +40.48 MiB (280.2 MiB total), identical 3754879 bytes, packet SHA `b2bdd236d5350b946d9e71934a9a3996b861f8ba0dd03cb3c559a24c8448b933`, decoded SHA `5124971c57a7ccf8533485c2243b9fdadd165cd09558760ea7d2b7b7eb0a1c1c`. Slide LP2 median wall 9.368 vs 11.929 s (−21.47%), CPU +7.20%, max child +35.44 MiB (272.1 MiB total), identical 313593 bytes, packet SHA `7a4cc60b9e260f9d135a61c186d0dbae856c3df4200fb10fcb6ce1aa4f7b3668`, decoded SHA `d51f890965882af3d5facb1f2aa66bb19f91c9a23f1720c596812f34b32fae5d`. This is a reproducible conditional wall-time gain with modestly more memory/CPU and no *within-AV1* quality or size change. The TF-off motion recipe already fails x265 fidelity and the slide recipe fails the full-duration strict gate. Do not confuse identical LP1/LP2 AV1 packets with equivalent x265 quality or new production admission; longer full-map case and robust actual cgroup headroom remain unverified.

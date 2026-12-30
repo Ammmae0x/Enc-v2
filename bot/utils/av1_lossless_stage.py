@@ -14,7 +14,6 @@ from bot.utils.av1_shared_scout import _FILTER, measured_stage_metadata
 
 MAX_STAGE_HASH_BYTES = 32 * 1024
 MAX_STAGE_BYTES = 384 * 1024**2
-_FRAME_BYTES = 1280 * 720 * 3  # 10-bit 4:2:0 stored in 16-bit words
 
 
 def _stage_clock(fps, cadence_rate):
@@ -28,8 +27,22 @@ def _stage_clock(fps, cadence_rate):
     raise ValueError("Unmeasured HD stage cadence")
 
 
-def hd_lossless_stage_argv(source, output, source_hash, start, *, fps=30, cadence_rate=None):
+def _stage_geometry(dims, fps, cadence_rate):
+    if (not isinstance(dims, tuple) or len(dims) != 2
+            or any(type(value) is not int for value in dims)):
+        raise ValueError("Unmeasured HD stage geometry")
+    if dims == (1280, 720):
+        return "1280x720", "1/1", 1280 * 720 * 3
+    if dims == (406, 720) and fps == 30 and cadence_rate is None:
+        # Only the measured square-pixel 1080x1920 integer-30 input.
+        return "406x720", "405/406", 406 * 720 * 3
+    raise ValueError("Unmeasured HD stage geometry")
+
+
+def hd_lossless_stage_argv(source, output, source_hash, start, *, fps=30, cadence_rate=None,
+                           dims=(1280, 720)):
     _stage_clock(fps, cadence_rate)
+    _stage_geometry(dims, fps, cadence_rate)
     graph = f"[0:V:0]{_FILTER},format=yuv420p10le,split=2[v][pixels]"
     return [
         "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
@@ -58,9 +71,10 @@ def hd_stage_decode_hash_argv(source, decoded_hash):
     ]
 
 
-def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None):
+def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None, dims=(1280, 720)):
     """Validate bounded SHA-256 raw frame rows at the exact measured cadence."""
     clock = _stage_clock(fps, cadence_rate)
+    dimensions, sar, frame_bytes = _stage_geometry(dims, fps, cadence_rate)
     frames = 4 * fps
     if not isinstance(text, str) or len(text) > MAX_STAGE_HASH_BYTES:
         raise ValueError("Oversized or invalid HD stage hash")
@@ -70,8 +84,8 @@ def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None):
     for key, expected in (
         ("#media_type ", "#media_type 0: video"),
         ("#codec_id ", "#codec_id 0: rawvideo"),
-        ("#dimensions ", "#dimensions 0: 1280x720"),
-        ("#sar ", "#sar 0: 1/1"),
+        ("#dimensions ", f"#dimensions 0: {dimensions}"),
+        ("#sar ", f"#sar 0: {sar}"),
     ):
         if [line for line in lines if line.startswith(key)] != [expected]:
             raise ValueError("Unqualified HD stage witness geometry")
@@ -93,7 +107,7 @@ def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None):
         if (stream != "0" or not re.fullmatch(r"-?[0-9]{1,12}", dts)
                 or not re.fullmatch(r"-?[0-9]{1,12}", pts)
                 or not re.fullmatch(r"[0-9]{1,12}", duration)
-                or size != str(_FRAME_BYTES) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+                or size != str(frame_bytes) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
             raise ValueError("Unqualified HD stage frame hash")
         points.append((int(pts) * rate, digest))
     if len(points) != frames:
@@ -106,10 +120,10 @@ def parse_hd_stage_hash(text, *, fps=30, cadence_rate=None):
     return normalized
 
 
-def verify_hd_stage_hashes(source_text, decoded_text, *, fps=30, cadence_rate=None):
+def verify_hd_stage_hashes(source_text, decoded_text, *, fps=30, cadence_rate=None, dims=(1280, 720)):
     """Compare all raw pixel hashes and normalized frame timestamps."""
-    source = parse_hd_stage_hash(source_text, fps=fps, cadence_rate=cadence_rate)
-    if source != parse_hd_stage_hash(decoded_text, fps=fps, cadence_rate=cadence_rate):
+    source = parse_hd_stage_hash(source_text, fps=fps, cadence_rate=cadence_rate, dims=dims)
+    if source != parse_hd_stage_hash(decoded_text, fps=fps, cadence_rate=cadence_rate, dims=dims):
         raise ValueError("HD filtered source and decoded stage differ")
     return tuple(pts for pts, _ in source)
 
@@ -137,18 +151,21 @@ def measured_hd_stage_source(profile):
         rate = "30000/1001"
     else:
         return False
+    dims = (profile.get("width"), profile.get("height"))
+    if dims not in ((1920, 1080), (1080, 1920)) or (dims == (1080, 1920) and rate != "30/1"):
+        return False
     if (profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
-            or profile.get("width") != 1920 or profile.get("height") != 1080
             or type(profile.get("width")) is not int or type(profile.get("height")) is not int
             or profile.get("r_frame_rate") != rate or profile.get("avg_frame_rate") != rate
             or profile.get("rotation") not in (None, 0)
             or profile.get("is_hdr") or profile.get("interlaced")
-            or not measured_stage_metadata(profile, "left", dims=(1920, 1080),
+            or not measured_stage_metadata(profile, "left", dims=dims,
                                            codec="h264", pix_fmt="yuv420p")):
         return False
     stream = profile["video_streams"][0]
     disposition = stream.get("disposition")
     return (stream.get("r_frame_rate") == stream.get("avg_frame_rate") == rate
             and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
+
 
 

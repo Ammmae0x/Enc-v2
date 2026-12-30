@@ -46,3 +46,6 @@ memory.
   FFmpeg/FFprobe; not a Railway validation.
 - This change makes optional evaluations cheaper, not AV1 production
   admission. No active preset or encode settings are modified.
+
+
+See also: [native H.264 720p30 direct quick preview, with full mode staged](av1-direct-h2648-720p30.md).

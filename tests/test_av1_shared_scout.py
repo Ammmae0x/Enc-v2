@@ -7,6 +7,7 @@ import pytest
 
 from bot.utils import telemetry
 from bot.utils.av1_shared_scout import (
+    direct_source_shape,
     parse_shared_psnr_stats,
     run_shared_psnr_scout,
     shared_psnr_scout_argv,
@@ -195,4 +196,30 @@ async def test_direct_scout_rejects_unqualified_source(tmp_path, offset):
             "source", "reference", "candidate", work_dir=tmp_path, source_profile=SOURCE,
             reference_profile=REF, candidate_profile=AV1, fps=24, source_pts=p,
             reference_pts=p, candidate_pts=p, runner=runner, source_window_offset=offset)
+    runner.assert_not_awaited()
+
+
+def test_direct_source_family_and_cadence_pairs_are_exact():
+    source = dict(SOURCE, video_streams=[{"field_order": "progressive", "sample_aspect_ratio": "1:1"}])
+    h264 = dict(source, vcodec="h264", pix_fmt="yuv420p", bit_depth=8)
+    assert direct_source_shape(source, 24)
+    assert not direct_source_shape(source, 30)
+    assert direct_source_shape(h264, 30)
+    assert not direct_source_shape(h264, 24)
+    assert not direct_source_shape(h264, 60)
+    assert not direct_source_shape(dict(h264, video_streams=[]), 30)
+    assert not direct_source_shape(dict(h264, video_streams=[{"field_order": "tt", "sample_aspect_ratio": "1:1"}]), 30)
+
+
+@pytest.mark.asyncio
+async def test_direct_h2648_30fps_scout_rejects_unverified_pts(tmp_path):
+    h264 = dict(SOURCE, vcodec="h264", pix_fmt="yuv420p", bit_depth=8,
+                video_streams=[{"field_order": "progressive", "sample_aspect_ratio": "1:1"}])
+    p = pts(30)
+    runner = AsyncMock()
+    with pytest.raises(RuntimeError, match="verified aligned"):
+        await run_shared_psnr_scout(
+            "source", "reference", "candidate", work_dir=tmp_path, source_profile=h264,
+            reference_profile=REF, candidate_profile=AV1, fps=30, source_pts=p,
+            reference_pts=p[:-1], candidate_pts=p, runner=runner, source_window_offset=9)
     runner.assert_not_awaited()

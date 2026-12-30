@@ -46,10 +46,11 @@ def _shape(profile):
     return w, h
 
 
-def direct_source_shape(profile):
-    """Only the measured native 720p, progressive, square-pixel HEVC10 family."""
-    if (_shape(profile) != (1280, 720) or profile.get("vcodec") != "hevc"
-            or profile.get("pix_fmt") != "yuv420p10le"):
+def direct_source_shape(profile, fps):
+    """Measured native 720p progressive square-pixel source/cadence pairs."""
+    if (_shape(profile) != (1280, 720)
+            or (profile.get("vcodec"), profile.get("pix_fmt"), fps)
+            not in (("hevc", "yuv420p10le", 24), ("h264", "yuv420p", 30))):
         return False
     streams = profile.get("video_streams")
     return (isinstance(streams, list) and bool(streams) and isinstance(streams[0], dict)
@@ -178,8 +179,8 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
     """
     if source_window_offset is not None and (
             type(source_window_offset) is not int or source_window_offset < 0
-            or prefiltered or cadence_rate is not None or fps != 24
-            or not direct_source_shape(source_profile)):
+            or prefiltered or cadence_rate is not None
+            or not direct_source_shape(source_profile, fps)):
         raise RuntimeError("Unqualified direct AV1 scout window")
     if prefiltered and (not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
                         or source_profile.get("pix_fmt") != "yuv420p10le"):

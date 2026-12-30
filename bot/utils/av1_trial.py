@@ -1,6 +1,7 @@
 """Opt-in, source-scoped trial for the measured AV1 VMAF profile."""
 from __future__ import annotations
 
+import re
 import shlex
 
 from bot.utils.av1_admission import (
@@ -94,6 +95,34 @@ def trial_source_research_classes(profile):
     else:
         codec_class = codec + "_other_format"
     return low_height, rate, codec_class
+
+
+def trial_source_cadence_classes(profile):
+    """Fixed average/nominal rate buckets for prioritizing AV1 research only."""
+    def bucket(rate):
+        if type(rate) not in (int, float) or not 0 < rate <= 240:
+            return "unknown"
+        for value, label in (
+            (15, "fps15"), (20, "fps20"), (24000 / 1001, "fps23_976"), (24, "fps24"),
+            (25, "fps25"), (30000 / 1001, "fps29_97"), (30, "fps30"),
+            (48, "fps48"), (50, "fps50"), (60000 / 1001, "fps59_94"), (60, "fps60"),
+            (120000 / 1001, "fps119_88"), (120, "fps120"),
+        ):
+            if abs(rate - value) <= 0.006:
+                return label
+        return "other_below_30" if rate <= 30 else "other_above_30"
+
+    if not isinstance(profile, dict):
+        return "unknown", "unknown"
+    nominal = profile.get("r_frame_rate")
+    nominal_rate = None
+    if isinstance(nominal, str) and len(nominal) <= 19:
+        pair = re.fullmatch(r"([0-9]{1,9})/([0-9]{1,9})", nominal)
+        if pair:
+            num, den = map(int, pair.groups())
+            if den:
+                nominal_rate = num / den
+    return bucket(profile.get("fps")), bucket(nominal_rate)
 
 
 def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):

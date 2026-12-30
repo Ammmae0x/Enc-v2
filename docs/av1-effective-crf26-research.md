@@ -814,3 +814,14 @@ On the previously generated independent neutral 24s canary SHA `35f1a6e9146e10ff
 | P8Q43T5 LP2 TF off | 15.816 | 25.478 | 296160 | 2155959 | 95.720627 / 0.996875 / 42.844432 |
 
 Compared with canonical LP2 default TF, TF off saves 37044 KiB (36.18 MiB, −11.12% child peak) with negligible wall difference and **+2.36% bytes**; mean deltas −0.185319 VMAF / −0.00011803 SSIM / −0.065918 PSNR, 19/23/24 negative one-second windows and zero >2 VMAF frame losses. Against nominal x265, both still have all 24 SSIM windows negative and one >2 VMAF loss; TF off has three negative PSNR windows versus default's one. Both emit tune5 unsharp warnings. **Strict reject**: memory savings do not justify a change that worsens the canonical trial's quality and increases its size. Do not lower the reserve or promote this option. This is a local video/audio comparison on neutral synthetic data, not actual user media or Railway deployment.
+
+### Exact current trial LP2 lookahead control
+
+On neutral canary SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, keep P8Q43T5 LP2/H4/scale-only default TF, no explicit GOP, two CPUs and decoder/filter/output threads two, default input queue, video-only. Only request LA8 versus LA4 in mirrored order. The pinned encoder accepts both but effective lookahead is not separately printed by this measurement; do not assume actual internal buffer size changed. All four runs reproduce the exact canonical video packet hash `895f7bc349fa875c74a6e11a4faafd0d6c07ca44a564548ece70a106a7498cb9`, stream metadata/extradata, 2095306 video-only container bytes and all720 independently aligned decoded video PTS/frame hash `54cf3358da3e43d2c42c08dda02bbe8f05cd40c69413210ab7115f99064baead`.
+
+| Requested LA | Wall seconds | CPU seconds | Peak child KiB |
+| --- | --- | --- | --- |
+| 8 | 16.441 / 15.832 | 26.028 / 25.064 | 335064 / 331620 |
+| 4 | 16.736 / 16.037 | 26.572 / 25.573 | 331752 / 335568 |
+
+LA4 median wall slightly higher (~1.55%), CPU slightly higher, max peak slightly higher; overlapping memory and timing variation, no robust savings. Identical video does not imply the encoder honored a distinct internal lookahead size. Reject as a way to lower trial LP2 memory requirements; no production change.

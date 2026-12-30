@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from bot.utils.file_io import file_io
@@ -51,8 +52,37 @@ async def _enqueue_yt_collection_items(
     user_id: Any,
     base_msg_id: Any,
     options: dict[str, Any],
+    on_progress=None,
 ) -> tuple[int, int, bool]:
-    """Lazily enqueue yt-dlp collection entries with dedup and rollback-safe persistence."""
+    """Commit bounded batches, preserving already committed jobs on failure."""
+    added = skipped = 0
+    for start in range(0, len(items), 500):
+        batch_options = options
+        if len(items) != 1 and options.get("force_name"):
+            batch_options = dict(options, force_name=None)
+        count, duplicates, saved = await _enqueue_yt_collection_batch(
+            items[start:start + 500], chat_id=chat_id, user_id=user_id,
+            base_msg_id=base_msg_id, options=batch_options,
+        )
+        added += count
+        skipped += duplicates
+        if on_progress is not None:
+            await on_progress(added, skipped, min(start + 500, len(items)), len(items))
+        if not saved:
+            return added, skipped, False
+        await asyncio.sleep(0)
+    return added, skipped, True
+
+
+async def _enqueue_yt_collection_batch(
+    items: list[dict[str, Any]],
+    *,
+    chat_id: Any,
+    user_id: Any,
+    base_msg_id: Any,
+    options: dict[str, Any],
+) -> tuple[int, int, bool]:
+    """Enqueue one batch with dedup and rollback-safe persistence."""
     from bot.utils.history_utils import history_records_for_dedup
     from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates
 
@@ -230,17 +260,31 @@ async def yt_collection_callback(client, query):
         )
     items = entry["items"][:10] if action == "10" else entry["items"]
     await facade.safe_callback_answer(query, f"Queuing {len(items)} video(s)…")
+
+    async def report_progress(added, skipped, processed, total):
+        if total <= 500:
+            return
+        await facade.edit_message(
+            query,
+            f"<b>Queuing collection</b>\nProcessed: <code>{processed}/{total}</code> · "
+            f"Queued: <code>{added}</code> · Skipped: <code>{skipped}</code>",
+            buttons=[], min_interval=5.0, parse_mode="html",
+        )
+
     added_n, dup_n, saved = await _enqueue_yt_collection_items(
         items,
         chat_id=entry["chat_id"],
         user_id=entry["sender_id"] or user_id,
         base_msg_id=entry["base_msg_id"],
         options=entry["options"],
+        on_progress=report_progress,
     )
     if not saved:
         return await facade.edit_message(
             query,
-            f"<b>⚠️ {facade.html_escape(QUEUE_SAVE_ERROR)}</b>",
+            f"<b>⚠️ {facade.html_escape(QUEUE_SAVE_ERROR)}</b>\n"
+            f"Already queued: <code>{added_n}</code> · "
+            f"Skipped duplicates: <code>{dup_n}</code>",
             buttons=[],
             force=True,
             min_interval=0.0,

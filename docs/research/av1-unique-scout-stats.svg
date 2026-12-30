@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="756" viewBox="0 0 1100 756" role="img" aria-labelledby="title desc">
+<title id="title">Ambiguous AV1 quality evidence fault injection before and after</title>
+<desc id="desc">Eight conflicting or malformed duplicate stats cases previously passed full evidence or shared scout continuation; strict parser rejects all eight. Valid tests and recorded VMAF JSON parse unchanged.</desc>
+<rect width="1100" height="756" fill="#f5f7fb"/>
+<text x="34" y="45" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="28" font-weight="750" fill="#142138" text-anchor="start">AV1 quality evidence: reject contradictory stats fields</text>
+<text x="34" y="74" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Controlled malformed-stats fault injection · no production incident claimed</text>
+<rect x="34" y="94" width="1032" height="98" rx="11" fill="#fff"/>
+<text x="52" y="121" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="650" fill="#475569" text-anchor="start">Representative fault</text>
+<text x="52" y="151" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="22" font-weight="750" fill="#9a3412" text-anchor="start">&quot;vmaf&quot;: 80.0, &quot;vmaf&quot;: 95.0</text>
+<text x="593" y="150" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">Previously last-value wins → now invalid evidence</text>
+<text x="52" y="175" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">The quality gate must not silently discard a conflicting field.</text>
+<rect x="34" y="212" width="1032" height="446" rx="12" fill="#fff"/>
+<text x="53" y="246" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Eight measured fault outcomes</text>
+<text x="53" y="277" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Stage / injected contradiction</text>
+<text x="590" y="277" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Previous parser</text>
+<text x="862" y="277" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Strict parser</text>
+<rect x="48" y="291" width="1004" height="38" rx="6" fill="#f8fafc"/>
+<text x="53" y="314" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">Full · duplicate lower VMAF</text>
+<rect x="580" y="296" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="314" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Full sample passed</text>
+<rect x="842" y="296" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="314" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="334" width="1004" height="38" rx="6" fill="#fff"/>
+<text x="53" y="357" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">Full · conflicting frameNum</text>
+<rect x="580" y="339" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="357" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Full sample passed</text>
+<rect x="842" y="339" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="357" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="377" width="1004" height="38" rx="6" fill="#f8fafc"/>
+<text x="53" y="400" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">Full · duplicate metrics object</text>
+<rect x="580" y="382" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="400" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Full sample passed</text>
+<rect x="842" y="382" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="400" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="420" width="1004" height="38" rx="6" fill="#fff"/>
+<text x="53" y="443" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">PSNR · conflicting frame number</text>
+<rect x="580" y="425" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="443" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Continued to full evidence</text>
+<rect x="842" y="425" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="443" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="463" width="1004" height="38" rx="6" fill="#f8fafc"/>
+<text x="53" y="486" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">PSNR · malformed duplicate frame number</text>
+<rect x="580" y="468" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="486" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Continued to full evidence</text>
+<rect x="842" y="468" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="486" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="506" width="1004" height="38" rx="6" fill="#fff"/>
+<text x="53" y="529" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">PSNR · empty duplicate frame number</text>
+<rect x="580" y="511" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="529" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Continued to full evidence</text>
+<rect x="842" y="511" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="529" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="549" width="1004" height="38" rx="6" fill="#f8fafc"/>
+<text x="53" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">PSNR · malformed duplicate metric</text>
+<rect x="580" y="554" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Continued to full evidence</text>
+<rect x="842" y="554" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="48" y="592" width="1004" height="38" rx="6" fill="#fff"/>
+<text x="53" y="615" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="600" fill="#142138" text-anchor="start">PSNR · empty duplicate metric</text>
+<rect x="580" y="597" width="242" height="27" rx="6" fill="#fff0e3"/>
+<text x="701" y="615" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" fill="#9a3412" text-anchor="middle">Continued to full evidence</text>
+<rect x="842" y="597" width="201" height="27" rx="6" fill="#d9f4e5"/>
+<text x="942" y="615" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#166534" text-anchor="middle">Invalid evidence</text>
+<rect x="34" y="680" width="1032" height="50" rx="10" fill="#e9eff6"/>
+<text x="51" y="710" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="650" fill="#334155" text-anchor="start">Valid evidence unchanged: actual VMAF JSON parse parity on 5 files / 1,500 rows. Quality gates unchanged.</text>
+</svg>

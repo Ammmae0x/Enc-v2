@@ -37,11 +37,21 @@ def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, sourc
     ]
 
 
+def _unique_stats_object(pairs):
+    """Do not let a later duplicate JSON field overwrite evidence."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Ambiguous full fidelity stats")
+        obj[key] = value
+    return obj
+
+
 def parse_full_scout_stats(text, fps):
     """Fail closed on missing, malformed, misordered or non-finite metrics."""
     if sample_cadence(fps) is None or not isinstance(text, str) or len(text) > MAX_FULL_STATS_BYTES:
         raise ValueError("Invalid full fidelity stats")
-    payload = json.loads(text)
+    payload = json.loads(text, object_pairs_hook=_unique_stats_object)
     frames = payload.get("frames") if isinstance(payload, dict) else None
     if not isinstance(frames, list) or len(frames) != 4 * fps:
         raise ValueError("Incomplete full fidelity stats")

@@ -205,10 +205,15 @@ def parse_shared_psnr_stats(text, fps):
         raise ValueError("Incomplete PSNR scout frames")
     result = []
     for idx, line in enumerate(lines, start=1):
-        n = re.search(r"(?:^|\s)n:(\d+)(?:\s|$)", line)
-        matches = re.findall(r"(?:^|\s)(psnr_[yuv]):([0-9.]+|inf)(?=\s|$)", line)
-        if n is None or int(n.group(1)) != idx or len(matches) != 3:
+        # Count even malformed duplicates rather than matching only the valid
+        # spelling and silently discarding contradictory evidence.
+        numbers = re.findall(r"(?:^|\s)n:([^\s]*)(?=\s|$)", line)
+        matches = re.findall(r"(?:^|\s)(psnr_[yuv]):([^\s]*)(?=\s|$)", line)
+        if (len(numbers) != 1 or re.fullmatch(r"[0-9]{1,9}", numbers[0]) is None
+                or int(numbers[0]) != idx or len(matches) != 3):
             raise ValueError("Invalid PSNR scout frame")
+        if any(re.fullmatch(r"[0-9.]+|inf", value) is None for _, value in matches):
+            raise ValueError("Unqualified PSNR scout metric")
         row = {key: float(value) for key, value in matches}
         if set(row) != set(_KEYS):
             raise ValueError("Unqualified PSNR scout metric")

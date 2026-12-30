@@ -434,3 +434,18 @@ async def test_shared_scout_rejects_grown_stats_with_cleanup(monkeypatch, tmp_pa
             candidate_profile=AV1, fps=24, source_pts=p, reference_pts=p, candidate_pts=p,
             runner=AsyncMock(side_effect=fake_runner))
     assert not list(tmp_path.glob("shared-av1-scout-*"))
+
+
+@pytest.mark.parametrize(("needle", "replacement"), [
+    ("n:1 ", "n:1 n:999 "),
+    ("n:1 ", "n:1 n:bad "),
+    ("n:1 ", "n:1 n: "),
+    ("psnr_y:40.00", "psnr_y:bad psnr_y:40.00"),
+    ("psnr_y:40.00", "psnr_y: psnr_y:40.00"),
+])
+def test_shared_scout_rejects_conflicting_or_malformed_duplicate_evidence(needle, replacement):
+    valid = stats()
+    malformed = valid.replace(needle, replacement, 1)
+    assert malformed != valid
+    with pytest.raises(ValueError):
+        shared_scout_decision(valid, malformed, 24)

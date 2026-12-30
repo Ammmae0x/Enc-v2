@@ -1117,3 +1117,20 @@ Independent new varied 60s source SHA `dd9f4eeefafe59b6979a9067feed1bb8fd0d92003
 | 1/1 | 56.297 | 76.113 | 302156 | 241512 / 239012 / 239684 / 250648 |
 
 Candidate −3.54% wall / −6.56% CPU / −7032KiB child peak (6.87MiB), exact picture/auxiliary output in this measured source. Combined reduction is promising but local run-to-run variation remains; no generic throughput guarantee, no actual Railway headroom data, and no change to AV1-vs-x265 fidelity rejection for varied sources. Current canonical trial admission explicitly requires original decoder2/filter2, retain until separately qualified opt-in change is authorized. Do not reinterpret existing saved custom templates or lower the576MiB floor.
+
+### Combined worker reduction: two-minute varied source, fractional CFR and practical opt-in
+
+Independent full 120s varied source SHA `a6a13cd363ffa809376e2d6b9e2b810f6b83bf5222cf19db00192345a1b7f926`, six synthetic20s scenes, noise AAC stereo/5.1 → stereo Opus and SRT. Same P8Q43T5 LP1/H4/LA8, no quality/filter expression/GOP/map change; default decoder/filter2/2 then candidate1/1 with same exact source. All3600 independently decoded normalized PTS exact; full video packet hash `651db95b0d9510fe2486a99942feb362f6decda1f97ac4ff19451c7f61cd7d77`, decoded frame hash `da436b2f7ed5447d1547596552a2784aa9ec4b1d76d32b115f034c47c086c6bf`, video metadata/extradata, both audio timed packet hashes and 5,760,000 decoded samples per track, subtitle timed digest, duration120.008 and 8,198,413 total bytes exact.
+
+| Decoder/filter | Wall s | CPU s | Child peak KiB | Anon quarter maxima KiB |
+| --- | ---: | ---: | ---: | --- |
+| 2/2 | 100.213 | 137.271 | 312400 | 244456 / 249320 / 255840 / 248700 |
+| 1/1 | 100.195 | 134.504 | 308928 | 248316 / 268532 / 256144 / 256672 |
+
+Candidate only −3,472KiB (3.39MiB) child peak and −2.02% CPU; wall essentially unchanged (−.018%). In this longer run anonymous maxima did not all decrease, so do not infer lower steady anonymous memory or stable speedups from the earlier24/60s tests. Exact output was reproduced.
+
+Independent short 30000/1001 CFR full-map MKV source SHA `3d64fe84e6ee3208415176fdb2a9bb19489502eb5160eb5a35bf2c0f1bb2b600`, 360 frames, 12.012s video, both nominal/avg30000/1001, timebase1/1000. Default2/2 10.021s/13.125CPU/301616KiB vs1/1 9.418s/12.241CPU/294340KiB; both all360 PTS exact, video payload `c7a6a6622a7e9ceb94277404a1ac5e01c0d8b58c2ad595ac764f82ef21b6e6fe`, decoded pixels `beda5ad109fccd6efea39bebcae89879c655eeaacec58e3362f1b96df2a90500`, audio timed packet hashes and577536 samples each, SRT digest, duration12.040,1258693B identical. Single short pair only; no general fractional-rate fidelity or speed claim.
+
+Practical routing finding: with a **synthetic** complete 1GiB/2CPU memory record, available600MiB, used41%, anon300MiB, file80MiB, zero PSI, cooldown false, the actual unchanged `apply_cgroup_tune` and exact `plan_launch` return BALANCED/moderate_headroom, filters1, output threads2, lookahead8. Original2/2 template is capped to 2/1 and fails exact trial recognition; measured 1/1 stays 1/1 and qualifies for the same576MiB floor. This does **not** reduce required raw headroom or imply current Railway has 600MiB available.
+
+[Draft #943](https://github.com/Ammmae0x/Enc-v2/pull/943) adds a separately named exact built-in `av1_railway720_vmaf_workers1` while preserving the original preset/name/template, no default or saved custom override reinterpretation. It is stacked on #942's explicit above-30 nominal-rate guard, includes it in the main-targeted draft for CI, and must not merge without approval (review #942 first or authorize combined work). Both measured 2/2 and 1/1 only; mixed pairs remain unqualified; all existing source/ladder/fallback/prefetch/retry and576MiB floor safeguards retained. Eleven isolated pure policy tests with exact parser helpers, actual routing-function selection/fallback checks, and exact governor plan with synthetic memory sample passed locally; full GitHub CI pending. No production AV1 activation and no selection/default change.

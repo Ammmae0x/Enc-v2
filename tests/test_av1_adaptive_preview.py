@@ -19,7 +19,9 @@ def profile(**changes):
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
-    ({}, 36), ({"fps": 30}, 38), ({"fps": 60}, 42),
+    ({}, 36), ({"fps": 30}, 38), ({"fps": 25}, 38), ({"fps": 60}, 42),
+    ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 25}, 38),
+    ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 60}, None),
     ({"height": 480, "width": 854, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, 42),
     ({"width": 1920, "height": 1080}, None), ({"fps": 23.976}, None),
     ({"is_hdr": True}, None), ({"interlaced": True}, None), ({"vcodec": "av1"}, None),
@@ -98,7 +100,7 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fps", [24, 30, 60])
+@pytest.mark.parametrize("fps", [24, 25, 30, 60])
 @pytest.mark.parametrize("irregular", [False, True])
 async def test_extraction_preserves_source_cadence(monkeypatch, tmp_path, fps, irregular):
     """Default FFV1 extraction used to wash timing jitter off the source PTS."""
@@ -128,3 +130,16 @@ async def test_extraction_preserves_source_cadence(monkeypatch, tmp_path, fps, i
     else:
         _, pts = await preview._sample_witness(sample, AsyncMock(), fps)
         assert len(pts) == 4 * fps
+
+
+def test_prefiltered_1080p_recipe_filters_once():
+    recipe = preview.preview_recipe(profile(width=1920, height=1080, vcodec="h264", pix_fmt="yuv420p", fps=25))
+    assert recipe["prefiltered"]
+    argv = preview._extract_argv("hd", "sample", "yuv420p", 1, prefiltered=True)
+    assert argv.count("-vf") == 1 and argv[argv.index("-pix_fmt") + 1] == "yuv420p10le"
+    assert argv[argv.index("-enc_time_base") + 1] == "demux"
+    for av1 in (True, False):
+        args = preview._encode_argv("sample", "encoded", recipe, av1=av1)
+        assert "-vf" not in args
+        assert args[args.index("-g") + 1] == "100"
+    assert not preview.preview_recipe(profile())["prefiltered"]

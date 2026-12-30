@@ -492,3 +492,10 @@ Portrait nominal provides an interesting quality/size control with no frame losi
 
 
 Portrait nominal speed-first refinement on a regenerated neutral 720x1280 H.264 30fps input with fresh x265 nominal reference (10.041s, 220,524KiB, 854,042 bytes), same explicit source qualification and full-frame metrics. P9 Q42 T5 -20.12% wall/-32.42% peak/+13.48% bytes, +3.468 VMAF, +0.000149 SSIM, 3 weak frames, 0/7/0 negative windows; P9 Q43 T5 -22.11% wall/-32.69% peak/+3.46% bytes, +3.166 VMAF, -0.000089 SSIM, 3 weak, 0/15/0 negative; P9 Q42 T4 +2.85% wall/-32.20% peak/+34.74% bytes, +2.316 VMAF, +0.001520 SSIM, 19 weak, 0/0/0 negative. Faster P9 tune5 variants still miss size/tails, and tune4 is larger and slower. Reject expanding the active trial from these measurements.
+
+
+### Sample evidence diagnostics: overlapping windows and local growth
+
+The offline four-second sample summary now exposes sampled seconds vs unique coverage, overlap, local byte-growth offsets and an explicitly optimistic encode-only break-even projection. It still cannot admit any production codec and retains the aggregate size/time and per-frame/per-window thresholds. Witness flags now require actual booleans, and malformed timing/PTS evidence is rejected. All 45 local research tests pass.
+
+Retrospective analysis of the previously positive slow45 control: five four-second tests covered only 17 distinct seconds (20 sampled seconds, 3 seconds overlap); two local windows grew by 3.93% and 2.07% despite aggregate bytes decreasing. The sampled reference/candidate encode times were 17.023s/12.730s. Simple observed-sample throughput projection with encode-only cost gives 138.612s break-even; including the actual 70.338s sample workflow overhead raises that same optimistic projection to 327.687s. Both are assumptions, not runtime guarantees or calibrated full-file predictions; earlier independent full-file timing gave substantially longer break-even. This makes the sampling bias and costs visible rather than treating a positive aggregate as production evidence. No runtime admission change.

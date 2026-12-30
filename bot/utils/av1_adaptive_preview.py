@@ -16,7 +16,7 @@ from pathlib import Path
 from bot.utils.file_io import file_io, temporary_directory
 from bot.utils.av1_full_scout import MAX_FULL_STATS_BYTES, full_scout_decision, full_vmaf_argv
 from bot.utils.av1_shared_scout import (
-    _FILTER, _shape, portrait_aspect_verified, run_shared_psnr_scout, sample_cadence,
+    _FILTER, _shape, direct_source_shape, portrait_aspect_verified, run_shared_psnr_scout, sample_cadence,
 )
 
 _MIB = 1024**2
@@ -175,13 +175,27 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
     return sorted(offsets, key=lambda offset: -abs(values[offset] - median))
 
 
-def _encode_argv(source, output, recipe, *, av1):
+def _direct_preview_source(profile, recipe, video_start, duration, full):
+    fmt = profile.get("format")
+    return (not full and duration >= 45 and video_start == 0
+            and isinstance(fmt, dict)
+            and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
+            and recipe["fps"] == 24 and recipe["cadence_rate"] is None
+            and not recipe["prefiltered"] and direct_source_shape(profile))
+
+
+def _encode_argv(source, output, recipe, *, av1, window_offset=None):
     fps = recipe["fps"]
     argv = [
         "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
-        "-threads", "2", "-protocol_whitelist", "file", "-i", str(source),
-        "-map", "0:V:0", "-an", "-sn", "-dn",
+        "-threads", "2", "-protocol_whitelist", "file",
     ]
+    if window_offset is not None:
+        argv.extend(["-ss", str(window_offset)])
+    argv.extend(["-i", str(source)])
+    if window_offset is not None:
+        argv.extend(["-t", str(_SAMPLE_SECONDS)])
+    argv.extend(["-map", "0:V:0", "-an", "-sn", "-dn"])
     if not recipe.get("prefiltered"):
         argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
     argv.extend(["-pix_fmt", "yuv420p10le", "-g", str(4 * fps)])
@@ -230,17 +244,23 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     return stdout, max(.001, time.monotonic() - start)
 
 
-async def _sample_witness(path, runner, fps, *, cadence_rate=None):
+async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset=None):
     rate = sample_cadence(fps, cadence_rate)
     if rate is None:
         raise RuntimeError("Adaptive AV1 preview sample cadence is unsupported")
     numerator, denominator = rate
     argv = [
         "ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
-        "-select_streams", "V:0", "-show_frames", "-show_streams", "-show_entries",
+        "-select_streams", "V:0",
+    ]
+    if window_offset is not None:
+        if type(window_offset) is not int or window_offset < 0 or fps != 24 or cadence_rate is not None:
+            raise RuntimeError("Unqualified direct AV1 witness")
+        argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
+    argv.extend(["-show_frames", "-show_streams", "-show_entries",
         "frame=best_effort_timestamp_time:stream=codec_name,width,height,pix_fmt,field_order,color_transfer,sample_aspect_ratio",
         "-of", "json", "-i", str(path),
-    ]
+    ])
     stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
     try:
         payload = json.loads(stdout)
@@ -249,7 +269,13 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None):
             raise ValueError("Missing primary video")
         stream = streams[0]
         points = [Decimal(f["best_effort_timestamp_time"]) for f in payload["frames"]]
-        if len(points) != _SAMPLE_SECONDS * fps or any(not p.is_finite() for p in points):
+        if any(not point.is_finite() for point in points):
+            raise ValueError("Nonfinite decoded timestamp")
+        if window_offset is not None:
+            points = [point for point in points if window_offset <= point < window_offset + _SAMPLE_SECONDS]
+            if not points or abs(points[0] - window_offset) > Decimal(".001"):
+                raise ValueError("Unverified direct sample origin")
+        if len(points) != _SAMPLE_SECONDS * fps:
             raise ValueError("Unverified sample frame count")
         normalized = tuple(p - points[0] for p in points)
         if any(abs(p - Decimal(i) * denominator / numerator) > Decimal(".001") for i, p in enumerate(normalized)):
@@ -355,16 +381,27 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     src = scratch / "source.mkv"
                     ref = scratch / "reference.mkv"
                     cand = scratch / "candidate.mkv"
-                    argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
-                                         prefiltered=recipe["prefiltered"])
-                    await _run_bounded(argv, runner)
-                    sp, source_pts = await _sample_witness(src, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                    direct_offset = None
+                    if _direct_preview_source(profile, recipe, video_start, duration, full):
+                        try:
+                            sp, source_pts = await _sample_witness(path, runner, recipe["fps"], window_offset=relative)
+                            if direct_source_shape(sp):
+                                src, direct_offset = path, relative
+                        except (OSError, RuntimeError, ValueError):
+                            # Failed seek evidence: use the established lossless route.
+                            pass
+                    if direct_offset is None:
+                        argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
+                                             prefiltered=recipe["prefiltered"])
+                        await _run_bounded(argv, runner)
+                        sp, source_pts = await _sample_witness(
+                            src, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                     expected_shape = _preview_source_shape(profile)[0]
                     if (_shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
-                    _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False), runner)
-                    av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True))
+                    _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False, window_offset=direct_offset), runner)
+                    av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
                     _, cand_time = await _run_bounded(av1_cmd, runner,
                                                       floor=max(512, (floor or 0) // _MIB))
                     rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
@@ -378,7 +415,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     if min(ref_size, cand_size) <= 0:
                         return result("inconclusive", "empty_sample")
                     row = {"offset": relative, "reference_bytes": ref_size, "candidate_bytes": cand_size,
-                           "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time}
+                           "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time,
+                           "direct_source": direct_offset is not None}
                     findings.append(row)
                     if cand_size > ref_size:
                         return result("rejected", "sample_size")
@@ -391,6 +429,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
                         source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
                         prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
+                        source_window_offset=direct_offset,
                     )
                     row["scout"] = verdict
                     if verdict["status"] == "rejected":
@@ -464,6 +503,8 @@ def format_av1_adaptive_preview(report):
             lines.append(f"Exact sample cadence: {int(num)}/{int(den)} fps.")
     if report.get("packet_ordered"):
         lines.append("Packet-size variation was used only to prioritize sample order.")
+    if any(row.get("direct_source") for row in report.get("findings", ())):
+        lines.append("Verified native source windows were sought directly without lossless staging.")
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

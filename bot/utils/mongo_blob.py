@@ -1,0 +1,79 @@
+import hashlib
+import pickle
+import uuid
+import zlib
+from typing import Any
+
+from bot import LOGS
+
+from .persistence_compat import safe_pickle_loads
+
+DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024
+
+
+def encode_mongo_field(
+    coll, field_name: str, value: Any, *, chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+) -> tuple[dict, str | None]:
+    """Stage chunks before returning the manifest that makes them visible."""
+    if chunk_bytes <= 0:
+        raise ValueError("chunk_bytes must be positive")
+    raw = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    comp = zlib.compress(raw, level=1)
+    manifest = {"__enc_v2_blob__": 1, "codec": "zlib", "chunked": len(comp) > chunk_bytes}
+    if not manifest["chunked"]:
+        return {**manifest, "data": comp}, None
+
+    gen = uuid.uuid4().hex
+    digest = hashlib.sha256(comp).hexdigest()
+    parts = range(0, len(comp), chunk_bytes)
+    for idx, offset in enumerate(parts):
+        chunk_id = f"chunk:{field_name}:{gen}:{idx}"
+        result = coll.replace_one(
+            {"_id": chunk_id},
+            {"_id": chunk_id, "kind": "queue_chunk", "field": field_name,
+             "gen": gen, "idx": idx, "data": comp[offset:offset + chunk_bytes]},
+            upsert=True,
+        )
+        if result is False or getattr(result, "acknowledged", True) is False:
+            raise RuntimeError(f"MongoDB chunk write was not acknowledged for {field_name}")
+    return {**manifest, "gen": gen, "count": len(parts), "sha256": digest}, gen
+
+
+def prune_old_chunks(coll, field_name: str, keep_gen: str | None) -> None:
+    query = {"kind": "queue_chunk", "field": field_name}
+    if keep_gen is not None:
+        query["gen"] = {"$ne": keep_gen}
+    try:
+        coll.delete_many(query)
+    except Exception as exc:
+        LOGS.warning("[mongo_blob] Failed pruning chunks for %s: %s", field_name, exc)
+
+
+def decode_mongo_field(coll, field_name: str, stored: Any, *, default: Any = None) -> Any:
+    if isinstance(stored, (bytes, bytearray)):
+        return safe_pickle_loads(stored, default=default)
+    if not isinstance(stored, dict) or stored.get("__enc_v2_blob__") != 1:
+        return default
+
+    try:
+        if stored.get("codec") != "zlib":
+            raise ValueError("unsupported codec")
+        if stored.get("chunked"):
+            count = stored["count"]
+            chunks = list(coll.find(
+                {"kind": "queue_chunk", "field": field_name, "gen": stored["gen"]},
+                sort=[("idx", 1)],
+            ))
+            if not chunks or len(chunks) != count or any(
+                chunk.get("idx") != idx for idx, chunk in enumerate(chunks)
+            ):
+                raise ValueError("missing or misordered chunks")
+            comp = b"".join(chunk["data"] for chunk in chunks)
+            if hashlib.sha256(comp).hexdigest() != stored["sha256"]:
+                raise ValueError("chunk checksum mismatch")
+        else:
+            comp = stored["data"]
+        raw = zlib.decompress(comp)
+    except (KeyError, TypeError, ValueError, zlib.error) as exc:
+        raise ValueError(f"Invalid MongoDB blob for {field_name}: {exc}") from exc
+    return safe_pickle_loads(raw, default=default)

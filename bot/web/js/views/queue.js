@@ -6,6 +6,9 @@ import { $, btn, confirmDialog, el, field, fmtBytes, fmtDur, makeTable, openInsp
 import { previewExportedMediaList } from "./history.js";
 import { queuePresetOptions, configureJob, selectedJob, selectedMode, QUEUE_UPLOAD_STATE, updateUploadJobs, uploadZone } from "./queue_job.js";
 
+const MAX_PLAYLIST_ITEMS_LIMIT = 50_000;
+const COLLECTION_LIMIT_LABEL = MAX_PLAYLIST_ITEMS_LIMIT.toLocaleString("en-US");
+
 function queueViewport(scroller) {
  if (!scroller) return null;
  const viewportTop = Math.max(0, document.querySelector(".mobile-bar")?.getBoundingClientRect().bottom || 0);
@@ -191,7 +194,7 @@ function renderQueue(d) {
   pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
   const limitIn = el("input");
   limitIn.dataset.role = "q-limit";
-  limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = "50 (or all, up to 2000)";
+  limitIn.type = "text"; limitIn.inputMode = "numeric"; limitIn.placeholder = `50 (or all, up to ${COLLECTION_LIMIT_LABEL})`;
   limitIn.value = S.qDraft.limit || "";
   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
   const parseLimit = () => {
@@ -340,7 +343,7 @@ function renderQueue(d) {
    if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
    if (c) {
     const kindLbl = c.kind === "profile" ? "Profile / Channel" : c.kind === "playlist" ? "Playlist" : "Single video";
-    const truncNote = c.truncated ? " (limit reached — enter 'all' or raise limit up to 2000)" : "";
+    const truncNote = c.truncated ? ` (limit reached — enter 'all' or raise limit up to ${COLLECTION_LIMIT_LABEL})` : "";
     panel.append(
      el("strong", "", [kindLbl, c.title || c.extractor || "Collection"].filter(Boolean).join(" · ")),
      el("div", "", `Discovered ${c.total_discovered}${truncNote} · ${c.new_count} new · ${c.duplicate_count} duplicate(s) skipped`),

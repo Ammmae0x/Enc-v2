@@ -18,6 +18,7 @@ from bot.utils.local_db_utils import (
     restore_thumb_from_payload,
     save2db_lcl2,
 )
+from bot.utils.mongo_blob import decode_mongo_field
 from bot.utils.os_utils import file_exists
 from bot.utils.persistence_compat import (
     normalize_batch_queue_dict,
@@ -183,7 +184,15 @@ def load_db(_db, _key, var, var_type=None):
         local_db_utils.mark_store_hydrated(_key)
         return
 
-    out = safe_pickle_loads(raw, default=_UNSET)
+    try:
+        if _key in ("queue", "queue_meta", "batches"):
+            out = decode_mongo_field(_db, _key, raw, default=_UNSET)
+        else:
+            out = safe_pickle_loads(raw, default=_UNSET)
+    except (PyMongoError, ValueError) as e:
+        LOGS.error(f"[load_db] MongoDB decode error for key {_key}: {e}")
+        local_db_utils.mark_store_unhydrated(_key)
+        return
     if out is _UNSET:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
         local_db_utils.mark_store_unhydrated(_key)
@@ -280,7 +289,7 @@ def load_db(_db, _key, var, var_type=None):
 
 
 def hydrate_mongo_queue(collection) -> bool:
-    """Publish queue state only after reading and validating one Mongo document."""
+    """Publish queue state only after validating the full MongoDB snapshot."""
     from bot.utils import local_db_utils
 
     stores = {
@@ -296,11 +305,17 @@ def hydrate_mongo_queue(collection) -> bool:
         try:
             with timeout(5):
                 doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1))
+                # Legacy documents may omit fields for stores that were never written.
+                decoded = {
+                    name: decode_mongo_field(collection, name, raw, default=_UNSET)
+                    if (raw := (doc or {}).get(name)) is not None else {}
+                    for name in stores
+                }
             break
         except (ConnectionFailure, ExecutionTimeout):
             continue
-        except PyMongoError:
-            LOGS.error("[startup] MongoDB queue hydration failed.")
+        except (PyMongoError, ValueError) as e:
+            LOGS.error(f"[startup] MongoDB queue hydration failed: {e}")
             return False
     else:
         LOGS.error("[startup] MongoDB queue hydration exhausted its read retries.")
@@ -308,13 +323,10 @@ def hydrate_mongo_queue(collection) -> bool:
 
     hydrated = {}
     for name, (_, normalize) in stores.items():
-        # Legacy documents may omit fields for stores that were never written.
-        raw = (doc or {}).get(name)
-        decoded = {} if raw is None else safe_pickle_loads(raw, default=_UNSET)
-        if not isinstance(decoded, dict):
+        if not isinstance(decoded[name], dict):
             LOGS.error("[startup] Invalid MongoDB payload for %s. Queue hydration blocked.", name)
             return False
-        hydrated[name] = normalize(decoded)
+        hydrated[name] = normalize(decoded[name])
 
     from bot.utils.web_subs import retry_metadata
 

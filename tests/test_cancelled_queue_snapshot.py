@@ -2,13 +2,13 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from bot import batch_lock, queue_lock
 from bot.config import _bot
-from bot.utils import db_utils, local_db_utils
+from bot.utils import db_utils, local_db_utils, mongo_blob
 from bot.utils.queue_utils import QueueSnapshot
 from bot.utils.sqlite_state import State
 from bot.web import api, intake
@@ -101,7 +101,6 @@ async def test_cancelled_mutation_is_not_committed_by_older_writer(
 @pytest.mark.parametrize("paired", [False, True])
 async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
     import threading
-    import pickle
 
     started, release = threading.Event(), threading.Event()
     primary = {}
@@ -119,8 +118,8 @@ async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
 
     monkeypatch.setattr(db_utils, "database", True)
     monkeypatch.setattr(db_utils, "_unsettled", {}, raising=False)
-    monkeypatch.setattr(db_utils, "queuedb", SimpleNamespace(
-        update_one=update, find_one=lambda *_: primary))
+    collection = SimpleNamespace(update_one=update, find_one=lambda *_: primary, delete_many=Mock())
+    monkeypatch.setattr(db_utils, "queuedb", collection)
     _bot.queue.clear()
     save = db_utils.save2db_queue_and_batches if paired else db_utils.save2db
 
@@ -157,7 +156,7 @@ async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
         assert await save()
     expected = int(case not in ("failure", "before"))
     assert len(_bot.queue) == len(_bot.queue_meta) == expected
-    assert len(pickle.loads(primary["queue"]) if primary else {}) == expected
+    assert len(mongo_blob.decode_mongo_field(collection, "queue", primary.get("queue"), default={})) == expected
     for store in (["queue", "batches"] if paired else ["queue"]):
         assert bool(db_utils._db_written_seq.get(store)) == bool(expected)
 

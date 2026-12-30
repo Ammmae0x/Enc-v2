@@ -1,0 +1,116 @@
+"""Shared source PSNR scout only supplies rejection evidence."""
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from bot.utils import telemetry
+from bot.utils.av1_shared_scout import (
+    parse_shared_psnr_stats,
+    run_shared_psnr_scout,
+    shared_psnr_scout_argv,
+    shared_scout_decision,
+    shared_scout_qualified,
+)
+
+
+SOURCE = {"width": 1280, "height": 720, "vcodec": "hevc", "pix_fmt": "yuv420p10le",
+          "bit_depth": 10, "field_order": "progressive"}
+REF = dict(SOURCE, vcodec="hevc")
+AV1 = dict(SOURCE, vcodec="av1")
+
+
+def pts(fps=24):
+    return tuple(Decimal(i) / fps for i in range(4 * fps))
+
+
+def stats(fps=24, cr=40.0):
+    return "\n".join(
+        f"n:{i + 1} mse_avg:12.0 psnr_y:40.00 psnr_u:40.00 psnr_v:{cr:.2f}"
+        for i in range(4 * fps)
+    )
+
+
+def memory(available=512):
+    return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+            "effective_limit_bytes": 1024**3, "available_bytes": available * 1024**2}
+
+
+def test_measurement_scope_and_exact_witness():
+    p = pts()
+    assert shared_scout_qualified(SOURCE, REF, AV1, 24, p, p, p)
+    p60 = pts(60)
+    assert shared_scout_qualified(SOURCE, REF, AV1, 60, p60, p60, p60)
+    for src in (dict(SOURCE, width=1920, height=1080), dict(SOURCE, rotation=90),
+                dict(SOURCE, field_order="tt"), dict(SOURCE, is_hdr=True),
+                dict(SOURCE, video_streams=[{"sample_aspect_ratio": "4:3"}])):
+        assert not shared_scout_qualified(src, REF, AV1, 24, p, p, p)
+    assert not shared_scout_qualified(SOURCE, REF, AV1, 24, p, p, p[:-1])
+    assert not shared_scout_qualified(SOURCE, REF, AV1, 24, p, p, (Decimal("NaN"),) + p[1:])
+    assert not shared_scout_qualified(SOURCE, REF, dict(AV1, vcodec="h264"), 24, p, p, p)
+
+
+def test_argv_has_one_source_path_two_outputs_and_fixed_local_filters():
+    command = shared_psnr_scout_argv("source one.mkv", "reference.mkv", "candidate.mkv")
+    assert command.count("-i") == 3
+    assert command.count("source one.mkv") == 1
+    assert command.count("-protocol_whitelist") == 3
+    assert command.count("file") == 3
+    assert command.count("-xerror") == 1
+    assert command[command.index("-filter_complex") + 1].count("hqdn3d") == 1
+    assert "split=2[r1][r2]" in command[command.index("-filter_complex") + 1]
+
+
+def test_scout_cannot_admit_only_reject():
+    assert shared_scout_decision(stats(), stats(), 24)["status"] == "full_evidence_required"
+    assert shared_scout_decision(stats(), stats(cr=39.98), 24)["status"] == "full_evidence_required"
+    assert shared_scout_decision(stats(), stats(cr=39.86), 24)["status"] == "rejected"
+
+
+@pytest.mark.parametrize("bad", [
+    stats().replace("n:2 ", "n:1 ", 1),
+    stats().replace("psnr_v:40.00", "psnr_v:inf", 1),
+    "\n".join(stats().splitlines()[:-1]),
+    stats().replace("psnr_u:40.00", "", 1),
+])
+def test_malformed_stats_cannot_qualify(bad):
+    with pytest.raises(ValueError):
+        parse_shared_psnr_stats(bad, 24)
+
+
+@pytest.mark.asyncio
+async def test_runner_reuses_source_and_bounds_memory(monkeypatch, tmp_path):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory())
+    paths = [tmp_path / name for name in ("source.mkv", "reference.mkv", "candidate.mkv")]
+    for path in paths:
+        path.touch()
+
+    async def fake_runner(argv, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        (cwd / "reference.psnr").write_text(stats(), encoding="utf-8")
+        (cwd / "candidate.psnr").write_text(stats(cr=39.86), encoding="utf-8")
+        assert argv.count(str(paths[0].resolve())) == 1
+        assert kwargs["timeout"] == 20.0
+        return 0, "", ""
+
+    p = pts()
+    run = AsyncMock(side_effect=fake_runner)
+    result = await run_shared_psnr_scout(
+        *paths, work_dir=tmp_path, source_profile=SOURCE,
+        reference_profile=REF, candidate_profile=AV1,
+        fps=24, source_pts=p, reference_pts=p, candidate_pts=p, runner=run,
+    )
+    assert result["status"] == "rejected"
+    run.assert_awaited_once()
+    assert not list(tmp_path.glob("shared-av1-scout-*"))
+
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory(319))
+    run.reset_mock()
+    with pytest.raises(RuntimeError, match="Insufficient headroom"):
+        await run_shared_psnr_scout(
+            *paths, work_dir=tmp_path, source_profile=SOURCE,
+            reference_profile=REF, candidate_profile=AV1,
+            fps=24, source_pts=p, reference_pts=p, candidate_pts=p, runner=run,
+        )
+    run.assert_not_awaited()

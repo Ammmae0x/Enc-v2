@@ -559,3 +559,18 @@ New 24s 1080p30 H.264 8-bit neutral generated slide/chart sequence, with backgro
 Q41 matched the strict joint gate on this source: x265 14.329s / 387544KiB / 327071 bytes, AV1 10.822s / 281372KiB / 313175 bytes; no weak VMAF frames, all 24 one-second windows nonnegative on each metric. Worst window VMAF +0.05118, SSIM +0.000356, PSNR-Y +1.54381. Initial source SHA c21f337d025fa0fd57c7dcece5bb03e6d0139a06b90c40f82d5551602de9973c; Q40/Q41 source SHA 2e130856dbb47e2503422a7937b064af9ccac3c4821ce4bdcf3b9d27b45a72f5; reference packet fingerprint 397b77e5fd9b5b71eaf306d68e40b0511bcb7208b465ce8d4ed438d5eacfe1f2.
 
 As a cross-source control, independently regenerated the earlier moving-text/grid screen fixture and tested Q41 at the same effective recipe. Source SHA 07b61ea84508e3806ef0aeb4bbb20c0dbcde7d7f3014dc568fa9c60e88e5331c, same effective reference packets/quality as earlier. Q41 is 18.93% faster, 45.39% less CPU, 27.92% lower peak FFmpeg RSS and 14.38% smaller, with mean VMAF +0.195, SSIM +0.000644, PSNR-Y -0.008. But seven VMAF and thirteen PSNR one-second windows are negative (worst -0.16574 and -0.55910 respectively). All 720 timestamps qualified, no frame lost >2 VMAF. This explicitly rejects generalizing Q41 even to other screen-like content. The positive slide fixture is not a production admission rule, and no runtime settings changed.
+
+
+### 120-second repeated-slide Q41 memory/cadence soak
+
+To inspect whether the short positive slide fixture's memory advantage survives longer encoding, locally regenerated the same neutral 24s slide pattern (source SHA c9f8ab75b97962d2d7aca5c17003610939b660ff473bc0d98b161e6c893ca74f), concatenated five repetitions with the independent source PTS check, and encoded the 120s stream with the actual effective x265 CRF26 / P9Q41T4 pair, identical filter/GOP and allocator settings. Both outputs passed all 3600 decoded source-aligned timestamp checks.
+
+| Metric | x265 | AV1 | Change |
+| --- | ---: | ---: | ---: |
+| Wall seconds | 73.101 | 57.479 | −21.37% |
+| CPU seconds | 140.596 | 77.426 | −44.93% |
+| Peak FFmpeg RSS (KiB) | 392660 | 282376 | −28.09% |
+| Output bytes | 1618114 | 1529878 | −5.45% |
+| Sampled anonymous RSS max per elapsed quarter (KiB) | 358660,354024,354024,354116 | 229244,222136,229664,222352 | no upward trend in this run |
+
+The memory time series does not show an accumulating anonymous RSS high-water trend over the four quarters for either codec. This is a two-minute **repeated neutral fixture**, not an independent quality holdout or proof of 2–3 hour memory stability. Full 120s per-frame quality was not remeasured here; the strict quality pass is the earlier 24s slide test only. FFmpeg child RSS excludes bot/other processes and is not total Railway cgroup RAM. A different 24s screen fixture already rejected Q41, so this does not expand production admission.

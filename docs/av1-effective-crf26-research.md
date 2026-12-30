@@ -1169,3 +1169,25 @@ Updated draft #944 to use a single shared field-order predicate in admission and
 Run the exact production `parse_ffprobe_payload` and draft #944 source qualifier/diagnostic on ten short neutral FFmpeg/ffprobe-generated sources (no external or user media), pinned build. Progressive H.2648 1080p30 accepted; 720p rejected `geometry`; 1080p60 rejected `frame_rate`; H.26410 rejected `pixel_format_or_depth`; HEVC8 rejected `codec`; explicit H.2648 PQ/HLG transfer (actual ffprobe `smpte2084`/`arib-std-b67`) rejected `hdr`; H2648 1080p30 interlaced raw tb rejected `field_order`. For two true video streams with exact trial map `0:V:0`, interlaced first rejected and progressive first accepted even with an unused interlaced second stream. This tests selected raw stream ordering, not the presence of arbitrary other video streams. All ten matched expected outcomes. Initial synthetic PQ/HLG tagging via ordinary encoder options did not actually write the transfer value visible to FFprobe; it was **not valid HDR evidence** and did not imply a new guard defect. Explicit neutral H.264 metadata bitstream filter produced verified transfer values for the valid controls. Missing/unknown transfer is still not proof of SDR; the original unknown handling is retained.
 
 Prospective local integration of latest #944 field/nominal source guards + #943 exact worker1 preset: 13 isolated pure-policy methods and 16 actual selector cases (both exact templates, known progressive, actual interlaced source, nominal-rate rejection, codec, unavailable profile, ladder and two swapped custom names) passed; four actual-probe memory floor checks admitted progressive at same576MiB and rejected interlaced for both worker pairs. No repository merge or hosted prospective combined CI. Latest #944 exact head `848c07ecdb5a68b778411bf2c17fe62b16ad0365` full hosted CI52737915639 9/9 success. Original production and default remain unchanged.
+
+### Bounded packet cadence observation: sparse sampling misses localized VFR
+
+Equal nominal/average fps is not proof of constant cadence. Neutral24s H2648 1080p MKV controls, all rate labels30/1 and timebase1/1000, two B-frame reordering depth. Compare all720 packet presentation timestamps sorted vs three bounded ffprobe windows `-read_intervals 0%+#90`,8,16 seconds; trim eight sorted points at each edge (74 retained per window) to reduce boundary reordering artifacts; outliers deviate from 1/30s by >1ms.
+
+| Source SHA (prefix) | Full packet delta outliers | Sample-window outliers at 0/8/16 | Sparse result |
+| --- | ---: | --- | --- |
+| CFR `7949add8` | 0 | 0 / 0 / 0 | no irregularity observed |
+| mixed VFR `95b8f822` | 360 | 0 / 73 / 52 | irregularity detected |
+| localized VFR `c6d65337` | 30 | 0 / 0 / 0 | **missed** the localized alteration |
+
+Full JSON packet probes took .034–.054s and ~40.8kB for these tiny neutral clips. Three samples each cost ~.025–.030s and ~5kB. Sparse absence is emphatically not CFR certification, even on this controlled short input; do not install it as a pass gate.
+
+Added [bounded streaming cadence witness](research/research_av1_cadence_scan.py), offline research only. It consumes timestamp-only local ffprobe CSV via stdin with fixed-decimal validation, bounded line length128, ≤500,000 packets, bounded reorder heap (default32+one insertion, max65), rational reference rate and ≤1ms tolerance. Nonmonotonic/duplicate/missing/malformed/over-limit input is **inconclusive**, not passed; absent observed irregularity is never decoded CFR certification or runtime admission. Seven new deterministic tests and previous58=65 local research methods passed. Explicit illustrative invocation:
+
+```sh
+ffprobe -v error -select_streams v:0 -show_packets -show_entries packet=pts_time -of csv=p=0 neutral.mkv | python research_av1_cadence_scan.py --fps-num 30
+```
+
+Use a bounded external process timeout and fail on probe error (research shell used explicit timeout and checked both process exit codes). Do not paste this into live bot until a separately measured admission/resource/cancellation design is reviewed.
+
+Local pinned ffprobe, two CPUs, tmpfs-only neutral controls, independent timing via wait4. 12-minute repeated synthetic canary video-only MKV (1,006,307,500B, SHA `46b5c0fd6744c882a049a1693516c92621591175ff463971e2bb339e4b8b791d`), full21,600 packet scan: zero outliers, max quantization delta.667ms, heap33; combined pipeline wall .3749s, ffprobe child peak37,120KiB CPU.3667s, scanner peak9,600KiB CPU.1722s. Distinct localized VFR24s source (25,912,121B, SHA `6ab402035d505237445eba0d4843295fb2e489e8dcacb7c2fe6cbb43d4ae086c`) full720 packet scan detected30 outliers, max17.333ms, heap33, wall.0500s, ffprobe peak36,628KiB and scanner9,600KiB. These peaks are separate process peaks, not a measured total cgroup peak. Tmpfs read time is not Railway disk/network or proof of safety under its memory ceiling. Packet PTS do not by themselves establish decoded picture cadence/end duration. No runtime scan, source rejection expansion or admission-floor change has been applied.

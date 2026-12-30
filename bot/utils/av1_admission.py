@@ -304,6 +304,21 @@ def _trial_source_has_unmeasured_field_order(profile):
     return False
 
 
+def _trial_cadence_source_scope(profile):
+    """The independently measured millisecond-timebase Matroska source family."""
+    if not isinstance(profile, dict):
+        return False
+    fmt = profile.get("format")
+    streams = profile.get("video_streams")
+    return (
+        isinstance(fmt, dict) and fmt.get("format_name") == "matroska,webm"
+        and isinstance(streams, list) and bool(streams) and isinstance(streams[0], dict)
+        and streams[0].get("time_base") == "1/1000"
+        and profile.get("r_frame_rate") == "30/1"
+        and profile.get("avg_frame_rate") == "30/1"
+    )
+
+
 def measured_scaled_av1_floor(cmd, profile):
     """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
@@ -363,7 +378,22 @@ def measured_scaled_av1_floor(cmd, profile):
     # Source fps alone does not identify output fps: e.g. -r 60 on a
     # measured 30fps source produces 60fps. Do not apply the lower measured
     # allocation floor to alternate cadence, GOP, or rate-control modes.
-    if flag_variants(cmd, ("-r", "-framerate", "-fps_mode", "-vsync", "-keyint_min", "-enc_time_base")):
+    if flag_variants(cmd, ("-r", "-framerate", "-vsync", "-keyint_min")):
+        return None
+    timing_flags = ("-fps_mode", "-enc_time_base")
+    explicit_timing = flag_variants(cmd, timing_flags)
+    cadence_trial = bool(explicit_timing)
+    if cadence_trial and (
+        flag_variants(before, timing_flags)
+        or sorted(explicit_timing) != ["-enc_time_base:v:0", "-fps_mode:v:0"]
+        or values("-fps_mode:v:0") != ["passthrough"]
+        or values("-enc_time_base:v:0") != ["demux"]
+        or not _trial_cadence_source_scope(profile)
+        or (cmd[output_pos] != "{}" and not cmd[output_pos].lower().endswith(".mkv"))
+        or flag_variants(after, ("-f",))
+        or flag_variants(cmd, ("-copyts", "-start_at_zero", "-copytb", "-itsoffset", "-itsscale",
+                               "-ss", "-t", "-to", "-sseof", "-avoid_negative_ts", "-shortest"))
+    ):
         return None
     if flag_variants(after, ("-b:v", "-maxrate", "-minrate", "-bufsize", "-qp", "-cq", "-global_quality")):
         return None
@@ -401,6 +431,8 @@ def measured_scaled_av1_floor(cmd, profile):
         and not gop and quality == ["43"] and preset == ["8"]
         and values("-vf", "-filter:v", "-filter:v:0") == [_AV1_720_SCALE_FILTER]
     )
+    if cadence_trial and not trial_vmaf:
+        return None
     if preset == ["9"]:
         # P9/CRF38 has a one-minute 1080p H.264 measurement, plus
         # shorter neutral UHD HEVC 8/10-bit and portrait H.264 tests.

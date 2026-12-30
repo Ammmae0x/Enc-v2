@@ -5,6 +5,7 @@ import shlex
 
 from bot.utils.av1_admission import (
     _trial_nominal_rate_exceeds_30,
+    _trial_source_has_unmeasured_field_order,
     measured_scaled_av1_floor,
     single_av1_video_output,
 )
@@ -50,9 +51,7 @@ def trial_source_rejection_detail(profile):
         "smpte2084", "arib-std-b67"
     ):
         return "hdr"
-    if profile.get("interlaced") or str(profile.get("field_order") or "").lower() not in (
-        "", "unknown", "progressive"
-    ):
+    if _trial_source_has_unmeasured_field_order(profile):
         return "field_order"
     return "stream_layout_or_recipe"
 

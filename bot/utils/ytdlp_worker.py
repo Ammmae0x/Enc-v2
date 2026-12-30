@@ -1599,9 +1599,21 @@ def _run_extract(GuardedDL, config):
         selected = selected[:max_items]
     remaining = {"start": s_idx + len(selected) + 1, "end": end} if truncated else None
 
-    if len(selected) > 500:
-        for offset in range(0, len(selected), 500):
-            emit_event("items", {"items": selected[offset:offset + 500]})
+    if len(selected) > 500 or len(json.dumps(selected).encode("utf-8")) > 1024 * 1024:
+        batch = []
+        batch_bytes = 0
+        for item in selected:
+            item_bytes = len(json.dumps(item).encode("utf-8")) + 2
+            if item_bytes > 1024 * 1024:
+                raise ValueError("Collection entry exceeds worker message limit")
+            if batch and (len(batch) >= 500 or batch_bytes + item_bytes > 1024 * 1024):
+                emit_event("items", {"items": batch})
+                batch = []
+                batch_bytes = 0
+            batch.append(item)
+            batch_bytes += item_bytes
+        if batch:
+            emit_event("items", {"items": batch})
         selected = []
     emit_event(
         "result",

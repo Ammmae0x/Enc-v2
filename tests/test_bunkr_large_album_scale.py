@@ -68,6 +68,33 @@ def test_large_worker_result_is_split_into_messages(monkeypatch):
     assert events[-1][0] == "result"
 
 
+def test_worker_batch_size_is_limited_by_bytes(monkeypatch):
+    events = []
+    monkeypatch.setattr(ytdlp_worker, "emit_event", lambda kind, payload, **kw: events.append((kind, payload)))
+
+    class FakeYDL:
+        def __init__(self, options):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=False):
+            return {"_type": "playlist", "entries": [
+                {"url": f"https://example.com/{i}?q=" + "x" * 6000, "id": str(i)}
+                for i in range(300)
+            ]}
+
+    ytdlp_worker._run_extract(FakeYDL, {"url": "https://example.com/list", "max_items": 300})
+    batches = [payload["items"] for kind, payload in events if kind == "items"]
+    assert len(batches) > 1
+    assert sum(map(len, batches)) == 300
+    assert all(len(json.dumps(batch).encode()) <= 1024 * 1024 for batch in batches)
+
+
 @pytest.mark.asyncio
 async def test_worker_collection_batches_reach_parent():
     stream = asyncio.StreamReader()

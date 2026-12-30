@@ -939,3 +939,16 @@ python3 -m unittest -q test_research_av1_metric_threads
 ```
 
 All six new unit cases and all **49** combined offline research tests passed locally. Fresh independently generated 4s 1080p30 H.264 testsrc2→canonical trial AV1 CLI integration completed: all120 source-aligned frames, exact all metrics; two-worker median 4.536s (max250144 KiB) vs one-worker 6.2405s (max188212 KiB), −60.48 MiB child peak, slower wall. Tool reports `runtime_admission=false` regardless of equivalence. The native metric shortcuts remain rejected; this tool preserves the full defined fidelity metrics and makes the measured resource tradeoff reproducible for explicit neutral inputs only.
+
+### Actual trial LP2 input decoder thread control
+
+Neutral 24s canary and independent motion texture, exact P8Q43T5 LP2/H4/LA8 scale-only, default TF/no explicit GOP, two filter and output threads/default input queue. Change only input decoder threads 2 versus 1 in mirrored repeats. Video-only, pinned build/allocator/two CPUs. All four outputs per source identical in every compressed video packet, codec metadata/extradata, bytes and 720 independently source-aligned decoded frame hashes; prior canonical packet hashes reproduced exactly.
+
+| Source / decoder threads | Wall s | CPU s | Peak child KiB |
+| --- | --- | --- | --- |
+| Canary DEC2 | 16.546 / 16.833 | 26.254 / 26.916 | 334160 / 329832 |
+| Canary DEC1 | 17.451 / 16.071 | 28.538 / 26.699 | 320220 / 320428 |
+| Motion DEC2 | 19.254 / 19.447 | 30.207 / 30.559 | 333156 / 332412 |
+| Motion DEC1 | 19.656 / 18.440 | 31.621 / 29.444 | 322656 / 322888 |
+
+Canary source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, exact 2095306 bytes; motion regenerated SHA `00212eb879c11b77f6fa5ab222b6b725358eba33dd59e6d5e7f178cbf702b751`, exact 2692187 bytes. DEC1 max child savings 13.41 and 10.03 MiB with overlapping wall timing (median +0.43% and −1.56%). This is a small reproducible memory saving for this particular trial LP2 configuration, not a proven throughput gain or a reason to alter production headroom. Earlier P9 decoder tests did not show reliable benefit; do not generalize across profiles. Longer full-map replication required.

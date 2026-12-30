@@ -225,8 +225,10 @@ def collect_existing_dedup_keys(
                 text = str(uid or "").strip()
                 if text:
                     keys.add(text)
+        from bot.utils.history_utils import is_completed_history_record
+
         for rec in history_records or ():
-            if not isinstance(rec, dict):
+            if not is_completed_history_record(rec):
                 continue
             uid = str(rec.get("file_unique_id") or "").strip()
             if uid:
@@ -264,7 +266,12 @@ def find_duplicate_queue_qids(
 
     q_map = queue or {}
     meta_map = queue_meta or {}
+    from bot.workers.uploaders.receipts import has_receipt_state
+
     protected = set(protected_qids or ())
+    # Recovery receipts may be pending or confirmed before a restart. A
+    # duplicate cleanup must not remove the only durable settlement record.
+    protected.update(qid for qid in q_map if has_receipt_state(meta_map.get(qid)))
     seen = (
         collect_existing_dedup_keys(
             history_seen=history_seen,

@@ -378,6 +378,42 @@ async def test_boot_auto_prune_removes_duplicates_and_noops_when_clean(monkeypat
         _bot.queue_version = orig_v
 
 
+@pytest.mark.parametrize("scope", ["both", "history_only", "queue_only"])
+@pytest.mark.parametrize("receipt_state", [
+    {"record": {"pending": True}},
+    {"record": {"pending": False, "message_ids": [42]}},
+    "malformed-but-present",
+])
+def test_duplicate_removal_preserves_durable_delivery_state(scope, receipt_state):
+    # A row can have a successful history entry but still owe settlement.
+    # Never remove its recovery certificate with routine dedup.
+    recovery, copy = (1, "recovery"), (1, "copy")
+    queue = {recovery: None, copy: None}
+    meta = {
+        recovery: {"file_unique_id": "neutral-source", "delivery_receipts_v1": receipt_state},
+        copy: {"file_unique_id": "neutral-source"},
+    }
+    seen = {"neutral-source": {"name": "encoded.mkv"}}
+    assert yt.find_duplicate_queue_qids(queue, meta, seen, scope=scope) == [copy]
+
+
+def test_failed_history_does_not_make_pending_queue_a_duplicate():
+    queue = {(1, "pending"): None, (1, "completed-copy"): None}
+    meta = {
+        (1, "pending"): {"file_unique_id": "failed-source"},
+        (1, "completed-copy"): {"file_unique_id": "finished-source"},
+    }
+    records = [
+        {"file_unique_id": "failed-source", "status": "failed"},
+        {"file_unique_id": "failed-source", "status": "completed", "success": False},
+        {"file_unique_id": "failed-source", "quarantined": True},
+        {"file_unique_id": "finished-source", "status": "success"},
+    ]
+    assert yt.find_duplicate_queue_qids(queue, meta, history_records=records, scope="history_only") == [
+        (1, "completed-copy")
+    ]
+
+
 def test_find_duplicate_queue_qids_respects_force_dup_and_scope():
     uid_hist = yt.dedup_url_key(PH_OTHER)
     queue = {

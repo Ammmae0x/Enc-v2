@@ -20,6 +20,11 @@ class DeliverySettlementError(RuntimeError):
     """Delivery needs another attempt or operator reconciliation."""
 
 
+def has_receipt_state(meta):
+    """Keep any recovery-owned row out of duplicate removal until settled."""
+    return isinstance(meta, dict) and bool(meta.get(_FIELD))
+
+
 def needs_reconciliation(meta):
     receipts = meta.get(_FIELD) if isinstance(meta, dict) else None
     return isinstance(receipts, dict) and any(

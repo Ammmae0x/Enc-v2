@@ -121,3 +121,5 @@ See also: [1080p25 independent holdout, size/speed/memory and quality comparison
 See also: [prefiltered HD adaptive preview: measured packet and PSNR equivalence](research/av1-prefiltered-preview.md).
 
 See also: [adaptive preview early cost rejection and measured time savings](research/av1-preview-early-cost.md).
+
+See also: [native 360p SVT and libaom comparative holdout](research/av1-native360-encoder-holdout.md).

@@ -276,3 +276,29 @@ async def test_direct_h2648_30fps_scout_rejects_unverified_pts(tmp_path):
             reference_profile=REF, candidate_profile=AV1, fps=30, source_pts=p,
             reference_pts=p[:-1], candidate_pts=p, runner=runner, source_window_offset=9)
     runner.assert_not_awaited()
+
+
+@pytest.mark.parametrize("which", ["reference", "candidate", "both"])
+def test_scout_rejects_unexpected_eight_bit_encoder_output(which):
+    p = pts()
+    source = dict(SOURCE, vcodec="h264", pix_fmt="yuv420p", bit_depth=8)
+    # The original input can be 8-bit, but both measured encoder outputs
+    # must remain 10-bit; promotion inside a PSNR filter cannot prove that.
+    assert shared_scout_qualified(source, REF, AV1, 24, p, p, p)
+    ref = dict(REF, pix_fmt="yuv420p", bit_depth=8) if which != "candidate" else REF
+    av1 = dict(AV1, pix_fmt="yuv420p", bit_depth=8) if which != "reference" else AV1
+    assert not shared_scout_qualified(source, ref, av1, 24, p, p, p)
+
+
+@pytest.mark.asyncio
+async def test_scout_does_not_launch_metrics_for_wrong_encoder_precision(tmp_path):
+    p = pts()
+    runner = AsyncMock()
+    with pytest.raises(RuntimeError, match="verified aligned"):
+        await run_shared_psnr_scout(
+            "source", "reference", "candidate", work_dir=tmp_path,
+            source_profile=SOURCE, reference_profile=REF,
+            candidate_profile=dict(AV1, pix_fmt="yuv420p", bit_depth=8),
+            fps=24, source_pts=p, reference_pts=p, candidate_pts=p, runner=runner,
+        )
+    runner.assert_not_awaited()

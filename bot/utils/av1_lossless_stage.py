@@ -33,8 +33,8 @@ def _stage_geometry(dims, fps, cadence_rate):
         raise ValueError("Unmeasured HD stage geometry")
     if dims == (1280, 720):
         return "1280x720", "1/1", 1280 * 720 * 3
-    if dims == (406, 720) and fps == 30 and cadence_rate in (None, (30000, 1001)):
-        # Only measured square-pixel 1080x1920 30 and 30000/1001 input.
+    if dims == (406, 720) and fps in (25, 30) and cadence_rate in (None, (30000, 1001)):
+        # Only measured square-pixel 1080x1920 25, 30 and 30000/1001 input.
         return "406x720", "405/406", 406 * 720 * 3
     raise ValueError("Unmeasured HD stage geometry")
 
@@ -152,7 +152,7 @@ def measured_hd_stage_source(profile):
     else:
         return False
     dims = (profile.get("width"), profile.get("height"))
-    if dims not in ((1920, 1080), (1080, 1920)) or (dims == (1080, 1920) and rate not in ("30/1", "30000/1001")):
+    if dims not in ((1920, 1080), (1080, 1920)):
         return False
     if (profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
             or type(profile.get("width")) is not int or type(profile.get("height")) is not int

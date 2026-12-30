@@ -607,8 +607,11 @@ async def get_queue_msg(page: int | None = None):
             # Count all jobs; only the cumulative prefix through this page
             # is needed after releasing the lock.
             pending_prefix = []
-            total_pending = uploading_count = 0
+            total_pending = uploading_count = subtitle_holds = 0
             for idx, (key, entry) in enumerate(queue_snap.items()):
+                meta = _bot.queue_meta.get(key)
+                if isinstance(meta, dict) and meta.get("subtitle_missing"):
+                    subtitle_holds += 1
                 if key in in_flight:
                     uploading_count += 1
                 if idx == 0 or (snapshot_active is not None and key == snapshot_active) or key in excluded:
@@ -682,6 +685,8 @@ async def get_queue_msg(page: int | None = None):
         footer = f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
         if total_pending <= STATUS_LIMIT:
             footer = f"<b>• Pending Tasks:</b> <code>{total_pending}</code>\n" + footer
+        if subtitle_holds:
+            header += f"<b>Subtitle needed:</b> {subtitle_holds}. Reattach in the dashboard.\n"
         max_body_units = 3850 - utf16_len(header) - utf16_len(footer)
         compact_note = "<i>Compact page. Use Manage Queue for details.</i>\n"
         compact_line_budget = (max_body_units - utf16_len(compact_note)) // max(1, len(page_pairs))
@@ -796,7 +801,7 @@ async def get_queue_msg(page: int | None = None):
         body = "".join(detailed_rows)
         if utf16_len(body) > max_body_units:
             body = compact_note + "".join(compact_rows)
-        if not body:
+        if not body and not subtitle_holds:
             return None, None
         msg = header + body + footer
         manager_btn = (

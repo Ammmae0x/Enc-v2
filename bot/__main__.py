@@ -559,7 +559,14 @@ def register_handlers(pyro, identity):
 
     @pyro.on_message(filters.incoming & (filters.video | filters.document), group=2)
     async def _(pyro, message):
-        enqueue_pencode_message(message)
+        if not enqueue_pencode_message(message):
+            from bot.utils.tg_gate import tg_gate
+
+            await tg_gate.send_status_message(
+                message.chat.id, message,
+                "Telegram intake is busy. Please resend this file in a moment.",
+                max_wait=0.5,
+            )
 
 
 def main():

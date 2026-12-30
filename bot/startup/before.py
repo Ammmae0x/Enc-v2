@@ -316,6 +316,12 @@ def hydrate_mongo_queue(collection) -> bool:
             return False
         hydrated[name] = normalize(decoded)
 
+    from bot.utils.web_subs import retry_metadata
+
+    hydrated["queue_meta"] = {
+        key: retry_metadata(meta) if isinstance(meta, dict) and meta.get("web_subtitle") else meta
+        for key, meta in hydrated["queue_meta"].items()
+    }
     for name, (target, _) in stores.items():
         target.clear()
         target.update(hydrated[name])

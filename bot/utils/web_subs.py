@@ -29,16 +29,22 @@ def store(path, data):
         raise
 
 
-def retry_metadata(meta):
-    """Detach stale owned files from a retry without changing the failed record."""
-    result = dict(meta or {})
+def missing(meta):
+    path = meta.get("web_subtitle") if isinstance(meta, dict) else None
+    if not path:
+        return False
     try:
-        if result.get("web_subtitle") and Path(checked(result["web_subtitle"])).is_file():
-            return result
+        return not Path(checked(path)).is_file()
     except (OSError, ValueError, TypeError):
-        pass
-    result.pop("web_subtitle", None)
-    result.pop("subtitle_mode", None)
+        return True
+
+
+def retry_metadata(meta):
+    """Preserve the requested subtitle mode and hold retries that need a file."""
+    result = dict(meta or {})
+    result.pop("subtitle_missing", None)
+    if missing(result):
+        result["subtitle_missing"] = True
     return result
 
 

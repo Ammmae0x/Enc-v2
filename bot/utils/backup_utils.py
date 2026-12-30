@@ -436,6 +436,7 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
     remaining_disk = _SUB_EXPANDED_LIMIT
     for qid, meta in jobs.items():
         path = meta["web_subtitle"]
+        meta.pop("subtitle_missing", None)
         try:
             if not isinstance(path, str) or meta.get("subtitle_mode") not in ("softsub", "hardsub"):
                 raise ValueError

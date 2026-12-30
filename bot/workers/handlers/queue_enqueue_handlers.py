@@ -38,22 +38,29 @@ async def _pencode_worker(loop, q: asyncio.Queue):
             facade._pencode_workers.pop(loop, None)
 
 
-def enqueue_pencode_message(message) -> None:
+PENCODE_PENDING_LIMIT = 32
+
+
+def enqueue_pencode_message(message) -> bool:
     """Enqueue an incoming Pyro media message for ordered background queuing without blocking HandlerTasks."""
     from . import queue as facade
 
     loop = facade.asyncio.get_running_loop()
     q = facade._pencode_queues.get(loop)
     if q is None:
-        q = facade.asyncio.Queue()
+        q = facade.asyncio.Queue(maxsize=PENCODE_PENDING_LIMIT)
         facade._pencode_queues[loop] = q
-    q.put_nowait(message)
+    try:
+        q.put_nowait(message)
+    except asyncio.QueueFull:
+        return False
     worker = facade._pencode_workers.get(loop)
     if worker is None or worker.done():
         facade._pencode_workers[loop] = facade.track_background_task(
             facade._pencode_worker(loop, q),
             name="pencode_fifo_worker",
         )
+    return True
 
 
 def _available_link_qid(queue, chat_id, source_id, command_id):

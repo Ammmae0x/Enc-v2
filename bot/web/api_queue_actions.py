@@ -296,9 +296,12 @@ async def queue_action(action, data):
     return None
 
 
-def pending_key(job_id, revision):
+def pending_key(job_id, revision, *, allow_subtitle_recovery=False):
     protected = facade.get_protected_qids(facade._bot.queue, include_slot_zero=not facade._bot.paused)
     key = next((k for k in facade._bot.queue if facade.identity(k) == job_id), None)
+    meta = facade._bot.queue_meta.get(key) if allow_subtitle_recovery else None
+    if isinstance(meta, dict) and meta.get("subtitle_missing") and key not in facade.get_protected_qids({}):
+        protected.discard(key)
     if (
         key is None
         or key in protected

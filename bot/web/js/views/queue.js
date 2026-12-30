@@ -71,7 +71,8 @@ const QUEUE_ADD_FORMS = new WeakMap();
 const QUEUE_MAINT_BARS = new WeakMap();
 const QUEUE_STAGE_LABELS = {
  paused: "Paused", reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
- delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
+ delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active",
+ retrying: "Retry scheduled", held: "Held", needs_subtitle: "Subtitle needed"
 };
 const queueStage = it => Object.hasOwn(QUEUE_STAGE_LABELS, it.stage) ? it.stage : it.active ? "active" : "queued";
 let latestQueueData, pauseGeneration = 0;
@@ -480,7 +481,7 @@ function renderQueue(d) {
   search.setAttribute("aria-label", "Filter queue by filename, preset, or category");
   const stageFilter = el("select", "queue-layout");
   stageFilter.setAttribute("aria-label", "Filter queue by stage");
-  for (const [value, label] of [["all", "All stages"], ["protected", "Protected jobs"], ...Object.entries(QUEUE_STAGE_LABELS).filter(([value]) => value !== "active")]) {
+  for (const [value, label] of [["all", "All stages"], ["ready", "Queued and reserved"], ["waiting", "Waiting"], ["protected", "Protected jobs"], ...Object.entries(QUEUE_STAGE_LABELS).filter(([value]) => value !== "active")]) {
    stageFilter.add(new Option(label, value));
   }
   stageFilter.value = S.qStage || "all";
@@ -550,7 +551,11 @@ function renderQueue(d) {
   if (filtered && !d.page) {
    matches = [];
    items.forEach((it, idx) => {
-    if ((stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
+     const state = queueStage(it);
+    const matchesStage = stage === "ready" ? ["queued", "reserved"].includes(state) :
+     stage === "waiting" ? ["paused", "retrying", "held", "needs_subtitle", "delivery_pending"].includes(state) :
+     stage === "protected" ? it.active : stage === "all" || state === stage;
+    if (matchesStage &&
         (!q || `${it._search_name || it.name} ${it.preset || ""} ${it._search_category || it.category || ""}`.toLowerCase().includes(q))) {
      matches.push(paginated ? idx : { it, idx });
     }
@@ -670,6 +675,15 @@ function renderQueue(d) {
    const stageLabel = QUEUE_STAGE_LABELS[queueStage(it)];
    const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
    state.statusCell.replaceChildren(el("span", "pill " + stageStyle, stageLabel));
+   if (it.stage === "needs_subtitle") {
+    const repair = el("button", "btn", "Reattach subtitle");
+    repair.type = "button";
+    repair.onclick = () => {
+     const zone = root.querySelector(":scope > .queue-upload-zone");
+     QUEUE_UPLOAD_STATE.get(zone)?.chooseSubtitle(it.id, it.subtitle_mode);
+    };
+    state.statusCell.append(repair);
+   }
   };
   // Catalog identity is shared across the page, not repeated in every row key.
   const reusableRows = previousState?.catalogKey === catalogKey ? previousState.rows : null;
@@ -935,6 +949,19 @@ function renderQueue(d) {
  maint.fdPanel.hidden = !S.qFilterDelOpen;
  maint.fdToggle.setAttribute("aria-expanded", String(Boolean(S.qFilterDelOpen)));
  maint.paintFdPreview();
+ const recovery = el("div", "toolbar");
+ for (const [stage, count] of Object.entries(d.recovery_counts || {})) {
+  if (!count || !QUEUE_STAGE_LABELS[stage]) continue;
+  const filter = el("button", "btn", `${QUEUE_STAGE_LABELS[stage]} · ${count}`);
+  filter.type = "button";
+  filter.onclick = () => {
+   const select = toolbar.bar.querySelector('[aria-label="Filter queue by stage"]');
+   select.value = stage;
+   select.dispatchEvent(new Event("change"));
+  };
+  recovery.append(filter);
+ }
+ if (recovery.childElementCount) nodes.push(recovery);
  const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
  if (previousHost) {
   // Keep the scroller, search focus/composition, and native picker mounted.

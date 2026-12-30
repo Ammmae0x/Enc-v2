@@ -305,3 +305,22 @@ async def test_geometry_rejection_reports_only_coarse_class(monkeypatch):
     assert args[-5:] == ("geometry", "landscape_720_or_less", "up_to_720", "nominal_above_30", "h264_8bit")
     assert "private-source" not in str(args)
     assert "1280" not in str(args) and "60000/1001" not in str(args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("source", "expected"), [
+    (dict(HD, fps=25.0, r_frame_rate="25/1"), ("frame_rate", "fps25", "fps25")),
+    (dict(HD, fps=24_000 / 1001, r_frame_rate="24000/1001"), ("frame_rate", "fps23_976", "fps23_976")),
+    (dict(HD, fps=60.0, r_frame_rate="60/1"), ("frame_rate", "fps60", "fps60")),
+    (dict(HD, fps=30.0, r_frame_rate="60000/1001"), ("nominal_frame_rate", "fps30", "fps59_94")),
+    (dict(HD, fps=float("nan"), r_frame_rate="private-marker"), ("frame_rate", "unknown", "unknown")),
+])
+async def test_rate_rejection_reports_safe_research_buckets(monkeypatch, source, expected):
+    logger = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", logger)
+    job = ctx()
+    decision = await execution._select_vmaf_trial_template(job, AsyncMock(return_value=source))
+    assert decision["av1_trial_choice"] == "hevc"
+    assert logger.call_args.args[-3:] == expected
+    assert "private-marker" not in str(logger.call_args)
+    assert "/" not in str(logger.call_args.args[-2:])

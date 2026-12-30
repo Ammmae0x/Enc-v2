@@ -467,9 +467,11 @@ def measured_scaled_av1_floor(cmd, profile):
     if trial_vmaf:
         # Foreground-only trial: independent 24/60/90s H.264 clips on
         # the pinned build peaked around 288 MiB; retain >=288 MiB margin.
+        # The additional matched 1/1 decoder/filter pair was verified with
+        # identical complete neutral outputs; neither mixed pair was qualified.
         # This is not a general tune5, UHD, high-frame-rate or HDR floor.
-        if (options != _AV1_VMAF_TRIAL_PARAMS or dec != ["2"]
-                or values("-filter_threads") != ["2"]
+        if (options != _AV1_VMAF_TRIAL_PARAMS
+                or (dec, values("-filter_threads")) not in ((["2"], ["2"]), (["1"], ["1"]))
                 or "0:V:0" not in maps
                 or flag_variants(after, ("-pix_fmt",)) != ["-pix_fmt"]
                 or any(t in ("-q", "-qscale", "-b") for t in after)

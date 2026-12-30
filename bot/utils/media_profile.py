@@ -480,6 +480,22 @@ async def probe_media_profile(
             if not slot.users and _PROFILE_PROBE_SLOTS.get(slot_key) is slot:
                 _PROFILE_PROBE_SLOTS.pop(slot_key, None)
 
+def _av1_probe_decode_error(stderr):
+    """Recognize definite AV1 bitstream errors without retaining stderr."""
+    if not isinstance(stderr, str):
+        return False
+    markers = (
+        "zero_bit out of range",
+        "Invalid repeated frame header OBU",
+        "Failed to parse temporal unit",
+    )
+    return any(
+        line.startswith(("[libdav1d @", "[libaom-av1 @", "[av1 @"))
+        and any(marker in line for marker in markers)
+        for line in stderr.splitlines()
+    )
+
+
 async def _probe_media_uncached(
     raw_path: str, enshell, timeout: float | None, raise_on_error: bool,
 ) -> dict[str, Any]:
@@ -508,6 +524,12 @@ async def _probe_media_uncached(
         LOGS.debug(f"[media_profile] ffprobe failed for {raw_path}: {exc}")
         return parse_ffprobe_payload({}, raw_path)
     profile = parse_ffprobe_payload(payload, raw_path)
+    # ffprobe may exit successfully and return stream metadata despite an
+    # AV1 decoder reporting invalid temporal units. Preserve only the
+    # fixed diagnostic, not raw stderr, for output validation callers.
+    if (profile.get("vcodec") == "av1" and isinstance(res, (list, tuple))
+            and len(res) >= 3 and _av1_probe_decode_error(res[2])):
+        profile["av1_decode_error"] = True
     fmt = profile["format"]
     if "matroska" in str(fmt.get("format_name", "")) and "://" not in raw_path:
         try:

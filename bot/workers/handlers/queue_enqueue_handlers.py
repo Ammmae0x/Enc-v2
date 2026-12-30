@@ -11,6 +11,7 @@ from bot.utils.queue_utils import (
     report_cancelled_queue_save,
 )
 
+from .queue_enqueue_admission import lookup_active_queue_uid
 from .queue_enqueue_collection import (
     _enqueue_yt_collection_items,
     _register_yt_collection_token,
@@ -1538,13 +1539,10 @@ async def pencode(
             if not force_dup and not is_duplicate:
                 if file_uid:
                     existing_qid = (
-                        facade._active_queue_uids.get(file_uid)
+                        lookup_active_queue_uid(file_uid, queue, meta_map, facade._active_queue_uids)
                         if scope != "history_only"
                         else None
                     )
-                    if existing_qid is not None and existing_qid not in queue:
-                        facade._active_queue_uids.pop(file_uid, None)
-                        existing_qid = None
                     if existing_qid is not None:
                         q_keys = list(queue.keys())
                         dup_pos = q_keys.index(existing_qid)

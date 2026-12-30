@@ -1095,3 +1095,25 @@ Neutral 24s canary remuxed into MKV with two seeded non-musical noise AAC inputs
 | 1 (scoped) | 20.648 / 20.729 | 28.864 / 29.067 | 305176 / 305424 |
 
 All four exact source-aligned decoded 720 PTS; video packet payload `0fd83ac652b9d36fec3758b205c2d7eb7723cd91991adf2ee8627500cd10cc8d`, ordered decoded frame payload `11b0906c7703af5517210563b99602dd1285ba9aaa0e396c9a5c82c65d229a06`; both audio timed packet digests exact (1,201 packets per track; 1,152,000 decoded samples each, first0 / last23.994), subtitle timed digest identical, final duration24.008 and total2,407,178B exact. Scoped 1 max child reduction only 152KiB (~0.15MiB); median wall **+0.89%**, CPU +0.97%; no meaningful memory or speed win. Do not complicate current output thread policy or admission rules for negligible benefit. Retain proven decoder/filter/scope distinctions; no runtime edit.
+
+### Combined decoder/filter worker reduction, full multistream exact-output replication
+
+Test existing canonical P8Q43T5 LP1/H4/LA8, output threads2 retained; reduce only input video decoder2→1 and scale filter threads2→1 together. Previously each isolated reduction was tested, but combined effect required fresh same-file validation. No changed codec/CRF/maps, no headroom floor reduction.
+
+Neutral24s full-map same-file source SHA `30b4b3fe875d9b764e4635be7676c4e7adaee6c98d37d0240a9cea7a388a5b42`, synthetic canary remux with non-musical noise stereo/5.1→Opus and SRT; mirror default→candidate→candidate→default.
+
+| Decoder/filter | Wall s | CPU s | Child peak KiB |
+| --- | --- | --- | --- |
+| 2/2 | 20.988 / 20.875 | 29.148 / 29.412 | 310760 / 305284 |
+| 1/1 | 20.652 / 20.264 | 28.946 / 28.216 | 294484 / 300812 |
+
+Candidate maximum child peak −9,948KiB (9.72MiB), median wall −2.26%, CPU −2.39%. All720 normalized source PTS exact, video packet payload/pixel MD5 digests match previous canary full-map control, both timed audio packets and 1,152,000 decoded samples each, SRT timed payload, duration24.008 and full2,407,178B identical within the same source.
+
+Independent new varied 60s source SHA `dd9f4eeefafe59b6979a9067feed1bb8fd0d92003479d61a13332829abc62043` (three scenes: rotated/noisy texture, panned/hflip texture, screen/chart/moving text/noise), exact1800 normalized source PTS, same noise AAC→Opus stereo/5.1 and SRT, candidate then reference adjacent run. Both full-stream output signatures exact: packet SHA `8c7c3b1cec857e0719fdd66ff5c256d41b90ae5505149739128061ce529cfb58`, decoded witness `504098bfe4120dcaeabfa4ab5a3d09ff09c9f5ee03f349d43a7b7e8c17171032`, codec extradata/metadata, both timed audio packet hashes/2,880,512 samples each, start0/last59.994, languages, subtitle digest and duration60.018. Total4,382,509B identical.
+
+| Decoder/filter | Wall s | CPU s | Child peak KiB | Anon quarter max KiB |
+| --- | ---: | ---: | ---: | --- |
+| 2/2 | 58.362 | 81.456 | 309188 | 244140 / 247064 / 247768 / 266260 |
+| 1/1 | 56.297 | 76.113 | 302156 | 241512 / 239012 / 239684 / 250648 |
+
+Candidate −3.54% wall / −6.56% CPU / −7032KiB child peak (6.87MiB), exact picture/auxiliary output in this measured source. Combined reduction is promising but local run-to-run variation remains; no generic throughput guarantee, no actual Railway headroom data, and no change to AV1-vs-x265 fidelity rejection for varied sources. Current canonical trial admission explicitly requires original decoder2/filter2, retain until separately qualified opt-in change is authorized. Do not reinterpret existing saved custom templates or lower the576MiB floor.

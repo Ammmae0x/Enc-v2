@@ -291,3 +291,17 @@ async def test_cadence_variant_uses_scoped_profile_or_reference(monkeypatch):
     decision = await execution._select_vmaf_trial_template(job, AsyncMock(return_value=HD))
     assert decision["av1_trial_choice"] == "hevc"
     assert logger.call_args.args[-1] == "cadence_scope"
+
+
+@pytest.mark.asyncio
+async def test_geometry_rejection_reports_only_coarse_class(monkeypatch):
+    logger = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", logger)
+    job = ctx()
+    source = dict(HD, width=1920, height=800, path="private-source-path")
+    decision = await execution._select_vmaf_trial_template(job, AsyncMock(return_value=source))
+    assert decision == {"av1_trial_choice": "hevc", "av1_trial_fallback": "source_not_qualified"}
+    args = logger.call_args.args
+    assert args[-2:] == ("geometry", "landscape_hd_wide")
+    assert "private-source" not in str(args)
+    assert "1920" not in str(args) and "800" not in str(args)

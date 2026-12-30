@@ -708,3 +708,14 @@ Use the prior neutral synthetic canary, remux identical video with its original 
 | Video + 2 audio + SRT | 17.440 / 17.835 | 23.049 / 23.238 | 305352 / 311504 | 2117593 |
 
 All four runs have identical **video packets and all 720 source-aligned decoded frame hashes** (same fingerprints as prior canary). Full map produced AV1 + Opus + Opus + SubRip, both audio tracks stereo, language tags eng/deu and subtitle eng preserved, extracted subtitle text exactly contains both test cues, output 24.008 s vs 24.000 s video-only. Full output size +22287 bytes for these deliberately silent streams, not a realistic audio bitrate estimate. Full map peak 8.7–15.4 MiB above the video-only repeats; max full peak 304.2 MiB. Wall timings overlap. This validates local multi-stream overhead and preservation for a short neutral fixture, not production total RAM or a reason to lower the existing 576 MiB admission floor. Sources with additional tracks, complex filters, higher bit depth or long durations require separate validation.
+
+### Longer multi-stream neutral memory/cadence check (120 seconds)
+
+Repeat the prior neutral canary video five times with exact 24-second concat durations and independently generated stereo and 5.1 silent AAC tracks, two SRT cues including one at 112s. Single remuxed neutral input SHA `a82f6b4f8a67f0434eb68d157a612cb9b6b00090d8fb6112316d959780beed4c`. Same pinned P8Q43T5 LP1/H4/LA8 trial video recipe, scale-only, default queue, decoder/filter/output threads two. Source and each decoded output independently verify all 3600 normalized picture timestamps.
+
+| Maps | Wall s | CPU s | Peak child KiB | Total bytes | Sampled anonymous RSS quarter maxima KiB |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Video only | 92.116 | 119.918 | 296060 | 10479010 | 236488 / 255676 / 243440 / 238504 |
+| Video + 2 audio + SRT | 94.543 | 124.185 | 318276 | 10587698 | 249628 / 254920 / 256668 / 263640 |
+
+Video packet fingerprint `b2488ead63b1661d06f12b754a5f470e6b0bebaae8d121e69690a9bb437765ea` and decoded video frame fingerprint `c242803d264e3d4cfb682ed01e2f404a3410682315e849b0a7522d293ee9c7a9` are identical, all 3600 source-aligned frames. The full mapping preserves both stereo Opus audio tracks, eng/deu language tags and both copied SRT cues including the late one; total output 120.008 s vs 120.000 s video-only. Full map +2.63% wall, +3.56% CPU, +21.7 MiB child peak (310.8 MiB), +108688 bytes for deliberately silent audio. Anonymous RSS quarter maxima in the full mapping increased by ~13.7 MiB across this single short run; could be allocator/encoder state growth rather than a leak. Longer monitored repeats required; do not claim stable hours-long operation or lower the 576 MiB admission floor. Video quality equivalence is within the identical AV1 recipe only, not versus x265.

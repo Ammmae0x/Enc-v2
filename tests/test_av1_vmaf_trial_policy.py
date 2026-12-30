@@ -3,6 +3,8 @@ import shlex
 import unittest
 
 from bot.utils.av1_trial import (
+    TRIAL_CADENCE_NAME,
+    TRIAL_CADENCE_TEMPLATE,
     TRIAL_LOW_WORKERS_NAME,
     TRIAL_LOW_WORKERS_TEMPLATE,
     TRIAL_NAME,
@@ -12,7 +14,7 @@ from bot.utils.av1_trial import (
     source_qualifies,
     trial_source_rejection_detail,
 )
-from bot.utils.av1_admission import measured_scaled_av1_floor
+from bot.utils.av1_admission import lower_measured_av1_parallelism, measured_scaled_av1_floor, optional_av1_retry_command
 
 
 HD = {"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p",
@@ -95,6 +97,55 @@ class TestTrialPolicy(unittest.TestCase):
             mixed = cmd.copy()
             mixed[mixed.index(flag) + 1] = "2"
             self.assertIsNone(measured_scaled_av1_floor(mixed, HD))
+
+    def test_cadence_trial_requires_measured_matroska_scope_and_exact_pair(self):
+        profile = dict(HD, format={"format_name": "matroska,webm"},
+                       video_streams=[{"time_base": "1/1000", "field_order": "progressive"}],
+                       r_frame_rate="30/1", avg_frame_rate="30/1")
+        self.assertTrue(is_trial_template(TRIAL_CADENCE_NAME, TRIAL_CADENCE_TEMPLATE))
+        self.assertFalse(is_trial_template(TRIAL_LOW_WORKERS_NAME, TRIAL_CADENCE_TEMPLATE))
+        self.assertTrue(source_qualifies(profile, TRIAL_CADENCE_TEMPLATE))
+        self.assertFalse(source_qualifies(HD, TRIAL_CADENCE_TEMPLATE))
+        self.assertEqual(trial_source_rejection_detail(HD, TRIAL_CADENCE_TEMPLATE), "cadence_scope")
+        base = shlex.split(TRIAL_CADENCE_TEMPLATE.format("in.mkv", "out.mkv"))
+        self.assertEqual(measured_scaled_av1_floor(base, profile), 576 * 1024**2)
+        self.assertIsNone(lower_measured_av1_parallelism(base, profile))
+        memory = {"source": "cgroup_v2", "explicit_limit": True,
+                  "stat_complete": True, "effective_limit_bytes": 1024**3,
+                  "available_bytes": 800 * 1024**2}
+        accepted, _ = optional_av1_retry_command(base, profile, memory, auto_tune=True)
+        self.assertIsNone(accepted)
+        workers2 = base.copy()
+        workers2[workers2.index("-threads:v") + 1] = "2"
+        workers2[workers2.index("-filter_threads") + 1] = "2"
+        self.assertEqual(measured_scaled_av1_floor(workers2, profile), 576 * 1024**2)
+        for changes in (
+            {"format": {"format_name": "mov,mp4"}},
+            {"video_streams": [{"time_base": "1/90000", "field_order": "progressive"}]},
+            {"video_streams": [{"time_base": "1/1000", "field_order": "tb"}]},
+            {"r_frame_rate": "60/1"}, {"avg_frame_rate": "30000/1001"},
+        ):
+            self.assertIsNone(measured_scaled_av1_floor(base, dict(profile, **changes)))
+        for extra in (["-fps_mode", "passthrough"], ["-enc_time_base", "1:1000"],
+                      ["-f", "mp4"], ["-copyts"], ["-ss", "1"]):
+            cmd = base[:-2] + extra + base[-2:]
+            self.assertIsNone(measured_scaled_av1_floor(cmd, profile))
+        wrong_output = base.copy()
+        wrong_output[-2] = "out.mp4"
+        self.assertIsNone(measured_scaled_av1_floor(wrong_output, profile))
+        other_profile = base.copy()
+        other_profile[other_profile.index("-crf") + 1] = "38"
+        self.assertIsNone(measured_scaled_av1_floor(other_profile, profile))
+        mixed = base.copy()
+        mixed[mixed.index("-filter_threads") + 1] = "2"
+        self.assertIsNone(measured_scaled_av1_floor(mixed, profile))
+        fallback = build_reference_hevc_fallback(mixed, profile)
+        self.assertIsNotNone(fallback)
+        self.assertEqual(fallback[fallback.index("-c:v") + 1], "libx265")
+        self.assertEqual(fallback[fallback.index("-fps_mode:v:0") + 1], "passthrough")
+        self.assertEqual(fallback[fallback.index("-enc_time_base:v:0") + 1], "demux")
+        self.assertIsNone(build_reference_hevc_fallback(mixed, HD))
+        self.assertIsNone(build_reference_hevc_fallback(wrong_output, profile))
 
     def test_late_hevc_conversion_preserves_maps_and_filters(self):
         original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))

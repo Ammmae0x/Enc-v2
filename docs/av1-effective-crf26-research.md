@@ -460,3 +460,18 @@ Two new 24s neutral H.264 8-bit controls were locally generated and independentl
 720p30 source SHA 0afa76be2de0c69f30d5fe871ccc78e0123193cbc4386b20119f1a34e37bf516, 1080p24 source SHA e3c955ffc679d685d1d023dcfd71a53504c0f2c57734927f6b5a82659be6f6cb. All four candidates reject the strict size plus frame/window quality criterion. In particular, tune5 improves VMAF but lowers SSIM across every one-second window on both nominal holdouts; don't expand the production trial simply because mean VMAF is higher.
 
 A paired tune4 refinement on regenerated 1080p24 recipe (file SHA f0fff1ac9c9fd9b3647e8ca2fe20a42146767d190ab115f20725342ebfd9b1e3; different container bytes, independently re-qualified source; exact x265 output packet fingerprint and identical quality metrics to initial nominal control) held P8/LP1/H4/LA8 and changed only tune/CRF. x265 nominal 17.877s, 395,688KiB, 2,082,894 bytes. Q40 17.144s/297,028KiB/+15.58% bytes, 25 weak VMAF frames; Q41 15.952s/295,464KiB/+5.06%, 34 weak frames; Q42 15.836s/295,748KiB/-3.80%, 38 weak frames. All three have positive VMAF, SSIM, PSNR mean and every one-second window; Q42 is 11.42% faster, 25.26% lower peak RSS, +1.631 VMAF and +0.000445 SSIM, but still 38/576 frame losses >2 VMAF (worst -4.98). Thus even the closest nominal candidate is not strictly qualified; no expansion, no lower floor, no production change.
+
+
+Further bounded attempts on the same 1080p24 neutral generation, each with independently verified source PTS and an actual fresh nominal x265 reference whose output packets and metrics match the preceding control. Container file hashes differ between regenerations; comparisons are within run, not inferred from source file SHA equality.
+
+| Candidate | Wall / peak / bytes vs run reference | Weak VMAF frames (>2) | Negative VMAF / SSIM / PSNR windows |
+| --- | --- | ---: | --- |
+| P8 Q42 T4 H4 QPC2 | -14.84% / -25.45% / -33.68% | 70/576 | 4 / 4 / 13 |
+| P8 Q42 T4 H4 QPC3 | -13.77% / -25.33% / -42.72% | 86/576 | 9 / 13 / 16 |
+| P8 Q43 T4 H4 QPC2 | -5.00% / -25.26% / -39.31% | 83/576 | 8 / 9 / 15 |
+| P8 Q38 T4 H4 QPC2 (near bytes) | -11.88% / -25.51% / -3.76% | 45/576 | 0 / 0 / 0 |
+| P8 Q36 T4 H4 QPC3 (near bytes) | -10.81% / -25.06% / +3.77% | 43/576 | 0 / 0 / 0 |
+| P8 Q41 T4 H3 | -3.49% / -26.07% / +8.08% | 33/576 | 0 / 0 / 0 |
+| P8 Q42 T4 H3 | +3.36% / -25.97% / -0.97% | 52/576 | 0 / 0 / 0 |
+
+All preserve cadence. QPC produces distinct packet fingerprints and large byte reductions at unchanged CRF, but its near-matched-size refinements are not better than Q42/H4/no-QPC (38 weak frames). Hierarchy3 does not improve the joint speed/size/tail requirement either. Reject these extensions; no reason to continue tuning this single repeated-cadence fixture in isolation. Broader independent source controls and/or runtime-safe content qualification are needed before any policy expansion. No production changes.

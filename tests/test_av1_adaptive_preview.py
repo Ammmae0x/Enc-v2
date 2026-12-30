@@ -373,7 +373,7 @@ def test_direct_preview_scope():
     for changed in (dict(p, format={"start_time": "1"}),
                     dict(p, video_streams=[]),
                     dict(p, video_streams=[{"field_order": "unknown", "sample_aspect_ratio": "1:1"}]),
-                    dict(p, pix_fmt="yuv420p"), dict(p, width=854, height=480)):
+                    dict(p, pix_fmt="yuv420p"), dict(p, width=852, height=480)):
         assert not preview._direct_preview_source(changed, recipe, 0, 60)
 
 
@@ -395,12 +395,13 @@ async def test_direct_witness_absolute_origin(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (854, 480)])
 @pytest.mark.parametrize("direct_fails", [False, True])
-async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_path, direct_fails):
+async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_path, direct_fails, width, height):
     source = tmp_path / "input.mkv"
     source.write_bytes(b"neutral")
     workspace = tmp_path / "work"
-    p = direct_profile()
+    p = direct_profile(width=width, height=height)
     monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
     monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
     async def prepare(cmd):
@@ -435,12 +436,13 @@ async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (854, 480)])
 @pytest.mark.parametrize("direct_fails", [False, True])
-async def test_full_preview_passes_same_direct_window_to_full_metrics(monkeypatch, tmp_path, direct_fails):
+async def test_full_preview_passes_same_direct_window_to_full_metrics(monkeypatch, tmp_path, direct_fails, width, height):
     source = tmp_path / "input.mkv"
     source.write_bytes(b"neutral")
     workspace = tmp_path / "work"
-    p = direct_profile()
+    p = direct_profile(width=width, height=height)
     monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
     monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
     async def prepare(cmd):

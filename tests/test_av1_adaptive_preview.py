@@ -661,9 +661,9 @@ def test_verified_hd_recipe_preserves_existing_encoder_quality():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fps", [25, 30])
+@pytest.mark.parametrize(("fps", "cadence"), [(25, None), (30, None), (30, (30000, 1001))])
 @pytest.mark.parametrize("fault", ["none", "pixel", "missing_row", "stage_metadata", "output_metadata", "cancel"])
-async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps):
+async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps, cadence):
     source = tmp_path / "input.mkv"
     source.write_bytes(b"neutral")
     workspace = tmp_path / "work"
@@ -673,19 +673,20 @@ async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypat
     async def prepare(cmd):
         return cmd, None
     monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
-    seconds = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(fps * 4))
+    num, den = cadence or (fps, 1)
+    seconds = tuple(Decimal(round(i * 1000 * den / num)) / 1000 for i in range(fps * 4))
     src_profile = verified_hd_source()
-    rate = f"{fps}/1"
-    src_profile.update(fps=fps, r_frame_rate=rate, avg_frame_rate=rate)
+    rate = f"{num}/{den}"
+    src_profile.update(fps=num / den, r_frame_rate=rate, avg_frame_rate=rate)
     src_profile["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
 
     def witness_text(changed=False, missing=False):
         rows = ["#hash: SHA256", "#tb 0: 1/1000", "#media_type 0: video",
                 "#codec_id 0: rawvideo", "#dimensions 0: 1280x720", "#sar 0: 1/1"]
         for i in range(fps * 4 - (1 if missing else 0)):
-            pts = round(i * 1000 / fps)
+            pts = round(i * 1000 * den / num)
             digest = ("b" if changed and i == 57 else "a") * 64
-            rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, 2764800, {digest}")
+            rows.append(f"0, {pts}, {pts}, {round(1000 * den / num)}, 2764800, {digest}")
         return "\n".join(rows)
 
     launches = []
@@ -802,3 +803,17 @@ def test_verified_hd_25fps_recipe_keeps_reference_and_duration():
     for av1 in (True, False):
         argv = preview._encode_argv("source", "result", recipe, av1=av1)
         assert argv[argv.index("-g") + 1] == "100"
+
+
+def test_verified_hd_fractional_recipe_preserves_exact_timestamps():
+    source = verified_hd_source()
+    rate = "30000/1001"
+    source.update(fps=30000 / 1001, r_frame_rate=rate, avg_frame_rate=rate)
+    source["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
+    recipe = preview.preview_recipe(source)
+    assert recipe["verified_h264_stage"] and recipe["cadence_rate"] == (30000, 1001)
+    assert recipe["gop"] == 120 and recipe["reference_crf"] == 26 and recipe["av1_crf"] == 38
+    for av1 in (True, False):
+        argv = preview._encode_argv("source", "result", recipe, av1=av1)
+        assert argv[argv.index("-fps_mode") + 1] == "passthrough"
+        assert argv[argv.index("-enc_time_base") + 1] == "demux"

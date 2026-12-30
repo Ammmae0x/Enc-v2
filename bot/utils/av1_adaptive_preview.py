@@ -111,6 +111,67 @@ def _extract_argv(source, output, pix_fmt, start, *, prefiltered=False):
                    "-threads", "2", str(output)]
 
 
+def _packet_window_bytes(stdout, offset, fps, cadence_rate=None):
+    """Verify packet proxy coverage; packet bytes do not measure quality."""
+    rate = sample_cadence(fps, cadence_rate)
+    if rate is None:
+        raise ValueError("Unsupported packet proxy cadence")
+    num, den = rate
+    rows = json.loads(stdout)["packets"]
+    if not isinstance(rows, list) or not 0 < len(rows) <= 2048:
+        raise ValueError("Packet proxy exceeded bound")
+    selected = []
+    for row in rows:
+        point, size = row["pts_time"], row["size"]
+        if (not isinstance(point, str) or len(point) > 40 or not isinstance(size, str)
+                or not 0 < len(size) <= 8 or not size.isascii() or not size.isdecimal()):
+            raise ValueError("Invalid packet proxy data")
+        point, size = Decimal(point), int(size)
+        if not point.is_finite() or not 0 < size <= 32 * _MIB:
+            raise ValueError("Invalid packet proxy data")
+        if offset <= point < offset + _SAMPLE_SECONDS:
+            selected.append((point, size))
+    selected.sort()
+    if len(selected) != _SAMPLE_SECONDS * fps:
+        raise ValueError("Incomplete packet proxy window")
+    first = selected[0][0]
+    if first - offset > Decimal(den) / num + Decimal(".001"):
+        raise ValueError("Incomplete packet proxy start")
+    if any(abs(point - first - Decimal(i) * den / num) > Decimal(".001")
+           for i, (point, _) in enumerate(selected)):
+        raise ValueError("Unverified packet proxy cadence")
+    return sum(size for _, size in selected)
+
+
+async def _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner):
+    """Cheap seek-only packet proxy orders existing samples, never admits a codec.
+
+    A missing, damaged or unqualified packet window keeps the original order.
+    The fixed-duration, zero-origin scope avoids confusing seek positions with
+    absolute packet PTS on delayed or nonzero-origin sources.
+    """
+    fmt = profile.get("format")
+    if (duration < 45 or video_start != 0 or not isinstance(fmt, dict)
+            or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
+        return offsets
+    values = {}
+    try:
+        for offset in offsets:
+            argv = [
+                "ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+                "-select_streams", "V:0", "-read_intervals", f"{offset}%{offset + 5}",
+                "-show_packets", "-show_entries", "packet=pts_time,size", "-of", "json", "-i", str(path),
+            ]
+            stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=2.0, max_stdout=131072)
+            values[offset] = _packet_window_bytes(stdout, offset, recipe["fps"], recipe.get("cadence_rate"))
+    except (OSError, RuntimeError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError):
+        return offsets
+    median = sorted(values.values())[len(offsets) // 2]
+    # Most different from the median first; stable order on ties. All original
+    # offsets remain candidates and the strict quality/size gates are unchanged.
+    return sorted(offsets, key=lambda offset: -abs(values[offset] - median))
+
+
 def _encode_argv(source, output, recipe, *, av1):
     fps = recipe["fps"]
     argv = [
@@ -215,10 +276,12 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     started = time.monotonic()
     findings = []
     recipe = None
+    packet_ordered = False
 
     def result(status, reason):
         return {"status": status, "reason": reason, "recipe": recipe,
-                "findings": findings, "probe_wall_seconds": time.monotonic() - started}
+                "findings": findings, "probe_wall_seconds": time.monotonic() - started,
+                "packet_ordered": packet_ordered}
 
     def net_projection(duration):
         # The minimum observed saving cannot rise as more samples arrive;
@@ -251,7 +314,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         async with get_media_tool_semaphore(), asyncio.timeout(90), temporary_directory(
             dir=work_dir, prefix="av1-preview-",
         ) as root:
-            for index, relative in enumerate(offsets, start=1):
+            ordered = await _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner)
+            packet_ordered = ordered != offsets
+            for index, relative in enumerate(ordered, start=1):
                 if on_status:
                     await on_status(f"Testing adaptive AV1 preview window {index}/3…")
                 async with temporary_directory(dir=root, prefix="window-") as scratch:
@@ -347,6 +412,8 @@ def format_av1_adaptive_preview(report):
         if recipe.get("cadence_rate"):
             num, den = recipe["cadence_rate"]
             lines.append(f"Exact sample cadence: {int(num)}/{int(den)} fps.")
+    if report.get("packet_ordered"):
+        lines.append("Packet-size variation was used only to prioritize sample order.")
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

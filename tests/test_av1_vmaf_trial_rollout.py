@@ -7,7 +7,13 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from bot.utils import telemetry
-from bot.utils.av1_trial import TRIAL_FLOOR, TRIAL_NAME, TRIAL_TEMPLATE
+from bot.utils.av1_trial import (
+    TRIAL_FLOOR,
+    TRIAL_LOW_WORKERS_NAME,
+    TRIAL_LOW_WORKERS_TEMPLATE,
+    TRIAL_NAME,
+    TRIAL_TEMPLATE,
+)
 from bot.utils.preset_utils import BUILTIN_PRESETS
 from bot.workers.auto import transcode_encode_exec as execution
 from bot.workers.downloaders import dl_helpers
@@ -85,8 +91,11 @@ async def test_unknown_final_recipe_never_launches(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch):
-    job = ctx()
+@pytest.mark.parametrize("name,template", [(TRIAL_NAME, TRIAL_TEMPLATE),
+    (TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE)])
+async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch, name, template):
+    job = ctx(name=name, template=template)
+    command = shlex.split(template.format("neutral.mkv", "out.mkv"))
     job.decisions["av1_trial_choice"] = "av1"
     samples = []
     def memory(**kwargs):
@@ -106,8 +115,8 @@ async def test_trial_prefetch_hold_even_with_initial_headroom(monkeypatch):
     monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
     info = Mock()
     monkeypatch.setattr(execution.tc.LOGS, "info", info)
-    async with execution._admit_measured_av1(job, argv(), HD) as admitted:
-        assert admitted == argv() and held == ["q"]
+    async with execution._admit_measured_av1(job, command, HD) as admitted:
+        assert admitted == command and held == ["q"]
         assert job.decisions["av1_trial_memory"] == {
             "available_bytes": TRIAL_FLOOR + 1024**2,
             "required_bytes": TRIAL_FLOOR,
@@ -136,8 +145,11 @@ async def test_early_selection_before_decisions_initialized(name, eligible):
 
 
 @pytest.mark.asyncio
-async def test_trial_low_headroom_clears_stale_admission(monkeypatch):
-    job = ctx()
+@pytest.mark.parametrize("name,template", [(TRIAL_NAME, TRIAL_TEMPLATE),
+    (TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE)])
+async def test_trial_low_headroom_clears_stale_admission(monkeypatch, name, template):
+    job = ctx(name=name, template=template)
+    command = shlex.split(template.format("neutral.mkv", "out.mkv"))
     job.decisions.update(av1_trial_choice="av1", av1_trial_memory={"available_bytes": TRIAL_FLOOR})
     calls = []
 
@@ -158,7 +170,74 @@ async def test_trial_low_headroom_clears_stale_admission(monkeypatch):
     monkeypatch.setattr(dl_helpers, "hold_background_prefetch", hold)
     info = Mock()
     monkeypatch.setattr(execution.tc.LOGS, "info", info)
-    async with execution._admit_measured_av1(job, argv(), HD) as admitted:
+    async with execution._admit_measured_av1(job, command, HD) as admitted:
         assert admitted is None and "av1_trial_memory" not in job.decisions
     deferred.assert_awaited_once_with(job, TRIAL_FLOOR - 1, TRIAL_FLOOR)
     info.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source,ladder,eligible", [(HD, False, True),
+    (dict(HD, r_frame_rate="60/1", avg_frame_rate="30/1"), False, False),
+    (dict(HD, vcodec="hevc"), False, False), (HD, True, False)])
+async def test_low_workers_variant_source_selection(source, ladder, eligible):
+    assert BUILTIN_PRESETS[TRIAL_LOW_WORKERS_NAME]["command"] == TRIAL_LOW_WORKERS_TEMPLATE
+    assert BUILTIN_PRESETS[TRIAL_NAME]["command"] == TRIAL_TEMPLATE
+    job = ctx(name=TRIAL_LOW_WORKERS_NAME, template=TRIAL_LOW_WORKERS_TEMPLATE)
+    job._qmeta_job = {"ladder": [720, 480]} if ladder else {}
+    await execution._select_vmaf_trial_template(job, AsyncMock(return_value=source))
+    assert job.decisions["av1_trial_choice"] == ("av1" if eligible else "hevc")
+    assert job.nani == (TRIAL_LOW_WORKERS_TEMPLATE if eligible else BUILTIN_PRESETS["hevc720_railway"]["command"])
+
+
+@pytest.mark.asyncio
+async def test_low_workers_variant_final_guard(monkeypatch):
+    job = ctx(name=TRIAL_LOW_WORKERS_NAME, template=TRIAL_LOW_WORKERS_TEMPLATE)
+    job.decisions["av1_trial_choice"] = "av1"
+    exact = shlex.split(TRIAL_LOW_WORKERS_TEMPLATE.format("neutral.mkv", "out.mkv"))
+    governor = Mock(side_effect=lambda cmd, **kwargs: (cmd, None))
+    monkeypatch.setattr(execution.tc, "apply_cgroup_tune", governor)
+    assert await execution._ensure_vmaf_trial_command(job, exact, HD) == exact
+    governor.assert_not_called()
+    changed = exact.copy()
+    changed[changed.index("-filter_threads") + 1] = "2"
+    result = await execution._ensure_vmaf_trial_command(job, changed, HD)
+    assert result[result.index("-c:v") + 1] == "libx265"
+    assert job.decisions["av1_trial_choice"] == "hevc"
+    governor.assert_called_once()
+
+
+def test_low_workers_variant_survives_balanced_cgroup_bounds(monkeypatch):
+    from bot.utils import encode_ram_governor
+    from bot.utils.av1_admission import measured_scaled_av1_floor
+    from bot.workers.encoders.encode_cmd import apply_cgroup_tune
+
+    monkeypatch.setattr(encode_ram_governor, "cooldown", lambda: False)
+    mib = 1024**2
+    memory = {
+        "source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+        "effective_limit_bytes": 1024 * mib, "available_bytes": 600 * mib,
+        "pct": 41.0, "stat": {"anon": 300 * mib, "file": 80 * mib},
+        "psi": {"some": {"avg10": 0.0}, "full": {"avg10": 0.0}},
+    }
+
+    def tuned(template):
+        command = shlex.split(template.format("neutral.mkv", "out.mkv"))
+        result, _ = apply_cgroup_tune(
+            command, src_width=1920, src_height=1080, src_codec="h264",
+            src_fps=30.0, pix_fmt="yuv420p", bit_depth=8, memory=memory,
+            cgroup_mem_bytes=1024 * mib, cgroup_vcpus=2.0,
+        )
+        return result
+
+    low = tuned(TRIAL_LOW_WORKERS_TEMPLATE)
+    assert low[low.index("-threads:v") + 1] == "1"
+    assert low[low.index("-filter_threads") + 1] == "1"
+    assert measured_scaled_av1_floor(low, HD) == TRIAL_FLOOR
+
+    # At this budget the original command is constrained to a mixed pair;
+    # do not newly qualify that unmeasured combination.
+    original = tuned(TRIAL_TEMPLATE)
+    assert original[original.index("-threads:v") + 1] == "2"
+    assert original[original.index("-filter_threads") + 1] == "1"
+    assert measured_scaled_av1_floor(original, HD) is None

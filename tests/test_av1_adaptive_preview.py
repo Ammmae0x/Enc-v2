@@ -1,5 +1,6 @@
 """Report-only adaptive preview: conservative qualification and cleanup."""
 import asyncio
+from decimal import Decimal
 from pathlib import Path
 import shutil
 import subprocess
@@ -194,3 +195,55 @@ def test_portrait_projection_is_exact_and_prefilter_only():
     assert preview._preview_source_shape(dict(src, width=1078)) == (None, False)
     assert preview._preview_source_shape(dict(src, width=1080.0)) == (None, False)
     assert preview._preview_source_shape(dict(src, video_streams=[{"sample_aspect_ratio": "4:3"}])) == (None, False)
+
+
+@pytest.mark.parametrize("nominal", [24, 30, 60])
+def test_exact_rational_cadence_requires_matching_metadata(nominal):
+    value = nominal * 1000 / 1001
+    rate = f"{nominal * 1000}/1001"
+    src = profile(fps=value, r_frame_rate=rate, avg_frame_rate=rate)
+    recipe = preview.preview_recipe(src)
+    assert recipe["fps"] == nominal and recipe["cadence_rate"] == (nominal * 1000, 1001)
+    assert preview.preview_recipe(dict(src, avg_frame_rate=f"{nominal}/1")) is None
+    assert preview.preview_recipe(dict(src, r_frame_rate=None)) is None
+    if nominal == 30:
+        for width, height in ((1920, 1080), (1080, 1920)):
+            hd = dict(src, width=width, height=height, vcodec="h264", pix_fmt="yuv420p")
+            assert preview.preview_recipe(hd)["cadence_rate"] == (30000, 1001)
+            assert preview.preview_recipe(hd)["prefiltered"]
+    for av1 in (True, False):
+        argv = preview._encode_argv("sample", "result", recipe, av1=av1)
+        assert argv[argv.index("-fps_mode") + 1] == "passthrough"
+        assert argv[argv.index("-enc_time_base") + 1] == "demux"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("irregular", [False, True])
+async def test_real_fractional_cadence_witness(monkeypatch, tmp_path, irregular):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and FFprobe required")
+    src = tmp_path / "source.mkv"
+    sample = tmp_path / "sample.mkv"
+    filt = "settb=1/1000"
+    if irregular:
+        filt += ",setpts='PTS+if(eq(mod(N,4),1),7,0)'"
+    args = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=60000/1001:d=6",
+            "-vf", filt, "-fps_mode", "passthrough", "-enc_time_base", "1/1000",
+            "-c:v", "ffv1", "-threads", "1", "-an", str(src)]
+    await asyncio.to_thread(subprocess.run, args, check=True, timeout=20, capture_output=True)
+    argv = preview._extract_argv(src, sample, "yuv420p", 1.0)
+    await asyncio.to_thread(subprocess.run, argv, check=True, timeout=20, capture_output=True)
+
+    async def bounded(argv, *_args, **_kwargs):
+        result = await asyncio.to_thread(subprocess.run, argv, check=True, timeout=15, capture_output=True, text=True)
+        assert not result.stderr
+        return result.stdout, 0.1
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    if irregular:
+        with pytest.raises(RuntimeError, match="sample witness failed"):
+            await preview._sample_witness(sample, AsyncMock(), 60, cadence_rate=(60000, 1001))
+    else:
+        _, pts = await preview._sample_witness(sample, AsyncMock(), 60, cadence_rate=(60000, 1001))
+        assert len(pts) == 240
+        assert all(abs(p - Decimal(i) * 1001 / 60000) <= Decimal(".001") for i, p in enumerate(pts))

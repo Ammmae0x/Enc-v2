@@ -308,7 +308,8 @@ async def test_scout_does_not_launch_metrics_for_wrong_encoder_precision(tmp_pat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("fps", "cadence", "portrait"), [
-    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True), (30, (30000, 1001), True),
+    (25, None, False), (30, None, False), (30, (30000, 1001), False),
+    (25, None, True), (30, None, True), (30, (30000, 1001), True),
 ])
 @pytest.mark.parametrize("verified,wrong_chroma", [(False, False), (True, True), (True, False)])
 async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monkeypatch, tmp_path,
@@ -372,6 +373,13 @@ def test_verified_portrait_needs_exact_sar_and_measured_clock():
                                       cadence_rate=cadence, verified_h264_stage=True)
     assert not shared_scout_qualified(source, ref, candidate, 30, fractional, fractional[:-1], fractional,
                                       cadence_rate=cadence, verified_h264_stage=True)
+    p25 = pts(25)
+    assert shared_scout_qualified(source, ref, candidate, 25, p25, p25, p25, verified_h264_stage=True)
+    assert not shared_scout_qualified(source, ref, candidate, 25, p25, p25[:-1], p25, verified_h264_stage=True)
+    assert not shared_scout_qualified(source, ref, candidate, 25, p25, p25, p25)
+    ffv1 = dict(source, vcodec="ffv1")
+    assert not shared_scout_qualified(ffv1, ref, candidate, 25, p25, p25, p25)
+
 
 
 @pytest.mark.parametrize("limit", [64 * 1024, 1024 * 1024])

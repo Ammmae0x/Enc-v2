@@ -142,6 +142,8 @@ class UploadResult:
     # Errors & Diagnostics
     error: str | None = None
     retryable: bool = False
+    # Exact Telegram file identity restored from a confirmed durable receipt.
+    output_file_unique_id: str | None = None
 
 
 @dataclass
@@ -281,6 +283,7 @@ async def upload_to_all(
                     part_count=receipt.get("part_count", 1),
                     message_ids=tuple(receipt.get("message_ids") or ()),
                     video_id=receipt.get("video_id"), slug=receipt.get("slug"),
+                    output_file_unique_id=receipt.get("output_file_unique_id") if destination == "telegram" else None,
                 ))
                 skip_set.add(destination)
     if want_tg and "telegram" in skip_set:

@@ -8,6 +8,7 @@ from bot.utils.av1_trial import (
     build_reference_hevc_fallback,
     is_trial_template,
     source_qualifies,
+    trial_source_rejection_detail,
 )
 from bot.utils.av1_admission import measured_scaled_av1_floor
 
@@ -41,6 +42,30 @@ class TestTrialPolicy(unittest.TestCase):
         for nominal in ("30/1", "30000/1001", "0/0", None, "N/A"):
             with self.subTest(nominal=nominal):
                 self.assertTrue(source_qualifies(dict(HD, r_frame_rate=nominal)))
+
+    def test_rejection_detail_is_bounded_and_does_not_admit(self):
+        controls = [
+            (None, "profile_unavailable"),
+            (dict(HD, width=1280, height=720), "geometry"),
+            (dict(HD, vcodec="hevc"), "codec"),
+            (dict(HD, bit_depth=10), "pixel_format_or_depth"),
+            (dict(HD, fps=24.0), "frame_rate"),
+            (dict(HD, fps=30.0, avg_frame_rate="30/1", r_frame_rate="60/1"), "nominal_frame_rate"),
+            (dict(HD, fps=30.0, r_frame_rate="60000/1001"), "nominal_frame_rate"),
+            (dict(HD, fps=float("nan")), "frame_rate"),
+            (dict(HD, rotation=90), "rotation"),
+            (dict(HD, color_transfer="smpte2084"), "hdr"),
+            (dict(HD, interlaced=True), "field_order"),
+            (dict(HD, field_order="tt"), "field_order"),
+            (dict(HD, vcodec="private-source-id"), "codec"),
+        ]
+        for profile, detail in controls:
+            with self.subTest(detail=detail):
+                self.assertFalse(source_qualifies(profile))
+                self.assertEqual(trial_source_rejection_detail(profile), detail)
+        # This helper is not an admission predicate and never replaces the gate.
+        self.assertTrue(source_qualifies(HD))
+        self.assertEqual(trial_source_rejection_detail(HD), "stream_layout_or_recipe")
 
     def test_late_hevc_conversion_preserves_maps_and_filters(self):
         original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))

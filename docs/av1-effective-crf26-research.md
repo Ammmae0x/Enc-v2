@@ -922,3 +922,20 @@ Repeat the same mirrored two-versus-one libvmaf worker experiment on the indepen
 | 60s motion AV1 | 4.833/4.621 ; 251644 | 6.630/6.214 ; 189684 |
 
 Sum of four within-case wall medians 17.960→25.084 s (+39.67%), maximum child 251644→190704 KiB (−59.51 MiB). This replicates the ~59 MiB child memory saving without changing any strict metric or frame across two source families. One worker takes longer; retain two when safely affordable and consider a one-worker *memory-constrained* evaluation mode only if independently measured raw headroom and net benefit justify it. There is no current production VMAF sample gate. No change to encoding, user quality thresholds, or Railway.
+
+### Reproducible bounded metric-worker research tool
+
+Added `docs/research/research_av1_metric_threads.py` and independent stdlib unit tests. The CLI requires explicit local neutral **four-second MKV** source and encoded fixture hashes, both FFmpeg/ffprobe hashes, 24/30fps, exact measured 1080p→720p 10-bit geometry, a known scale-only/denoise filter, a two-CPU affinity, and bounded scratch. It independently verifies full decoded cadence and actual output mux timebase before all four sequential mirrored metric evaluations, requires every contiguous frame and finite numeric VMAF/float_ssim/PSNR-Y, and reports exact equivalence plus time/CPU/peak memory. No bot imports, network, production admission or deployment.
+
+```sh
+cd docs/research
+python3 research_av1_metric_threads.py \
+  --source /path/to/neutral-4s.mkv --source-sha256 SOURCE_SHA256 \
+  --encoded /path/to/encoded-4s.mkv --encoded-sha256 ENCODED_SHA256 \
+  --ffmpeg /path/to/ffmpeg --ffmpeg-sha256 FFMPEG_SHA256 \
+  --ffprobe /path/to/ffprobe --ffprobe-sha256 FFPROBE_SHA256 \
+  --fps 30 --filter scale --temp-root /dev/shm
+python3 -m unittest -q test_research_av1_metric_threads
+```
+
+All six new unit cases and all **49** combined offline research tests passed locally. Fresh independently generated 4s 1080p30 H.264 testsrc2→canonical trial AV1 CLI integration completed: all120 source-aligned frames, exact all metrics; two-worker median 4.536s (max250144 KiB) vs one-worker 6.2405s (max188212 KiB), −60.48 MiB child peak, slower wall. Tool reports `runtime_admission=false` regardless of equivalence. The native metric shortcuts remain rejected; this tool preserves the full defined fidelity metrics and makes the measured resource tradeoff reproducible for explicit neutral inputs only.

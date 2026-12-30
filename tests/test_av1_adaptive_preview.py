@@ -178,7 +178,7 @@ async def test_nonpositive_projected_net_stops_remaining_preview_windows(monkeyp
     # Do not patch the global time module used by asyncio; substitute only
     # the preview's module binding. First-window best possible projection is
     # 0.004 seconds, so 1 second elapsed is enough to disprove a positive net.
-    clock = SimpleNamespace(monotonic=Mock(side_effect=[0.0, before_scout, 1.0, 1.0]))
+    clock = SimpleNamespace(monotonic=Mock(side_effect=[0.0, 0.0, before_scout, 1.0, 1.0]))
     monkeypatch.setattr(preview, "time", clock)
     report = await preview.run_av1_adaptive_preview(
         source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile(duration=16)),
@@ -330,3 +330,28 @@ async def test_full_preview_gates_all_samples_without_admitting(monkeypatch, tmp
     assert len(report["findings"]) == count
     assert not list(workspace.iterdir())
     assert "active encoder and preset were not changed" in preview.format_av1_adaptive_preview(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("full", [False, True])
+async def test_busy_media_tool_cannot_extend_preview_deadline(monkeypatch, tmp_path, full):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    semaphore = asyncio.Semaphore(0)
+    from bot.utils import sample_utils
+
+    monkeypatch.setattr(sample_utils, "get_media_tool_semaphore", lambda: semaphore)
+    monkeypatch.setattr(preview, "_QUICK_PREVIEW_TIMEOUT_SECONDS", .025)
+    monkeypatch.setattr(preview, "_FULL_PREVIEW_TIMEOUT_SECONDS", .025)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    runner = AsyncMock()
+    async with asyncio.timeout(1):
+        result = await preview.run_av1_adaptive_preview(
+            source, workspace, runner=runner, probe_profile=AsyncMock(return_value=profile()), full=full,
+        )
+    assert (result["status"], result["reason"]) == ("inconclusive", "preview_deadline")
+    runner.assert_not_awaited()
+    assert semaphore.locked()
+    assert not list(workspace.glob("av1-preview-*"))
+    assert not result["findings"]

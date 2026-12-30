@@ -27,3 +27,5 @@ Still **reject for production expansion**: 17/30 VMAF windows are lower,
 all 30 Cr PSNR windows are lower, and 109 frames lose more than 2 VMAF.
 Average VMAF and SSIM gains alone cannot override local fidelity losses.
 This is a synthetic local measurement, not a Railway runtime observation.
+
+Follow-up: [per-frame phase distribution and temporal QP compression measurements](av1-25fps-phase-quality.md).

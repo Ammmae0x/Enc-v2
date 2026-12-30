@@ -690,7 +690,7 @@ async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypat
 
     def witness_text(changed=False, missing=False):
         rows = ["#hash: SHA256", "#tb 0: 1/1000", "#media_type 0: video",
-                "#codec_id 0: rawvideo", f"#dimensions 0: {width}x720", f"#sar 0: {sar}"]
+                "#codec_id 0: rawvideo", f"#dimensions 0: {width}x720", f"#sar 0: {sar.replace(':', '/')}"]
         for i in range(fps * 4 - (1 if missing else 0)):
             pts = round(i * 1000 * den / num)
             digest = ("b" if changed and i == 57 else "a") * 64

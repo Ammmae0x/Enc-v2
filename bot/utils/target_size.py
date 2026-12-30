@@ -249,13 +249,11 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
 
 
 def _extract_vcodec_token(args: list[str]) -> str:
-    low_args = [str(x).strip().lower() for x in args]
-    for i, tok in enumerate(low_args):
-        if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and i + 1 < len(low_args):
-            return low_args[i + 1]
-        if any(tok.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
-            return tok.split("=", 1)[1].strip()
-    return ""
+    from bot.utils.video_filters import _detect_cmd_video_target
+
+    # Ignore input decoder flags; the last matching output codec is
+    # authoritative, including a final generic copy override.
+    return _detect_cmd_video_target(args)[0]
 
 
 def _detect_crf_bounds(enc_args: list[str]) -> tuple[float, float, float, float]:
@@ -530,15 +528,16 @@ def _extract_numeric_crf(cmd: Any) -> tuple[str, float] | None:
     from bot.workers.encoders.encode import _cmd_tokens
 
     tokens = _cmd_tokens(cmd)
+    output_start = max((i + 2 for i, tok in enumerate(tokens[:-1]) if tok == "-i"), default=0)
     if _extract_vcodec_token(tokens) == "libsvtav1":
         try:
-            nested = svt_nested_crf(tokens)
+            nested = svt_nested_crf(tokens[output_start:])
         except ValueError:
             # Do not nudge an ambiguous custom quality configuration.
             return None
         if nested is not None:
             return "-crf", nested
-    for idx, tok in enumerate(tokens):
+    for idx, tok in enumerate(tokens[output_start:], start=output_start):
         low = str(tok).strip().lower()
         if low in _ACRF_RC_FLAGS and idx + 1 < len(tokens):
             try:
@@ -575,10 +574,11 @@ def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
     if isinstance(cmd, (list, tuple)):
         tokens = [str(t) for t in cmd]
         vcodec = _extract_vcodec_token(tokens)
+        output_start = max((i + 2 for i, tok in enumerate(tokens[:-1]) if tok == "-i"), default=0)
         if vcodec == "libsvtav1":
-            nested = rewrite_svt_nested_crf(tokens, new_crf)
+            nested = rewrite_svt_nested_crf(tokens[output_start:], new_crf)
             if nested is not None:
-                return nested
+                return tokens[:output_start] + nested
         supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
             hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
         )
@@ -587,7 +587,7 @@ def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
             crf_str = f"{round(crf_f, 1):g}"
         else:
             crf_str = str(int(math.ceil(crf_f)))
-        for idx, tok in enumerate(tokens):
+        for idx, tok in enumerate(tokens[output_start:], start=output_start):
             if str(tok).strip().lower() in _ACRF_RC_FLAGS and idx + 1 < len(tokens):
                 tokens[idx + 1] = crf_str
                 return tokens

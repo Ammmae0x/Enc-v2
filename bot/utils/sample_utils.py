@@ -1249,6 +1249,7 @@ def _sanitize_crftest_vf(vf_raw: str) -> str:
 
 def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     """Extract codec, preset, pix_fmt, safe -vf filters, and rate-control flag style from an FFmpeg template."""
+    from bot.utils.video_filters import _detect_cmd_video_target
     from bot.workers.encoders.encode import (
         map_preset_for_sw_codec,
         sanitize_ffmpeg_template,
@@ -1293,6 +1294,11 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
                     thread_caps[kind] = min(thread_caps.get(kind, cap), cap)
             i += 2
             continue
+        # Codec/preset/quality options before the final input do not
+        # describe its output encoder. Keep decoder-thread caps above.
+        if last_input >= 0 and i <= last_input + 1:
+            i += 1
+            continue
         if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
             vcodec = nxt
             i += 2
@@ -1324,12 +1330,16 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
             continue
         i += 1
 
+    output_codec, output_pix_fmt, _ = _detect_cmd_video_target(tokens)
+    vcodec = output_codec or vcodec
+    pix_fmt = output_pix_fmt or pix_fmt
     if "svtav1" in vcodec.lower():
         preset = map_preset_for_sw_codec(vcodec, preset if explicit_preset else "8")
         # The nested dictionary may override an external quality option.
         # Inspect the complete template so unsupported per-stream or
         # duplicate dictionaries cannot silently produce misleading tests.
-        if svt_nested_crf(tokens) is not None:
+        output_start = last_input + 2 if last_input >= 0 else 0
+        if svt_nested_crf(tokens[output_start:]) is not None:
             rc_flag = "-crf"
 
     if any(tag in vcodec.lower() for tag in ("_nvenc", "_qsv", "_amf", "_vaapi")) and rc_flag == "-crf":
@@ -1364,8 +1374,9 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
         return src
     crf_f = float(new_crf)
     low_src = src.lower()
-    vcodec_m = re.search(r"(?:^|\s)-(?:c:v(?::0)?|codec:v(?::0)?|vcodec)(?:\s+|=)(\S+)", low_src)
-    vcodec = vcodec_m.group(1) if vcodec_m else ""
+    from bot.utils.video_filters import _detect_cmd_video_target
+
+    vcodec, _, _ = _detect_cmd_video_target(src)
     supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
         hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
     )
@@ -1393,11 +1404,12 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
 
     if "libsvtav1" in vcodec:
         tokens = shlex.split(src, posix=True)
-        nested = rewrite_svt_nested_crf(tokens, crf_f)
+        output_start = max((i + 2 for i, tok in enumerate(tokens[:-1]) if tok == "-i"), default=0)
+        nested = rewrite_svt_nested_crf(tokens[output_start:], crf_f)
         if nested is not None:
             # An explicit SVT dictionary is authoritative. Keep its
-            # option order and any original wrapper flag untouched.
-            return " ".join(shlex.quote(tok) if tok != "{}" else '"{}"' for tok in nested)
+            # option order, input args and original wrapper untouched.
+            return " ".join(shlex.quote(tok) if tok != "{}" else '"{}"' for tok in tokens[:output_start] + nested)
 
     pattern = re.compile(r"(-(?:crf|cq|qp|global_quality)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
     if pattern.search(src):

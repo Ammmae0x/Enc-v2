@@ -353,6 +353,54 @@ async def test_progress_updater_throttling():
     assert edit_count == 2
 
 
+
+@pytest.mark.asyncio
+async def test_progress_milestones_use_current_position_and_speed():
+    encoder = Encoder("fresh_milestone", duration=100.0)
+    encoder.process = MagicMock(returncode=None)
+    encoder.event = MagicMock()
+    encoder._progress_interval = 1.0
+    state = encoder._progress_state
+    ticks = 0
+
+    async def mock_sleep(_interval):
+        nonlocal ticks
+        ticks += 1
+        if ticks == 1:
+            state.out_time_us = 25_000_000
+            state.speed_factor = 1.0
+            state.speed_str = "1x"
+        elif ticks == 2:
+            state.out_time_us = 50_000_000
+            state.speed_factor = 2.0
+            state.speed_str = "2x"
+        else:
+            encoder.process.returncode = 0
+
+    async def mock_to_thread(func):
+        # Simulate FFmpeg progress while formatting the Telegram messages.
+        if ticks == 2:
+            state.out_time_us = 75_000_000
+            state.speed_factor = 3.0
+            state.speed_str = "3x"
+        return func()
+
+    with patch("asyncio.sleep", side_effect=mock_sleep), \
+         patch("asyncio.to_thread", side_effect=mock_to_thread), \
+         patch.object(encoder, "_format_progress_messages", return_value=("progress", "")), \
+         patch("bot.workers.encoders.encode._bot.anomaly_alerts_enabled", False, create=True), \
+         patch("bot.workers.encoders.encode.tg_gate.safe_edit_message", new_callable=AsyncMock, return_value=None), \
+         patch("bot.workers.encoders.encode.LOGS.info") as info:
+        await encoder._progress_updater()
+
+    milestones = [call.args[0] for call in info.call_args_list if "[Encoder] Milestone" in call.args[0]]
+    assert milestones == [
+        "[Encoder] Milestone 25% | enc_id=fresh_milestone | eta=00:01:15 | speed=1x",
+        "[Encoder] Milestone 50% | enc_id=fresh_milestone | eta=00:00:08 | speed=3x",
+        "[Encoder] Milestone 75% | enc_id=fresh_milestone | eta=00:00:08 | speed=3x",
+    ]
+
+
 # ============================================================================
 # 6. ACTIVE ENCODER REGISTRY & STATS SUMMARY
 # ============================================================================

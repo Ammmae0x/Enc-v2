@@ -1133,6 +1133,12 @@ class Encoder:
 
                 event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
 
+                # Progress may advance during both awaits. Read the position
+                # again so the milestone and ETA use the current speed.
+                state = self._progress_state
+                duration = self._total_duration
+                processed_s = state.get_processed_seconds()
+                pct_val = (processed_s / duration) * 100.0 if (duration and duration > 0) else None
                 elapsed_s = self._get_active_elapsed_seconds()
                 eta_sec = self._compute_eta_seconds(processed_s, elapsed_s)
                 eta_str = stdr(eta_sec) if eta_sec is not None else "N/A"

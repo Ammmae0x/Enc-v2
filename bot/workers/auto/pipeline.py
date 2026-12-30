@@ -1054,6 +1054,7 @@ class UploadPipelineManager:
                     and ctx.dl_to_clean
                     and os.path.abspath(ctx.out) == os.path.abspath(ctx.dl_to_clean)
                 )
+                from bot.utils.history_utils import telegram_delivered_output_uid
                 from bot.utils.quarantine_utils import record_success
                 from bot.utils.webhook_utils import emit
                 from bot.workers.uploaders.coordinator import make_delivery_receipt
@@ -1073,6 +1074,7 @@ class UploadPipelineManager:
                     up_seconds=max(0.0, eut - sut),
                     height=ctx.rec_height,
                     file_unique_id=ctx.rec_uid,
+                    output_file_unique_id=telegram_delivered_output_uid(tg_result),
                     delivery_receipt=make_delivery_receipt(
                         ctx.variant_fp, tg_result, ctx.target_chat_id, saved_bytes=org_s,
                         encode_sec=ctx.encode_s, caption=ctx.caption, parse_mode=ctx.caption_parse_mode,

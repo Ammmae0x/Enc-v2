@@ -200,7 +200,7 @@ async def crftest_cmd(event, args, client):
     Flags / Arguments:
       [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
-      adaptive [local path]      Report-only AV1 candidate scout on a local video
+      adaptive [--full] [local path]  Report-only AV1 scout; optional full sampled metrics
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder speed temporarily
@@ -226,6 +226,9 @@ async def crftest_cmd(event, args, client):
             pos = shlex.split(preview_tokens[1]) if len(preview_tokens) > 1 else []
         except ValueError:
             return await facade.reply_message(event, "`Invalid adaptive preview argument.`")
+        full = bool(pos and pos[0] == "--full")
+        if full:
+            pos = pos[1:]
         work_dir = facade.os.path.join("temp", f"av1prev_{facade.uuid.uuid4().hex[:10]}")
         download_obj = None
         status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing report-only AV1 adaptive preview…`")
@@ -239,7 +242,7 @@ async def crftest_cmd(event, args, client):
             async def _adaptive_status(text: str):
                 await facade.edit_message(status_msg, text)
 
-            report = await run_av1_adaptive_preview(src, work_dir, on_status=_adaptive_status)
+            report = await run_av1_adaptive_preview(src, work_dir, on_status=_adaptive_status, full=full)
             await facade.edit_message(
                 status_msg,
                 format_av1_adaptive_preview(report),

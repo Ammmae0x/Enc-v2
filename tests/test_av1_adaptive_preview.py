@@ -661,9 +661,12 @@ def test_verified_hd_recipe_preserves_existing_encoder_quality():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("fps", "cadence"), [(25, None), (30, None), (30, (30000, 1001))])
+@pytest.mark.parametrize(("fps", "cadence", "portrait"), [
+    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True),
+])
 @pytest.mark.parametrize("fault", ["none", "pixel", "missing_row", "stage_metadata", "output_metadata", "cancel"])
-async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps, cadence):
+async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault, fps, cadence,
+                                                                      portrait):
     source = tmp_path / "input.mkv"
     source.write_bytes(b"neutral")
     workspace = tmp_path / "work"
@@ -679,14 +682,19 @@ async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypat
     rate = f"{num}/{den}"
     src_profile.update(fps=num / den, r_frame_rate=rate, avg_frame_rate=rate)
     src_profile["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
+    width = 406 if portrait else 1280
+    sar = "405:406" if portrait else "1:1"
+    if portrait:
+        src_profile.update(width=1080, height=1920)
+        src_profile["video_streams"][0].update(width=1080, height=1920)
 
     def witness_text(changed=False, missing=False):
         rows = ["#hash: SHA256", "#tb 0: 1/1000", "#media_type 0: video",
-                "#codec_id 0: rawvideo", "#dimensions 0: 1280x720", "#sar 0: 1/1"]
+                "#codec_id 0: rawvideo", f"#dimensions 0: {width}x720", f"#sar 0: {sar}"]
         for i in range(fps * 4 - (1 if missing else 0)):
             pts = round(i * 1000 * den / num)
             digest = ("b" if changed and i == 57 else "a") * 64
-            rows.append(f"0, {pts}, {pts}, {round(1000 * den / num)}, 2764800, {digest}")
+            rows.append(f"0, {pts}, {pts}, {round(1000 * den / num)}, {width * 720 * 3}, {digest}")
         return "\n".join(rows)
 
     launches = []
@@ -707,11 +715,11 @@ async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypat
         return "", 1.0 if output.name == "candidate.mkv" else 2.0
 
     def sample_profile(codec, chroma):
-        stream = {"width": 1280, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
-                  "field_order": "progressive", "sample_aspect_ratio": "1:1", "color_range": "tv"}
+        stream = {"width": width, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
+                  "field_order": "progressive", "sample_aspect_ratio": sar, "color_range": "tv"}
         if chroma is not None:
             stream["chroma_location"] = chroma
-        return profile(vcodec=codec, video_streams=[stream])
+        return profile(width=width, height=720, vcodec=codec, video_streams=[stream])
 
     async def witness(path, *_args, **_kw):
         if Path(path).name == "source.mkv":
@@ -817,3 +825,16 @@ def test_verified_hd_fractional_recipe_preserves_exact_timestamps():
         argv = preview._encode_argv("source", "result", recipe, av1=av1)
         assert argv[argv.index("-fps_mode") + 1] == "passthrough"
         assert argv[argv.index("-enc_time_base") + 1] == "demux"
+
+
+def test_verified_portrait_recipe_keeps_unmeasured_fractional_route_on_ffv1():
+    source = verified_hd_source()
+    source.update(width=1080, height=1920)
+    source["video_streams"][0].update(width=1080, height=1920)
+    recipe = preview.preview_recipe(source)
+    assert recipe["verified_h264_stage"] and recipe["prefiltered"] and recipe["gop"] == 120
+    rate = "30000/1001"
+    source.update(fps=30000 / 1001, r_frame_rate=rate, avg_frame_rate=rate)
+    source["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
+    recipe = preview.preview_recipe(source)
+    assert recipe["prefiltered"] and not recipe.get("verified_h264_stage")

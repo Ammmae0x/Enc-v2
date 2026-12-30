@@ -28,10 +28,13 @@ def argv():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source,ladder,eligible", [(HD, False, True),
-    (dict(HD, vcodec="hevc"), False, False), (None, False, False),
-    (HD, True, False)])
-async def test_source_selection_before_encode(source, ladder, eligible):
+@pytest.mark.parametrize("source,ladder,eligible,detail", [(HD, False, True, None),
+    (dict(HD, vcodec="hevc"), False, False, "codec"),
+    (dict(HD, r_frame_rate="60/1", avg_frame_rate="30/1"), False, False, "nominal_frame_rate"),
+    (None, False, False, "profile_unavailable"), (HD, True, False, "ladder")])
+async def test_source_selection_before_encode(source, ladder, eligible, detail, monkeypatch):
+    info = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", info)
     job = ctx()
     job._pre_cmd = None
     job._qmeta_job = {"ladder": [720, 480]} if ladder else {}
@@ -42,6 +45,10 @@ async def test_source_selection_before_encode(source, ladder, eligible):
     assert job._pre_cmd == (None if eligible else job.nani)
     if ladder:
         probe.assert_not_awaited()
+    if eligible:
+        info.assert_not_called()
+    else:
+        info.assert_called_once_with("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s", detail)
 
 
 @pytest.mark.asyncio

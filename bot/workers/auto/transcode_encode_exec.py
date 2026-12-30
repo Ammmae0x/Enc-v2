@@ -353,7 +353,8 @@ async def _admit_av1_quality_candidate(ctx, args, profile):
 async def _select_vmaf_trial_template(ctx, probe_media_profile):
     """Resolve a built-in trial to its reference before calculating job identity."""
     from bot.utils.av1_trial import (
-        is_trial_template, source_qualifies, trial_source_geometry_class, trial_source_rejection_detail,
+        is_trial_template, source_qualifies, trial_source_geometry_class,
+        trial_source_rejection_detail, trial_source_research_classes,
     )
     from bot.utils.preset_utils import BUILTIN_PRESETS
 
@@ -387,8 +388,12 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
         ctx.decisions.update(choice)
     reason = "ladder" if ladder else trial_source_rejection_detail(profile, requested_trial_template)
     if reason == "geometry":
-        tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s | geometry_class=%s",
-                     reason, trial_source_geometry_class(profile))
+        height_class, rate_class, codec_class = trial_source_research_classes(profile)
+        tc.LOGS.info(
+            "[av1_trial] Using HEVC reference; source is not qualified for the SVT trial"
+            " | reason=%s | geometry_class=%s | height_class=%s | rate_class=%s | codec_class=%s",
+            reason, trial_source_geometry_class(profile), height_class, rate_class, codec_class,
+        )
     else:
         tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s", reason)
     return choice

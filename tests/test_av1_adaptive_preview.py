@@ -355,3 +355,80 @@ async def test_busy_media_tool_cannot_extend_preview_deadline(monkeypatch, tmp_p
     assert semaphore.locked()
     assert not list(workspace.glob("av1-preview-*"))
     assert not result["findings"]
+
+
+def direct_profile(**changes):
+    return profile(format={"start_time": "0.000000"},
+                   video_streams=[{"field_order": "progressive", "sample_aspect_ratio": "1:1"}],
+                   **changes)
+
+
+def test_direct_preview_scope():
+    p = direct_profile()
+    recipe = preview.preview_recipe(p)
+    assert preview._direct_preview_source(p, recipe, 0, 60, False)
+    assert not preview._direct_preview_source(p, recipe, 0, 60, True)
+    assert not preview._direct_preview_source(p, recipe, 1, 60, False)
+    assert not preview._direct_preview_source(p, recipe, 0, 44, False)
+    for changed in (dict(p, format={"start_time": "1"}),
+                    dict(p, video_streams=[]),
+                    dict(p, video_streams=[{"field_order": "unknown", "sample_aspect_ratio": "1:1"}]),
+                    dict(p, pix_fmt="yuv420p"), dict(p, width=854, height=480)):
+        assert not preview._direct_preview_source(changed, recipe, 0, 60, False)
+
+
+@pytest.mark.asyncio
+async def test_direct_witness_absolute_origin(monkeypatch):
+    frames = [{"best_effort_timestamp_time": str(Decimal(i) / 24)} for i in range(120, 264)]
+    stream = {"width": 1280, "height": 720, "codec_name": "hevc", "pix_fmt": "yuv420p10le",
+              "field_order": "progressive", "sample_aspect_ratio": "1:1"}
+    bounded = AsyncMock(return_value=(json.dumps({"streams": [stream], "frames": frames}), 1))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    p, points = await preview._sample_witness("local", AsyncMock(), 24, window_offset=6)
+    assert preview.direct_source_shape(p)
+    assert len(points) == 96 and points[0] == 0
+    assert "6%11" in bounded.await_args.args[0]
+    frames.pop(24)
+    bounded.return_value = (json.dumps({"streams": [stream], "frames": frames}), 1)
+    with pytest.raises(RuntimeError, match="witness failed"):
+        await preview._sample_witness("local", AsyncMock(), 24, window_offset=6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct_fails", [False, True])
+async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_path, direct_fails):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    p = direct_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    commands = []
+    async def bounded(argv, *_args, **_kwargs):
+        commands.append(argv)
+        out = Path(argv[-1])
+        out.write_bytes(b"x" * (9 if out.name == "candidate.mkv" else 10))
+        return "", 1.0 if out.name == "candidate.mkv" else 2.0
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    async def witness(path, *_args, **kwargs):
+        if path == source and direct_fails:
+            raise RuntimeError("bad witness")
+        return p, (0, 1, 2)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "rejected"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p))
+    assert report["reason"] == "local_psnr"
+    assert report["findings"][0]["direct_source"] is not direct_fails
+    assert len(commands) == (3 if direct_fails else 2)
+    assert scout.await_args.kwargs["source_window_offset"] == (None if direct_fails else 9)
+    if not direct_fails:
+        for cmd in commands:
+            assert cmd[cmd.index("-ss") + 1] == "9"
+            assert cmd[cmd.index("-i") + 1] == str(source)
+            assert cmd[cmd.index("-t") + 1] == "4"
+    assert not list(workspace.iterdir())

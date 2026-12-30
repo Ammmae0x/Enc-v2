@@ -46,6 +46,17 @@ def _shape(profile):
     return w, h
 
 
+def direct_source_shape(profile):
+    """Only the measured native 720p, progressive, square-pixel HEVC10 family."""
+    if (_shape(profile) != (1280, 720) or profile.get("vcodec") != "hevc"
+            or profile.get("pix_fmt") != "yuv420p10le"):
+        return False
+    streams = profile.get("video_streams")
+    return (isinstance(streams, list) and bool(streams) and isinstance(streams[0], dict)
+            and streams[0].get("field_order") == "progressive"
+            and streams[0].get("sample_aspect_ratio") == "1:1")
+
+
 def sample_cadence(fps, cadence_rate=None):
     """Return a verified (numerator, denominator) for four-second witnesses."""
     if type(fps) is not int or fps not in (24, 25, 30, 60):
@@ -102,7 +113,7 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
     return source_pts[0] == 0
 
 
-def shared_psnr_scout_argv(source, reference, candidate, *, prefiltered=False):
+def shared_psnr_scout_argv(source, reference, candidate, *, prefiltered=False, source_window_offset=None):
     """A fixed, local three-input graph that shares only the filtered reference."""
     prefix = "" if prefiltered else _FILTER + ","
     graph = (
@@ -113,8 +124,11 @@ def shared_psnr_scout_argv(source, reference, candidate, *, prefiltered=False):
         "[d2][r2]psnr=stats_file=candidate.psnr[p2]"
     )
     argv = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"]
-    for path in (source, reference, candidate):
-        argv.extend(["-threads", "1", "-protocol_whitelist", "file", "-i", str(path)])
+    for index, path in enumerate((source, reference, candidate)):
+        argv.extend(["-threads", "1", "-protocol_whitelist", "file"])
+        if index == 0 and source_window_offset is not None:
+            argv.extend(["-ss", str(source_window_offset), "-t", "4"])
+        argv.extend(["-i", str(path)])
     argv.extend(["-filter_complex_threads", "2", "-filter_complex", graph,
                  "-map", "[p1]", "-map", "[p2]", "-an", "-threads", "1", "-f", "null", "-"])
     return argv
@@ -156,12 +170,17 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
 async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                                 source_profile, reference_profile, candidate_profile,
                                 fps, source_pts, reference_pts, candidate_pts,
-                                runner=None, prefiltered=False, cadence_rate=None):
+                                runner=None, prefiltered=False, cadence_rate=None, source_window_offset=None):
     """Optional, memory-guarded paired scout on verified disposable local clips.
 
     No automatic fallback or encoding admission happens here. Decline if
     geometry, witnesses, local paths or the raw memory budget are unknown.
     """
+    if source_window_offset is not None and (
+            type(source_window_offset) is not int or source_window_offset < 0
+            or prefiltered or cadence_rate is not None or fps != 24
+            or not direct_source_shape(source_profile)):
+        raise RuntimeError("Unqualified direct AV1 scout window")
     if prefiltered and (not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
                         or source_profile.get("pix_fmt") != "yuv420p10le"):
         raise RuntimeError("Prefiltered AV1 scout requires a lossless 10-bit source sample")
@@ -204,7 +223,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                 raise RuntimeError("Unknown headroom for shared AV1 scout")
             require_encode_probe_headroom(memory, 320)
 
-        argv = shared_psnr_scout_argv(*paths, prefiltered=prefiltered)
+        argv = shared_psnr_scout_argv(*paths, prefiltered=prefiltered, source_window_offset=source_window_offset)
 
         async def operation():
             return await runner(argv, cwd=scratch, timeout=20.0,

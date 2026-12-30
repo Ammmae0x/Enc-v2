@@ -63,16 +63,30 @@ def compute_secant_crf(
     *,
     min_crf: float = 14.0,
     max_crf: float = 42.0,
+    crf_step: float | None = None,
 ) -> tuple[float, int]:
-    """Log-linear 2-point secant CRF estimator: log(size) ≈ a - b * crf."""
+    """Log-linear size model with optional explicit encoder quality steps.
+
+    For a measured discrete encoder range, choose the next supported
+    value (toward the size budget) and project at that applied value.
+    Keep the historical continuous projection for other callers.
+    """
     b1 = max(1.0, float(bytes1))
     b2 = max(1.0, float(bytes2))
     bt = max(1.0, float(target_bytes))
     c1, c2 = float(crf1), float(crf2)
+    if crf_step is not None and (not math.isfinite(crf_step) or crf_step <= 0):
+        raise ValueError("CRF step must be positive and finite")
+
+    def applied(value: float) -> float:
+        value = max(min_crf, min(max_crf, value))
+        if crf_step is None:
+            return round(value, 1)
+        return max(min_crf, min(max_crf, math.ceil(value / crf_step - 1e-9) * crf_step))
 
     if abs(c2 - c1) < 1e-6 or abs(math.log(b2) - math.log(b1)) < 1e-6:
         mid = max(min_crf, min(max_crf, (c1 + c2) * 0.5))
-        return round(mid, 1), int(round((b1 + b2) * 0.5))
+        return applied(mid), int(round((b1 + b2) * 0.5))
 
     # slope m = d(ln(bytes)) / d(crf)  (typically negative: higher CRF => smaller file)
     slope = (math.log(b2) - math.log(b1)) / (c2 - c1)
@@ -80,12 +94,14 @@ def compute_secant_crf(
         # Degenerate non-decreasing sample: pick whichever point is closer
         chosen = c1 if abs(b1 - bt) <= abs(b2 - bt) else c2
         est = b1 if chosen == c1 else b2
-        return round(max(min_crf, min(max_crf, chosen)), 1), int(round(est))
+        return applied(chosen), int(round(est))
 
     raw_crf = c1 + (math.log(bt) - math.log(b1)) / slope
     clamped_crf = max(min_crf, min(max_crf, raw_crf))
-    est_bytes = math.exp(math.log(b1) + slope * (clamped_crf - c1))
-    return round(clamped_crf, 1), int(round(est_bytes))
+    chosen_crf = applied(clamped_crf)
+    estimate_at = chosen_crf if crf_step is not None else clamped_crf
+    est_bytes = math.exp(math.log(b1) + slope * (estimate_at - c1))
+    return chosen_crf, int(round(est_bytes))
 
 
 def _parse_bps_token(raw: str) -> float:
@@ -429,6 +445,11 @@ async def estimate_crf_for_target_size(
         raise ValueError("Cannot run target-size CRF probe when video codec is set to 'copy'.")
     enc_args, rc_flag = _build_probe_video_args(settings)
     crf1, crf2, min_crf, max_crf = _detect_crf_bounds(enc_args)
+    # The pinned SVT wrapper accepts integer CRFs; the nested dictionary
+    # supports quarter steps. Project the rate actually used by the encode.
+    crf_step = None
+    if _extract_vcodec_token(enc_args) == "libsvtav1":
+        crf_step = 0.25 if svt_nested_crf(enc_args) is not None else 1.0
 
     if video_duration <= 20.0:
         slice_dur = min(video_duration, max(1.0, min(6.0, video_duration * 0.5)))
@@ -455,7 +476,8 @@ async def estimate_crf_for_target_size(
         full_v1 = int(round(b1_s * scale_factor))
         full_v2 = int(round(b2_s * scale_factor))
         chosen_crf, est_video = compute_secant_crf(
-            crf1, full_v1, crf2, full_v2, video_budget, min_crf=min_crf, max_crf=max_crf
+            crf1, full_v1, crf2, full_v2, video_budget,
+            min_crf=min_crf, max_crf=max_crf, crf_step=crf_step,
         )
         warn_suffix = ""
         if audio_exceeds_budget:
@@ -696,7 +718,11 @@ async def evaluate_adaptive_crf(
         supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
             hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
         )
-        if not supports_fractional:
+        if vcodec == "libsvtav1" and svt_nested_crf(enc_args) is not None:
+            # Keep the existing maximum nudge policy on the native
+            # quarter grid rather than overshooting to an integer.
+            new_crf = math.floor(min(ceiling, cur_crf + capped_delta) * 4) / 4
+        elif not supports_fractional:
             new_crf = float(int(min(ceiling, math.ceil(cur_crf + capped_delta))))
         if new_crf > cur_crf:
             LOGS.info(

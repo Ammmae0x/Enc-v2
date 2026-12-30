@@ -620,13 +620,21 @@ async def _persist_history_change(snapshot, prev_hist, *, clearing: bool) -> boo
 
 def telegram_delivered_output_uid(result: Any) -> str:
     """Return the exact ID of a successfully delivered, unsplit Telegram file."""
-    if not getattr(result, "success", False) or getattr(result, "part_count", None) != 1:
+    part_count = getattr(result, "part_count", None)
+    if getattr(result, "success", False) is not True or type(part_count) is not int or part_count != 1:
+        return ""
+    if getattr(result, "destination", "telegram") != "telegram":
         return ""
     message = getattr(result, "message", None)
     for field in ("video", "document"):
         value = getattr(getattr(message, field, None), "file_unique_id", None)
         if isinstance(value, str) and 0 < len(value.strip()) <= 256:
             return value.strip()
+    # A confirmed durable delivery may resume without a live Message object.
+    # Only the exact stored ID, never the chat-local message ID, is a match.
+    value = getattr(result, "output_file_unique_id", None)
+    if getattr(result, "destination", None) == "telegram" and isinstance(value, str) and 0 < len(value.strip()) <= 256:
+        return value.strip()
     return ""
 
 

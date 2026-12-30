@@ -77,21 +77,39 @@ def decode_mongo_field(
             if stored_owner is not None and (type(stored_owner) not in (int, str)
                     or (owner_id is not None and owner_id != stored_owner)):
                 raise ValueError("chunk owner mismatch")
-            chunks = list(coll.find(
+            if type(count) is not int or count <= 0:
+                raise ValueError("invalid chunk count")
+            chunks = coll.find(
                 {"kind": "queue_chunk", "field": field_name, "gen": stored["gen"],
                  "owner_id": stored_owner},
                 sort=[("idx", 1)],
-            ))
-            if not chunks or len(chunks) != count or any(
-                chunk.get("idx") != idx for idx, chunk in enumerate(chunks)
-            ):
+            )
+            # Keep one compressed buffer, not a list of documents plus a
+            # duplicate joined allocation. Validate the digest before inflate.
+            comp = bytearray()
+            digest = hashlib.sha256()
+            seen = 0
+            try:
+                for chunk in chunks:
+                    if seen >= count or chunk.get("idx") != seen:
+                        raise ValueError("missing or misordered chunks")
+                    data = chunk["data"]
+                    digest.update(data)
+                    comp.extend(data)
+                    seen += 1
+            finally:
+                close = getattr(chunks, "close", None)
+                if callable(close):
+                    close()
+            if seen != count:
                 raise ValueError("missing or misordered chunks")
-            comp = b"".join(chunk["data"] for chunk in chunks)
-            if hashlib.sha256(comp).hexdigest() != stored["sha256"]:
+            del chunks, close, chunk, data
+            if digest.hexdigest() != stored["sha256"]:
                 raise ValueError("chunk checksum mismatch")
         else:
             comp = stored["data"]
         raw = zlib.decompress(comp)
+        del comp
     except (KeyError, TypeError, ValueError, zlib.error) as exc:
         raise ValueError(f"Invalid MongoDB blob for {field_name}: {exc}") from exc
     return safe_pickle_loads(raw, default=default)

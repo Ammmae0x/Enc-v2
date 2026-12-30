@@ -299,3 +299,55 @@ def test_dashboard_collection_limit_copy():
     assert "or all, up to ${COLLECTION_LIMIT_LABEL}" in js
     assert "raise limit up to ${COLLECTION_LIMIT_LABEL}" in js
     assert "innerHTML" not in js
+
+
+@pytest.mark.parametrize("damage", [None, "missing", "extra", "index", "checksum", "zero_count"])
+def test_chunk_validation_uses_one_pass_and_closes_cursor(collection, monkeypatch, damage):
+    value = {"neutral": random.Random(14).randbytes(512)}
+    manifest, _ = mongo_blob.encode_mongo_field(collection, "queue", value, chunk_bytes=64, owner_id="bot-a")
+    original_find = collection.find
+    cursors = []
+
+    class OnePassCursor:
+        def __init__(self, docs):
+            self.rows = iter(docs)
+            self.closed = False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self.rows)
+
+        def __length_hint__(self):
+            raise AssertionError("MongoDB cursor must not be materialized into a list")
+
+        def close(self):
+            self.closed = True
+
+    def find(query, *, sort):
+        docs = original_find(query, sort=sort)
+        if damage == "index":
+            docs[0] = {**docs[0], "idx": -1}
+        cursor = OnePassCursor(docs)
+        cursors.append(cursor)
+        return cursor
+
+    monkeypatch.setattr(collection, "find", find)
+    if damage == "missing":
+        manifest["count"] += 1
+    elif damage == "extra":
+        manifest["count"] -= 1
+    elif damage == "checksum":
+        manifest["sha256"] = "0" * 64
+    elif damage == "zero_count":
+        manifest["count"] = 0
+    if damage is None:
+        assert mongo_blob.decode_mongo_field(collection, "queue", manifest, owner_id="bot-a") == value
+    else:
+        monkeypatch.setattr(mongo_blob.zlib, "decompress", lambda *_: pytest.fail("inflate before validation"))
+        with pytest.raises(ValueError, match="Invalid MongoDB blob"):
+            mongo_blob.decode_mongo_field(collection, "queue", manifest, owner_id="bot-a")
+
+    assert len(cursors) == (0 if damage == "zero_count" else 1)
+    assert all(cursor.closed for cursor in cursors)

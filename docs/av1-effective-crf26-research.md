@@ -742,3 +742,15 @@ Generate six genuinely different neutral 20s H.264 1080p30 scenes (cropped/rotat
 | AV1 P9Q40T4 TF off | 97.159 | 128.730 | 260064 | 10373009 | 94.570946 / 0.99877912 / 47.665175 |
 
 AV1 −28.906% wall, −50.556% CPU, −35.719% child peak and −14.300% full output bytes. x265 anon RSS quarter maxima [361776,367136,368348,368440] KiB; AV1 [218440,221796,222428,222992]. AV1 per-frame mean deltas −0.619943 VMAF/+0.00004463 SSIM/+0.690333 PSNR, **849/3600 VMAF frames lost more than two points**, 73/61/66 negative one-second windows, worst −3.915773 VMAF/−0.00066743 SSIM/−2.010419 PSNR. Packet hashes x265 `8df9f1a2138bd3e0dc5f6407a00f89761ce48b173731ac462f627925b50d7369`, AV1 `5edbd411db961aa9587f542d4bf92c3fda1b53ea7b798454f7b1fec9a8861be7`. **Strict reject** despite throughput/size/memory wins and exact multi-stream duration preservation. This independent non-repetitive mixed-content source falsifies transfer of the near-equivalent repeated slide Q40 setting to heterogeneous content. Do not broaden admission or claim equivalent quality from mean SSIM/PSNR alone.
+
+### Distinct video tuning objectives on prior motion control
+
+The [upstream SVT parameter reference](https://github.com/AOMediaCodec/SVT-AV1/blob/main/Docs/Parameters.md) identifies tune 0 as VQ and tune 1 as PSNR; tune 3 is still-image-only and was excluded. Compare tune 0 and tune 1 with P9Q38 LP1/H4/LA8 and TF disabled, same measured effective CRF26/G96/denoise x265, previous 24s motion/texture neutral 1080p30 H.264 source regenerated SHA `6fdaf910007089e1019fa028d2aa6a7225da162ff44da2a21c5b0cfa70ea5e2e`. Previous x265 packet fingerprint, file bytes and mean metrics reproduced exactly; all 720 decoded source/output timestamps align.
+
+| Recipe | Wall s | CPU s | Peak child KiB | Bytes | VMAF / SSIM / PSNR-Y delta | VMAF >2 weak | Negative one-second windows |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| x265 reference | 36.583 | 70.299 | 395112 | 3882889 | — | — | — |
+| AV1 T1 PSNR, TF off | 18.241 | 23.598 | 243488 | 3679730 | −0.696559 / −0.00081395 / −0.417574 | 187 | 22 / 24 / 23 |
+| AV1 T0 VQ, TF off | 18.152 | 23.908 | 245228 | 3702869 | −0.721255 / −0.00079533 / −0.379822 | 202 | 22 / 24 / 23 |
+
+T1 −50.138% wall/−66.432% CPU/−38.375% peak/−5.232% bytes; T0 −50.381%/−65.991%/−37.935%/−4.636%. Distinct packet fingerprints T1 `89158fa0bdd208a25eac6a6e9a882e54769531ee6d8a2fa1a29127cf50fed9ba`, T0 `a304aca17665d411b85df96f2e82275629d15b28409a0bbfb1a59b66925672a3`. Both fail strict fidelity despite substantial encode-speed and memory gains in this local run. No same-size/same-quality case established; do not promote either to a preset.

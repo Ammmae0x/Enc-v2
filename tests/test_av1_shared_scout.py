@@ -145,6 +145,9 @@ def test_portrait_scout_only_verified_lossless_geometry():
     assert not shared_scout_qualified(dict(source, vcodec="h264"), ref, av1, 30, p, p, p)
     p25 = pts(25)
     assert not shared_scout_qualified(source, ref, av1, 25, p25, p25, p25)
+    fractional = tuple(Decimal(i) * 1001 / 30000 for i in range(120))
+    assert shared_scout_qualified(source, ref, av1, 30, fractional, fractional, fractional,
+                                  cadence_rate=(30000, 1001))
     assert not shared_scout_qualified(dict(source, width=404), ref, av1, 30, p, p, p)
     assert not shared_scout_qualified(source, ref, dict(av1, video_streams=[{"sample_aspect_ratio": "1:1"}]), 30, p, p, p)
 
@@ -163,3 +166,14 @@ async def test_portrait_scout_cannot_repeat_source_filter(tmp_path):
             fps=30, source_pts=p, reference_pts=p, candidate_pts=p, runner=runner,
         )
     runner.assert_not_awaited()
+
+
+@pytest.mark.parametrize("nominal", [24, 30, 60])
+def test_shared_scout_uses_exact_fractional_clock(nominal):
+    rate = (nominal * 1000, 1001)
+    p = tuple(Decimal(i) * rate[1] / rate[0] for i in range(4 * nominal))
+    assert shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, p, cadence_rate=rate)
+    assert not shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, p)
+    assert not shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, p, cadence_rate=(rate[0], 1000))
+    changed = (p[0], p[1] + Decimal(".001"), *p[2:])
+    assert not shared_scout_qualified(SOURCE, REF, AV1, nominal, p, p, changed, cadence_rate=rate)

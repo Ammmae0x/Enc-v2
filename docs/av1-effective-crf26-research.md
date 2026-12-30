@@ -646,3 +646,14 @@ A genuinely different neutral 36-second 1920x1080 H.264 8-bit source at 25fps (d
 | P9Q40T4 LP1/H4/LA8 TF off | 18.487 | 24.955 | 240488 | 340076 | 96.810084 / 0.99991457 / 53.365357 |
 
 AV1 −27.553% wall, −49.600% CPU, −38.088% peak and −9.250% bytes, mean metric deltas +0.425422/+0.00021480/+1.908387; zero >2 VMAF losses, zero negative VMAF windows (worst +0.0138302), but one negative SSIM window (worst −0.00000044) and three negative PSNR-Y windows (worst −1.387308). **Strict reject** despite positive average metrics and lower resource use. Do not transfer the near-pass 120-second 30fps slideshow setting to new cadence/source families, and do not relax the gate on this new negative control. Video packet fingerprints x265 `8f0164d4089fe5f1e085c9ed5ce57a87fb024eae41ee686af8a6921394c91c58`; AV1 `714f739eed1bcb8b86dd680f13c58c17f6b59409e71c8d60252e0e894099f2f9`.
+
+### Adaptive temporal filtering control
+
+The upstream [SVT-AV1 options](https://github.com/AOMediaCodec/SVT-AV1/blob/main/Docs/Parameters.md) describe `enable-tf=2` as the adaptive mode. Test the pinned build with the existing neutral motion and slide controls, same effective CRF26/G96 reference, P9 tune4 LP1/H4/LA8 and matching CRFs from the earlier filtering studies. It accepted the option and distinct output packets confirm a changed bitstream. All 720 decoded source/output timestamps verified on each fixture, exact prior x265 packet fingerprints, bytes and mean metrics reproduced.
+
+| Neutral source / recipe | x265 wall / CPU / peak KiB / bytes | AV1 wall / CPU / peak KiB / bytes | Mean VMAF / SSIM / PSNR-Y delta | Weak frames >2 | Negative windows |
+| --- | --- | --- | --- | ---: | --- |
+| Pan/texture 1080p30 Q38 | 35.502 / 68.204 / 394564 / 3882889 | 24.968 / 30.505 / 285012 / 3748207 | −0.629611 / −0.00013087 / −0.434760 | 237 | 21 / 21 / 22 |
+| Slides 1080p30 Q41 | 16.643 / 31.188 / 387596 / 327071 | 12.229 / 15.604 / 281628 / 313398 | +0.383759 / +0.00055527 / +3.052836 | 0 | 1 / 0 / 0 |
+
+Source containers: motion `532722eadeb8cbacead8884fe90140c21bcc66c8b9ba48e4618c5b89b7c87fdb`, slide `1569c52034fe013e5a6216a9d52987d757704df5a0e6f3ced5cbb3904973199a`. Motion versus same-run x265 −29.672% wall / −55.274% CPU / −27.765% peak / −3.469% bytes; slide −26.522% / −49.968% / −27.340% / −4.180%. Adaptive mode retains approximately the default temporal-filter memory allocation, not the ~35–40 MiB child savings from TF off. **Both reject:** motion large per-frame/window regressions, slide one negative VMAF window (worst −0.010170). No conservative reason to adopt adaptive mode given these controls. Do not generalize or alter production admission.

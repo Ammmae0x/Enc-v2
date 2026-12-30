@@ -78,10 +78,25 @@ def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt
             and (stream.get("width"), stream.get("height")) == dims
             and stream.get("codec_name") == codec and stream.get("pix_fmt") == pix_fmt
             and stream.get("field_order") == "progressive"
-            and stream.get("sample_aspect_ratio") == "1:1"
+            and stream.get("sample_aspect_ratio") == ("405:406" if dims == (406, 720) else "1:1")
             and stream.get("color_range") == "tv"
             and stream.get("chroma_location") == chroma
             and all(stream.get(k) is None for k in ("color_space", "color_transfer", "color_primaries")))
+
+
+def _verified_stage_profiles(source, reference, candidate, fps, cadence_rate):
+    """Only measured landscape and integer-30 portrait stage metadata."""
+    shape = _shape(source)
+    if (shape not in ((1280, 720), (406, 720))
+            or fps not in (25, 30) or cadence_rate not in (None, (30000, 1001))
+            or (cadence_rate is not None and fps != 30)
+            or (shape == (406, 720) and (fps != 30 or cadence_rate is not None))):
+        return False
+    return all((
+        measured_stage_metadata(source, "left", dims=shape, codec="h264"),
+        measured_stage_metadata(reference, "left", dims=shape, codec="hevc"),
+        measured_stage_metadata(candidate, None, dims=shape, codec="av1"),
+    ))
 
 
 def sample_cadence(fps, cadence_rate=None):
@@ -107,7 +122,8 @@ def portrait_aspect_verified(profile):
 
 
 def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
-                            fps, source_pts, reference_pts, candidate_pts, *, cadence_rate=None):
+                            fps, source_pts, reference_pts, candidate_pts, *, cadence_rate=None,
+                            verified_h264_stage=False):
     """Require pre-probed local sample geometry and independent aligned witnesses.
 
     The caller supplies trusted probe results for disposable four-second
@@ -125,7 +141,11 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
             or reference_profile.get("pix_fmt") != "yuv420p10le"
             or candidate_profile.get("pix_fmt") != "yuv420p10le"):
         return False
-    if shape == (406, 720) and (source_profile.get("vcodec") != "ffv1" or fps != 30
+    if verified_h264_stage and not _verified_stage_profiles(
+            source_profile, reference_profile, candidate_profile, fps, cadence_rate):
+        return False
+    if shape == (406, 720) and ((source_profile.get("vcodec") != "ffv1" and not verified_h264_stage)
+                                 or fps != 30
                                  or not all(portrait_aspect_verified(p) for p in (
                                      source_profile, reference_profile, candidate_profile))):
         return False
@@ -233,13 +253,9 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             or prefiltered or cadence_rate is not None
             or not direct_source_shape(source_profile, fps)):
         raise RuntimeError("Unqualified direct AV1 scout window")
-    if verified_h264_stage and (not prefiltered or fps not in (25, 30)
-                                or cadence_rate not in (None, (30000, 1001))
-                                or (cadence_rate is not None and fps != 30)
-                                or source_window_offset is not None
-                                or not measured_stage_metadata(source_profile, "left", codec="h264")
-                                or not measured_stage_metadata(reference_profile, "left", codec="hevc")
-                                or not measured_stage_metadata(candidate_profile, None, codec="av1")):
+    if verified_h264_stage and (not prefiltered or source_window_offset is not None
+                                or not _verified_stage_profiles(source_profile, reference_profile,
+                                                                candidate_profile, fps, cadence_rate)):
         raise RuntimeError("Unqualified verified H.264 stage")
     if prefiltered and not verified_h264_stage and (
             not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
@@ -248,7 +264,8 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
     if _shape(source_profile) == (406, 720) and not prefiltered:
         raise RuntimeError("Portrait AV1 scout requires a prefiltered source sample")
     if not shared_scout_qualified(source_profile, reference_profile, candidate_profile,
-                                  fps, source_pts, reference_pts, candidate_pts, cadence_rate=cadence_rate):
+                                  fps, source_pts, reference_pts, candidate_pts, cadence_rate=cadence_rate,
+                                  verified_h264_stage=verified_h264_stage):
         raise RuntimeError("Shared AV1 scout requires verified aligned 720p-or-less samples")
 
     def local_paths():
@@ -310,6 +327,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             return shared_scout_decision(ref_stats, cand_stats, fps)
         except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("Shared AV1 scout evidence is incomplete") from exc
+
 
 
 

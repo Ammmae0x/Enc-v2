@@ -6,7 +6,7 @@
 
 ## Scope and correctness
 
-The existing adaptive preview prefilters 1080p H.264 sources to 720p lossless FFV1, then decodes the intermediate repeatedly during x265/AV1 comparison. [UHD research](./av1-uhd-verified-lossless-stage.md) identified a faster lossless H.264 intermediate. The new route is deliberately restricted to the independently measured landscape `1920×1080` H.264 input with yuv420p, exact matching 25/1, 30/1 or 30000/1001 nominal and average frame rates (25 fps and exact 30000/1001 separately validated below), progressive field order, SAR 1:1, TV range, left chroma location, no explicit color primaries/transfer/matrix, one non-attached video stream and a zero-origin video/container. Other prefiltered sources retain FFV1; native direct-source routes are unchanged.
+The existing adaptive preview prefilters 1080p H.264 sources to 720p lossless FFV1, then decodes the intermediate repeatedly during x265/AV1 comparison. [UHD research](./av1-uhd-verified-lossless-stage.md) identified a faster lossless H.264 intermediate. The original landscape route is deliberately restricted to the independently measured `1920×1080` H.264 input with yuv420p, exact matching 25/1, 30/1 or 30000/1001 nominal and average frame rates (25 fps and exact 30000/1001 separately validated below), progressive field order, SAR 1:1, TV range, left chroma location, no explicit color primaries/transfer/matrix, one non-attached video stream and a zero-origin video/container. Other prefiltered sources retain FFV1; native direct-source routes are unchanged.
 
 1. Decode and apply the **existing** scale/denoise filter once. Split the exact filtered yuv420p10le pixels into libx264 ultrafast QP0 and an independent SHA-256 framehash output.
 2. Decode the compressed stage separately and verify all 120 ordered pixel hashes at 30 fps or 30000/1001, or 100 at 25 fps, frame geometry/SAR, raw frame size and normalized rational PTS. Independently probe the stage's actual metadata and timestamps. Reject missing, oversized or mismatched evidence before launching encoders.
@@ -47,7 +47,7 @@ The motion paired PSNR deltas remain −1.1020 / −0.7748 / −2.3100 dB (Y/U/V
 
 ![Measured exact fractional HD coverage](./av1-hd2997-verified-preview.svg)
 
-The same source geometry and raw metadata restrictions apply. Only **exact 30000/1001** nominal-and-average raw and normalized metadata, with a consistent floating fps, is added. The source/decoded-stage hashes cover all 120 frames at rational timestamp cadence `i × 1001/30000` seconds (1 ms rounding tolerance, exact equality between witnesses). The nominal GOP remains 120. Existing `-fps_mode passthrough -enc_time_base demux` fractional encoding remains intact. Rounded integer inference, mismatched clock metadata, other fractional ratios, portrait/UHD sources, partial or cadence-shifted witnesses remain unqualified.
+The same source geometry and raw metadata restrictions apply. Only **exact 30000/1001** nominal-and-average raw and normalized metadata, with a consistent floating fps, is added. The source/decoded-stage hashes cover all 120 frames at rational timestamp cadence `i × 1001/30000` seconds (1 ms rounding tolerance, exact equality between witnesses). The nominal GOP remains 120. Existing `-fps_mode passthrough -enc_time_base demux` fractional encoding remains intact. Rounded integer inference, mismatched clock metadata, other fractional ratios, UHD sources, partial or cadence-shifted witnesses remain unqualified. Portrait is independently measured only at integer 30 fps below.
 
 Actual preview entrypoint (`full=True`), same pinned local FFmpeg/SVT and modeled cgroup budget with 32-second generated inputs, x265 CRF26/LA14 and SVT P9 Q38 tune4/LP1:
 
@@ -57,3 +57,22 @@ Actual preview entrypoint (`full=True`), same pinned local FFmpeg/SVT and modele
 | Distinct pattern | 24.330 s | 20.930 s | 13.98% | 43,468 / 42,565 | `local_full_quality` |
 
 Motion paired PSNR deltas are exactly −0.5530 / +0.0036667 / −1.8760 dB (Y/U/V) on both. The distinct sample passes the quick scout but fails strict full metrics with worst VMAF −0.1062733, SSIM −0.0000005667, weak frames zero, identical all five metric values and rejection. Independently, the 8-second fixture quick-path experiment measured 21.489→15.444 s (−28.13%) and 10.684→9.495 s (−11.13%), with all 120 source/decoded hashes and normalized PTS equal, exact x265/AV1 packet signatures, output byte counts (704,666/495,976 and 46,613/49,053), paired PSNR logs where run, and unchanged size rejection on the second fixture. This is faster report-only evidence gathering, not an AV1 production admission or proof of full-video quality.
+
+
+## Independently measured integer-30 portrait extension
+
+![Measured portrait preview timings](./av1-portrait30-verified-preview.svg)
+
+Only exact square-pixel 1080×1920 H.264 8-bit progressive SDR, 30/1 nominal and average rates and the same strict zero-origin/raw metadata restrictions qualify. The existing scale expression produces **406×720, SAR 405:406, DAR 9:16**. SHA-256 framehash requires that exact pair of dimensions and SAR, 876,960 raw bytes per 10-bit 4:2:0 frame, 120 ordered rows and matching normalized PTS. Stage/reference/candidate all require the same SAR and expected codec and chroma metadata; the portrait scouts cannot accept arbitrary H.264 samples. Exact 30 fps only: fractional portrait retains its existing FFV1 stage, and unrelated geometries or rates remain unqualified.
+
+| Actual preview entrypoint (neutral 32s fixture, Q38 proposal) | FFV1 wall | Verified stage wall | Reduction | Exact x265 / AV1 bytes | Same verdict |
+|---|---:|---:|---:|---:|---|
+| Motion | 7.888 s | 5.513 s | 30.10% | 173,393 / 174,736 | `sample_size` |
+| Distinct pattern | 4.556 s | 4.137 s | 9.20% | 28,875 / 30,466 | `sample_size` |
+| Mixed contrast/noise | 8.222 s | 5.859 s | 28.74% | 174,598 / 179,287 | `sample_size` |
+
+Same actual FFmpeg 8.1/SVT4.3, two CPU pinned, modeled small cgroup as prior experiments. Two separate neutral 8-second fixtures also compared the otherwise skipped PSNR and full metrics for diagnostic purposes, not admission. They yielded exact paired PSNR stats hashes and exact full metric frame hashes for both codecs, exact encoded packet signatures, bytes and normalized PTS. Full comparison elapsed 15.016→10.407 s (−30.69%) and 10.034→8.635 s (−13.94%); ordinary size-gate path 7.961→6.069 and 4.365→3.984 s. Raw source and decoded stage all 120 hashes matched before comparing. As expected, the actual Q38 preview stops earlier at the size gate.
+
+A separate **exploratory harness-only Q40** (not a recipe change) on a 60s portrait fixture reached both the paired scout and full sampled metrics. For offset 30s, both routes exactly reported bytes 168,531 / 166,001, the same five worst window metrics: VMAF +1.5945797, SSIM +0.0003700, PSNR Y +1.1042915, Cb +0.8826548, Cr +0.1808599; weak frames zero. Both reports reject projected probe overhead. Verified staging reached one additional window (51s), so total 15.616 vs 17.096 seconds is **not a same-work speed comparison**. This is a narrow local witness, not whole-video quality or a new Q40 preset. Fault injection rejected wrong/missing hashes, wrong metadata and cleaned cancellation before publishing any evidence.
+
+No production encoder, AV1 preset, cgroup budget, queue or deployment change.

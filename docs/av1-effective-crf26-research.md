@@ -543,3 +543,19 @@ A new 24s, 1920×1080 H.264 8-bit/30fps neutral screen-like source with moving t
 P9 Q39 gives 12.735 vs 15.638s wall time, 280920 vs 391360 KiB peak Linux FFmpeg RSS, 599932 vs 615442 bytes, and all 720 PTS. Mean PSNR-Y improves by 0.377dB but two one-second windows are negative (worst -0.1733dB); strict gate still rejects. Q38 gives positive every metric window but misses the exact size floor by 2.345%. Q38.5 produced identical packets and quality to Q38 in this fixture; do not presume fractional CRF gives a distinct SVT rate point. Nominal P8 remains more compact but slower. These are neutral source-specific results, not Railway total RAM or a validated production policy; no admission expansion or runtime change.
 
 Source SHA-256 for initial pair f9dddc9df42007f72a4853844f9f3ab8fac82b51e013b642da304da0124416d7; Q37/Q38 study a3bed1d4d4ff7e740ecbf42b19b416a00db654d0a5a0ecb59b5c14c34b6fe32f; Q38.5/Q39 study 4de6a4fb600ccc55ee9ea0d6539080dac6bf7d7ddc4501981d0d2b1f2ed8cee5. Exact effective reference packet fingerprint fa609f3d6a1a3722c3eaaaf5b9c9af0877887adfeb04a89643070d83528efe5f in all three.
+
+
+### Independent slide/chart source and Q41 cross-source rejection
+
+New 24s 1080p30 H.264 8-bit neutral generated slide/chart sequence, with background scene changes, four fixed chart bars, moving neutral text and low temporal noise in the final segment. Pinned binary, allocator, two CPUs, effective x265 CRF26 denoise/GOP96 reference, matched filters and all 720 output timestamps; same full-frame quality thresholds. A regenerated source for Q40/Q41 has a different container SHA, but reference packets and all reference metrics are identical.
+
+| Effective candidate | Wall / CPU / peak / bytes vs x265 | Mean VMAF / SSIM / PSNR-Y delta | Weak VMAF >2 | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | --- | ---: | --- |
+| P9 Q36 T4 | -23.05% / -45.70% / -27.47% / +19.53% | +0.529 / +0.000640 / +5.007 | 0 | 0 / 0 / 0 |
+| P9 Q39 T4 | -17.28% / -41.47% / -27.54% / +3.67% | +0.436 / +0.000592 / +3.722 | 0 | 0 / 0 / 0 |
+| P9 Q40 T4 | -20.29% / -43.57% / -27.45% / -0.65% | +0.435 / +0.000573 / +3.569 | 0 | 0 / 0 / 0 |
+| P9 Q41 T4 | -24.48% / -47.82% / -27.40% / -4.25% | +0.405 / +0.000558 / +3.067 | 0 | 0 / 0 / 0 |
+
+Q41 matched the strict joint gate on this source: x265 14.329s / 387544KiB / 327071 bytes, AV1 10.822s / 281372KiB / 313175 bytes; no weak VMAF frames, all 24 one-second windows nonnegative on each metric. Worst window VMAF +0.05118, SSIM +0.000356, PSNR-Y +1.54381. Initial source SHA c21f337d025fa0fd57c7dcece5bb03e6d0139a06b90c40f82d5551602de9973c; Q40/Q41 source SHA 2e130856dbb47e2503422a7937b064af9ccac3c4821ce4bdcf3b9d27b45a72f5; reference packet fingerprint 397b77e5fd9b5b71eaf306d68e40b0511bcb7208b465ce8d4ed438d5eacfe1f2.
+
+As a cross-source control, independently regenerated the earlier moving-text/grid screen fixture and tested Q41 at the same effective recipe. Source SHA 07b61ea84508e3806ef0aeb4bbb20c0dbcde7d7f3014dc568fa9c60e88e5331c, same effective reference packets/quality as earlier. Q41 is 18.93% faster, 45.39% less CPU, 27.92% lower peak FFmpeg RSS and 14.38% smaller, with mean VMAF +0.195, SSIM +0.000644, PSNR-Y -0.008. But seven VMAF and thirteen PSNR one-second windows are negative (worst -0.16574 and -0.55910 respectively). All 720 timestamps qualified, no frame lost >2 VMAF. This explicitly rejects generalizing Q41 even to other screen-like content. The positive slide fixture is not a production admission rule, and no runtime settings changed.

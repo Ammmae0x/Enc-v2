@@ -842,3 +842,25 @@ def test_verified_portrait_recipe_requires_exact_fractional_clock():
     source["video_streams"][0]["avg_frame_rate"] = "30/1"
     fallback = preview.preview_recipe(source)
     assert fallback["prefiltered"] and not fallback.get("verified_h264_stage")
+
+
+@pytest.mark.asyncio
+async def test_full_quality_reader_rejects_grown_reference_before_candidate(monkeypatch, tmp_path):
+    original_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, *args, **kwargs: (
+        SimpleNamespace(st_size=1) if self.name == "reference-vmaf.json"
+        else original_stat(self, *args, **kwargs)))
+
+    async def write_oversized(argv, runner, **kwargs):
+        (Path(kwargs["cwd"]) / "reference-vmaf.json").write_bytes(b"x" * (preview.MAX_FULL_STATS_BYTES + 1))
+        return "", 1.0
+
+    bounded = AsyncMock(side_effect=write_oversized)
+    decision = Mock(side_effect=AssertionError("Incomplete quality evidence must not decide"))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "full_scout_decision", decision)
+    with pytest.raises(ValueError, match="Oversized AV1 scout stats"):
+        await preview._full_quality_window("source", "reference", "candidate", tmp_path,
+                                           {"prefiltered": True, "fps": 30}, AsyncMock())
+    bounded.assert_awaited_once()
+    decision.assert_not_called()

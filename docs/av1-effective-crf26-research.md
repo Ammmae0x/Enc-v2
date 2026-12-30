@@ -499,3 +499,29 @@ Portrait nominal speed-first refinement on a regenerated neutral 720x1280 H.264 
 The offline four-second sample summary now exposes sampled seconds vs unique coverage, overlap, local byte-growth offsets and an explicitly optimistic encode-only break-even projection. It still cannot admit any production codec and retains the aggregate size/time and per-frame/per-window thresholds. Witness flags now require actual booleans, and malformed timing/PTS evidence is rejected. All 45 local research tests pass.
 
 Retrospective analysis of the previously positive slow45 control: five four-second tests covered only 17 distinct seconds (20 sampled seconds, 3 seconds overlap); two local windows grew by 3.93% and 2.07% despite aggregate bytes decreasing. The sampled reference/candidate encode times were 17.023s/12.730s. Simple observed-sample throughput projection with encode-only cost gives 138.612s break-even; including the actual 70.338s sample workflow overhead raises that same optimistic projection to 327.687s. Both are assumptions, not runtime guarantees or calibrated full-file predictions; earlier independent full-file timing gave substantially longer break-even. This makes the sampling bias and costs visible rather than treating a positive aggregate as production evidence. No runtime admission change.
+
+
+### Coverage-aware anchor experiment (offline, not an admission rule)
+
+Keep both measured packet-byte extrema fixed and consider moving each of the 10/50/90% anchors by at most three seconds, bounded by valid full four-second windows. Enumerate at most 7³ anchor combinations, reject any whose distinct window count exceeds the original plan, maximize the union of sampled seconds, then minimize total anchor displacement (and prefer fewer distinct windows for ties). This does not replace the original selector or alter runtime behavior.
+
+Five locally retained neutral fixtures, with each source hash checked against its checkpoint, were scanned by the existing bounded planner:
+
+| Fixture | Original offsets | Alternative offsets | Unique seconds | Window budget |
+| --- | --- | --- | ---: | ---: |
+| slow45 | 4,20,37,40,22 | 4,18,36,40,22 | 17 → 20 | 5 |
+| grid60 | 6,28,51,26,17 | 6,30,51,26,17 | 18 → 20 | 5 |
+| motion36 | 3,16,29,12 | unchanged | 16 → 16 | 4 |
+| mixed60 | 6,28,51,15,38 | unchanged | 20 → 20 | 5 |
+| h26490 | 9,43,78,51,35 | unchanged | 20 → 20 | 5 |
+
+Across these five fixtures, unique coverage improved from 91 to 96 seconds with the same 24 windows. The local enumerator took 0.176–0.614 ms per plan after the packet scan. Three other prior controls were no longer available locally and were not rerun.
+
+For the previously positive slow45 source (SHA-256 07c65da2d635cb7c84dfd2e1b010363ea04b6a1cfb5705ae01175bc0aa5cc98c), independently retested the two replacement windows with the same x265 CRF26 / AV1 P9Q36T4 recipes and allocator settings, source/direct-reference/output timestamp witnesses, and all 96 frame metrics per window:
+
+| Offset | x265 / AV1 encode s | Weak VMAF frames >2 | Worst 1s VMAF / SSIM / PSNR delta | Total study s |
+| ---: | --- | ---: | --- | ---: |
+| 18 | 3.453 / 2.641 | 0 | +0.737602 / +0.0004105 / +0.902962 | 15.421 |
+| 36 | 3.790 / 2.731 | 0 | +1.352239 / +0.0003067 / +0.851902 | 16.250 |
+
+Both replacement windows satisfy the local quality thresholds and show shorter candidate encode times. Exact byte counts for these two outputs were not saved, so this is **not** a new complete aggregate size/time gate result. The neutral grid60 replacement was not encoded, nor was another independent full-file holdout qualified. Increased distinct sample coverage does not establish representativeness or prove full-file quality, and sampling costs remain much larger than planner time. Do not expand the active AV1 preset or change the production gate based on this experiment.

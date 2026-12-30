@@ -3,7 +3,12 @@ from __future__ import annotations
 
 import shlex
 
-from bot.utils.av1_admission import measured_scaled_av1_floor, single_av1_video_output
+from bot.utils.av1_admission import (
+    _trial_nominal_rate_exceeds_30,
+    _trial_source_has_unmeasured_field_order,
+    measured_scaled_av1_floor,
+    single_av1_video_output,
+)
 
 TRIAL_NAME = "av1_railway720_vmaf_trial"
 TRIAL_FLOOR = 576 * 1024**2
@@ -19,6 +24,36 @@ def is_trial_template(name, template):
 def source_qualifies(profile):
     """Use the exact foreground admission recognizer, not source dimensions alone."""
     return measured_scaled_av1_floor(shlex.split(TRIAL_TEMPLATE), profile) == TRIAL_FLOOR
+
+
+def trial_source_rejection_detail(profile):
+    """Bounded diagnostic for an already-rejected trial; not an admission check.
+
+    Return fixed labels only: never expose source metadata, captions or paths.
+    Keep the authoritative decision in source_qualifies.
+    """
+    if not isinstance(profile, dict):
+        return "profile_unavailable"
+    if (profile.get("width"), profile.get("height")) != (1920, 1080):
+        return "geometry"
+    if profile.get("vcodec") != "h264":
+        return "codec"
+    if profile.get("pix_fmt") != "yuv420p" or profile.get("bit_depth") not in (None, 8):
+        return "pixel_format_or_depth"
+    fps = profile.get("fps")
+    if type(fps) not in (int, float) or not 29.9 <= fps <= 30:
+        return "frame_rate"
+    if _trial_nominal_rate_exceeds_30(profile):
+        return "nominal_frame_rate"
+    if profile.get("rotation") not in (None, 0):
+        return "rotation"
+    if profile.get("is_hdr") or str(profile.get("color_transfer") or "").lower() in (
+        "smpte2084", "arib-std-b67"
+    ):
+        return "hdr"
+    if _trial_source_has_unmeasured_field_order(profile):
+        return "field_order"
+    return "stream_layout_or_recipe"
 
 
 def build_reference_hevc_fallback(cmd, profile):

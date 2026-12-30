@@ -352,7 +352,7 @@ async def _admit_av1_quality_candidate(ctx, args, profile):
 
 async def _select_vmaf_trial_template(ctx, probe_media_profile):
     """Resolve a built-in trial to its reference before calculating job identity."""
-    from bot.utils.av1_trial import is_trial_template, source_qualifies
+    from bot.utils.av1_trial import is_trial_template, source_qualifies, trial_source_rejection_detail
     from bot.utils.preset_utils import BUILTIN_PRESETS
 
     if not is_trial_template(ctx._job_preset_name, ctx.nani):
@@ -382,7 +382,8 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
               "av1_trial_fallback": "ladder" if ladder else "source_not_qualified"}
     if isinstance(ctx.decisions, dict):
         ctx.decisions.update(choice)
-    tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial.")
+    tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s",
+                 "ladder" if ladder else trial_source_rejection_detail(profile))
     return choice
 
 

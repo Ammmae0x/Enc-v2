@@ -578,6 +578,34 @@ def test_bunkr_album_continues_past_image_only_page_and_stops_on_repeat():
         ie_empty_p2._real_extract("https://bunkr.cr/a/MIX_EMPTY")
 
 
+def test_bunkr_album_page_offset_and_advanced_url():
+    pages = []
+    ie = fe.BunkrAlbumIE()
+    ie.set_downloader(_dummy_ydl({"playlistend": 1500}))
+
+    def page(url, *args, **kwargs):
+        pages.append(url)
+        return ('<h1>Album</h1><div class="theItem"><span class="type-Video"></span>'
+                '<a href="/f/VID2"></a></div>')
+
+    ie._download_webpage = page
+    result = ie._real_extract("https://bunkr.cr/a/MIX1?advanced=1&page=2")
+    assert pages == ["https://bunkr.cr/a/MIX1?page=2"]
+    assert [item["id"] for item in result["entries"]] == ["VID2"]
+
+
+def test_bunkr_album_accepts_more_than_one_thousand_videos():
+    ie = fe.BunkrAlbumIE()
+    ie.set_downloader(_dummy_ydl({"playlistend": 1500}))
+    cards = ''.join(
+        f'<div class="theItem"><span class="type-Video"></span><a href="/f/V{i}"></a></div>'
+        for i in range(1500)
+    )
+    ie._download_webpage = lambda *args, **kwargs: cards
+    result = ie._real_extract("https://bunkr.cr/a/MIX1?advanced=1")
+    assert len(result["entries"]) == 1500
+
+
 def test_gofile_cookie_domain_boundary():
     def _cookie(domain, value, name="accountToken"):
         return SimpleNamespace(name=name, domain=domain, value=value)

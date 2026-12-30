@@ -32,6 +32,7 @@ _GOFILE_MAX_DEPTH = 4
 _GOFILE_MAX_ITEMS = 1000
 _BUNKR_MAX_PAGES = 50
 _BUNKR_MAX_ITEMS = 1000
+_BUNKR_ALBUM_MAX_ITEMS = 2001
 
 BUNKR_DOMAINS = (
     "bunkr.cr",
@@ -866,17 +867,23 @@ class BunkrAlbumIE(InfoExtractor):
 
         playlist_end = self.get_param("playlistend")
         fetch_cap = (
-            min(_BUNKR_MAX_ITEMS, max(1, int(playlist_end)))
+            min(_BUNKR_ALBUM_MAX_ITEMS, max(1, int(playlist_end)))
             if isinstance(playlist_end, int) and playlist_end > 0
-            else _BUNKR_MAX_ITEMS
+            else _BUNKR_ALBUM_MAX_ITEMS
         )
 
         entries: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
         seen_pages: set[tuple[str, ...]] = set()
         album_title = slug
-        max_page = 1
-        page = 1
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        try:
+            page = int(params.get("page", ["1"])[0])
+        except ValueError:
+            page = 1
+        page = max(1, min(page, _BUNKR_MAX_PAGES))
+        first_page = page
+        max_page = page
 
         while page <= max_page and page <= _BUNKR_MAX_PAGES and len(entries) < fetch_cap:
             page_url = f"https://{host}/a/{slug}" if page == 1 else f"https://{host}/a/{slug}?page={page}"
@@ -887,7 +894,7 @@ class BunkrAlbumIE(InfoExtractor):
                 headers={"User-Agent": ua, "Referer": f"https://{host}/"},
             )
             title, page_videos, page_max, raw_ids = _parse_bunkr_album_page(page_html, host)
-            if page == 1:
+            if page == first_page:
                 album_title = title
             max_page = max(max_page, page_max)
             if not raw_ids or raw_ids in seen_pages:

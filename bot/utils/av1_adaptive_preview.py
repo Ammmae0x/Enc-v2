@@ -455,6 +455,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         except (OSError, RuntimeError, ValueError):
                             # Failed seek evidence: use the established lossless route.
                             pass
+                        if direct_offset is None and not await source_unchanged():
+                            return source_changed_result()
                     if direct_offset is None:
                         verified = recipe.get("verified_h264_stage", False)
                         if verified:
@@ -489,6 +491,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             if (not measured_stage_metadata(sp, "left", codec="h264")
                                     or tuple(Fraction(p) for p in source_pts) != verified_pts):
                                 return result("inconclusive", "stage_verification")
+                    # Stop before allocating x265 when extraction or the decoded
+                    # witness raced a source change. All earlier evidence is stale.
+                    if not await source_unchanged():
+                        return source_changed_result()
                     expected_shape = _preview_source_shape(profile)[0]
                     if (_shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):

@@ -856,3 +856,17 @@ The research-only `SampleEvidence` / `summarize` gate predeclares five four-seco
 The **first four-second sample at offset 10s** correctly rejects the known full-length strict quality failure: 7 VMAF frames lost >2 and worst one-second delta +2.386313 VMAF / −0.00051567 SSIM / +0.327849 PSNR. Sample x265 6.414 s, 560395 B, child peak 385204 KiB; AV1 4.620 s, 500082 B, child peak 275768 KiB. Total wall including both encodes, independent PTS and quality measurement 22.175 s (excluding synthetic source generation). Gate `rejected/local_quality_threshold`, remaining four planned samples not evaluated. Faster/smaller sampled output cannot override local quality failure.
 
 This demonstrates a useful early-rejection case on the known full-run negative control, not sensitivity/specificity or new production admission. Sample GOP/seek context differs from a continuous encode; an early rejection is intentionally conservative, a sampled pass cannot establish full-video quality. Even 22s screening overhead is nontrivial on short files, and a rejection adds that cost to the reference path; evaluating long-file amortization and independent positive/negative controls is still required. Do not add a production pre-encode gate or adjust the trial until robust measured benefit, safety and owner authorization.
+
+### Motion-ranked sample ordering: independent reordered-content negative control
+
+Reorder the six neutral scenes into static/chart content first, then motion/texture, regenerate 120s H.264 1080p30 source SHA `58decf4000dc3bff47d96269552f1728bd3a221e51f2749545ce250372640107`, all 3600 source PTS. Same predeclared 4s offsets [10,35,60,85,110]. Before encoding candidate samples, compute a source-only inexpensive proxy from 96×54 grayscale at 6fps: mean absolute change between adjacent frames. Rank descending risk [110,60,85,35,10] (scores 5.4331/4.5333/3.8390/3.5040/0.1098), 7.125s source-only ranking wall cost. For an unbiased counterfactual ordering comparison, independently execute **all five** sample pairs in chronological order; exact nominal x265 and AV1 trial video recipes, 120 decoded source-aligned timestamps per sample, full quality metrics and unchanged strict gate.
+
+| Offset s | Motion score | Pair wall including metrics s | Weak >2 | Worst second VMAF / SSIM / PSNR-Y | Gate |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 10 | 0.1098 | 14.807 | 0 | +2.009774 / +0.00031247 / −0.541903 | reject |
+| 35 | 3.5040 | 15.131 | 0 | +0.555941 / −0.00148917 / −4.522471 | reject |
+| 60 | 4.5333 | 22.083 | 7 | +1.985967 / −0.00024707 / +0.349747 | reject |
+| 85 | 3.8390 | 27.189 | 0 | +2.858657 / −0.00062077 / +0.343092 | reject |
+| 110 | 5.4331 | 19.911 | 4 | +1.364342 / −0.00083730 / −0.236160 | reject |
+
+Chronological early-stop would reject after its first 14.807s pair. Motion-ranked early-stop would reject after its first 19.911s pair, **+7.125s ranking overhead = 27.036s**, roughly 1.83× chronological cost. Lower-motion chart content can still be a strict negative control due PSNR/SSIM despite positive VMAF; motion alone is not a reliable prioritizer. This sequence was independently regenerated/reordered; full continuous encode quality was not measured on this reordered sequence. Do not interpret all five failures as measured full-length ground truth. Preserve chronological simple planning rather than adding a speculative motion-classification cost; no production gate, setting, or admission floor change.

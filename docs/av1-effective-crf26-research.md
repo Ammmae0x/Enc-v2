@@ -673,3 +673,16 @@ Instead of changing codec quality or CRF, compare FFmpeg input packet queue defa
 | 256 | 18.142 / 17.341 | 23.394 / 22.804 | 295892 / 296248 |
 
 Queue 8 median wall about 2% lower than default, but repeat timings overlap and memory is slightly higher; all six peaks span less than 0.7 MiB. No meaningful repeatable improvement, no justification to alter the current default or admission floor. This is an exact-output AV1-vs-AV1 execution experiment only; it does not establish AV1-vs-x265 quality superiority or production cgroup behavior.
+
+### Exact-video scaling filter thread control: independent replication
+
+Compare one versus two FFmpeg scale-filter threads without changing the current trial video recipe (P8Q43T5 LP1/H4/LA8, scale-only, decoder/output threads two, default input queue, video-only). Mirror run order for each of two independent neutral H.264 1080p30 sources. Within each source all four output packets, stream metadata/extradata, bytes and 720 independently source-aligned decoded frame hashes are identical.
+
+| Neutral source / filter threads | Wall s (two runs) | CPU s | Peak child KiB |
+| --- | --- | --- | --- |
+| Canary / 2 | 18.242 / 17.940 | 23.432 / 23.234 | 296128 / 296156 |
+| Canary / 1 | 17.343 / 17.341 | 22.462 / 22.524 | 294964 / 295016 |
+| Independent motion texture / 2 | 21.144 / 21.254 | 25.696 / 26.231 | 297232 / 297180 |
+| Independent motion texture / 1 | 21.953 / 21.051 | 26.615 / 25.627 | 296288 / 296256 |
+
+Canary source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, 2095306 bytes, packet/frame fingerprints identical to above. Single filter thread median wall 17.342 versus 18.091 s (−4.14%), CPU median −3.59%, child peaks roughly 1.1 MiB lower. Independent motion source SHA `0dbc0af98c64aa24918cabed5ef42a4af9194c4d6bd49394255576bc0ea0c6f2`, 2692187 bytes, packet fingerprint `9ec9618f844867963d64b8168f69c273648e570591159d9ec09457658826488a`, decoded frame fingerprint `d097d3d462504428e2e799521220d564d4d60d64b8718baaaa8854f6554cccab`. Single filter thread median 21.502 versus 21.199 s (+1.43%), CPU median +0.61%, child peaks ~0.9 MiB lower. Small canary speed gain does not reproduce on motion control; retain current two-thread filter settings and trial floor. Exact-video equivalence is within AV1, not AV1-versus-x265 quality proof.

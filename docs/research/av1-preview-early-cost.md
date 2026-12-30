@@ -36,3 +36,5 @@ This does not prove which codec will be faster for every long source;
 it only avoids wasted work when the preview's own positive-net criterion
 cannot be met. Existing quality, size, timestamp, memory and production
 admission checks are unchanged.
+
+See also: [bounded packet-guided sample ordering and measured two-hour fixture](av1-packet-guided-preview.md).

@@ -548,6 +548,8 @@ async def test_h264_quick_direct_fallback_and_full_staging(monkeypatch, tmp_path
     ("replace_inode", False, False),
     ("disappear", False, False),
     ("before_candidate", True, True),
+    ("timeout_after_mutation", False, False),
+    ("timeout_stable", False, False),
     ("stable", False, False),
 ])
 async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path, phase, full, staged):
@@ -578,8 +580,10 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(p, (0, 1, 2))))
     async def scout(*args, **kwargs):
-        if phase == "during_scout":
+        if phase in ("during_scout", "timeout_after_mutation"):
             change_file()
+        if phase in ("timeout_after_mutation", "timeout_stable"):
+            raise TimeoutError("controlled media-tool timeout")
         return {"status": "full_evidence_required" if full else "rejected"}
     async def quality(*args, **kwargs):
         if phase == "during_full":
@@ -589,8 +593,8 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
     monkeypatch.setattr(preview, "_full_quality_window", quality)
     report = await preview.run_av1_adaptive_preview(
         source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p), full=full)
-    if phase == "stable":
-        assert report["reason"] == "local_psnr"
+    if phase in ("stable", "timeout_stable"):
+        assert report["reason"] == ("local_psnr" if phase == "stable" else "preview_deadline")
         assert len(report["findings"]) == 1
     else:
         assert (report["status"], report["reason"]) == ("inconclusive", "source_changed")

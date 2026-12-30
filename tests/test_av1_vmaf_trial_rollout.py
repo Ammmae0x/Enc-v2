@@ -31,6 +31,7 @@ def argv():
 @pytest.mark.parametrize("source,ladder,eligible,detail", [(HD, False, True, None),
     (dict(HD, vcodec="hevc"), False, False, "codec"),
     (dict(HD, r_frame_rate="60/1", avg_frame_rate="30/1"), False, False, "nominal_frame_rate"),
+    (dict(HD, video_streams=[{"codec_type": "video", "field_order": "tb"}]), False, False, "field_order"),
     (None, False, False, "profile_unavailable"), (HD, True, False, "ladder")])
 async def test_source_selection_before_encode(source, ladder, eligible, detail, monkeypatch):
     info = Mock()
@@ -169,3 +170,23 @@ async def test_trial_low_headroom_clears_stale_admission(monkeypatch):
         assert admitted is None and "av1_trial_memory" not in job.decisions
     deferred.assert_awaited_once_with(job, TRIAL_FLOOR - 1, TRIAL_FLOOR)
     info.assert_not_called()
+
+def test_real_profile_parser_preserves_raw_interlaced_field_order():
+    from bot.utils.av1_trial import source_qualifies, trial_source_rejection_detail
+    from bot.utils.media_profile import parse_ffprobe_payload
+
+    for order in ("tb", "progressive"):
+        payload = {
+            "format": {"duration": "4.0"},
+            "streams": [{
+                "codec_type": "video", "index": 0, "codec_name": "h264",
+                "width": 1920, "height": 1080, "pix_fmt": "yuv420p",
+                "avg_frame_rate": "30/1", "r_frame_rate": "30/1",
+                "field_order": order, "disposition": {"attached_pic": 0},
+            }],
+        }
+        profile = parse_ffprobe_payload(payload, "neutral.mkv")
+        assert profile["video_streams"][0]["field_order"] == order
+        assert source_qualifies(profile) == (order == "progressive")
+        if order == "tb":
+            assert trial_source_rejection_detail(profile) == "field_order"

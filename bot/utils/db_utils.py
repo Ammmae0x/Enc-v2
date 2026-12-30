@@ -82,6 +82,7 @@ def _encode_queue_fields(coll, fields):
     return {
         name: mongo_blob.encode_mongo_field(
             coll, name, value, chunk_bytes=mongo_blob.DEFAULT_CHUNK_BYTES,
+            owner_id=_filter["_id"],
         )[0]
         for name, value in fields.items()
     }
@@ -91,7 +92,7 @@ async def _prune_queue_chunks(coll, update) -> bool:
     """Keep the write locks through pruning and report any cancellation."""
     def prune():
         for name, manifest in update.items():
-            mongo_blob.prune_old_chunks(coll, name, manifest.get("gen"))
+            mongo_blob.prune_old_chunks(coll, name, manifest.get("gen"), owner_id=_filter["_id"])
 
     task = asyncio.create_task(asyncio.to_thread(prune))
     try:

@@ -59,7 +59,7 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
             or reference_profile.get("vcodec") != "hevc"
             or candidate_profile.get("vcodec") != "av1"):
         return False
-    if (type(fps) is not int or fps not in (24, 30, 60)
+    if (type(fps) is not int or fps not in (24, 25, 30, 60)
             or not all(isinstance(p, (tuple, list)) and len(p) == 4 * fps
                        for p in (source_pts, reference_pts, candidate_pts))):
         return False
@@ -74,10 +74,11 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
     return source_pts[0] == 0
 
 
-def shared_psnr_scout_argv(source, reference, candidate):
+def shared_psnr_scout_argv(source, reference, candidate, *, prefiltered=False):
     """A fixed, local three-input graph that shares only the filtered reference."""
+    prefix = "" if prefiltered else _FILTER + ","
     graph = (
-        f"[0:V:0]{_FILTER},setpts=PTS-STARTPTS,format=yuv420p10le,split=2[r1][r2];"
+        f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le,split=2[r1][r2];"
         "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d1];"
         "[2:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d2];"
         "[d1][r1]psnr=stats_file=reference.psnr[p1];"
@@ -93,7 +94,7 @@ def shared_psnr_scout_argv(source, reference, candidate):
 
 def parse_shared_psnr_stats(text, fps):
     """Read one bounded, ordered stats stream, rejecting incomplete evidence."""
-    if type(fps) is not int or fps not in (24, 30, 60) or not isinstance(text, str):
+    if type(fps) is not int or fps not in (24, 25, 30, 60) or not isinstance(text, str):
         raise ValueError("Invalid PSNR scout input")
     lines = text.splitlines()
     if len(text) > _STATS_LIMIT or len(lines) != 4 * fps:
@@ -127,12 +128,15 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
 async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                                 source_profile, reference_profile, candidate_profile,
                                 fps, source_pts, reference_pts, candidate_pts,
-                                runner=None):
+                                runner=None, prefiltered=False):
     """Optional, memory-guarded paired scout on verified disposable local clips.
 
     No automatic fallback or encoding admission happens here. Decline if
     geometry, witnesses, local paths or the raw memory budget are unknown.
     """
+    if prefiltered and (not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
+                        or source_profile.get("pix_fmt") != "yuv420p10le"):
+        raise RuntimeError("Prefiltered AV1 scout requires a lossless 10-bit source sample")
     if not shared_scout_qualified(source_profile, reference_profile, candidate_profile,
                                   fps, source_pts, reference_pts, candidate_pts):
         raise RuntimeError("Shared AV1 scout requires verified aligned 720p-or-less samples")
@@ -170,7 +174,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                 raise RuntimeError("Unknown headroom for shared AV1 scout")
             require_encode_probe_headroom(memory, 320)
 
-        argv = shared_psnr_scout_argv(*paths)
+        argv = shared_psnr_scout_argv(*paths, prefiltered=prefiltered)
 
         async def operation():
             return await runner(argv, cwd=scratch, timeout=20.0,

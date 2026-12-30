@@ -40,6 +40,8 @@ def memory(available=512):
 def test_measurement_scope_and_exact_witness():
     p = pts()
     assert shared_scout_qualified(SOURCE, REF, AV1, 24, p, p, p)
+    p25 = pts(25)
+    assert shared_scout_qualified(SOURCE, REF, AV1, 25, p25, p25, p25)
     p60 = pts(60)
     assert shared_scout_qualified(SOURCE, REF, AV1, 60, p60, p60, p60)
     for src in (dict(SOURCE, width=1920, height=1080), dict(SOURCE, rotation=90),
@@ -60,6 +62,9 @@ def test_argv_has_one_source_path_two_outputs_and_fixed_local_filters():
     assert command.count("-xerror") == 1
     assert command[command.index("-filter_complex") + 1].count("hqdn3d") == 1
     assert "split=2[r1][r2]" in command[command.index("-filter_complex") + 1]
+    prefiltered = shared_psnr_scout_argv("filtered.mkv", "ref.mkv", "av1.mkv", prefiltered=True)
+    graph = prefiltered[prefiltered.index("-filter_complex") + 1]
+    assert "hqdn3d" not in graph and "scale=" not in graph and "split=2[r1][r2]" in graph
 
 
 def test_scout_cannot_admit_only_reject():
@@ -114,3 +119,17 @@ async def test_runner_reuses_source_and_bounds_memory(monkeypatch, tmp_path):
             fps=24, source_pts=p, reference_pts=p, candidate_pts=p, runner=run,
         )
     run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_prefiltered_scout_rejects_non_lossless_source(tmp_path):
+    p = pts(25)
+    runner = AsyncMock()
+    with pytest.raises(RuntimeError, match="lossless 10-bit"):
+        await run_shared_psnr_scout(
+            "source", "ref", "candidate", work_dir=tmp_path,
+            source_profile=SOURCE, reference_profile=REF, candidate_profile=AV1,
+            fps=25, source_pts=p, reference_pts=p, candidate_pts=p,
+            runner=runner, prefiltered=True,
+        )
+    runner.assert_not_awaited()

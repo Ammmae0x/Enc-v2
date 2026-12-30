@@ -20,12 +20,27 @@ _MIB = 1024**2
 _SAMPLE_SECONDS = 4
 
 
+def _preview_source_shape(profile):
+    shape = _shape(profile)
+    if shape is not None:
+        return shape, False
+    # Only the independently measured 1080p H.264 8-bit landscape family
+    # gets the disposable prefiltered source path. Still no automatic admission.
+    if (not isinstance(profile, dict) or (profile.get("width"), profile.get("height")) != (1920, 1080)
+            or profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"):
+        return None, False
+    shape = _shape(dict(profile, width=1280, height=720))
+    return shape, shape is not None
+
+
 def preview_recipe(profile):
     """Select a measured-family proposal to test, never to activate."""
-    if _shape(profile) is None or profile.get("vcodec") not in ("h264", "hevc"):
+    shape, prefiltered = _preview_source_shape(profile)
+    if shape is None or profile.get("vcodec") not in ("h264", "hevc"):
         return None
     rate = profile.get("fps")
-    if type(rate) not in (int, float) or rate not in (24, 30, 60):
+    if (type(rate) not in (int, float) or rate not in (24, 25, 30, 60)
+            or (prefiltered and rate not in (25, 30))):
         return None
     fps = int(rate)
     if profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le" and fps == 24:
@@ -34,7 +49,8 @@ def preview_recipe(profile):
         q = 42
     else:
         q = 38
-    return {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps}
+    return {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
+            "prefiltered": prefiltered}
 
 
 def preview_offsets(duration):
@@ -48,17 +64,20 @@ def preview_offsets(duration):
     return offsets
 
 
-def _extract_argv(source, output, pix_fmt, start):
+def _extract_argv(source, output, pix_fmt, start, *, prefiltered=False):
     # A nominal CFR header is not proof: FFmpeg's default encoder timebase
     # can round irregular source PTS back onto a constant frame grid.
-    return [
+    argv = [
         "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
         "-threads", "2", "-protocol_whitelist", "file", "-ss", f"{start:.3f}",
         "-i", str(source), "-t", str(_SAMPLE_SECONDS), "-map", "0:V:0",
         "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-enc_time_base", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", pix_fmt,
-        "-threads", "2", str(output),
     ]
+    if prefiltered:
+        argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
+        pix_fmt = "yuv420p10le"
+    return argv + ["-c:v", "ffv1", "-level", "3", "-pix_fmt", pix_fmt,
+                   "-threads", "2", str(output)]
 
 
 def _encode_argv(source, output, recipe, *, av1):
@@ -66,9 +85,11 @@ def _encode_argv(source, output, recipe, *, av1):
     argv = [
         "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
         "-threads", "2", "-protocol_whitelist", "file", "-i", str(source),
-        "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", _FILTER,
-        "-filter_threads", "2", "-pix_fmt", "yuv420p10le", "-g", str(4 * fps),
+        "-map", "0:V:0", "-an", "-sn", "-dn",
     ]
+    if not recipe.get("prefiltered"):
+        argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
+    argv.extend(["-pix_fmt", "yuv420p10le", "-g", str(4 * fps)])
     if av1:
         argv.extend(["-c:v", "libsvtav1", "-preset", "9", "-crf", str(recipe["av1_crf"]),
                      "-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=4:tune=4"])
@@ -186,10 +207,11 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     src = scratch / "source.mkv"
                     ref = scratch / "reference.mkv"
                     cand = scratch / "candidate.mkv"
-                    argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative)
+                    argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
+                                         prefiltered=recipe["prefiltered"])
                     await _run_bounded(argv, runner)
                     sp, source_pts = await _sample_witness(src, runner, recipe["fps"])
-                    if _shape(sp) != _shape(profile):
+                    if _shape(sp) != _preview_source_shape(profile)[0]:
                         return result("inconclusive", "sample_alignment")
                     _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False), runner)
                     av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True))
@@ -214,6 +236,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         src, ref, cand, work_dir=scratch, source_profile=sp,
                         reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
                         source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
+                        prefiltered=recipe["prefiltered"],
                     )
                     row["scout"] = verdict
                     if verdict["status"] == "rejected":
@@ -261,6 +284,8 @@ def format_av1_adaptive_preview(report):
     recipe = report.get("recipe")
     if recipe:
         lines.append(f"Fixed reference: x265 CRF26; trial: SVT P9 CRF{int(recipe['av1_crf'])}, GOP {int(recipe['gop'])}.")
+        if recipe.get("prefiltered"):
+            lines.append("A single lossless prefiltered 720p source is shared by both encoders.")
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

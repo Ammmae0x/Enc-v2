@@ -117,3 +117,5 @@ Independent 24s VFR Matroska offset source SHA `ea7f61e7432de14bc043cd90d632a658
 See also: [measured adaptive-preview cadence witness and before/after chart](research/av1-adaptive-cadence-witness.md).
 
 See also: [1080p25 independent holdout, size/speed/memory and quality comparison](research/av1-1080p25-holdout.md).
+
+See also: [prefiltered HD adaptive preview: measured packet and PSNR equivalence](research/av1-prefiltered-preview.md).

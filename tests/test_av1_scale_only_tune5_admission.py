@@ -89,6 +89,22 @@ class TestVmafTrialAdmission(unittest.TestCase):
                 cmd[-2:-2] = extra
                 self.assertIsNone(measured_scaled_av1_floor(cmd, HD))
 
+    def test_explicit_encoder_timebase_not_measured(self):
+        for extra in (
+            ["-enc_time_base", "1:1000"],
+            ["-enc_time_base:v:0", "demux"],
+            ["-enc_time_base:a:0", "1:1000"],
+            ["-enc_time_base:v:0=demux"],
+        ):
+            for workers in ("1", "2"):
+                with self.subTest(extra=extra, workers=workers):
+                    cmd = candidate()
+                    cmd[cmd.index("-threads:v") + 1] = workers
+                    cmd[cmd.index("-filter_threads") + 1] = workers
+                    self.assertEqual(measured_scaled_av1_floor(cmd, HD), 576 * MIB)
+                    cmd[-2:-2] = extra
+                    self.assertIsNone(measured_scaled_av1_floor(cmd, HD))
+
     def test_existing_hq_floor_and_retry_unchanged(self):
         cmd = candidate()
         cmd[cmd.index("-crf") + 1] = "38"

@@ -586,3 +586,13 @@ A 24-second neutral testsrc2-derived H.264 8-bit 1920x1080 30 fps source was ind
 | P9 Q41 T4 (LP1, LA8, H4) | −17.100% / −45.723% / −27.736% / −24.440% | −1.23524 / −0.00033195 / −0.94638 | 306/720 | 23 / 23 / 24 |
 
 Q39: 25.778 s, 284960 KiB, 3401805 bytes, worst 1s VMAF −2.20841; Q41: 23.857 s, 285300 KiB, 2933919 bytes, worst 1s VMAF −2.59831. Both strictly **reject**; substantial efficiency is not a reason to sacrifice quality. The earlier slide Q41 success does not transfer to moving detailed texture. No runtime admission, preset or deployment change based on this result.
+
+
+Size-matched refinement on the same regenerated panning-texture fixture (container SHA `efce12993b0b087ee5a68d658ec9a79e7da10d9a890e97836dff0dc9b5df2ac4`; reference packet fingerprint, output bytes and all three mean metrics reproduced exactly). Repeat reference 28.861 s, 55.217 CPU seconds, 395480 KiB. All 720 timestamps and per-frame scores qualified for both:
+
+| Candidate | Wall / CPU / peak RSS / bytes vs x265 | Mean VMAF / SSIM / PSNR-Y delta | Frames losing >2 VMAF | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | --- | ---: | --- |
+| P9 Q37 T4 | −16.604% / −46.306% / −27.794% / +3.140% | −0.29257 / −0.00003574 / −0.37176 | 194/720 | 18 / 17 / 22 |
+| P9 Q38 T4 | −17.317% / −46.904% / −27.712% / −5.428% | −0.62636 / −0.00013578 / −0.57069 | 222/720 | 20 / 21 / 24 |
+
+Q37: 24.069 s, 285560 KiB, 4004823 bytes; Q38: 23.863 s, 285884 KiB, 3672116 bytes. At the measured matching-size boundary, Q37 already exceeds reference bytes and still loses quality; Q38 is smaller but fails all three metric-window gates. Do not promote either recipe or infer a universal CRF from the slides result. No production change.

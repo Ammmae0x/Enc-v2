@@ -596,3 +596,26 @@ Size-matched refinement on the same regenerated panning-texture fixture (contain
 | P9 Q38 T4 | −17.317% / −46.904% / −27.712% / −5.428% | −0.62636 / −0.00013578 / −0.57069 | 222/720 | 20 / 21 / 24 |
 
 Q37: 24.069 s, 285560 KiB, 4004823 bytes; Q38: 23.863 s, 285884 KiB, 3672116 bytes. At the measured matching-size boundary, Q37 already exceeds reference bytes and still loses quality; Q38 is smaller but fails all three metric-window gates. Do not promote either recipe or infer a universal CRF from the slides result. No production change.
+
+
+### Temporal filtering as a separate allocation/quality lever
+
+The [SVT-AV1 parameter documentation](https://github.com/AOMediaCodec/SVT-AV1/blob/main/Docs/Parameters.md#av1-specific-options) describes temporal-filter control, not a guarantee of quality or compression. Test weaker filtering and disabling it at the same CRF, preset, LP1/LA8/H4/T4 on our pinned FFmpeg/SVT build. All compared outputs had 720 verified source PTS and complete per-frame metrics. No production admission or memory floor changes.
+
+**Moving texture:** independently regenerated the same pan/rotation/noise fixture, SHA `dcfc74c8fff00ef3197c259056cd8dfa33aa5b185a2966ca5c97854c1c28256e`. The x265 packet fingerprint, bytes and reference quality reproduced exactly; reference timing in this run 31.583 s / CPU 60.646 s / 395188 KiB / 3882889 bytes.
+
+| P9 Q38 T4 candidate | Wall / CPU / peak / bytes vs x265 | Mean VMAF / SSIM / PSNR-Y delta | Weak frames >2 | Negative windows VMAF / SSIM / PSNR |
+| --- | --- | --- | ---: | --- |
+| tf-strength=1 | −19.045% / −46.051% / −27.772% / −3.738% | −0.60218 / −0.00013465 / −0.47787 | 227/720 | 21 / 22 / 22 |
+| enable-tf=0 | −26.061% / −51.779% / −37.830% / −3.297% | −0.67266 / −0.00013131 / −0.42909 | 240/720 | 21 / 22 / 22 |
+
+Weaker filtering: 25.568 s, 285436 KiB, 3737760 bytes. Off: 23.352 s, 245688 KiB, 3754879 bytes. Output packet fingerprints differ from default Q38; the measured child memory peak with filtering off was about 14.1% lower than the earlier default Q38 (285884 KiB), but both candidates fail the strict quality gate. This is not a universal shortcut.
+
+**Slide positive control:** same previously successful neutral slide fixture, regenerated SHA `4c742b1ed7ae46ece29db7cec913a54acc6385b6bf2bf1efc1b68a6cc59b138c`; previous reference packet fingerprint and metrics reproduced exactly; new x265 run 20.910 s, CPU 40.036 s, peak 387688 KiB, 327071 bytes. The default AV1 packet/quality/bytes also reproduced exactly. Comparing both AV1 candidates with the *same run* reference:
+
+| P9 Q41 T4 candidate | Wall / CPU / peak / bytes vs x265 | Mean VMAF / SSIM / PSNR-Y delta | Weak frames >2 | Negative windows |
+| --- | --- | --- | ---: | --- |
+| Default TF | −42.133% / −57.568% / −27.400% / −4.249% | +0.405315 / +0.00055789 / +3.067282 | 0 | 0 / 0 / 0 |
+| enable-tf=0 | −41.224% / −56.627% / −37.628% / −4.121% | +0.395952 / +0.00055089 / +3.029957 | 0 | 0 / 0 / 0 |
+
+TF off 12.290 s, CPU 17.365 s, peak **241808 KiB**, 313593 bytes vs default AV1 12.100 s, CPU 16.988 s, 281460 KiB, 313175 bytes. Off lowered peak child RSS by **14.09%** (~38.7 MiB) relative to default AV1 with +1.57% wall and +0.13% bytes; still faster and smaller than the effective x265 reference in this run, all 24 quality windows positive, no weak VMAF frames. Worst window deltas +0.066836 VMAF, +0.000353 SSIM, +1.334512 PSNR. The reference timing was slower than earlier repeats (e.g. 14.329 s earlier), so the 41% wall gain is run-specific; even against that earlier reference time the new wall result is faster, not a controlled cross-run claim. This establishes a plausible memory mechanism on two neutral fixtures, not production cgroup RAM or independent broad quality admission. Repeat and independent quality controls before considering a new narrowly qualified floor; motion control remains negative.

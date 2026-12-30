@@ -48,3 +48,6 @@ requires full aligned quality evidence and the existing net-saving check.
 
 
 See also: [measured direct source seek for native HEVC10 quick preview](av1-direct-source-preview.md).
+
+
+See also: [mixed-motion chroma and sample coverage counterexample](av1-mixed-chroma-holdout.md).

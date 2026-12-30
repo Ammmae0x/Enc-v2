@@ -1018,3 +1018,26 @@ All 1,800 encoded picture-packet payload hashes and all decoded picture MD5s (or
 ### Scope encoder time base to the video stream (auxiliary timing correction)
 
 The preceding AV1 unqualified `-enc_time_base 1:1000` unexpectedly changed audio end sample count, despite improving video cadence. Test explicit video-only `-fps_mode:v:0 passthrough -enc_time_base:v:0 1:1000` on regenerated 60s neutral mixed-cadence multistream recipe, source SHA `d7347b3379aadf2d674fe4a57aed2cc53cd703ddd0cb5d04bc4ebadab03fde98` (container SHA differs from previous regeneration; do not assert byte-identical source). Pinned same build, two CPUs and allocator. Child314028KiB, wall47.021s, CPU59.018s, total6352024B. All1800 normalized source PTS exact, first0.000, duration60.018. Video payload hash `00995ae793aa7c1196beef6f863f3177d88ac9ea2e82e8449a395eb1f26c4040` and decoded ordered pixel hash `50e1ad185bce9a65a019d4221cd59caa142cdb39ace0851b2e3e4d30aaae7ea2` equal previous AV1 default and unqualified runs. **Video-scoped options restored previous default audio hashes** `206481a21456bdb0bff6f65eb78a768b8ff8dd821ddd159e8d5380a423ec4bd8` and `790c923eba6184184a60cc2c66bfb155253d1f06374925b6d5296808d5e47106`, decoded sample counts2,880,512 each, first0.000/last59.994, 3,001 packets per track, and SRT timed digest unchanged. This supports the suspected unqualified encoder timebase cause, with no measurable picture-content change and identical size; it does not prove every input or runtime path. Repeat paired comparisons on the exact same source file, with nonzero timestamps and another container/timebase, before considering a guarded runtime patch. Explicit fps_mode remains outside runtime measured admission; do not lower memory floor.
+
+### Same-source offset A/V replication and MP4 timebase counterexample
+
+Neutral 30s mixed-VFR/CFR full-map MKV source SHA `3725604ced0bd746cb3c899520ba3f1924d8e790b2f2c32fe5516d49cf967d3f`; same-file pair/triple, 900 decoded frames, audio starts 0.000 and video starts 0.500 s, rate labels both 30/1, time_base1/1000. Four 7.5s sections as previous, two noise AAC tracks and two subtitle cues. Canonical AV1 default vs explicit stream-scoped fixed and demux encoder timebase:
+
+| Recipe | Wall s | CPU s | Child peak KiB | Output bytes | PTS mismatch/max ms | Duration |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Default | 24.863 | 30.994 | 308444 | 3175876 | 675/34 | 30.533 |
+| `-fps_mode:v:0 passthrough -enc_time_base:v:0 1:1000` | 24.763 | 31.109 | 304272 | 3175882 | 0/0 | 30.500 |
+| `-fps_mode:v:0 passthrough -enc_time_base:v:0 demux` | 23.667 | 30.116 | 304056 | 3175882 | 0/0 | 30.500 |
+
+Exact first video0.500s and first audio0.000s, decoded audio sample counts1,440,768 each/last frame30.014, 1,502 packets per track with identical hashes, two exact timed subtitle hashes. Exact ordered encoded picture payload SHA `a5c11a19f11af0410ad07b2570ef728ef005dd654eabe1f14df45f4b0f4000d9`, decoded pixel SHA `3cf0feff48ec99ef9724b0176a8ad376860c266789cd9e5a675675dcde1062ad`. +6 container bytes only; same 900 picture payloads. Same-file confirmation video-scoped options preserve auxiliary timing and exact picture pixels while correcting the measured VFR timestamp mismatch, including nonzero relative A/V start. One run per variant, not generic speed or memory evidence.
+
+Separate video-only synthetic 12s mixed-cadence MP4 source SHA `664028e1834144f1b1106973befaf323e18c46393f9f761048351c13de2ce55e`, H2648 1920×1080 progressive, 360 decoded frames, `avg_frame_rate=30/1`, **`r_frame_rate=60/1`**, source timebase1/15360. Mixed CFR/alternating/burst/CFR sections; source decoded interval16.666–50ms. Output MKV timebase1/1000.
+
+| Recipe | Wall s | Peak child KiB | Output B | Max normalized paired Δ ms | All360 within 1ms |
+| --- | ---: | ---: | ---: | ---: | --- |
+| x265 nominal default | 11.731 | 390620 | 947184 | 8.333 | no |
+| AV1 canonical default | 9.122 | 291868 | 1089387 | 8.333 | no |
+| AV1 video-only fixed timebase | 8.818 | 292956 | 1089387 | 0.333 | yes |
+| AV1 video-only demux timebase | 9.240 | 292660 | 1089387 | 0.333 | yes |
+
+All output frame counts360, FFprobe r/avg both60/1 despite actual count and ~12s duration. No exact microsecond matching (MKV rounding); scoped PTS within1ms is the separately justified quantization bound, not relaxation of previously exact MKV-to-MKV witness. AV1 output +15.0% size vs x265, so **fails size criterion for this source**, regardless of timing correction. Actual AV1 output duration11.984 vs x26512.000 and source12.000; frame-end duration needs separate verification. Since media_profile derives fps primarily from average, the original opt-in 30fps trial recognizer would qualify this explicit nominal-60fps case. Draft [#942](https://github.com/Ammmae0x/Enc-v2/pull/942) narrowly rejects explicitly parsed nominal rates >30 for the exact VMAF trial; no broader rate/codec/profile restriction, no change to default or memory floor. Missing/unknown nominal rate remains previous behavior; equal labels from earlier MKV tests do **not** certify CFR. Explicit cadence options remain research-only, outside the current measured admission rule.

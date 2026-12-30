@@ -97,7 +97,12 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
         return False
     if (source_profile.get("vcodec") not in ("h264", "hevc", "ffv1")
             or reference_profile.get("vcodec") != "hevc"
-            or candidate_profile.get("vcodec") != "av1"):
+            or candidate_profile.get("vcodec") != "av1"
+            # Both measured encoder commands explicitly request 10-bit output.
+            # Converting an unexpected 8-bit encode during PSNR would conceal
+            # the changed precision and make this comparison unqualified.
+            or reference_profile.get("pix_fmt") != "yuv420p10le"
+            or candidate_profile.get("pix_fmt") != "yuv420p10le"):
         return False
     if shape == (406, 720) and (source_profile.get("vcodec") != "ffv1" or fps != 30
                                  or not all(portrait_aspect_verified(p) for p in (

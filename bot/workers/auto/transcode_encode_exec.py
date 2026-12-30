@@ -370,12 +370,13 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
             profile = await probe_media_profile(ctx.dl)
         except (OSError, RuntimeError, TypeError, ValueError):
             profile = None
-        if source_qualifies(profile):
+        if source_qualifies(profile, ctx.nani):
             choice = {"av1_trial_choice": "av1"}
             if isinstance(ctx.decisions, dict):
                 ctx.decisions.update(choice)
                 ctx.decisions.pop("av1_trial_fallback", None)
             return choice
+    requested_trial_template = ctx.nani
     ctx.nani = BUILTIN_PRESETS["hevc720_railway"]["command"]
     ctx._pre_cmd = ctx.nani
     choice = {"av1_trial_choice": "hevc",
@@ -383,7 +384,7 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
     if isinstance(ctx.decisions, dict):
         ctx.decisions.update(choice)
     tc.LOGS.info("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s",
-                 "ladder" if ladder else trial_source_rejection_detail(profile))
+                 "ladder" if ladder else trial_source_rejection_detail(profile, requested_trial_template))
     return choice
 
 

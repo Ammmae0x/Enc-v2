@@ -11,14 +11,23 @@ from bot.utils.av1_admission import (
 )
 
 TRIAL_NAME = "av1_railway720_vmaf_trial"
+TRIAL_LOW_WORKERS_NAME = "av1_railway720_vmaf_workers1"
 TRIAL_FLOOR = 576 * 1024**2
 TRIAL_TEMPLATE = """ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 43 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=1:lookahead=8:hierarchical-levels=4:tune=5 -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 64k -vbr on -ac 2 -c:s copy "{}" -y"""
+TRIAL_LOW_WORKERS_TEMPLATE = TRIAL_TEMPLATE.replace("-threads:v 2", "-threads:v 1", 1).replace(
+    "-filter_threads 2", "-filter_threads 1", 1
+)
 _REFERENCE_PARAMS = "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
 
 
 def is_trial_template(name, template):
     """Do not reinterpret an owner's custom override with the same name."""
-    return name == TRIAL_NAME and isinstance(template, str) and template.strip() == TRIAL_TEMPLATE
+    if not isinstance(template, str):
+        return False
+    return (name, template.strip()) in (
+        (TRIAL_NAME, TRIAL_TEMPLATE),
+        (TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE),
+    )
 
 
 def source_qualifies(profile):

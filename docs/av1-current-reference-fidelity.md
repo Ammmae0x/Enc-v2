@@ -97,3 +97,9 @@ To reproduce the tune4 q43 run, change the SVT params in the example above to `l
 ## Safety decision
 
 Do not extend measured headroom exceptions, LP2 automatic expansion, or optional retry qualification to this different scale-only/tune4 or tune5 commands merely because its short lab RSS is lower. Require separate longer-format validation and explicit opt-in. Keep the existing actual x265 preset and deployment unchanged.
+
+### Optional measured worker-count variant (same safety floor)
+
+The separate built-in `av1_railway720_vmaf_workers1` keeps the existing VMAF trial's codec, CRF, scale, audio/subtitle maps, LP1 and output worker count; only the decoder and filter worker counts are reduced together from 2/2 to 1/1. The original `av1_railway720_vmaf_trial` name and exact template remain unchanged, and edited/custom templates are not reinterpreted. The same source gate, nominal-rate ceiling, HEVC fallback, 576 MiB foreground admission, prefetch hold and optional-retry exclusion remain mandatory. Both measured pairs are recognized; mixed pairs are not.
+
+The neutral same-source 24/60/120-second full-map experiments preserved every aligned video PTS, coded picture and decoded picture fingerprint, audio/SRT packet digests and final bytes. The combined worker change saved approximately 3–10 MiB child peak and gave roughly 0–3.5% wall-time improvement in those tests, with a separate short 30000/1001 CFR control also matching exactly. At a synthetic complete 1 GiB cgroup sample with 600 MiB available, the existing governor retains 1/1 while it clamps the original 2/2 to an unqualified 2/1 combination. This is not a lower-memory admission threshold or general AV1-vs-HEVC quality claim. Keep the default preset and deployment unchanged; opt in only after review and authentic production headroom qualification. See the neutral research record in PR #930.

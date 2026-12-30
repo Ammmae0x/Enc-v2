@@ -292,6 +292,18 @@ def _trial_nominal_rate_exceeds_30(profile):
     return den > 0 and num > 30 * den
 
 
+def _trial_source_has_unmeasured_field_order(profile):
+    """Check the selected raw video stream as well as optional flattened fields."""
+    allowed = ("", "unknown", "progressive")
+    if profile.get("interlaced") or str(profile.get("field_order") or "").lower() not in allowed:
+        return True
+    streams = profile.get("video_streams")
+    if isinstance(streams, list) and streams and isinstance(streams[0], dict):
+        primary = streams[0]
+        return bool(primary.get("interlaced")) or str(primary.get("field_order") or "").lower() not in allowed
+    return False
+
+
 def measured_scaled_av1_floor(cmd, profile):
     """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
@@ -384,8 +396,7 @@ def measured_scaled_av1_floor(cmd, profile):
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
         and fps >= 29.9 and not _trial_nominal_rate_exceeds_30(profile)
         and profile.get("rotation") in (None, 0)
-        and not profile.get("is_hdr") and not profile.get("interlaced")
-        and str(profile.get("field_order") or "").lower() in ("", "unknown", "progressive")
+        and not profile.get("is_hdr") and not _trial_source_has_unmeasured_field_order(profile)
         and str(profile.get("color_transfer") or "").lower() not in ("smpte2084", "arib-std-b67")
         and not gop and quality == ["43"] and preset == ["8"]
         and values("-vf", "-filter:v", "-filter:v:0") == [_AV1_720_SCALE_FILTER]

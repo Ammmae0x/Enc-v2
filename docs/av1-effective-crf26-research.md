@@ -686,3 +686,14 @@ Compare one versus two FFmpeg scale-filter threads without changing the current 
 | Independent motion texture / 1 | 21.953 / 21.051 | 26.615 / 25.627 | 296288 / 296256 |
 
 Canary source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, 2095306 bytes, packet/frame fingerprints identical to above. Single filter thread median wall 17.342 versus 18.091 s (−4.14%), CPU median −3.59%, child peaks roughly 1.1 MiB lower. Independent motion source SHA `0dbc0af98c64aa24918cabed5ef42a4af9194c4d6bd49394255576bc0ea0c6f2`, 2692187 bytes, packet fingerprint `9ec9618f844867963d64b8168f69c273648e570591159d9ec09457658826488a`, decoded frame fingerprint `d097d3d462504428e2e799521220d564d4d60d64b8718baaaa8854f6554cccab`. Single filter thread median 21.502 versus 21.199 s (+1.43%), CPU median +0.61%, child peaks ~0.9 MiB lower. Small canary speed gain does not reproduce on motion control; retain current two-thread filter settings and trial floor. Exact-video equivalence is within AV1, not AV1-versus-x265 quality proof.
+
+### Previously untested 60fps neutral cadence control
+
+A new 18-second 1920x1080 H.264 8-bit neutral pan/rotation/texture/fade at 60fps, SHA `9b8514273a06f954a6dcf02d426c9e4bad0302b43105d0c3a0ac5527e40c0055`. Both encoders use the same effective CRF26 scale/denoise reference filter and explicit four-second GOP 240 (controlled extrapolation, not a verified web preset for 60fps). Pinned build, same allocator and two CPUs, P9Q38T4 LP1/H4/LA8 TF off. Verify every one of 1080 source/output decoded timestamps independently.
+
+| Recipe | Wall s | CPU s | Peak child KiB | Bytes | Mean VMAF / SSIM / PSNR-Y |
+| --- | ---: | ---: | ---: | ---: | --- |
+| x265 | 44.222 | 85.482 | 392456 | 2888010 | 91.630794 / 0.99782881 / 42.995776 |
+| AV1 Q38 TF off | 31.268 | 38.613 | 243688 | 4390142 | 91.852751 / 0.99802577 / 43.339312 |
+
+AV1 −29.293% wall, −54.829% CPU, −37.907% peak, **+52.013% bytes**, mean metric deltas +0.221957/+0.00019696/+0.343536; 180/1080 weak VMAF frames, 9/1/1 negative windows (worst −0.731480 VMAF, −0.0000505 SSIM, −0.073178 PSNR-Y). Strict reject on both size and quality, even though average metrics and process memory improve. This does not justify expanding the measured 24–30fps admission rules to 60fps. Packet fingerprints x265 `a6eaf9ccb5b427de158994622a52b69e9ab5ed1cc274bb26527c10a3d3793fc2`, AV1 `c08e1464e538c00d045c33b84f506beafc7f7c34bf9311024e1fbdd5271a31dd`.

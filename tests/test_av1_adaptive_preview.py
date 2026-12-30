@@ -363,6 +363,31 @@ def direct_profile(**changes):
                    **changes)
 
 
+def test_native480p24_hevc10_candidate_preserves_measured_recipe():
+    source = direct_profile(width=854, height=480)
+    recipe = preview.preview_recipe(source)
+    assert recipe["av1_crf"] == 32.5
+    assert recipe["av1_preset"] == 7 and recipe["av1_tune"] == 1 and recipe["av1_qpc"] == 2
+    candidate = preview._encode_argv("source", "candidate", recipe, av1=True)
+    assert candidate[candidate.index("-preset") + 1] == "7"
+    assert "-crf" not in candidate
+    assert candidate[candidate.index("-svtav1-params") + 1] == (
+        "crf=32.5:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=2"
+    )
+    reference = preview._encode_argv("source", "reference", recipe, av1=False)
+    assert reference[reference.index("-crf") + 1] == "26"
+    assert "SVT P7 CRF32.5, Tune 1, QPC 2" in preview.format_av1_adaptive_preview({"recipe": recipe})
+    for changed in (
+        dict(source, width=852),
+        dict(source, fps=30),
+        dict(source, vcodec="h264", pix_fmt="yuv420p"),
+        dict(source, video_streams=[]),
+        dict(source, video_streams=[{"field_order": "unknown", "sample_aspect_ratio": "1:1"}]),
+    ):
+        other = preview.preview_recipe(changed)
+        assert other is None or other.get("av1_preset", 9) == 9
+
+
 def test_direct_preview_scope():
     p = direct_profile()
     recipe = preview.preview_recipe(p)

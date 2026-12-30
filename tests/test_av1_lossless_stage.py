@@ -178,13 +178,11 @@ def test_portrait_stage_frame_hash_requires_exact_geometry_sar_and_raw_bytes():
                     text.replace(str(406 * 720 * 3), "2764800")):
         with pytest.raises(ValueError):
             verify_hd_stage_hashes(text, changed, dims=(406, 720))
-    for fps, cadence in ((25, None), (30, (30000, 1001))):
-        with pytest.raises(ValueError, match="Unmeasured HD stage geometry"):
-            hd_lossless_stage_argv("source", "stage", "hash", 4, fps=fps,
-                                   cadence_rate=cadence, dims=(406, 720))
+    with pytest.raises(ValueError, match="Unmeasured HD stage geometry"):
+        hd_lossless_stage_argv("source", "stage", "hash", 4, fps=25, dims=(406, 720))
 
 
-def test_portrait_source_eligibility_requires_exact_integer_30_and_square_pixels():
+def test_portrait_source_eligibility_requires_measured_30_and_square_pixels():
     p = measured_source()
     p.update(width=1080, height=1920)
     p["video_streams"][0].update(width=1080, height=1920)
@@ -192,7 +190,29 @@ def test_portrait_source_eligibility_requires_exact_integer_30_and_square_pixels
     p["video_streams"][0]["sample_aspect_ratio"] = "405:406"
     assert not measured_hd_stage_source(p)
     p["video_streams"][0]["sample_aspect_ratio"] = "1:1"
-    for fps, rate in ((25, "25/1"), (30000 / 1001, "30000/1001")):
-        p.update(fps=fps, r_frame_rate=rate, avg_frame_rate=rate)
-        p["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
-        assert not measured_hd_stage_source(p)
+    rate = "30000/1001"
+    p.update(fps=30000 / 1001, r_frame_rate=rate, avg_frame_rate=rate)
+    assert not measured_hd_stage_source(p)
+    p["video_streams"][0].update(r_frame_rate=rate, avg_frame_rate=rate)
+    assert measured_hd_stage_source(p)
+    p["video_streams"][0]["avg_frame_rate"] = "30/1"
+    assert not measured_hd_stage_source(p)
+    p.update(fps=25, r_frame_rate="25/1", avg_frame_rate="25/1")
+    p["video_streams"][0].update(r_frame_rate="25/1", avg_frame_rate="25/1")
+    assert not measured_hd_stage_source(p)
+
+
+def test_fractional_portrait_stage_requires_exact_120_hashes_and_geometry():
+    rate = (30000, 1001)
+    def portrait(text):
+        return (text.replace("1280x720", "406x720").replace("#sar 0: 1/1", "#sar 0: 405/406")
+                .replace("2764800", str(406 * 720 * 3)))
+    original = portrait(framehash(cadence_rate=rate))
+    shifted = portrait(framehash(cadence_rate=rate, pts_offset=500))
+    witness = verify_hd_stage_hashes(original, shifted, fps=30, cadence_rate=rate, dims=(406, 720))
+    assert len(witness) == 120 and witness[1] == Fraction(33, 1000)
+    with pytest.raises(ValueError):
+        parse_hd_stage_hash(original, fps=30, dims=(406, 720))
+    for wrong in (portrait(framehash()), shifted.replace("405/406", "1/1"), "\n".join(shifted.splitlines()[:-1])):
+        with pytest.raises(ValueError):
+            verify_hd_stage_hashes(original, wrong, fps=30, cadence_rate=rate, dims=(406, 720))

@@ -85,12 +85,12 @@ def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt
 
 
 def _verified_stage_profiles(source, reference, candidate, fps, cadence_rate):
-    """Only measured landscape and integer-30 portrait stage metadata."""
+    """Only measured landscape and matched 30 / 29.97 portrait stage metadata."""
     shape = _shape(source)
     if (shape not in ((1280, 720), (406, 720))
             or fps not in (25, 30) or cadence_rate not in (None, (30000, 1001))
             or (cadence_rate is not None and fps != 30)
-            or (shape == (406, 720) and (fps != 30 or cadence_rate is not None))):
+            or (shape == (406, 720) and fps != 30)):
         return False
     return all((
         measured_stage_metadata(source, "left", dims=shape, codec="h264"),

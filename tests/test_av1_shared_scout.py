@@ -306,7 +306,7 @@ async def test_scout_does_not_launch_metrics_for_wrong_encoder_precision(tmp_pat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("fps", "cadence", "portrait"), [
-    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True),
+    (25, None, False), (30, None, False), (30, (30000, 1001), False), (30, None, True), (30, (30000, 1001), True),
 ])
 @pytest.mark.parametrize("verified,wrong_chroma", [(False, False), (True, True), (True, False)])
 async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monkeypatch, tmp_path,
@@ -349,7 +349,7 @@ async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monk
 
 
 
-def test_verified_portrait_needs_exact_sar_and_integer_clock():
+def test_verified_portrait_needs_exact_sar_and_measured_clock():
     def metadata(codec, chroma, sar="405:406"):
         stream = {"width": 406, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
                   "field_order": "progressive", "sample_aspect_ratio": sar, "color_range": "tv"}
@@ -364,5 +364,9 @@ def test_verified_portrait_needs_exact_sar_and_integer_clock():
                                       verified_h264_stage=True)
     cadence = (30000, 1001)
     fractional = tuple(Decimal(i) * cadence[1] / cadence[0] for i in range(120))
-    assert not shared_scout_qualified(source, ref, candidate, 30, fractional, fractional, fractional,
+    assert shared_scout_qualified(source, ref, candidate, 30, fractional, fractional, fractional,
+                                  cadence_rate=cadence, verified_h264_stage=True)
+    assert not shared_scout_qualified(source, ref, candidate, 30, p, p, p,
+                                      cadence_rate=cadence, verified_h264_stage=True)
+    assert not shared_scout_qualified(source, ref, candidate, 30, fractional, fractional[:-1], fractional,
                                       cadence_rate=cadence, verified_h264_stage=True)

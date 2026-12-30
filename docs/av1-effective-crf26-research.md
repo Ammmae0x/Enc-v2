@@ -825,3 +825,15 @@ On neutral canary SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834
 | 4 | 16.736 / 16.037 | 26.572 / 25.573 | 331752 / 335568 |
 
 LA4 median wall slightly higher (~1.55%), CPU slightly higher, max peak slightly higher; overlapping memory and timing variation, no robust savings. Identical video does not imply the encoder honored a distinct internal lookahead size. Reject as a way to lower trial LP2 memory requirements; no production change.
+
+### Alternative software AV1 encoders: bounded initial screen
+
+The pinned FFmpeg exposes libaom-av1, librav1e, and libsvtav1. The CPU-only options are documented in [FFmpeg's codec documentation](https://ffmpeg.org/ffmpeg-codecs.html) and verified in the local binary's encoder help. Test one initial setting for each alternative on the previous neutral 24s 1080p30 H.264 motion control, regenerated source SHA `278df6ff20ffba58da4b518dfdd8d9f0338271e379f00ad3fe3b0b6c6121efd5`, same 720p denoise, 10-bit, G96 and two CPUs. Quantizer numbers across encoder implementations are not equivalent; this is an initial speed/quality screen, not a matched-bitrate comparison.
+
+| Recipe | Wall s | CPU s | Peak child KiB | Bytes | Quality |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Effective x265 CRF26 | 45.353 | 85.123 | 395184 | 3882889 | Prior x265 video packet hash and mean VMAF/SSIM/PSNR reproduced exactly |
+| libaom CRF38, b:v0, good, cpu-used8, row-mt1, lag8 | 120.263 | 199.956 | 284216 | 1319467 | −1.480592 VMAF / −0.00080851 SSIM / −0.662525 PSNR; 194 weak frames, 20/24/24 negative windows |
+| rav1e QP150 speed10 | >150 s local encode bound | — | — | — | Timeout; no validated output |
+
+Libaom −28.08% child peak, −66.018% size but **+165.171% wall** and +134.902% CPU; all 720 decoded PTS verified, packet SHA `8c8ab311a07566f845ae34a91bf9a1b8bee4af410a129f5d2b381f598fc4b93d`. Rav1e hit the explicit 150-second bounded encode deadline; no reliable size, memory or fidelity result. Neither tested alternative meets the user's speed/quality target, and lower libaom size does not compensate for poor fidelity. Do not conclude that every possible configuration or version of either library is worse, or change dependencies/production codec on the basis of this initial screen. SVT remains the practical research focus on Railway's CPU-only tier.

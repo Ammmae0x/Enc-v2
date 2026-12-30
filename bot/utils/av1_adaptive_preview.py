@@ -95,8 +95,7 @@ def preview_recipe(profile):
     # only a proposal to test; the per-source gates remain mandatory.
     if shape == (854, 480) and cadence_rate is None and direct_source_shape(profile, fps):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
-    if (prefiltered and shape == (1280, 720) and cadence_rate in (None, (30000, 1001))
-            and measured_hd_stage_source(profile)):
+    if prefiltered and measured_hd_stage_source(profile):
         recipe["verified_h264_stage"] = True
     return recipe
 
@@ -458,6 +457,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             pass
                         if direct_offset is None and not await source_unchanged():
                             return source_changed_result()
+                    expected_shape = _preview_source_shape(profile)[0]
                     if direct_offset is None:
                         verified = recipe.get("verified_h264_stage", False)
                         if verified:
@@ -465,7 +465,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             decoded_hash = scratch / "decoded.sha256"
                             await _run_bounded(
                                 hd_lossless_stage_argv(path, src, original_hash, video_start + relative,
-                                                       fps=recipe["fps"], cadence_rate=recipe["cadence_rate"]),
+                                                       fps=recipe["fps"], cadence_rate=recipe["cadence_rate"],
+                                                       dims=expected_shape),
                                 runner, strict_stderr=True)
                             if not await source_unchanged():
                                 return source_changed_result()
@@ -478,7 +479,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                 decoded_text = await file_io(read_stage_hash, decoded_hash)
                                 verified_pts = verify_hd_stage_hashes(original_text, decoded_text,
                                                                       fps=recipe["fps"],
-                                                                      cadence_rate=recipe["cadence_rate"])
+                                                                      cadence_rate=recipe["cadence_rate"],
+                                                                      dims=expected_shape)
                             except (OSError, ValueError):
                                 if not await source_unchanged():
                                     return source_changed_result()
@@ -492,14 +494,13 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         if verified:
                             if not await source_unchanged():
                                 return source_changed_result()
-                            if (not measured_stage_metadata(sp, "left", codec="h264")
+                            if (not measured_stage_metadata(sp, "left", dims=expected_shape, codec="h264")
                                     or tuple(Fraction(p) for p in source_pts) != verified_pts):
                                 return result("inconclusive", "stage_verification")
                     # Stop before allocating x265 when extraction or the decoded
                     # witness raced a source change. All earlier evidence is stale.
                     if not await source_unchanged():
                         return source_changed_result()
-                    expected_shape = _preview_source_shape(profile)[0]
                     if (_shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
@@ -522,8 +523,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                 portrait_aspect_verified(p) for p in (rp, cp)))):
                         return result("inconclusive", "sample_alignment")
                     if recipe.get("verified_h264_stage") and (
-                            not measured_stage_metadata(rp, "left", codec="hevc")
-                            or not measured_stage_metadata(cp, None, codec="av1")):
+                            not measured_stage_metadata(rp, "left", dims=expected_shape, codec="hevc")
+                            or not measured_stage_metadata(cp, None, dims=expected_shape, codec="av1")):
                         return result("inconclusive", "stage_verification")
                     ref_size = (await file_io(ref.stat)).st_size
                     cand_size = (await file_io(cand.stat)).st_size
@@ -668,6 +669,7 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+
 
 
 

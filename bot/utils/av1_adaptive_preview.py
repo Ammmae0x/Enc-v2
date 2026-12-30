@@ -83,8 +83,13 @@ def preview_recipe(profile):
         q = 42
     else:
         q = 38
-    return {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
-            "prefiltered": prefiltered, "cadence_rate": cadence_rate}
+    recipe = {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
+              "prefiltered": prefiltered, "cadence_rate": cadence_rate}
+    # A separate, measured neutral 480p HEVC10 integer-24 family. This is
+    # only a proposal to test; the per-source gates remain mandatory.
+    if shape == (854, 480) and cadence_rate is None and direct_source_shape(profile, fps):
+        recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
+    return recipe
 
 
 def preview_offsets(duration):
@@ -203,8 +208,17 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
         argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
     argv.extend(["-pix_fmt", "yuv420p10le", "-g", str(4 * fps)])
     if av1:
-        argv.extend(["-c:v", "libsvtav1", "-preset", "9", "-crf", str(recipe["av1_crf"]),
-                     "-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=4:tune=4"])
+        preset = recipe.get("av1_preset", 9)
+        tune = recipe.get("av1_tune", 4)
+        params = f"lp=1:lookahead=8:hierarchical-levels=4:tune={tune}"
+        argv.extend(["-c:v", "libsvtav1", "-preset", str(preset)])
+        qpc = recipe.get("av1_qpc")
+        if qpc is not None:
+            # Match the measured dictionary order, including fractional CRF.
+            params = f"crf={recipe['av1_crf']:g}:{params}:qp-scale-compress-strength={qpc}"
+        else:
+            argv.extend(["-crf", str(recipe["av1_crf"])])
+        argv.extend(["-svtav1-params", params])
     else:
         argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "26", "-x265-params",
                      "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
@@ -550,7 +564,10 @@ def format_av1_adaptive_preview(report):
     ]
     recipe = report.get("recipe")
     if recipe:
-        lines.append(f"Fixed reference: x265 CRF26; trial: SVT P9 CRF{int(recipe['av1_crf'])}, GOP {int(recipe['gop'])}.")
+        trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"
+        if recipe.get("av1_qpc") is not None:
+            trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
+        lines.append(f"Fixed reference: x265 CRF26; trial: {trial}, GOP {int(recipe['gop'])}.")
         if recipe.get("prefiltered"):
             lines.append("A single lossless prefiltered 720-pixel-high source is shared by both encoders.")
         if recipe.get("cadence_rate"):

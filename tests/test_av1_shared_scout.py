@@ -68,6 +68,48 @@ def test_argv_has_one_source_path_two_outputs_and_fixed_local_filters():
     assert "hqdn3d" not in graph and "scale=" not in graph and "split=2[r1][r2]" in graph
 
 
+def perfect_stats(fps=24):
+    # Actual FFmpeg PSNR output for a constant gray, fully reconstructed plane.
+    return "\n".join(
+        f"n:{i + 1} mse_avg:0.00 mse_y:0.00 mse_u:0.00 mse_v:0.00 "
+        "psnr_avg:inf psnr_y:inf psnr_u:inf psnr_v:inf"
+        for i in range(4 * fps)
+    )
+
+
+def test_paired_perfect_planes_are_ties_not_missing_evidence():
+    perfect = perfect_stats()
+    result = shared_scout_decision(perfect, perfect, 24)
+    assert result["status"] == "full_evidence_required"
+    assert result["worst_second_psnr_delta"] == {"psnr_y": 0.0, "psnr_u": 0.0, "psnr_v": 0.0}
+
+
+def test_perfect_planes_do_not_hide_finite_local_losses():
+    perfect = perfect_stats().splitlines()
+    ref = stats().splitlines()
+    cand = stats(cr=39.86).splitlines()
+    ref[:24] = perfect[:24]
+    cand[:24] = perfect[:24]
+    result = shared_scout_decision("\n".join(ref), "\n".join(cand), 24)
+    assert result["status"] == "rejected"
+    assert result["worst_second_psnr_delta"]["psnr_v"] < -0.05
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_asymmetric_perfect_evidence_stays_inconclusive(swap):
+    ref, cand = perfect_stats(), stats()
+    if swap:
+        ref, cand = cand, ref
+    with pytest.raises(ValueError, match="Asymmetric perfect"):
+        shared_scout_decision(ref, cand, 24)
+
+
+def test_nonfinite_window_sum_cannot_supply_evidence():
+    oversized = stats().replace("psnr_y:40.00", "psnr_y:" + "1" + "0" * 308)
+    with pytest.raises(ValueError, match="Unqualified PSNR scout delta"):
+        shared_scout_decision(stats(), oversized, 24)
+
+
 def test_scout_cannot_admit_only_reject():
     assert shared_scout_decision(stats(), stats(), 24)["status"] == "full_evidence_required"
     assert shared_scout_decision(stats(), stats(cr=39.98), 24)["status"] == "full_evidence_required"
@@ -77,6 +119,9 @@ def test_scout_cannot_admit_only_reject():
 @pytest.mark.parametrize("bad", [
     stats().replace("n:2 ", "n:1 ", 1),
     stats().replace("psnr_v:40.00", "psnr_v:inf", 1),
+    perfect_stats().replace("mse_v:0.00", "mse_v:1.00", 1),
+    perfect_stats().replace("mse_v:0.00", "mse_v:0.00 mse_v:0.00", 1),
+    perfect_stats().replace("psnr_v:inf", "psnr_v:" + "9" * 400, 1),
     "\n".join(stats().splitlines()[:-1]),
     stats().replace("psnr_u:40.00", "", 1),
 ])

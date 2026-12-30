@@ -56,6 +56,12 @@ async def test_source_selection_before_encode(source, ladder, eligible, detail, 
         probe.assert_not_awaited()
     if eligible:
         info.assert_not_called()
+    elif detail == "nominal_frame_rate":
+        info.assert_called_once_with(
+            "[av1_trial] Using HEVC reference; source is not qualified for the SVT trial"
+            " | reason=%s | average_rate_class=%s | nominal_rate_class=%s",
+            detail, "fps30", "fps60",
+        )
     else:
         info.assert_called_once_with("[av1_trial] Using HEVC reference; source is not qualified for the SVT trial | reason=%s", detail)
 

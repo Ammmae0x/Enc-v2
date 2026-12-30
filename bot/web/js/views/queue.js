@@ -34,6 +34,24 @@ function queueViewport(scroller) {
  }
  return { left: scroller.scrollLeft, layout: scroller.dataset.queueLayout, top: window.scrollY, anchor };
 }
+function queuePageJump(navigate) {
+ const form = el("form", "queue-page-jump");
+ const input = el("input");
+ input.type = "number";
+ input.min = "1";
+ input.required = true;
+ input.setAttribute("aria-label", "Queue page number");
+ const go = el("button", "btn sm", "Go to page");
+ go.type = "submit";
+ form.append(input, go);
+ form.addEventListener("submit", event => {
+  event.preventDefault();
+  const page = input.valueAsNumber;
+  if (Number.isSafeInteger(page) && page >= 1 && page <= Number(input.max)) navigate(page);
+ });
+ return { form, input };
+}
+
 function restoreQueueViewport(host, viewport) {
  if (!viewport) return;
  const scroller = host.querySelector(".queue-table");
@@ -505,14 +523,18 @@ function renderQueue(d) {
   pageLabel.setAttribute("aria-live", "polite");
   toolbar = { bar, count, draw: null, hiddenScrollLeft: null, tableScrollLeft: null, pageNav, pageLabel,
    pageIds: [], pageCount: 1, explicitPage: false };
+  const goToPage = page => {
+   S.qPage = page; toolbar.explicitPage = true; return toolbar.draw();
+  };
+  toolbar.jump = queuePageJump(goToPage);
   const pagePrev = btn("Previous page", () => {
-   S.qPage = Math.max(1, (S.qPage || 1) - 1); toolbar.explicitPage = true; toolbar.draw();
+   return goToPage(Math.max(1, (S.qPage || 1) - 1));
   }, "btn sm", () => (S.qPage || 1) <= 1);
   const pageNext = btn("Next page", () => {
-   S.qPage = Math.min(toolbar.pageCount, (S.qPage || 1) + 1); toolbar.explicitPage = true; toolbar.draw();
+   return goToPage(Math.min(toolbar.pageCount, (S.qPage || 1) + 1));
   }, "btn sm", () => (S.qPage || 1) >= toolbar.pageCount);
   toolbar.pagePrev = pagePrev; toolbar.pageNext = pageNext;
-  pageNav.append(pagePrev, pageLabel, pageNext);
+  pageNav.append(pagePrev, pageLabel, pageNext, toolbar.jump.form);
   QUEUE_TOOLBARS.set(host, toolbar);
   const resetPage = () => { S.qPage = 1; toolbar.explicitPage = true; toolbar.draw(); };
   search.maxLength = 256;
@@ -600,6 +622,8 @@ function renderQueue(d) {
   toolbar.pageIds = list.map(({it}) => it.id);
   toolbar.pageLabel.textContent = `Page ${page} of ${pages}`;
   toolbar.pageNav.hidden = pages <= 1;
+  toolbar.jump.input.max = String(pages);
+  if (document.activeElement !== toolbar.jump.input) toolbar.jump.input.value = String(page);
   toolbar.pagePrev.disabled = page <= 1 || toolbar.pagePrev.dataset.queueBusy === "true";
   toolbar.pageNext.disabled = page >= pages || toolbar.pageNext.dataset.queueBusy === "true";
   count.textContent = pages > 1 ? `${first + 1}–${first + list.length} of ${matchCount}${q || stage !== "all" ? " matches · " + items.length + " total" : " jobs"}` :

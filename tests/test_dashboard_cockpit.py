@@ -97,7 +97,7 @@ def test_queue_window_retains_absolute_order_and_clamped_pages(
     assert result["scheduler"] == "fifo"
     assert [item["position"] for item in result["items"]] == positions
     assert [item["id"] for item in result["items"]] == [api.identity((1, i)) for i in positions]
-    assert stages == {(1, 2): "encoding", (1, 4): "paused", (1, 9): "paused"}
+    assert stages == {(1, 2): "encoding"}
     for item in result["items"]:
         pos = item["position"]
         assert item["name"] == f"fixture {pos}"
@@ -113,3 +113,34 @@ def test_unpaged_queue_keeps_all_rows(monkeypatch):
     result = api._queue_window({}, set(), {}, {})
     assert set(result) == {"items"}
     assert [item["position"] for item in result["items"]] == list(range(1, 301))
+
+
+def test_filtered_50k_queue_resolves_each_host_once_without_copying_paused_stages(monkeypatch):
+    from bot.utils import queue_scheduler
+
+    keys = [(1, idx) for idx in range(50_000)]
+    entry = ["Example Straße", (1, None), []]
+    meta = {"host_paused": True, "yt_url": "https://www.example.org/file"}
+    monkeypatch.setattr(_bot, "queue", dict.fromkeys(keys, entry))
+    monkeypatch.setattr(_bot, "queue_meta", dict.fromkeys(keys, meta))
+    calls = 0
+    original = queue_scheduler.job_host
+
+    def counted_host(entry, meta):
+        nonlocal calls
+        calls += 1
+        return original(entry, meta)
+
+    monkeypatch.setattr(queue_scheduler, "job_host", counted_host)
+    stages = {}
+    result = api._queue_window(
+        {"page": 1000, "page_size": 50, "host": "WWW.EXAMPLE.ORG", "q": "STRASSE"},
+        set(), stages, {},
+    )
+    assert calls == 50_000
+    assert stages == {}
+    assert result["total"] == 50_000
+    assert {item["stage"] for item in result["items"]} == {"paused"}
+    assert result["hosts"] == ["example.org"]
+    assert len(result["items"]) == 50
+    assert result["items"][0]["position"] == 49_951

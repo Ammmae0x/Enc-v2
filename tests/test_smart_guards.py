@@ -332,3 +332,25 @@ def test_g3_ensure_compatible_output_container_rewrites_and_preserves_valid(capl
     mkv_cmd = ["ffmpeg", "-i", "in.mov", "-c:v", "libx265", "-c:a", "libopus", "encode/ok.mkv", "-y"]
     c2, o2, n2 = video_filters.ensure_compatible_output_container(mkv_cmd, "encode/ok.mkv")
     assert c2 == mkv_cmd and o2 == "encode/ok.mkv" and n2 is None
+
+
+@pytest.mark.parametrize("bad_fps", ["inf", "1e309/2", "120/inf", "nan", "30/0", "-30"])
+def test_vfr_guard_ignores_invalid_rate_but_can_use_other_rate(bad_fps):
+    normal = {"r_frame_rate": bad_fps, "avg_frame_rate": "24/1"}
+    assert video_filters.detect_corrupt_vfr_fps(normal) == (False, 0.0, 24.0)
+    anomalous = {"r_frame_rate": "90000/1", "avg_frame_rate": bad_fps}
+    assert video_filters.detect_corrupt_vfr_fps(anomalous) == (True, 90000.0, 0.0)
+
+
+def test_vfr_guard_distinguishes_input_rate_from_output_rate():
+    cmd = ["ffmpeg", "-r", "24", "-i", "first.mkv", "-r", "30", "-i", "second.mkv",
+           "-c:v", "libx265", "out.mkv"]
+    profile = {"r_frame_rate": "90000/1", "avg_frame_rate": "0/0"}
+    guarded, note = video_filters.apply_vfr_oom_guard(cmd, profile)
+    assert guarded[:9] == cmd[:9]
+    assert guarded[-5:] == ["-vf", "fps=fps=60", "-fps_mode", "vfr", "out.mkv"]
+    assert "60fps cap" in note
+    explicit = cmd[:-1] + ["-r:v:0", "60", cmd[-1]]
+    assert video_filters.apply_vfr_oom_guard(explicit, profile) == (explicit, None)
+    global_vsync = cmd[:1] + ["-vsync", "1"] + cmd[1:]
+    assert video_filters.apply_vfr_oom_guard(global_vsync, profile) == (global_vsync, None)

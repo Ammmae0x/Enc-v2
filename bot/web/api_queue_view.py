@@ -242,7 +242,7 @@ def _queue_window(query, protected, stages, cached):
     """Project only requested rows, retaining absolute worker positions for actions."""
     from bot.utils.queue_scheduler import job_host, mode
 
-    from .queue_bulk import matches
+    from .queue_bulk import QueueFilter
 
     paged = "page" in query or "id" in query
     try:
@@ -250,6 +250,7 @@ def _queue_window(query, protected, stages, cached):
         size = min(250, max(1, int(query.get("page_size", 50))))
     except (ValueError, TypeError):
         raise facade.web.HTTPBadRequest(reason="Invalid queue page") from None
+    queue_filter = QueueFilter(query)
     target = query.get("id")
     anchor = query.get("anchor")
     rows, hosts = [], set()
@@ -262,9 +263,9 @@ def _queue_window(query, protected, stages, cached):
         meta = facade._bot.queue_meta.get(key)
         if not isinstance(meta, dict):
             meta = {}
-        if meta.get("host_paused"):
-            stages.setdefault(key, "paused")
         stage = stages.get(key)
+        if stage is None and meta.get("host_paused"):
+            stage = "paused"
         if stage is None:
             stage = recovery_stage(key, meta, "reserved" if key in protected else "queued", now)
         if stage in recovery_counts:
@@ -274,11 +275,14 @@ def _queue_window(query, protected, stages, cached):
                 movable = pos
             else:
                 idle += 1
-            if len(hosts) < 256 and (host := job_host(entry, meta)):
-                hosts.add(host)
+            host = None
+            if len(hosts) < 256:
+                host = job_host(entry, meta)
+                if host:
+                    hosts.add(host)
             if target and facade.identity(key) != target:
                 continue
-            if not matches(entry, meta, stage, query):
+            if not queue_filter.matches(entry, meta, stage, host=host):
                 continue
             total += 1
             if total > block_end:

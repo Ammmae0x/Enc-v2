@@ -27,8 +27,8 @@ TURBO_API_BASE = "https://api.turboviplay.com"
 _MAX_RETRIES = 3
 _CONNECT_TIMEOUT_S = 30
 _SOCK_READ_TIMEOUT_S = 120
-_READ_TIMEOUT_S = 3600  # Large files may take substantial time to stream
 _CHUNK_SIZE = 1024 * 1024  # 1 MiB async streaming chunk reads
+_MAX_RESPONSE_BYTES = 64 * 1024
 
 
 @dataclass
@@ -44,6 +44,7 @@ class TurboUploadResult:
     error: str | None = None
     retryable: bool = False
     http_status: int | None = None
+    receipt_unconfirmed: bool = False
 
 
 def _extract_turbo_success_payload(
@@ -138,6 +139,15 @@ def _extract_turbo_success_payload(
     return None
 
 
+async def _read_response_json(response):
+    data = bytearray()
+    async for chunk in response.content.iter_chunked(8192):
+        if len(data) + len(chunk) > _MAX_RESPONSE_BYTES:
+            raise ValueError("TurboViPlay response exceeds 64 KiB")
+        data.extend(chunk)
+    return json.loads(data.decode("utf-8"))
+
+
 async def get_turbo_upload_server(
     api_key: str,
     api_base: str | None = None,
@@ -183,7 +193,7 @@ async def get_turbo_upload_server(
                     LOGS.warning(f"[turbo] Failed to get upload server (HTTP {resp.status})")
                     return None
 
-                data = await resp.json(content_type=None)
+                data = await _read_response_json(resp)
                 if isinstance(data, dict):
                     result = data.get("result") or data.get("server") or data.get("upload_server")
                     if result:
@@ -326,6 +336,10 @@ async def upload_to_turbo_direct(
             )
 
         # Stream local file asynchronously via aiofiles without blocking the event loop
+        from bot.utils.transfer_watchdog import MissingReceipt, watch
+
+        progress = None
+        retry_delay = min(2 ** attempt * 2, 10)
         try:
             timeout = aiohttp.ClientTimeout(
                 total=None,
@@ -333,7 +347,6 @@ async def upload_to_turbo_direct(
                 sock_connect=_CONNECT_TIMEOUT_S,
                 sock_read=_SOCK_READ_TIMEOUT_S,
             )
-            from bot.utils.transfer_watchdog import MissingReceipt, watch
             async with aiofiles.open(filepath, "rb") as af, watch(90, uploading=True) as progress:
                 async def _iter_file_chunks(chunk_size: int = _CHUNK_SIZE):
                     while True:
@@ -361,113 +374,57 @@ async def upload_to_turbo_direct(
                 async with session.post(
                     upload_server_url, data=form, timeout=timeout, allow_redirects=False
                 ) as resp:
-                        if resp.status in (301, 302, 303, 307, 308):
+                    status = resp.status
+                    if status in (301, 302, 303, 307, 308):
+                        return TurboUploadResult(
+                            state="FAILED", http_status=status,
+                            error=f"Upload server returned unexpected redirect (HTTP {status})",
+                        )
+                    is_retryable_status = status in (408, 429) or status >= 500
+                    if is_retryable_status:
+                        LOGS.warning("[turbo] Retryable HTTP error (%s), attempt %s/%s", status, attempt, _MAX_RETRIES)
+                        if attempt == _MAX_RETRIES and not _is_cancelled():
                             return TurboUploadResult(
-                                success=False,
-                                state="FAILED",
-                                http_status=resp.status,
-                                error=f"Upload server returned unexpected redirect (HTTP {resp.status})",
-                                retryable=False,
+                                state="FAILED", http_status=status, error=f"HTTP {status}", retryable=True,
                             )
-                        is_retryable_status = resp.status in (408, 429) or resp.status >= 500
-                        retry_delay = min(2 ** attempt * 2, 10)
-                        if resp.status == 429:
-                            ra = resp.headers.get("Retry-After")
-                            if ra and str(ra).strip().isdigit():
-                                retry_delay = max(1, min(int(ra.strip()), 30))
-                        raw_chunks = bytearray()
-                        truncated = False
-                        async for chunk in resp.content.iter_chunked(8192):
-                            remaining = 65_536 - len(raw_chunks)
-                            if remaining <= 0:
-                                truncated = True
-                                break
-                            raw_chunks.extend(chunk[:remaining])
-                            if len(chunk) > remaining:
-                                truncated = True
-                                break
-                        body_text = raw_chunks.decode("utf-8", errors="replace")
+                        if status == 429:
+                            retry_after = str(resp.headers.get("Retry-After") or "").strip()
+                            if retry_after.isascii() and retry_after.isdecimal():
+                                seconds = retry_after.lstrip("0")
+                                retry_delay = 30 if len(seconds) > 2 else max(1, min(int(seconds or "0"), 30))
+                    else:
                         try:
-                            if truncated:
-                                raise ValueError("Response body exceeded 64 KiB")
-                            body = json.loads(body_text)
-                        except Exception:
-                            if is_retryable_status:
-                                last_exc = RuntimeError(f"HTTP {resp.status}: {body_text[:200]}")
-                                LOGS.warning(
-                                    f"[turbo] Retryable server response (HTTP {resp.status}), "
-                                    f"attempt {attempt}/{_MAX_RETRIES}"
-                                )
-                                if attempt < _MAX_RETRIES and not _is_cancelled():
-                                    await asyncio.sleep(retry_delay)
-                                    continue
+                            body = await _read_response_json(resp)
+                        except (ValueError, RecursionError):
                             return TurboUploadResult(
-                                success=False,
-                                state="FAILED",
-                                http_status=resp.status,
-                                error=f"Non-JSON response (HTTP {resp.status}): {body_text[:200]}",
-                                retryable=is_retryable_status,
+                                state="FAILED", http_status=status,
+                                error=f"Non-JSON response (HTTP {status})",
+                                receipt_unconfirmed=status < 400 and progress.sent,
                             )
-
-                        if resp.status >= 400:
-                            msg = body.get("msg", "") if isinstance(body, dict) else str(body)
-                            if is_retryable_status:
-                                last_exc = RuntimeError(f"HTTP {resp.status}: {msg}")
-                                LOGS.warning(
-                                    f"[turbo] Retryable HTTP error ({resp.status}), "
-                                    f"attempt {attempt}/{_MAX_RETRIES}: {msg}"
-                                )
-                                if attempt < _MAX_RETRIES and not _is_cancelled():
-                                    await asyncio.sleep(retry_delay)
-                                    continue
+                        if status >= 400:
                             return TurboUploadResult(
-                                success=False,
-                                state="FAILED",
-                                http_status=resp.status,
-                                error=f"HTTP {resp.status}: {msg}",
-                                retryable=is_retryable_status,
-                                raw_response=body if isinstance(body, dict) else None,
+                                state="FAILED", http_status=status, error=f"HTTP {status}",
                             )
-
-                        # Parse success payload (videoID Shape A, Shape B, Shape C)
-                        parsed_success = _extract_turbo_success_payload(
-                            body=body,
-                            default_filename=filename,
+                        parsed = _extract_turbo_success_payload(
+                            body=body, default_filename=filename,
                             default_folder=str(target_folder) if target_folder else None,
                         )
-
-                        if parsed_success:
-                            v_id = parsed_success["video_id"]
-                            res_title = parsed_success["title"]
-                            LOGS.info(
-                                f"[turbo] DIRECT/TURBO SUCCESS | video_id={v_id} | "
-                                f"title={res_title}"
-                            )
+                        if not parsed:
+                            LOGS.error("[turbo] TurboViPlay rejected file or omitted the video ID (HTTP %s)", status)
                             return TurboUploadResult(
-                                success=True,
-                                state="SUCCESS",
-                                http_status=resp.status,
-                                video_id=v_id,
-                                filecode=parsed_success["filecode"],
-                                slug=parsed_success["slug"],
-                                title=res_title,
-                                folder_id=parsed_success["folder_id"],
-                                raw_response=body,
+                                state="FAILED", http_status=status,
+                                error="TurboViPlay rejected upload (no videoID)",
                             )
-                        else:
-                            err_msg = body.get("msg", str(body)) if isinstance(body, dict) else str(body)
-                            LOGS.error(f"[turbo] TurboViPlay rejected file or missing videoID: {body}")
-                            return TurboUploadResult(
-                                success=False,
-                                state="FAILED",
-                                http_status=resp.status,
-                                error=f"TurboViPlay rejected upload (no videoID): {err_msg}",
-                                retryable=False,
-                                raw_response=body if isinstance(body, dict) else None,
-                            )
+                        LOGS.info("[turbo] DIRECT/TURBO SUCCESS")
+                        return TurboUploadResult(
+                            success=True, state="SUCCESS", http_status=status,
+                            raw_response=body, **parsed,
+                        )
 
         except MissingReceipt:
-            return TurboUploadResult(success=False, state="FAILED", error="Upload receipt unavailable", retryable=False)
+            return TurboUploadResult(
+                state="FAILED", error="Upload receipt unavailable", receipt_unconfirmed=True,
+            )
         except _TurboUploadCancelled:
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             return TurboUploadResult(
@@ -480,6 +437,10 @@ async def upload_to_turbo_direct(
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             raise
         except (TimeoutError, aiohttp.ClientError) as exc:
+            if progress is not None and progress.sent:
+                return TurboUploadResult(
+                    state="FAILED", error="Upload receipt unavailable", receipt_unconfirmed=True,
+                )
             last_exc = type(exc).__name__
             LOGS.warning("[turbo] Network error on attempt %s (%s)", attempt, last_exc)
 
@@ -491,7 +452,7 @@ async def upload_to_turbo_direct(
                 retryable=False,
             )
         if attempt < _MAX_RETRIES:
-            await asyncio.sleep(min(2 ** attempt * 2, 10))
+            await asyncio.sleep(retry_delay)
 
     LOGS.error(f"[turbo] DIRECT/TURBO FAILED after {_MAX_RETRIES} attempts | last_error={last_exc}")
     return TurboUploadResult(

@@ -34,6 +34,12 @@ def advance(current, total=0):
         state.update(current, total)
 
 
+def restart_download_progress():
+    """Rebase byte counts when a download starts over, without extending its idle deadline."""
+    if (state := _active.get()) is not None:
+        state.current = 0
+
+
 @asynccontextmanager
 async def watch(seconds=90, *, uploading=False):
     deadline = asyncio.timeout(seconds)

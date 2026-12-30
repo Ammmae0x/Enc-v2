@@ -58,17 +58,22 @@ async def test_mirror_guard(monkeypatch):
 
 async def test_stall_watch():
     with pytest.raises(wd.TransferStalled):
-        async with wd.watch(0.015):
+        async with wd.watch(30) as progress:
             wd.advance(0)
-            await asyncio.sleep(0.1)
-    async with wd.watch(0.1):
+            assert progress.current == 0
+            progress.deadline.reschedule(0)
+            await asyncio.Future()
+    async with wd.watch(30) as progress:
         for count in range(1, 6):
-            await asyncio.sleep(0.03)
+            progress.deadline.reschedule(0)
             wd.advance(count)
-    with pytest.raises(RuntimeError, match="acknowledgement"):
-        async with wd.watch(0.015, uploading=True):
+            await asyncio.sleep(0)
+        assert progress.current == 5
+    with pytest.raises(wd.MissingReceipt, match="acknowledgement"):
+        async with wd.watch(30, uploading=True) as progress:
             wd.advance(10, 10)
-            await asyncio.sleep(0.1)
+            progress.deadline.reschedule(0)
+            await asyncio.Future()
 
 
 def test_progress_only_increases():
@@ -79,3 +84,15 @@ def test_progress_only_increases():
     for size in [0, 5, 5, 2, 12]:
         state.update(size)
     assert times == [35, 35]
+
+
+async def test_restarted_download_counts_fresh_bytes_without_extending_idle_deadline():
+    async with wd.watch(30) as progress:
+        wd.advance(10_000)
+        deadline = progress.deadline.when()
+        wd.restart_download_progress()
+        assert progress.current == 0
+        assert progress.deadline.when() == deadline
+        wd.advance(1)
+        assert progress.current == 1
+        assert progress.deadline.when() >= deadline

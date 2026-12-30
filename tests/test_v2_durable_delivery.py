@@ -241,3 +241,37 @@ async def test_batch_retirement_prunes_only_committed_selection(monkeypatch, dur
     assert bool(scope.confirmed("turbo", 101)) is not committed
     assert _bot.batch_queue[QID][1][7] == (2 if committed else 1)
     assert receipts.needs_reconciliation(_bot.queue_meta[QID])
+
+
+async def test_unconfirmed_turbo_receipt_preserves_intent_and_settles_telegram_peer(
+    monkeypatch, durable_queue,
+):
+    from types import SimpleNamespace
+
+    async def send_telegram(*_args, **_kwargs):
+        await turbo_sent.wait()
+        return coordinator.UploadResult(
+            "telegram", True, "SUCCESS", messages=[SimpleNamespace(id=123)],
+        )
+
+    async def send_turbo(**_kwargs):
+        turbo_sent.set()
+        return coordinator.TurboUploadResult(
+            state="FAILED", error="Upload receipt unavailable", receipt_unconfirmed=True,
+        )
+
+    turbo_sent = asyncio.Event()
+    turbo = AsyncMock(side_effect=send_turbo)
+    telegram = AsyncMock(side_effect=send_telegram)
+    monkeypatch.setattr(coordinator, "upload_to_turbo_direct", turbo)
+    monkeypatch.setattr(coordinator, "_upload_telegram", telegram)
+    monkeypatch.setattr("bot.utils.transfer_watchdog.transfer_limit", lambda _limit: 2)
+    scope = receipts.DeliveryReceipts(QID, "recipe", 1, None)
+    with pytest.raises(receipts.DeliverySettlementError, match="awaiting reconciliation"):
+        await coordinator.upload_to_all(**ARGS, delivery_receipts=scope)
+    assert receipts.needs_reconciliation(durable_queue[QID])
+    assert scope.confirmed("telegram", 101)["message_ids"] == [123]
+    monkeypatch.setattr(_bot, "queue_meta", deepcopy(durable_queue))
+    with pytest.raises(receipts.DeliverySettlementError):
+        await coordinator.upload_to_all(**ARGS, delivery_receipts=scope)
+    assert turbo.await_count == telegram.await_count == 1

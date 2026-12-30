@@ -11,34 +11,40 @@ from bot.config import _bot
 from bot.utils.queue_scheduler import job_host
 from bot.utils.queue_utils import get_protected_qids
 
+_MAX_REVIEW_JOBS = 5000
 
-def matches(entry, meta, stage, filters):
-    host = str(filters.get("host", "")).lower().removeprefix("www.")
-    if host and host != job_host(entry, meta):
-        return False
-    status = filters.get("status")
-    if status == "ready":
-        if stage not in ("queued", "reserved"):
+
+class QueueFilter:
+    def __init__(self, filters):
+        self.host = str(filters.get("host", "")).lower().removeprefix("www.")
+        self.status = filters.get("status")
+        self.preset = filters.get("preset")
+        self.priority = str(filters.get("priority", ""))
+        self.term = str(filters.get("q", "")).casefold().strip()
+
+    def matches(self, entry, meta, stage, *, host=None):
+        status = self.status
+        if status == "ready":
+            if stage not in ("queued", "reserved"):
+                return False
+        elif status == "waiting":
+            if stage not in ("paused", "retrying", "held", "needs_subtitle", "delivery_pending"):
+                return False
+        elif status and status not in ("all", stage) and (
+            status != "protected" or stage in ("queued", "paused", "retrying", "held", "needs_subtitle")
+        ):
             return False
-    elif status == "waiting":
-        if stage not in ("paused", "retrying", "held", "needs_subtitle", "delivery_pending"):
+        if self.preset and self.preset != (meta.get("preset") or "default"):
             return False
-    elif status and status not in ("all", stage) and (
-        status != "protected" or stage in ("queued", "paused", "retrying", "held", "needs_subtitle")
-    ):
-        return False
-    if filters.get("preset") and filters["preset"] != (meta.get("preset") or "default"):
-        return False
-    if str(filters.get("priority", "")) and str(filters["priority"]) != str(
-        meta.get("priority", 1)
-    ):
-        return False
-    term = str(filters.get("q", "")).casefold().strip()
-    return (
-        not term
-        or term
-        in f"{entry[0]} {meta.get('preset', '')} {meta.get('category', '')}".casefold()
-    )
+        if self.priority and self.priority != str(meta.get("priority", 1)):
+            return False
+        if self.host and self.host != (job_host(entry, meta) if host is None else host):
+            return False
+        return (
+            not self.term
+            or self.term
+            in f"{entry[0]} {meta.get('preset', '')} {meta.get('category', '')}".casefold()
+        )
 
 
 class Reviews:
@@ -96,7 +102,7 @@ class Reviews:
             or ids is not None
             and (
                 not isinstance(ids, list)
-                or len(ids) > 5000
+                or len(ids) > _MAX_REVIEW_JOBS
                 or not all(isinstance(x, str) for x in ids)
             )
         ):
@@ -106,20 +112,22 @@ class Reviews:
         if op == "retry_transient" and ids is not None:
             raise web.HTTPBadRequest()
         ids = set(ids) if ids is not None else None
+        queue_filter = QueueFilter(filters)
         async with queue_lock:
             revision = _bot.queue_version
             if type(data.get("revision")) is not int or revision != data["revision"]:
                 raise web.HTTPConflict()
             if op == "retry_transient":
-                selected = {
-                    id(row): row
-                    for row in _bot.failed_jobs
-                    if row.get("job_entry")
-                    and media_tools._failed_item_category(row)[1]
-                    and matches(
-                        row["job_entry"], row.get("queue_meta") or {}, "failed", filters
-                    )
-                }
+                selected = {}
+                for row in _bot.failed_jobs:
+                    entry = row.get("job_entry")
+                    if (
+                        entry and media_tools._failed_item_category(row)[1]
+                        and queue_filter.matches(entry, row.get("queue_meta") or {}, "failed")
+                    ):
+                        selected[id(row)] = row
+                        if len(selected) > _MAX_REVIEW_JOBS:
+                            break
             else:
                 protected = get_protected_qids(_bot.queue, include_slot_zero=True)
                 duplicates = None
@@ -149,10 +157,12 @@ class Reviews:
                         continue
                     if (op == "pause" and paused) or (op == "resume" and not paused):
                         continue
-                    if matches(entry, meta, recovery_stage(key, meta, "queued", wall_now), filters):
+                    if queue_filter.matches(entry, meta, recovery_stage(key, meta, "queued", wall_now)):
                         selected.add(key)
-            if len(selected) > 5000:
-                raise web.HTTPBadRequest(reason="Narrow the filter to 5000 jobs")
+                        if len(selected) > _MAX_REVIEW_JOBS:
+                            break
+            if len(selected) > _MAX_REVIEW_JOBS:
+                raise web.HTTPBadRequest(reason=f"Narrow the filter to {_MAX_REVIEW_JOBS} jobs")
             key = secrets.token_urlsafe(18) if selected else None
             if key:
                 self.pending[key] = (

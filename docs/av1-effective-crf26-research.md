@@ -881,3 +881,14 @@ On the reordered neutral 120s source (regenerated container SHA `e40ab2732ff914c
 | 60 | 2.777 s | 10.077 s | 0.009189 dB | +0.349667 | +0.349747 |
 
 Native's individual per-frame values round to ~0.005 dB; both compared windows align. A research-only one-way early rejection margin below −0.1 dB would catch offset 10 in this observation, avoiding ~7.02s of metric wall cost (81% of full metric pair), before full sample rejection. At offset 60 it cannot reject; the full gate nonetheless rejects for seven weak VMAF frames and negative SSIM. Computing native PSNR first there adds ~2.78s overhead. Thus this can **only reject**, never admit; when native evidence is missing, nonfinite, unaligned, near-zero, or positive, retain the full existing metric gate. The 0.1dB margin is a research proposal, not an authorized threshold change or globally proven error bound. Validate independently before considering production, include overhead on passes/other failures, and keep the full strict criteria. No runtime change.
+
+### Independent native PSNR screen check: no blanket two-stage saving
+
+On the distinct prior neutral 24s canary SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, independently align 120 decoded frames for four-second sample offsets 4 and 16, nominal x265 CRF28 versus canonical AV1 P8Q43T5 recipe. Same video-only filters and separate native/full metrics on identical encoded inputs.
+
+| Offset | Native PSNR pair wall | Full metric pair wall | Maximum per-frame PSNR delta discrepancy | Worst native 1s delta | Worst libvmaf 1s delta | Strict full gate |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 3.676 s | 10.620 s | 0.009187 dB | +0.312333 | +0.312203 | reject (SSIM −0.00053873) |
+| 16 | 3.182 s | 9.983 s | 0.009205 dB | +0.348333 | +0.348296 | reject (SSIM −0.00058397) |
+
+The native PSNR delta agrees to within 0.01 dB per frame here as well, but the proposed −0.1 dB early filter cannot reject either sample, adding 3.2–3.7s wall before full required metrics. Across the four evaluated samples in these two fixture families, the native Y-PSNR margin catches one out of four full sample-gate negative cases; it is not a satisfactory unconditional optimization. Do not treat matching PSNR as matching fidelity. Further research can compare native SSIM and libvmaf float_ssim with a deliberately conservative separate rejection margin; the metrics are not assumed interchangeable. Keep the full current quality evaluation, no production change.

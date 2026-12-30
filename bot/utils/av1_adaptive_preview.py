@@ -48,6 +48,19 @@ def preview_offsets(duration):
     return offsets
 
 
+def _extract_argv(source, output, pix_fmt, start):
+    # A nominal CFR header is not proof: FFmpeg's default encoder timebase
+    # can round irregular source PTS back onto a constant frame grid.
+    return [
+        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+        "-threads", "2", "-protocol_whitelist", "file", "-ss", f"{start:.3f}",
+        "-i", str(source), "-t", str(_SAMPLE_SECONDS), "-map", "0:V:0",
+        "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-enc_time_base", "demux",
+        "-c:v", "ffv1", "-level", "3", "-pix_fmt", pix_fmt,
+        "-threads", "2", str(output),
+    ]
+
+
 def _encode_argv(source, output, recipe, *, av1):
     fps = recipe["fps"]
     argv = [
@@ -173,14 +186,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     src = scratch / "source.mkv"
                     ref = scratch / "reference.mkv"
                     cand = scratch / "candidate.mkv"
-                    argv = [
-                        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
-                        "-threads", "2", "-protocol_whitelist", "file",
-                        "-ss", f"{video_start + relative:.3f}", "-i", str(path),
-                        "-t", str(_SAMPLE_SECONDS), "-map", "0:V:0", "-an", "-sn", "-dn",
-                        "-c:v", "ffv1", "-level", "3", "-pix_fmt", profile["pix_fmt"],
-                        "-threads", "2", str(src),
-                    ]
+                    argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative)
                     await _run_bounded(argv, runner)
                     sp, source_pts = await _sample_witness(src, runner, recipe["fps"])
                     if _shape(sp) != _shape(profile):

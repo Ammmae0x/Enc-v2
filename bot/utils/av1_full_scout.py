@@ -1,0 +1,75 @@
+"""Bounded aligned full-fidelity sample metrics; never production admission."""
+from __future__ import annotations
+
+import json
+import math
+
+from bot.utils.av1_shared_scout import _FILTER, sample_cadence
+
+FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
+MAX_FULL_STATS_BYTES = 1024 * 1024
+
+
+def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False):
+    """Use fixed local paths and a fixed stats basename inside the workspace."""
+    prefix = "" if prefiltered else _FILTER + ","
+    stats = "candidate-vmaf.json" if candidate else "reference-vmaf.json"
+    graph = (
+        f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le[r];"
+        "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d];"
+        f"[d][r]libvmaf=log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
+        "feature='name=psnr|name=float_ssim'"
+    )
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
+        "-threads", "1", "-protocol_whitelist", "file", "-i", str(source),
+        "-threads", "1", "-protocol_whitelist", "file", "-i", str(encoded),
+        "-filter_complex_threads", "2", "-filter_complex", graph,
+        "-an", "-threads", "1", "-f", "null", "-",
+    ]
+
+
+def parse_full_scout_stats(text, fps):
+    """Fail closed on missing, malformed, misordered or non-finite metrics."""
+    if sample_cadence(fps) is None or not isinstance(text, str) or len(text) > MAX_FULL_STATS_BYTES:
+        raise ValueError("Invalid full fidelity stats")
+    payload = json.loads(text)
+    frames = payload.get("frames") if isinstance(payload, dict) else None
+    if not isinstance(frames, list) or len(frames) != 4 * fps:
+        raise ValueError("Incomplete full fidelity stats")
+    result = []
+    for index, frame in enumerate(frames):
+        if (not isinstance(frame, dict) or type(frame.get("frameNum")) is not int
+                or frame["frameNum"] != index or not isinstance(frame.get("metrics"), dict)):
+            raise ValueError("Misordered full fidelity stats")
+        metrics = frame["metrics"]
+        row = {}
+        for key in FULL_METRICS:
+            value = metrics.get(key)
+            if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
+                raise ValueError("Unqualified full fidelity metric")
+            row[key] = value
+        result.append(row)
+    return result
+
+
+def full_scout_decision(reference_text, candidate_text, fps):
+    """Same strict five-metric/paired weak-frame criteria as offline research.
+
+    The caller must separately verify exact source/reference/candidate PTS.
+    Positive evidence is limited to these sampled frames, never the full video.
+    """
+    reference = parse_full_scout_stats(reference_text, fps)
+    candidate = parse_full_scout_stats(candidate_text, fps)
+    worst = {}
+    weak = 0
+    for key in FULL_METRICS:
+        deltas = [b[key] - a[key] for a, b in zip(reference, candidate)]
+        if not all(math.isfinite(d) for d in deltas):
+            raise ValueError("Unqualified full fidelity delta")
+        worst[key] = min(sum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps))
+        if key == "vmaf":
+            weak = sum(d < -2.0 for d in deltas)
+    ok = weak == 0 and all(v >= 0 for v in worst.values())
+    return {"status": "full_sample_passed" if ok else "rejected",
+            "weak_frames": weak, "worst_second_delta": worst}

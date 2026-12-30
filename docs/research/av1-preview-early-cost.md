@@ -38,3 +38,5 @@ cannot be met. Existing quality, size, timestamp, memory and production
 admission checks are unchanged.
 
 See also: [bounded packet-guided sample ordering and measured two-hour fixture](av1-packet-guided-preview.md).
+
+Optional deeper verification: [full sampled fidelity preview, bounded all-frame metrics](av1-full-sample-fidelity.md).

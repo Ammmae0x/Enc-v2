@@ -84,7 +84,8 @@ async def test_early_rejection_cleans_workspaces(monkeypatch, tmp_path, size, st
 
 
 @pytest.mark.asyncio
-async def test_adaptive_command_has_no_apply_or_persist(monkeypatch):
+@pytest.mark.parametrize(("args", "full"), [("adaptive", False), ("adaptive --full", True)])
+async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full):
     active = Mock(side_effect=AssertionError("preview cannot read active template"))
     monkeypatch.setattr(media_tools, "_get_active_ffmpeg_template", active)
     monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
@@ -98,8 +99,9 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch):
     monkeypatch.setattr(media_trim, "persist_override", persist := AsyncMock())
     run = AsyncMock(return_value={"status": "inconclusive", "reason": "preview_unavailable"})
     monkeypatch.setattr(preview, "run_av1_adaptive_preview", run)
-    await media_trim.crftest_cmd(SimpleNamespace(id=1), "adaptive", None)
+    await media_trim.crftest_cmd(SimpleNamespace(id=1), args, None)
     run.assert_awaited_once()
+    assert run.await_args.kwargs["full"] is full
     assert edit.await_args.kwargs["buttons"] == [["crfd"]]
     active.assert_not_called()
     persist.assert_not_awaited()
@@ -293,3 +295,38 @@ async def test_packet_proxy_orders_existing_offsets_or_falls_back(monkeypatch, i
         "sample", offsets, recipe, {"format": {"start_time": "1.000000"}}, 1, 45, AsyncMock(),
     ) == offsets
     assert not calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fidelity", "expected", "count"), [
+    ("rejected", "rejected", 1),
+    ("full_sample_passed", "full_sample_evidence", 3),
+])
+async def test_full_preview_gates_all_samples_without_admitting(monkeypatch, tmp_path, fidelity, expected, count):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 120))
+
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+
+    async def bounded(argv, *_args, **_kwargs):
+        output = Path(argv[-1])
+        output.write_bytes(b"x" * (9 if output.name == "candidate.mkv" else 10))
+        return "", 1.0 if output.name == "candidate.mkv" else 2.0
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), (0, 1, 2))))
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", AsyncMock(return_value={"status": "full_evidence_required"}))
+    full_run = AsyncMock(return_value={"status": fidelity, "weak_frames": int(fidelity == "rejected")})
+    monkeypatch.setattr(preview, "_full_quality_window", full_run)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile(duration=120)), full=True,
+    )
+    assert report["status"] == expected
+    assert full_run.await_count == count
+    assert len(report["findings"]) == count
+    assert not list(workspace.iterdir())
+    assert "active encoder and preset were not changed" in preview.format_av1_adaptive_preview(report)

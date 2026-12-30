@@ -104,6 +104,16 @@ def preview_recipe(profile):
     return recipe
 
 
+def _long_portrait_full_proposal(profile, recipe, duration, *, full):
+    """Only propose the measured P8 candidate for long verified full previews."""
+    if (full is True and recipe.get("verified_h264_stage") is True
+            and recipe.get("fps") == 30 and recipe.get("cadence_rate") is None
+            and (profile.get("width"), profile.get("height")) == (1080, 1920)
+            and type(duration) in (int, float) and math.isfinite(duration) and duration >= 600):
+        return dict(recipe, av1_crf=38.25, av1_preset=8, av1_tune=4, av1_qpc=0)
+    return recipe
+
+
 def preview_offsets(duration):
     if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 16:
         return []
@@ -420,6 +430,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
             if _preview_source_shape(profile)[0] == (406, 720) and recipe["fps"] == 25:
                 return result("inconclusive", "unmatched_source")
             recipe.pop("verified_h264_stage", None)
+        recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")

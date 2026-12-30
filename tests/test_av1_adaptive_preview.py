@@ -899,3 +899,57 @@ async def test_portrait_25_never_falls_back_to_unmeasured_origin(monkeypatch, tm
                                                      probe_profile=AsyncMock(return_value=profile))
     assert report["reason"] == "unmatched_source" and not workspace.exists()
     bounded.assert_not_awaited()
+
+
+def test_long_portrait_p8_proposal_keeps_short_quick_fractional_and_landscape_unchanged():
+    source = verified_hd_source()
+    source.update(width=1080, height=1920)
+    source["video_streams"][0].update(width=1080, height=1920)
+    original = preview.preview_recipe(source)
+    proposal = preview._long_portrait_full_proposal(source, original, 600, full=True)
+    assert proposal is not original
+    assert original["av1_crf"] == 38 and "av1_preset" not in original
+    assert proposal == dict(original, av1_crf=38.25, av1_preset=8, av1_tune=4, av1_qpc=0)
+    argv = preview._encode_argv("source", "result", proposal, av1=True)
+    assert argv[argv.index("-preset") + 1] == "8"
+    params = argv[argv.index("-svtav1-params") + 1].split(":")
+    assert "crf=38.25" in params and "tune=4" in params and "qp-scale-compress-strength=0" in params
+    for duration in (599.999, float("nan"), float("inf")):
+        assert preview._long_portrait_full_proposal(source, original, duration, full=True) is original
+    assert preview._long_portrait_full_proposal(source, original, 600, full=False) is original
+    unverified = dict(original)
+    unverified.pop("verified_h264_stage")
+    assert preview._long_portrait_full_proposal(source, unverified, 600, full=True) is unverified
+    fractional = dict(original, cadence_rate=(30000, 1001))
+    assert preview._long_portrait_full_proposal(source, fractional, 600, full=True) is fractional
+    portrait25 = dict(original, fps=25)
+    assert preview._long_portrait_full_proposal(source, portrait25, 600, full=True) is portrait25
+    assert preview._long_portrait_full_proposal(verified_hd_source(), original, 600, full=True) is original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("duration", "start", "format_start", "full", "expected"), [
+    (600, 0, "0.000000", True, 38.25),
+    (599.999, 0, "0.000000", True, 38),
+    (600, 0, "0.000000", False, 38),
+    (600, 1, "0.000000", True, 38),
+    (600, 0, "1.000000", True, 38),
+])
+async def test_long_portrait_proposal_uses_verified_origin_and_actual_window(
+        monkeypatch, tmp_path, duration, start, format_start, full, expected):
+    path = tmp_path / "input.mkv"
+    path.write_bytes(b"neutral")
+    source = verified_hd_source()
+    source.update(width=1080, height=1920, duration=60)
+    source["video_streams"][0].update(width=1080, height=1920)
+    source["format"] = {"start_time": format_start}
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (start, duration))
+    monkeypatch.setattr(preview, "_order_preview_offsets",
+                        AsyncMock(side_effect=RuntimeError("stop before any encode")))
+    report = await preview.run_av1_adaptive_preview(
+        path, tmp_path / "work", probe_profile=AsyncMock(return_value=source),
+        runner=AsyncMock(), full=full)
+    assert report["reason"] == "preview_unavailable"
+    assert report["recipe"]["av1_crf"] == expected
+    assert ("av1_preset" in report["recipe"]) == (expected == 38.25)
+    assert not list((tmp_path / "work").iterdir())

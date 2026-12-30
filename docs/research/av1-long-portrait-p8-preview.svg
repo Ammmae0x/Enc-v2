@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="808" viewBox="0 0 1100 808" role="img" aria-labelledby="title desc">
+<title id="title">Verified full preview for long portrait P8 CRF38.25</title>
+<desc id="desc">Two actual 600-second neutral source preview experiments. Prior P9 rejected both at size gate. P8 passed all six full sample windows with zero weak frames and positive projected net saving. Not full-video admission.</desc>
+<rect width="1100" height="808" fill="#f5f7fb"/>
+<text x="34" y="46" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="27" font-weight="750" fill="#142138" text-anchor="start">Long-portrait AV1: six verified samples, two positive previews</text>
+<text x="34" y="76" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Actual full preview entrypoint · two 600s neutral H.264 sources · x265 CRF26 reference</text>
+<rect x="34" y="98" width="508" height="123" rx="11" fill="#fff"/>
+<text x="50" y="125" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#475569" text-anchor="start">MOTION</text>
+<text x="50" y="150" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#a34b00" text-anchor="start">Prior P9: size rejected (+4.8%)</text>
+<text x="50" y="176" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="18" font-weight="750" fill="#08796d" text-anchor="start">P8 Q38.25: 3/3 full samples passed</text>
+<text x="50" y="200" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534" text-anchor="start">Projected +6.13 s net after 31.53 s preview</text>
+<rect x="558" y="98" width="508" height="123" rx="11" fill="#fff"/>
+<text x="574" y="125" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#475569" text-anchor="start">MIXED CONTRAST/NOISE</text>
+<text x="574" y="150" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#a34b00" text-anchor="start">Prior P9: size rejected (+13.0%)</text>
+<text x="574" y="176" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="18" font-weight="750" fill="#08796d" text-anchor="start">P8 Q38.25: 3/3 full samples passed</text>
+<text x="574" y="200" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534" text-anchor="start">Projected +14.78 s net after 32.17 s preview</text>
+<rect x="34" y="244" width="1032" height="443" rx="12" fill="#fff"/>
+<text x="53" y="275" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Actual measured 4-second windows (ordered by source packet proxy)</text>
+<text x="53" y="311" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Source / offset</text>
+<text x="246" y="311" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Bytes, x265 → AV1</text>
+<text x="530" y="311" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Encode wall, x265 → AV1</text>
+<text x="864" y="311" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Full fidelity</text>
+<rect x="48" y="325" width="1004" height="51" rx="6" fill="#f5f8fa"/>
+<text x="53" y="348" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 300 s</text>
+<text x="246" y="348" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">161,173 → 137,824</text>
+<text x="530" y="348" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">1.973 → 1.722 s</text>
+<text x="864" y="348" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="368" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">14.5% smaller</text>
+<text x="530" y="368" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">12.7% faster</text>
+<rect x="48" y="381" width="1004" height="51" rx="6" fill="#f5f8fa"/>
+<text x="53" y="404" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 90 s</text>
+<text x="246" y="404" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">171,123 → 153,353</text>
+<text x="530" y="404" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">2.022 → 1.580 s</text>
+<text x="864" y="404" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="424" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">10.4% smaller</text>
+<text x="530" y="424" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">21.9% faster</text>
+<rect x="48" y="437" width="1004" height="51" rx="6" fill="#f5f8fa"/>
+<text x="53" y="460" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 510 s</text>
+<text x="246" y="460" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">171,051 → 148,611</text>
+<text x="530" y="460" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">2.031 → 1.558 s</text>
+<text x="864" y="460" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="480" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">13.1% smaller</text>
+<text x="530" y="480" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">23.3% faster</text>
+<rect x="48" y="493" width="1004" height="51" rx="6" fill="#eef7f2"/>
+<text x="53" y="516" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Mixed · 300 s</text>
+<text x="246" y="516" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">139,787 → 139,159</text>
+<text x="530" y="516" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">1.965 → 1.559 s</text>
+<text x="864" y="516" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="536" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">0.4% smaller</text>
+<text x="530" y="536" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">20.7% faster</text>
+<rect x="48" y="549" width="1004" height="51" rx="6" fill="#eef7f2"/>
+<text x="53" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Mixed · 90 s</text>
+<text x="246" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">172,739 → 154,721</text>
+<text x="530" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">1.985 → 1.644 s</text>
+<text x="864" y="572" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="592" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">10.4% smaller</text>
+<text x="530" y="592" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">17.2% faster</text>
+<rect x="48" y="605" width="1004" height="51" rx="6" fill="#eef7f2"/>
+<text x="53" y="628" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Mixed · 510 s</text>
+<text x="246" y="628" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">172,398 → 154,207</text>
+<text x="530" y="628" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d" text-anchor="start">2.034 → 1.722 s</text>
+<text x="864" y="628" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="246" y="648" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">10.6% smaller</text>
+<text x="530" y="648" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">15.4% faster</text>
+<rect x="34" y="708" width="1032" height="73" rx="10" fill="#e9eff6"/>
+<text x="50" y="733" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#334155" text-anchor="start">Narrow proposal: full preview, verified integer-30 1080×1920 H.264, actual video span ≥600s.</text>
+<text x="50" y="757" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">All per-source gates stay mandatory. Sample/projected evidence ≠ full-video fidelity, speed or production admission.</text>
+</svg>

@@ -310,6 +310,12 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
     return full_scout_decision(ref_text, candidate_text, recipe["fps"])
 
 
+def _source_identity(path):
+    """Cheap local identity witness; a direct source is read by several processes."""
+    st = path.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None,
                                    full=False):
     """Test three 4s local samples; reject early, never activate a codec.
@@ -331,6 +337,22 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     findings = []
     recipe = None
     packet_ordered = False
+    path = None
+    identity = None
+
+    async def source_unchanged():
+        if path is None or identity is None:
+            return True
+        try:
+            return await file_io(_source_identity, path) == identity
+        except OSError:
+            return False
+
+    def source_changed_result():
+        # Earlier rows may no longer refer to the same source that was
+        # profiled. Do not present even a rejection as reliable evidence.
+        findings.clear()
+        return result("inconclusive", "source_changed")
 
     def result(status, reason):
         return {"status": status, "reason": reason, "recipe": recipe,
@@ -356,6 +378,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         path = await file_io(Path(source).resolve, strict=True)
         if not await file_io(path.is_file):
             return result("inconclusive", "local_file_required")
+        identity = await file_io(_source_identity, path)
         profile = await probe_profile(str(path), timeout=10, raise_on_error=True)
         recipe = preview_recipe(profile)
         if recipe is None:
@@ -375,11 +398,15 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         async with asyncio.timeout(remaining), get_media_tool_semaphore(), temporary_directory(
             dir=work_dir, prefix="av1-preview-",
         ) as root:
+            if not await source_unchanged():
+                return source_changed_result()
             ordered = await _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner)
             packet_ordered = ordered != offsets
             for index, relative in enumerate(ordered, start=1):
                 if on_status:
                     await on_status(f"Testing adaptive AV1 preview window {index}/3…")
+                if not await source_unchanged():
+                    return source_changed_result()
                 async with temporary_directory(dir=root, prefix="window-") as scratch:
                     scratch = Path(scratch)
                     src = scratch / "source.mkv"
@@ -410,6 +437,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                                       floor=max(512, (floor or 0) // _MIB))
                     rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                     cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                    if not await source_unchanged():
+                        return source_changed_result()
                     if (source_pts != ref_pts or source_pts != cand_pts
                             or (expected_shape == (406, 720) and not all(
                                 portrait_aspect_verified(p) for p in (rp, cp)))):
@@ -435,6 +464,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
                         source_window_offset=direct_offset,
                     )
+                    if not await source_unchanged():
+                        return source_changed_result()
                     row["scout"] = verdict
                     if verdict["status"] == "rejected":
                         return result("rejected", "local_psnr")
@@ -445,11 +476,17 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     if full:
                         if on_status:
                             await on_status(f"Evaluating full fidelity window {index}/3…")
+                        if not await source_unchanged():
+                            return source_changed_result()
                         try:
                             full_result = await _full_quality_window(
                                 src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
                         except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+                            if not await source_unchanged():
+                                return source_changed_result()
                             return result("inconclusive", "full_quality_unavailable")
+                        if not await source_unchanged():
+                            return source_changed_result()
                         row["full_quality"] = full_result
                         if full_result["status"] != "full_sample_passed":
                             return result("rejected", "local_full_quality")
@@ -465,6 +502,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     except TimeoutError:
         return result("inconclusive", "preview_deadline")
     except (OSError, RuntimeError, TypeError, ValueError):
+        if not await source_unchanged():
+            return source_changed_result()
         return result("inconclusive", "preview_unavailable")
 
 
@@ -481,6 +520,7 @@ def format_av1_adaptive_preview(report):
         "unmatched_source": "The source is outside the measured preview family.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
+        "source_changed": "The local source changed during preview; measurements discarded.",
         "empty_sample": "A disposable sample was empty.",
         "sample_size": "At least one AV1 sample was larger than the reference.",
         "sample_speed": "At least one AV1 sample was slower than the reference.",

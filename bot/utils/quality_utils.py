@@ -227,14 +227,20 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     if info["ssim"] >= s["quality_ssim_threshold"]:
         return
     LOG.warning("Low SSIM %.4f for %s", info["ssim"], out)
-    if (
-        not s["auto_quality_retry"]
-        or info.get("quality_retry_skipped")
-        or not isinstance(cmd, list)
-        or out not in cmd
-        or "-pass" in cmd
-        or "-b:v" in cmd
-    ):
+    # Keep the warning actionable when policy retains the current artifact.
+    # Log only fixed labels; a caller-provided skip detail may contain paths.
+    if not s["auto_quality_retry"]:
+        skip_reason = "disabled"
+    elif info.get("quality_retry_skipped"):
+        skip_reason = "preflight"
+    elif not isinstance(cmd, list) or out not in cmd:
+        skip_reason = "unsupported_command"
+    elif "-pass" in cmd or "-b:v" in cmd:
+        skip_reason = "fixed_rate_control"
+    else:
+        skip_reason = None
+    if skip_reason:
+        LOG.info("[quality_retry] skipped | reason=%s", skip_reason)
         return
     crf = _extract_numeric_crf(cmd)
     if (
@@ -242,14 +248,19 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
         or crf[0] not in ("-crf", "-qp", "-cq")
         or sum(cmd.count(k) for k in ("-crf", "-qp", "-cq")) != 1
     ):
+        LOG.info("[quality_retry] skipped | reason=unsupported_rate_control")
         return
     attempts = info.get("quality_attempts", int(bool(info.get("quality_retry"))))
-    for index in range(attempts, s.get("quality_max_retries", 1)):
+    max_retries = s.get("quality_max_retries", 1)
+    if attempts >= max_retries:
+        LOG.info("[quality_retry] skipped | reason=retry_budget_exhausted")
+    for index in range(attempts, max_retries):
         value = max(
             s.get("quality_min_crf", 18),
             crf[1] - (index + 1) * s.get("quality_retry_crf_step", 2),
         )
         if value >= info.get("retry_last_crf", crf[1]):
+            LOG.info("[quality_retry] skipped | reason=no_lower_crf")
             break
         attempt_keys = ("quality_retry", "quality_attempts", "retry_last_crf",
                         "retry_old_ssim", "retry_old_crf")
@@ -273,6 +284,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
                     else:
                         info.pop(key, None)
                 info.setdefault("quality_retry_skipped", "admission")
+                LOG.info("[quality_retry] skipped | reason=admission")
                 return
             if info.get("retry_cancelled"):
                 return

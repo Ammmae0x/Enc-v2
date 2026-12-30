@@ -10,8 +10,11 @@ FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
 MAX_FULL_STATS_BYTES = 1024 * 1024
 
 
-def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False):
+def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, source_window_offset=None):
     """Use fixed local paths and a fixed stats basename inside the workspace."""
+    if source_window_offset is not None and (
+            type(source_window_offset) is not int or source_window_offset < 0 or prefiltered):
+        raise ValueError("Unqualified direct full-fidelity window")
     prefix = "" if prefiltered else _FILTER + ","
     stats = "candidate-vmaf.json" if candidate else "reference-vmaf.json"
     graph = (
@@ -20,9 +23,14 @@ def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False):
         f"[d][r]libvmaf=log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
         "feature='name=psnr|name=float_ssim'"
     )
-    return [
+    argv = [
         "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
-        "-threads", "1", "-protocol_whitelist", "file", "-i", str(source),
+        "-threads", "1", "-protocol_whitelist", "file",
+    ]
+    if source_window_offset is not None:
+        argv.extend(["-ss", str(source_window_offset), "-t", "4"])
+    return argv + [
+        "-i", str(source),
         "-threads", "1", "-protocol_whitelist", "file", "-i", str(encoded),
         "-filter_complex_threads", "2", "-filter_complex", graph,
         "-an", "-threads", "1", "-f", "null", "-",

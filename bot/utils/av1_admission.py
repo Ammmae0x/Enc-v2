@@ -275,6 +275,23 @@ def is_hd_hevc10_bt709_source(profile):
     )
 
 
+def _trial_nominal_rate_exceeds_30(profile):
+    """Reject an explicitly reported nominal rate above the measured trial range.
+
+    FFprobe's average can be 30/1 while its nominal rate is 60/1 for a
+    variable-cadence MP4. Matching rates alone do not prove constant cadence.
+    Ignore absent or invalid optional metadata rather than infer a rate.
+    """
+    raw = profile.get("r_frame_rate")
+    if not isinstance(raw, str):
+        return False
+    rate = re.fullmatch(r"([0-9]{1,9})/([0-9]{1,9})", raw.strip())
+    if rate is None:
+        return False
+    num, den = map(int, rate.groups())
+    return den > 0 and num > 30 * den
+
+
 def measured_scaled_av1_floor(cmd, profile):
     """Recognize measured 1080p/UHD source paths to 10-bit 720p AV1.
 
@@ -365,7 +382,8 @@ def measured_scaled_av1_floor(cmd, profile):
     trial_vmaf = (
         geometry == (1920, 1080) and source_codec == "h264"
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
-        and fps >= 29.9 and profile.get("rotation") in (None, 0)
+        and fps >= 29.9 and not _trial_nominal_rate_exceeds_30(profile)
+        and profile.get("rotation") in (None, 0)
         and not profile.get("is_hdr") and not profile.get("interlaced")
         and str(profile.get("field_order") or "").lower() in ("", "unknown", "progressive")
         and str(profile.get("color_transfer") or "").lower() not in ("smpte2084", "arib-std-b67")

@@ -38,6 +38,20 @@ class TestVmafTrialAdmission(unittest.TestCase):
         self.assertIsNone(accepted)
         self.assertIn("unverified encoder memory requirements", reason)
 
+    def test_measured_low_workers_foreground_only(self):
+        cmd = candidate()
+        cmd[cmd.index("-threads:v") + 1] = "1"
+        cmd[cmd.index("-filter_threads") + 1] = "1"
+        self.assertEqual(measured_scaled_av1_floor(cmd, HD), 576 * MIB)
+        self.assertIsNone(lower_measured_av1_parallelism(cmd, HD))
+        self.assertIsNone(measured_scaled_av1_floor(cmd, dict(HD, r_frame_rate="60/1", avg_frame_rate="30/1")))
+        memory = {"source": "cgroup_v2", "explicit_limit": True,
+                  "stat_complete": True, "effective_limit_bytes": 1024**3,
+                  "available_bytes": 800 * MIB}
+        accepted, reason = optional_av1_retry_command(cmd, HD, memory, auto_tune=True)
+        self.assertIsNone(accepted)
+        self.assertIn("unverified encoder memory requirements", reason)
+
     def test_source_geometry_cadence_and_color_limits(self):
         for changes in (
             {"width": 3840, "height": 2160}, {"width": 1080, "height": 1920},

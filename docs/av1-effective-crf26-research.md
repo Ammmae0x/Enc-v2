@@ -870,3 +870,14 @@ Reorder the six neutral scenes into static/chart content first, then motion/text
 | 110 | 5.4331 | 19.911 | 4 | +1.364342 / −0.00083730 / −0.236160 | reject |
 
 Chronological early-stop would reject after its first 14.807s pair. Motion-ranked early-stop would reject after its first 19.911s pair, **+7.125s ranking overhead = 27.036s**, roughly 1.83× chronological cost. Lower-motion chart content can still be a strict negative control due PSNR/SSIM despite positive VMAF; motion alone is not a reliable prioritizer. This sequence was independently regenerated/reordered; full continuous encode quality was not measured on this reordered sequence. Do not interpret all five failures as measured full-length ground truth. Preserve chronological simple planning rather than adding a speculative motion-classification cost; no production gate, setting, or admission floor change.
+
+### Faster research-only early rejection using native luma PSNR
+
+On the reordered neutral 120s source (regenerated container SHA `e40ab2732ff914cd48929a87831818375e9aa68d20c9b396a1c85d1c543c3791`), compare FFmpeg's native 10-bit luma PSNR stats to libvmaf's `psnr_y` on the same independently aligned 120-frame, four-second samples. Offsets 10s (static early scene, known strict PSNR rejection) and 60s (motion, known SSIM/VMAF rejection with PSNR positive) preselected. Same nominal x265 CRF28 and canonical AV1 video-only scale-only recipes; native metrics are measured separately before the unchanged full metrics on the **same encoded outputs**.
+
+| Offset | Native PSNR pair wall | All-metric VMAF pair wall | Maximum absolute per-frame PSNR delta discrepancy | Worst native 1s PSNR delta | Worst libvmaf 1s PSNR delta |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1.643 s | 8.661 s | 0.009371 dB | −0.541667 | −0.541903 |
+| 60 | 2.777 s | 10.077 s | 0.009189 dB | +0.349667 | +0.349747 |
+
+Native's individual per-frame values round to ~0.005 dB; both compared windows align. A research-only one-way early rejection margin below −0.1 dB would catch offset 10 in this observation, avoiding ~7.02s of metric wall cost (81% of full metric pair), before full sample rejection. At offset 60 it cannot reject; the full gate nonetheless rejects for seven weak VMAF frames and negative SSIM. Computing native PSNR first there adds ~2.78s overhead. Thus this can **only reject**, never admit; when native evidence is missing, nonfinite, unaligned, near-zero, or positive, retain the full existing metric gate. The 0.1dB margin is a research proposal, not an authorized threshold change or globally proven error bound. Validate independently before considering production, include overhead on passes/other failures, and keep the full strict criteria. No runtime change.

@@ -119,3 +119,5 @@ See also: [measured adaptive-preview cadence witness and before/after chart](res
 See also: [1080p25 independent holdout, size/speed/memory and quality comparison](research/av1-1080p25-holdout.md).
 
 See also: [prefiltered HD adaptive preview: measured packet and PSNR equivalence](research/av1-prefiltered-preview.md).
+
+See also: [adaptive preview early cost rejection and measured time savings](research/av1-preview-early-cost.md).

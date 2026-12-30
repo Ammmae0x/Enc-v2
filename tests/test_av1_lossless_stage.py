@@ -12,13 +12,13 @@ from bot.utils.av1_lossless_stage import (
 )
 
 
-def framehash(*, altered=None, pts_offset=0):
+def framehash(*, altered=None, pts_offset=0, fps=30):
     rows = ["#format: frame checksums", "#hash: SHA256", "#tb 0: 1/1000",
             "#media_type 0: video", "#codec_id 0: rawvideo", "#dimensions 0: 1280x720", "#sar 0: 1/1"]
-    for frame in range(120):
-        pts = pts_offset + round(frame * 1000 / 30)
+    for frame in range(fps * 4):
+        pts = pts_offset + round(frame * 1000 / fps)
         digest = ("b" if frame == altered else "a") * 64
-        rows.append(f"0, {pts}, {pts}, 33, 2764800, {digest}")
+        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, 2764800, {digest}")
     return "\n".join(rows)
 
 
@@ -99,4 +99,35 @@ def test_measured_source_metadata_is_narrow(field, value):
 def test_measured_source_rejects_other_video_tracks():
     p = measured_source()
     p["video_streams"].append(dict(p["video_streams"][0]))
+    assert not measured_hd_stage_source(p)
+
+
+def test_25fps_witness_requires_exact_100_rows_and_40ms_cadence():
+    text = framehash(fps=25)
+    points = verify_hd_stage_hashes(text, framehash(fps=25, pts_offset=500), fps=25)
+    assert len(points) == 100 and points[1] == Fraction(1, 25)
+    argv = hd_lossless_stage_argv("source", "stage", "hash", 4, fps=25)
+    assert argv[argv.index("-g") + 1] == "100"
+    with pytest.raises(ValueError):
+        verify_hd_stage_hashes(text, framehash(fps=30), fps=25)
+    with pytest.raises(ValueError):
+        verify_hd_stage_hashes(text, text.replace("0, 40, 40,", "0, 41, 41,", 1)
+                              .replace("0, 80, 80,", "0, 83, 83,", 1), fps=25)
+
+
+@pytest.mark.parametrize("fps", [24, 29.97, 30.0, True, 60])
+def test_stage_witness_rejects_unmeasured_clocks(fps):
+    with pytest.raises(ValueError, match="Unmeasured"):
+        hd_lossless_stage_argv("source", "stage", "hash", 4, fps=fps)
+    with pytest.raises(ValueError, match="Unmeasured"):
+        parse_hd_stage_hash(framehash(), fps=fps)
+
+
+def test_25fps_measured_source_needs_both_exact_clock_fields():
+    p = measured_source()
+    p.update(fps=25, r_frame_rate="25/1", avg_frame_rate="25/1")
+    assert not measured_hd_stage_source(p)  # raw stream still reports 30/1
+    p["video_streams"][0].update(r_frame_rate="25/1", avg_frame_rate="25/1")
+    assert measured_hd_stage_source(p)
+    p["video_streams"][0]["avg_frame_rate"] = "25000/1001"
     assert not measured_hd_stage_source(p)

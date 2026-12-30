@@ -475,3 +475,17 @@ Further bounded attempts on the same 1080p24 neutral generation, each with indep
 | P8 Q42 T4 H3 | +3.36% / -25.97% / -0.97% | 52/576 | 0 / 0 / 0 |
 
 All preserve cadence. QPC produces distinct packet fingerprints and large byte reductions at unchanged CRF, but its near-matched-size refinements are not better than Q42/H4/no-QPC (38 weak frames). Hierarchy3 does not improve the joint speed/size/tail requirement either. Reject these extensions; no reason to continue tuning this single repeated-cadence fixture in isolation. Broader independent source controls and/or runtime-safe content qualification are needed before any policy expansion. No production changes.
+
+
+### Independent portrait HD and native HEVC10 holdouts
+
+Added neutral 24s portrait 720x1280 H.264 8-bit at 30fps (scaled to height720) and native 1280x720 HEVC 10-bit/30fps. Same independently qualified 720 source PTS, full-frame metrics, allocator environment and paired reference recipes as preceding coverage test.
+
+| Source / pair | AV1 wall / peak / bytes change | VMAF mean delta | SSIM mean delta | VMAF frames losing >2 | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | ---: | ---: | ---: | --- |
+| portrait HD nominal P8Q43T5 | +26.17% / -30.38% / -15.09% | +3.952 | +0.000250 | 0/720 | 0 / 2 / 0 |
+| portrait HD effective P9Q36T4 | +1.76% / -31.07% / +52.01% | +1.945 | +0.001276 | 25/720 | 0 / 0 / 0 |
+| native HEVC10 nominal P8Q43T5 | -16.54% / -26.41% / -3.74% | +1.687 | -0.000552 | 16/720 | 0 / 24 / 7 |
+| native HEVC10 effective P9Q36T4 | -27.23% / -28.16% / +18.56% | +1.098 | +0.000285 | 21/720 | 1 / 0 / 2 |
+
+Portrait nominal provides an interesting quality/size control with no frame losing >2 VMAF, but is slower and two SSIM windows remain negative. Other three candidates reject size, speed or quality. No expanded source scope or change to runtime policy.

@@ -186,7 +186,7 @@ def load_db(_db, _key, var, var_type=None):
 
     try:
         if _key in ("queue", "queue_meta", "batches"):
-            out = decode_mongo_field(_db, _key, raw, default=_UNSET)
+            out = decode_mongo_field(_db, _key, raw, default=_UNSET, owner_id=bot_id)
         else:
             out = safe_pickle_loads(raw, default=_UNSET)
     except (PyMongoError, ValueError) as e:
@@ -307,7 +307,7 @@ def hydrate_mongo_queue(collection) -> bool:
                 doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1))
                 # Legacy documents may omit fields for stores that were never written.
                 decoded = {
-                    name: decode_mongo_field(collection, name, raw, default=_UNSET)
+                    name: decode_mongo_field(collection, name, raw, default=_UNSET, owner_id=bot_id)
                     if (raw := (doc or {}).get(name)) is not None else {}
                     for name in stores
                 }

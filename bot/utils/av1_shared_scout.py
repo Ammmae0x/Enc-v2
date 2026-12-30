@@ -47,10 +47,15 @@ def _shape(profile):
 
 
 def direct_source_shape(profile, fps):
-    """Measured native 720p progressive square-pixel source/cadence pairs."""
-    if (_shape(profile) != (1280, 720)
-            or (profile.get("vcodec"), profile.get("pix_fmt"), fps)
-            not in (("hevc", "yuv420p10le", 24), ("h264", "yuv420p", 30))):
+    """Measured native progressive square-pixel source/cadence pairs."""
+    shape = _shape(profile)
+    if shape is None:
+        return False
+    if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) not in (
+        ((1280, 720), "hevc", "yuv420p10le", 24),
+        ((854, 480), "hevc", "yuv420p10le", 24),
+        ((1280, 720), "h264", "yuv420p", 30),
+    ):
         return False
     streams = profile.get("video_streams")
     return (isinstance(streams, list) and bool(streams) and isinstance(streams[0], dict)

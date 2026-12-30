@@ -1041,3 +1041,15 @@ Separate video-only synthetic 12s mixed-cadence MP4 source SHA `664028e1834144f1
 | AV1 video-only demux timebase | 9.240 | 292660 | 1089387 | 0.333 | yes |
 
 All output frame counts360, FFprobe r/avg both60/1 despite actual count and ~12s duration. No exact microsecond matching (MKV rounding); scoped PTS within1ms is the separately justified quantization bound, not relaxation of previously exact MKV-to-MKV witness. AV1 output +15.0% size vs x265, so **fails size criterion for this source**, regardless of timing correction. Actual AV1 output duration11.984 vs x26512.000 and source12.000; frame-end duration needs separate verification. Since media_profile derives fps primarily from average, the original opt-in 30fps trial recognizer would qualify this explicit nominal-60fps case. Draft [#942](https://github.com/Ammmae0x/Enc-v2/pull/942) narrowly rejects explicitly parsed nominal rates >30 for the exact VMAF trial; no broader rate/codec/profile restriction, no change to default or memory floor. Missing/unknown nominal rate remains previous behavior; equal labels from earlier MKV tests do **not** certify CFR. Explicit cadence options remain research-only, outside the current measured admission rule.
+
+### High nominal-rate AV1 end-of-stream duration remains uncorrected
+
+Same exact neutral mixed-VFR MP4 source SHA `664028e1834144f1b1106973befaf323e18c46393f9f761048351c13de2ce55e`, 360 frames. Source final frame PTS11.966667s + duration0.033333s =12.000s. Independently compare AV1 video-scoped demux timebase `passthrough` vs `vfr` (MKV), and passthrough to MP4 (research container control only). Each on same pinned build, video-only.
+
+| Output | Wall s | Peak KiB | Bytes | Max paired Δ ms | Last PTS | Last frame/packet duration | Container duration |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| MKV pass | 9.719 | 293176 | 1089387 | 0.333 | 11.967 | .016 | 11.984 |
+| MKV vfr | 9.419 | 293512 | 1089387 | 0.333 | 11.967 | .016 | 11.984 |
+| MP4 pass | 8.519 | 292772 | 1090124 | 0 | 11.966667 | .016667 | 11.983333 |
+
+Both MKV variants report nominal/avg60/1 and final five packet/frame durations .016s despite actual PTS intervals 33/34ms. MP4 preserves exact microsecond PTS for all360 and previous four final packets correctly show duration.033333; **last duration still .016667**, nominal60/1, avg21600/719, total video duration11.983333. Thus merely switching `vfr` vs `passthrough`, or output container, does not preserve the last-frame duration. This further supports excluding explicit above-30 nominal cadence from the trial pending properly scoped evidence. Do not force an output framerate or blindly patch packet duration: those may misrepresent genuine VFR, alter frames, or change auxiliary timing. Exact PTS alignment alone is insufficient to prove temporal completeness. Runtime remains unchanged; #942 draft narrow guard passed full GitHub CI 9/9, exact head `9d35ba44c60aff22c67ba00d143266595c9d1585`, run52722956896.

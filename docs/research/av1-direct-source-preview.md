@@ -5,8 +5,9 @@
 When evaluating a source family already supported by the report-only quick
 adaptive preview, a lossless temporary FFV1 clip can be expensive. For verified
 zero-origin, square-pixel progressive native 1280×720 HEVC 10-bit 24 FPS
-sources of at least 45 seconds, the quick preview may seek the original
-directly. Full sampled quality mode retains staged FFV1.
+sources of at least 45 seconds, the preview may seek the original directly. The initial quick-only change was
+subsequently extended to full sampled metrics after independent evidence:
+[full direct fidelity validation](av1-direct-full-fidelity.md).
 
 | Neutral source / offset | Staged sample + pair + witness (s) | Direct (s) | Time saved | Output packets and 96 PTS |
 |---|---:|---:|---:|---|
@@ -38,7 +39,7 @@ memory.
   unavailable, use the existing lossless staging path. Never retry an
   unsuccessful encode.
 - Independent output-witness alignment, sample-size, speed, net-time and
-  paired PSNR gates remain. Full mode and unsupported geometry retain staging.
+  paired PSNR gates remain. Unsupported geometry retains staging.
 - Integrated local quick preview exercised direct source and size rejection
   on A (10.157s); direct source and local chroma rejection on B (11.297s).
   The integration harness used simulated 512 MiB raw headroom with real

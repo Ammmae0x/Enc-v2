@@ -3,6 +3,8 @@ import shlex
 import unittest
 
 from bot.utils.av1_trial import (
+    TRIAL_LOW_WORKERS_NAME,
+    TRIAL_LOW_WORKERS_TEMPLATE,
     TRIAL_NAME,
     TRIAL_TEMPLATE,
     build_reference_hevc_fallback,
@@ -41,6 +43,22 @@ class TestTrialPolicy(unittest.TestCase):
         for nominal in ("30/1", "30000/1001", "0/0", None, "N/A"):
             with self.subTest(nominal=nominal):
                 self.assertTrue(source_qualifies(dict(HD, r_frame_rate=nominal)))
+
+    def test_low_workers_exact_distinct_opt_in_and_same_floor(self):
+        self.assertTrue(is_trial_template(TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE))
+        self.assertFalse(is_trial_template(TRIAL_NAME, TRIAL_LOW_WORKERS_TEMPLATE))
+        self.assertFalse(is_trial_template(TRIAL_LOW_WORKERS_NAME, TRIAL_TEMPLATE))
+        self.assertFalse(is_trial_template(TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE.replace("43", "42")))
+        self.assertFalse(is_trial_template("custom", TRIAL_LOW_WORKERS_TEMPLATE))
+        cmd = shlex.split(TRIAL_LOW_WORKERS_TEMPLATE.format("in.mkv", "out.mkv"))
+        self.assertEqual(measured_scaled_av1_floor(cmd, HD), 576 * 1024**2)
+        fractional = dict(HD, fps=30000 / 1001, r_frame_rate="30000/1001", avg_frame_rate="30000/1001")
+        self.assertEqual(measured_scaled_av1_floor(cmd, fractional), 576 * 1024**2)
+        self.assertIsNone(measured_scaled_av1_floor(cmd, dict(HD, r_frame_rate="60/1", avg_frame_rate="30/1")))
+        for flag in ("-threads:v", "-filter_threads"):
+            mixed = cmd.copy()
+            mixed[mixed.index(flag) + 1] = "2"
+            self.assertIsNone(measured_scaled_av1_floor(mixed, HD))
 
     def test_late_hevc_conversion_preserves_maps_and_filters(self):
         original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))

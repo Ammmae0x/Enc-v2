@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from bot.utils.file_io import file_io, temporary_directory
-from bot.utils.av1_shared_scout import _FILTER, _shape, run_shared_psnr_scout
+from bot.utils.av1_shared_scout import _FILTER, _shape, portrait_aspect_verified, run_shared_psnr_scout
 
 _MIB = 1024**2
 _SAMPLE_SECONDS = 4
@@ -23,13 +23,29 @@ _SAMPLE_SECONDS = 4
 def _preview_source_shape(profile):
     shape = _shape(profile)
     if shape is not None:
-        return shape, False
-    # Only the independently measured 1080p H.264 8-bit landscape family
-    # gets the disposable prefiltered source path. Still no automatic admission.
-    if (not isinstance(profile, dict) or (profile.get("width"), profile.get("height")) != (1920, 1080)
-            or profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"):
+        # The narrow portrait sample geometry is verified only after the
+        # lossless shared prefilter, not as a native-input preview family.
+        return (None, False) if shape == (406, 720) else (shape, False)
+    # Only independently measured 1080p H.264 8-bit source families get
+    # this disposable path. The portrait width is the observed scale=-2
+    # output for exact 1080x1920, not a general aspect ratio assumption.
+    if (not isinstance(profile, dict) or profile.get("vcodec") != "h264"
+            or profile.get("pix_fmt") != "yuv420p"):
         return None, False
-    shape = _shape(dict(profile, width=1280, height=720))
+    dims = (profile.get("width"), profile.get("height"))
+    if any(type(value) is not int for value in dims):
+        return None, False
+    if dims == (1920, 1080):
+        width = 1280
+    elif dims == (1080, 1920):
+        streams = profile.get("video_streams")
+        if (isinstance(streams, list) and streams and isinstance(streams[0], dict)
+                and streams[0].get("sample_aspect_ratio") not in (None, "1:1", "N/A")):
+            return None, False
+        width = 406
+    else:
+        return None, False
+    shape = _shape(dict(profile, width=width, height=720))
     return shape, shape is not None
 
 
@@ -40,7 +56,8 @@ def preview_recipe(profile):
         return None
     rate = profile.get("fps")
     if (type(rate) not in (int, float) or rate not in (24, 25, 30, 60)
-            or (prefiltered and rate not in (25, 30))):
+            or (prefiltered and rate not in (25, 30))
+            or (shape == (406, 720) and rate != 30)):
         return None
     fps = int(rate)
     if profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le" and fps == 24:
@@ -226,7 +243,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                          prefiltered=recipe["prefiltered"])
                     await _run_bounded(argv, runner)
                     sp, source_pts = await _sample_witness(src, runner, recipe["fps"])
-                    if _shape(sp) != _preview_source_shape(profile)[0]:
+                    expected_shape = _preview_source_shape(profile)[0]
+                    if (_shape(sp) != expected_shape
+                            or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
                     _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False), runner)
                     av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True))
@@ -234,7 +253,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                                       floor=max(512, (floor or 0) // _MIB))
                     rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"])
                     cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"])
-                    if source_pts != ref_pts or source_pts != cand_pts:
+                    if (source_pts != ref_pts or source_pts != cand_pts
+                            or (expected_shape == (406, 720) and not all(
+                                portrait_aspect_verified(p) for p in (rp, cp)))):
                         return result("inconclusive", "sample_alignment")
                     ref_size = (await file_io(ref.stat)).st_size
                     cand_size = (await file_io(cand.stat)).st_size
@@ -302,7 +323,7 @@ def format_av1_adaptive_preview(report):
     if recipe:
         lines.append(f"Fixed reference: x265 CRF26; trial: SVT P9 CRF{int(recipe['av1_crf'])}, GOP {int(recipe['gop'])}.")
         if recipe.get("prefiltered"):
-            lines.append("A single lossless prefiltered 720p source is shared by both encoders.")
+            lines.append("A single lossless prefiltered 720-pixel-high source is shared by both encoders.")
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

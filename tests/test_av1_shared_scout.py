@@ -305,9 +305,10 @@ async def test_scout_does_not_launch_metrics_for_wrong_encoder_precision(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fps", [25, 30])
 @pytest.mark.parametrize("verified,wrong_chroma", [(False, False), (True, True), (True, False)])
 async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monkeypatch, tmp_path,
-                                                                            verified, wrong_chroma):
+                                                                            verified, wrong_chroma, fps):
     monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory())
     paths = [tmp_path / name for name in ("source.mkv", "reference.mkv", "candidate.mkv")]
     for path in paths:
@@ -322,16 +323,16 @@ async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monk
 
     async def fake_runner(argv, **kwargs):
         cwd = Path(kwargs["cwd"])
-        (cwd / "reference.psnr").write_text(stats(30), encoding="utf-8")
-        (cwd / "candidate.psnr").write_text(stats(30, cr=39.86), encoding="utf-8")
+        (cwd / "reference.psnr").write_text(stats(fps), encoding="utf-8")
+        (cwd / "candidate.psnr").write_text(stats(fps, cr=39.86), encoding="utf-8")
         return 0, "", ""
 
     run = AsyncMock(side_effect=fake_runner)
-    p = pts(30)
+    p = pts(fps)
     kwargs = dict(work_dir=tmp_path, source_profile=metadata("h264", "left"),
                   reference_profile=metadata("hevc", "left"),
                   candidate_profile=metadata("av1", "left" if wrong_chroma else None),
-                  fps=30, source_pts=p, reference_pts=p, candidate_pts=p, runner=run,
+                  fps=fps, source_pts=p, reference_pts=p, candidate_pts=p, runner=run,
                   prefiltered=True, verified_h264_stage=verified)
     if not verified or wrong_chroma:
         with pytest.raises(RuntimeError):
@@ -341,3 +342,4 @@ async def test_h264_prefilter_requires_verified_stage_and_measured_metadata(monk
         report = await run_shared_psnr_scout(*paths, **kwargs)
         assert report["status"] == "rejected"
         run.assert_awaited_once()
+

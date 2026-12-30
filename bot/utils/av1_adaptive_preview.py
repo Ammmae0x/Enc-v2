@@ -463,7 +463,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             original_hash = scratch / "source.sha256"
                             decoded_hash = scratch / "decoded.sha256"
                             await _run_bounded(
-                                hd_lossless_stage_argv(path, src, original_hash, video_start + relative),
+                                hd_lossless_stage_argv(path, src, original_hash, video_start + relative,
+                                                       fps=recipe["fps"]),
                                 runner, strict_stderr=True)
                             if not await source_unchanged():
                                 return source_changed_result()
@@ -474,7 +475,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             try:
                                 original_text = await file_io(read_stage_hash, original_hash)
                                 decoded_text = await file_io(read_stage_hash, decoded_hash)
-                                verified_pts = verify_hd_stage_hashes(original_text, decoded_text)
+                                verified_pts = verify_hd_stage_hashes(original_text, decoded_text,
+                                                                      fps=recipe["fps"])
                             except (OSError, ValueError):
                                 if not await source_unchanged():
                                     return source_changed_result()
@@ -664,4 +666,5 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+
 

@@ -41,6 +41,29 @@ def source_qualifies(profile, template=TRIAL_TEMPLATE):
     return measured_scaled_av1_floor(shlex.split(template), profile) == TRIAL_FLOOR
 
 
+def trial_source_geometry_class(profile):
+    """Coarse fixed geometry labels for a rejected source, never raw dimensions."""
+    if not isinstance(profile, dict):
+        return "unknown"
+    width, height = profile.get("width"), profile.get("height")
+    if (type(width) is not int or type(height) is not int
+            or not 0 < min(width, height) <= max(width, height) <= 16384):
+        return "unknown"
+    if width < height:
+        return "portrait_hd" if height <= 1920 else "portrait_large"
+    if width == height:
+        return "square"
+    if height <= 720:
+        return "landscape_720_or_less"
+    if height <= 1080:
+        return "landscape_hd_wide" if width * 9 > height * 16 else "landscape_hd_other"
+    if height <= 1440:
+        return "landscape_qhd"
+    if height <= 2160:
+        return "landscape_uhd"
+    return "landscape_larger"
+
+
 def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):
     """Bounded diagnostic for an already-rejected trial; not an admission check.
 

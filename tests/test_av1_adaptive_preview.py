@@ -536,3 +536,62 @@ async def test_h264_quick_direct_fallback_and_full_staging(monkeypatch, tmp_path
     assert len(commands) == (2 if direct else 3)
     assert scout.await_args.kwargs["source_window_offset"] == (9 if direct else None)
     assert not list(workspace.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phase", "full", "staged"), [
+    ("before_candidate", False, False),
+    ("during_scout", False, False),
+    ("during_full", True, False),
+    ("replace_inode", False, False),
+    ("disappear", False, False),
+    ("before_candidate", True, True),
+    ("stable", False, False),
+])
+async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path, phase, full, staged):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutralA")
+    workspace = tmp_path / "work"
+    p = direct_profile(vcodec="h264", pix_fmt="yuv420p", fps=30) if staged else direct_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    def change_file():
+        source.write_bytes(b"neutralB")  # same bytes length, different source data
+    async def bounded(argv, *_args, **_kwargs):
+        out = Path(argv[-1])
+        out.write_bytes(b"x" * (9 if out.name == "candidate.mkv" else 10))
+        if out.name == "reference.mkv":
+            if phase == "before_candidate":
+                change_file()
+            elif phase == "replace_inode":
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(b"neutralA")
+                replacement.replace(source)
+            elif phase == "disappear":
+                source.unlink()
+        return "", 1.0 if out.name == "candidate.mkv" else 2.0
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(p, (0, 1, 2))))
+    async def scout(*args, **kwargs):
+        if phase == "during_scout":
+            change_file()
+        return {"status": "full_evidence_required" if full else "rejected"}
+    async def quality(*args, **kwargs):
+        if phase == "during_full":
+            change_file()
+        return {"status": "rejected", "weak_frames": 1}
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", quality)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p), full=full)
+    if phase == "stable":
+        assert report["reason"] == "local_psnr"
+        assert len(report["findings"]) == 1
+    else:
+        assert (report["status"], report["reason"]) == ("inconclusive", "source_changed")
+        assert report["findings"] == []
+        assert "measurements discarded" in preview.format_av1_adaptive_preview(report)
+    assert not list(workspace.iterdir())

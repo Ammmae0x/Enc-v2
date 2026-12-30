@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
+<title id="title">Bounded AV1 scout metrics reads under simulated stale file size</title>
+<desc id="desc">16 MiB test file; stale stat says 1 byte. Measured Python peak allocation falls from 32 MiB to 0.13 MiB for PSNR and 2 MiB for full fidelity while rejecting before returning oversized text.</desc>
+<rect width="1100" height="620" fill="#f5f7fb"/>
+<text x="32" y="47" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="27" font-weight="750" fill="#142138" text-anchor="start">AV1 preview: enforce metric read limits, not just stat limits</text>
+<text x="32" y="77" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Controlled growth-race fault injection · actual 16 MiB file, stale stat reports 1 byte</text>
+<rect x="32" y="100" width="1036" height="280" rx="11" fill="#fff"/>
+<text x="53" y="136" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="700" fill="#142138" text-anchor="start">Peak Python traced allocation during read</text>
+<rect x="744" y="122" width="14" height="14" rx="3" fill="#64748b"/>
+<text x="766" y="135" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Prior read</text>
+<rect x="894" y="122" width="14" height="14" rx="3" fill="#08796d"/>
+<text x="916" y="135" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Bounded read</text>
+<text x="53" y="175" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="650" fill="#142138" text-anchor="start">PSNR scout</text>
+<text x="53" y="200" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">Cap 64 KiB · −99.6% peak</text>
+<rect x="340" y="160" width="544.0949726104736" height="23" rx="4" fill="#64748b"/>
+<text x="894.0949726104736" y="177" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#142138" text-anchor="start">32.01 MiB</text>
+<rect x="340" y="190" width="2.203679084777832" height="23" rx="4" fill="#08796d"/>
+<text x="352.20367908477783" y="207" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">0.13 MiB</text>
+<text x="53" y="275" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="650" fill="#142138" text-anchor="start">Full fidelity scout</text>
+<text x="53" y="300" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">Cap 1,024 KiB · −93.7% peak</text>
+<rect x="340" y="260" width="544.0926380157471" height="23" rx="4" fill="#64748b"/>
+<text x="894.0926380157471" y="277" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#142138" text-anchor="start">32.01 MiB</text>
+<rect x="340" y="290" width="34.07841968536377" height="23" rx="4" fill="#08796d"/>
+<text x="384.07841968536377" y="307" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">2.00 MiB</text>
+<rect x="32" y="402" width="1036" height="145" rx="11" fill="#fff"/>
+<text x="53" y="437" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="700" fill="#142138" text-anchor="start">What changed</text>
+<rect x="53" y="454" width="465" height="73" rx="8" fill="#fff1e5"/>
+<text x="69" y="479" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#9a3412" text-anchor="start">Previously: stale stat → read all 16 MiB</text>
+<text x="69" y="503" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#854d0e" text-anchor="start">Oversize rejected only after returning/decoding text.</text>
+<rect x="539" y="454" width="508" height="73" rx="8" fill="#e1f6ec"/>
+<text x="555" y="479" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">Now: bounded binary read → reject extra byte</text>
+<text x="555" y="503" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#166534" text-anchor="start">Existing size-limited file helper; valid UTF-8 unchanged.</text>
+<text x="33" y="579" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Local tracemalloc fault test (not process RSS or Railway cgroup usage).</text>
+<text x="33" y="600" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#a16207" text-anchor="start">Same evidence limits and quality gates. No codec, preset, queue or deployment change.</text>
+</svg>

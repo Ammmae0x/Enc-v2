@@ -1,6 +1,7 @@
 """Shared source PSNR scout only supplies rejection evidence."""
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -9,6 +10,7 @@ from bot.utils import telemetry
 from bot.utils.av1_shared_scout import (
     direct_source_shape,
     parse_shared_psnr_stats,
+    read_bounded_scout_stats,
     run_shared_psnr_scout,
     shared_psnr_scout_argv,
     shared_scout_decision,
@@ -370,3 +372,57 @@ def test_verified_portrait_needs_exact_sar_and_measured_clock():
                                       cadence_rate=cadence, verified_h264_stage=True)
     assert not shared_scout_qualified(source, ref, candidate, 30, fractional, fractional[:-1], fractional,
                                       cadence_rate=cadence, verified_h264_stage=True)
+
+
+@pytest.mark.parametrize("limit", [64 * 1024, 1024 * 1024])
+def test_stats_reader_enforces_byte_cap_even_after_stale_stat(monkeypatch, tmp_path, limit):
+    from bot.utils import av1_shared_scout as scout
+
+    path = tmp_path / "stats"
+    valid = "é" * (limit // 2)
+    path.write_bytes(valid.encode("utf-8"))
+    assert read_bounded_scout_stats(path, limit=limit) == valid
+    path.write_bytes(b"x" * (limit + 4096))
+    old_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, *a, **kw: (
+        SimpleNamespace(st_size=1) if self == path else old_stat(self, *a, **kw)))
+    real_reader = scout.read_size_limited_file
+    calls = []
+
+    def record(file, max_bytes, size_hint):
+        data = real_reader(file, max_bytes, size_hint)
+        calls.append((max_bytes, size_hint, len(data)))
+        return data
+
+    monkeypatch.setattr(scout, "read_size_limited_file", record)
+    with pytest.raises(ValueError, match="Oversized AV1 scout stats"):
+        read_bounded_scout_stats(path, limit=limit)
+    assert calls == [(limit, 1, limit + 1)]
+    path.write_bytes(b"\xff")
+    with pytest.raises(UnicodeDecodeError):
+        read_bounded_scout_stats(path, limit=limit)
+
+
+@pytest.mark.asyncio
+async def test_shared_scout_rejects_grown_stats_with_cleanup(monkeypatch, tmp_path):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory())
+    paths = [tmp_path / name for name in ("source.mkv", "reference.mkv", "candidate.mkv")]
+    for path in paths:
+        path.touch()
+    original_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, *a, **kw: (
+        SimpleNamespace(st_size=1) if self.name == "reference.psnr" else original_stat(self, *a, **kw)))
+
+    async def fake_runner(argv, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        (cwd / "reference.psnr").write_bytes(b"x" * (64 * 1024 + 1))
+        (cwd / "candidate.psnr").write_text(stats(), encoding="utf-8")
+        return 0, "", ""
+
+    p = pts()
+    with pytest.raises(RuntimeError, match="evidence is incomplete"):
+        await run_shared_psnr_scout(
+            *paths, work_dir=tmp_path, source_profile=SOURCE, reference_profile=REF,
+            candidate_profile=AV1, fps=24, source_pts=p, reference_pts=p, candidate_pts=p,
+            runner=AsyncMock(side_effect=fake_runner))
+    assert not list(tmp_path.glob("shared-av1-scout-*"))

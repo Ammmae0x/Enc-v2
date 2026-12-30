@@ -143,3 +143,39 @@ def test_prefiltered_1080p_recipe_filters_once():
         assert "-vf" not in args
         assert args[args.index("-g") + 1] == "100"
     assert not preview.preview_recipe(profile())["prefiltered"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("before_scout", "scout_calls"), [(1.0, 0), (0.001, 1)])
+async def test_nonpositive_projected_net_stops_remaining_preview_windows(monkeypatch, tmp_path, before_scout, scout_calls):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 16))
+
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+
+    async def bounded(argv, *_args, **_kwargs):
+        output = Path(argv[-1])
+        output.write_bytes(b"x" * (9 if output.name == "candidate.mkv" else 10))
+        return "", 1.0 if output.name == "candidate.mkv" else 1.001
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), (0, 1, 2))))
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    # Do not patch the global time module used by asyncio; substitute only
+    # the preview's module binding. First-window best possible projection is
+    # 0.004 seconds, so 1 second elapsed is enough to disprove a positive net.
+    clock = SimpleNamespace(monotonic=Mock(side_effect=[0.0, before_scout, 1.0, 1.0]))
+    monkeypatch.setattr(preview, "time", clock)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile(duration=16)),
+    )
+    assert (report["status"], report["reason"]) == ("rejected", "probe_overhead")
+    assert report["observed_projected_net_saving_seconds"] < 0
+    assert len(report["findings"]) == 1
+    assert scout.await_count == scout_calls
+    assert list(workspace.iterdir()) == []

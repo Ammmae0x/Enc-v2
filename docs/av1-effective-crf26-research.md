@@ -896,3 +896,16 @@ The native PSNR delta agrees to within 0.01 dB per frame here as well, but the p
 ### Native luma SSIM is not interchangeable with libvmaf float_ssim
 
 Repeat the independent neutral 24s canary offsets 4s and 16s with native FFmpeg SSIM's luma Y stats instead of native PSNR, compare to libvmaf float_ssim on the identical independently aligned 120 decoded frames per pair. Native pair cost 3.811s/3.426s versus full metrics 10.566s/9.890s. The differences are **not rounding error**: maximum per-frame reference/candidate absolute discrepancies 0.013171/0.012044 at4s and 0.012409/0.010598 at16s, maximum per-frame candidate-minus-reference delta errors 0.003517/0.004523. Native worst one-second deltas +0.0010131 and +0.00105843, while libvmaf float_ssim worst −0.00053873 and −0.00058397. Native SSIM reports positive deltas in all four windows of both samples, libvmaf float_ssim negative in all eight. Both full strict gates reject; a native SSIM rejection threshold of −0.0001 would reject neither. Native and float SSIM differ algorithmically; never substitute this faster native metric for the defined fidelity criterion or infer full-gate pass from positive native SSIM. No runtime change.
+
+### Exact full-quality metric worker bound (independent mirrored canary probes)
+
+Keep the full defined libvmaf VMAF/float_ssim/PSNR-Y per-frame computation and identical encoded sample outputs; change only libvmaf `n_threads=2` to `1` with both input decoder and filter-complex threads already one (the prior validated memory reduction). Two four-second neutral canary samples at offsets 4/16, each nominal web x265 and canonical trial output independently aligned to all 120 source timestamps. Mirror repeat order 2/1/1/2 for offset4, 1/2/2/1 at16. Every one of 16 metric evaluations reproduced exact float VMAF, float_ssim and PSNR-Y on every frame and identical strict gate results. No native surrogate, no subsampling.
+
+| Sample / output | n_threads=2 wall s / max peak KiB | n_threads=1 wall s / max peak KiB |
+| --- | --- | --- |
+| 4s x265 | 5.616 / 5.812 ; 246296 | 7.623 / 7.243 ; 186900 |
+| 4s AV1 | 5.822 / 5.818 ; 252148 | 7.215 / 7.423 ; 191948 |
+| 16s x265 | 5.407 / 5.207 ; 248892 | 6.811 / 7.210 ; 184096 |
+| 16s AV1 | 5.208 / 5.224 ; 251884 | 7.010 / 6.815 ; 191948 |
+
+Sum of four within-case median wall times 22.057s versus 28.675s (+30.0% for one worker); max child peak 252148→191948 KiB (−58.79 MiB). This is a resource tradeoff with **zero quality metric change**, not a blanket speed upgrade. A future memory-constrained research sample gate could select the exact one-worker path if measured headroom requires it while keeping the strict full gate, but a production admission policy needs independent diverse-source replication and actual raw cgroup measurements. No runtime or threshold change.

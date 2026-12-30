@@ -55,9 +55,11 @@ def _nested_crf_location(args: Sequence[str]) -> tuple[int, int, float] | None:
 
 
 def svt_nested_crf(args: Sequence[str]) -> float | None:
-    """Read the effective explicit CRF from a canonical SVT dictionary."""
+    """Read effective CRF, quantized down to the pinned SVT quarter step."""
     location = _nested_crf_location(args)
-    return location[2] if location is not None else None
+    # SVT 4.3 reports and encodes at the lower quarter step (e.g. 33.3
+    # is 33.25). Reading does not rewrite the caller's requested text.
+    return math.floor(location[2] * 4) / 4 if location is not None else None
 
 
 def rewrite_svt_nested_crf(args: Sequence[str], new_crf: float) -> list[str] | None:

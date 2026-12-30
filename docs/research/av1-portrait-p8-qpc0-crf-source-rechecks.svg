@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="705" viewBox="0 0 1100 705" role="img" aria-labelledby="title desc">
+<title id="title">Three-source AV1 P8 CRF38.25 and CRF38 full quality rechecks</title>
+<desc id="desc">Exact video-only encode bytes, wall time savings and strict quality acceptance for six full encodes on three distinct neutral source fixtures.</desc>
+<rect width="1100" height="705" fill="#f5f7fb"/>
+<text x="33" y="48" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="28" font-weight="750" fill="#142138" text-anchor="start">Full AV1 rechecks: the same quality gate on every source</text>
+<text x="33" y="77" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Three neutral 60s portrait fixtures · P8 Tune4 QPC0 vs effective x265 CRF26</text>
+<rect x="33" y="101" width="1034" height="491" rx="12" fill="#fff"/>
+<text x="52" y="132" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">Fixture / CRF</text>
+<text x="350" y="132" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">Time saved</text>
+<text x="550" y="132" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">Bytes saved</text>
+<text x="762" y="132" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">Weak / chroma</text>
+<text x="955" y="132" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#142138" text-anchor="start">Gate</text>
+<rect x="48" y="153" width="1004" height="129" rx="8" fill="#f8fafc"/>
+<text x="62" y="176" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#475569" text-anchor="start">Mixed contrast/noise</text>
+<text x="62" y="205" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38.25</text>
+<rect x="350" y="191" width="21.48128746871545" height="17" rx="3" fill="#08796d"/>
+<text x="469" y="205" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+6.3%</text>
+<rect x="550" y="191" width="19.677588457539166" height="17" rx="3" fill="#08796d"/>
+<text x="669" y="205" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+5.8%</text>
+<text x="762" y="205" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="186" width="95" height="27" rx="6" fill="#d9f4e5"/>
+<text x="991.5" y="205" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#166534" text-anchor="middle">PASS</text>
+<text x="62" y="250" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38</text>
+<rect x="350" y="236" width="30.15889645538678" height="17" rx="3" fill="#08796d"/>
+<text x="469" y="250" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+8.9%</text>
+<rect x="550" y="236" width="15.965596444971721" height="17" rx="3" fill="#08796d"/>
+<text x="669" y="250" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+4.7%</text>
+<text x="762" y="250" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="231" width="95" height="27" rx="6" fill="#d9f4e5"/>
+<text x="991.5" y="250" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#166534" text-anchor="middle">PASS</text>
+<rect x="48" y="298" width="1004" height="129" rx="8" fill="#fff"/>
+<text x="62" y="321" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#475569" text-anchor="start">Motion</text>
+<text x="62" y="350" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38.25</text>
+<rect x="350" y="336" width="17.23414877683474" height="17" rx="3" fill="#08796d"/>
+<text x="469" y="350" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+5.1%</text>
+<rect x="550" y="336" width="42.441957860487285" height="17" rx="3" fill="#08796d"/>
+<text x="669" y="350" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+12.5%</text>
+<text x="762" y="350" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="331" width="95" height="27" rx="6" fill="#d9f4e5"/>
+<text x="991.5" y="350" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#166534" text-anchor="middle">PASS</text>
+<text x="62" y="395" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38</text>
+<rect x="350" y="381" width="16.89465801298054" height="17" rx="3" fill="#08796d"/>
+<text x="469" y="395" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+5.0%</text>
+<rect x="550" y="381" width="37.846074126170606" height="17" rx="3" fill="#08796d"/>
+<text x="669" y="395" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+11.1%</text>
+<text x="762" y="395" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="376" width="95" height="27" rx="6" fill="#d9f4e5"/>
+<text x="991.5" y="395" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#166534" text-anchor="middle">PASS</text>
+<rect x="48" y="443" width="1004" height="129" rx="8" fill="#f8fafc"/>
+<text x="62" y="466" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#475569" text-anchor="start">Distinct pattern/noise</text>
+<text x="62" y="495" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38.25</text>
+<rect x="350" y="481" width="63.20496710769459" height="17" rx="3" fill="#08796d"/>
+<text x="469" y="495" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+18.6%</text>
+<rect x="550" y="481" width="30.91581640678248" height="17" rx="3" fill="#b45309"/>
+<text x="669" y="495" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">-9.1%</text>
+<text x="762" y="495" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="476" width="95" height="27" rx="6" fill="#fff0e3"/>
+<text x="991.5" y="495" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#9a3412" text-anchor="middle">SIZE FAIL</text>
+<text x="62" y="540" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Q38</text>
+<rect x="350" y="526" width="108.5165200680021" height="17" rx="3" fill="#b45309"/>
+<text x="469" y="540" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">-31.9%</text>
+<rect x="550" y="526" width="33.221689753887745" height="17" rx="3" fill="#b45309"/>
+<text x="669" y="540" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">-9.8%</text>
+<text x="762" y="540" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#08796d" text-anchor="start">0 / 0,0</text>
+<rect x="944" y="521" width="95" height="27" rx="6" fill="#fff0e3"/>
+<text x="991.5" y="540" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="750" fill="#9a3412" text-anchor="middle">SIZE+TIME</text>
+<rect x="33" y="612" width="1034" height="64" rx="10" fill="#e9eff6"/>
+<text x="49" y="637" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="650" fill="#334155" text-anchor="start">Gate: exact 1,800 PTS, no weak frames or negative 1s windows on VMAF/SSIM/Y/Cb/Cr, faster and no larger.</text>
+<text x="49" y="659" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">Weak / chroma = VMAF losses &gt;2 / negative Cb,Cr windows (+ other failed windows when nonzero). No global default.</text>
+</svg>

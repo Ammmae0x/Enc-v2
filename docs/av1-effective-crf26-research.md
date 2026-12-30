@@ -489,3 +489,6 @@ Added neutral 24s portrait 720x1280 H.264 8-bit at 30fps (scaled to height720) a
 | native HEVC10 effective P9Q36T4 | -27.23% / -28.16% / +18.56% | +1.098 | +0.000285 | 21/720 | 1 / 0 / 2 |
 
 Portrait nominal provides an interesting quality/size control with no frame losing >2 VMAF, but is slower and two SSIM windows remain negative. Other three candidates reject size, speed or quality. No expanded source scope or change to runtime policy.
+
+
+Portrait nominal speed-first refinement on a regenerated neutral 720x1280 H.264 30fps input with fresh x265 nominal reference (10.041s, 220,524KiB, 854,042 bytes), same explicit source qualification and full-frame metrics. P9 Q42 T5 -20.12% wall/-32.42% peak/+13.48% bytes, +3.468 VMAF, +0.000149 SSIM, 3 weak frames, 0/7/0 negative windows; P9 Q43 T5 -22.11% wall/-32.69% peak/+3.46% bytes, +3.166 VMAF, -0.000089 SSIM, 3 weak, 0/15/0 negative; P9 Q42 T4 +2.85% wall/-32.20% peak/+34.74% bytes, +2.316 VMAF, +0.001520 SSIM, 19 weak, 0/0/0 negative. Faster P9 tune5 variants still miss size/tails, and tune4 is larger and slower. Reject expanding the active trial from these measurements.

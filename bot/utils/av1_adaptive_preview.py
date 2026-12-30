@@ -22,7 +22,7 @@ from bot.utils.av1_lossless_stage import (
 )
 from bot.utils.av1_shared_scout import (
     _FILTER, _shape, direct_source_shape, measured_stage_metadata, portrait_aspect_verified,
-    run_shared_psnr_scout, sample_cadence,
+    read_bounded_scout_stats, run_shared_psnr_scout, sample_cadence,
 )
 
 _MIB = 1024**2
@@ -327,11 +327,7 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
                              source_window_offset=window_offset)
         await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
         stats = scratch / ("candidate-vmaf.json" if is_candidate else "reference-vmaf.json")
-        def read():
-            if stats.stat().st_size > MAX_FULL_STATS_BYTES:
-                raise ValueError("Oversized full fidelity stats")
-            return stats.read_text(encoding="utf-8")
-        return await file_io(read)
+        return await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES)
 
     ref_text = await metrics(reference, False)
     candidate_text = await metrics(candidate, True)

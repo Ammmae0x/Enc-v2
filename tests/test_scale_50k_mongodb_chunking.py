@@ -57,7 +57,8 @@ class MemoryCollection:
         self.prunes.append(query)
         keep = query.get("gen", {}).get("$ne")
         for doc_id, doc in list(self.docs.items()):
-            if doc.get("kind") == query["kind"] and doc.get("field") == query["field"] and doc["gen"] != keep:
+            if (doc.get("kind") == query["kind"] and doc.get("field") == query["field"]
+                    and doc.get("owner_id") == query.get("owner_id") and doc["gen"] != keep):
                 del self.docs[doc_id]
 
 
@@ -127,6 +128,7 @@ async def test_chunked_generation_round_trip_and_pruning(collection):
         assert collection.docs[before.bot_id] == old_doc
         for name, manifest in fields.items():
             assert manifest["count"] > 1
+            assert manifest["owner_id"] == before.bot_id
             assert manifest["gen"] != old_doc[name]["gen"]
             assert mongo_blob.decode_mongo_field(collection, name, manifest) == latest[name]
 
@@ -146,6 +148,35 @@ async def test_chunked_generation_round_trip_and_pruning(collection):
     assert await db_utils.save2db_queue_and_batches()
     assert set(collection.docs) == {before.bot_id}
     assert all(not collection.docs[before.bot_id][name]["chunked"] for name in STORES)
+
+
+def test_shared_collection_chunk_pruning_is_owner_scoped(collection):
+    a = {"neutral": random.Random(1).randbytes(400)}
+    b = {"neutral": random.Random(2).randbytes(400)}
+    old_a, gen_a = mongo_blob.encode_mongo_field(collection, "queue", a, chunk_bytes=64, owner_id="bot-a")
+    other, gen_b = mongo_blob.encode_mongo_field(collection, "queue", b, chunk_bytes=64, owner_id="bot-b")
+    legacy, gen_legacy = mongo_blob.encode_mongo_field(collection, "queue", b, chunk_bytes=64)
+    new_a, gen_new = mongo_blob.encode_mongo_field(collection, "queue", b, chunk_bytes=64, owner_id="bot-a")
+    assert len({gen_a, gen_b, gen_legacy, gen_new}) == 4
+
+    mongo_blob.prune_old_chunks(collection, "queue", gen_new, owner_id="bot-a")
+    with pytest.raises(ValueError, match="missing"):
+        mongo_blob.decode_mongo_field(collection, "queue", old_a, owner_id="bot-a")
+    assert mongo_blob.decode_mongo_field(collection, "queue", new_a, owner_id="bot-a") == b
+    assert mongo_blob.decode_mongo_field(collection, "queue", other, owner_id="bot-b") == b
+    assert mongo_blob.decode_mongo_field(collection, "queue", legacy, owner_id="bot-b") == b
+    with pytest.raises(ValueError, match="owner mismatch"):
+        mongo_blob.decode_mongo_field(collection, "queue", other, owner_id="bot-a")
+
+    # Switching to an inline snapshot removes only this bot's owned chunks.
+    mongo_blob.prune_old_chunks(collection, "queue", None, owner_id="bot-a")
+    with pytest.raises(ValueError, match="missing"):
+        mongo_blob.decode_mongo_field(collection, "queue", new_a, owner_id="bot-a")
+    assert mongo_blob.decode_mongo_field(collection, "queue", other, owner_id="bot-b") == b
+    assert mongo_blob.decode_mongo_field(collection, "queue", legacy, owner_id="bot-b") == b
+    before_ids = set(collection.docs)
+    mongo_blob.prune_old_chunks(collection, "queue", None)
+    assert set(collection.docs) == before_ids
 
 
 @pytest.mark.parametrize("interrupt", [False, True], ids=["failure", "cancellation"])

@@ -500,6 +500,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         report["observed_projected_net_saving_seconds"] = conservative
         return report
     except TimeoutError:
+        # A timeout may interrupt the next source identity check. Discard
+        # accumulated evidence if the source changed before cancellation.
+        if not await source_unchanged():
+            return source_changed_result()
         return result("inconclusive", "preview_deadline")
     except (OSError, RuntimeError, TypeError, ValueError):
         if not await source_unchanged():

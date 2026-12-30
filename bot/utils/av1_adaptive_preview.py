@@ -21,6 +21,8 @@ from bot.utils.av1_shared_scout import (
 
 _MIB = 1024**2
 _SAMPLE_SECONDS = 4
+_QUICK_PREVIEW_TIMEOUT_SECONDS = 90
+_FULL_PREVIEW_TIMEOUT_SECONDS = 120
 
 
 def _preview_source_shape(profile):
@@ -333,7 +335,14 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
         await file_io(Path(work_dir).mkdir, parents=True, exist_ok=True)
-        async with get_media_tool_semaphore(), asyncio.timeout(120 if full else 90), temporary_directory(
+        # Charge source-profile and semaphore queue time to the same deadline.
+        # In particular, acquire the semaphore *inside* the timeout so a
+        # busy media tool cannot leave an optional preview waiting forever.
+        budget = _FULL_PREVIEW_TIMEOUT_SECONDS if full else _QUICK_PREVIEW_TIMEOUT_SECONDS
+        remaining = budget - (time.monotonic() - started)
+        if remaining <= 0:
+            return result("inconclusive", "preview_deadline")
+        async with asyncio.timeout(remaining), get_media_tool_semaphore(), temporary_directory(
             dir=work_dir, prefix="av1-preview-",
         ) as root:
             ordered = await _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner)
@@ -409,7 +418,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         ("sample_only" if full else "not_admitted") if conservative > 0 else "probe_overhead")
         report["observed_projected_net_saving_seconds"] = conservative
         return report
-    except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+    except TimeoutError:
+        return result("inconclusive", "preview_deadline")
+    except (OSError, RuntimeError, TypeError, ValueError):
         return result("inconclusive", "preview_unavailable")
 
 
@@ -435,7 +446,8 @@ def format_av1_adaptive_preview(report):
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "probe_overhead": "The projected speed advantage does not repay the probe cost.",
         "not_admitted": "The quick scout did not reject; full aligned quality evidence is still required.",
-        "preview_unavailable": "Sample verification, headroom, or the preview deadline prevented a reliable result.",
+        "preview_unavailable": "Sample verification or headroom prevented a reliable result.",
+        "preview_deadline": "Preview time budget expired, including time waiting for the media tool.",
     }
     lines = [
         "<b>AV1 adaptive preview</b>",

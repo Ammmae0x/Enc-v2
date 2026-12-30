@@ -183,3 +183,33 @@ async def test_stage3_journal_write_runs_off_loop(monkeypatch):
     assert thread_id != main_thread
     assert args[1] == "UPLOADED_TURBO"
     assert kwargs["uploaded_target"] == "turbo"
+
+
+@pytest.mark.parametrize("committed", [True, False])
+async def test_batch_retirement_prunes_only_committed_selection(monkeypatch, durable_queue, committed):
+    from bot.workers.auto import transcode
+
+    scope = receipts.DeliveryReceipts(QID, "recipe", 1, 7)
+    await scope.begin("turbo", 101)
+    await scope.finish("turbo", 101, coordinator.UploadResult("turbo", True, "SUCCESS", video_id="abc"))
+    later = receipts.DeliveryReceipts(QID, "recipe", 1, 8)
+    await later.begin("turbo", 101)
+
+    monkeypatch.setattr(_bot, "batch_queue", {QID: [None, {7: 1, 8: 1}]})
+    monkeypatch.setattr(transcode.einfo, "select", 7)
+    monkeypatch.setattr(transcode, "skip", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        transcode, "mark_file_as_done",
+        lambda selection, qid: _bot.batch_queue[qid][1].update({selection: 2}),
+    )
+    save = AsyncMock(return_value=committed)
+    monkeypatch.setattr(transcode, "save2db_queue_and_batches", save)
+    ctx = transcode.TranscodeJob(queue_id=QID)
+    if committed:
+        await transcode.retire_job(ctx, force=False)
+    else:
+        with pytest.raises(RuntimeError, match="refused retirement"):
+            await transcode.retire_job(ctx, force=False)
+    assert bool(scope.confirmed("turbo", 101)) is not committed
+    assert _bot.batch_queue[QID][1][7] == (2 if committed else 1)
+    assert receipts.needs_reconciliation(_bot.queue_meta[QID])

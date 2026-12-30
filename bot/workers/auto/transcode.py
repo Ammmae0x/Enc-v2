@@ -197,6 +197,7 @@ async def retire_job(ctx, *, force=True):
     from bot import batch_lock
     from bot.utils.db_utils import after_queue_write_reconciles
     from bot.utils.queue_utils import QueueSnapshot
+    from bot.workers.uploaders.receipts import remove_finished_selection
 
     qid = ctx.queue_id
     async with queue_lock, batch_lock:
@@ -226,6 +227,10 @@ async def retire_job(ctx, *, force=True):
             skip(qid, force=force)
             if force or einfo.select is not None:
                 mark_file_as_done(einfo.select, qid)
+            batch = _bot.batch_queue.get(qid)
+            if (qid in _bot.queue_meta and batch and einfo.select is not None
+                    and batch[1].get(einfo.select) == 2):
+                remove_finished_selection(_bot.queue_meta[qid], einfo.select)
             if await save2db_queue_and_batches() is False:
                 raise RuntimeError("Database refused retirement")
         except BaseException as exc:

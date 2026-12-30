@@ -562,6 +562,7 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     from . import transcode as facade
 
     from bot.utils.db_utils import queue_write_pending, unhydrated_queue_stores
+    from bot.workers.uploaders.receipts import needs_reconciliation
 
     if not queue or unhydrated_queue_stores() or queue_write_pending():
         return None, None
@@ -587,8 +588,6 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
         pass
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
-
-    from bot.workers.uploaders.receipts import needs_reconciliation
 
     def iter_eligible():
         for q_id, q_val in queue.items():

@@ -27,6 +27,20 @@ def needs_reconciliation(meta):
     )
 
 
+def remove_finished_selection(meta, selection):
+    """Discard certificates only once this batch file is durably marked done."""
+    rows = meta.get(_FIELD)
+    if isinstance(rows, dict):
+        remaining = {
+            key: row for key, row in rows.items()
+            if not isinstance(row, dict) or row.get("selection") != selection
+        }
+        if remaining:
+            meta[_FIELD] = remaining
+        else:
+            meta.pop(_FIELD, None)
+
+
 class DeliveryReceipts:
     def __init__(self, qid, recipe, pass_index, selection, *, rung=None):
         self.qid = qid
@@ -98,7 +112,7 @@ class DeliveryReceipts:
                 raise DeliverySettlementError("Delivery receipt write failed")
 
     async def begin(self, destination, chat_id):
-        await self._write(destination, chat_id, {"pending": True}, start=True)
+        await self._write(destination, chat_id, {"pending": True, "selection": self.selection}, start=True)
 
     async def finish(self, destination, chat_id, result):
         if result.state == "CANCELLED" and getattr(_bot, "shutting_down", False):
@@ -113,6 +127,7 @@ class DeliveryReceipts:
                     ids.append(mid)
             receipt = {
                 "pending": False,
+                "selection": self.selection,
                 "message_ids": ids,
                 "part_count": result.part_count,
                 "video_id": str(result.video_id)[:256] if result.video_id else None,

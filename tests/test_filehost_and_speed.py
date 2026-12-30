@@ -265,7 +265,7 @@ def test_bunkr_album_pagination_filters_videos_and_ignores_scripts():
     """
     ie = fe.BunkrAlbumIE()
     ie.set_downloader(SimpleNamespace(params={"playlistend": 10}))
-    ie._download_webpage = lambda url, *a, **kw: page2 if "page=2" in url else page1
+    ie._download_album_page = lambda url, *a, **kw: page2 if "page=2" in url else page1
     pl = ie._real_extract("https://bunkr.cr/a/ALB1")
     assert pl["title"] == "Demo Album"
     assert [e["id"] for e in pl["entries"]] == ["VID1", "VID2"]
@@ -276,7 +276,7 @@ def test_bunkr_album_pagination_filters_videos_and_ignores_scripts():
     only_img = '<div class="theItem"><span class="type-Image"></span><a href="/f/IMG1"></a></div>'
     ie_empty = fe.BunkrAlbumIE()
     ie_empty.set_downloader(_dummy_ydl())
-    ie_empty._download_webpage = lambda *a, **kw: only_img
+    ie_empty._download_album_page = lambda *a, **kw: only_img
     with pytest.raises(fe.ExtractorError, match="No video files found"):
         ie_empty._real_extract("https://bunkr.cr/a/EMPTY")
 
@@ -565,7 +565,7 @@ def test_bunkr_album_continues_past_image_only_page_and_stops_on_repeat():
             return page2_videos  # repeated raw item page stops loop cleanly
         return page1_images_only
 
-    ie._download_webpage = _fake_page
+    ie._download_album_page = _fake_page
     pl = ie._real_extract("https://bunkr.cr/a/MIX1")
     assert [e["id"] for e in pl["entries"]] == ["VID2"]
     assert len(pages_hit) == 3
@@ -573,7 +573,7 @@ def test_bunkr_album_continues_past_image_only_page_and_stops_on_repeat():
     # Empty page (zero raw items) also stops pagination cleanly.
     ie_empty_p2 = fe.BunkrAlbumIE()
     ie_empty_p2.set_downloader(_dummy_ydl({"playlistend": 10}))
-    ie_empty_p2._download_webpage = lambda url, *a, **kw: "<html><body></body></html>" if "page=2" in url else page1_images_only
+    ie_empty_p2._download_album_page = lambda url, *a, **kw: "<html><body></body></html>" if "page=2" in url else page1_images_only
     with pytest.raises(fe.ExtractorError, match="No video files found"):
         ie_empty_p2._real_extract("https://bunkr.cr/a/MIX_EMPTY")
 
@@ -588,7 +588,7 @@ def test_bunkr_album_page_offset_and_advanced_url():
         return ('<h1>Album</h1><div class="theItem"><span class="type-Video"></span>'
                 '<a href="/f/VID2"></a></div>')
 
-    ie._download_webpage = page
+    ie._download_album_page = page
     result = ie._real_extract("https://bunkr.cr/a/MIX1?advanced=1&page=2")
     assert pages == ["https://bunkr.cr/a/MIX1?page=2"]
     assert [item["id"] for item in result["entries"]] == ["VID2"]
@@ -601,7 +601,7 @@ def test_bunkr_album_accepts_more_than_one_thousand_videos():
         f'<div class="theItem"><span class="type-Video"></span><a href="/f/V{i}"></a></div>'
         for i in range(1500)
     )
-    ie._download_webpage = lambda *args, **kwargs: cards
+    ie._download_album_page = lambda *args, **kwargs: cards
     result = ie._real_extract("https://bunkr.cr/a/MIX1?advanced=1")
     assert len(result["entries"]) == 1500
 
@@ -610,7 +610,7 @@ def test_bunkr_album_out_of_range_page_is_not_silently_changed():
     ie = fe.BunkrAlbumIE()
     ie.set_downloader(_dummy_ydl())
     with pytest.raises(fe.ExtractorError, match="Bunkr page must be"):
-        ie._real_extract("https://bunkr.cr/a/MIX1?page=999")
+        ie._real_extract("https://bunkr.cr/a/MIX1?page=50001")
 
 
 def test_gofile_cookie_domain_boundary():

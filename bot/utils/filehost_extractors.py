@@ -30,9 +30,9 @@ _GOFILE_FALLBACK_SALT = "12af056dacea0b"
 _GOFILE_CACHE_TTL = 3600.0
 _GOFILE_MAX_DEPTH = 4
 _GOFILE_MAX_ITEMS = 1000
-_BUNKR_MAX_PAGES = 50
+_BUNKR_MAX_PAGES = 50000
 _BUNKR_MAX_ITEMS = 1000
-_BUNKR_ALBUM_MAX_ITEMS = 2001
+_BUNKR_ALBUM_MAX_ITEMS = 50001
 
 BUNKR_DOMAINS = (
     "bunkr.cr",
@@ -859,6 +859,22 @@ class BunkrAlbumIE(InfoExtractor):
         hdrs = self.get_param("http_headers") or {}
         return str(hdrs.get("User-Agent") or _DEFAULT_UA)
 
+    def _download_album_page(self, url, slug, *, note, headers):
+        response = self._request_webpage(url, slug, note=note, headers=headers)
+        limit = 4 * 1024 * 1024
+        chunks = bytearray()
+        try:
+            while len(chunks) <= limit:
+                chunk = response.read(min(65536, limit + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+            if len(chunks) > limit:
+                raise ExtractorError("Bunkr album page exceeded the 4 MiB limit", expected=True)
+            return chunks.decode("utf-8", errors="replace")
+        finally:
+            response.close()
+
     def _real_extract(self, url: str) -> dict[str, Any]:
         mobj = self._match_valid_url(url)
         host = mobj.group("host").lower()
@@ -890,7 +906,7 @@ class BunkrAlbumIE(InfoExtractor):
 
         while page <= max_page and page <= _BUNKR_MAX_PAGES and len(entries) < fetch_cap:
             page_url = f"https://{host}/a/{slug}" if page == 1 else f"https://{host}/a/{slug}?page={page}"
-            page_html = self._download_webpage(
+            page_html = self._download_album_page(
                 page_url,
                 slug,
                 note=f"Downloading Bunkr album page {page}",

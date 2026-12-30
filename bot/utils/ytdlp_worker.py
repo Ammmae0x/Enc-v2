@@ -1453,7 +1453,7 @@ def _try_generic_kvs_fallback(ydl, target_url, *, trigger_exc=None, last_error="
 def _run_extract(GuardedDL, config):
     from yt_dlp.utils import DownloadError, UnsupportedError
 
-    max_cap = 2000
+    max_cap = 50000
     raw_max = config.get("max_items")
     if isinstance(raw_max, str) and raw_max.strip().lower() == "all":
         max_items = max_cap
@@ -1544,7 +1544,7 @@ def _run_extract(GuardedDL, config):
     if raw_entries is not None:
         # Stream with a bounded scan cap so cross-page duplicates never hide unique items
         # or blow worker memory on huge profiles.
-        max_scan = min(5000, fetch_cap * 3 + 100)
+        max_scan = min(150100, fetch_cap * 3 + 100)
         for scanned, raw in enumerate(raw_entries, 1):
             item = _normalize_entry(
                 raw,
@@ -1599,6 +1599,10 @@ def _run_extract(GuardedDL, config):
         selected = selected[:max_items]
     remaining = {"start": s_idx + len(selected) + 1, "end": end} if truncated else None
 
+    if len(selected) > 500:
+        for offset in range(0, len(selected), 500):
+            emit_event("items", {"items": selected[offset:offset + 500]})
+        selected = []
     emit_event(
         "result",
         {

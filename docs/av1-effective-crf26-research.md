@@ -525,3 +525,21 @@ For the previously positive slow45 source (SHA-256 07c65da2d635cb7c84dfd2e1b0103
 | 36 | 3.790 / 2.731 | 0 | +1.352239 / +0.0003067 / +0.851902 | 16.250 |
 
 Both replacement windows satisfy the local quality thresholds and show shorter candidate encode times. Exact byte counts for these two outputs were not saved, so this is **not** a new complete aggregate size/time gate result. The neutral grid60 replacement was not encoded, nor was another independent full-file holdout qualified. Increased distinct sample coverage does not establish representativeness or prove full-file quality, and sampling costs remain much larger than planner time. Do not expand the active AV1 preset or change the production gate based on this experiment.
+
+
+### Independent neutral 1080p30 screen/text motion holdout
+
+A new 24s, 1920×1080 H.264 8-bit/30fps neutral screen-like source with moving text and a static grid, generated locally using FFmpeg lavfi and DejaVu fonts. No production media or audio. Compared exactly the nominal web CRF28 scale-only reference and effective adaptive CRF26 denoise reference separately, using the pinned FFmpeg build, existing allocator environment, two CPU cores, and independently verified source/output PTS for all 720 frames; full-frame VMAF, SSIM and PSNR-Y. Each regenerated container has a distinct SHA-256, but the effective x265 reference packet fingerprint and all reference metrics are identical across the three paired studies.
+
+| Candidate / appropriate x265 reference | Wall / CPU / peak / bytes | VMAF mean Δ | SSIM mean Δ | Weak VMAF >2 | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | ---: | ---: | ---: | --- |
+| P8 Q43 T5, nominal | +14.75% / -27.07% / -25.20% / -10.43% | +0.625 | +0.000415 | 0/720 | 0 / 0 / 1 |
+| P9 Q36 T4, effective | -18.95% / -44.72% / -28.19% / +18.04% | +0.773 | +0.000769 | 0/720 | 0 / 0 / 0 |
+| P9 Q37 T4, effective | -19.15% / -43.97% / -27.82% / +9.47% | +0.727 | +0.000748 | 0/720 | 0 / 0 / 0 |
+| P9 Q38 T4, effective | -23.62% / -47.62% / -27.92% / +2.35% | +0.505 | +0.000713 | 0/720 | 0 / 0 / 0 |
+| P9 Q38.5 T4, effective | -15.92% / -42.18% / -28.02% / +2.35% | +0.505 | +0.000713 | 0/720 | 0 / 0 / 0 |
+| P9 Q39 T4, effective | -18.56% / -42.89% / -28.22% / -2.52% | +0.435 | +0.000681 | 0/720 | 0 / 0 / 2 |
+
+P9 Q39 gives 12.735 vs 15.638s wall time, 280920 vs 391360 KiB peak Linux FFmpeg RSS, 599932 vs 615442 bytes, and all 720 PTS. Mean PSNR-Y improves by 0.377dB but two one-second windows are negative (worst -0.1733dB); strict gate still rejects. Q38 gives positive every metric window but misses the exact size floor by 2.345%. Q38.5 produced identical packets and quality to Q38 in this fixture; do not presume fractional CRF gives a distinct SVT rate point. Nominal P8 remains more compact but slower. These are neutral source-specific results, not Railway total RAM or a validated production policy; no admission expansion or runtime change.
+
+Source SHA-256 for initial pair f9dddc9df42007f72a4853844f9f3ab8fac82b51e013b642da304da0124416d7; Q37/Q38 study a3bed1d4d4ff7e740ecbf42b19b416a00db654d0a5a0ecb59b5c14c34b6fe32f; Q38.5/Q39 study 4de6a4fb600ccc55ee9ea0d6539080dac6bf7d7ddc4501981d0d2b1f2ed8cee5. Exact effective reference packet fingerprint fa609f3d6a1a3722c3eaaaf5b9c9af0877887adfeb04a89643070d83528efe5f in all three.

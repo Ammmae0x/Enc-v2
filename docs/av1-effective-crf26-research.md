@@ -909,3 +909,16 @@ Keep the full defined libvmaf VMAF/float_ssim/PSNR-Y per-frame computation and i
 | 16s AV1 | 5.208 / 5.224 ; 251884 | 7.010 / 6.815 ; 191948 |
 
 Sum of four within-case median wall times 22.057s versus 28.675s (+30.0% for one worker); max child peak 252148→191948 KiB (−58.79 MiB). This is a resource tradeoff with **zero quality metric change**, not a blanket speed upgrade. A future memory-constrained research sample gate could select the exact one-worker path if measured headroom requires it while keeping the strict full gate, but a production admission policy needs independent diverse-source replication and actual raw cgroup measurements. No runtime or threshold change.
+
+### Exact full-metric worker bound: independent static/motion replication
+
+Repeat the same mirrored two-versus-one libvmaf worker experiment on the independently reordered varied 120s neutral source SHA `918b60f08f5775370be58b4e38eea66dc99dd8873ecaaa58859a20383e9ea94d`. Static/chart first offset10 and motion offset60, each 4s, all 120 independently decoded source-aligned frames for both x265 and AV1. Same actual trial and nominal reference recipes, same immutable encoded outputs throughout each metric comparison, one decoder/filter-complex thread. Every per-frame VMAF/float_ssim/PSNR-Y value and gate exactly reproduced across all 16 metric evaluations (two repeats per thread/codec/sample). Prior strict PSNR and SSIM/motion rejections reproduced.
+
+| Sample / output | n_threads=2 wall s / max peak KiB | n_threads=1 wall s / max peak KiB |
+| --- | --- | --- |
+| 10s static x265 | 4.207/4.206 ; 247756 | 6.213/6.008 ; 186332 |
+| 10s static AV1 | 4.013/4.208 ; 250540 | 6.425/6.017 ; 190704 |
+| 60s motion x265 | 4.816/5.016 ; 247852 | 6.214/6.447 ; 187304 |
+| 60s motion AV1 | 4.833/4.621 ; 251644 | 6.630/6.214 ; 189684 |
+
+Sum of four within-case wall medians 17.960→25.084 s (+39.67%), maximum child 251644→190704 KiB (−59.51 MiB). This replicates the ~59 MiB child memory saving without changing any strict metric or frame across two source families. One worker takes longer; retain two when safely affordable and consider a one-worker *memory-constrained* evaluation mode only if independently measured raw headroom and net benefit justify it. There is no current production VMAF sample gate. No change to encoding, user quality thresholds, or Railway.

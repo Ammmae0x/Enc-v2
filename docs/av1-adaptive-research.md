@@ -53,3 +53,17 @@ A cheap, full-frame FFmpeg PSNR scout (Y/U/V; first compare only, then VMAF/SSIM
 The native 480p source uses seed 19697, 24 seconds, SHA-256 `69c360d5e123a54f463fb516865e8bfdceb8ab82f21da8aa496297210255ada3`; AV1 P9 Q41 tune4 against effective CRF26 GOP120. Three rejected windows match the full evidence, with 65–77% less metric time per rejected pair. Across these four observations, the two-stage metric path would take 24.316s versus 39.409s, approximately 38% less **metric time only**, not total encoding time. The pass case adds the scout cost; the benefit depends on the rejection rate. This small sample is exploratory and is not a basis for blanket codec enablement.
 
 Next: validate stratified short samples versus unrelated continuous several-GOP holdouts; estimate a conservative preflight budget before launching expensive quality probes. Keep Railway's raw memory guards and never interpret positive sampled evidence as a full-source fidelity guarantee.
+
+## Shared reference decode for the early scout
+
+A second experiment uses one FFmpeg PSNR graph with three local inputs (one source sample, one x265 output and one AV1 output). The source decoding, scaling and denoising are shared with `split=2`; separate PSNR stats stay byte-equivalent to sequential comparisons. Pre-rendering a lossless FFV1 reference was separately tested on the 720p/24 sample: all metric values matched but preparation plus both evaluations took 15.123s instead of 12.104s, so that approach was rejected.
+
+| Neutral sample | Sequential 1-thread pair s | Shared 1-thread s | Sequential peak KiB (max) | Shared peak KiB | Exact PSNR frames |
+|---|---:|---:|---:|---:|---:|
+| HEVC10 720p24, 96 frames | 5.064 | 2.679 | 88352 | 118100 | 96 |
+| H.2648 854×480p30, 120 frames | 1.839 | 1.087 | 57832 | 73904 | 120 |
+| H.2648 720p60, 240 frames | 6.045 | 3.771 | 86720 | 118620 | 240 |
+
+Source SHA identifiers: HEVC10 `07c65da2d635cb7c84dfd2e1b010363ea04b6a1cfb5705ae01175bc0aa5cc98c` offset 37; H.2648 480p `0dd49c784e3c60d3e93f10e8e3e81745d923f99459fc68880d525f98cef2c9d1` offset 18; H.2648 720p60 `11e02b2d11abd9ae3dee10c241f0d0e3561bbe5c3db4a5b811b35e1eb8fd3973` offset 6. All samples 4 seconds; 720p60 uses GOP240. Two decoder workers per input also yielded exact metrics, but shared-process peaks were 147572/87428/145428 KiB, so the reusable experimental helper uses one worker per input and two filter workers.
+
+`bot/utils/av1_shared_scout.py` exposes this measured **rejection-only** operation for future adaptive preview integration. It accepts independently verified aligned four-second local sample profiles and exact normalized PTS, bounded landscape geometry up to 720p, known 8/10-bit progressive SDR codecs, and a fresh verified 320 MiB headroom floor on a small explicit cgroup. It has a 20-second timeout, process memory watcher, temporary bounded stats and no raw paths in raised errors. The same 720p sample reproduced the exact worst Cr delta -0.140 dB using the helper. It is not called by the main encode or existing preset selection, and must not be treated as AV1 admission. A non-rejection still requires independent full fidelity evidence.

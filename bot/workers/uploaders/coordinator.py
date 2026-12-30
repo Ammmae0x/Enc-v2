@@ -134,6 +134,7 @@ class UploadResult:
     message: Any = None
     messages: list[Any] = field(default_factory=list)
     part_count: int = 1
+    message_ids: tuple[int, ...] = ()
     # Turbo
     video_id: str | None = None
     slug: str | None = None
@@ -215,6 +216,7 @@ async def upload_to_all(
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
     dashboard_slot_sink: Callable[[Any], None] | None = None,
+    delivery_receipts=None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -223,6 +225,14 @@ async def upload_to_all(
     stage = UploadStageResult()
     skip_set = {str(t).lower() for t in (skip_targets or ())}
     eff_cancel_id = cancel_token or _id
+
+    async def deliver(destination, upload, *args, **kwargs):
+        if delivery_receipts is not None:
+            await delivery_receipts.begin(destination, chat_id)
+        result = await upload(*args, **kwargs)
+        if delivery_receipts is not None:
+            await delivery_receipts.finish(destination, chat_id, result)
+        return result
 
     async def _cancel_peer(task: asyncio.Task, dest: str) -> UploadResult:
         task.cancel()
@@ -261,13 +271,25 @@ async def upload_to_all(
     want_tg = "telegram" in targets
     want_turbo = "turbo" in targets
 
+    if delivery_receipts is not None:
+        if delivery_receipts.has_records():
+            skip_set.clear()
+        for destination, wanted in (("telegram", want_tg), ("turbo", want_turbo)):
+            if wanted and (receipt := delivery_receipts.confirmed(destination, chat_id)):
+                setattr(stage, destination, UploadResult(
+                    destination=destination, success=True, state="SUCCESS",
+                    part_count=receipt.get("part_count", 1),
+                    message_ids=tuple(receipt.get("message_ids") or ()),
+                    video_id=receipt.get("video_id"), slug=receipt.get("slug"),
+                ))
+                skip_set.add(destination)
     if want_tg and "telegram" in skip_set:
         LOGS.info("[coordinator] Skipping Telegram upload (already completed in checkpoint).")
-        stage.telegram = UploadResult(destination="telegram", success=True, state="SUCCESS")
+        stage.telegram = stage.telegram or UploadResult(destination="telegram", success=True, state="SUCCESS")
         want_tg = False
     if want_turbo and "turbo" in skip_set:
         LOGS.info("[coordinator] Skipping TurboViPlay upload (already completed in checkpoint).")
-        stage.turbo = UploadResult(destination="turbo", success=True, state="SUCCESS")
+        stage.turbo = stage.turbo or UploadResult(destination="turbo", success=True, state="SUCCESS")
         want_turbo = False
 
     if want_tg and want_turbo:
@@ -290,7 +312,7 @@ async def upload_to_all(
             )
         else:
             tg_task = asyncio.create_task(
-                _upload_telegram(
+                deliver("telegram", _upload_telegram,
                     filepath,
                     chat_id,
                     reply_msg,
@@ -313,12 +335,12 @@ async def upload_to_all(
                 from bot.utils.transfer_watchdog import transfer_limit
 
                 if transfer_limit(2) >= 2:
-                    return await _upload_turbo(filepath, title, eff_cancel_id)
+                    return await deliver("turbo", _upload_turbo, filepath, title, eff_cancel_id)
                 while not tg_task.done() and transfer_limit(2) < 2:
                     await asyncio.wait({tg_task}, timeout=1)
                 if tg_task.done() and (tg_task.cancelled() or tg_task.result().state == "CANCELLED"):
                     return UploadResult(destination="turbo",success=False,state="CANCELLED",retryable=False)
-                return await _upload_turbo(filepath, title, eff_cancel_id)
+                return await deliver("turbo", _upload_turbo, filepath, title, eff_cancel_id)
             turbo_task = asyncio.create_task(background_upload())
             try:
                 done, pending = await asyncio.wait(
@@ -353,7 +375,7 @@ async def upload_to_all(
                 await asyncio.gather(tg_task, turbo_task, return_exceptions=True)
                 raise
     elif want_tg:
-        stage.telegram = await _upload_telegram(
+        stage.telegram = await deliver("telegram", _upload_telegram,
             filepath,
             chat_id,
             reply_msg,
@@ -386,7 +408,7 @@ async def upload_to_all(
                 retryable=False,
             )
         else:
-            stage.turbo = await _upload_turbo(filepath, title, eff_cancel_id)
+            stage.turbo = await deliver("turbo", _upload_turbo, filepath, title, eff_cancel_id)
             await _notify_done("turbo", stage.turbo)
 
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")

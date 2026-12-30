@@ -645,7 +645,7 @@ function renderQueue(d) {
    // while a native mobile preset selector is open. Refresh read-only cells,
    // not the row's interactive controls.
    const presentation = JSON.stringify([it.size_bytes, it.cached_bytes, it.media_seconds,
-    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage, it.source_kind, it.source_host]);
+    it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage, it.source_kind, it.source_host, it.delivery_unconfirmed]);
    if (state.presentation === presentation) return;
    state.presentation = presentation;
    const name = el("div", "", it.name);
@@ -664,6 +664,7 @@ function renderQueue(d) {
    if (it.codec) sub.append(el("span", "pill mono", it.codec));
    if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
    if (Array.isArray(it.ladder) && it.ladder.length) sub.append(el("span", "pill info", `Ladder ${it.ladder.map((h) => `${h}p`).join("/")}`));
+   if (it.delivery_unconfirmed) sub.append(el("span", "pill warn", "Delivery needs verification"));
    if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
    state.nameCell.replaceChildren(name, ...(sub.childElementCount ? [sub] : []));
    const stageLabel = QUEUE_STAGE_LABELS[queueStage(it)];

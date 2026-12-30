@@ -197,6 +197,7 @@ async def retire_job(ctx, *, force=True):
     from bot import batch_lock
     from bot.utils.db_utils import after_queue_write_reconciles
     from bot.utils.queue_utils import QueueSnapshot
+    from bot.workers.uploaders.receipts import remove_finished_selection
 
     qid = ctx.queue_id
     async with queue_lock, batch_lock:
@@ -226,6 +227,10 @@ async def retire_job(ctx, *, force=True):
             skip(qid, force=force)
             if force or einfo.select is not None:
                 mark_file_as_done(einfo.select, qid)
+            batch = _bot.batch_queue.get(qid)
+            if (qid in _bot.queue_meta and batch and einfo.select is not None
+                    and batch[1].get(einfo.select) == 2):
+                remove_finished_selection(_bot.queue_meta[qid], einfo.select)
             if await save2db_queue_and_batches() is False:
                 raise RuntimeError("Database refused retirement")
         except BaseException as exc:
@@ -568,6 +573,20 @@ async def thing():
         raise
 
     except Exception as _exc:
+        from bot.workers.uploaders.receipts import DeliverySettlementError
+
+        from .transcode_prep import EncodeMemoryDeferred
+
+        if isinstance(_exc, EncodeMemoryDeferred):
+            LOGS.info("[thing] %s", _exc)
+            ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+            await asyncio.sleep(5)
+            return
+
+        if isinstance(_exc, DeliverySettlementError):
+            LOGS.warning("[thing] %s", _exc)
+            ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+            return
         if ctx.retirement_pending:
             LOGS.warning("[thing] Queue retirement awaiting MongoDB reconciliation.")
             return

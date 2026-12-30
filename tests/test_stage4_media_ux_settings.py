@@ -49,7 +49,7 @@ def test_hdr_tonemap_auto_modes_and_filter_complex():
     sdr_prof = {"vcodec": "h264", "color_transfer": "bt709", "color_primaries": "bt709"}
 
     # 1. HDR10 + libx264 (8-bit) + auto -> injects hable tonemap before scale
-    cmd_x264 = ["ffmpeg", "-i", "in.mkv", "-c:v", "libx264", "-vf", "scale=1280:-2", "out.mp4"]
+    cmd_x264 = ["ffmpeg", "-i", "in.mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=1280:-2", "out.mp4"]
     out_cmd, note = maybe_apply_hdr_tonemap(cmd_x264, hdr10_prof, hdr_mode="auto")
     assert note is not None and "hable" in note
     vf_val = out_cmd[out_cmd.index("-vf") + 1]

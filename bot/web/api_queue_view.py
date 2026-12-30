@@ -51,8 +51,11 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
     meta = facade._bot.queue_meta.get(qid)
     if not isinstance(meta, dict):
         meta = {}
+    from bot.workers.uploaders.receipts import needs_reconciliation
+
     return {
         "position": position,
+        "delivery_unconfirmed": needs_reconciliation(meta),
         **facade._queue_source_view(value, meta),
         "target_size": meta.get("target_size"),
         "spoiler": meta.get("spoiler"),

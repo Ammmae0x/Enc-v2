@@ -562,6 +562,7 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     from . import transcode as facade
 
     from bot.utils.db_utils import queue_write_pending, unhydrated_queue_stores
+    from bot.workers.uploaders.receipts import needs_reconciliation
 
     if not queue or unhydrated_queue_stores() or queue_write_pending():
         return None, None
@@ -591,7 +592,7 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     def iter_eligible():
         for q_id, q_val in queue.items():
             row = facade._bot.queue_meta.get(q_id)
-            if isinstance(row, dict) and row.get("host_paused"):
+            if isinstance(row, dict) and (row.get("host_paused") or needs_reconciliation(row)):
                 continue
             if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
                 continue

@@ -213,7 +213,7 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
     async def upload(**kwargs):
         result = UploadResult("telegram", upload_state == "SUCCESS", upload_state)
         if result.success:
-            kwargs["on_target_done"]("telegram", result)
+            await kwargs["on_target_done"]("telegram", result)
         return UploadStageResult(telegram=result)
 
     monkeypatch.setattr(transcode, "upload_to_all", upload)

@@ -740,16 +740,15 @@ class UploadPipelineManager:
                 except Exception:
                     pass
 
-            def _on_upload_target_done(dest_name: str, _res_obj: Any) -> None:
+            async def _on_upload_target_done(dest_name: str, _res_obj: Any) -> None:
                 if ctx.queue_id is None:
                     return
                 try:
                     dest_low = str(dest_name).lower()
                     uploaded_targets.add(dest_low)
                     stage_lbl = "UPLOADED_TG" if dest_low == "telegram" else f"UPLOADED_{dest_low.upper()}"
-                    record_checkpoint(
-                        ctx.queue_id,
-                        stage_lbl,
+                    await file_io(
+                        record_checkpoint, ctx.queue_id, stage_lbl,
                         pass_index=ctx.pass_idx,
                         dl_path=ctx.dl_to_clean,
                         out_path=ctx.out,
@@ -759,11 +758,16 @@ class UploadPipelineManager:
                         source_name=ctx.name,
                     )
                 except Exception:
-                    pass
+                    LOGS.warning("Could not write local delivery checkpoint")
+
+            from bot.workers.uploaders.receipts import DeliveryReceipts
 
             up_extra: dict[str, Any] = {
                 "on_target_done": _on_upload_target_done,
                 "targets": list(ctx.upload_targets),
+                "delivery_receipts": DeliveryReceipts(
+                    ctx.queue_id, ctx.template_hash, ctx.pass_idx, ctx.select,
+                ),
             }
             if ctx.content_category == "nsfw":
                 up_extra["content_category"] = "nsfw"
@@ -1363,6 +1367,13 @@ class UploadPipelineManager:
             raise
 
         except Exception as exc:
+            from bot.workers.uploaders.receipts import DeliverySettlementError
+
+            if isinstance(exc, DeliverySettlementError):
+                LOGS.warning("[pipeline] %s", exc)
+                preserve_for_retry = True
+                self._ensure_checkpoint_preserved(ctx)
+                return
             await _tc.logger(exc)
             if retirement_pending or str(exc) == "Database refused retry":
                 preserve_for_retry = True

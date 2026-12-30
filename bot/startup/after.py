@@ -26,6 +26,8 @@ from bot.workers.encoders.encode import kill_all_active_encoders
 from .before import entime, version_file
 
 _terminating = False
+SHUTDOWN_SECONDS = 8.0
+_shutdown_deadline = None
 _shutdown_flush_failed = False
 _queue_worker_task: asyncio.Task | None = None
 
@@ -135,8 +137,24 @@ async def onstart():
         await logger(exc)
 
 
+async def _wait_shutdown(awaitable, deadline, cap):
+    """Enforce a wall-clock budget even when cancellation must settle a write."""
+    task = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait(
+            {task}, timeout=max(0.0, min(cap, deadline - asyncio.get_running_loop().time()))
+        )
+        if task in done:
+            return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+    raise TimeoutError("Shutdown phase exceeded its deadline")
+
+
 async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True):
-    global _terminating
+    global _terminating, _shutdown_deadline
     if _terminating:
         return
     _terminating = True
@@ -145,12 +163,19 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
     _bot.shutdown_flush_failed = False
     _bot.shutting_down = True
     _bot.started = False
+    deadline = _shutdown_deadline = asyncio.get_running_loop().time() + SHUTDOWN_SECONDS
+    drain_deadline = deadline - 2.0
     from bot.web import stop_dashboard
     from bot.workers.auto import maintenance
 
     from bot.utils import webhook_utils
-    await webhook_utils.stop()
-    await stop_dashboard()
+    try:
+        await _wait_shutdown(
+            asyncio.gather(webhook_utils.stop(), stop_dashboard(), return_exceptions=True),
+            drain_deadline, 1.0,
+        )
+    except TimeoutError:
+        LOGS.warning("Dashboard or webhook shutdown exceeded its budget.")
     maintenance.stop()
 
     try:
@@ -180,7 +205,7 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             await asyncio.gather(*coros, return_exceptions=True)
 
         try:
-            await asyncio.wait_for(_stop_stage2_and_stage3(), timeout=2.8)
+            await _wait_shutdown(_stop_stage2_and_stage3(), drain_deadline, 2.8)
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error stopping active encoders/pipeline: {exc}")
 
@@ -251,24 +276,24 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
         if send_goodbye:
             try:
-                await asyncio.wait_for(_send_goodbye(), timeout=0.7)
+                await _wait_shutdown(_send_goodbye(), drain_deadline, 0.7)
             except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - shutdown must finish
                 LOGS.debug("Shutdown goodbye skipped: %s", exc)
         try:
-            await asyncio.wait_for(
+            await _wait_shutdown(
                 asyncio.gather(
                     _stop_client("pyro", pyro),
                     _close_http_pool(),
                     return_exceptions=True,
                 ),
-                timeout=1.5,
+                drain_deadline, 1.5,
             )
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - shutdown must finish
             LOGS.debug("Client shutdown interrupted: %s", exc)
 
         # Phase 3 (<=1.5s): cancel remaining background tasks before flushing & closing DB
         try:
-            await cancel_background_tasks(timeout=1.5)
+            await _wait_shutdown(cancel_background_tasks(timeout=1.5), drain_deadline, 1.5)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
@@ -385,7 +410,7 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             return not failed
 
         try:
-            await asyncio.wait_for(_flush_state(), timeout=2.0)
+            await _wait_shutdown(_flush_state(), deadline, 2.0)
         except Exception as exc:
             _shutdown_flush_failed = True
             _bot.shutdown_flush_failed = True
@@ -397,7 +422,7 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
         from bot.utils.local_db_utils import close_local_db
 
         try:
-            await asyncio.to_thread(close_local_db)
+            await _wait_shutdown(asyncio.to_thread(close_local_db), deadline, 0.5)
         except (Exception, asyncio.CancelledError) as exc:
             LOGS.warning("Could not close local state: %s", exc)
 

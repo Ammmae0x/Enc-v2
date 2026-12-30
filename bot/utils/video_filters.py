@@ -282,9 +282,9 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
     return vcodec, pix_fmt, " ".join(filters)
 
 
-def is_8bit_target_cmd(cmd: Any) -> bool:
+def is_8bit_target_cmd(cmd: Any, src_profile=None) -> bool:
     """Return True when the FFmpeg command targets an 8-bit SDR output format."""
-    vcodec, pix_fmt, _ = _detect_cmd_video_target(cmd)
+    vcodec, pix_fmt, filters = _detect_cmd_video_target(cmd)
     if vcodec == "copy":
         return False
     if pix_fmt:
@@ -293,7 +293,25 @@ def is_8bit_target_cmd(cmd: Any) -> bool:
         if pix_fmt in _EIGHT_BIT_PIX_FMTS or pix_fmt.endswith("p"):
             return True
         return False
-    # No explicit -pix_fmt: libx264 / h264 hardware encoders default to 8-bit
+    if vcodec == "libx264" and src_profile:
+        from bot.workers.encoders.encode import _cmd_tokens
+
+        tokens = list(_cmd_tokens(cmd))
+        profile = ""
+        for index, token in enumerate(tokens):
+            option, _, value = token.partition("=")
+            if option in ("-profile", "-profile:v", "-profile:v:0"):
+                profile = value or (tokens[index + 1] if index + 1 < len(tokens) else "")
+        if profile in ("high10", "high422", "high444"):
+            return False
+        if profile not in ("baseline", "main", "high", "constrained_baseline"):
+            # Overlay and explicit format filters may negotiate a different depth.
+            if re.search(r"\b(?:overlay|format)=", filters):
+                return True
+            return not (
+                int(src_profile.get("bit_depth") or 0) > 8
+                or bool(re.search(r"10|12|16", str(src_profile.get("pix_fmt") or "")))
+            )
     return vcodec in ("libx264", "h264", "mpeg4") or vcodec.startswith("h264_")
 
 
@@ -349,7 +367,7 @@ def maybe_apply_hdr_tonemap(
         return cmd, None
 
     if mode == "auto":
-        if not is_8bit_target_cmd(cmd):
+        if not is_8bit_target_cmd(cmd, src_profile):
             return cmd, None
         algo = "hable"
     else:

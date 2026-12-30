@@ -233,7 +233,9 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             or prefiltered or cadence_rate is not None
             or not direct_source_shape(source_profile, fps)):
         raise RuntimeError("Unqualified direct AV1 scout window")
-    if verified_h264_stage and (not prefiltered or fps not in (25, 30) or cadence_rate is not None
+    if verified_h264_stage and (not prefiltered or fps not in (25, 30)
+                                or cadence_rate not in (None, (30000, 1001))
+                                or (cadence_rate is not None and fps != 30)
                                 or source_window_offset is not None
                                 or not measured_stage_metadata(source_profile, "left", codec="h264")
                                 or not measured_stage_metadata(reference_profile, "left", codec="hevc")
@@ -308,5 +310,6 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             return shared_scout_decision(ref_stats, cand_stats, fps)
         except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("Shared AV1 scout evidence is incomplete") from exc
+
 
 

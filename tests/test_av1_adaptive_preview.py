@@ -1,0 +1,94 @@
+"""Report-only adaptive preview: conservative qualification and cleanup."""
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from bot.utils import av1_adaptive_preview as preview
+from bot.utils import av1_probe_admission, media_timing
+from bot.workers.handlers import media_tools, media_trim
+
+
+def profile(**changes):
+    return {"width": 1280, "height": 720, "vcodec": "hevc", "pix_fmt": "yuv420p10le",
+            "fps": 24, "duration": 60, **changes}
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({}, 36), ({"fps": 30}, 38), ({"fps": 60}, 42),
+    ({"height": 480, "width": 854, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 30}, 42),
+    ({"width": 1920, "height": 1080}, None), ({"fps": 23.976}, None),
+    ({"is_hdr": True}, None), ({"interlaced": True}, None), ({"vcodec": "av1"}, None),
+])
+def test_preview_only_measured_families(changes, expected):
+    recipe = preview.preview_recipe(profile(**changes))
+    assert (None if recipe is None else recipe["av1_crf"]) == expected
+
+
+@pytest.mark.parametrize("duration", [0, 8, float("nan"), float("inf"), None])
+def test_invalid_span(duration):
+    assert preview.preview_offsets(duration) == []
+
+
+def test_offsets_distinct():
+    offsets = preview.preview_offsets(60)
+    assert offsets == [9, 30, 51]
+    assert all(b - a >= 4 for a, b in zip(offsets, offsets[1:]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "status", "reason"), [
+    (11, "rejected", "sample_size"), (9, "rejected", "local_psnr"),
+])
+async def test_early_rejection_cleans_workspaces(monkeypatch, tmp_path, size, status, reason):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+
+    async def bounded(argv, *_args, **_kwargs):
+        output = Path(argv[-1])
+        amount = size if output.name == "candidate.mkv" else 10
+        output.write_bytes(b"x" * amount)
+        return "", 1.0 if output.name == "candidate.mkv" else 2.0
+
+    point = (0, 1, 2)
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), point)))
+    scout = AsyncMock(return_value={"status": "rejected"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile()),
+    )
+    assert (report["status"], report["reason"]) == (status, reason)
+    assert len(report["findings"]) == 1
+    assert list(workspace.iterdir()) == []
+    assert scout.await_count == (0 if size > 10 else 1)
+    assert "active encoder and preset were not changed" in preview.format_av1_adaptive_preview(report)
+
+
+@pytest.mark.asyncio
+async def test_adaptive_command_has_no_apply_or_persist(monkeypatch):
+    active = Mock(side_effect=AssertionError("preview cannot read active template"))
+    monkeypatch.setattr(media_tools, "_get_active_ffmpeg_template", active)
+    monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
+    monkeypatch.setattr(media_tools, "user_is_allowed", lambda _: True)
+    monkeypatch.setattr(media_tools, "reply_message", AsyncMock(return_value=SimpleNamespace(id=2)))
+    monkeypatch.setattr(media_tools, "_acquire_media_source",
+                        AsyncMock(return_value=("neutral-source", "neutral", None, None)))
+    monkeypatch.setattr(media_tools, "edit_message", edit := AsyncMock())
+    monkeypatch.setattr(media_tools, "async_rmtree", cleanup := AsyncMock())
+    monkeypatch.setattr(media_tools, "ui_button", lambda label, data, style: data)
+    monkeypatch.setattr(media_trim, "persist_override", persist := AsyncMock())
+    run = AsyncMock(return_value={"status": "inconclusive", "reason": "preview_unavailable"})
+    monkeypatch.setattr(preview, "run_av1_adaptive_preview", run)
+    await media_trim.crftest_cmd(SimpleNamespace(id=1), "adaptive", None)
+    run.assert_awaited_once()
+    assert edit.await_args.kwargs["buttons"] == [["crfd"]]
+    active.assert_not_called()
+    persist.assert_not_awaited()
+    cleanup.assert_awaited_once()

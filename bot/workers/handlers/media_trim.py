@@ -200,6 +200,7 @@ async def crftest_cmd(event, args, client):
     Flags / Arguments:
       [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
+      adaptive [local path]      Report-only AV1 candidate scout on a local video
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder speed temporarily
@@ -212,6 +213,58 @@ async def crftest_cmd(event, args, client):
     sender_id = facade._get_sender_id(event)
     if not facade.user_is_allowed(sender_id):
         return await facade.try_delete(event)
+
+    preview_tokens = str(args or "").strip().split(None, 1)
+    if preview_tokens and preview_tokens[0].lower() == "adaptive":
+        import shlex
+
+        from bot.utils.av1_adaptive_preview import (
+            format_av1_adaptive_preview, run_av1_adaptive_preview,
+        )
+
+        try:
+            pos = shlex.split(preview_tokens[1]) if len(preview_tokens) > 1 else []
+        except ValueError:
+            return await facade.reply_message(event, "`Invalid adaptive preview argument.`")
+        work_dir = facade.os.path.join("temp", f"av1prev_{facade.uuid.uuid4().hex[:10]}")
+        download_obj = None
+        status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing report-only AV1 adaptive preview…`")
+        try:
+            src, _, download_obj, _ = await facade._acquire_media_source(
+                event, pos, client, work_dir, status_msg
+            )
+            if not src:
+                return
+
+            async def _adaptive_status(text: str):
+                await facade.edit_message(status_msg, text)
+
+            report = await run_av1_adaptive_preview(src, work_dir, on_status=_adaptive_status)
+            await facade.edit_message(
+                status_msg,
+                format_av1_adaptive_preview(report),
+                buttons=[[facade.ui_button("❌ Close", data="crfd", style="danger")]],
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        except Exception:
+            await facade.edit_message(
+                status_msg,
+                "<b>AV1 adaptive preview unavailable.</b> Active encoder unchanged.",
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+        finally:
+            if download_obj:
+                try:
+                    await download_obj.clean_download()
+                except Exception:
+                    pass
+            await facade.async_rmtree(work_dir)
+        return
 
     is_est, est_pos = facade.parse_crftest_est_args(args)
     if is_est:

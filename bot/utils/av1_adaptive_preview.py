@@ -1,0 +1,271 @@
+"""Report-only, bounded per-source AV1 preview.
+
+Do not use its result as an encoder selection or a production quality guarantee.
+The preview stops at the first definite size/speed/PSNR rejection; a successful
+scout still needs independent full fidelity evidence.
+"""
+from __future__ import annotations
+
+import asyncio
+from decimal import Decimal
+import json
+import math
+import time
+from pathlib import Path
+
+from bot.utils.file_io import file_io, temporary_directory
+from bot.utils.av1_shared_scout import _FILTER, _shape, run_shared_psnr_scout
+
+_MIB = 1024**2
+_SAMPLE_SECONDS = 4
+
+
+def preview_recipe(profile):
+    """Select a measured-family proposal to test, never to activate."""
+    if _shape(profile) is None or profile.get("vcodec") not in ("h264", "hevc"):
+        return None
+    rate = profile.get("fps")
+    if type(rate) not in (int, float) or rate not in (24, 30, 60):
+        return None
+    fps = int(rate)
+    if profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le" and fps == 24:
+        q = 36
+    elif fps == 60 or profile["height"] <= 480:
+        q = 42
+    else:
+        q = 38
+    return {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps}
+
+
+def preview_offsets(duration):
+    if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 16:
+        return []
+    offsets = [int(duration * p) for p in (0.15, 0.50, 0.85)]
+    if offsets[-1] + _SAMPLE_SECONDS > duration:
+        offsets[-1] = int(duration - _SAMPLE_SECONDS)
+    if any(b - a < _SAMPLE_SECONDS for a, b in zip(offsets, offsets[1:])):
+        return []
+    return offsets
+
+
+def _encode_argv(source, output, recipe, *, av1):
+    fps = recipe["fps"]
+    argv = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+        "-threads", "2", "-protocol_whitelist", "file", "-i", str(source),
+        "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", _FILTER,
+        "-filter_threads", "2", "-pix_fmt", "yuv420p10le", "-g", str(4 * fps),
+    ]
+    if av1:
+        argv.extend(["-c:v", "libsvtav1", "-preset", "9", "-crf", str(recipe["av1_crf"]),
+                     "-svtav1-params", "lp=1:lookahead=8:hierarchical-levels=4:tune=4"])
+    else:
+        argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "26", "-x265-params",
+                     "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
+    return argv + ["-threads", "2", str(output)]
+
+
+async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096):
+    from bot.utils.av1_admission import is_small_av1_cgroup, small_cgroup_av1_headroom
+    from bot.utils.probe_memory import run_watched_probe
+    from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
+
+    memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
+    if is_small_av1_cgroup(memory):
+        headroom = small_cgroup_av1_headroom(memory)
+        if headroom is None or headroom < floor * _MIB:
+            raise RuntimeError("Insufficient headroom for adaptive AV1 preview")
+    else:
+        avail = memory.get("available_bytes")
+        if avail is None:
+            avail = memory.get("free_bytes")
+        if type(avail) not in (int, float) or not math.isfinite(avail):
+            raise RuntimeError("Unknown headroom for adaptive AV1 preview")
+        require_encode_probe_headroom(memory, floor)
+
+    async def operation():
+        return await runner(argv, timeout=timeout, max_stdout=max_stdout, max_stderr=4096)
+
+    start = time.monotonic()
+    rc, stdout, stderr = await run_watched_probe(
+        operation, memory=memory, read_memory=read_container_memory, stage="av1_adaptive_preview",
+    )
+    if rc or not isinstance(stderr, str) or (argv[0] == "ffprobe" and stderr.strip()):
+        raise RuntimeError("Adaptive AV1 preview media tool failed")
+    return stdout, max(.001, time.monotonic() - start)
+
+
+async def _sample_witness(path, runner, fps):
+    argv = [
+        "ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+        "-select_streams", "V:0", "-show_frames", "-show_streams", "-show_entries",
+        "frame=best_effort_timestamp_time:stream=codec_name,width,height,pix_fmt,field_order,color_transfer,sample_aspect_ratio",
+        "-of", "json", "-i", str(path),
+    ]
+    stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
+    try:
+        payload = json.loads(stdout)
+        streams = payload["streams"]
+        if len(streams) != 1:
+            raise ValueError("Missing primary video")
+        stream = streams[0]
+        points = [Decimal(f["best_effort_timestamp_time"]) for f in payload["frames"]]
+        if len(points) != _SAMPLE_SECONDS * fps or any(not p.is_finite() for p in points):
+            raise ValueError("Unverified sample frame count")
+        normalized = tuple(p - points[0] for p in points)
+        if any(abs(p - Decimal(i) / fps) > Decimal(".001") for i, p in enumerate(normalized)):
+            raise ValueError("Unverified sample cadence")
+        profile = {
+            "width": stream["width"], "height": stream["height"], "vcodec": stream["codec_name"],
+            "pix_fmt": stream["pix_fmt"], "field_order": stream.get("field_order"),
+            "color_transfer": stream.get("color_transfer"), "video_streams": [stream],
+        }
+        return profile, normalized
+    except (KeyError, TypeError, ValueError, ArithmeticError, IndexError) as exc:
+        raise RuntimeError("Adaptive AV1 preview sample witness failed") from exc
+
+
+async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None):
+    """Test three 4s local samples; reject early, never activate a codec.
+
+    Uses an explicit experimental x265 CRF26 reference rather than assuming
+    arbitrary owner presets have the same filters or runtime settings.
+    """
+    from bot.utils.media_timing import visual_track_seek_window
+    from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+    from bot.utils.sample_utils import get_media_tool_semaphore
+
+    if runner is None:
+        from bot.utils.sample_utils import run_subprocess_exec
+        runner = run_subprocess_exec
+    if probe_profile is None:
+        from bot.utils.media_profile import probe_media_profile
+        probe_profile = probe_media_profile
+    started = time.monotonic()
+    findings = []
+    recipe = None
+
+    def result(status, reason):
+        return {"status": status, "reason": reason, "recipe": recipe,
+                "findings": findings, "probe_wall_seconds": time.monotonic() - started}
+
+    try:
+        path = await file_io(Path(source).resolve, strict=True)
+        if not await file_io(path.is_file):
+            return result("inconclusive", "local_file_required")
+        profile = await probe_profile(str(path), timeout=10, raise_on_error=True)
+        recipe = preview_recipe(profile)
+        if recipe is None:
+            return result("inconclusive", "unmatched_source")
+        video_start, duration = visual_track_seek_window(profile)
+        offsets = preview_offsets(duration)
+        if len(offsets) != 3:
+            return result("inconclusive", "insufficient_sample_span")
+        await file_io(Path(work_dir).mkdir, parents=True, exist_ok=True)
+        async with get_media_tool_semaphore(), asyncio.timeout(90), temporary_directory(
+            dir=work_dir, prefix="av1-preview-",
+        ) as root:
+            for index, relative in enumerate(offsets, start=1):
+                if on_status:
+                    await on_status(f"Testing adaptive AV1 preview window {index}/3…")
+                async with temporary_directory(dir=root, prefix="window-") as scratch:
+                    scratch = Path(scratch)
+                    src = scratch / "source.mkv"
+                    ref = scratch / "reference.mkv"
+                    cand = scratch / "candidate.mkv"
+                    argv = [
+                        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+                        "-threads", "2", "-protocol_whitelist", "file",
+                        "-ss", f"{video_start + relative:.3f}", "-i", str(path),
+                        "-t", str(_SAMPLE_SECONDS), "-map", "0:V:0", "-an", "-sn", "-dn",
+                        "-c:v", "ffv1", "-level", "3", "-pix_fmt", profile["pix_fmt"],
+                        "-threads", "2", str(src),
+                    ]
+                    await _run_bounded(argv, runner)
+                    sp, source_pts = await _sample_witness(src, runner, recipe["fps"])
+                    if _shape(sp) != _shape(profile):
+                        return result("inconclusive", "sample_alignment")
+                    _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False), runner)
+                    av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True))
+                    _, cand_time = await _run_bounded(av1_cmd, runner,
+                                                      floor=max(512, (floor or 0) // _MIB))
+                    rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"])
+                    cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"])
+                    if source_pts != ref_pts or source_pts != cand_pts:
+                        return result("inconclusive", "sample_alignment")
+                    ref_size = (await file_io(ref.stat)).st_size
+                    cand_size = (await file_io(cand.stat)).st_size
+                    if min(ref_size, cand_size) <= 0:
+                        return result("inconclusive", "empty_sample")
+                    row = {"offset": relative, "reference_bytes": ref_size, "candidate_bytes": cand_size,
+                           "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time}
+                    findings.append(row)
+                    if cand_size > ref_size:
+                        return result("rejected", "sample_size")
+                    if cand_time >= ref_time:
+                        return result("rejected", "sample_speed")
+                    verdict = await run_shared_psnr_scout(
+                        src, ref, cand, work_dir=scratch, source_profile=sp,
+                        reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
+                        source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
+                    )
+                    row["scout"] = verdict
+                    if verdict["status"] == "rejected":
+                        return result("rejected", "local_psnr")
+                    if verdict["status"] != "full_evidence_required":
+                        return result("inconclusive", "preview_unavailable")
+        # Positive scout results cannot establish full fidelity. Also charge
+        # all disposable probe time, including extraction, metadata and scout.
+        elapsed = time.monotonic() - started
+        conservative = min(r["reference_encode_seconds"] - r["candidate_encode_seconds"]
+                           for r in findings) / _SAMPLE_SECONDS * duration - elapsed
+        report = result("full_evidence_required" if conservative > 0 else "rejected",
+                        "not_admitted" if conservative > 0 else "probe_overhead")
+        report["observed_projected_net_saving_seconds"] = conservative
+        return report
+    except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+        return result("inconclusive", "preview_unavailable")
+
+
+def format_av1_adaptive_preview(report):
+    """Fixed, report-only Telegram HTML, without source paths or raw errors."""
+    statuses = {
+        "rejected": "Candidate rejected",
+        "inconclusive": "Preview inconclusive",
+        "full_evidence_required": "More fidelity evidence required",
+    }
+    reasons = {
+        "local_file_required": "A local video is required.",
+        "unmatched_source": "The source is outside the measured preview family.",
+        "insufficient_sample_span": "The picture is too short for three distinct samples.",
+        "sample_alignment": "Sample timestamps could not be matched.",
+        "empty_sample": "A disposable sample was empty.",
+        "sample_size": "At least one AV1 sample was larger than the reference.",
+        "sample_speed": "At least one AV1 sample was slower than the reference.",
+        "local_psnr": "At least one local PSNR window lost fidelity.",
+        "probe_overhead": "The projected speed advantage does not repay the probe cost.",
+        "not_admitted": "The quick scout did not reject; full aligned quality evidence is still required.",
+        "preview_unavailable": "Sample verification, headroom, or the preview deadline prevented a reliable result.",
+    }
+    lines = [
+        "<b>AV1 adaptive preview</b>",
+        f"<b>{statuses.get(report.get('status'), 'Preview inconclusive')}</b>",
+        reasons.get(report.get("reason"), "No verified decision."),
+    ]
+    recipe = report.get("recipe")
+    if recipe:
+        lines.append(f"Fixed reference: x265 CRF26; trial: SVT P9 CRF{int(recipe['av1_crf'])}, GOP {int(recipe['gop'])}.")
+    for row in report.get("findings", ()):
+        ref = int(row["reference_bytes"])
+        cand = int(row["candidate_bytes"])
+        if ref > 0:
+            delta = (cand / ref - 1) * 100
+            lines.append(
+                f"Window {int(row['offset'])}s: size {delta:+.1f}%, "
+                f"encode {float(row['reference_encode_seconds']):.2f}s → {float(row['candidate_encode_seconds']):.2f}s."
+            )
+    lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
+    if report.get("observed_projected_net_saving_seconds") is not None:
+        lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
+    lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
+    return "\n".join(lines)

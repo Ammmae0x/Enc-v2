@@ -1,0 +1,57 @@
+"""Full sampled fidelity uses exact paired metrics and never admits a codec."""
+import json
+
+import pytest
+
+from bot.utils.av1_full_scout import (
+    FULL_METRICS, full_scout_decision, full_vmaf_argv, parse_full_scout_stats,
+)
+
+
+def stats(fps=24, *, vmaf_loss=0, cr_loss=0):
+    frames = []
+    for i in range(4 * fps):
+        metrics = dict.fromkeys(FULL_METRICS, 40.0)
+        metrics.update(vmaf=95.0 - (vmaf_loss if i == 0 else 0), float_ssim=.99,
+                       psnr_cr=40.0 - (cr_loss if i < fps else 0))
+        frames.append({"frameNum": i, "metrics": metrics})
+    return json.dumps({"frames": frames})
+
+
+@pytest.mark.parametrize("fps", [24, 25, 30, 60])
+def test_identical_metrics_only_pass_sample_gate(fps):
+    report = full_scout_decision(stats(fps), stats(fps), fps)
+    assert report["status"] == "full_sample_passed"
+    assert report["weak_frames"] == 0
+    assert all(value == 0 for value in report["worst_second_delta"].values())
+
+
+def test_local_chroma_or_single_weak_frame_rejects():
+    assert full_scout_decision(stats(), stats(cr_loss=.02), 24)["status"] == "rejected"
+    report = full_scout_decision(stats(), stats(vmaf_loss=2.01), 24)
+    assert report["status"] == "rejected" and report["weak_frames"] == 1
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda frames: frames.pop(),
+    lambda frames: frames[1].update(frameNum=0),
+    lambda frames: frames[0]["metrics"].pop("psnr_cr"),
+    lambda frames: frames[0]["metrics"].update(vmaf=float("nan")),
+    lambda frames: frames[0]["metrics"].update(vmaf=10**400),
+])
+def test_invalid_stats_fail_closed(mutate):
+    payload = json.loads(stats())
+    mutate(payload["frames"])
+    with pytest.raises(ValueError):
+        parse_full_scout_stats(json.dumps(payload), 24)
+
+
+def test_fixed_local_paths_and_no_double_filter():
+    base = full_vmaf_argv("source file.mkv", "encoded.mkv")
+    assert base.count("-protocol_whitelist") == 2
+    graph = base[base.index("-filter_complex") + 1]
+    assert graph.count("hqdn3d") == 1
+    assert "n_subsample=1" in graph and "reference-vmaf.json" in graph
+    pre = full_vmaf_argv("source", "encoded", prefiltered=True, candidate=True)
+    graph = pre[pre.index("-filter_complex") + 1]
+    assert "hqdn3d" not in graph and "candidate-vmaf.json" in graph

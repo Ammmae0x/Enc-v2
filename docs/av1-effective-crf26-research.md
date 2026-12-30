@@ -574,3 +574,15 @@ To inspect whether the short positive slide fixture's memory advantage survives 
 | Sampled anonymous RSS max per elapsed quarter (KiB) | 358660,354024,354024,354116 | 229244,222136,229664,222352 | no upward trend in this run |
 
 The memory time series does not show an accumulating anonymous RSS high-water trend over the four quarters for either codec. This is a two-minute **repeated neutral fixture**, not an independent quality holdout or proof of 2–3 hour memory stability. Full 120s per-frame quality was not remeasured here; the strict quality pass is the earlier 24s slide test only. FFmpeg child RSS excludes bot/other processes and is not total Railway cgroup RAM. A different 24s screen fixture already rejected Q41, so this does not expand production admission.
+
+
+### Independent high-motion/texture holdout (effective CRF26)
+
+A 24-second neutral testsrc2-derived H.264 8-bit 1920x1080 30 fps source was independently generated with a panning crop, continuous small-angle rotation, a bounded temporal-noise interval and fade-in/out. Unlike the slide/grid controls, it stresses motion and texture. Source SHA-256 `4998b23400f92242f33650c7680ac481ae185edfe4cab4f0e40b50f82842a8ab`, 26,205,582 bytes. Pinned FFmpeg, 2 CPU affinity, same allocator, effective denoise/scale and explicit GOP 96. All 720 source-aligned PTS checks passed for each output, all frames scored. Reference x265 CRF26: 28.778 s, CPU 55.163 s, 394800 KiB peak, 3882889 bytes, VMAF 93.714996, SSIM 0.99806908, PSNR-Y 43.350072. Reference packet fingerprint `b9f1f41c5a41db982cb689f6af770492e6a931777bd93ee9b1109ae3419dd466`.
+
+| Candidate | Wall / CPU / peak RSS / bytes vs x265 | Mean VMAF / SSIM / PSNR-Y delta | Frames losing >2 VMAF | Negative 1s windows VMAF / SSIM / PSNR |
+| --- | --- | --- | ---: | --- |
+| P9 Q39 T4 (LP1, LA8, H4) | −10.425% / −41.392% / −27.822% / −12.390% | −0.88244 / −0.00021740 / −0.74042 | 269/720 | 22 / 23 / 24 |
+| P9 Q41 T4 (LP1, LA8, H4) | −17.100% / −45.723% / −27.736% / −24.440% | −1.23524 / −0.00033195 / −0.94638 | 306/720 | 23 / 23 / 24 |
+
+Q39: 25.778 s, 284960 KiB, 3401805 bytes, worst 1s VMAF −2.20841; Q41: 23.857 s, 285300 KiB, 2933919 bytes, worst 1s VMAF −2.59831. Both strictly **reject**; substantial efficiency is not a reason to sacrifice quality. The earlier slide Q41 success does not transfer to moving detailed texture. No runtime admission, preset or deployment change based on this result.

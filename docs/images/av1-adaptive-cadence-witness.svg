@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="430" viewBox="0 0 900 430" role="img" aria-labelledby="title desc">
+<title id="title">AV1 adaptive preview: timing jitter masked by default FFV1 extraction</title>
+<desc id="desc">Measured first 12 frame intervals from a synthetic 24 fps VFR source. Old extraction rounds every interval to 41–42 ms, while fixed extraction preserves original intervals of 24–59 ms.</desc>
+<rect width="900" height="430" rx="18" fill="#f8fafc"/>
+<text x="34" y="42" font-family="system-ui,sans-serif" font-size="25" font-weight="700" fill="#15253c">AV1 scout: source cadence must survive extraction</text>
+<text x="34" y="70" font-family="system-ui,sans-serif" font-size="15" fill="#475569">Measured FFmpeg 8.1 neutral VFR fixture · 24 fps nominal · first 12 frame gaps</text>
+<rect x="74" y="91" width="683" height="240" fill="#fff" rx="8" stroke="#cbd5e1"/>
+<rect x="80" y="188.5" width="672" height="16.5" fill="#e2e8f0"/>
+<line x1="80" y1="315" x2="752" y2="315" stroke="#dbe4ef"/><text x="65" y="320" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#475569">20</text>
+<line x1="80" y1="260" x2="752" y2="260" stroke="#dbe4ef"/><text x="65" y="265" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#475569">30</text>
+<line x1="80" y1="205" x2="752" y2="205" stroke="#dbe4ef"/><text x="65" y="210" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#475569">40</text>
+<line x1="80" y1="150" x2="752" y2="150" stroke="#dbe4ef"/><text x="65" y="155" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#475569">50</text>
+<line x1="80" y1="95" x2="752" y2="95" stroke="#dbe4ef"/><text x="65" y="100" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#475569">60</text>
+<text x="23" y="206" transform="rotate(-90 23 206)" text-anchor="middle" font-family="system-ui,sans-serif" font-size="14" fill="#475569">Frame interval (ms)</text>
+<polyline points="88,194 147,199.5 206,194 265,194 324,199.5 383,194 442,194 501,199.5 560,194 619,194 678,199.5 737,194" fill="none" stroke="#c2410c" stroke-width="3" stroke-linejoin="round"/>
+<polyline points="88,100.5 147,293 206,194 265,194 324,106 383,287.5 442,194 501,199.5 560,100.5 619,287.5 678,199.5 737,194" fill="none" stroke="#087f73" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="88" cy="194" r="4" fill="#c2410c"/>
+<circle cx="147" cy="199.5" r="4" fill="#c2410c"/>
+<circle cx="206" cy="194" r="4" fill="#c2410c"/>
+<circle cx="265" cy="194" r="4" fill="#c2410c"/>
+<circle cx="324" cy="199.5" r="4" fill="#c2410c"/>
+<circle cx="383" cy="194" r="4" fill="#c2410c"/>
+<circle cx="442" cy="194" r="4" fill="#c2410c"/>
+<circle cx="501" cy="199.5" r="4" fill="#c2410c"/>
+<circle cx="560" cy="194" r="4" fill="#c2410c"/>
+<circle cx="619" cy="194" r="4" fill="#c2410c"/>
+<circle cx="678" cy="199.5" r="4" fill="#c2410c"/>
+<circle cx="737" cy="194" r="4" fill="#c2410c"/>
+<circle cx="88" cy="100.5" r="4" fill="#087f73"/>
+<circle cx="147" cy="293" r="4" fill="#087f73"/>
+<circle cx="206" cy="194" r="4" fill="#087f73"/>
+<circle cx="265" cy="194" r="4" fill="#087f73"/>
+<circle cx="324" cy="106" r="4" fill="#087f73"/>
+<circle cx="383" cy="287.5" r="4" fill="#087f73"/>
+<circle cx="442" cy="194" r="4" fill="#087f73"/>
+<circle cx="501" cy="199.5" r="4" fill="#087f73"/>
+<circle cx="560" cy="100.5" r="4" fill="#087f73"/>
+<circle cx="619" cy="287.5" r="4" fill="#087f73"/>
+<circle cx="678" cy="199.5" r="4" fill="#087f73"/>
+<circle cx="737" cy="194" r="4" fill="#087f73"/>
+<text x="88" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">1</text>
+<text x="147" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">2</text>
+<text x="206" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">3</text>
+<text x="265" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">4</text>
+<text x="324" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">5</text>
+<text x="383" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">6</text>
+<text x="442" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">7</text>
+<text x="501" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">8</text>
+<text x="560" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">9</text>
+<text x="619" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">10</text>
+<text x="678" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">11</text>
+<text x="737" y="351" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#475569">12</text>
+<text x="414" y="374" font-family="system-ui,sans-serif" text-anchor="middle" font-size="14" fill="#475569">Frame gap index</text>
+<line x1="775" y1="135" x2="805" y2="135" stroke="#c2410c" stroke-width="4"/>
+<text x="775" y="158" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="#c2410c">Before</text><text x="775" y="175" font-family="system-ui,sans-serif" font-size="12" fill="#475569">False CFR</text>
+<line x1="775" y1="222" x2="805" y2="222" stroke="#087f73" stroke-width="4"/>
+<text x="775" y="246" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="#087f73">After</text><text x="775" y="264" font-family="system-ui,sans-serif" font-size="12" fill="#475569">= source</text>
+<text x="34" y="408" font-family="system-ui,sans-serif" font-size="14" fill="#334155">Fix: preserve the demuxer timebase and use passthrough fps mode. All 95 measured gaps match the source.</text>
+</svg>

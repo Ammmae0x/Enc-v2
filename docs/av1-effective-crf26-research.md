@@ -976,3 +976,14 @@ The current intended P8Q43T5 trial uses LP1, not proposed LP2. Repeat the same i
 | Motion DEC1 | 22.549 / 21.754 | 27.048 / 26.401 | 285496 / 285624 |
 
 Canary prior source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, exact 2095306 bytes; motion regenerated SHA `cbeb369cb0a37c1da3baf6b34d2c5df9ee606957a3d078dfcafff0e47fa88050`, exact 2692187 bytes. DEC1 max child saving ~9.51 and 10.50 MiB, wall timing overlaps (canary median ~2.96% lower, motion ~1.76% higher). Modest canonical-recipe memory candidate with no within-AV1 bitstream/quality change; require longer full-map replication before even considering a guarded change. Existing trial admission recognizes decoder2 and its measured conservative floor; do not rewrite it, lower floors or promote LP1 decoder1 on this short evidence. No production change.
+
+### Canonical LP1 decoder thread memory tradeoff on full varied two-minute source
+
+Same six-scene synthetic 120s source regeneration, two non-musical diagnostic tracks and SRT, SHA `ed427131b6e2363ee93735b0fa4b4c5329b95bffef77dac4efe30e2d10fb9e52`. P8Q43T5 canonical LP1/H4/LA8 default TF/scale-only, no GOP override, filter/output threads two, identical full maps; change input decoder2→1 only. Same pinned allocator/two CPUs.
+
+| Decoder | Wall s | CPU s | Peak child KiB | Full output bytes | Anon RSS quarter maxima KiB |
+| --- | ---: | ---: | ---: | ---: | --- |
+| DEC1 | 93.964 | 119.631 | 300904 | 8198413 | 236604 / 242836 / 243220 / 262856 |
+| DEC2 | 93.936 | 120.376 | 315660 | 8198413 | 251044 / 255184 / 278636 / 256948 |
+
+DEC1 −14756 KiB (14.41 MiB) child peak, wall essentially identical (+0.03%), CPU −0.62% in this adjacent full-stream pair. Exact all3600 source-aligned decoded picture PTS/frame hashes, video packet metadata/extradata and packet payload, each audio packet hash and decoded sample timing 5,760,000 samples per track, copied subtitle packet hash/text/languages and total bytes. Canonical prior varied video packet `651db95b0d9510fe2486a99942feb362f6decda1f97ac4ff19451c7f61cd7d77`, frame `da436b2f7ed5447d1547596552a2784aa9ec4b1d76d32b115f034c47c086c6bf`, duration120.008. This confirms ~9.5–14.4 MiB exact within-canonical-recipe memory benefit across the short and longer neutral clips, but not a robust wall-speed improvement, source admission breadth, or actual Railway raw headroom. Existing source-scoped recipe deliberately requires decoder2, and wider canonical trial fidelity remains rejected. Retain existing runtime policy and 576 MiB floor pending explicit authorization and real qualification.

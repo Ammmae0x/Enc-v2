@@ -963,3 +963,16 @@ Regenerate the prior six-scene real-complexity synthetic 120s source with two no
 | DEC2 | 81.051 | 132.592 | 351980 | 8198413 | 280620 / 285108 / 292560 / 312812 |
 
 DEC1 reduced child peak by 9172 KiB (8.96 MiB), wall 2.38% lower and CPU 1.70% lower on this single adjacent pair. Exact all 3600 source-aligned decoded video PTS/frame hashes, video packet and stream metadata/extradata, both audio packet hashes/decoded sample counts and timing, copied subtitle hash/text/languages and full bytes; exact prior P8 varied output packet `651db95b0d9510fe2486a99942feb362f6decda1f97ac4ff19451c7f61cd7d77` and decoded hash `da436b2f7ed5447d1547596552a2784aa9ec4b1d76d32b115f034c47c086c6bf`, duration120.008. This confirms the modest ~9–13 MiB decoder memory saving on this specific LP2 recipe across short and longer fixtures, not a stable broad wall-speed gain. Still not enough evidence of actual Railway raw headroom, and prior canonical P8 diverse-source strict x265 fidelity rejection remains. Keep production decoder concurrency and safety floors unchanged.
+
+### Canonical LP1 trial decoder-thread control
+
+The current intended P8Q43T5 trial uses LP1, not proposed LP2. Repeat the same independent canary and motion 24s controls with LP1/H4/LA8/default TF/scale-only, no explicit GOP, filter/output threads two and default input queue. Video-only, mirrored decoder1/2 changes. Every output within each source has identical prior compressed video packet hash, metadata/extradata, full bytes, and 720 independently source-aligned decoded frame hashes.
+
+| Source / decoder threads | Wall s | CPU s | Peak child KiB |
+| --- | --- | --- | --- |
+| Canary DEC2 | 18.942 / 17.957 | 24.369 / 23.163 | 295068 / 294712 |
+| Canary DEC1 | 18.443 / 17.364 | 23.775 / 22.815 | 284368 / 285328 |
+| Motion DEC2 | 21.768 / 21.758 | 26.689 / 26.427 | 295404 / 296376 |
+| Motion DEC1 | 22.549 / 21.754 | 27.048 / 26.401 | 285496 / 285624 |
+
+Canary prior source SHA `35f1a6e9146e10ff6b988f32002134dcad6f4c67c0674f8e7ab932834462e45d`, exact 2095306 bytes; motion regenerated SHA `cbeb369cb0a37c1da3baf6b34d2c5df9ee606957a3d078dfcafff0e47fa88050`, exact 2692187 bytes. DEC1 max child saving ~9.51 and 10.50 MiB, wall timing overlaps (canary median ~2.96% lower, motion ~1.76% higher). Modest canonical-recipe memory candidate with no within-AV1 bitstream/quality change; require longer full-map replication before even considering a guarded change. Existing trial admission recognizes decoder2 and its measured conservative floor; do not rewrite it, lower floors or promote LP1 decoder1 on this short evidence. No production change.

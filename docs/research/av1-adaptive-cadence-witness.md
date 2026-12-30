@@ -35,3 +35,5 @@ irregular samples instead of accidentally accepting a rounded CFR sequence.
 Independent local fixtures at 24, 30 and 60 fps accepted real CFR and rejected
 7 ms jitter at each nominal rate. The regression suite covers these six
 cases. No real user's video was used; no production codec was switched.
+
+See also: [exact 23.976 / 29.97 / 59.94 FPS cadence proof](av1-adaptive-rational-cadence.md).

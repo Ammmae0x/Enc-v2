@@ -46,6 +46,19 @@ def _shape(profile):
     return w, h
 
 
+def sample_cadence(fps, cadence_rate=None):
+    """Return a verified (numerator, denominator) for four-second witnesses."""
+    if type(fps) is not int or fps not in (24, 25, 30, 60):
+        return None
+    if cadence_rate is None:
+        return fps, 1
+    if (fps not in (24, 30, 60) or not isinstance(cadence_rate, tuple)
+            or len(cadence_rate) != 2 or any(type(v) is not int for v in cadence_rate)
+            or cadence_rate != (fps * 1000, 1001)):
+        return None
+    return cadence_rate
+
+
 def portrait_aspect_verified(profile):
     """The measured 406x720 sample preserves exactly 9:16 display aspect."""
     if not isinstance(profile, dict):
@@ -56,7 +69,7 @@ def portrait_aspect_verified(profile):
 
 
 def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
-                            fps, source_pts, reference_pts, candidate_pts):
+                            fps, source_pts, reference_pts, candidate_pts, *, cadence_rate=None):
     """Require pre-probed local sample geometry and independent aligned witnesses.
 
     The caller supplies trusted probe results for disposable four-second
@@ -73,8 +86,8 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
                                  or not all(portrait_aspect_verified(p) for p in (
                                      source_profile, reference_profile, candidate_profile))):
         return False
-    if (type(fps) is not int or fps not in (24, 25, 30, 60)
-            or not all(isinstance(p, (tuple, list)) and len(p) == 4 * fps
+    rate = sample_cadence(fps, cadence_rate)
+    if (rate is None or not all(isinstance(p, (tuple, list)) and len(p) == 4 * fps
                        for p in (source_pts, reference_pts, candidate_pts))):
         return False
     if any(not isinstance(point, Decimal) or not point.is_finite()
@@ -82,8 +95,9 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
         return False
     if tuple(source_pts) != tuple(reference_pts) or tuple(source_pts) != tuple(candidate_pts):
         return False
+    numerator, denominator = rate
     for index, point in enumerate(source_pts):
-        if abs(point - Decimal(index) / fps) > Decimal(".001"):
+        if abs(point - Decimal(index) * denominator / numerator) > Decimal(".001"):
             return False
     return source_pts[0] == 0
 
@@ -142,7 +156,7 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
 async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                                 source_profile, reference_profile, candidate_profile,
                                 fps, source_pts, reference_pts, candidate_pts,
-                                runner=None, prefiltered=False):
+                                runner=None, prefiltered=False, cadence_rate=None):
     """Optional, memory-guarded paired scout on verified disposable local clips.
 
     No automatic fallback or encoding admission happens here. Decline if
@@ -154,7 +168,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
     if _shape(source_profile) == (406, 720) and not prefiltered:
         raise RuntimeError("Portrait AV1 scout requires a prefiltered source sample")
     if not shared_scout_qualified(source_profile, reference_profile, candidate_profile,
-                                  fps, source_pts, reference_pts, candidate_pts):
+                                  fps, source_pts, reference_pts, candidate_pts, cadence_rate=cadence_rate):
         raise RuntimeError("Shared AV1 scout requires verified aligned 720p-or-less samples")
 
     def local_paths():

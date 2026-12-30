@@ -14,7 +14,9 @@ import time
 from pathlib import Path
 
 from bot.utils.file_io import file_io, temporary_directory
-from bot.utils.av1_shared_scout import _FILTER, _shape, portrait_aspect_verified, run_shared_psnr_scout
+from bot.utils.av1_shared_scout import (
+    _FILTER, _shape, portrait_aspect_verified, run_shared_psnr_scout, sample_cadence,
+)
 
 _MIB = 1024**2
 _SAMPLE_SECONDS = 4
@@ -55,11 +57,23 @@ def preview_recipe(profile):
     if shape is None or profile.get("vcodec") not in ("h264", "hevc"):
         return None
     rate = profile.get("fps")
-    if (type(rate) not in (int, float) or rate not in (24, 25, 30, 60)
-            or (prefiltered and rate not in (25, 30))
-            or (shape == (406, 720) and rate != 30)):
+    if type(rate) not in (int, float) or not math.isfinite(rate):
         return None
-    fps = int(rate)
+    cadence_rate = None
+    if rate in (24, 25, 30, 60):
+        fps = int(rate)
+    else:
+        # Use exact matching nominal and average metadata, never a rounded
+        # float alone. Actual decoded samples still must prove that clock.
+        fps = next((n for n in (24, 30, 60)
+                    if profile.get("r_frame_rate") == profile.get("avg_frame_rate") == f"{n * 1000}/1001"
+                    and abs(rate - n * 1000 / 1001) <= .001), None)
+        if fps is None:
+            return None
+        cadence_rate = (fps * 1000, 1001)
+    if (prefiltered and (fps not in (25, 30) or cadence_rate not in (None, (30000, 1001)))
+            or (shape == (406, 720) and fps != 30)):
+        return None
     if profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le" and fps == 24:
         q = 36
     elif fps == 60 or profile["height"] <= 480:
@@ -67,7 +81,7 @@ def preview_recipe(profile):
     else:
         q = 38
     return {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
-            "prefiltered": prefiltered}
+            "prefiltered": prefiltered, "cadence_rate": cadence_rate}
 
 
 def preview_offsets(duration):
@@ -113,6 +127,8 @@ def _encode_argv(source, output, recipe, *, av1):
     else:
         argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "26", "-x265-params",
                      "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
+    if recipe.get("cadence_rate") is not None:
+        argv.extend(["-fps_mode", "passthrough", "-enc_time_base", "demux"])
     return argv + ["-threads", "2", str(output)]
 
 
@@ -146,7 +162,11 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     return stdout, max(.001, time.monotonic() - start)
 
 
-async def _sample_witness(path, runner, fps):
+async def _sample_witness(path, runner, fps, *, cadence_rate=None):
+    rate = sample_cadence(fps, cadence_rate)
+    if rate is None:
+        raise RuntimeError("Adaptive AV1 preview sample cadence is unsupported")
+    numerator, denominator = rate
     argv = [
         "ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
         "-select_streams", "V:0", "-show_frames", "-show_streams", "-show_entries",
@@ -164,7 +184,7 @@ async def _sample_witness(path, runner, fps):
         if len(points) != _SAMPLE_SECONDS * fps or any(not p.is_finite() for p in points):
             raise ValueError("Unverified sample frame count")
         normalized = tuple(p - points[0] for p in points)
-        if any(abs(p - Decimal(i) / fps) > Decimal(".001") for i, p in enumerate(normalized)):
+        if any(abs(p - Decimal(i) * denominator / numerator) > Decimal(".001") for i, p in enumerate(normalized)):
             raise ValueError("Unverified sample cadence")
         profile = {
             "width": stream["width"], "height": stream["height"], "vcodec": stream["codec_name"],
@@ -242,7 +262,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     argv = _extract_argv(path, src, profile["pix_fmt"], video_start + relative,
                                          prefiltered=recipe["prefiltered"])
                     await _run_bounded(argv, runner)
-                    sp, source_pts = await _sample_witness(src, runner, recipe["fps"])
+                    sp, source_pts = await _sample_witness(src, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                     expected_shape = _preview_source_shape(profile)[0]
                     if (_shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
@@ -251,8 +271,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True))
                     _, cand_time = await _run_bounded(av1_cmd, runner,
                                                       floor=max(512, (floor or 0) // _MIB))
-                    rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"])
-                    cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"])
+                    rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                    cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                     if (source_pts != ref_pts or source_pts != cand_pts
                             or (expected_shape == (406, 720) and not all(
                                 portrait_aspect_verified(p) for p in (rp, cp)))):
@@ -274,7 +294,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         src, ref, cand, work_dir=scratch, source_profile=sp,
                         reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
                         source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
-                        prefiltered=recipe["prefiltered"],
+                        prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
                     )
                     row["scout"] = verdict
                     if verdict["status"] == "rejected":
@@ -324,6 +344,9 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Fixed reference: x265 CRF26; trial: SVT P9 CRF{int(recipe['av1_crf'])}, GOP {int(recipe['gop'])}.")
         if recipe.get("prefiltered"):
             lines.append("A single lossless prefiltered 720-pixel-high source is shared by both encoders.")
+        if recipe.get("cadence_rate"):
+            num, den = recipe["cadence_rate"]
+            lines.append(f"Exact sample cadence: {int(num)}/{int(den)} fps.")
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

@@ -647,6 +647,7 @@ async def deliver(ctx: tc.TranscodeJob):
                     _seq_avg_fps = (float(ctx.input_duration) * _seq_src_fps) / max(0.1, ctx.eet - ctx._set)
         except Exception:
             _seq_avg_fps = 0.0
+        from bot.utils.history_utils import telegram_delivered_output_uid
         from bot.utils.quarantine_utils import record_success
         from bot.workers.uploaders.coordinator import make_delivery_receipt
 
@@ -665,6 +666,7 @@ async def deliver(ctx: tc.TranscodeJob):
             up_seconds=max(0.0, eut - ctx.sut),
             height=_rec_height,
             file_unique_id=_rec_uid,
+            output_file_unique_id=telegram_delivered_output_uid(tg_result),
             delivery_receipt=make_delivery_receipt(
                 ctx._variant_fp, tg_result, ctx.chat_id, saved_bytes=org_s,
                 encode_sec=max(0.0, ctx.eet - ctx._set), caption=pcap, parse_mode=_cap_parse_mode,

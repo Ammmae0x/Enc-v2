@@ -31,12 +31,14 @@ def evaluate_sample(sample: SampleEvidence, fps: int) -> dict:
     if (
         type(fps) is not int or fps not in (24, 30)
         or type(sample.offset) is not int or sample.offset < 0
-        or not sample.reference_pts_ok or not sample.candidate_pts_ok
+        or sample.reference_pts_ok is not True or sample.candidate_pts_ok is not True
         or len(sample.source_pts) != 4 * fps
         or len(sample.reference_metrics) != len(sample.source_pts)
         or len(sample.candidate_metrics) != len(sample.source_pts)
         or type(sample.reference_bytes) is not int or sample.reference_bytes <= 0
         or type(sample.candidate_bytes) is not int or sample.candidate_bytes <= 0
+        or type(sample.reference_encode_seconds) not in (int, float)
+        or type(sample.candidate_encode_seconds) not in (int, float)
         or not math.isfinite(sample.reference_encode_seconds)
         or not math.isfinite(sample.candidate_encode_seconds)
         or min(sample.reference_encode_seconds, sample.candidate_encode_seconds) <= 0
@@ -45,7 +47,7 @@ def evaluate_sample(sample: SampleEvidence, fps: int) -> dict:
     # Allow source timestamp representation error <= 1ms, never a missing frame.
     # Exact output qualification remains a separate mandatory check.
     for i, p in enumerate(sample.source_pts):
-        if not p.is_finite() or abs(p - Decimal(i) / Decimal(fps)) > Decimal(".001"):
+        if not isinstance(p, Decimal) or not p.is_finite() or abs(p - Decimal(i) / Decimal(fps)) > Decimal(".001"):
             raise ValueError("non-CFR or unqualified sample cadence")
     if sample.source_pts[0] != 0:
         raise ValueError("source witness not normalized")
@@ -68,6 +70,9 @@ def evaluate_sample(sample: SampleEvidence, fps: int) -> dict:
         "offset": sample.offset,
         "weak_frames": weak,
         "worst_second_delta": worst,
+        "reference_bytes": sample.reference_bytes,
+        "candidate_bytes": sample.candidate_bytes,
+        "sample_bytes_grew": sample.candidate_bytes > sample.reference_bytes,
         "quality_thresholds_passed": weak == 0 and all(v >= 0 for v in worst.values()),
     }
 
@@ -98,7 +103,17 @@ def summarize(expected_offsets: Sequence[int], samples: Sequence[SampleEvidence]
     candidate_bytes = sum(s.candidate_bytes for s in samples)
     ref_seconds = sum(s.reference_encode_seconds for s in samples)
     candidate_seconds = sum(s.candidate_encode_seconds for s in samples)
+    if not math.isfinite(ref_seconds) or not math.isfinite(candidate_seconds):
+        raise ValueError("non-finite aggregate sample time")
+    # Sample windows may overlap; they are not independent coverage. Keep
+    # aggregate byte/time comparison, but expose local growth and redundancy.
+    sampled_seconds = 4 * len(seen)
+    coverage_seconds = len({second for offset in seen for second in range(offset, offset + 4)})
     report = {
+        "sampled_seconds": sampled_seconds,
+        "unique_coverage_seconds": coverage_seconds,
+        "overlap_seconds": sampled_seconds - coverage_seconds,
+        "local_size_growth_offsets": sorted(f["offset"] for f in findings if f["sample_bytes_grew"]),
         "reference_bytes": ref_bytes,
         "candidate_bytes": candidate_bytes,
         "reference_encode_seconds": ref_seconds,
@@ -109,4 +124,11 @@ def summarize(expected_offsets: Sequence[int], samples: Sequence[SampleEvidence]
         return {"status": "rejected", "reason": "sample_bytes", **report}
     if candidate_seconds >= ref_seconds:
         return {"status": "rejected", "reason": "sample_encode_time", **report}
+    # This is an illustrative encode-only projection using aggregate sample
+    # speed. It excludes probes/quality checks, overlapping-window bias and
+    # full-run speed variation. It is not an admission or elapsed-time claim.
+    projected = (ref_seconds + candidate_seconds) * sampled_seconds / (ref_seconds - candidate_seconds)
+    report["optimistic_encode_only_break_even_seconds"] = (
+        round(projected, 3) if math.isfinite(projected) else None
+    )
     return {"status": "sampled_thresholds_passed_not_admitted", **report}

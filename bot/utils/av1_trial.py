@@ -4,6 +4,7 @@ from __future__ import annotations
 import shlex
 
 from bot.utils.av1_admission import (
+    _trial_cadence_source_scope,
     _trial_nominal_rate_exceeds_30,
     _trial_source_has_unmeasured_field_order,
     measured_scaled_av1_floor,
@@ -12,10 +13,14 @@ from bot.utils.av1_admission import (
 
 TRIAL_NAME = "av1_railway720_vmaf_trial"
 TRIAL_LOW_WORKERS_NAME = "av1_railway720_vmaf_workers1"
+TRIAL_CADENCE_NAME = "av1_railway720_vmaf_cadence"
 TRIAL_FLOOR = 576 * 1024**2
 TRIAL_TEMPLATE = """ffmpeg -threads:v 2 -i "{}" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos" -filter_threads 2 -c:v libsvtav1 -preset 8 -crf 43 -pix_fmt yuv420p10le -threads 2 -svtav1-params lp=1:lookahead=8:hierarchical-levels=4:tune=5 -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 64k -vbr on -ac 2 -c:s copy "{}" -y"""
 TRIAL_LOW_WORKERS_TEMPLATE = TRIAL_TEMPLATE.replace("-threads:v 2", "-threads:v 1", 1).replace(
     "-filter_threads 2", "-filter_threads 1", 1
+)
+TRIAL_CADENCE_TEMPLATE = TRIAL_LOW_WORKERS_TEMPLATE.replace(
+    '"{}" -y', '-fps_mode:v:0 passthrough -enc_time_base:v:0 demux "{}" -y', 1
 )
 _REFERENCE_PARAMS = "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"
 
@@ -27,15 +32,16 @@ def is_trial_template(name, template):
     return (name, template.strip()) in (
         (TRIAL_NAME, TRIAL_TEMPLATE),
         (TRIAL_LOW_WORKERS_NAME, TRIAL_LOW_WORKERS_TEMPLATE),
+        (TRIAL_CADENCE_NAME, TRIAL_CADENCE_TEMPLATE),
     )
 
 
-def source_qualifies(profile):
+def source_qualifies(profile, template=TRIAL_TEMPLATE):
     """Use the exact foreground admission recognizer, not source dimensions alone."""
-    return measured_scaled_av1_floor(shlex.split(TRIAL_TEMPLATE), profile) == TRIAL_FLOOR
+    return measured_scaled_av1_floor(shlex.split(template), profile) == TRIAL_FLOOR
 
 
-def trial_source_rejection_detail(profile):
+def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):
     """Bounded diagnostic for an already-rejected trial; not an admission check.
 
     Return fixed labels only: never expose source metadata, captions or paths.
@@ -62,6 +68,8 @@ def trial_source_rejection_detail(profile):
         return "hdr"
     if _trial_source_has_unmeasured_field_order(profile):
         return "field_order"
+    if template == TRIAL_CADENCE_TEMPLATE and not _trial_cadence_source_scope(profile):
+        return "cadence_scope"
     return "stream_layout_or_recipe"
 
 
@@ -83,6 +91,16 @@ def build_reference_hevc_fallback(cmd, profile):
     if not start < stop < len(cmd):
         return None
     after = list(cmd[start:stop])
+    timing = [t for t in cmd if t in ("-fps_mode", "-enc_time_base")
+              or t.startswith(("-fps_mode:", "-fps_mode=", "-enc_time_base:", "-enc_time_base="))]
+    if timing and (
+        sorted(timing) != ["-enc_time_base:v:0", "-fps_mode:v:0"]
+        or not _trial_cadence_source_scope(profile)
+        or not cmd[stop].lower().endswith(".mkv")
+        or [after[i + 1] for i, tok in enumerate(after[:-1]) if tok == "-fps_mode:v:0"] != ["passthrough"]
+        or [after[i + 1] for i, tok in enumerate(after[:-1]) if tok == "-enc_time_base:v:0"] != ["demux"]
+    ):
+        return None
     if not single_av1_video_output(after, profile):
         return None
     codecs = ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0")

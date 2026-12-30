@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="495" viewBox="0 0 1040 495" role="img" aria-labelledby="title desc">
+<title id="title">Optional AV1 preview deadline must include waiting for a media slot</title><desc id="desc">Controlled asyncio test with a simulated 25ms budget and a busy media slot released after 100ms. Before, preview waits over 100ms and attempts a probe. After, it times out at 25.6ms without launching any media tool. This is a timing isolation test, not a production measurement.</desc>
+<rect width="1040" height="495" rx="18" fill="#f1f5f9"/><rect width="1040" height="94" rx="18" fill="#152b43"/><rect y="75" width="1040" height="19" fill="#152b43"/>
+<text x="30" y="38" font-family="system-ui,sans-serif" font-size="26" font-weight="700" fill="#fff">The preview deadline must include queue wait</text>
+<text x="30" y="66" font-family="system-ui,sans-serif" font-size="15" fill="#d3e4f5">Measured controlled asyncio timing test · 25 ms simulated budget · media slot busy for 100 ms</text>
+<rect x="28" y="111" width="984" height="245" rx="12" fill="#fff" stroke="#d9e3ed"/>
+<text x="48" y="141" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#182941">Before · deadline begins only after acquiring a media slot</text>
+<line x1="200" x2="900" y1="168" y2="168" stroke="#e1e7ef" stroke-width="15" stroke-linecap="round"/>
+<rect x="200" y="160" width="595.4" height="16" rx="5" fill="#c67639"/>
+<line x1="348" x2="348" y1="151" y2="295" stroke="#b42318" stroke-width="2" stroke-dasharray="4 4"/>
+<text x="348" y="148" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#b42318">25 ms budget</text>
+<text x="200" y="195" font-family="system-ui,sans-serif" font-size="13" fill="#52657b">waiting for slot</text>
+<text x="804" y="172" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#b42318">101.2 ms · 1 probe call</text>
+<text x="48" y="231" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#087f73">After · charge waiting time before acquiring the slot</text>
+<line x1="200" x2="900" y1="260" y2="260" stroke="#e1e7ef" stroke-width="15" stroke-linecap="round"/>
+<rect x="200" y="252" width="151.4" height="16" rx="5" fill="#0f8a8a"/>
+<text x="366" y="265" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#087f73">25.7 ms · 0 probe calls</text>
+<line x1="200" x2="200" y1="299" y2="305" stroke="#52657b"/><text x="200" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">0</text><line x1="345.83333333333337" x2="345.83333333333337" y1="299" y2="305" stroke="#52657b"/><text x="345.83333333333337" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">25</text><line x1="491.6666666666667" x2="491.6666666666667" y1="299" y2="305" stroke="#52657b"/><text x="491.6666666666667" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">50</text><line x1="637.5" x2="637.5" y1="299" y2="305" stroke="#52657b"/><text x="637.5" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">75</text><line x1="783.3333333333334" x2="783.3333333333334" y1="299" y2="305" stroke="#52657b"/><text x="783.3333333333334" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">100</text><line x1="900" x2="900" y1="299" y2="305" stroke="#52657b"/><text x="900" y="321" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">120</text>
+<text x="550" y="344" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">Elapsed milliseconds</text>
+<rect x="28" y="370" width="984" height="79" rx="12" fill="#e8f5f1" stroke="#b8dcd5"/>
+<text x="48" y="395" font-family="system-ui,sans-serif" font-size="17" font-weight="700" fill="#185b51">Both modes now return without launching the optional work after the deadline.</text>
+<text x="48" y="420" font-family="system-ui,sans-serif" font-size="14" fill="#345c55">Quick: 101.2 → 25.7 ms · Full: 100.9 → 25.6 ms · Real preview limits remain 90 / 120 seconds.</text>
+<text x="29" y="474" font-family="system-ui,sans-serif" font-size="12" fill="#52657b">Controlled simulated busy-slot test; not a Railway runtime measurement. No active encode is interrupted.</text>
+</svg>

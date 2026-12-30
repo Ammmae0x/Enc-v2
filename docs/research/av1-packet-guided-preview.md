@@ -45,3 +45,6 @@ for each optional query.
 No production media, codec, preset, queue or admission rules were changed.
 This proxy only changes sample order; every successful non-rejection still
 requires full aligned quality evidence and the existing net-saving check.
+
+
+See also: [measured direct source seek for native HEVC10 quick preview](av1-direct-source-preview.md).

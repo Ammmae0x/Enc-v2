@@ -39,3 +39,6 @@ Integrated local direct path with real encoder/metric tools and simulated
 `full_sample_passed` (zero weak frames), offset 37s `rejected` (Cr delta
 −0.141002625 dB), with 96 matched PTS each. Full metric pair took 10.709s
 and 10.259s respectively. No Railway validation implied.
+
+
+See also: [paired full graph exactness and memory trade-off](av1-paired-full-graph-tradeoff.md).

@@ -8,6 +8,8 @@ import pytest
 
 from bot.utils import telemetry
 from bot.utils.av1_trial import (
+    TRIAL_CADENCE_NAME,
+    TRIAL_CADENCE_TEMPLATE,
     TRIAL_FLOOR,
     TRIAL_LOW_WORKERS_NAME,
     TRIAL_LOW_WORKERS_TEMPLATE,
@@ -270,3 +272,22 @@ def test_low_workers_variant_survives_balanced_cgroup_bounds(monkeypatch):
     assert original[original.index("-threads:v") + 1] == "2"
     assert original[original.index("-filter_threads") + 1] == "1"
     assert measured_scaled_av1_floor(original, HD) is None
+
+
+@pytest.mark.asyncio
+async def test_cadence_variant_uses_scoped_profile_or_reference(monkeypatch):
+    profile = dict(HD, format={"format_name": "matroska,webm"},
+                   video_streams=[{"time_base": "1/1000", "field_order": "progressive"}],
+                   r_frame_rate="30/1", avg_frame_rate="30/1")
+    assert BUILTIN_PRESETS[TRIAL_CADENCE_NAME]["command"] == TRIAL_CADENCE_TEMPLATE
+    job = ctx(name=TRIAL_CADENCE_NAME, template=TRIAL_CADENCE_TEMPLATE)
+    assert await execution._select_vmaf_trial_template(job, AsyncMock(return_value=profile)) == {"av1_trial_choice": "av1"}
+    assert job.nani == TRIAL_CADENCE_TEMPLATE
+    exact = shlex.split(TRIAL_CADENCE_TEMPLATE.format("neutral.mkv", "out.mkv"))
+    assert await execution._ensure_vmaf_trial_command(job, exact, profile) == exact
+    logger = Mock()
+    monkeypatch.setattr(execution.tc.LOGS, "info", logger)
+    job = ctx(name=TRIAL_CADENCE_NAME, template=TRIAL_CADENCE_TEMPLATE)
+    decision = await execution._select_vmaf_trial_template(job, AsyncMock(return_value=HD))
+    assert decision["av1_trial_choice"] == "hevc"
+    assert logger.call_args.args[-1] == "cadence_scope"

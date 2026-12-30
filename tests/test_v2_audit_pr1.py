@@ -15,7 +15,7 @@ from pymongo.errors import AutoReconnect
 from bot import web as dashboard
 from bot.config import _bot, conf
 from bot.startup import after, before
-from bot.utils import db_utils, download_utils, local_db_utils, web_subs, webhook_utils
+from bot.utils import db_utils, download_utils, local_db_utils, mongo_blob, web_subs, webhook_utils
 from bot.web import api, intake_uploads
 from bot.workers.auto import transcode, transcode_download
 from bot.workers.auto.pipeline import upload_pipeline
@@ -56,9 +56,11 @@ async def test_retirement_settles_before_shutdown_flush(monkeypatch, pending_job
 
     monkeypatch.setattr(conf, "DATABASE_URL", "mongodb://mock")
     monkeypatch.setattr(db_utils, "database", True)
-    monkeypatch.setattr(db_utils, "queuedb", SimpleNamespace(
+    collection = SimpleNamespace(
         update_one=update_one, find_one=lambda *_: primary.copy(),
-    ))
+        delete_many=Mock(),
+    )
+    monkeypatch.setattr(db_utils, "queuedb", collection)
     for attr in ("_unsettled", "_db_write_locks", "_db_write_seq", "_db_written_seq", "_pending_write_data"):
         monkeypatch.setattr(db_utils, attr, {})
     finalize = Mock()
@@ -99,10 +101,10 @@ async def test_retirement_settles_before_shutdown_flush(monkeypatch, pending_job
 
     await after.on_termination(exit_process=False, send_goodbye=False)
     assert QID not in _bot.queue
-    assert all(QID not in pickle.loads(write["queue"]) for write in writes)
+    assert all(QID not in mongo_blob.decode_mongo_field(collection, "queue", write["queue"]) for write in writes)
     if ambiguous:
         assert len(writes) == 1
-        assert QID in pickle.loads(primary["queue"])
+        assert QID in mongo_blob.decode_mongo_field(collection, "queue", primary["queue"])
         finalize.assert_not_called()
         # If the original write subsequently becomes visible, finalize once.
         primary.update(writes[0])
@@ -111,7 +113,7 @@ async def test_retirement_settles_before_shutdown_flush(monkeypatch, pending_job
     else:
         assert len(writes) == 2
     assert not db_utils.queue_write_pending()
-    assert QID not in pickle.loads(primary["queue"])
+    assert QID not in mongo_blob.decode_mongo_field(collection, "queue", primary["queue"])
     finalize.assert_called_once_with(QID, None)
 
 

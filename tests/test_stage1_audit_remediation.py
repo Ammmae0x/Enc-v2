@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import pickle
 import time
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +21,7 @@ from bot.utils import (
     history_utils,
     journal_utils,
     media_profile,
+    mongo_blob,
     msg_utils,
     preset_utils,
     queue_utils,
@@ -540,7 +540,7 @@ async def test_t8_save2db_coalesces_50_concurrent_writes():
 
     def slow_update_one(_flt, doc, upsert=True):
         time.sleep(0.02)
-        saved_payloads.append(pickle.loads(doc["$set"]["queue"]))
+        saved_payloads.append(mongo_blob.decode_mongo_field(fake_qdb, "queue", doc["$set"]["queue"]))
 
     fake_qdb = MagicMock()
     fake_qdb.update_one = MagicMock(side_effect=slow_update_one)

@@ -14,6 +14,7 @@ from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, Write
 from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
 
+from . import mongo_blob
 from .persistence_compat import patch_str_compat
 
 patch_str_compat()
@@ -75,6 +76,30 @@ def _publish_pending_write(key: str, seq: int, payload: Any) -> None:
 def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
     """Serialize MongoDB payload values off the asyncio event loop."""
     return {k: pickle.dumps(v) for k, v in raw_fields.items()}
+
+
+def _encode_queue_fields(coll, fields):
+    return {
+        name: mongo_blob.encode_mongo_field(
+            coll, name, value, chunk_bytes=mongo_blob.DEFAULT_CHUNK_BYTES,
+        )[0]
+        for name, value in fields.items()
+    }
+
+
+async def _prune_queue_chunks(coll, update) -> bool:
+    """Keep the write locks through pruning and report any cancellation."""
+    def prune():
+        for name, manifest in update.items():
+            mongo_blob.prune_old_chunks(coll, name, manifest.get("gen"))
+
+    task = asyncio.create_task(asyncio.to_thread(prune))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await _settle_local_worker(task)
+        return True
+    return False
 
 
 def _plain_queue_scalar(value):
@@ -289,6 +314,8 @@ async def _reconciled(*stores):
         # until the full atomic snapshot is visible or the bot rehydrates.
         if not doc or any(doc.get(k) != value for k, value in update.items()):
             return False
+        if await _prune_queue_chunks(queuedb, update):
+            raise asyncio.CancelledError
         for key, seq in seqs.items():
             _ack_snapshot(key, seq)
             _unsettled.pop(key, None)
@@ -298,7 +325,18 @@ async def _reconciled(*stores):
 
 
 async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
-    update = await asyncio.to_thread(_pickle_fields, fields)
+    is_queue_write = coll is not None and coll is queuedb
+    if is_queue_write:
+        # Staging has no effect on the live manifest, but its worker must
+        # finish before another writer can prune or publish a generation.
+        staging = asyncio.create_task(asyncio.to_thread(_encode_queue_fields, coll, fields))
+        try:
+            update = await asyncio.shield(staging)
+        except asyncio.CancelledError:
+            await _settle_local_worker(staging)
+            raise
+    else:
+        update = await asyncio.to_thread(_pickle_fields, fields)
     for remaining in range(max(1, retries), 0, -1):
         worker = asyncio.create_task(
             sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
@@ -331,6 +369,8 @@ async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
                     _ack_snapshot(key, seq)
                 elif receipt is not None:
                     _unsettled[key] = receipt
+        if is_queue_write and outcome == "committed":
+            cancelled = await _prune_queue_chunks(coll, update) or cancelled
         if cancelled:
             raise SettledCancellation(outcome)
         if outcome == "unknown" and seqs:

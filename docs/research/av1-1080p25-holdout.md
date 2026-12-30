@@ -47,3 +47,5 @@ with `pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:s
 AV1 used LP1, lookahead 8, hierarchical levels 4, preset/CRF/tune as listed.
 All frames were evaluated against the identical filtered source with
 libvmaf, PSNR Y/Cb/Cr and floating-point SSIM.
+
+Follow-up: [Q35 targeted size-budget experiment with matched metrics and chart](av1-1080p25-q35-budget.md).

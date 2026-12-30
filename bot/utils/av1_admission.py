@@ -363,7 +363,7 @@ def measured_scaled_av1_floor(cmd, profile):
     # Source fps alone does not identify output fps: e.g. -r 60 on a
     # measured 30fps source produces 60fps. Do not apply the lower measured
     # allocation floor to alternate cadence, GOP, or rate-control modes.
-    if flag_variants(cmd, ("-r", "-framerate", "-fps_mode", "-vsync", "-keyint_min")):
+    if flag_variants(cmd, ("-r", "-framerate", "-fps_mode", "-vsync", "-keyint_min", "-enc_time_base")):
         return None
     if flag_variants(after, ("-b:v", "-maxrate", "-minrate", "-bufsize", "-qp", "-cq", "-global_quality")):
         return None

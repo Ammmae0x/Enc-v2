@@ -10,12 +10,23 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from bot.utils.file_io import file_io, temporary_directory
+from bot.utils.file_io import file_io, read_size_limited_file, temporary_directory
 
 _MIB = 1024**2
 _STATS_LIMIT = 64 * 1024
 _FILTER = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"
 _KEYS = ("psnr_y", "psnr_u", "psnr_v")
+
+
+def read_bounded_scout_stats(path, *, limit):
+    """Bound bytes at the read itself, including if stats grew after a stat."""
+    size = path.stat().st_size
+    if size > limit:
+        raise ValueError("Oversized AV1 scout stats")
+    data = read_size_limited_file(path, limit, size)
+    if len(data) > limit:
+        raise ValueError("Oversized AV1 scout stats")
+    return data.decode("utf-8")
 
 
 def _shape(profile):
@@ -317,9 +328,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             values = []
             for name in ("reference.psnr", "candidate.psnr"):
                 path = Path(scratch) / name
-                if path.stat().st_size > _STATS_LIMIT:
-                    raise ValueError("Oversized PSNR scout stats")
-                values.append(path.read_text(encoding="utf-8"))
+                values.append(read_bounded_scout_stats(path, limit=_STATS_LIMIT))
             return values
 
         try:

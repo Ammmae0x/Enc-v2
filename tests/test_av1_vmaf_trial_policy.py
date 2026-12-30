@@ -67,6 +67,16 @@ class TestTrialPolicy(unittest.TestCase):
         self.assertTrue(source_qualifies(HD))
         self.assertEqual(trial_source_rejection_detail(HD), "stream_layout_or_recipe")
 
+    def test_raw_primary_field_order_rejected_even_without_flattened_field(self):
+        for order in ("tb", "tt", "bt", "bb"):
+            with self.subTest(order=order):
+                profile = dict(HD, video_streams=[{"codec_type": "video", "field_order": order}])
+                self.assertFalse(source_qualifies(profile))
+                self.assertEqual(trial_source_rejection_detail(profile), "field_order")
+        for order in ("progressive", "unknown", None):
+            profile = dict(HD, video_streams=[{"codec_type": "video", "field_order": order}])
+            self.assertTrue(source_qualifies(profile))
+
     def test_late_hevc_conversion_preserves_maps_and_filters(self):
         original = shlex.split(TRIAL_TEMPLATE.format("in.mkv", "out.mkv"))
         original[-2:-2] = ["-g", "120", "-metadata", "title=Neutral", "-map_metadata", "-1"]

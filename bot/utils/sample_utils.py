@@ -1659,6 +1659,10 @@ async def run_crftest(
             if rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0:
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
 
+            if "libsvtav1" in argv:
+                from bot.utils.av1_probe_admission import validate_av1_probe_output
+
+                await validate_av1_probe_output(test_out, run_subprocess_exec)
             sample_bytes = await file_io(os.path.getsize, test_out)
             # The report only uses size and elapsed time, not the encoded
             # test file. Keep at most one such output on disk at a time.

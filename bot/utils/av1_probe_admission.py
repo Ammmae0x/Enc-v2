@@ -123,3 +123,54 @@ async def require_fresh_av1_probe_headroom(floor):
             f"{headroom // _MIB if headroom is not None else 'unknown'} MiB raw headroom; "
             f"{floor // _MIB} MiB required"
         )
+
+async def validate_av1_probe_output(path, runner):
+    """Require a bounded decoding witness before using disposable AV1 bytes.
+
+    A successful encoder/metadata probe can still describe a malformed
+    AV1 temporal unit. Only the first 32 video packets are examined; this
+    is not a full-file quality or corruption scan.
+    """
+    import json
+
+    from bot.utils.av1_admission import is_small_av1_cgroup, small_cgroup_av1_headroom
+    from bot.utils.probe_memory import run_watched_probe
+    from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
+
+    memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
+    if is_small_av1_cgroup(memory):
+        available = small_cgroup_av1_headroom(memory)
+        if available is None or available < 256 * _MIB:
+            raise RuntimeError("Insufficient headroom for AV1 sample validation")
+    else:
+        require_encode_probe_headroom(memory, 128)
+    argv = [
+        "ffprobe", "-v", "error", "-threads", "1",
+        "-protocol_whitelist", "file", "-select_streams", "V:0",
+        "-read_intervals", "%+#32", "-count_frames",
+        "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json",
+        "-i", str(path),
+    ]
+
+    async def operation():
+        return await runner(argv, timeout=10.0, max_stdout=16384, max_stderr=4096)
+
+    rc, stdout, stderr = await run_watched_probe(
+        operation, memory=memory, read_memory=read_container_memory,
+        stage="av1_sample_validation",
+    )
+    # -v error reports actual probe/decoder failures, even if ffprobe exits
+    # zero. Do not use the byte count or retain raw stderr on any such error.
+    if rc or not isinstance(stderr, str) or stderr.strip():
+        raise RuntimeError("AV1 sample decoding failed")
+    try:
+        payload = json.loads(stdout)
+        streams = payload["streams"]
+        if not isinstance(streams, list) or len(streams) != 1:
+            raise ValueError("Expected one video stream")
+        stream = streams[0]
+        count = stream["nb_read_frames"]
+        if stream["codec_name"] != "av1" or not str(count).isdigit() or int(count) <= 0:
+            raise ValueError("No decoded AV1 picture")
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise RuntimeError("AV1 sample has no verified decoded picture") from exc

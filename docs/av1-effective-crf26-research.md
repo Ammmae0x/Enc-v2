@@ -432,3 +432,15 @@ All three neutral controls were re-encoded sequentially on the same local two-CP
 | H26490 | 90.920 / 176.642 / 389,808 | 72.969 / 97.852 / 279,856 | 62.162 / 110.035 / 322,256 | -31.63% / -17.33% / +0.64% | reject |
 
 LP2 CPU time fell 51.90%, 40.27%, 37.71% respectively versus the same-session reference. The x265 timings were slower than some earlier runs (notably slow45 32.035s previously vs 40.810s now); these are individual sequential comparisons, not universal speed guarantees. LP2 absolute process RSS is lower than x265 even under identical allocator settings, with only the prior slow45 control satisfying strict output size and frame-window quality. The other two still fail the quality/size criteria. These tests establish neither an admissible production classifier nor a whole-container peak budget on Railway. No code/preset/production modification or deployment. Keep the current floor and default unchanged.
+
+
+### Activated trial recipe: independent longer neutral process-memory control
+
+This is a separate comparison of the actual selected guarded production recipe P8/CRF43/tune5/LP1/H4/LA8 (scale-only, implicit GOP, 720p10) against its **nominal** pre-activation web x265 CRF28 fast scale-only reference (same as the original trial study). It is not the P9/CRF36/tune4 effective CRF26 matrix above. The verified H26490 1080p30 synthetic input was repeated twice with a concat demuxer (no source copies), 180 seconds total; independently inspected concat source PTS and verified all 5,400 output-frame records for each codec. Same local pinned binary, two-CPU affinity, two decoder/filter/output threads, current Docker allocator variables, sequential runs. Own-child RSS sampled every two seconds; peak from wait4.
+
+| Recipe | Wall s | CPU s | Peak KiB | Output bytes | Sampled anonymous RSS quarter peaks MiB |
+| --- | ---: | ---: | ---: | ---: | --- |
+| x265 nominal CRF28 | 142.179 | 273.824 | 396,900 | 16,445,819 | 349.66 / 350.26 / 350.43 / 350.29 |
+| SVT trial P8 Q43 T5 LP1 | 112.756 | 151.092 | 296,564 | 15,312,795 | 240.29 / 236.90 / 238.18 / 231.12 |
+
+Observed AV1 wall -20.69%, CPU -44.82%, peak -25.28%, output bytes -6.89%; no upward anonymous RSS trend on this repeated 180s control. Exact source SHA abb8175ca9d161d79caf9e054f316051bb8b6acd33c29e851d5b0054351243a1; pinned FFmpeg SHA 080f4ec79a5f2a28e59cbacb4be1319dbefb7cf31fd5656418a9429c1b553e51. Packet SHA fingerprints x265 365cbf18576fe73d4bffd31e88c0996e8bdcebab4b134cfff8c302bd45a27272, AV1 42d7d90358cae6a5214bac065821064fa7529bb4835244bafe1542372df958c5. This time only cadence, frame count and encoding speed/size/memory were evaluated, not full-frame quality; prior 90s trial had a VMAF improvement and slight SSIM reduction. Repeated content, local Debian allocator and single FFmpeg process do not establish 2–3 hour content-dependent quality, Railway cgroup headroom, or a lower admission floor. Actual codec usage remains dependent on the existing exact production guard and is monitored separately. No code or deployment modification from this experiment.

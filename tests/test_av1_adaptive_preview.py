@@ -1,5 +1,8 @@
 """Report-only adaptive preview: conservative qualification and cleanup."""
+import asyncio
 from pathlib import Path
+import shutil
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -92,3 +95,36 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch):
     active.assert_not_called()
     persist.assert_not_awaited()
     cleanup.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fps", [24, 30, 60])
+@pytest.mark.parametrize("irregular", [False, True])
+async def test_extraction_preserves_source_cadence(monkeypatch, tmp_path, fps, irregular):
+    """Default FFV1 extraction used to wash timing jitter off the source PTS."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and FFprobe required")
+    src = tmp_path / "source.mkv"
+    sample = tmp_path / "sample.mkv"
+    filt = "settb=1/1000"
+    if irregular:
+        filt += ",setpts='PTS+if(eq(mod(N,4),1),7,0)'"
+    args = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=160x90:r={fps}:d=6",
+            "-vf", filt, "-fps_mode", "passthrough", "-enc_time_base", "1/1000",
+            "-c:v", "ffv1", "-threads", "1", "-an", str(src)]
+    await asyncio.to_thread(subprocess.run, args, check=True, timeout=20, capture_output=True)
+    argv = preview._extract_argv(src, sample, "yuv420p", 1.0)
+    await asyncio.to_thread(subprocess.run, argv, check=True, timeout=20, capture_output=True)
+
+    async def bounded(argv, *_args, **_kwargs):
+        p = await asyncio.to_thread(subprocess.run, argv, check=True, timeout=15, capture_output=True, text=True)
+        assert not p.stderr
+        return p.stdout, 0.1
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    if irregular:
+        with pytest.raises(RuntimeError, match="sample witness failed"):
+            await preview._sample_witness(sample, AsyncMock(), fps)
+    else:
+        _, pts = await preview._sample_witness(sample, AsyncMock(), fps)
+        assert len(pts) == 4 * fps

@@ -63,6 +63,27 @@ def direct_source_shape(profile, fps):
             and streams[0].get("sample_aspect_ratio") == "1:1")
 
 
+def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt="yuv420p10le"):
+    """Strict measured metadata, including the primary raw stream."""
+    if not isinstance(profile, dict):
+        return False
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict):
+        return False
+    stream = streams[0]
+    return (profile.get("vcodec") == codec and profile.get("pix_fmt") == pix_fmt
+            and (profile.get("width"), profile.get("height")) == dims
+            and all(type(value) is int for value in (
+                profile.get("width"), profile.get("height"), stream.get("width"), stream.get("height")))
+            and (stream.get("width"), stream.get("height")) == dims
+            and stream.get("codec_name") == codec and stream.get("pix_fmt") == pix_fmt
+            and stream.get("field_order") == "progressive"
+            and stream.get("sample_aspect_ratio") == "1:1"
+            and stream.get("color_range") == "tv"
+            and stream.get("chroma_location") == chroma
+            and all(stream.get(k) is None for k in ("color_space", "color_transfer", "color_primaries")))
+
+
 def sample_cadence(fps, cadence_rate=None):
     """Return a verified (numerator, denominator) for four-second witnesses."""
     if type(fps) is not int or fps not in (24, 25, 30, 60):
@@ -200,7 +221,8 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
 async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
                                 source_profile, reference_profile, candidate_profile,
                                 fps, source_pts, reference_pts, candidate_pts,
-                                runner=None, prefiltered=False, cadence_rate=None, source_window_offset=None):
+                                runner=None, prefiltered=False, cadence_rate=None, source_window_offset=None,
+                                verified_h264_stage=False):
     """Optional, memory-guarded paired scout on verified disposable local clips.
 
     No automatic fallback or encoding admission happens here. Decline if
@@ -211,8 +233,15 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             or prefiltered or cadence_rate is not None
             or not direct_source_shape(source_profile, fps)):
         raise RuntimeError("Unqualified direct AV1 scout window")
-    if prefiltered and (not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
-                        or source_profile.get("pix_fmt") != "yuv420p10le"):
+    if verified_h264_stage and (not prefiltered or fps != 30 or cadence_rate is not None
+                                or source_window_offset is not None
+                                or not measured_stage_metadata(source_profile, "left", codec="h264")
+                                or not measured_stage_metadata(reference_profile, "left", codec="hevc")
+                                or not measured_stage_metadata(candidate_profile, None, codec="av1")):
+        raise RuntimeError("Unqualified verified H.264 stage")
+    if prefiltered and not verified_h264_stage and (
+            not isinstance(source_profile, dict) or source_profile.get("vcodec") != "ffv1"
+            or source_profile.get("pix_fmt") != "yuv420p10le"):
         raise RuntimeError("Prefiltered AV1 scout requires a lossless 10-bit source sample")
     if _shape(source_profile) == (406, 720) and not prefiltered:
         raise RuntimeError("Portrait AV1 scout requires a prefiltered source sample")
@@ -279,3 +308,4 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             return shared_scout_decision(ref_stats, cand_stats, fps)
         except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("Shared AV1 scout evidence is incomplete") from exc
+

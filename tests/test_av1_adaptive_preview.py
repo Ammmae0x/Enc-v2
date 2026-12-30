@@ -633,3 +633,118 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
     if phase in ("before_candidate", "during_prepare", "replace_inode", "disappear"):
         assert "candidate.mkv" not in launched
     assert not list(workspace.iterdir())
+
+
+def verified_hd_source():
+    stream = {"width": 1920, "height": 1080, "codec_name": "h264",
+              "pix_fmt": "yuv420p", "field_order": "progressive",
+              "sample_aspect_ratio": "1:1", "color_range": "tv", "chroma_location": "left",
+              "r_frame_rate": "30/1", "avg_frame_rate": "30/1", "disposition": {"attached_pic": 0}}
+    return profile(width=1920, height=1080, vcodec="h264", pix_fmt="yuv420p",
+                   fps=30, r_frame_rate="30/1", avg_frame_rate="30/1",
+                   video_streams=[stream], format={"start_time": "0.000000"})
+
+
+def test_verified_hd_recipe_preserves_existing_encoder_quality():
+    source = verified_hd_source()
+    recipe = preview.preview_recipe(source)
+    assert recipe["verified_h264_stage"] and recipe["prefiltered"] and recipe["av1_crf"] == 38
+    for av1 in (True, False):
+        argv = preview._encode_argv("source", "output", recipe, av1=av1)
+        assert argv[argv.index("-vf") + 1] == "setparams=chroma_location=unspecified"
+        assert argv[argv.index("-chroma_sample_location") + 1] == "unspecified"
+        assert argv[argv.index("-pix_fmt") + 1] == "yuv420p10le"
+    source["video_streams"][0]["color_primaries"] = "bt709"
+    fallback = preview.preview_recipe(source)
+    assert fallback["prefiltered"] and not fallback.get("verified_h264_stage")
+    assert "-vf" not in preview._encode_argv("stage", "output", fallback, av1=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["none", "pixel", "missing_row", "stage_metadata", "output_metadata", "cancel"])
+async def test_verified_hd_stage_witness_before_any_candidate_evidence(monkeypatch, tmp_path, fault):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 120))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[18, 60, 102]))
+
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    seconds = tuple(Decimal(round(i * 1000 / 30)) / 1000 for i in range(120))
+
+    def witness_text(changed=False, missing=False):
+        rows = ["#hash: SHA256", "#tb 0: 1/1000", "#media_type 0: video",
+                "#codec_id 0: rawvideo", "#dimensions 0: 1280x720", "#sar 0: 1/1"]
+        for i in range(119 if missing else 120):
+            pts = round(i * 1000 / 30)
+            digest = ("b" if changed and i == 57 else "a") * 64
+            rows.append(f"0, {pts}, {pts}, 33, 2764800, {digest}")
+        return "\n".join(rows)
+
+    launches = []
+    async def bounded(argv, *_args, **_kwargs):
+        output = Path(argv[-1])
+        if "framehash" in argv:
+            if "libx264" in argv:
+                (output.parent / "source.mkv").write_bytes(b"stage")
+                output.write_text(witness_text(), encoding="ascii")
+            else:
+                if fault == "cancel":
+                    raise asyncio.CancelledError
+                output.write_text(witness_text(changed=fault == "pixel", missing=fault == "missing_row"),
+                                  encoding="ascii")
+        else:
+            launches.append(output.name)
+            output.write_bytes(b"x" * (9 if output.name == "candidate.mkv" else 10))
+        return "", 1.0 if output.name == "candidate.mkv" else 2.0
+
+    def sample_profile(codec, chroma):
+        stream = {"width": 1280, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
+                  "field_order": "progressive", "sample_aspect_ratio": "1:1", "color_range": "tv"}
+        if chroma is not None:
+            stream["chroma_location"] = chroma
+        return profile(vcodec=codec, video_streams=[stream])
+
+    async def witness(path, *_args, **_kw):
+        if Path(path).name == "source.mkv":
+            return sample_profile("h264", "center" if fault == "stage_metadata" else "left"), seconds
+        if Path(path).name == "reference.mkv":
+            return sample_profile("hevc", "left"), seconds
+        return sample_profile("av1", "left" if fault == "output_metadata" else None), seconds
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "rejected"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    if fault == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await preview.run_av1_adaptive_preview(
+                source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=verified_hd_source()),
+            )
+        assert not launches and not list(workspace.iterdir())
+        scout.assert_not_awaited()
+        return
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=verified_hd_source()),
+    )
+    if fault == "none":
+        assert report["reason"] == "local_psnr"
+        assert scout.await_args.kwargs["verified_h264_stage"] is True
+        assert len(report["findings"]) == 1
+    else:
+        assert report["reason"] == "stage_verification"
+        assert not report["findings"]
+        scout.assert_not_awaited()
+        if fault != "output_metadata":
+            assert not launches
+    assert list(workspace.iterdir()) == []
+
+def test_verified_stage_filter_memory_geometry_remains_exact():
+    source = profile()
+    cmd = ["ffmpeg", "-i", "sample.mkv", "-vf", "setparams=chroma_location=unspecified",
+           "-c:v", "libsvtav1", "output.mkv"]
+    assert av1_probe_admission._sample_geometry(cmd, source) == (1280, 720, 1280, 720)
+    cmd[cmd.index("-vf") + 1] = "setparams=chroma_location=center"
+    assert av1_probe_admission._sample_geometry(cmd, source) is None

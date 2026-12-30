@@ -34,7 +34,8 @@ def _sample_geometry(argv, profile):
     preserving = {"hqdn3d", "setsar", "setdar", "fps", "format", "setpts",
                   "hflip", "vflip", "yadif", "bwdif", "gradfun", "deband"}
     parts = [part.strip() for part in _split_top_level_commas(filters[0])]
-    geometric = [p for p in parts if p.partition("=")[0] not in preserving]
+    geometric = [p for p in parts if p.partition("=")[0] not in preserving
+                 and p != "setparams=chroma_location=unspecified"]
     if not geometric:
         return w, h, w, h
     if len(geometric) != 1:
@@ -174,3 +175,4 @@ async def validate_av1_probe_output(path, runner):
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
+

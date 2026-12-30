@@ -1,0 +1,130 @@
+"""Pixel-exact temporary H.264 stage for the measured 1080p preview.
+
+The compressed intermediate is not trusted just because -qp 0 was requested.
+The filtered source and decoded stage must have identical SHA-256 frame
+hashes and exact normalized timestamps before any comparison uses it.
+"""
+from __future__ import annotations
+
+from fractions import Fraction
+import re
+
+from bot.utils.av1_shared_scout import _FILTER, measured_stage_metadata
+
+MAX_STAGE_HASH_BYTES = 32 * 1024
+MAX_STAGE_BYTES = 384 * 1024**2
+_FRAMES = 120
+_FRAME_BYTES = 1280 * 720 * 3  # 10-bit 4:2:0 stored in 16-bit words
+
+
+def hd_lossless_stage_argv(source, output, source_hash, start):
+    graph = f"[0:V:0]{_FILTER},format=yuv420p10le,split=2[v][pixels]"
+    return [
+        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+        "-threads", "2", "-protocol_whitelist", "file", "-ss", f"{start:.3f}",
+        "-i", str(source), "-filter_complex_threads", "2", "-filter_complex", graph,
+        "-map", "[v]", "-t", "4", "-an", "-sn", "-dn",
+        "-fps_mode", "passthrough", "-enc_time_base", "demux",
+        "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "120",
+        "-pix_fmt", "yuv420p10le", "-threads", "2",
+        "-fs", str(MAX_STAGE_BYTES), str(output),
+        "-map", "[pixels]", "-t", "4", "-an",
+        "-fps_mode", "passthrough", "-enc_time_base", "demux",
+        "-c:v", "rawvideo", "-pix_fmt", "yuv420p10le", "-threads", "1",
+        "-f", "framehash", "-hash", "sha256", "-fs", str(MAX_STAGE_HASH_BYTES), str(source_hash),
+    ]
+
+
+def hd_stage_decode_hash_argv(source, decoded_hash):
+    return [
+        "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+        "-threads", "1", "-protocol_whitelist", "file", "-i", str(source),
+        "-map", "0:V:0", "-an", "-sn", "-dn", "-fps_mode", "passthrough",
+        "-enc_time_base", "demux", "-c:v", "rawvideo", "-pix_fmt", "yuv420p10le",
+        "-threads", "1", "-f", "framehash", "-hash", "sha256",
+        "-fs", str(MAX_STAGE_HASH_BYTES), str(decoded_hash),
+    ]
+
+
+def parse_hd_stage_hash(text):
+    """Validate bounded SHA-256 raw frame rows and 30 fps cadence."""
+    if not isinstance(text, str) or len(text) > MAX_STAGE_HASH_BYTES:
+        raise ValueError("Oversized or invalid HD stage hash")
+    lines = text.splitlines()
+    if lines.count("#hash: SHA256") != 1:
+        raise ValueError("Missing SHA-256 stage witness")
+    for key, expected in (
+        ("#media_type ", "#media_type 0: video"),
+        ("#codec_id ", "#codec_id 0: rawvideo"),
+        ("#dimensions ", "#dimensions 0: 1280x720"),
+        ("#sar ", "#sar 0: 1/1"),
+    ):
+        if [line for line in lines if line.startswith(key)] != [expected]:
+            raise ValueError("Unqualified HD stage witness geometry")
+    timebases = [
+        re.fullmatch(r"#tb 0: ([1-9][0-9]{0,8})/([1-9][0-9]{0,8})", line)
+        for line in lines if line.startswith("#tb ")
+    ]
+    if len(timebases) != 1 or timebases[0] is None:
+        raise ValueError("Invalid HD stage timebase")
+    rate = Fraction(int(timebases[0].group(1)), int(timebases[0].group(2)))
+    points = []
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        fields = [part.strip() for part in line.split(",")]
+        if len(fields) != 6:
+            raise ValueError("Malformed HD stage frame hash")
+        stream, dts, pts, duration, size, digest = fields
+        if (stream != "0" or not re.fullmatch(r"-?[0-9]{1,12}", dts)
+                or not re.fullmatch(r"-?[0-9]{1,12}", pts)
+                or not re.fullmatch(r"[0-9]{1,12}", duration)
+                or size != str(_FRAME_BYTES) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError("Unqualified HD stage frame hash")
+        points.append((int(pts) * rate, digest))
+    if len(points) != _FRAMES:
+        raise ValueError("Incomplete HD stage frame hash")
+    origin = points[0][0]
+    normalized = tuple((pts - origin, digest) for pts, digest in points)
+    if any(abs(pts - Fraction(i, 30)) > Fraction(1, 1000)
+           for i, (pts, _) in enumerate(normalized)):
+        raise ValueError("Unverified HD stage cadence")
+    return normalized
+
+
+def verify_hd_stage_hashes(source_text, decoded_text):
+    """Compare all raw pixel hashes and normalized frame timestamps."""
+    source = parse_hd_stage_hash(source_text)
+    if source != parse_hd_stage_hash(decoded_text):
+        raise ValueError("HD filtered source and decoded stage differ")
+    return tuple(pts for pts, _ in source)
+
+
+def read_stage_hash(path):
+    """Read at most one bounded witness, even if its file grew after stat."""
+    with path.open("rb") as handle:
+        data = handle.read(MAX_STAGE_HASH_BYTES + 1)
+    if len(data) > MAX_STAGE_HASH_BYTES:
+        raise ValueError("Oversized HD stage witness")
+    return data.decode("ascii")
+
+
+
+def measured_hd_stage_source(profile):
+    """Only the independently measured H.264 input family uses this route."""
+    if not isinstance(profile, dict):
+        return False
+    if (profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
+            or profile.get("width") != 1920 or profile.get("height") != 1080
+            or type(profile.get("width")) is not int or type(profile.get("height")) is not int
+            or profile.get("fps") != 30
+            or profile.get("r_frame_rate") != "30/1" or profile.get("avg_frame_rate") != "30/1"
+            or profile.get("rotation") not in (None, 0)
+            or profile.get("is_hdr") or profile.get("interlaced")
+            or not measured_stage_metadata(profile, "left", dims=(1920, 1080),
+                                           codec="h264", pix_fmt="yuv420p")):
+        return False
+    stream = profile["video_streams"][0]
+    disposition = stream.get("disposition")
+    return (stream.get("r_frame_rate") == stream.get("avg_frame_rate") == "30/1"
+            and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)

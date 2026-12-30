@@ -7,8 +7,15 @@ from . import download as facade
 
 def _valid_content_range(value, start, end, total):
     """Require the exact byte interval requested from the same sized resource."""
-    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", str(value or "").strip(), re.IGNORECASE)
-    return bool(match and tuple(map(int, match.groups())) == (start, end, total))
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)", value.strip(), re.IGNORECASE)
+    # Compare normalized decimals; an oversized untrusted header must
+    # not raise during integer conversion or prevent clean fallback.
+    return bool(match and all(
+        (part.lstrip("0") or "0") == str(expected)
+        for part, expected in zip(match.groups(), (start, end, total), strict=True)
+    ))
 
 
 class DirectHTTP:
@@ -377,6 +384,8 @@ class DirectHTTP:
                                                 allow_redirects=False,
                                             ) as retry_resp:
                                                 retry_resp.raise_for_status()
+                                                if retry_resp.status != 200:
+                                                    raise RuntimeError(f"HTTP fallback returned status {retry_resp.status}")
                                                 fb_hdrs = getattr(retry_resp, "headers", None) or {}
                                                 _reject_non_video_ctype(str(fb_hdrs.get("Content-Type") or ""))
                                                 fb_cd = str(fb_hdrs.get("Content-Disposition") or "").strip()
@@ -435,7 +444,7 @@ class DirectHTTP:
                 return SimpleNamespace(
                     is_complete=True,
                     name=facade.os.path.basename(target_path),
-                    total_length=total or done,
+                    total_length=done,
                     files=[SimpleNamespace(path=target_path)],
                     gid=None,
                 )

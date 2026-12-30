@@ -385,3 +385,22 @@ Sequential LP2 paired controls on two existing neutral fixtures, decoder2 and ex
 Every variation's memory peak sits inside or very near the identical-recipe baseline spread; none shows a consistent meaningful saving across both sources. On H264 all three variants were slower. File-backed sampled process RSS stayed near32–33 MiB; most observed RSS is anonymous allocations, not mapped file pages. This does not independently identify exact encoder allocation types or whole-cgroup page cache. Slow45 same-command peak spread 58.2MiB, H26421.2MiB, reinforcing that a single run is insufficient. Reject queue/filter/output-thread changes as a general LP2 optimization.
 
 Current main Dockerfile already sets `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, `MALLOC_MMAP_THRESHOLD_=131072`. The local pinned dynamic executable links glibc (lab Debian 2.41), and previous local traces lacked those environment settings, so the next paired neutral control deliberately replicates those exact allocator variables and compares arena1 vs arena2/no-override on the same lab host. This is not a Docker edit or Railway measurement. Do not infer production memory safety from local allocator results alone.
+
+### Existing production allocator settings explain much of the local peak spread
+
+The pinned FFmpeg is dynamically linked to local glibc 2.41 (Debian lab, not Railway/Fedora itself). Two paired neutral LP2 sequences now explicitly set the three allocator environment variables already in current main Dockerfile, with arena2/arena1 repeated and no-override control last. Every run retains identical compressed video packet fingerprints, selected stream metadata, decoded frame hashes/source PTS and output bytes. No Dockerfile or live environment was changed.
+
+| Source / env | Wall s | Peak KiB | Max sampled anonymous KiB |
+| --- | ---: | ---: | ---: |
+| slow45 Docker arena2 | 23.668 | 315,324 | 272,216 |
+| slow45 arena1 | 23.059 | 314,656 | 266,812 |
+| slow45 Docker arena2 repeat | 23.968 | 314,868 | 264,860 |
+| slow45 arena1 repeat | 21.855 | 315,740 | 260,384 |
+| slow45 no override | 20.946 | 428,484 | 391,484 |
+| H26490 Docker arena2 | 64.577 | 322,680 | 281,404 |
+| H26490 arena1 | 58.930 | 322,680 | 279,836 |
+| H26490 Docker arena2 repeat | 67.883 | 322,388 | 286,288 |
+| H26490 arena1 repeat | 65.866 | 322,828 | 279,496 |
+| H26490 no override | 59.244 | 438,720 | 400,776 |
+
+The existing Docker environment reduced local LP2 process peak roughly 26.5% on both controls and dramatically tightened observed repeat spread (<0.5MiB for arena2). It also had a wall-time cost relative to the separate no-override runs; these are sequential non-randomized lab measurements, not production timing guarantees. Arena1 versus existing arena2 did not materially reduce peaks and timing varied; no reason to change Docker. Most reduction appears in anonymous RSS. This supports retaining the already-configured allocator variables and **matching them in subsequent local comparisons**. Earlier no-override LP2 tests remain legitimate local observations but should not be interpreted as actual deployed-process estimates. Whole-container headroom/page-cache/other workers and different deployment libc build remain unmeasured here. Next repeat LP1 and LP2 together under those exact existing environment variables; no new runtime floor or feature activation.

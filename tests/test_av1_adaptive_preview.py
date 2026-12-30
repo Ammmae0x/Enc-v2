@@ -366,15 +366,14 @@ def direct_profile(**changes):
 def test_direct_preview_scope():
     p = direct_profile()
     recipe = preview.preview_recipe(p)
-    assert preview._direct_preview_source(p, recipe, 0, 60, False)
-    assert not preview._direct_preview_source(p, recipe, 0, 60, True)
-    assert not preview._direct_preview_source(p, recipe, 1, 60, False)
-    assert not preview._direct_preview_source(p, recipe, 0, 44, False)
+    assert preview._direct_preview_source(p, recipe, 0, 60)
+    assert not preview._direct_preview_source(p, recipe, 1, 60)
+    assert not preview._direct_preview_source(p, recipe, 0, 44)
     for changed in (dict(p, format={"start_time": "1"}),
                     dict(p, video_streams=[]),
                     dict(p, video_streams=[{"field_order": "unknown", "sample_aspect_ratio": "1:1"}]),
                     dict(p, pix_fmt="yuv420p"), dict(p, width=854, height=480)):
-        assert not preview._direct_preview_source(changed, recipe, 0, 60, False)
+        assert not preview._direct_preview_source(changed, recipe, 0, 60)
 
 
 @pytest.mark.asyncio
@@ -431,4 +430,40 @@ async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_pat
             assert cmd[cmd.index("-ss") + 1] == "9"
             assert cmd[cmd.index("-i") + 1] == str(source)
             assert cmd[cmd.index("-t") + 1] == "4"
+    assert not list(workspace.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct_fails", [False, True])
+async def test_full_preview_passes_same_direct_window_to_full_metrics(monkeypatch, tmp_path, direct_fails):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    p = direct_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    async def bounded(argv, *_args, **_kwargs):
+        out = Path(argv[-1])
+        out.write_bytes(b"x" * (9 if out.name == "candidate.mkv" else 10))
+        return "", 1.0 if out.name == "candidate.mkv" else 2.0
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    async def witness(path, *_args, **kwargs):
+        if path == source and direct_fails:
+            raise RuntimeError("bad witness")
+        return p, (0, 1, 2)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full = AsyncMock(return_value={"status": "rejected", "weak_frames": 1})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p), full=True)
+    assert report["reason"] == "local_full_quality"
+    assert report["findings"][0]["direct_source"] is not direct_fails
+    expected = None if direct_fails else 9
+    assert scout.await_args.kwargs["source_window_offset"] == expected
+    assert full.await_args.kwargs["window_offset"] == expected
     assert not list(workspace.iterdir())

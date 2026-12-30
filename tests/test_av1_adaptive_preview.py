@@ -1,5 +1,6 @@
 """Report-only adaptive preview: conservative qualification and cleanup."""
 import asyncio
+import json
 from decimal import Decimal
 from pathlib import Path
 import shutil
@@ -247,3 +248,48 @@ async def test_real_fractional_cadence_witness(monkeypatch, tmp_path, irregular)
         _, pts = await preview._sample_witness(sample, AsyncMock(), 60, cadence_rate=(60000, 1001))
         assert len(pts) == 240
         assert all(abs(p - Decimal(i) * 1001 / 60000) <= Decimal(".001") for i, p in enumerate(pts))
+
+
+def packet_rows(offset, fps, size=100):
+    return [{"pts_time": str(Decimal(offset) + Decimal(i) / fps), "size": str(size)}
+            for i in range(4 * fps)]
+
+
+def test_packet_proxy_checks_complete_regular_window():
+    rows = packet_rows(22, 24)
+    assert preview._packet_window_bytes(json.dumps({"packets": rows[::-1]}), 22, 24) == 9600
+    with pytest.raises(ValueError, match="Incomplete"):
+        preview._packet_window_bytes(json.dumps({"packets": rows[:-1]}), 22, 24)
+    changed = list(rows)
+    changed[1] = dict(changed[0])
+    with pytest.raises(ValueError, match="cadence"):
+        preview._packet_window_bytes(json.dumps({"packets": changed}), 22, 24)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", [False, True])
+async def test_packet_proxy_orders_existing_offsets_or_falls_back(monkeypatch, invalid):
+    offsets = [6, 22, 38]
+    calls = []
+    async def bounded(argv, *_args, **kwargs):
+        interval = argv[argv.index("-read_intervals") + 1]
+        offset = int(interval.split("%")[0])
+        calls.append(offset)
+        assert kwargs["timeout"] == 2 and kwargs["max_stdout"] == 131072
+        assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+        rows = packet_rows(offset, 24, {6: 100, 22: 20, 38: 101}[offset])
+        if invalid and offset == 22:
+            rows.pop()
+        return json.dumps({"packets": rows}), .02
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    recipe = preview.preview_recipe(profile())
+    result = await preview._order_preview_offsets(
+        "sample", offsets, recipe, {"format": {"start_time": "0.000000"}}, 0, 45, AsyncMock(),
+    )
+    assert result == (offsets if invalid else [22, 38, 6])
+    assert calls == ([6, 22] if invalid else offsets)
+    calls.clear()
+    assert await preview._order_preview_offsets(
+        "sample", offsets, recipe, {"format": {"start_time": "1.000000"}}, 1, 45, AsyncMock(),
+    ) == offsets
+    assert not calls

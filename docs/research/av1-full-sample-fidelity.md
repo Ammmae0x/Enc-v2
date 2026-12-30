@@ -42,3 +42,5 @@ This is **sample evidence only**. Even all sampled windows passing
 cannot prove unseen frames are equal in quality, cannot silently apply a
 preset, and cannot admit a production codec. The standard fast preview
 does not incur this optional additional metric cost.
+
+See also: [preview deadline includes media-slot wait](av1-preview-queue-deadline.md).

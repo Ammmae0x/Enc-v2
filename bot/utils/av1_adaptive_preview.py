@@ -81,7 +81,7 @@ def preview_recipe(profile):
             return None
         cadence_rate = (fps * 1000, 1001)
     if (prefiltered and (fps not in (25, 30) or cadence_rate not in (None, (30000, 1001)))
-            or (shape == (406, 720) and fps != 30)):
+            or (shape == (406, 720) and fps not in (25, 30))):
         return None
     if profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le" and fps == 24:
         q = 36
@@ -97,6 +97,10 @@ def preview_recipe(profile):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
     if prefiltered and measured_hd_stage_source(profile):
         recipe["verified_h264_stage"] = True
+    # Portrait 25 fps is newly qualified only for this exact, independently
+    # witnessed stage family; never broaden it to the generic FFV1 route.
+    if shape == (406, 720) and fps == 25 and not recipe.get("verified_h264_stage"):
+        return None
     return recipe
 
 
@@ -413,6 +417,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         if recipe.get("verified_h264_stage") and (
                 video_start != 0 or not isinstance(fmt, dict)
                 or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
+            if _preview_source_shape(profile)[0] == (406, 720) and recipe["fps"] == 25:
+                return result("inconclusive", "unmatched_source")
             recipe.pop("verified_h264_stage", None)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:

@@ -179,10 +179,10 @@ def test_portrait_stage_frame_hash_requires_exact_geometry_sar_and_raw_bytes():
         with pytest.raises(ValueError):
             verify_hd_stage_hashes(text, changed, dims=(406, 720))
     with pytest.raises(ValueError, match="Unmeasured HD stage geometry"):
-        hd_lossless_stage_argv("source", "stage", "hash", 4, fps=25, dims=(406, 720))
+        hd_lossless_stage_argv("source", "stage", "hash", 4, fps=25, dims=(404, 720))
 
 
-def test_portrait_source_eligibility_requires_measured_30_and_square_pixels():
+def test_portrait_source_eligibility_requires_measured_clock_and_square_pixels():
     p = measured_source()
     p.update(width=1080, height=1920)
     p["video_streams"][0].update(width=1080, height=1920)
@@ -198,7 +198,13 @@ def test_portrait_source_eligibility_requires_measured_30_and_square_pixels():
     p["video_streams"][0]["avg_frame_rate"] = "30/1"
     assert not measured_hd_stage_source(p)
     p.update(fps=25, r_frame_rate="25/1", avg_frame_rate="25/1")
+    assert not measured_hd_stage_source(p)
     p["video_streams"][0].update(r_frame_rate="25/1", avg_frame_rate="25/1")
+    assert measured_hd_stage_source(p)
+    p["video_streams"][0]["avg_frame_rate"] = "30/1"
+    assert not measured_hd_stage_source(p)
+    p.update(fps=24, r_frame_rate="24/1", avg_frame_rate="24/1")
+    p["video_streams"][0].update(r_frame_rate="24/1", avg_frame_rate="24/1")
     assert not measured_hd_stage_source(p)
 
 
@@ -216,3 +222,19 @@ def test_fractional_portrait_stage_requires_exact_120_hashes_and_geometry():
     for wrong in (portrait(framehash()), shifted.replace("405/406", "1/1"), "\n".join(shifted.splitlines()[:-1])):
         with pytest.raises(ValueError):
             verify_hd_stage_hashes(original, wrong, fps=30, cadence_rate=rate, dims=(406, 720))
+
+
+def test_integer_25_portrait_stage_requires_exact_100_rows_and_geometry():
+    def portrait(text):
+        return (text.replace("1280x720", "406x720").replace("#sar 0: 1/1", "#sar 0: 405/406")
+                .replace("2764800", str(406 * 720 * 3)))
+    original = portrait(framehash(fps=25))
+    shifted = portrait(framehash(fps=25, pts_offset=200))
+    witness = verify_hd_stage_hashes(original, shifted, fps=25, dims=(406, 720))
+    assert len(witness) == 100 and witness[1] == Fraction(1, 25)
+    argv = hd_lossless_stage_argv("source", "stage", "hash", 4, fps=25, dims=(406, 720))
+    assert argv[argv.index("-g") + 1] == "100"
+    for bad in (portrait(framehash(fps=30)), shifted.replace("405/406", "1/1"),
+                "\n".join(shifted.splitlines()[:-1]), portrait(framehash(fps=25, altered=15))):
+        with pytest.raises(ValueError):
+            verify_hd_stage_hashes(original, bad, fps=25, dims=(406, 720))

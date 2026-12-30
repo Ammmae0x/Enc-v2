@@ -175,9 +175,9 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
     return sorted(offsets, key=lambda offset: -abs(values[offset] - median))
 
 
-def _direct_preview_source(profile, recipe, video_start, duration, full):
+def _direct_preview_source(profile, recipe, video_start, duration):
     fmt = profile.get("format")
-    return (not full and duration >= 45 and video_start == 0
+    return (duration >= 45 and video_start == 0
             and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
             and recipe["fps"] == 24 and recipe["cadence_rate"] is None
@@ -290,9 +290,10 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         raise RuntimeError("Adaptive AV1 preview sample witness failed") from exc
 
 
-async def _full_quality_window(source, reference, candidate, scratch, recipe, runner):
+async def _full_quality_window(source, reference, candidate, scratch, recipe, runner, *, window_offset=None):
     async def metrics(path, is_candidate):
-        argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate)
+        argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate,
+                             source_window_offset=window_offset)
         await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
         stats = scratch / ("candidate-vmaf.json" if is_candidate else "reference-vmaf.json")
         def read():
@@ -382,7 +383,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     ref = scratch / "reference.mkv"
                     cand = scratch / "candidate.mkv"
                     direct_offset = None
-                    if _direct_preview_source(profile, recipe, video_start, duration, full):
+                    if _direct_preview_source(profile, recipe, video_start, duration):
                         try:
                             sp, source_pts = await _sample_witness(path, runner, recipe["fps"], window_offset=relative)
                             if direct_source_shape(sp):
@@ -442,7 +443,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         if on_status:
                             await on_status(f"Evaluating full fidelity window {index}/3…")
                         try:
-                            full_result = await _full_quality_window(src, ref, cand, scratch, recipe, runner)
+                            full_result = await _full_quality_window(
+                                src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
                         except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
                             return result("inconclusive", "full_quality_unavailable")
                         row["full_quality"] = full_result

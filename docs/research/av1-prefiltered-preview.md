@@ -42,3 +42,5 @@ and cannot admit a codec. Continue to demand full fidelity evidence and
 retain x265 fallback.
 
 See also: [measured portrait 1080×1920 preview, exact aspect and packet equivalence](av1-portrait-adaptive-preview.md).
+
+See also: [wide source holdout where prefilter did not pay off](av1-wide-source-holdout.md).

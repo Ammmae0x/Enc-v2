@@ -31,7 +31,27 @@ class GateTests(unittest.TestCase):
         self.assertEqual(summarize([0],[replace(example(),candidate_encode_seconds=10.0)],24)['reason'],'sample_encode_time')
 
     def test_local_bytes_growth_allowed_if_aggregate_smaller(self):
-        self.assertEqual(summarize([0,4],[replace(example(),candidate_bytes=1040),example(4)],24)['status'],'sampled_thresholds_passed_not_admitted')
+        result = summarize([0,4],[replace(example(),candidate_bytes=1040),example(4)],24)
+        self.assertEqual(result['status'],'sampled_thresholds_passed_not_admitted')
+        self.assertEqual(result['local_size_growth_offsets'], [0])
+        self.assertTrue(result['findings'][0]['sample_bytes_grew'])
+
+    def test_overlapping_windows_and_optimistic_cost_explicit(self):
+        result = summarize([0,2,3],[example(),example(2),example(3)],24)
+        self.assertEqual(result['sampled_seconds'], 12)
+        self.assertEqual(result['unique_coverage_seconds'], 7)
+        self.assertEqual(result['overlap_seconds'], 5)
+        self.assertEqual(result['optimistic_encode_only_break_even_seconds'], 108.0)
+        self.assertEqual(result['status'],'sampled_thresholds_passed_not_admitted')
+
+    def test_non_boolean_witness_and_timing_are_rejected(self):
+        for sample in (replace(example(), reference_pts_ok="false"),
+                       replace(example(), candidate_pts_ok=1),
+                       replace(example(), reference_encode_seconds=True),
+                       replace(example(), candidate_encode_seconds="8"),
+                       replace(example(), source_pts=(0,) * 96)):
+            with self.subTest(sample=sample), self.assertRaises(ValueError):
+                evaluate_sample(sample,24)
 
     def test_wrong_witness_and_cadence(self):
         for s in (replace(example(),candidate_pts_ok=False),replace(example(),source_pts=example().source_pts[:-1]),replace(example(),source_pts=(Decimal(0),)*96)):

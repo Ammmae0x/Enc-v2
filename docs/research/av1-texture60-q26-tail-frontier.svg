@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1335" viewBox="0 0 1500 1335">
+<rect width="100%" height="100%" fill="#f5f7fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#17263d}.title{font-size:30px;font-weight:700}.subtitle{font-size:16px;fill:#536582}.head{font-size:16px;font-weight:700}.label{font-size:15px;font-weight:600}.value{font-size:16px;font-weight:600}.small{font-size:13px;fill:#536582}</style>
+<text x="34" y="46" class="title">High-texture AV1: a large average gain can hide weak frames</text>
+<text x="34" y="76" class="subtitle">Exact synthetic 16s source · native 720p60 · compared with x265 Q26 LA14 FT2 · 4s windows</text>
+<rect x="24" y="99" width="1452" height="1185" rx="14" fill="#fff" stroke="#d8e0ec"/>
+<text x="45" y="135" class="head">Window / candidate</text>
+<text x="520" y="135" class="head">Size Δ</text>
+<text x="715" y="135" class="head">Original VMAF Δ</text>
+<text x="960" y="135" class="head">Weak V0 / V1</text>
+<text x="1140" y="135" class="head">Worst CAMBI Δ</text>
+<text x="1320" y="135" class="head">Encode</text>
+<rect x="34" y="155" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="178" class="label">7s · P4-Q39-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="199" class="small" style="fill:#b42318">Reject size · 0 weak / 0 negative observations</text>
+<text x="520" y="179" class="value">+5.888%</text><text x="520" y="201" class="small">6,468,501 B</text>
+<text x="715" y="182" class="value">+10.263 / +9.249</text>
+<text x="960" y="182" class="value">0 / 0</text>
+<text x="1140" y="182" class="value">+0.000000</text>
+<text x="1320" y="182" class="value">92.18s</text>
+<rect x="34" y="230" width="1432" height="62" rx="8" fill="#f0fdf4"/>
+<text x="46" y="253" class="label">7s · P4-Q40.5-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="274" class="small" style="fill:#087a4e">Strict sampled pass · 0 weak / 0 negative observations</text>
+<text x="520" y="254" class="value">-6.252%</text><text x="520" y="276" class="small">5,726,930 B</text>
+<text x="715" y="257" class="value">+8.969 / +7.501</text>
+<text x="960" y="257" class="value">0 / 0</text>
+<text x="1140" y="257" class="value">+0.000000</text>
+<text x="1320" y="257" class="value">99.93s</text>
+<rect x="34" y="305" width="1432" height="62" rx="8" fill="#f0fdf4"/>
+<text x="46" y="328" class="label">7s · P4-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="349" class="small" style="fill:#087a4e">Strict sampled pass · 0 weak / 0 negative observations</text>
+<text x="520" y="329" class="value">-9.358%</text><text x="520" y="351" class="small">5,537,139 B</text>
+<text x="715" y="332" class="value">+8.532 / +6.878</text>
+<text x="960" y="332" class="value">0 / 0</text>
+<text x="1140" y="332" class="value">+0.000000</text>
+<text x="1320" y="332" class="value">101.17s</text>
+<rect x="34" y="380" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="403" class="label">1s · P4-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="424" class="small" style="fill:#b42318">Reject fidelity · 5 weak / 0 negative observations</text>
+<text x="520" y="404" class="value">-0.388%</text><text x="520" y="426" class="small">11,320,487 B</text>
+<text x="715" y="407" class="value">+10.117 / +7.519</text>
+<text x="960" y="407" class="value">0 / 3</text>
+<text x="1140" y="407" class="value">+0.000000</text>
+<text x="1320" y="407" class="value">111.38s</text>
+<rect x="34" y="455" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="478" class="label">11s · P4-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="499" class="small" style="fill:#b42318">Reject fidelity · 2 weak / 0 negative observations</text>
+<text x="520" y="479" class="value">-7.315%</text><text x="520" y="501" class="small">4,237,826 B</text>
+<text x="715" y="482" class="value">+7.478 / +5.601</text>
+<text x="960" y="482" class="value">0 / 1</text>
+<text x="1140" y="482" class="value">+0.000000</text>
+<text x="1320" y="482" class="value">87.99s</text>
+<rect x="34" y="530" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="553" class="label">1s · P4-Q40.75-T1-QPC3-TF0-H2-G4</text>
+<text x="46" y="574" class="small" style="fill:#b42318">Reject fidelity · 3 weak / 12 negative observations</text>
+<text x="520" y="554" class="value">-0.120%</text><text x="520" y="576" class="small">11,350,907 B</text>
+<text x="715" y="557" class="value">+11.056 / +7.210</text>
+<text x="960" y="557" class="value">0 / 2</text>
+<text x="1140" y="557" class="value">+0.000000</text>
+<text x="1320" y="557" class="value">108.88s</text>
+<rect x="34" y="605" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="628" class="label">1s · P3-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="649" class="small" style="fill:#b42318">Reject local &gt;120s · 0 weak / 0 negative observations</text>
+<text x="520" y="629" class="value">-7.906%</text><text x="520" y="651" class="small">10,466,136 B</text>
+<text x="715" y="632" class="value">+10.330 / +7.426</text>
+<text x="960" y="632" class="value">0 / 0</text>
+<text x="1140" y="632" class="value">+0.000000</text>
+<text x="1320" y="632" class="value">158.28s</text>
+<rect x="34" y="680" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="703" class="label">1s · P4-Q41-T0-QPC3-TF0-H3-G4</text>
+<text x="46" y="724" class="small" style="fill:#b42318">Reject size · 0 weak / 0 negative observations</text>
+<text x="520" y="704" class="value">+0.344%</text><text x="520" y="726" class="small">11,403,672 B</text>
+<text x="715" y="707" class="value">+9.701 / +7.432</text>
+<text x="960" y="707" class="value">0 / 0</text>
+<text x="1140" y="707" class="value">+0.000000</text>
+<text x="1320" y="707" class="value">101.84s</text>
+<rect x="34" y="755" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="778" class="label">1s · P4-Q41-T0-QPC1-TF0-H2-G4</text>
+<text x="46" y="799" class="small" style="fill:#b42318">Reject size, local &gt;120s · 0 weak / 0 negative observations</text>
+<text x="520" y="779" class="value">+5.377%</text><text x="520" y="801" class="small">11,975,711 B</text>
+<text x="715" y="782" class="value">+12.026 / +9.542</text>
+<text x="960" y="782" class="value">0 / 0</text>
+<text x="1140" y="782" class="value">+0.000000</text>
+<text x="1320" y="782" class="value">127.17s</text>
+<rect x="34" y="830" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="853" class="label">1s · P4-Q41.25-T0-QPC3-TF0-H3-G4</text>
+<text x="46" y="874" class="small" style="fill:#b42318">Reject fidelity · 4 weak / 0 negative observations</text>
+<text x="520" y="854" class="value">-0.930%</text><text x="520" y="876" class="small">11,258,906 B</text>
+<text x="715" y="857" class="value">+9.281 / +7.026</text>
+<text x="960" y="857" class="value">0 / 2</text>
+<text x="1140" y="857" class="value">+0.000000</text>
+<text x="1320" y="857" class="value">101.36s</text>
+<rect x="34" y="905" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="928" class="label">1s · P4-Q41.5-T0-QPC3-TF0-H3-G4</text>
+<text x="46" y="949" class="small" style="fill:#b42318">Reject fidelity · 4 weak / 0 negative observations</text>
+<text x="520" y="929" class="value">-2.804%</text><text x="520" y="951" class="small">11,045,940 B</text>
+<text x="715" y="932" class="value">+9.320 / +6.987</text>
+<text x="960" y="932" class="value">0 / 2</text>
+<text x="1140" y="932" class="value">+0.000000</text>
+<text x="1320" y="932" class="value">99.11s</text>
+<rect x="34" y="980" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="1003" class="label">7s · P3-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="1024" class="small" style="fill:#b42318">Reject local &gt;120s · 0 weak / 0 negative observations</text>
+<text x="520" y="1004" class="value">-36.716%</text><text x="520" y="1026" class="small">3,865,887 B</text>
+<text x="715" y="1007" class="value">+9.173 / +6.722</text>
+<text x="960" y="1007" class="value">0 / 0</text>
+<text x="1140" y="1007" class="value">+0.000000</text>
+<text x="1320" y="1007" class="value">144.49s</text>
+<rect x="34" y="1055" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="1078" class="label">11s · P3-Q41-T0-QPC3-TF0-H2-G4</text>
+<text x="46" y="1099" class="small" style="fill:#b42318">Reject fidelity, local &gt;120s · 6 weak / 0 negative observations</text>
+<text x="520" y="1079" class="value">-32.831%</text><text x="520" y="1101" class="small">3,071,175 B</text>
+<text x="715" y="1082" class="value">+7.976 / +5.236</text>
+<text x="960" y="1082" class="value">0 / 3</text>
+<text x="1140" y="1082" class="value">+0.000000</text>
+<text x="1320" y="1082" class="value">131.65s</text>
+<rect x="34" y="1130" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="1153" class="label">1s · P4-Q41-T0-QPC3-TF0-H3-G2</text>
+<text x="46" y="1174" class="small" style="fill:#b42318">Reject size · 0 weak / 0 negative observations</text>
+<text x="520" y="1154" class="value">+0.344%</text><text x="520" y="1176" class="small">11,403,672 B</text>
+<text x="715" y="1157" class="value">+9.702 / +7.368</text>
+<text x="960" y="1157" class="value">0 / 0</text>
+<text x="1140" y="1157" class="value">+0.000000</text>
+<text x="1320" y="1157" class="value">100.45s</text>
+<rect x="34" y="1205" width="1432" height="62" rx="8" fill="#fff5f4"/>
+<text x="46" y="1228" class="label">1s · P4-Q41-T0-QPC3-TF0-H3-G0</text>
+<text x="46" y="1249" class="small" style="fill:#b42318">Reject size · 0 weak / 0 negative observations</text>
+<text x="520" y="1229" class="value">+0.138%</text><text x="520" y="1251" class="small">11,380,273 B</text>
+<text x="715" y="1232" class="value">+9.702 / +7.368</text>
+<text x="960" y="1232" class="value">0 / 0</text>
+<text x="1140" y="1232" class="value">+0.000000</text>
+<text x="1320" y="1232" class="value">75.72s</text>
+<text x="35" y="1316" class="small">Reject when any local quality/size or resource check fails. No candidate is a preset recommendation or proof of full-video fidelity.</text></svg>

@@ -3579,3 +3579,159 @@ async def test_quality_first_h264_ref28_60_size_retry_first_window_only(
             assert report["findings"][0]["size_retry"]["replacement_crf"] == alternate
     assert not list(workspace.iterdir())
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault,expected", [
+    (None, "quality_size_sample_only"),
+    ("negative_window", "quality_size_sample_only"),
+    ("secondary_weak", "quality_size_sample_only"),
+    ("retry_size", "sample_size"),
+    ("retry_quality", "local_full_quality"),
+    ("retry_original", "local_original_detail"),
+    ("retry_banding", "local_original_banding"),
+    ("first_original", "local_original_detail"),
+    ("first_banding", "local_original_banding"),
+    ("first_psnr", "local_psnr"),
+    ("malformed", "local_full_quality"),
+    ("later_quality", "local_full_quality"),
+    ("size_then_quality", "local_full_quality"),
+    ("memory", "memory_headroom"),
+    ("retry_deadline", "preview_deadline"),
+    ("stage_changed", "stage_verification"),
+    ("reference_changed", "reference_changed"),
+    ("candidate_changed", "candidate_changed"),
+    ("source_changed", "source_changed"),
+])
+async def test_quality_first_h264_ref28_60_filtered_retry_is_single_bounded_recipe(
+    monkeypatch, tmp_path, fault, expected,
+):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    source = _native720_hevc8_integer30()
+    source["vcodec"] = source["video_streams"][0]["codec_name"] = "h264"
+    source["fps"] = 60
+    source["r_frame_rate"] = source["avg_frame_rate"] = "60/1"
+    source["video_streams"][0]["r_frame_rate"] = source["video_streams"][0]["avg_frame_rate"] = "60/1"
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    source.update(tags)
+    source["video_streams"][0].update(tags)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    candidate_crfs = []
+    reference_paths = []
+    stage_paths = []
+    budgets = []
+    base_budget = preview._preview_budget_seconds
+
+    def tracked_budget(recipe, **kwargs):
+        value = base_budget(recipe, **kwargs)
+        budgets.append(value)
+        return value
+
+    monkeypatch.setattr(preview, "_preview_budget_seconds", tracked_budget)
+
+    async def bounded(argv, *_args, **kwargs):
+        path = Path(argv[-1])
+        size = 10
+        if path.name == "source.mkv":
+            stage_paths.append(path)
+        elif path.name == "reference.mkv":
+            reference_paths.append(path)
+        elif path.name == "candidate.mkv":
+            params = argv[argv.index("-svtav1-params") + 1]
+            q = float(params.split(":", 1)[0].split("=")[1])
+            candidate_crfs.append(q)
+            p = int(argv[argv.index("-preset") + 1])
+            assert (p, kwargs["timeout"]) == {41: (4, 90), 34.75: (2, 90), 40.5: (3, 150)}[q]
+            if fault == "memory" and q == 34.75:
+                raise preview.ProbeHeadroomError("controlled memory denial")
+            if fault == "retry_deadline" and q == 34.75:
+                raise TimeoutError("controlled retry deadline")
+            size = 11 if ((fault == "size_then_quality" and q == 41)
+                          or (fault == "retry_size" and q == 34.75)) else 9
+        path.write_bytes(b"x" * size)
+        return "", 3.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "rejected" if fault == "first_psnr" else "full_evidence_required"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+
+    attempts = 0
+    filtered_loss = {"status": "rejected", "weak_frames": 1, "negative_second_windows": {"vmaf": 1}}
+    original_loss = {"status": "rejected", "original_detail": {"status": "rejected", "weak_frames": 1}}
+    banding_loss = {"status": "rejected", "original_detail": {
+        "status": "rejected", "five_metric_status": "full_sample_passed", "banding": {"status": "rejected"}}}
+
+    async def fidelity(src, ref, cand, *_args, **_kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if fault == "later_quality":
+                return {"status": "full_sample_passed"}
+            if fault == "first_original":
+                return original_loss
+            if fault == "first_banding":
+                return banding_loss
+            if fault == "malformed":
+                return {"status": "rejected", "weak_frames": None, "negative_second_windows": "bad"}
+            if fault == "negative_window":
+                return {"status": "rejected", "weak_frames": 0, "negative_second_windows": {"vmaf_v1": 1}}
+            if fault == "secondary_weak":
+                return {"status": "rejected", "weak_frames": 0, "secondary_vmaf": {"weak_frames": 1}}
+            if fault in ("stage_changed", "reference_changed", "candidate_changed", "source_changed"):
+                changed = {"stage_changed": src, "reference_changed": ref,
+                           "candidate_changed": cand, "source_changed": source_path}[fault]
+                Path(changed).write_bytes(b"changed longer content")
+            return filtered_loss
+        if fault in ("later_quality", "retry_quality"):
+            return filtered_loss
+        if fault == "retry_original":
+            return original_loss
+        if fault == "retry_banding":
+            return banding_loss
+        return {"status": "full_sample_passed", "weak_frames": 0}
+
+    monkeypatch.setattr(preview, "_full_quality_window", fidelity)
+    report = await preview.run_av1_adaptive_preview(
+        source_path, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        reference_crf=28, quality_first=True,
+    )
+    assert report["reason"] == expected
+    assert not list(workspace.iterdir())
+    did_retry = fault in (None, "negative_window", "secondary_weak", "retry_size",
+                          "retry_quality", "retry_original", "retry_banding", "memory", "retry_deadline")
+    if fault == "size_then_quality":
+        assert candidate_crfs == [41, 40.5]
+        assert 600 not in budgets and report["budget_seconds"] == 780
+        assert "discarded_quality_retry" not in report
+    elif did_retry:
+        assert candidate_crfs[:2] == [41, 34.75]
+        assert all(q == 34.75 for q in candidate_crfs[1:])
+        assert report["recipe"]["quality_first_native720_h264_ref28_60_quality_retry"] is True
+        assert not report["recipe"].get("quality_first_native720_h264_ref28_60_size_retry")
+        assert report["budget_seconds"] == 600 and budgets.count(600) == 1
+        retry = report["discarded_quality_retry"]
+        assert (retry["offset"], retry["crf"], retry["replacement_crf"]) == (9, 41, 34.75)
+        assert retry["filtered_quality"]["status"] == "rejected"
+        assert all(row.get("size_retry") is None for row in report["findings"])
+        if expected == "quality_size_sample_only":
+            assert report["status"] == "quality_size_sample_evidence"
+            assert len(stage_paths) == len(reference_paths) == len(report["findings"]) == 3
+            assert candidate_crfs == [41, 34.75, 34.75, 34.75]
+            assert attempts == 4 and scout.await_count == 4
+            assert all(row["candidate_bytes"] == 9 for row in report["findings"])
+            assert "one P2 CRF34.75 quality retry" in preview.format_av1_adaptive_preview(report)
+        else:
+            assert len(stage_paths) == len(reference_paths) == 1
+    else:
+        assert all(q == 41 for q in candidate_crfs)
+        assert len(candidate_crfs) == (2 if fault == "later_quality" else 1)
+        assert report["budget_seconds"] == 420 and 600 not in budgets
+        assert "discarded_quality_retry" not in report

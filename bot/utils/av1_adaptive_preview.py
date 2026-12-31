@@ -46,10 +46,14 @@ _NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS = 540
 _NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS = 120
 _NATIVE720_H264_REF28_60_SIZE_RETRY_TIMEOUT_SECONDS = 150
 _NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS = 780
+_NATIVE720_H264_REF28_60_QUALITY_RETRY_BUDGET_SECONDS = 600
 
 
 def _preview_budget_seconds(recipe, *, full, quality_first):
     """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref28_60_quality_retry") is True):
+        return _NATIVE720_H264_REF28_60_QUALITY_RETRY_BUDGET_SECONDS
     if (full is True and quality_first is True
             and recipe.get("quality_first_native720_h264_ref28_60_size_retry") is True):
         return _NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS
@@ -698,6 +702,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         probe_profile = probe_media_profile
     started = time.monotonic()
     findings = []
+    discarded_quality_retry = None
     recipe = None
     packet_ordered = False
     budget = _preview_budget_seconds({}, full=bool(full), quality_first=quality_first)
@@ -719,10 +724,14 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         return result("inconclusive", "source_changed")
 
     def result(status, reason):
-        return {"status": status, "reason": reason, "recipe": recipe,
-                "findings": findings, "probe_wall_seconds": time.monotonic() - started,
-                "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first,
-                "budget_seconds": budget}
+        report = {"status": status, "reason": reason, "recipe": recipe,
+                  "findings": findings, "probe_wall_seconds": time.monotonic() - started,
+                  "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first,
+                  "budget_seconds": budget}
+        if discarded_quality_retry is not None and reason not in (
+                "source_changed", "reference_changed", "candidate_changed", "stage_verification"):
+            report["discarded_quality_retry"] = discarded_quality_retry
+        return report
 
     def net_projection(duration):
         # The minimum observed saving cannot rise as more samples arrive;
@@ -887,6 +896,20 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     if (not _profile_stream_consistent(sp) or _shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
+                    # Pin the staged input across a possible first-window fidelity retry.
+                    retry_stage_identity = None
+                    if (quality_first and full is True and index == 1 and direct_offset is None
+                            and recipe.get("quality_first_native720_h264_ref28_60") is True):
+                        retry_stage_identity = await file_io(_source_identity, src)
+
+                    async def retry_stage_unchanged():
+                        if retry_stage_identity is None:
+                            return True
+                        try:
+                            return await file_io(_source_identity, src) == retry_stage_identity
+                        except OSError:
+                            return False
+
                     _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False, window_offset=direct_offset), runner)
                     # Do not allocate a candidate encoder if reference sampling
                     # or its admission probe raced a change to the original.
@@ -919,6 +942,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return result("inconclusive", "stage_verification")
                     size_retry = None
                     while True:
+                        if not await retry_stage_unchanged():
+                            return result("inconclusive", "stage_verification")
                         av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
                         if not await source_unchanged():
                             return source_changed_result()
@@ -1037,82 +1062,134 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                 return source_changed_result()
                             recipe = dict(recipe, av1_crf=41)
                             continue
-                        break
-                    row = {"offset": relative, "reference_bytes": ref_size, "candidate_bytes": cand_size,
-                           "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time,
-                           "direct_source": direct_offset is not None}
-                    if size_retry is not None:
-                        row["size_retry"] = size_retry
-                    findings.append(row)
-                    if cand_size > ref_size:
-                        return result("rejected", "sample_size")
-                    if not quality_first and cand_time >= ref_time:
-                        return result("rejected", "sample_speed")
-                    if rejected := unprofitable(duration):
-                        return rejected
-                    try:
-                        verdict = await run_shared_psnr_scout(
-                            src, ref, cand, work_dir=scratch, source_profile=sp,
-                            reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
-                            source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
-                            prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
-                            source_window_offset=direct_offset,
-                            **({"verified_h264_stage": True} if recipe.get("verified_h264_stage") else {}),
-                        )
-                    except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
-                        if not await source_unchanged():
-                            return source_changed_result()
-                        if changed := await file_io(changed_sample):
-                            findings.pop()
-                            return result("inconclusive", changed)
-                        raise
-                    if not await source_unchanged():
-                        return source_changed_result()
-                    if changed := await file_io(changed_sample):
-                        findings.pop()
-                        return result("inconclusive", changed)
-                    row["scout"] = verdict
-                    if verdict["status"] == "rejected":
-                        return result("rejected", "local_psnr")
-                    if verdict["status"] != "full_evidence_required":
-                        return result("inconclusive", "preview_unavailable")
-                    if rejected := unprofitable(duration):
-                        return rejected
-                    if full:
-                        if on_status:
-                            await on_status(f"Evaluating full fidelity window {index}/3…")
-                        if not await source_unchanged():
-                            return source_changed_result()
-                        if changed := await file_io(changed_sample):
-                            findings.pop()
-                            return result("inconclusive", changed)
+                        row = {"offset": relative, "reference_bytes": ref_size, "candidate_bytes": cand_size,
+                               "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time,
+                               "direct_source": direct_offset is not None}
+                        if size_retry is not None:
+                            row["size_retry"] = size_retry
+                        findings.append(row)
+                        if cand_size > ref_size:
+                            return result("rejected", "sample_size")
+                        if not quality_first and cand_time >= ref_time:
+                            return result("rejected", "sample_speed")
+                        if rejected := unprofitable(duration):
+                            return rejected
                         try:
-                            full_result = await _full_quality_window(
-                                src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
-                        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+                            verdict = await run_shared_psnr_scout(
+                                src, ref, cand, work_dir=scratch, source_profile=sp,
+                                reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
+                                source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
+                                prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
+                                source_window_offset=direct_offset,
+                                **({"verified_h264_stage": True} if recipe.get("verified_h264_stage") else {}),
+                            )
+                        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
                             if not await source_unchanged():
                                 return source_changed_result()
                             if changed := await file_io(changed_sample):
                                 findings.pop()
                                 return result("inconclusive", changed)
-                            if isinstance(exc, ProbeHeadroomError):
-                                raise
-                            return result("inconclusive", "full_quality_unavailable")
+                            raise
                         if not await source_unchanged():
                             return source_changed_result()
                         if changed := await file_io(changed_sample):
                             findings.pop()
                             return result("inconclusive", changed)
-                        row["full_quality"] = full_result
-                        if full_result["status"] != "full_sample_passed":
-                            original = full_result.get("original_detail", {})
-                            if (original.get("five_metric_status") == "full_sample_passed"
-                                    and (original.get("banding") or {}).get("status") == "rejected"):
-                                return result("rejected", "local_original_banding")
-                            return result("rejected", "local_original_detail"
-                                          if original.get("status") == "rejected" else "local_full_quality")
+                        row["scout"] = verdict
+                        if verdict["status"] == "rejected":
+                            return result("rejected", "local_psnr")
+                        if verdict["status"] != "full_evidence_required":
+                            return result("inconclusive", "preview_unavailable")
                         if rejected := unprofitable(duration):
                             return rejected
+                        if full:
+                            if on_status:
+                                await on_status(f"Evaluating full fidelity window {index}/3…")
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if changed := await file_io(changed_sample):
+                                findings.pop()
+                                return result("inconclusive", changed)
+                            try:
+                                full_result = await _full_quality_window(
+                                    src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
+                            except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+                                if not await source_unchanged():
+                                    return source_changed_result()
+                                if changed := await file_io(changed_sample):
+                                    findings.pop()
+                                    return result("inconclusive", changed)
+                                if isinstance(exc, ProbeHeadroomError):
+                                    raise
+                                return result("inconclusive", "full_quality_unavailable")
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if changed := await file_io(changed_sample):
+                                findings.pop()
+                                return result("inconclusive", changed)
+                            if not await retry_stage_unchanged():
+                                findings.pop()
+                                return result("inconclusive", "stage_verification")
+                            row["full_quality"] = full_result
+                            if full_result["status"] != "full_sample_passed":
+                                original = full_result.get("original_detail", {})
+                                # Controlled first-window filtered-quality retry. Never retry
+                                # unavailable/malformed evidence, original detail/banding,
+                                # a later window, or a recipe that already used a size retry.
+                                negative = full_result.get("negative_second_windows")
+                                secondary = full_result.get("secondary_vmaf")
+                                hits = [full_result.get("weak_frames")]
+                                if isinstance(negative, dict):
+                                    hits.extend(negative.values())
+                                if isinstance(secondary, dict):
+                                    hits.append(secondary.get("weak_frames"))
+                                measurable_loss = (
+                                    full_result.get("status") == "rejected"
+                                    and "original_detail" not in full_result
+                                    and any(type(hit) is int and hit > 0 for hit in hits)
+                                )
+                                if (measurable_loss and quality_first and full is True and index == 1
+                                        and len(findings) == 1 and size_retry is None
+                                        and discarded_quality_retry is None and direct_offset is None
+                                        and retry_stage_identity is not None
+                                        and recipe.get("quality_first_native720_h264_ref28_60") is True
+                                        and recipe.get("av1_preset") == 4 and recipe.get("av1_crf") == 41
+                                        and recipe.get("reference_crf") == 28):
+                                    if not await retry_stage_unchanged():
+                                        findings.pop()
+                                        return result("inconclusive", "stage_verification")
+                                    if not await source_unchanged():
+                                        return source_changed_result()
+                                    if changed := await file_io(changed_sample):
+                                        findings.pop()
+                                        return result("inconclusive", changed)
+                                    discarded_quality_retry = {
+                                        "offset": relative, "reference_bytes": ref_size,
+                                        "candidate_bytes": cand_size, "candidate_encode_seconds": cand_time,
+                                        "preset": 4, "crf": 41, "replacement_preset": 2,
+                                        "replacement_crf": 34.75, "filtered_quality": full_result,
+                                    }
+                                    findings.pop()
+                                    await file_io(cand.unlink)
+                                    if not await source_unchanged():
+                                        return source_changed_result()
+                                    if not await reference_unchanged():
+                                        return result("inconclusive", "reference_changed")
+                                    if not await retry_stage_unchanged():
+                                        return result("inconclusive", "stage_verification")
+                                    recipe = dict(recipe, av1_crf=34.75, av1_preset=2,
+                                                  quality_first_native720_h264_ref28_60_quality_retry=True)
+                                    budget = _preview_budget_seconds(recipe, full=full, quality_first=quality_first)
+                                    deadline.reschedule(deadline_start + budget)
+                                    continue
+                                if (original.get("five_metric_status") == "full_sample_passed"
+                                        and (original.get("banding") or {}).get("status") == "rejected"):
+                                    return result("rejected", "local_original_banding")
+                                return result("rejected", "local_original_detail"
+                                              if original.get("status") == "rejected" else "local_full_quality")
+                            if rejected := unprofitable(duration):
+                                return rejected
+                        break
         # Positive sampled results cannot establish full-video fidelity. Also charge
         # all disposable probe time, including extraction, metadata and scout.
         conservative = net_projection(duration)
@@ -1218,6 +1295,13 @@ def format_av1_adaptive_preview(report):
         lines.append("Packet-size variation was used only to prioritize sample order.")
     if any(row.get("direct_source") for row in report.get("findings", ())):
         lines.append("Verified native source windows were sought directly without lossless staging.")
+    quality_retry = report.get("discarded_quality_retry")
+    if quality_retry:
+        lines.append(
+            f"Window {int(quality_retry['offset'])}s: P4 CRF41 failed filtered fidelity; "
+            "one P2 CRF34.75 quality retry was attempted; elapsed time is charged to the preview. "
+            "Discarded candidate is not included in accepted sample totals."
+        )
     for row in report.get("findings", ()):
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])

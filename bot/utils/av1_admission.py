@@ -313,6 +313,57 @@ def _trial_source_has_unmeasured_field_order(profile):
         return bool(primary.get("interlaced")) or str(primary.get("field_order") or "").lower() not in allowed
     return False
 
+def _trial_raw_source_rejection(profile):
+    """Reject explicit selected-stream contradictions of the measured H2648 SDR geometry."""
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        return None  # retain the existing optional-metadata compatibility
+    primary = streams[0]
+    for field, expected in (("width", 1920), ("height", 1080)):
+        value = primary.get(field)
+        if value is not None and (type(value) is not int or value != expected):
+            return "geometry"
+    if primary.get("codec_name") not in (None, "h264"):
+        return "codec"
+    if primary.get("pix_fmt") not in (None, "yuv420p"):
+        return "pixel_format_or_depth"
+    raw_depth = primary.get("bits_per_raw_sample")
+    if type(raw_depth) is int and raw_depth > 0 and raw_depth != 8:
+        return "pixel_format_or_depth"
+    if (isinstance(raw_depth, str) and len(raw_depth) <= 3
+            and raw_depth.isascii() and raw_depth.isdecimal()
+            and int(raw_depth) not in (0, 8)):
+        return "pixel_format_or_depth"
+    if primary.get("is_hdr") or str(primary.get("color_transfer") or "").strip().lower() in (
+        "smpte2084", "arib-std-b67"
+    ):
+        return "hdr"
+
+    def unmeasured_rotation(value):
+        if value is None:
+            return False
+        if type(value) not in (int, float, str) or (isinstance(value, str) and len(value) > 32):
+            return True
+        try:
+            return float(value) != 0
+        except (TypeError, ValueError, OverflowError):
+            return True
+
+    tags = primary.get("tags")
+    if isinstance(tags, dict) and unmeasured_rotation(tags.get("rotate")):
+        return "rotation"
+    side_data = primary.get("side_data_list")
+    if isinstance(side_data, list) and any(
+        isinstance(row, dict) and unmeasured_rotation(row.get("rotation")) for row in side_data
+    ):
+        return "rotation"
+    disposition = primary.get("disposition")
+    if (primary.get("codec_type") not in (None, "video")
+            or (isinstance(disposition, dict) and disposition.get("attached_pic") not in (None, 0))):
+        return "stream_layout_or_recipe"
+    return None
+
+
 
 def _trial_cadence_source_scope(profile):
     """The independently measured millisecond-timebase Matroska source family."""
@@ -438,6 +489,7 @@ def measured_scaled_av1_floor(cmd, profile):
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
         and fps >= 29.9 and not _trial_nominal_rate_exceeds_30(profile)
         and not _trial_average_rate_outside_range(profile)
+        and _trial_raw_source_rejection(profile) is None
         and profile.get("rotation") in (None, 0)
         and not profile.get("is_hdr") and not _trial_source_has_unmeasured_field_order(profile)
         and str(profile.get("color_transfer") or "").lower() not in ("smpte2084", "arib-std-b67")
@@ -646,4 +698,5 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
         f"AV1 quality retry skipped: {available // _MIB if available is not None else 'unknown'} MiB "
         f"raw headroom; {floor // _MIB if floor is not None else 'unknown'} MiB required"
     )
+
 

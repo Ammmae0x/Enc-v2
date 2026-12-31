@@ -518,3 +518,55 @@ def test_direct_native720_hevc8_only_all_three_bt709_tags_or_absent():
     for raw_change in ({"color_transfer": "arib-std-b67"}, {"color_space": "bt2020nc"},
                        {"color_range": "pc"}, {"chroma_location": "center"}, {"pix_fmt": "yuv420p10le"}):
         assert not direct_source_shape(dict(source, video_streams=[dict(raw, **raw_change)]), 30)
+
+
+@pytest.mark.parametrize(("field", "a", "b"), [
+    ("color_range", "tv", "pc"),
+    ("color_space", "bt709", "smpte170m"),
+    ("color_transfer", "bt709", "gamma22"),
+    ("color_primaries", "bt709", "smpte170m"),
+])
+@pytest.mark.parametrize("where", ["candidate_raw", "source_raw", "raw_vs_flattened"])
+def test_explicit_display_color_conflicts_cannot_supply_quality_evidence(field, a, b, where):
+    p = pts()
+    source, reference, candidate = (dict(x, video_streams=[{field: a}])
+                                    for x in (SOURCE, REF, AV1))
+    if where == "candidate_raw":
+        candidate["video_streams"][0][field] = b
+    elif where == "source_raw":
+        source["video_streams"][0][field] = b
+    else:
+        candidate[field] = b
+    assert not shared_scout_qualified(source, reference, candidate, 24, p, p, p)
+
+
+@pytest.mark.parametrize("metadata", [
+    {},
+    {"color_range": "unknown", "color_space": "unspecified"},
+    {"color_range": "tv", "color_space": "bt709", "color_transfer": "bt709",
+     "color_primaries": "bt709"},
+])
+def test_missing_or_matching_display_color_keeps_existing_evidence(metadata):
+    p = pts()
+    a = dict(SOURCE, video_streams=[{"color_range": "tv", "color_space": "bt709",
+                                    "color_transfer": "bt709", "color_primaries": "bt709"}])
+    b = dict(REF, video_streams=[metadata])
+    c = dict(AV1, video_streams=[metadata])
+    assert shared_scout_qualified(a, b, c, 24, p, p, p)
+
+
+@pytest.mark.asyncio
+async def test_scout_does_not_launch_metrics_for_color_conflict(tmp_path):
+    p = pts()
+    runner = AsyncMock()
+    source = dict(SOURCE, video_streams=[{"color_space": "bt709"}])
+    reference = dict(REF, video_streams=[{"color_space": "bt709"}])
+    candidate = dict(AV1, video_streams=[{"color_space": "smpte170m"}])
+    with pytest.raises(RuntimeError, match="verified aligned"):
+        await run_shared_psnr_scout(
+            "source", "reference", "candidate", work_dir=tmp_path,
+            source_profile=source, reference_profile=reference,
+            candidate_profile=candidate, fps=24, source_pts=p,
+            reference_pts=p, candidate_pts=p, runner=runner,
+        )
+    runner.assert_not_awaited()

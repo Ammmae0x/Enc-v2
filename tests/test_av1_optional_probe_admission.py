@@ -251,7 +251,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
 
     async def guarded_operation(*args, **kwargs):
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.Event().wait()
             completed.append("finished")
             return 0, "", ""
         finally:
@@ -276,7 +276,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
         work = target_size._run_probe_slices(str(source),["-c:v","libsvtav1"],
                        "-crf",[(0,1)],38,str(tmp_path),"test")
     with pytest.raises(probe_memory.ProbeHeadroomError,match="Insufficient headroom"):
-        await work
+        await asyncio.wait_for(work, timeout=2.0)
     assert completed == ["reaped"]
     assert "explicit" in calls
     assert sorted(p.name for p in tmp_path.iterdir()) == ["source.mkv"]

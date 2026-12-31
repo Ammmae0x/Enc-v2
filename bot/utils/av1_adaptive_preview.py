@@ -992,7 +992,7 @@ def format_av1_adaptive_preview(report):
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
         if (report.get("recipe") or {}).get("quality_first_native480") is True:
-            lines.append("Native 480p trial requires filtered and original-scale fidelity plus original-scale full-reference banding; only completed metrics are shown.")
+            lines.append("Native 480p trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
         else:
             lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
     recipe = report.get("recipe")

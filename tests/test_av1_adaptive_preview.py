@@ -1150,3 +1150,66 @@ async def test_720x1280_proposal_only_full_verified_long_integer30(
     else:
         order.assert_not_awaited()
         assert report["reason"] == "unmatched_source" and not work.exists()
+
+
+def test_report_displays_exact_size_and_early_shared_scout_loss():
+    report = {"status": "rejected", "reason": "local_psnr", "full": True,
+              "findings": [{"offset": 300, "reference_bytes": 200617, "candidate_bytes": 154490,
+                            "reference_encode_seconds": 2.166, "candidate_encode_seconds": 1.832,
+                            "scout": {"status": "rejected", "worst_second_psnr_delta": {
+                                "psnr_y": 0.475333, "psnr_u": 0.688, "psnr_v": -0.178}}}]}
+    message = preview.format_av1_adaptive_preview(report)
+    assert "200,617 → 154,490 B (-46,127 B; -22.99%)" in message
+    assert "shared scout worst PSNR Δ Y/Cb/Cr: +0.475/+0.688/-0.178 dB (not full fidelity)" in message
+    assert "weak VMAF frames" not in message and "active encoder and preset were not changed" in message
+
+
+def test_report_tiny_size_rejection_and_first_retry_show_exact_bytes():
+    report = {"status": "rejected", "reason": "sample_size", "full": True,
+              "findings": [{"offset": 270, "reference_bytes": 29931, "candidate_bytes": 29948,
+                            "reference_encode_seconds": 1.529, "candidate_encode_seconds": 1.070,
+                            "size_retry": {"crf": 38.25, "candidate_bytes": 32543,
+                                           "candidate_encode_seconds": 1.082}}]}
+    message = preview.format_av1_adaptive_preview(report)
+    assert "CRF38.25 exceeded reference by +2,612 B (32,543 B)" in message
+    assert "29,931 → 29,948 B (+17 B; +0.06%)" in message
+    assert "shared scout worst PSNR" not in message and "larger than the reference" in message
+
+
+@pytest.mark.parametrize("invalid", [None, float("nan"), float("inf"), True, "bad"])
+def test_report_omits_unverified_shared_scout_deltas(invalid):
+    report = {"findings": [{"offset": 90, "reference_bytes": 1000, "candidate_bytes": 999,
+                           "reference_encode_seconds": 2, "candidate_encode_seconds": 1,
+                           "scout": {"worst_second_psnr_delta": {
+                               "psnr_y": 0.5, "psnr_u": 0.5, "psnr_v": invalid}}}]}
+    assert "shared scout worst PSNR" not in preview.format_av1_adaptive_preview(report)
+
+
+def test_report_full_metrics_do_not_duplicate_shared_scout():
+    report = {"status": "full_sample_evidence", "reason": "sample_only", "full": True,
+              "findings": [{"offset": 90, "reference_bytes": 1000, "candidate_bytes": 999,
+                            "reference_encode_seconds": 2, "candidate_encode_seconds": 1,
+                            "scout": {"worst_second_psnr_delta": {"psnr_y": 1, "psnr_u": 1, "psnr_v": 1}},
+                            "full_quality": {"weak_frames": 0, "worst_second_delta": {
+                                "vmaf": 1, "float_ssim": .001, "psnr_y": 1, "psnr_cb": 1, "psnr_cr": 1}}}]}
+    message = preview.format_av1_adaptive_preview(report)
+    assert "full fidelity: 0 weak VMAF frames" in message and "Worst local Δ" in message
+    assert "shared scout worst PSNR" not in message
+
+
+def test_report_one_byte_size_loss_is_not_hidden_by_rounding():
+    report = {"status": "rejected", "reason": "sample_size",
+              "findings": [{"offset": 10, "reference_bytes": 10_000_000, "candidate_bytes": 10_000_001,
+                            "reference_encode_seconds": 2, "candidate_encode_seconds": 1}]}
+    message = preview.format_av1_adaptive_preview(report)
+    assert "+1 B; +0.00%" in message and "larger than the reference" in message
+
+
+def test_report_quick_shared_scout_positive_remains_not_full_fidelity():
+    report = {"status": "full_evidence_required", "reason": "not_admitted", "full": False,
+              "findings": [{"offset": 90, "reference_bytes": 1000, "candidate_bytes": 999,
+                            "reference_encode_seconds": 2, "candidate_encode_seconds": 1,
+                            "scout": {"worst_second_psnr_delta": {"psnr_y": .1, "psnr_u": .2, "psnr_v": .3}}}]}
+    message = preview.format_av1_adaptive_preview(report)
+    assert "shared scout worst PSNR Δ Y/Cb/Cr: +0.100/+0.200/+0.300 dB (not full fidelity)" in message
+    assert "More fidelity evidence required" in message and "weak VMAF frames" not in message

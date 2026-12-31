@@ -169,7 +169,7 @@ async def test_all_commands_and_media(monkeypatch):
         matched.add(handlers[0])
         await handlers[0].callback(client, m)
     await asyncio.gather(*tasks)
-    assert len(matched) == 90 and dispatch.await_count == 89 and update.await_count == 1
+    assert len(matched) == len(COMMAND_SPECS) and dispatch.await_count == len(COMMAND_SPECS) - 1 and update.await_count == 1
     assert any(task.get_name().startswith("pyro_restart") for task in tasks)
     for value in (
         "/ping",

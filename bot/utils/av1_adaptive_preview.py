@@ -48,7 +48,7 @@ def _preview_source_shape(profile):
         return None, False
     if dims == (1920, 1080):
         width = 1280
-    elif dims == (1080, 1920):
+    elif dims in ((1080, 1920), (720, 1280)):
         streams = profile.get("video_streams")
         if (isinstance(streams, list) and streams and isinstance(streams[0], dict)
                 and streams[0].get("sample_aspect_ratio") not in (None, "1:1", "N/A")):
@@ -63,6 +63,8 @@ def _preview_source_shape(profile):
 def preview_recipe(profile):
     """Select a measured-family proposal to test, never to activate."""
     shape, prefiltered = _preview_source_shape(profile)
+    if isinstance(profile, dict) and (profile.get("width"), profile.get("height")) == (720, 1280):
+        return None  # exact full/long proposal is selected below using the actual visual span
     if shape is None or profile.get("vcodec") not in ("h264", "hevc"):
         return None
     rate = profile.get("fps")
@@ -430,8 +432,21 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         profile = await probe_profile(str(path), timeout=10, raise_on_error=True)
         recipe = preview_recipe(profile)
         if recipe is None:
-            return result("inconclusive", "unmatched_source")
-        video_start, duration = visual_track_seek_window(profile)
+            if not (full is True and isinstance(profile, dict)
+                    and (profile.get("width"), profile.get("height")) == (720, 1280)
+                    and measured_hd_stage_source(profile)):
+                return result("inconclusive", "unmatched_source")
+            video_start, duration = visual_track_seek_window(profile)
+            fmt = profile.get("format")
+            if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 600
+                    or video_start != 0 or not isinstance(fmt, dict)
+                    or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
+                return result("inconclusive", "unmatched_source")
+            recipe = {"fps": 30, "av1_crf": 42, "reference_crf": 26, "gop": 120,
+                      "prefiltered": True, "cadence_rate": None, "verified_h264_stage": True,
+                      "av1_preset": 8, "av1_tune": 4, "av1_qpc": 0}
+        else:
+            video_start, duration = visual_track_seek_window(profile)
         # Verified stage research covered only zero-origin sources.
         fmt = profile.get("format")
         if recipe.get("verified_h264_stage") and (

@@ -16,12 +16,17 @@ class ProbeHeadroomError(RuntimeError):
     """Optional probe was blocked or stopped by its memory budget."""
 
 
-async def run_watched_probe(operation, *, memory, read_memory, stage):
+async def run_watched_probe(operation, *, memory, read_memory, stage, strict_av1_cgroup=False):
     """Cancel and reap optional work if a known small budget is exhausted.
 
     The operation owns subprocess teardown on cancellation. Do not return
     until its cleanup has finished, even on repeated cancellation.
     """
+    if strict_av1_cgroup:
+        from bot.utils.av1_admission import small_cgroup_av1_headroom
+
+        if small_cgroup_av1_headroom(memory) is None:
+            raise ProbeHeadroomError(f"Unknown headroom before {stage} probe")
     limit = memory.get("effective_limit_bytes") or memory.get("limit_bytes")
     if type(limit) not in (int, float) or not 0 < limit <= 1024 * _MIB:
         return await operation()
@@ -33,14 +38,28 @@ async def run_watched_probe(operation, *, memory, read_memory, stage):
             if done:
                 return task.result()
             try:
-                current = await file_io(read_memory)
-            except (OSError, TypeError, ValueError):
+                if strict_av1_cgroup:
+                    # Match explicit AV1 admission: raw cgroup usage, no
+                    # reclaimable-cache or host-fallback credit.
+                    current = await file_io(read_memory, require_explicit_limit=True, cache_ttl_s=0.0)
+                else:
+                    current = await file_io(read_memory)
+            except (OSError, TypeError, ValueError) as exc:
+                if task.done():
+                    return task.result()
+                if strict_av1_cgroup:
+                    raise ProbeHeadroomError(f"Unknown headroom during {stage} probe") from exc
                 continue
             if task.done():
                 return task.result()
-            available = current.get("available_bytes")
-            if available is None:
-                available = current.get("free_bytes")
+            if strict_av1_cgroup:
+                available = small_cgroup_av1_headroom(current)
+                if available is None:
+                    raise ProbeHeadroomError(f"Unknown headroom during {stage} probe")
+            else:
+                available = current.get("available_bytes")
+                if available is None:
+                    available = current.get("free_bytes")
             if type(available) in (int, float) and available < _STOP_FREE_BYTES:
                 LOG.warning(
                     "[%s] Cancelling temporary probe: %.0f MiB RAM headroom",
@@ -60,3 +79,4 @@ async def run_watched_probe(operation, *, memory, read_memory, stage):
                 except asyncio.CancelledError:
                     continue
             raise
+

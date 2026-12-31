@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="696" viewBox="0 0 1200 696" role="img" aria-labelledby="title desc">
+<title id="title">Actual adaptive preview report details before and after</title>
+<desc id="desc">Actual formatter output from two neutral measured AV1 rejection reports. Adds exact byte deltas and shared-scout PSNR losses without changing the underlying decision.</desc>
+<rect x="0" y="0" width="1200" height="696" rx="0" fill="#f4f7fb"/>
+<text x="32" y="45" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="30" font-weight="750" fill="#142138">AV1 preview: make the exact rejection visible</text>
+<text x="32" y="77" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569">Actual formatter excerpts · same underlying neutral test results · no codec or gate change</text>
+<rect x="32" y="104" width="1136" height="242" rx="12" fill="#fff"/>
+<text x="49" y="133" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="750" fill="#142138">1 · Local chroma fidelity rejection</text>
+<rect x="49" y="151" width="539" height="176" rx="9" fill="#fff4e8"/>
+<text x="65" y="178" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#9a4610">BEFORE</text>
+<rect x="604" y="151" width="547" height="176" rx="9" fill="#e9f9f2"/>
+<text x="620" y="178" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#08796d">AFTER</text>
+<text x="65" y="206" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#704b32">At least one local PSNR window lost fidelity.</text>
+<text x="65" y="234" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#704b32">Window 300s: size -23.0%, encode 2.17s → 1.83s.</text>
+<text x="65" y="262" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#704b32">No measured plane delta visible.</text>
+<text x="620" y="206" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="650" fill="#166534">Window 300s: size 200,617 → 154,490 B (-46,127 B; -22.99%)</text>
+<text x="620" y="232" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d">Shared scout worst PSNR Δ Y/Cb/Cr:</text>
+<text x="620" y="259" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="750" fill="#08796d">+0.475/+0.688/-0.178 dB (not full fidelity).</text>
+<rect x="32" y="368" width="1136" height="242" rx="12" fill="#fff"/>
+<text x="49" y="397" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="750" fill="#142138">2 · Tiny size rejection after a single retry</text>
+<rect x="49" y="415" width="539" height="176" rx="9" fill="#fff4e8"/>
+<text x="65" y="442" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#9a4610">BEFORE</text>
+<rect x="604" y="415" width="547" height="176" rx="9" fill="#e9f9f2"/>
+<text x="620" y="442" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="750" fill="#08796d">AFTER</text>
+<text x="65" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#704b32">At least one AV1 sample was larger.</text>
+<text x="65" y="498" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#704b32">Window 270s: size +0.1%, encode 1.53s → 1.07s.</text>
+<text x="65" y="526" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#704b32">Rejected retry bytes not shown.</text>
+<text x="620" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="650" fill="#166534">Window 270s: CRF38.25 exceeded reference by +2,612 B (32,543 B)</text>
+<text x="620" y="498" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#08796d">Window 270s: size 29,931 → 29,948 B (+17 B; +0.06%)</text>
+<text x="620" y="525" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534">Exact +17 bytes explains why it still rejects.</text>
+<rect x="32" y="629" width="1136" height="42" rx="7" fill="#e8eef6"/>
+<text x="49" y="655" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#334155">Both original reports remain rejected. Full fidelity, headroom, speed, size and elapsed budget gates are unchanged.</text>
+</svg>

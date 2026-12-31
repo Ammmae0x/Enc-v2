@@ -373,7 +373,9 @@ def _quality_first_native720_proposal(profile, recipe, duration, video_start):
         return recipe
     # No selection or persistence. Every sampled size, filtered and original
     # fidelity gate (including banding), deadline and memory check still applies.
-    return dict(recipe, av1_crf=35, av1_preset=5, av1_tune=1, av1_qpc=3,
+    # P4 Q35.5 retains a quality margin over the more aggressive Q36
+    # candidate while preserving a measured double-digit byte saving.
+    return dict(recipe, av1_crf=35.5, av1_preset=4, av1_tune=1, av1_qpc=3,
                 quality_first_native720=True)
 
 
@@ -538,7 +540,7 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
                                    banding=original_detail)
 
     fidelity = await compare()
-    # The exact native480/native720 P5 quality-first routes have unfiltered
+    # The exact native480/native720 quality-first routes have unfiltered
     # lossless 4s stages. Measure the scaled decoded original as a second strict
     # target. Never let it waive the existing common-filter fidelity gate.
     if fidelity["status"] != "full_sample_passed" or not require_original:

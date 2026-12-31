@@ -2575,7 +2575,7 @@ def test_quality_first_native720_proposal_is_source_and_reference_scoped(fault):
         source["avg_frame_rate"] = "30000/1001"
     got = preview._quality_first_native720_proposal(source, recipe, duration, 0)
     if fault is None:
-        assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (5, 35, 1, 3)
+        assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (4, 35.5, 1, 3)
         assert got["quality_first_native720"] is True
         assert not preview._direct_preview_source(source, got, 0, duration, full=True)
         assert recipe["av1_crf"] == 38
@@ -2629,14 +2629,14 @@ async def test_quality_first_native720_stages_original_and_preserves_full_gate(m
         quality_first=True,
     )
     assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
-    assert result["recipe"]["av1_crf"] == 35
+    assert result["recipe"]["av1_crf"] == 35.5
     candidates = [argv for name, argv in launched if name == "candidate.mkv"]
     count = 1 if banding_failure else 3
     assert len(candidates) == count == scout.await_count == full_scout.await_count
     assert sum(name == "source.mkv" for name, _ in launched) == count
     for argv in candidates:
-        assert argv[argv.index("-preset") + 1] == "5"
-        assert argv[argv.index("-svtav1-params") + 1] == "crf=35:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3"
+        assert argv[argv.index("-preset") + 1] == "4"
+        assert argv[argv.index("-svtav1-params") + 1] == "crf=35.5:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3"
     assert all(not row["direct_source"] for row in result["findings"])
     assert "Native 720p BT.709 trial requires" in preview.format_av1_adaptive_preview(result)
     assert not list(workspace.iterdir())

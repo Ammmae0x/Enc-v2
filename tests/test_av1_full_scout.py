@@ -199,7 +199,9 @@ def _banding_stats(*, increase=0.0, source=1.0, missing=None, invalid=None):
     payload = json.loads(stats())
     for i, frame in enumerate(payload["frames"]):
         metrics = frame["metrics"]
-        metrics.update(cambi=2.0, cambi_source=source, cambi_full_reference=0.25 + (increase if i < 24 else 0.0))
+        full_reference = 0.25 + (increase if i < 24 else 0.0)
+        metrics.update(cambi=source + full_reference, cambi_source=source,
+                       cambi_full_reference=full_reference)
         if missing is not None and i == 0:
             metrics.pop(missing)
         if invalid is not None and i == 0:
@@ -255,3 +257,38 @@ def test_dimensionless_ssim_and_10bit_psnr_endpoints_remain_valid(ssim):
         frame["metrics"].update(float_ssim=ssim, psnr_y=72.0, psnr_cb=72.0, psnr_cr=72.0)
     text = json.dumps(payload)
     assert full_scout_decision(text, text, 24)["status"] == "full_sample_passed"
+
+@pytest.mark.parametrize(("distortion", "source", "full_reference"), [
+    (5.0, 1.0, 0.0),  # added banding falsely hidden
+    (4.0, 1.0, 2.9),
+    (5.0, 4.0, 2.0),  # inflated reference can manufacture a quality gain
+    (1.0, 4.0, 1.1),  # difference cannot exceed distortion
+    (0.0, 0.0, 0.01),
+])
+@pytest.mark.parametrize("side", ["reference", "candidate"])
+def test_inconsistent_banding_cannot_qualify_quality(distortion, source, full_reference, side):
+    valid = _banding_stats()
+    malformed = json.loads(valid)
+    malformed["frames"][0]["metrics"].update(
+        cambi=distortion, cambi_source=source, cambi_full_reference=full_reference,
+    )
+    invalid = json.dumps(malformed)
+    with pytest.raises(ValueError, match="Inconsistent full-reference banding"):
+        full_scout_decision(invalid if side == "reference" else valid,
+                            invalid if side == "candidate" else valid, 24, banding=True)
+
+
+@pytest.mark.parametrize(("distortion", "source", "full_reference"), [
+    (2.0, 1.0, 1.0),
+    (1.0, 2.0, 0.0),
+    (1.000001, 0.000000, 1.000000),  # rounded JSON
+    (1.000000, 0.000000, 1.000001),
+    (1000.0, 1000.0, 0.25),  # possible independent clipping in newer libvmaf
+])
+def test_rounding_and_possible_clipping_remain_valid(distortion, source, full_reference):
+    payload = json.loads(_banding_stats())
+    for frame in payload["frames"]:
+        frame["metrics"].update(cambi=distortion, cambi_source=source,
+                                cambi_full_reference=full_reference)
+    text = json.dumps(payload)
+    assert full_scout_decision(text, text, 24, banding=True)["status"] == "full_sample_passed"

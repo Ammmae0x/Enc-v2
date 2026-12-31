@@ -1,0 +1,203 @@
+{
+  "matrix_display_witness": {
+    "bt709": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "smpte170m": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "tv",
+      "color_space": "smpte170m",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "exact_raw_frame_hashes": 96,
+    "raw_sha256": "c04f4f2c2f237dcc628d1ad9a6b29eb2acfe316536aaddbd4f43749d24780f86",
+    "raw_metric_means": {
+      "vmaf": 99.253233,
+      "float_ssim": 0.968821,
+      "psnr_y": 25.753071,
+      "psnr_cb": 30.083251,
+      "psnr_cr": 28.312815
+    },
+    "mean_abs_display_RGB_difference": [
+      1.6766319444444444,
+      23.223541666666666,
+      1.140920138888889
+    ],
+    "representative_RGB_pixels_changed": 57504,
+    "representative_RGB_pixels": 57600
+  },
+  "range_display_witness": {
+    "limited": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "full": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "pc",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "exact_raw_frame_hashes": 96,
+    "raw_sha256": "c04f4f2c2f237dcc628d1ad9a6b29eb2acfe316536aaddbd4f43749d24780f86",
+    "raw_metric_means": {
+      "vmaf": 66.272797,
+      "float_ssim": 0.9854,
+      "psnr_y": 28.374547,
+      "psnr_cb": 27.432377,
+      "psnr_cr": 27.264672
+    },
+    "mean_abs_display_RGB_difference": [
+      5.655104166666667,
+      13.131996527777778,
+      8.791701388888889
+    ],
+    "representative_RGB_pixels_changed": 57504,
+    "representative_RGB_pixels": 57600
+  },
+  "qualifier_faults": {
+    "cases": [
+      {
+        "field": "color_range",
+        "a": "tv",
+        "b": "pc",
+        "where": "candidate_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_range",
+        "a": "tv",
+        "b": "pc",
+        "where": "source_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_range",
+        "a": "tv",
+        "b": "pc",
+        "where": "raw_vs_flattened",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_space",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "candidate_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_space",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "source_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_space",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "raw_vs_flattened",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_transfer",
+        "a": "bt709",
+        "b": "gamma22",
+        "where": "candidate_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_transfer",
+        "a": "bt709",
+        "b": "gamma22",
+        "where": "source_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_transfer",
+        "a": "bt709",
+        "b": "gamma22",
+        "where": "raw_vs_flattened",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_primaries",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "candidate_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_primaries",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "source_raw",
+        "before": true,
+        "after": false
+      },
+      {
+        "field": "color_primaries",
+        "a": "bt709",
+        "b": "smpte170m",
+        "where": "raw_vs_flattened",
+        "before": true,
+        "after": false
+      }
+    ],
+    "controls": [
+      {
+        "metadata": {},
+        "before": true,
+        "after": true
+      },
+      {
+        "metadata": {
+          "color_range": "unknown",
+          "color_space": "unspecified"
+        },
+        "before": true,
+        "after": true
+      },
+      {
+        "metadata": {
+          "color_range": "tv",
+          "color_space": "bt709",
+          "color_transfer": "bt709",
+          "color_primaries": "bt709"
+        },
+        "before": true,
+        "after": true
+      }
+    ]
+  }
+}

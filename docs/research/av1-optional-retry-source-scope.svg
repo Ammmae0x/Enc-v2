@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 590" role="img" aria-labelledby="title desc">
+<title id="title">Optional AV1 retry rejects contradictory source evidence</title><desc id="desc">With 600 MiB available, a 512 MiB floor used to admit seven mismatched streams. Now only optional retries are skipped; the completed artifact remains.</desc>
+<rect width="1120" height="590" rx="20" fill="#0b1322"/>
+<g font-family="system-ui,sans-serif" fill="#e4eefb">
+<text x="40" y="49" font-size="29" font-weight="700">AV1 optional retry · keep the validated artifact</text>
+<text x="40" y="80" font-size="17" fill="#a9bfd9">Controlled 1 GiB cgroup · P9 / CRF38 · 1080p30 flattened metadata</text>
+<rect x="40" y="105" width="1040" height="123" rx="14" fill="#15243a"/>
+<text x="61" y="135" font-size="19" font-weight="650">Available headroom vs previously measured floor</text>
+<rect x="61" y="153" width="820" height="22" rx="7" fill="#25354a"/>
+<rect x="61" y="153" width="480.47" height="22" rx="7" fill="#5aade8"/>
+<path d="M471 147V182" stroke="#f4ae65" stroke-width="3"/>
+<text x="471" y="204" font-size="15" fill="#f4ae65" text-anchor="middle">512 MiB floor</text>
+<text x="542" y="147" font-size="15" fill="#73e4c0" text-anchor="middle">600 MiB free</text>
+<text x="895" y="171" font-size="16" fill="#a9bfd9">1,024 MiB</text>
+<rect x="40" y="247" width="1040" height="224" rx="14" fill="#15243a"/>
+<text x="61" y="281" font-size="20" font-weight="650">Seven conflicting raw metadata cases</text>
+<text x="61" y="318" font-size="16" fill="#a9bfd9">Width/height · codec · pixel format · bit depth · nominal rate · average rate · attached picture</text>
+<rect x="61" y="342" width="458" height="70" rx="10" fill="#4c342b"/>
+<text x="81" y="369" font-size="16" fill="#f4ae65" font-weight="650">BEFORE</text><text x="81" y="395" font-size="20" font-weight="700">7 / 7 optional retries allowed*</text>
+<rect x="537" y="342" width="522" height="70" rx="10" fill="#1c4439"/>
+<text x="557" y="369" font-size="16" fill="#73e4c0" font-weight="650">AFTER</text><text x="557" y="395" font-size="20" font-weight="700">7 / 7 optional retries skipped*</text>
+<text x="61" y="446" font-size="17" fill="#73e4c0">Matching or unknown raw metadata: 2 / 2 unchanged.</text>
+<rect x="40" y="490" width="1040" height="62" rx="13" fill="#25354a"/>
+<text x="61" y="516" font-size="20" font-weight="650">No change to foreground admission or first encode.</text>
+<text x="61" y="538" font-size="16" fill="#a9bfd9">When optional retry is unverified, keep the already validated output.</text>
+<text x="40" y="576" font-size="14" fill="#a9bfd9">* Controlled launch-command decision fixture; no process was launched and no production OOM was reproduced.</text>
+</g></svg>

@@ -179,3 +179,15 @@ def test_vmaf_clipped_default_model_endpoints_remain_valid(value):
         frame["metrics"]["psnr_cr"] = 0.0
     text = json.dumps(payload)
     assert full_scout_decision(text, text, 24)["status"] == "full_sample_passed"
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"candidate": True}, {"prefiltered": True},
+    {"source_window_offset": 9}, {"original_detail": True},
+    {"original_detail": True, "candidate": True},
+])
+def test_full_metric_model_is_explicitly_pinned(options):
+    argv = full_vmaf_argv("source.mkv", "encoded.mkv", **options)
+    graph = argv[argv.index("-filter_complex") + 1]
+    assert graph.count("libvmaf=model=version=vmaf_v0.6.1:") == 1
+    assert "n_subsample=1" in graph

@@ -6,6 +6,7 @@ import math
 
 from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
+FULL_VMAF_MODEL = "vmaf_v0.6.1"
 FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
 MAX_FULL_STATS_BYTES = 1024 * 1024
 MAX_WEAK_FRAME_EXAMPLES = 3
@@ -30,7 +31,7 @@ def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, sourc
     graph = (
         f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le[r];"
         "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d];"
-        f"[d][r]libvmaf=log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
+        f"[d][r]libvmaf=model=version={FULL_VMAF_MODEL}:log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
         "feature='name=psnr|name=float_ssim'"
     )
     argv = [
@@ -76,7 +77,7 @@ def parse_full_scout_stats(text, fps):
             value = metrics.get(key)
             if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
                 raise ValueError("Unqualified full fidelity metric")
-            # This graph uses the default clipped libvmaf model and bounded
+            # This graph uses the pinned clipped libvmaf v0.6.1 model and bounded
             # 10-bit pixel planes. Reject finite but impossible scores rather
             # than letting them manufacture a quality gain or loss.
             if ((key == "vmaf" and not 0 <= value <= 100)

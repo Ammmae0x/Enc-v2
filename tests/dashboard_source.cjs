@@ -90,6 +90,7 @@ function readDashboardSource(targetPath) {
       slice(store, "const VIEWS =", "const DASHBOARD_PRIVACY_SETTINGS ="),
       slice(storePrefs, "try {", "readDashboardPrivacy();"),
       slice(store, "const DASHBOARD_PRIVACY_SETTINGS =", "const LIVE ="),
+      slice(store, "const TELEGRAM_THEME_PROPERTIES =", "function syncTelegramTheme("),
       "readDashboardPrivacy();",
       slice(api, "// HTTP Client", "function getApiKey("),
       slice(router, "const badges =", "// Polling & Lifecycle"),

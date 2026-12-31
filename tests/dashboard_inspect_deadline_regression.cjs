@@ -6,7 +6,7 @@ const src = require("./dashboard_source.cjs").readDashboardSource(process.argv[2
 const nodes = new Map(), requests = [], timers = new Map();
 let timerId = 0;
 const el = (tag, cls = "", textContent = "") => ({
- tag, cls, textContent, hidden: false, children: [],
+ tag, cls, textContent, hidden: false, children: [], focus(){},
  append(...children){this.children.push(...children);},
  replaceChildren(...children){this.children = children;},
 });
@@ -15,13 +15,14 @@ const $ = id => {
  return nodes.get(id);
 };
 const env = vm.createContext({
- $, el, AbortController, fmtDur: String, fmtBytes: String,
+ $, el, AbortController, fmtDur: String, fmtBytes: String, document:{querySelectorAll:()=>[]},
  btn: (label, click) => Object.assign(el("button", "", label), {click}),
  setTimeout: (fn, ms) => { const id=++timerId; timers.set(id,{fn,ms}); return id; },
  clearTimeout: id => timers.delete(id),
  req: (path, body, signal) => new Promise(resolve => requests.push({path,body,signal,resolve})),
 });
-vm.runInContext("let inspectController;"+src.slice(src.indexOf(" async function openInspectModal("),src.indexOf(" // Theme"))+
+const overlays = src.slice(src.indexOf(" const overlayHomes"), src.indexOf(" let modalRes"));
+vm.runInContext(overlays+"\nlet inspectController, inspectOpener;"+src.slice(src.indexOf(" async function openInspectModal("),src.indexOf(" // Theme"))+
  "\nthis.cancelInspect = () => { inspectController?.abort(); $('inspect-modal').hidden=true; };", env);
 (async () => {
  const old = env.openInspectModal("old");

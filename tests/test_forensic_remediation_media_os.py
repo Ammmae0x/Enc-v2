@@ -1742,10 +1742,12 @@ const makeEl = (tag, cls = "", text = "") => {
  return node;
 };
 const calls = [];
+let confirmed = false;
 const ctx = vm.createContext({
  el: makeEl,
  btn: (text, click, cls) => Object.assign(makeEl("button", cls, text), { click }),
  toast: () => {},
+ confirmDialog: async options => { assert.equal(options.danger, true); return confirmed; },
  req: async (path, body) => {
   calls.push({ path, body });
   if (path === "/api/keys") {
@@ -1761,6 +1763,9 @@ vm.runInContext(src.slice(start, end) + "\nthis.apiKeysPanel = apiKeysPanel;", c
  const row = list.children[0];
  const [labelSpan, revokeBtn] = row.children;
  assert.equal(labelSpan.textContent, "ci-bot (viewer)");
+ await revokeBtn.click();
+ assert.equal(calls.some(c => c.path === "/api/keys/revoke"), false);
+ confirmed = true;
  await revokeBtn.click();
  assert.equal(calls.some(c => c.path === "/api/keys/revoke" && c.body.id === "k1"), true);
  assert.equal(labelSpan.textContent, "ci-bot (viewer) [revoked]");

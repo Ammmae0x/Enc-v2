@@ -61,8 +61,10 @@ async function flip() {
 }
 async function stale() {
   const responses = [];
-  Object.assign(env,{fmtDur:noop,fmtBytes:noop,req:()=>new Promise(resolve=>responses.push(resolve))});
-  vm.runInContext("let inspectController;"+section("async function openInspectModal","// Theme"),env);
+  Object.assign(env,{fmtDur:noop,fmtBytes:noop,document:{querySelectorAll:()=>[]},
+    req:()=>new Promise(resolve=>responses.push(resolve))});
+  const overlays = section("const overlayHomes", "let modalRes");
+  vm.runInContext(overlays+"\nlet inspectController, inspectOpener;"+section("async function openInspectModal","// Theme"),env);
   const old = env.openInspectModal(1), current = env.openInspectModal(2);
   responses[1]({name:"latest"});
   await current;

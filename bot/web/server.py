@@ -69,7 +69,8 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 TELEGRAM_WEBAPP_CSP = (
-    "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; "
+    "default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js; "
+    "object-src 'none'; style-src 'self'; img-src 'self' data: blob:; "
     "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; "
     "base-uri 'none'; form-action 'self'"
 )
@@ -79,7 +80,9 @@ def _security_headers() -> dict[str, str]:
     from .telegram_webapp import is_enabled as tg_webapp_enabled
 
     if tg_webapp_enabled():
-        return {**SECURITY_HEADERS, "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": TELEGRAM_WEBAPP_CSP}
+        headers = dict(SECURITY_HEADERS, **{"Content-Security-Policy": TELEGRAM_WEBAPP_CSP})
+        headers.pop("X-Frame-Options")
+        return headers
     return SECURITY_HEADERS
 
 
@@ -99,8 +102,8 @@ class _OverviewSampler:
 
     @staticmethod
     def _sample_bundle() -> tuple[dict, str, bytes]:
-        ov_data = api.overview()
-        comparable = {k: v for k, v in ov_data.items() if k != "uptime_seconds"}
+        ov_data = api.stamped_overview()
+        comparable = {k: v for k, v in ov_data.items() if k not in ("uptime_seconds", "sample_started")}
         fp = json.dumps(comparable, sort_keys=True, separators=(",", ":"))
         frame = f"event: overview\ndata: {json.dumps(ov_data, separators=(',', ':'))}\n\n".encode()
         return ov_data, fp, frame
@@ -743,6 +746,11 @@ def create_app(token=""):
 
         async def asset(request, name=filename, kind=mime):
             body = await asyncio.to_thread((ROOT / name).read_bytes)
+            if name in ("index.html", "login.html"):
+                from .telegram_webapp import is_enabled
+
+                sdk = b'<script src="https://telegram.org/js/telegram-web-app.js" defer></script>' if is_enabled() else b""
+                body = body.replace(b"<!-- telegram-web-app -->", sdk)
             if name == "login.html" and not secret:
                 body = re.sub(b"<details>.*?</details>", b"", body, flags=re.DOTALL)
             return web.Response(body=body, content_type=kind, charset="utf-8")

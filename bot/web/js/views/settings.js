@@ -10,6 +10,8 @@ async function sessions() {
   card.append(el("strong","", (row.is_current ? "This device · " : "") + row.ip), el("p","kpi-meta",row.ua),
    el("p","kpi-meta",fmtTime(row.created_at) + " – " + fmtTime(row.expires_at)),
    btn("Revoke",async () => {
+    if (!await confirmDialog({title:"Revoke this session?", body:row.is_current
+     ? "This device will be signed out." : "This device will need to sign in again.", confirmText:"Revoke", danger:true})) return;
     await req("/api/auth/revoke",{session_id:row.id});
     if (row.is_current) location.replace("/login");
     card.remove();
@@ -17,6 +19,7 @@ async function sessions() {
   dialog.append(card);
  }
  dialog.append(btn("Revoke all sessions",async () => {
+  if (!await confirmDialog({title:"Revoke all sessions?", body:"Every device will need to sign in again.", confirmText:"Revoke all", danger:true})) return;
   await req("/api/auth/revoke",{all:true}); location.replace("/login");
  },"btn danger"));
 }
@@ -362,7 +365,7 @@ async function apiKeysPanel() {
    row.append(labelSpan);
    if (!item.revoked) {
     const revokeBtn = btn("Revoke", async () => {
-     if (revokeBtn.disabled) return;
+     if (!await confirmDialog({title:"Revoke API key?", body:`Requests using ${item.label} will lose access.`, confirmText:"Revoke", danger:true})) return;
      revokeBtn.disabled = true;
      try {
       await req("/api/keys/revoke", { id: item.id });

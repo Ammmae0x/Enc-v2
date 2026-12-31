@@ -49,9 +49,10 @@ async def test_retry_expiry_and_quarantine_commit_invalidate_cache(monkeypatch, 
     qid = (1, 2)
     _bot.queue[qid] = job("pending")
     _bot.queue_meta[qid] = {"retry": {"eligible_at": 1000.5}}
-    first = await api.snapshot("/api/queue", {})
+    initial_query = {"page": 1}
+    first = await api.snapshot("/api/queue", initial_query)
     assert first["items"][0]["stage"] == "retrying"
-    query = {"since": first["snapshot_token"]}
+    query = {**initial_query, "since": first["snapshot_token"]}
     assert (await api.snapshot("/api/queue", query))["unchanged"]
 
     wall[0] += 0.5
@@ -60,7 +61,7 @@ async def test_retry_expiry_and_quarantine_commit_invalidate_cache(monkeypatch, 
     assert ready["items"][0]["stage"] == "queued"
     # Quarantine can change independently of the queue's structural revision.
     quarantine_utils.commit({quarantine_utils.key(qid): {"held": True, "count": 3}}, mirror=False)
-    held = await api.snapshot("/api/queue", {"since": ready["snapshot_token"]})
+    held = await api.snapshot("/api/queue", {**initial_query, "since": ready["snapshot_token"]})
     assert held["items"][0]["stage"] == "held"
 
 

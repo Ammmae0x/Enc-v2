@@ -214,7 +214,8 @@ async def snapshot(path, query):
                 stages[running.job.queue_id] = running.stage
             cache_key = None
             since = query.get("since")
-            if len(query) <= 12 and all(
+            explicit_page = "page" in query or "page_size" in query or "id" in query
+            if explicit_page and len(query) <= 12 and all(
                 len(str(part)) <= 512 for item in query.items() for part in item
             ) and len(cached) <= 16 and len(presets) <= 128 and len(protected) <= 16 and len(stages) <= 16:
                 from bot.utils.queue_scheduler import mode

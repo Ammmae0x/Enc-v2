@@ -116,3 +116,38 @@ def test_original_detail_uses_distinct_scale_only_local_stats(candidate):
 def test_original_detail_declines_filtered_or_direct_source(kwargs):
     with pytest.raises(ValueError, match="unfiltered lossless stage"):
         full_vmaf_argv("source.mkv", "encoded.mkv", original_detail=True, **kwargs)
+
+
+@pytest.mark.parametrize("fps", [24, 25, 30, 60])
+def test_weak_frame_diagnostics_preserve_gate_and_rank_worst_exact_frames(fps):
+    reference = stats(fps)
+    candidate = json.loads(reference)
+    frames = candidate["frames"]
+    # The mean and every local VMAF block can remain positive even when
+    # individual aligned decoded frames lose visible detail.
+    for frame in frames:
+        frame["metrics"]["vmaf"] += 4.0
+    losses = {1: -2.5, fps: -4.0, fps + 2: -4.0, 2 * fps + 1: -3.0,
+              3 * fps + 1: -2.0}
+    for i, delta in losses.items():
+        frames[i]["metrics"]["vmaf"] = 95.0 + delta
+    for i in range(len(frames)):
+        if fps <= i < 2 * fps or i >= 3 * fps:
+            frames[i]["metrics"]["psnr_cr"] -= .25
+    report = full_scout_decision(reference, json.dumps(candidate), fps)
+    assert report["status"] == "rejected" and report["weak_frames"] == 4
+    assert report["mean_delta"]["vmaf"] > 0 and report["worst_second_delta"]["vmaf"] > 0
+    assert report["weak_frame_examples"] == [
+        {"frame": fps, "delta": -4.0}, {"frame": fps + 2, "delta": -4.0},
+        {"frame": 2 * fps + 1, "delta": -3.0},
+    ]
+    assert report["negative_window_indices"]["psnr_cr"] == [1, 3]
+    assert report["negative_second_windows"]["psnr_cr"] == 2
+    assert report["negative_window_indices"]["vmaf"] == []
+
+
+def test_identical_full_fidelity_has_no_tail_diagnostics():
+    report = full_scout_decision(stats(), stats(), 24)
+    assert report["status"] == "full_sample_passed"
+    assert report["weak_frame_examples"] == []
+    assert all(not indices for indices in report["negative_window_indices"].values())

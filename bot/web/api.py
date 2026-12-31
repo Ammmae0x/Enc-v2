@@ -16,7 +16,7 @@ import psutil  # noqa: F401
 from aiohttp import web
 
 from bot import batch_lock, botStartTime, queue_lock  # noqa: F401
-from bot.config import _bot, conf  # noqa: F401
+from bot.config import _bot, conf
 from bot.utils import (
     intel_settings,
     log_utils,  # noqa: F401

@@ -1,10 +1,10 @@
 """Optional owner dashboard. No server or secrets are created on import."""
 
+import os
+
 from aiohttp import web
 
 from bot import LOGS
-import os
-
 from bot.config import conf, is_railway_environment
 
 _runner = None
@@ -39,15 +39,15 @@ async def start_dashboard():
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
         railway_port = os.environ.get("PORT", "")
-        if is_railway_environment() and railway_port.isdecimal() and 0 < int(railway_port) < 65536:
-            if int(railway_port) != port:
-                from .health import add_health_routes
+        probe_port = int(railway_port) if railway_port.isdecimal() and len(railway_port) <= 5 else 0
+        if is_railway_environment() and 0 < probe_port < 65536 and probe_port != port:
+            from .health import add_health_routes
 
-                health_app = web.Application()
-                add_health_routes(health_app)
-                health_runner = web.AppRunner(health_app, access_log=None, shutdown_timeout=2)
-                await health_runner.setup()
-                await web.TCPSite(health_runner, "0.0.0.0", int(railway_port)).start()
+            health_app = web.Application()
+            add_health_routes(health_app)
+            health_runner = web.AppRunner(health_app, access_log=None, shutdown_timeout=2)
+            await health_runner.setup()
+            await web.TCPSite(health_runner, "0.0.0.0", probe_port).start()
         _health_runner = health_runner
         _runner = runner
         LOGS.info("Dashboard listening on port %s", conf.WEB_DASHBOARD_PORT)

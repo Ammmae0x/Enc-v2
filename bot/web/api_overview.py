@@ -307,9 +307,9 @@ def overview():
         active["can_cancel"] = facade._can_cancel_displayed_job(displayed_encoder, current)
     ready_sizes = [size for qid, size in facade.dashboard_ready_sizes().items() if qid in facade._bot.queue]
     from bot.utils import encode_ram_state
+    from bot.utils.db_utils import unhydrated_queue_stores
     from bot.utils.disk_governor import minimum_free_gib
     from bot.utils.drain_state import drain_status
-    from bot.utils.db_utils import unhydrated_queue_stores
     from bot.utils.host_circuit_breaker import breaker
     from bot.utils.telemetry import read_container_cpu_percent
 

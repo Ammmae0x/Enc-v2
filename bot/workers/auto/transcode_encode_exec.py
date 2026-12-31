@@ -822,6 +822,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             grid_layout=ctx.policies.get("video_cover_grid_layout", "4x4"),
             grid_timestamps=ctx.policies.get("video_cover_grid_timestamps", True),
             grid_header=ctx.policies.get("video_cover_grid_header", False),
+            grid_companion=ctx.policies.get("video_cover_companion_hd_photo", False),
         )
     ctx._job_fchannel = (
         ctx._qmeta_job.get("fchannel")

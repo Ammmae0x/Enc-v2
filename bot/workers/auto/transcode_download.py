@@ -183,6 +183,9 @@ async def acquire(ctx: tc.TranscodeJob):
     ctx.param_file = tc.ejob.pending()
     ctx.sender_id, ctx.message = u_msg
     ctx.is_batch = ctx.m[1].lower() == "batch."
+    from bot.utils import batch_digest
+
+    batch_digest.start(ctx.queue_id, batch=ctx.is_batch)
     direct_telegram = not tc.einfo.uri and not ctx.is_batch and not tc.einfo.qbit
     can_lookup_source = ctx.chat_id is not None and ctx.source_msg_id is not None
     if not ctx.message or (

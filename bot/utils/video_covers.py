@@ -12,6 +12,7 @@ from bot.utils.media_sampling import display_frame_scale, run
 from bot.utils.os_utils import (
     _normalize_telegram_jpeg,
     is_image_blank_or_black,
+    prepare_hd_canvas,
 )
 
 _COVER_SLOT = asyncio.Semaphore(1)
@@ -143,7 +144,7 @@ async def _grid_frame(source, folder, index, timestamps):
     return None
 
 
-def _compose_grid(frames, output, *, side=_GRID_SIDE, timestamps=True, header=""):
+def _compose_grid(frames, output, *, side=_GRID_SIDE, timestamps=True, header="", companion=False):
     from PIL import Image, ImageDraw, ImageFont
 
     with Image.open(frames[0][0]) as first:
@@ -174,10 +175,14 @@ def _compose_grid(frames, output, *, side=_GRID_SIDE, timestamps=True, header=""
                 draw.rounded_rectangle((left, top, left + draw.textlength(label, font=font) + 12, y + height - 5),
                                        radius=4, fill="#10151e")
                 draw.text((left + 6, top + 1), label, font=font, fill="#e4edf8")
+        if companion:
+            return prepare_hd_canvas(canvas, output, mode="hd")
         return _normalize_telegram_jpeg(None, output, source_image=canvas)
 
 
-async def _grid_cover(source, offset, duration, folder, output, *, side=_GRID_SIDE, timestamps=True, header=""):
+async def _grid_cover(
+    source, offset, duration, folder, output, *, side=_GRID_SIDE, timestamps=True, header="", companion=False,
+):
     if not math.isfinite(duration) or duration <= 0:
         return None
     # Find real pictures at the edges before spreading the remaining seeks over the video.
@@ -203,12 +208,14 @@ async def _grid_cover(source, offset, duration, folder, output, *, side=_GRID_SI
     valid = [index for index, frame in enumerate(frames) if frame]
     frames = [frame or frames[min(valid, key=lambda other: abs(other - index))]
               for index, frame in enumerate(frames)]
-    return await file_io(_compose_grid, frames, output, side=side, timestamps=timestamps, header=header)
+    return await file_io(
+        _compose_grid, frames, output, side=side, timestamps=timestamps, header=header, companion=companion,
+    )
 
 
 async def prepare_original_video_cover(
     mode, source, output, *, message=None, client=None, urls=(),
-    grid_layout="4x4", grid_timestamps=True, grid_header=False,
+    grid_layout="4x4", grid_timestamps=True, grid_header=False, grid_companion=False,
 ):
     """Return an owned JPEG; remove all scratch files on success, error or cancellation."""
     try:
@@ -228,6 +235,7 @@ async def prepare_original_video_cover(
                     return await _grid_cover(
                         source, offset, duration, folder, output, side=side, timestamps=grid_timestamps,
                         header=_grid_header(profile, duration) if grid_header else "",
+                        companion=grid_companion,
                     )
     except (OSError, RuntimeError, TimeoutError, ValueError):
         # A source cover is optional. An earlier candidate might already be usable.

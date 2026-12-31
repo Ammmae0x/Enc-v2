@@ -94,7 +94,7 @@ async def test_custom_grid_extracts_one_tile_at_a_time_and_removes_scratch(tmp_p
     monkeypatch.setattr(video_covers, "is_image_blank_or_black", lambda _: False)
     assert await video_covers.prepare_original_video_cover(
         "grid_4x4", source, str(output), grid_layout=f"{side}x{side}",
-        grid_timestamps=False, grid_header=True,
+        grid_timestamps=False, grid_header=True, grid_companion=side == 3,
     ) == str(output)
     with Image.open(output) as image:
         assert image.size == (160 * side + 8 * (side + 1), 100 * side + 8 * (side + 1) + 36)
@@ -245,4 +245,32 @@ async def test_batch_summary_scopes_metrics_and_retry_to_one_chat(monkeypatch):
     assert chat == 1 and "1.00 GiB" in text and "50.0%" in text
     assert "<blockquote expandable>" in text and "&lt;clip&gt;" in text and "elsewhere" not in text
     token = get_button_data_str(buttons[0][0]).removeprefix("fail_batch_")
-    assert batch_digest.retry_ids(token) == {(1, 22)}
+    assert batch_digest.retry_payload(token) == ({(1, 22)}, None)
+
+
+async def test_batch_retry_restores_only_failed_torrent_selections(monkeypatch):
+    from bot.utils.bot_utils import encode_info
+    from bot.workers.handlers.media_tools import _requeue_failed_jobs
+
+    qid = (1, 31)
+    torrent = SimpleNamespace(file_list=["ok.mkv", "failed.mkv", "unselected.mkv"])
+    monkeypatch.setattr(_bot, "batch_completion_digest", True, raising=False)
+    monkeypatch.setattr(batch_digest, "_RUNS", OrderedDict())
+    monkeypatch.setattr(batch_digest, "_RETRIES", OrderedDict())
+    monkeypatch.setattr(encode_info, "select", 1)
+    _bot.batch_queue[qid] = [torrent, {0: 2, 1: 1, 2: 0}]
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr("bot.workers.auto.transcode_delivery._send_final_recap", send)
+    batch_digest.record(qid, batch=True, ok=False, name="failed.mkv", input_bytes=0, output_bytes=0)
+    _bot.batch_queue.clear()
+    entry = ["batch", (123, None), ("", "", ("qbit", "batch."), "", ("", "magnet:test"))]
+    _bot.failed_jobs.append({"queue_id": qid, "job_entry": entry})
+    monkeypatch.setattr("bot.utils.db_utils.save2db_queue_and_batches", save := AsyncMock(return_value=True))
+    monkeypatch.setattr("bot.workers.auto.transcode.persist_failed_jobs", lambda: True)
+    assert await batch_digest.send(1, batch_id=qid)
+    buttons = send.await_args.args[2]
+    ids, plan = batch_digest.retry_payload(get_button_data_str(buttons[0][0]).removeprefix("fail_batch_"))
+    assert await _requeue_failed_jobs(batch_ids=ids, batch_plan=plan) == (1, 0, 0)
+    assert _bot.batch_queue[qid][1] == {1: 1}
+    assert _bot.queue[qid] == entry and not _bot.failed_jobs
+    save.assert_awaited_once()

@@ -493,7 +493,8 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
     async def metrics(path, is_candidate, *, original_detail=False):
         await stage_unchanged()
         argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate,
-                             source_window_offset=window_offset, original_detail=original_detail)
+                             source_window_offset=window_offset, original_detail=original_detail,
+                             banding=original_detail)
         await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
         stats = scratch / full_vmaf_stats_name(candidate=is_candidate, original_detail=original_detail)
         text = await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES)
@@ -503,7 +504,8 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
     async def compare(*, original_detail=False):
         ref_text = await metrics(reference, False, original_detail=original_detail)
         candidate_text = await metrics(candidate, True, original_detail=original_detail)
-        return full_scout_decision(ref_text, candidate_text, recipe["fps"])
+        return full_scout_decision(ref_text, candidate_text, recipe["fps"],
+                                   banding=original_detail)
 
     fidelity = await compare()
     # The exact native480 P5 quality-first route has unfiltered lossless
@@ -909,6 +911,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         row["full_quality"] = full_result
                         if full_result["status"] != "full_sample_passed":
                             original = full_result.get("original_detail", {})
+                            if (original.get("five_metric_status") == "full_sample_passed"
+                                    and (original.get("banding") or {}).get("status") == "rejected"):
+                                return result("rejected", "local_original_banding")
                             return result("rejected", "local_original_detail"
                                           if original.get("status") == "rejected" else "local_full_quality")
                         if rejected := unprofitable(duration):
@@ -969,6 +974,7 @@ def format_av1_adaptive_preview(report):
         "local_psnr": "At least one local PSNR window lost fidelity.",
         "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
         "local_original_detail": "Scaled original-source fidelity detected a local metric or paired frame loss.",
+        "local_original_banding": "Scaled original-source full-reference banding increased.",
         "full_quality_unavailable": "Full sampled metrics were unavailable, incomplete or exceeded a resource limit.",
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "quality_size_sample_only": "All tested windows passed the full quality and size gates. The full video remains unverified.",
@@ -986,7 +992,7 @@ def format_av1_adaptive_preview(report):
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
         if (report.get("recipe") or {}).get("quality_first_native480") is True:
-            lines.append("Native 480p trial requires both filtered and original-scale fidelity; only completed metrics are shown.")
+            lines.append("Native 480p trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
         else:
             lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
     recipe = report.get("recipe")
@@ -1108,6 +1114,13 @@ def format_av1_adaptive_preview(report):
                             f"{ow['vmaf']:+.2f}, SSIM {ow['float_ssim']:+.6f}, "
                             f"Y/Cb/Cr {ow['psnr_y']:+.2f}/{ow['psnr_cb']:+.2f}/{ow['psnr_cr']:+.2f} dB."
                         )
+                    banding = original.get("banding")
+                    if isinstance(banding, dict):
+                        mean = banding.get("mean_delta")
+                        worst = banding.get("worst_second_delta")
+                        if all(type(v) in (float, int) and math.isfinite(v) for v in (mean, worst)):
+                            lines.append(f"Original-scale full-reference CAMBI Δ mean {mean:+.6f}, "
+                                         f"worst local {worst:+.6f} (lower is better).")
                     if report.get("quality_first"):
                         append_tail_examples("Original-scale", original)
     if report.get("observed_projected_net_saving_seconds") is not None:

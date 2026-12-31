@@ -8,6 +8,7 @@ from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
 FULL_VMAF_MODEL = "vmaf_v0.6.1"
 FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
+_BANDING_METRICS = ("cambi", "cambi_source", "cambi_full_reference")
 MAX_FULL_STATS_BYTES = 1024 * 1024
 MAX_WEAK_FRAME_EXAMPLES = 3
 _SCALE_ONLY = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos"
@@ -19,20 +20,25 @@ def full_vmaf_stats_name(*, candidate=False, original_detail=False):
 
 
 def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, source_window_offset=None,
-                   original_detail=False):
+                   original_detail=False, banding=False):
     """Use fixed local paths and a fixed stats basename inside the workspace."""
     if source_window_offset is not None and (
             type(source_window_offset) is not int or source_window_offset < 0 or prefiltered):
         raise ValueError("Unqualified direct full-fidelity window")
     if original_detail and (prefiltered or source_window_offset is not None):
         raise ValueError("Original-detail metrics require an unfiltered lossless stage")
+    if banding and not original_detail:
+        raise ValueError("Full-reference banding requires the original-detail target")
+    feature = "name=psnr|name=float_ssim"
+    if banding:
+        feature += r"|name=cambi\:full_ref=true"
     prefix = "" if prefiltered else (_SCALE_ONLY if original_detail else _FILTER) + ","
     stats = full_vmaf_stats_name(candidate=candidate, original_detail=original_detail)
     graph = (
         f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le[r];"
         "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d];"
         f"[d][r]libvmaf=model=version={FULL_VMAF_MODEL}:log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
-        "feature='name=psnr|name=float_ssim'"
+        f"feature='{feature}'"
     )
     argv = [
         "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
@@ -58,7 +64,7 @@ def _unique_stats_object(pairs):
     return obj
 
 
-def parse_full_scout_stats(text, fps):
+def parse_full_scout_stats(text, fps, *, banding=False):
     """Fail closed on missing, malformed, misordered or non-finite metrics."""
     if sample_cadence(fps) is None or not isinstance(text, str) or len(text) > MAX_FULL_STATS_BYTES:
         raise ValueError("Invalid full fidelity stats")
@@ -84,18 +90,25 @@ def parse_full_scout_stats(text, fps):
                     or (key.startswith("psnr_") and value < 0)):
                 raise ValueError("Unqualified full fidelity metric")
             row[key] = value
+        if banding:
+            for key in _BANDING_METRICS:
+                value = metrics.get(key)
+                if (type(value) not in (int, float) or not 0 <= value <= 1_000_000
+                        or not math.isfinite(value)):
+                    raise ValueError("Unqualified full-reference banding metric")
+                row[key] = value
         result.append(row)
     return result
 
 
-def full_scout_decision(reference_text, candidate_text, fps):
+def full_scout_decision(reference_text, candidate_text, fps, *, banding=False):
     """Same strict five-metric/paired weak-frame criteria as offline research.
 
     The caller must separately verify exact source/reference/candidate PTS.
     Positive evidence is limited to these sampled frames, never the full video.
     """
-    reference = parse_full_scout_stats(reference_text, fps)
-    candidate = parse_full_scout_stats(candidate_text, fps)
+    reference = parse_full_scout_stats(reference_text, fps, banding=banding)
+    candidate = parse_full_scout_stats(candidate_text, fps, banding=banding)
     worst = {}
     mean = {}
     negative = {}
@@ -119,7 +132,29 @@ def full_scout_decision(reference_text, candidate_text, fps):
             weak_examples = [{"frame": i, "delta": d}
                              for d, i in sorted(losses)[:MAX_WEAK_FRAME_EXAMPLES]]
     ok = weak == 0 and all(v >= 0 for v in worst.values())
-    return {"status": "full_sample_passed" if ok else "rejected",
-            "weak_frames": weak, "worst_second_delta": worst,
-            "mean_delta": mean, "negative_second_windows": negative,
-            "weak_frame_examples": weak_examples, "negative_window_indices": negative_indices}
+    report = {"status": "full_sample_passed" if ok else "rejected",
+              "weak_frames": weak, "worst_second_delta": worst,
+              "mean_delta": mean, "negative_second_windows": negative,
+              "weak_frame_examples": weak_examples, "negative_window_indices": negative_indices}
+    if banding:
+        # Both decoded outputs must have been measured against the same
+        # native original target; do not compare unrelated source banding.
+        if any(a["cambi_source"] != b["cambi_source"] for a, b in zip(reference, candidate)):
+            raise ValueError("Mismatched original-source banding evidence")
+        deltas = [b["cambi_full_reference"] - a["cambi_full_reference"]
+                  for a, b in zip(reference, candidate)]
+        windows = [math.fsum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps)]
+        mean_delta = math.fsum(deltas) / len(deltas)
+        worst_delta = max(windows)
+        no_ref_delta = math.fsum(b["cambi"] - a["cambi"] for a, b in zip(reference, candidate)) / len(deltas)
+        band_ok = mean_delta <= 0 and worst_delta <= 0
+        report["five_metric_status"] = report["status"]
+        report["banding"] = {
+            "status": "passed" if band_ok else "rejected",
+            "mean_delta": mean_delta, "worst_second_delta": worst_delta,
+            "positive_window_indices": [i for i, value in enumerate(windows) if value > 0],
+            "no_reference_mean_delta": no_ref_delta,
+        }
+        if not band_ok:
+            report["status"] = "rejected"
+    return report

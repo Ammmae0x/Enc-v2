@@ -1,0 +1,110 @@
+{
+  "faults": [
+    {
+      "metric": "vmaf",
+      "value": -0.001,
+      "side": "reference",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "vmaf",
+      "value": -0.001,
+      "side": "candidate",
+      "before": "rejected",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "vmaf",
+      "value": 100.001,
+      "side": "reference",
+      "before": "rejected",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "vmaf",
+      "value": 100.001,
+      "side": "candidate",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "vmaf",
+      "value": 500,
+      "side": "reference",
+      "before": "rejected",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "vmaf",
+      "value": 500,
+      "side": "candidate",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_y",
+      "value": -0.001,
+      "side": "reference",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_y",
+      "value": -0.001,
+      "side": "candidate",
+      "before": "rejected",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_cb",
+      "value": -1,
+      "side": "reference",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_cb",
+      "value": -1,
+      "side": "candidate",
+      "before": "rejected",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_cr",
+      "value": -50,
+      "side": "reference",
+      "before": "full_sample_passed",
+      "after": "invalid_metric"
+    },
+    {
+      "metric": "psnr_cr",
+      "value": -50,
+      "side": "candidate",
+      "before": "rejected",
+      "after": "invalid_metric"
+    }
+  ],
+  "valid_controls": [
+    {
+      "vmaf": 0,
+      "psnr_each": 0,
+      "before": "full_sample_passed",
+      "after": "full_sample_passed"
+    },
+    {
+      "vmaf": 100,
+      "psnr_each": 0,
+      "before": "full_sample_passed",
+      "after": "full_sample_passed"
+    },
+    {
+      "vmaf": 95,
+      "psnr_each": 40,
+      "before": "full_sample_passed",
+      "after": "full_sample_passed"
+    }
+  ],
+  "before_false_passes": 6,
+  "after_false_passes": 0
+}

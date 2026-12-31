@@ -151,3 +151,31 @@ def test_identical_full_fidelity_has_no_tail_diagnostics():
     assert report["status"] == "full_sample_passed"
     assert report["weak_frame_examples"] == []
     assert all(not indices for indices in report["negative_window_indices"].values())
+
+
+@pytest.mark.parametrize(("metric", "value"), [
+    ("vmaf", -0.001), ("vmaf", 100.001), ("vmaf", 500.0),
+    ("psnr_y", -0.001), ("psnr_cb", -1.0), ("psnr_cr", -50.0),
+])
+@pytest.mark.parametrize("side", ["reference", "candidate"])
+def test_impossible_metric_value_cannot_qualify_quality(metric, value, side):
+    """A finite but impossible score is invalid evidence, not a quality gain."""
+    valid = stats()
+    malformed = json.loads(valid)
+    malformed["frames"][0]["metrics"][metric] = value
+    invalid = json.dumps(malformed)
+    with pytest.raises(ValueError, match="Unqualified full fidelity metric"):
+        full_scout_decision(invalid if side == "reference" else valid,
+                            invalid if side == "candidate" else valid, 24)
+
+
+@pytest.mark.parametrize("value", [0.0, 100.0])
+def test_vmaf_clipped_default_model_endpoints_remain_valid(value):
+    payload = json.loads(stats())
+    for frame in payload["frames"]:
+        frame["metrics"]["vmaf"] = value
+        frame["metrics"]["psnr_y"] = 0.0
+        frame["metrics"]["psnr_cb"] = 0.0
+        frame["metrics"]["psnr_cr"] = 0.0
+    text = json.dumps(payload)
+    assert full_scout_decision(text, text, 24)["status"] == "full_sample_passed"

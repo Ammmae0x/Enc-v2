@@ -1,0 +1,131 @@
+{
+  "actual_metadata_case": {
+    "ordinary_before": true,
+    "ordinary_after": true,
+    "quality_first_after": false
+  },
+  "presence_controls": [
+    {
+      "field": "color_range",
+      "lost_at": "stage",
+      "accepted": false
+    },
+    {
+      "field": "color_range",
+      "lost_at": "reference",
+      "accepted": false
+    },
+    {
+      "field": "color_range",
+      "lost_at": "candidate",
+      "accepted": false
+    },
+    {
+      "field": "color_space",
+      "lost_at": "stage",
+      "accepted": false
+    },
+    {
+      "field": "color_space",
+      "lost_at": "reference",
+      "accepted": false
+    },
+    {
+      "field": "color_space",
+      "lost_at": "candidate",
+      "accepted": false
+    },
+    {
+      "field": "color_transfer",
+      "lost_at": "stage",
+      "accepted": false
+    },
+    {
+      "field": "color_transfer",
+      "lost_at": "reference",
+      "accepted": false
+    },
+    {
+      "field": "color_transfer",
+      "lost_at": "candidate",
+      "accepted": false
+    },
+    {
+      "field": "color_primaries",
+      "lost_at": "stage",
+      "accepted": false
+    },
+    {
+      "field": "color_primaries",
+      "lost_at": "reference",
+      "accepted": false
+    },
+    {
+      "field": "color_primaries",
+      "lost_at": "candidate",
+      "accepted": false
+    },
+    {
+      "case": "all_unknown",
+      "accepted": true
+    },
+    {
+      "case": "all_known",
+      "accepted": true
+    },
+    {
+      "case": "output_presence_asymmetric",
+      "accepted": false
+    },
+    {
+      "case": "stage_known_outputs_missing",
+      "accepted": false
+    },
+    {
+      "case": "unknown_source_equal_outputs",
+      "accepted": true
+    },
+    {
+      "case": "conflicting_explicit",
+      "accepted": false
+    }
+  ],
+  "ordinary_explicit_conflicts_unchanged": 12,
+  "actual_media": {
+    "bt709": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "unknown": {
+      "codec_name": "ffv1",
+      "width": 320,
+      "height": 180,
+      "pix_fmt": "yuv420p10le",
+      "color_range": "tv",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "exact_raw_frame_hashes": 96,
+    "raw_sha256": "c04f4f2c2f237dcc628d1ad9a6b29eb2acfe316536aaddbd4f43749d24780f86",
+    "raw_metric_means": {
+      "vmaf": 99.253233,
+      "float_ssim": 0.968821,
+      "psnr_y": 25.753071,
+      "psnr_cb": 30.083251,
+      "psnr_cr": 28.312815
+    },
+    "mean_abs_display_RGB_difference": [
+      1.6766319444444444,
+      23.223541666666666,
+      1.140920138888889
+    ],
+    "representative_RGB_pixels_changed": 57504,
+    "representative_RGB_pixels": 57600
+  }
+}

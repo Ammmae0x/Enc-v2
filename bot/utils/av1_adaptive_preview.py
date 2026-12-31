@@ -99,7 +99,8 @@ def preview_recipe(profile):
               "prefiltered": prefiltered, "cadence_rate": cadence_rate}
     # A separate, measured neutral 480p HEVC10 integer-24 family. This is
     # only a proposal to test; the per-source gates remain mandatory.
-    if shape == (854, 480) and cadence_rate is None and direct_source_shape(profile, fps):
+    if (shape == (854, 480) and profile.get("vcodec") == "hevc"
+            and cadence_rate is None and direct_source_shape(profile, fps)):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
     if prefiltered and measured_hd_stage_source(profile):
         recipe["verified_h264_stage"] = True
@@ -241,6 +242,15 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
 
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
     fmt = profile.get("format")
+    if (profile.get("width"), profile.get("height"), profile.get("vcodec")) == (854, 480, "h264"):
+        # The native H2648 quick-path measurements used integer24 only.
+        # The decoded four-second witness still proves the local cadence.
+        streams = profile.get("video_streams")
+        if (profile.get("r_frame_rate") != "24/1" or profile.get("avg_frame_rate") != "24/1"
+                or not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict)
+                or streams[0].get("r_frame_rate") != "24/1"
+                or streams[0].get("avg_frame_rate") != "24/1"):
+            return False
     return (duration >= 45 and video_start == 0
             and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")

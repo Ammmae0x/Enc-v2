@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" role="img" aria-labelledby="title desc">
+<title id="title">AV1 optional probe coded and display orientation</title><desc id="desc">Actual parser swaps 1920x1080 coded dimensions to 1080x1920 on 90-degree rotation. Previous guard treated this as conflict; now valid orthogonal rotation keeps 512 MiB floor.</desc>
+<rect width="1120" height="620" rx="20" fill="#0b1322"/>
+<g font-family="system-ui,sans-serif" fill="#e4eefb">
+<text x="40" y="49" font-size="29" font-weight="700">AV1 probe · coded orientation ≠ display orientation</text>
+<text x="40" y="79" font-size="17" fill="#a9bfd9">Actual MediaProfile parser · synthetic FFprobe metadata · default autorotation</text>
+<rect x="40" y="103" width="1040" height="261" rx="14" fill="#15243a"/>
+<text x="61" y="137" font-size="20" font-weight="650">Raw selected stream</text>
+<rect x="95" y="170" width="256" height="144" rx="7" fill="#23476b" stroke="#5aade8" stroke-width="2"/>
+<text x="223" y="230" font-size="22" text-anchor="middle" font-weight="700">1920 × 1080</text>
+<text x="223" y="259" font-size="16" text-anchor="middle" fill="#a9bfd9">coded pixels</text>
+<text x="468" y="218" font-size="38" text-anchor="middle" fill="#73e4c0">↻</text>
+<text x="468" y="252" font-size="20" font-weight="650" text-anchor="middle">±90°</text>
+<text x="593" y="137" font-size="20" font-weight="650">Flattened MediaProfile</text>
+<rect x="714" y="153" width="108" height="192" rx="7" fill="#1c4439" stroke="#73e4c0" stroke-width="2"/>
+<text x="768" y="246" font-size="15" text-anchor="middle" font-weight="700">1080×1920</text>
+<text x="768" y="267" font-size="14" text-anchor="middle" fill="#a9bfd9">display pixels</text>
+<text x="902" y="218" font-size="16" fill="#73e4c0" font-weight="650">Both are valid</text>
+<text x="902" y="243" font-size="15" fill="#a9bfd9">same source</text>
+<rect x="40" y="381" width="1040" height="158" rx="14" fill="#15243a"/>
+<text x="61" y="412" font-size="20" font-weight="650">Actual controlled floor decisions</text>
+<text x="61" y="447" font-size="17">±90° default autorotation</text>
+<text x="620" y="447" font-size="17" fill="#f4ae65">Before: false reject</text>
+<text x="862" y="447" font-size="17" fill="#73e4c0" font-weight="700">After: 512 MiB</text>
+<text x="61" y="478" font-size="17">45° / explicit display override</text>
+<text x="620" y="478" font-size="17" fill="#f4ae65">Before: 512 MiB</text>
+<text x="862" y="478" font-size="17" fill="#73e4c0" font-weight="700">After: reject</text>
+<text x="61" y="511" font-size="16" fill="#a9bfd9">True coded-dimension conflict still rejects; default 180° remains unchanged.</text>
+<text x="40" y="574" font-size="19" fill="#73e4c0" font-weight="650">Preserve valid phone orientation; reject only unverified display transforms.</text>
+<text x="40" y="602" font-size="14" fill="#a9bfd9">Optional AV1 probes/retries only. Allocation-floor fixtures, not measured RSS or production incidents.</text>
+</g></svg>

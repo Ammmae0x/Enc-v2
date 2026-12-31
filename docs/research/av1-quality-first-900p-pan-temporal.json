@@ -1,0 +1,398 @@
+[
+  {
+    "label": "x265-Q26-720p",
+    "dimensions": [
+      1280,
+      720
+    ],
+    "source_signature": [
+      240,
+      "24f73ce99f3d130742bca3511170d1cfce0eae51252e20ba04a0043769305860"
+    ],
+    "output_signature": [
+      240,
+      "225a107d67f0612c8480ab88a00855405aa3acd9d2671d1f2f36818696481277"
+    ],
+    "exact_pts": true,
+    "bytes": 1696001,
+    "size_delta": 0.0,
+    "encode": {
+      "seconds": 40.2,
+      "peak_kib": 388220,
+      "cpu_seconds": 75.947
+    },
+    "command": [
+      "ffmpeg",
+      "-threads",
+      "2",
+      "-i",
+      "/dev/shm/tmphx27k3us/grid.mkv",
+      "-an",
+      "-map",
+      "0:V:0",
+      "-vf",
+      "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+      "-filter_threads",
+      "2",
+      "-pix_fmt",
+      "yuv420p10le",
+      "-g",
+      "120",
+      "-threads",
+      "2",
+      "-c:v",
+      "libx265",
+      "-preset",
+      "fast",
+      "-crf",
+      "26",
+      "-x265-params",
+      "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+      "/dev/shm/tmphx27k3us/x265-Q26-720p.mkv"
+    ],
+    "models": {
+      "vmaf_v0.6.1": {
+        "means": {
+          "vmaf": 82.496223,
+          "float_ssim": 0.993135,
+          "psnr_y": 36.333558,
+          "psnr_cb": 32.518338,
+          "psnr_cr": 30.467672,
+          "encode_cambi_key": "cambi_encbd_10_ench_720_encw_1280",
+          "encode_cambi": 0.013664,
+          "source_cambi": 1.598027,
+          "full_reference_cambi_key": "cambi_full_reference",
+          "full_reference_cambi": 0.0
+        },
+        "timing": {
+          "seconds": 71.847,
+          "peak_kib": 526776,
+          "cpu_seconds": 142.5
+        }
+      },
+      "vmaf_v1.0.16_3d0h": {
+        "means": {
+          "vmaf": 84.065033,
+          "float_ssim": 0.993135,
+          "psnr_y": 36.333558,
+          "psnr_cb": 32.518338,
+          "psnr_cr": 30.467672,
+          "cambi": 0.013664
+        },
+        "timing": {
+          "seconds": 37.728,
+          "peak_kib": 487448,
+          "cpu_seconds": 74.519
+        }
+      }
+    }
+  },
+  {
+    "label": "AV1-P4-Q40-900p",
+    "dimensions": [
+      1600,
+      900
+    ],
+    "source_signature": [
+      240,
+      "24f73ce99f3d130742bca3511170d1cfce0eae51252e20ba04a0043769305860"
+    ],
+    "output_signature": [
+      240,
+      "a1d23002c5d06b3421c14931b629bc187947da251953a790dddb657b6fa56c88"
+    ],
+    "exact_pts": true,
+    "bytes": 1454361,
+    "size_delta": -14.247633108706893,
+    "encode": {
+      "seconds": 76.514,
+      "peak_kib": 471120,
+      "cpu_seconds": 81.472
+    },
+    "command": [
+      "ffmpeg",
+      "-threads",
+      "2",
+      "-i",
+      "/dev/shm/tmphx27k3us/grid.mkv",
+      "-an",
+      "-map",
+      "0:V:0",
+      "-vf",
+      "scale=1600:900:flags=lanczos",
+      "-filter_threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p10le",
+      "-g",
+      "120",
+      "-threads",
+      "2",
+      "-c:v",
+      "libsvtav1",
+      "-preset",
+      "4",
+      "-svtav1-params",
+      "crf=40:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+      "-filter_complex_threads",
+      "1",
+      "/dev/shm/tmphx27k3us/AV1-P4-Q40-900p.mkv"
+    ],
+    "models": {
+      "vmaf_v0.6.1": {
+        "means": {
+          "vmaf": 87.227049,
+          "float_ssim": 0.995126,
+          "psnr_y": 37.491496,
+          "psnr_cb": 33.969038,
+          "psnr_cr": 32.12792,
+          "encode_cambi_key": "cambi_encbd_10_ench_900_encw_1600",
+          "encode_cambi": 0.087459,
+          "source_cambi": 1.598027,
+          "full_reference_cambi_key": "cambi_full_reference",
+          "full_reference_cambi": 0.0
+        },
+        "timing": {
+          "seconds": 73.569,
+          "peak_kib": 564620,
+          "cpu_seconds": 146.449
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 4.730826620833334,
+            "float_ssim": 0.0019912708333333314,
+            "psnr_y": 1.1579380208333332,
+            "psnr_cb": 1.4506994666666668,
+            "psnr_cr": 1.6602478791666666
+          },
+          "worst_1s": {
+            "vmaf": 3.6497693666666673,
+            "float_ssim": 0.00157526666666666,
+            "psnr_y": 0.9200425333333333,
+            "psnr_cb": 1.2738341,
+            "psnr_cr": 1.5010743333333332
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak_frames": 1,
+          "weak_indices_and_delta": [
+            [
+              105,
+              -2.098664999999997
+            ]
+          ],
+          "cambi_fr_mean_delta": 0.0,
+          "cambi_fr_worst_1s_delta": 0.0
+        }
+      },
+      "vmaf_v1.0.16_3d0h": {
+        "means": {
+          "vmaf": 87.936616,
+          "float_ssim": 0.995126,
+          "psnr_y": 37.491496,
+          "psnr_cb": 33.969038,
+          "psnr_cr": 32.12792,
+          "cambi": 0.087458
+        },
+        "timing": {
+          "seconds": 49.025,
+          "peak_kib": 481388,
+          "cpu_seconds": 97.14
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 3.871582308333333,
+            "float_ssim": 0.0019912708333333314,
+            "psnr_y": 1.1579380208333332,
+            "psnr_cb": 1.4506994666666668,
+            "psnr_cr": 1.6602478791666666
+          },
+          "worst_1s": {
+            "vmaf": 2.6711692333333334,
+            "float_ssim": 0.00157526666666666,
+            "psnr_y": 0.9200425333333333,
+            "psnr_cb": 1.2738341,
+            "psnr_cr": 1.5010743333333332
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak_frames": 1,
+          "weak_indices_and_delta": [
+            [
+              105,
+              -2.525646999999992
+            ]
+          ]
+        }
+      }
+    }
+  },
+  {
+    "label": "AV1-P5-Q40.5-900p-TFoff",
+    "dimensions": [
+      1600,
+      900
+    ],
+    "source_signature": [
+      240,
+      "24f73ce99f3d130742bca3511170d1cfce0eae51252e20ba04a0043769305860"
+    ],
+    "output_signature": [
+      240,
+      "ab9033123cbd4db064dd7fd9de0025e1528a07e23076eabfd8c0d014e266b769"
+    ],
+    "exact_pts": true,
+    "bytes": 1552772,
+    "size_delta": -8.445101152652622,
+    "encode": {
+      "seconds": 55.959,
+      "peak_kib": 346516,
+      "cpu_seconds": 61.656
+    },
+    "command": [
+      "ffmpeg",
+      "-threads",
+      "2",
+      "-i",
+      "/dev/shm/tmphx27k3us/grid.mkv",
+      "-an",
+      "-map",
+      "0:V:0",
+      "-vf",
+      "scale=1600:900:flags=lanczos",
+      "-filter_threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p10le",
+      "-g",
+      "120",
+      "-threads",
+      "2",
+      "-c:v",
+      "libsvtav1",
+      "-preset",
+      "5",
+      "-svtav1-params",
+      "crf=40.5:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:enable-tf=0:lp=1:lookahead=8",
+      "-filter_complex_threads",
+      "1",
+      "/dev/shm/tmphx27k3us/AV1-P5-Q40.5-900p-TFoff.mkv"
+    ],
+    "models": {
+      "vmaf_v0.6.1": {
+        "means": {
+          "vmaf": 86.417751,
+          "float_ssim": 0.994613,
+          "psnr_y": 37.332635,
+          "psnr_cb": 33.929196,
+          "psnr_cr": 32.097865,
+          "encode_cambi_key": "cambi_encbd_10_ench_900_encw_1600",
+          "encode_cambi": 0.06412,
+          "source_cambi": 1.598027,
+          "full_reference_cambi_key": "cambi_full_reference",
+          "full_reference_cambi": 0.0
+        },
+        "timing": {
+          "seconds": 83.345,
+          "peak_kib": 537336,
+          "cpu_seconds": 165.687
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 3.9215281833333333,
+            "float_ssim": 0.0014779916666666597,
+            "psnr_y": 0.9990768791666668,
+            "psnr_cb": 1.4108572499999998,
+            "psnr_cr": 1.630193325
+          },
+          "worst_1s": {
+            "vmaf": 2.5793343333333327,
+            "float_ssim": 0.000982899999999994,
+            "psnr_y": 0.7522219666666672,
+            "psnr_cb": 1.2838578666666662,
+            "psnr_cr": 1.532763166666666
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak_frames": 2,
+          "weak_indices_and_delta": [
+            [
+              105,
+              -3.8480519999999956
+            ],
+            [
+              165,
+              -2.153043000000011
+            ]
+          ],
+          "cambi_fr_mean_delta": 0.0,
+          "cambi_fr_worst_1s_delta": 0.0
+        }
+      },
+      "vmaf_v1.0.16_3d0h": {
+        "means": {
+          "vmaf": 87.430118,
+          "float_ssim": 0.994613,
+          "psnr_y": 37.332635,
+          "psnr_cb": 33.929196,
+          "psnr_cr": 32.097865,
+          "cambi": 0.064119
+        },
+        "timing": {
+          "seconds": 48.663,
+          "peak_kib": 538524,
+          "cpu_seconds": 96.556
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 3.365085024999999,
+            "float_ssim": 0.0014779916666666597,
+            "psnr_y": 0.9990768791666668,
+            "psnr_cb": 1.4108572499999998,
+            "psnr_cr": 1.630193325
+          },
+          "worst_1s": {
+            "vmaf": 1.8941958666666656,
+            "float_ssim": 0.000982899999999994,
+            "psnr_y": 0.7522219666666672,
+            "psnr_cb": 1.2838578666666662,
+            "psnr_cr": 1.532763166666666
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak_frames": 2,
+          "weak_indices_and_delta": [
+            [
+              105,
+              -4.058036999999999
+            ],
+            [
+              165,
+              -2.6132259999999974
+            ]
+          ]
+        }
+      }
+    }
+  }
+]

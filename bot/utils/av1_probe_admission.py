@@ -50,8 +50,10 @@ def av1_probe_memory_floor(argv, profile):
     """Conservative temporary-probe floor for a known geometry, not a main encode."""
     if not isinstance(profile, dict):
         raise RuntimeError("AV1 sample requires verified local video geometry")
-    from bot.utils.av1_admission import single_av1_video_output
+    from bot.utils.av1_admission import selected_source_metadata_conflicts, single_av1_video_output
 
+    if selected_source_metadata_conflicts(profile):
+        raise RuntimeError("AV1 sample skipped: conflicting source metadata")
     if argv.count("-i") == 1 and not single_av1_video_output(argv[argv.index("-i") + 2:], profile):
         raise RuntimeError("AV1 sample skipped: single-video output mapping could not be verified")
     shape = _sample_geometry(argv, profile)

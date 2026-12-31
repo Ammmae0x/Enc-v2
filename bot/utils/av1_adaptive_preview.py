@@ -44,10 +44,15 @@ _NATIVE720_H264_REF28_60_PREVIEW_TIMEOUT_SECONDS = 420
 _NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS = 90
 _NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS = 540
 _NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS = 120
+_NATIVE720_H264_REF28_60_SIZE_RETRY_TIMEOUT_SECONDS = 150
+_NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS = 780
 
 
 def _preview_budget_seconds(recipe, *, full, quality_first):
     """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref28_60_size_retry") is True):
+        return _NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS
     if (full is True and quality_first is True
             and recipe.get("quality_first_native720_h264_ref26_60") is True):
         return _NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS
@@ -923,7 +928,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         # and about 75s at P2. Keep the default 30s limit and
                         # each slower trial bounded by its own full deadline.
                         candidate_options = {}
-                        if quality_first and recipe.get("quality_first_native720_h264_ref26_60") is True:
+                        if quality_first and recipe.get("quality_first_native720_h264_ref28_60_size_retry") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF28_60_SIZE_RETRY_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref26_60") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS
                         elif quality_first and recipe.get("quality_first_native720_h264_ref28_60") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS
@@ -991,6 +998,29 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             if not await source_unchanged():
                                 return source_changed_result()
                             recipe = dict(recipe, av1_crf=quality_retry)
+                            continue
+                        # Exact Q28 60fps texture evidence: P4/Q41 can be
+                        # oversized despite good quality. Try the measured P3
+                        # recipe once on that same staged first window only.
+                        # Keep the original start time, and never mix recipes.
+                        if (quality_first and full is True and index == 1
+                                and size_retry is None and not findings and direct_offset is None
+                                and recipe.get("quality_first_native720_h264_ref28_60") is True
+                                and not recipe.get("quality_first_native720_h264_ref28_60_size_retry")
+                                and recipe.get("av1_preset") == 4 and recipe.get("av1_crf") == 41
+                                and recipe.get("reference_crf") == 28 and cand_size > ref_size):
+                            size_retry = {"crf": recipe["av1_crf"], "preset": recipe["av1_preset"],
+                                          "replacement_crf": 40.5, "replacement_preset": 3,
+                                          "candidate_bytes": cand_size, "candidate_encode_seconds": cand_time}
+                            await file_io(cand.unlink)
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if not await reference_unchanged():
+                                return result("inconclusive", "reference_changed")
+                            recipe = dict(recipe, av1_crf=40.5, av1_preset=3,
+                                          quality_first_native720_h264_ref28_60_size_retry=True)
+                            budget = _preview_budget_seconds(recipe, full=full, quality_first=quality_first)
+                            deadline.reschedule(deadline_start + budget)
                             continue
                         # Preserve the separately measured existing portrait rule.
                         if (index == 1 and size_retry is None and full is True
@@ -1194,12 +1224,20 @@ def format_av1_adaptive_preview(report):
         retry = row.get("size_retry")
         if retry and ref > 0:
             failed_bytes = int(retry["candidate_bytes"])
-            lines.append(
-                f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
-                f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
-                + (f"one higher-CRF {float(retry['replacement_crf']):g} retry was tested and charged to the preview."
-                 if "replacement_crf" in retry else "one higher-CRF retry was tested and charged to the preview.")
-            )
+            if "replacement_preset" in retry:
+                lines.append(
+                    f"Window {int(row['offset'])}s: P{int(retry['preset'])} CRF{float(retry['crf']):g} "
+                    f"exceeded reference by {failed_bytes - ref:+,} B ({failed_bytes:,} B); "
+                    f"one P{int(retry['replacement_preset'])} CRF{float(retry['replacement_crf']):g} "
+                    "retry was tested and charged to the preview."
+                )
+            else:
+                lines.append(
+                    f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
+                    f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
+                    + (f"one higher-CRF {float(retry['replacement_crf']):g} retry was tested and charged to the preview."
+                       if "replacement_crf" in retry else "one higher-CRF retry was tested and charged to the preview.")
+                )
         if ref > 0:
             delta = (cand / ref - 1) * 100
             lines.append(

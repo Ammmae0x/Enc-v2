@@ -1594,6 +1594,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
                 "smart_remux",
                 "caption_template",
                 "auto_sample",
+                "auto_preview_clip",
                 "auto_sheet",
             )
         )

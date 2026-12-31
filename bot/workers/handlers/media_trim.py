@@ -918,3 +918,79 @@ async def split_cmd(event, args, client):
             except Exception:
                 pass
         await facade.async_rmtree(work_dir)
+
+
+async def preview_cmd(event, args, client):
+    """Create a silent animated highlight from a replied Telegram video."""
+    from bot import pyro_errors
+    from bot.utils.highlight_preview import highlight_preview, send_highlight
+
+    from . import media_tools as facade
+
+    if not facade.user_is_allowed(facade._get_sender_id(event)):
+        return await facade.try_delete(event)
+    if str(args or "").strip() or not getattr(event, "is_reply", False):
+        return await facade.reply_message(event, "Reply to a Telegram video with /preview.")
+    replied = await event.get_reply_message()
+    if not getattr(replied, "document", None) and not getattr(replied, "video", None):
+        return await facade.reply_message(event, "Reply to a Telegram video with /preview.")
+    work_dir = facade.os.path.join("temp", f"preview_{facade.uuid.uuid4().hex}")
+    status = await facade.reply_message(event, "Preparing highlight preview…")
+    download = None
+    try:
+        src, _, download, target = await facade._acquire_media_source(event, [], client, work_dir, status)
+        if not src:
+            return
+        async with highlight_preview(src, work_dir) as path:
+            await send_highlight(
+                client, facade.extract_chat_id(event), path, getattr(target, "id", None),
+                spoiler=bool(getattr(target, "has_media_spoiler", False)),
+            )
+        await facade.try_delete(status)
+    except (ValueError, OSError, RuntimeError, TimeoutError, pyro_errors.RPCError):
+        await facade.edit_message(status, "Preview unavailable. Check that the video is at least 6.4 seconds long and try again when the worker is idle.")
+    finally:
+        try:
+            if download:
+                await download.clean_download()
+        finally:
+            await facade.async_rmtree(work_dir)
+
+
+async def qinfo_cmd(event, args, client=None):
+    """Show estimated size, encode time and worker headroom for a queue position."""
+    from itertools import islice
+
+    from bot.utils.analytics_utils import queue_job_preflight
+    from bot.utils.bot_utils import hbs, time_formatter
+    from bot.web import ops
+
+    from . import media_tools as facade
+
+    if not facade.user_is_allowed(facade._get_sender_id(event)):
+        return await facade.try_delete(event)
+    raw = str(args or "1").strip()
+    if not raw.isdecimal() or len(raw) > 8 or int(raw) < 1:
+        return await facade.reply_message(event, "Usage /qinfo [queue position]")
+    position = int(raw)
+    async with facade.queue_lock:
+        key = next(islice(facade.get_queue(), position - 1, position), None)
+        meta = dict(facade._bot.queue_meta.get(key) or {})
+    if key is None:
+        return await facade.reply_message(event, "Queue position unavailable.")
+    preset = meta.get("preset") or (await asyncio.to_thread(ops.active_preset_info))["name"]
+    estimate = await asyncio.to_thread(queue_job_preflight, meta, preset)
+    lo, hi = estimate["output_bytes_min"], estimate["output_bytes_max"]
+    output = f"{hbs(lo)} to {hbs(hi)}" if hi is not None else "Source size or duration unavailable"
+    seconds = estimate["encode_seconds"]
+    eta = time_formatter(seconds) if seconds is not None else "Source duration unavailable"
+    calibration = "preset history" if estimate["calibration"] == "preset_history" else "heuristic"
+    readiness = {True: "Ready", False: "Low headroom", None: "Unknown"}[estimate["ready"]]
+    ram, disk = estimate["ram_available_bytes"], estimate["disk_free_bytes"]
+    return await facade.reply_message(event, (
+        f"**Queue job {position} pre-flight**\n"
+        f"Output size · {output}\nEncode time · {eta} ({calibration})\n"
+        f"Worker · {readiness}\n"
+        f"RAM · {hbs(ram) if ram is not None else 'Unknown'} available\n"
+        f"Disk · {hbs(disk) if disk is not None else 'Unknown'} free"
+    ))

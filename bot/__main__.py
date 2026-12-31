@@ -89,6 +89,7 @@ from .workers.handlers.media_tools import (
     trim_cmd,
     window_cmd,
 )
+from .workers.handlers.media_trim import preview_cmd, qinfo_cmd
 from .workers.handlers.queue import (
     addqueue,
     cancel_active_encode_cmd,
@@ -354,6 +355,14 @@ def register_handlers(pyro, identity):
     @on_command(command(["sample", "highlights", "hl"]))
     async def _(e):
         await event_handler(e, sample_cmd, pyro)
+
+    @on_command(command(["qinfo"]))
+    async def _(e):
+        await event_handler(e, qinfo_cmd, pyro)
+
+    @on_command(command(["preview"]))
+    async def _(e):
+        await event_handler(e, preview_cmd, pyro)
 
     @on_command(command(["crftest"]))
     async def _(e):

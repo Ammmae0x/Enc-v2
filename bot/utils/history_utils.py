@@ -1922,3 +1922,16 @@ def search_history(query, owner=False, chat_id=None):
     return (
         "\n".join(lines) if lines and current == page else "No matching completed jobs."
     )
+
+
+def preflight_history_snapshot():
+    """Read a constant-sized recent sample without normalizing the ledger."""
+    today = datetime.now(get_display_tz()).date()
+    with _history_thread_lock:
+        history = getattr(_bot, "encode_history", {})
+        if not isinstance(history, dict):
+            return (), ()
+        records, daily = history.get("records"), history.get("daily_history")
+        rows = tuple(records[-128:]) if isinstance(records, list) else ()
+        days = tuple(daily.get((today - timedelta(days=i)).isoformat()) for i in range(14)) if isinstance(daily, dict) else ()
+        return rows, days

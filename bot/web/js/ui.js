@@ -254,6 +254,18 @@ async function openInspectModal(jobId) {
    mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
    mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
   );
+  const preflight = res.preflight;
+  if (preflight) {
+   const {output_bytes_min: low, output_bytes_max: high, encode_seconds: eta} = preflight;
+   const status = preflight.ready == null ? "Unknown" : preflight.ready ? "Ready" : "Low headroom";
+   grid.append(mkBox("Pre-flight estimate", [
+    `Output size · ${high == null ? "Unknown" : `${fmtBytes(low)} to ${fmtBytes(high)}`}`,
+    `Encode time · ${eta == null ? "Unknown" : fmtDur(eta)} (${preflight.calibration === "preset_history" ? "preset history" : "heuristic"})`,
+    `Worker · ${status}`,
+    `RAM · ${fmtBytes(preflight.ram_available_bytes)} available · ${fmtBytes(preflight.ram_required_bytes)} estimated`,
+    `Disk · ${fmtBytes(preflight.disk_free_bytes)} free · ${fmtBytes(preflight.disk_required_bytes)} estimated`,
+   ]));
+  }
   const av1 = rec.av1_alternative;
   if (av1 && typeof av1 === "object" && av1.preset) {
    grid.append(mkBox("AV1 alternative (optional)", [

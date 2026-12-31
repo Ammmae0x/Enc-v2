@@ -2466,3 +2466,60 @@ def test_original_detail_report_is_distinct_and_preserves_filtered_metrics():
     assert "full fidelity: 0 weak VMAF frames" in text
     assert "Original-scale: 1 weak; worst Δ VMAF -0.10" in text
     assert "Report only" in text
+
+
+def test_quality_first_tail_diagnostics_show_filtered_and_original_separately():
+    keys = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
+    full = {"status": "rejected", "filtered_status": "full_sample_passed", "weak_frames": 0,
+            "worst_second_delta": dict.fromkeys(keys, .1),
+            "mean_delta": dict.fromkeys(keys, .2), "negative_second_windows": dict.fromkeys(keys, 0),
+            "weak_frame_examples": [], "negative_window_indices": dict.fromkeys(keys, []),
+            "original_detail": {"status": "rejected", "weak_frames": 2,
+                                "worst_second_delta": dict.fromkeys(keys, -.1),
+                                "weak_frame_examples": [{"frame": 19, "delta": -3.4},
+                                                        {"frame": 33, "delta": -2.7}],
+                                "negative_window_indices": {"vmaf": [1], "psnr_cr": [3]}}}
+    recipe = {"quality_first_native480": True, "av1_preset": 5, "av1_crf": 34,
+              "av1_qpc": 3, "av1_tune": 1, "gop": 96, "reference_crf": 26}
+    report = {"status": "rejected", "reason": "local_original_detail", "recipe": recipe,
+              "full": True, "quality_first": True,
+              "findings": [{"offset": 9, "reference_bytes": 1000, "candidate_bytes": 900,
+                            "reference_encode_seconds": 2., "candidate_encode_seconds": 3.,
+                            "full_quality": full}]}
+    text = preview.format_av1_adaptive_preview(report)
+    assert "Filtered negative local" not in text
+    assert "Original-scale weakest local decoded frames (0-based): #19 (-3.40 VMAF), #33 (-2.70 VMAF)." in text
+    assert "Original-scale negative local 1s blocks (0-based): VMAF 1; Cr 3." in text
+    assert "Filtered weakest" not in text and "Report only" in text
+    filtered_only = dict(full, weak_frames=1, weak_frame_examples=[{"frame": 11, "delta": -2.5}],
+                         negative_window_indices={"psnr_cr": [0, 2]})
+    filtered_only.pop("original_detail")
+    filtered_only.pop("filtered_status")
+    report["reason"] = "local_full_quality"
+    report["findings"][0]["full_quality"] = filtered_only
+    text = preview.format_av1_adaptive_preview(report)
+    assert "Filtered weakest local decoded frames (0-based): #11 (-2.50 VMAF)." in text
+    assert "Filtered negative local 1s blocks (0-based): Cr 0,2." in text
+    assert "Original-scale" not in text
+    report["quality_first"] = False
+    assert "weakest local decoded frames" not in preview.format_av1_adaptive_preview(report)
+
+
+@pytest.mark.parametrize("bad", [
+    [{"frame": 240, "delta": -3.}],
+    [{"frame": True, "delta": -3.}],
+    [{"frame": 4, "delta": float("nan")}],
+    [{"frame": 4, "delta": -2.}],
+    [{"frame": i, "delta": -3.} for i in range(4)],
+])
+def test_quality_first_malformed_tail_examples_not_displayed(bad):
+    full = {"status": "rejected", "weak_frames": 1, "weak_frame_examples": bad,
+            "negative_window_indices": {"vmaf": [4], "psnr_cr": [True]}}
+    report = {"status": "rejected", "reason": "local_full_quality", "recipe": None,
+              "full": True, "quality_first": True,
+              "findings": [{"offset": 9, "reference_bytes": 1000, "candidate_bytes": 900,
+                            "reference_encode_seconds": 2., "candidate_encode_seconds": 3.,
+                            "full_quality": full}]}
+    text = preview.format_av1_adaptive_preview(report)
+    assert "1 weak VMAF frames" in text
+    assert "weakest local decoded frames" not in text and "negative local 1s blocks" not in text

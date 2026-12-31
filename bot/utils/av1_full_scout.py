@@ -8,6 +8,7 @@ from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
 FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
 MAX_FULL_STATS_BYTES = 1024 * 1024
+MAX_WEAK_FRAME_EXAMPLES = 3
 _SCALE_ONLY = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos"
 
 
@@ -91,7 +92,9 @@ def full_scout_decision(reference_text, candidate_text, fps):
     worst = {}
     mean = {}
     negative = {}
+    negative_indices = {}
     weak = 0
+    weak_examples = []
     for key in FULL_METRICS:
         deltas = [b[key] - a[key] for a, b in zip(reference, candidate)]
         if not all(math.isfinite(d) for d in deltas):
@@ -99,10 +102,17 @@ def full_scout_decision(reference_text, candidate_text, fps):
         windows = [sum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps)]
         worst[key] = min(windows)
         mean[key] = sum(deltas) / len(deltas)
-        negative[key] = sum(value < 0 for value in windows)
+        negative_indices[key] = [i for i, value in enumerate(windows) if value < 0]
+        negative[key] = len(negative_indices[key])
         if key == "vmaf":
-            weak = sum(d < -2.0 for d in deltas)
+            # Preserve the exact rejection count. Report only the three
+            # worst paired frames, ordered by loss then decoded frame index.
+            losses = [(d, i) for i, d in enumerate(deltas) if d < -2.0]
+            weak = len(losses)
+            weak_examples = [{"frame": i, "delta": d}
+                             for d, i in sorted(losses)[:MAX_WEAK_FRAME_EXAMPLES]]
     ok = weak == 0 and all(v >= 0 for v in worst.values())
     return {"status": "full_sample_passed" if ok else "rejected",
             "weak_frames": weak, "worst_second_delta": worst,
-            "mean_delta": mean, "negative_second_windows": negative}
+            "mean_delta": mean, "negative_second_windows": negative,
+            "weak_frame_examples": weak_examples, "negative_window_indices": negative_indices}

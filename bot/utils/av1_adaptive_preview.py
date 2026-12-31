@@ -1051,6 +1051,29 @@ def format_av1_adaptive_preview(report):
             lines.append(f"Measured sample totals ({count} window{'s' if count != 1 else ''}, not full video): "
                          f"{ref_total:,} → {cand_total:,} B ({(cand_total / ref_total - 1) * 100:+.2f}%).")
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
+    def append_tail_examples(label, fidelity):
+        examples = fidelity.get("weak_frame_examples")
+        if isinstance(examples, list) and 0 < len(examples) <= 3 and all(
+            isinstance(item, dict) and type(item.get("frame")) is int and 0 <= item["frame"] < 240
+            and type(item.get("delta")) in (int, float) and math.isfinite(item["delta"])
+            and item["delta"] < -2.0 for item in examples
+        ):
+            lines.append(f"{label} weakest local decoded frames (0-based): " + ", ".join(
+                f"#{item['frame']} ({item['delta']:+.2f} VMAF)" for item in examples
+            ) + ".")
+        indices = fidelity.get("negative_window_indices")
+        if isinstance(indices, dict):
+            metric_labels = {"vmaf": "VMAF", "float_ssim": "SSIM", "psnr_y": "Y",
+                             "psnr_cb": "Cb", "psnr_cr": "Cr"}
+            parts = []
+            for key, name in metric_labels.items():
+                values = indices.get(key)
+                if (isinstance(values, list) and 0 < len(values) <= 4
+                        and all(type(i) is int and 0 <= i < 4 for i in values)):
+                    parts.append(name + " " + ",".join(str(i) for i in values))
+            if parts:
+                lines.append(f"{label} negative local 1s blocks (0-based): " + "; ".join(parts) + ".")
+
     if report.get("full"):
         for row in report.get("findings", ()):
             fidelity = row.get("full_quality")
@@ -1074,6 +1097,8 @@ def format_av1_adaptive_preview(report):
                         f"Worst local Δ: VMAF {worst['vmaf']:+.2f}, SSIM {worst['float_ssim']:+.6f}, "
                         f"PSNR Y/Cb/Cr {worst['psnr_y']:+.2f}/{worst['psnr_cb']:+.2f}/{worst['psnr_cr']:+.2f} dB."
                     )
+                if report.get("quality_first"):
+                    append_tail_examples("Filtered", fidelity)
                 original = fidelity.get("original_detail")
                 if isinstance(original, dict):
                     ow = original.get("worst_second_delta")
@@ -1083,6 +1108,8 @@ def format_av1_adaptive_preview(report):
                             f"{ow['vmaf']:+.2f}, SSIM {ow['float_ssim']:+.6f}, "
                             f"Y/Cb/Cr {ow['psnr_y']:+.2f}/{ow['psnr_cb']:+.2f}/{ow['psnr_cr']:+.2f} dB."
                         )
+                    if report.get("quality_first"):
+                        append_tail_examples("Original-scale", original)
     if report.get("observed_projected_net_saving_seconds") is not None:
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")

@@ -1213,3 +1213,111 @@ def test_report_quick_shared_scout_positive_remains_not_full_fidelity():
     message = preview.format_av1_adaptive_preview(report)
     assert "shared scout worst PSNR Δ Y/Cb/Cr: +0.100/+0.200/+0.300 dB (not full fidelity)" in message
     assert "More fidelity evidence required" in message and "weak VMAF frames" not in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["packet", "direct", "admission", "shared", "full", "mutate"])
+async def test_preview_headroom_denial_stops_optional_work(monkeypatch, tmp_path, phase):
+    from bot.utils.probe_memory import ProbeHeadroomError
+
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    p = direct_profile(duration=120) if phase in ("packet", "direct") else profile(duration=120)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 120))
+    if phase != "packet":
+        monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[18, 60, 102]))
+    calls = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        calls.append(argv[0] if argv[0] == "ffprobe" else Path(argv[-1]).name)
+        if phase == "packet":
+            raise ProbeHeadroomError("known memory denial")
+        output = Path(argv[-1])
+        output.write_bytes(b"x" * (9 if output.name == "candidate.mkv" else 10))
+        return "", 1.0 if output.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        if phase == "direct" and path == source:
+            raise ProbeHeadroomError("known memory denial")
+        return p, (0, 1, 2)
+
+    async def prepare(cmd):
+        if phase == "admission":
+            raise ProbeHeadroomError("known memory denial")
+        return cmd, None
+
+    async def scout(*_args, **_kwargs):
+        if phase == "shared":
+            raise ProbeHeadroomError("known memory denial")
+        return {"status": "full_evidence_required"}
+
+    async def quality(*_args, **_kwargs):
+        if phase == "mutate":
+            source.write_bytes(b"changed source")
+        raise ProbeHeadroomError("known memory denial")
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    scout_mock = AsyncMock(side_effect=scout)
+    quality_mock = AsyncMock(side_effect=quality)
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout_mock)
+    monkeypatch.setattr(preview, "_full_quality_window", quality_mock)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p), full=True,
+    )
+    assert report["status"] == "inconclusive"
+    assert report["reason"] == ("source_changed" if phase == "mutate" else "memory_headroom")
+    expected = {
+        "packet": ["ffprobe"],
+        "direct": [],
+        "admission": ["source.mkv", "reference.mkv"],
+        "shared": ["source.mkv", "reference.mkv", "candidate.mkv"],
+        "full": ["source.mkv", "reference.mkv", "candidate.mkv"],
+        "mutate": ["source.mkv", "reference.mkv", "candidate.mkv"],
+    }
+    assert calls == expected[phase]
+    assert scout_mock.await_count == int(phase in ("shared", "full", "mutate"))
+    assert quality_mock.await_count == int(phase in ("full", "mutate"))
+    if phase == "mutate":
+        assert report["findings"] == []
+    else:
+        assert "memory headroom" in preview.format_av1_adaptive_preview(report).lower()
+    assert not list(workspace.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_bounded_preview_denial_never_launches_runner(monkeypatch):
+    from bot.utils import telemetry
+    from bot.utils.probe_memory import ProbeHeadroomError
+
+    memory = {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+              "effective_limit_bytes": 1024**3, "available_bytes": 319 * 1024**2}
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: memory)
+    runner = AsyncMock()
+    with pytest.raises(ProbeHeadroomError):
+        await preview._run_bounded(["ffprobe"], runner, floor=320)
+    runner.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_watched_preview_memory_denial_reaps_operation(monkeypatch):
+    from bot.utils import probe_memory
+
+    monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
+    cleaned = asyncio.Event()
+
+    async def operation():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    with pytest.raises(probe_memory.ProbeHeadroomError):
+        await probe_memory.run_watched_probe(
+            operation, memory={"effective_limit_bytes": 1024**3},
+            read_memory=lambda: {"available_bytes": 127 * 1024**2},
+            stage="controlled-test",
+        )
+    assert cleaned.is_set()

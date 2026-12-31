@@ -40,10 +40,25 @@ _NATIVE720_H264_REF28_PREVIEW_TIMEOUT_SECONDS = 330
 _NATIVE720_H264_REF28_SAMPLE_TIMEOUT_SECONDS = 60
 _NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS = 480
 _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS = 120
+_NATIVE720_H264_REF28_60_PREVIEW_TIMEOUT_SECONDS = 420
+_NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS = 90
+_NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS = 540
+_NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS = 120
+_NATIVE720_H264_REF28_60_SIZE_RETRY_TIMEOUT_SECONDS = 150
+_NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS = 780
 
 
 def _preview_budget_seconds(recipe, *, full, quality_first):
     """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref28_60_size_retry") is True):
+        return _NATIVE720_H264_REF28_60_SIZE_RETRY_BUDGET_SECONDS
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref26_60") is True):
+        return _NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref28_60") is True):
+        return _NATIVE720_H264_REF28_60_PREVIEW_TIMEOUT_SECONDS
     if (full is True and quality_first is True
             and recipe.get("quality_first_native720_h264_ref26") is True):
         return _NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS
@@ -370,17 +385,20 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
             and direct_source_shape(profile, recipe["fps"]))
 
 
-def _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, reference_crf):
-    """Report-only native H2648 BT.709 integer30 source, never direct input."""
+def _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, reference_crf, *, fps=30):
+    """Report-only native H2648 BT.709 exact integer cadence source, never direct input."""
+    if fps not in (30, 60):
+        return False
+    cadence = f"{fps}/1"
     fmt = profile.get("format")
     if not (type(duration) in (int, float) and math.isfinite(duration) and duration >= 45
             and video_start == 0 and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
-            and recipe.get("fps") == 30 and recipe.get("cadence_rate") is None
+            and recipe.get("fps") == fps and recipe.get("cadence_rate") is None
             and not recipe.get("prefiltered") and recipe.get("reference_crf", 26) == reference_crf
-            and recipe.get("av1_crf") == 38 and recipe.get("av1_preset", 9) == 9
+            and recipe.get("av1_crf") == (42 if fps == 60 else 38) and recipe.get("av1_preset", 9) == 9
             and recipe.get("av1_tune", 4) == 4 and recipe.get("av1_qpc") is None
-            and profile.get("r_frame_rate") == profile.get("avg_frame_rate") == "30/1"
+            and profile.get("r_frame_rate") == profile.get("avg_frame_rate") == cadence
             and measured_stage_metadata(profile, "left", dims=(1280, 720), codec="h264",
                                         pix_fmt="yuv420p", color_tags=("bt709",) * 3)
             and all(profile.get(k) in (None, "bt709")
@@ -388,7 +406,7 @@ def _quality_first_native720_h264_qualified(profile, recipe, duration, video_sta
         return False
     stream = profile["video_streams"][0]
     disposition = stream.get("disposition")
-    return (stream.get("r_frame_rate") == stream.get("avg_frame_rate") == "30/1"
+    return (stream.get("r_frame_rate") == stream.get("avg_frame_rate") == cadence
             and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
 
 
@@ -400,13 +418,33 @@ def _quality_first_native720_h264_ref26_qualified(profile, recipe, duration, vid
     return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 26)
 
 
+def _quality_first_native720_h264_ref28_60_qualified(profile, recipe, duration, video_start):
+    return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 28, fps=60)
+
+
+def _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, video_start):
+    return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 26, fps=60)
+
+
 def _native720_h264_quality_trial(recipe):
-    return (recipe.get("quality_first_native720_h264_ref28") is True
+    return (recipe.get("quality_first_native720_h264_ref26_60") is True
+            or recipe.get("quality_first_native720_h264_ref28_60") is True
+            or recipe.get("quality_first_native720_h264_ref28") is True
             or recipe.get("quality_first_native720_h264_ref26") is True)
 
 
 def _quality_first_native720_proposal(profile, recipe, duration, video_start):
     """Only propose a measured bounded native720 BT.709 report-only trial."""
+    if _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, video_start):
+        # Opt-in integer 60fps quality-only trial; never a production preset.
+        return dict(recipe, av1_crf=38.25, av1_preset=3, av1_tune=1, av1_qpc=3,
+                    quality_first_native720=True, quality_first_native720_h264_ref26_60=True,
+                    av1_hierarchy=2, av1_tf_strength=0)
+    if _quality_first_native720_h264_ref28_60_qualified(profile, recipe, duration, video_start):
+        # Measured native integer 60fps only, not an active encoder choice.
+        return dict(recipe, av1_crf=41, av1_preset=4, av1_tune=1, av1_qpc=3,
+                    quality_first_native720=True, quality_first_native720_h264_ref28_60=True,
+                    av1_hierarchy=2, av1_tf_strength=0)
     if _quality_first_native720_h264_ref26_qualified(profile, recipe, duration, video_start):
         # Optional report-only P2 trial, never a preset or production admission.
         return dict(recipe, av1_crf=35, av1_preset=2, av1_tune=1, av1_qpc=3,
@@ -752,8 +790,11 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                 recipe = _quality_first_native480_proposal(profile, recipe, duration, video_start)
             if reference_crf == 28 and not (
                     _reference_28_source_qualified(profile, recipe, video_start)
-                    or (quality_first and _quality_first_native720_h264_ref28_qualified(
-                        profile, dict(recipe, reference_crf=28), duration, video_start))):
+                    or (quality_first and (
+                        _quality_first_native720_h264_ref28_qualified(
+                            profile, dict(recipe, reference_crf=28), duration, video_start)
+                        or _quality_first_native720_h264_ref28_60_qualified(
+                            profile, dict(recipe, reference_crf=28), duration, video_start)))):
                 recipe = None
                 return result("inconclusive", "reference_scope")
             recipe = dict(recipe, reference_crf=reference_crf)
@@ -887,7 +928,13 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         # and about 75s at P2. Keep the default 30s limit and
                         # each slower trial bounded by its own full deadline.
                         candidate_options = {}
-                        if quality_first and recipe.get("quality_first_native720_h264_ref26") is True:
+                        if quality_first and recipe.get("quality_first_native720_h264_ref28_60_size_retry") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF28_60_SIZE_RETRY_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref26_60") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref28_60") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref26") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS
                         elif quality_first and recipe.get("quality_first_native720_h264_ref28") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF28_SAMPLE_TIMEOUT_SECONDS
@@ -951,6 +998,29 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             if not await source_unchanged():
                                 return source_changed_result()
                             recipe = dict(recipe, av1_crf=quality_retry)
+                            continue
+                        # Exact Q28 60fps texture evidence: P4/Q41 can be
+                        # oversized despite good quality. Try the measured P3
+                        # recipe once on that same staged first window only.
+                        # Keep the original start time, and never mix recipes.
+                        if (quality_first and full is True and index == 1
+                                and size_retry is None and not findings and direct_offset is None
+                                and recipe.get("quality_first_native720_h264_ref28_60") is True
+                                and not recipe.get("quality_first_native720_h264_ref28_60_size_retry")
+                                and recipe.get("av1_preset") == 4 and recipe.get("av1_crf") == 41
+                                and recipe.get("reference_crf") == 28 and cand_size > ref_size):
+                            size_retry = {"crf": recipe["av1_crf"], "preset": recipe["av1_preset"],
+                                          "replacement_crf": 40.5, "replacement_preset": 3,
+                                          "candidate_bytes": cand_size, "candidate_encode_seconds": cand_time}
+                            await file_io(cand.unlink)
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            if not await reference_unchanged():
+                                return result("inconclusive", "reference_changed")
+                            recipe = dict(recipe, av1_crf=40.5, av1_preset=3,
+                                          quality_first_native720_h264_ref28_60_size_retry=True)
+                            budget = _preview_budget_seconds(recipe, full=full, quality_first=quality_first)
+                            deadline.reschedule(deadline_start + budget)
                             continue
                         # Preserve the separately measured existing portrait rule.
                         if (index == 1 and size_retry is None and full is True
@@ -1086,7 +1156,7 @@ def format_av1_adaptive_preview(report):
         "local_file_required": "A local video is required.",
         "unmatched_source": "The source is outside the measured preview family.",
         "unsupported_reference": "Choose fixed x265 reference CRF26 or CRF28.",
-        "reference_scope": "CRF28 reference is measured for exact native HEVC8 480p24 or 720p30 sources and the opt-in native H.264 BT.709 720p30 quality-first trial; use CRF26 elsewhere.",
+        "reference_scope": "CRF28 reference is measured for exact native HEVC8 480p24 or 720p30 sources and the opt-in native H.264 BT.709 720p30/60 quality-first trial; use CRF26 elsewhere.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
         "display_color_unverified": "Known display-color declarations were not preserved or the outputs differ; quality evidence withheld.",
@@ -1154,12 +1224,20 @@ def format_av1_adaptive_preview(report):
         retry = row.get("size_retry")
         if retry and ref > 0:
             failed_bytes = int(retry["candidate_bytes"])
-            lines.append(
-                f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
-                f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
-                + (f"one higher-CRF {float(retry['replacement_crf']):g} retry was tested and charged to the preview."
-                 if "replacement_crf" in retry else "one higher-CRF retry was tested and charged to the preview.")
-            )
+            if "replacement_preset" in retry:
+                lines.append(
+                    f"Window {int(row['offset'])}s: P{int(retry['preset'])} CRF{float(retry['crf']):g} "
+                    f"exceeded reference by {failed_bytes - ref:+,} B ({failed_bytes:,} B); "
+                    f"one P{int(retry['replacement_preset'])} CRF{float(retry['replacement_crf']):g} "
+                    "retry was tested and charged to the preview."
+                )
+            else:
+                lines.append(
+                    f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
+                    f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
+                    + (f"one higher-CRF {float(retry['replacement_crf']):g} retry was tested and charged to the preview."
+                       if "replacement_crf" in retry else "one higher-CRF retry was tested and charged to the preview.")
+                )
         if ref > 0:
             delta = (cand / ref - 1) * 100
             lines.append(

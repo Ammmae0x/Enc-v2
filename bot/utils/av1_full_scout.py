@@ -76,6 +76,12 @@ def parse_full_scout_stats(text, fps):
             value = metrics.get(key)
             if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
                 raise ValueError("Unqualified full fidelity metric")
+            # This graph uses the default clipped libvmaf model and bounded
+            # 10-bit pixel planes. Reject finite but impossible scores rather
+            # than letting them manufacture a quality gain or loss.
+            if ((key == "vmaf" and not 0 <= value <= 100)
+                    or (key.startswith("psnr_") and value < 0)):
+                raise ValueError("Unqualified full fidelity metric")
             row[key] = value
         result.append(row)
     return result

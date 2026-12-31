@@ -117,6 +117,25 @@ def _long_portrait_full_proposal(profile, recipe, duration, *, full):
     return recipe
 
 
+def _long_native480_full_proposal(profile, recipe, duration, video_start, *, full):
+    """Only an exact native progressive square-pixel H2648 480p24 full preview."""
+    if not (full is True and recipe.get("fps") == 24
+            and recipe.get("cadence_rate") is None and not recipe.get("prefiltered")
+            and type(duration) in (int, float) and math.isfinite(duration) and duration >= 600
+            and video_start == 0 and isinstance(profile.get("format"), dict)
+            and str(profile["format"].get("start_time")) in ("0", "0.0", "0.000000")
+            and profile.get("r_frame_rate") == profile.get("avg_frame_rate") == "24/1"
+            and measured_stage_metadata(profile, "left", dims=(854, 480),
+                                        codec="h264", pix_fmt="yuv420p")):
+        return recipe
+    stream = profile["video_streams"][0]
+    disposition = stream.get("disposition")
+    if (stream.get("r_frame_rate") != "24/1" or stream.get("avg_frame_rate") != "24/1"
+            or not isinstance(disposition, dict) or disposition.get("attached_pic") != 0):
+        return recipe
+    return dict(recipe, av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
+
+
 def preview_offsets(duration):
     if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 16:
         return []
@@ -462,6 +481,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                 return result("inconclusive", "unmatched_source")
             recipe.pop("verified_h264_stage", None)
         recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
+        recipe = _long_native480_full_proposal(profile, recipe, duration, video_start, full=full)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
@@ -810,3 +830,4 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+

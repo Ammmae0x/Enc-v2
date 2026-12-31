@@ -6,11 +6,13 @@ from urllib.parse import urlsplit
 
 
 def number(raw):
+    if raw is None or isinstance(raw, bool):
+        return 0
     try:
         value = float(raw)
         return (
             value
-            if value > 0 and math.isfinite(value) and not isinstance(raw, bool)
+            if value > 0 and math.isfinite(value)
             else 0
         )
     except (ValueError, TypeError, OverflowError):
@@ -20,6 +22,20 @@ def number(raw):
 def mode(state):
     value = str(getattr(state, "queue_scheduler", "fifo")).lower()
     return value if value in ("sjf", "smart_hybrid") else "fifo"
+
+
+def priority(meta):
+    if not isinstance(meta, dict):
+        return 1
+    value = meta.get("priority", 1)
+    if type(value) is int:
+        return value
+    if isinstance(value, bool):
+        return 1
+    try:
+        return int(value)
+    except (ValueError, TypeError, OverflowError):
+        return 1
 
 
 def job_host(entry, meta):

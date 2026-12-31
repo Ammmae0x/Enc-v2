@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bot.utils.queue_scheduler import priority
+
 
 def sync_active_queue_uids() -> dict[str, Any]:
     """Rebuild O(1) `_active_queue_uids` from current `_bot.queue` and `_bot.queue_meta`."""
@@ -143,18 +145,7 @@ def _register_dup_force_token(
 
 
 def _get_item_priority(meta_map: dict, qid: Any) -> int:
-    meta = meta_map.get(qid)
-    if isinstance(meta, dict):
-        value = meta.get("priority", 1)
-        # Restored legacy rows can contain booleans or non-finite numbers.
-        # Treat those as normal priority rather than stopping the scheduler.
-        if isinstance(value, bool):
-            return 1
-        try:
-            return int(value)
-        except (ValueError, TypeError, OverflowError):
-            return 1
-    return 1
+    return priority(meta_map.get(qid))
 
 
 def _get_in_flight_upload_qids() -> frozenset[Any]:

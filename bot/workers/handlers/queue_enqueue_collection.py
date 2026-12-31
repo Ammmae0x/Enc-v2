@@ -1,12 +1,34 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from dataclasses import dataclass, field
 from typing import Any
 
 from bot.utils.file_io import file_io
 from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot
 
 from .queue_enqueue_admission import _batch_insert_queue_items
+
+
+@dataclass
+class _CollectionAdmission:
+    signature: tuple | None = None
+    seen: set[str] = field(default_factory=set)
+    names: set[str] = field(default_factory=set)
+    suffix_counters: dict[tuple[str, str, int], int] = field(default_factory=dict)
+
+
+def _admission_signature(facade, scope, queue, history):
+    seen = history.get("seen_unique_ids") if isinstance(history, dict) else None
+    records = history.get("records") if isinstance(history, dict) else None
+    return (
+        id(queue), facade._bot.queue_version, scope,
+        id(seen), len(seen) if isinstance(seen, dict) else 0,
+        next(reversed(seen), None) if isinstance(seen, dict) else None,
+        id(records), len(records) if isinstance(records, list) else 0,
+        id(records[-1]) if isinstance(records, list) and records else None,
+    )
 
 
 def _register_yt_collection_token(
@@ -22,6 +44,15 @@ def _register_yt_collection_token(
     skipped_dups: int,
 ) -> str:
     from . import queue as facade
+
+    from bot.utils.ytdlp_utils import MAX_PLAYLIST_ITEMS_LIMIT
+
+    retained_bytes = sys.getsizeof(items) + sum(
+        sys.getsizeof(item) + sum(sys.getsizeof(value) for value in item.values())
+        for item in items
+    ) + sys.getsizeof(options) + sys.getsizeof(title)
+    if len(items) > MAX_PLAYLIST_ITEMS_LIMIT or retained_bytes > facade._YT_COLLECTION_BYTES:
+        raise ValueError("Collection preview exceeds the memory limit. Select a smaller item limit.")
 
     now = facade.time.time()
     for k in list(facade._YT_COLLECTION_TOKENS.keys()):
@@ -39,9 +70,17 @@ def _register_yt_collection_token(
         "total_discovered": total_discovered,
         "skipped_dups": skipped_dups,
         "ts": now,
+        "retained_bytes": retained_bytes,
     }
-    while len(facade._YT_COLLECTION_TOKENS) > facade._YT_COLLECTION_CAP:
-        facade._YT_COLLECTION_TOKENS.popitem(last=False)
+    count = sum(len(row["items"]) for row in facade._YT_COLLECTION_TOKENS.values())
+    retained = sum(row["retained_bytes"] for row in facade._YT_COLLECTION_TOKENS.values())
+    while (
+        len(facade._YT_COLLECTION_TOKENS) > facade._YT_COLLECTION_CAP
+        or count > MAX_PLAYLIST_ITEMS_LIMIT or retained > facade._YT_COLLECTION_BYTES
+    ):
+        _, oldest = facade._YT_COLLECTION_TOKENS.popitem(last=False)
+        count -= len(oldest["items"])
+        retained -= oldest["retained_bytes"]
     return tok
 
 
@@ -56,13 +95,14 @@ async def _enqueue_yt_collection_items(
 ) -> tuple[int, int, bool]:
     """Commit bounded batches, preserving already committed jobs on failure."""
     added = skipped = 0
+    admission = _CollectionAdmission()
     for start in range(0, len(items), 500):
         batch_options = options
         if len(items) != 1 and options.get("force_name"):
             batch_options = dict(options, force_name=None)
         count, duplicates, saved = await _enqueue_yt_collection_batch(
             items[start:start + 500], chat_id=chat_id, user_id=user_id,
-            base_msg_id=base_msg_id, options=batch_options,
+            base_msg_id=base_msg_id, options=batch_options, admission=admission,
         )
         added += count
         skipped += duplicates
@@ -81,42 +121,50 @@ async def _enqueue_yt_collection_batch(
     user_id: Any,
     base_msg_id: Any,
     options: dict[str, Any],
+    admission: _CollectionAdmission | None = None,
 ) -> tuple[int, int, bool]:
     """Enqueue one batch with dedup and rollback-safe persistence."""
+    from bot.utils import media_naming
     from bot.utils.history_utils import history_records_for_dedup
-    from bot.utils.ytdlp_utils import configured_url_dedup_scope, partition_duplicates
+    from bot.utils.ytdlp_utils import (
+        _queue_entry_dedup_keys,
+        collect_existing_dedup_keys,
+        configured_url_dedup_scope,
+        partition_duplicates,
+    )
 
     from . import queue as facade
 
-    queue = facade.get_queue()
-    hist = getattr(facade._bot, "encode_history", None)
-    seen_ids = (
-        hist.get("seen_unique_ids")
-        if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict)
-        else {}
-    )
-    hist_records = history_records_for_dedup()
+    admission = admission if admission is not None else _CollectionAdmission()
     default_v = options.get("cust_v") or facade.get_v()
     default_f = options.get("cust_fil") or await file_io(facade.get_f)
     explicit_ar = set(options.get("explicit_ar_fields") or ())
     yt_height = options.get("yt_height") or getattr(facade._bot, "ytdlp_default_quality", "best")
     coll_title = str(options.get("collection_title") or "")
     force_name = options.get("force_name")
-    added = 0
     async with facade.queue_lock:
-        fresh, skipped = partition_duplicates(
-            items, queue, facade._bot.queue_meta, seen_ids, hist_records, scope=configured_url_dedup_scope()
-        )
+        queue = facade.get_queue()
+        hist = getattr(facade._bot, "encode_history", None)
+        scope = configured_url_dedup_scope()
+        observed = _admission_signature(facade, scope, queue, hist)
+        if admission.signature != observed:
+            seen_ids = hist.get("seen_unique_ids") if isinstance(hist, dict) else None
+            admission.seen = collect_existing_dedup_keys(
+                queue, facade._bot.queue_meta, seen_ids,
+                history_records_for_dedup() if scope != "queue_only" else (), scope=scope,
+            )
+            admission.names = {
+                str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
+            }
+            admission.suffix_counters.clear()
+            admission.signature = observed
+
+        fresh, skipped = partition_duplicates(items, known_keys=admission.seen)
         if not fresh:
             return 0, len(skipped), True
-        existing_names = {
-            str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
-        }
         before = QueueSnapshot()
         staged_by_pri: dict[int, list[tuple[Any, list[Any]]]] = {2: [], 1: [], 0: []}
         for idx, item in enumerate(fresh):
-            from bot.utils import media_naming
-
             if force_name and len(fresh) == 1:
                 item_name = force_name
                 item_provisional = False
@@ -125,10 +173,11 @@ async def _enqueue_yt_collection_batch(
                     item["url"],
                     known_title=item.get("title"),
                     ext=".mkv",
-                    existing_names=existing_names,
+                    existing_names=admission.names,
+                    suffix_counters=admission.suffix_counters,
                     prefer_direct_leaf=False,
                 )
-            existing_names.add(item_name)
+            admission.names.add(item_name)
             seed = f"yt_{base_msg_id}_{idx}_{facade.secrets.token_hex(4)}"
             _l_qid = (chat_id, seed)
             while _l_qid in queue or _l_qid in facade._bot.queue_meta:
@@ -204,10 +253,22 @@ async def _enqueue_yt_collection_batch(
                 meta["yt_collection"] = coll_title
             pri_bucket = 2 if _eff_pri >= 2 else 0 if _eff_pri <= 0 else 1
             staged_by_pri[pri_bucket].append((_l_qid, _l_entry))
-            added += 1
+            admission.seen.update(_queue_entry_dedup_keys(_l_entry, meta))
         _batch_insert_queue_items(queue, staged_by_pri, facade._bot.queue_meta, facade)
-        saved = await before.persist(facade.save2db)
-    return (added if saved else 0), len(skipped), saved
+        try:
+            saved = await before.persist(facade.save2db, finalize_removals=False)
+        finally:
+            for items_in_lane in staged_by_pri.values():
+                for qid, _ in items_in_lane:
+                    if qid in queue:
+                        uid = facade._bot.queue_meta[qid].get("file_unique_id")
+                        if isinstance(uid, str) and uid:
+                            facade._active_queue_uids.setdefault(uid, qid)
+        if saved:
+            # Advance our own queue revision without hiding external history
+            # or policy changes that happened during the asynchronous save.
+            admission.signature = (observed[0], facade._bot.queue_version, *observed[2:])
+    return (len(fresh) if saved else 0), len(skipped), saved
 
 
 async def yt_collection_callback(client, query):

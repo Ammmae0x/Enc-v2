@@ -147,6 +147,18 @@ def _queue_snapshot():
     return snapshot
 
 
+def _queue_meta_snapshot():
+    """Copy flat metadata rows cheaply while isolating nested and legacy values."""
+    memo = {}
+    snapshot = {}
+    for qid, row in _bot.queue_meta.items():
+        if type(row) is dict and all(_plain_queue_scalar(item) for item in row.values()):
+            snapshot[qid] = row.copy()
+        else:
+            snapshot[qid] = copy.deepcopy(row, memo)
+    return snapshot
+
+
 async def _settle_local_worker(task):
     """Collect a local worker result without handing cancellation to its thread."""
     completion = asyncio.gather(task, return_exceptions=True)
@@ -213,7 +225,7 @@ async def save2db(db="queue", retries=3) -> bool:
         if store == "batches":
             payload = (copy.deepcopy(_bot.batch_queue), None)
         else:
-            payload = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+            payload = (_queue_snapshot(), _queue_meta_snapshot())
         seq = _next_write_seq(store)
         if not owned:
             _publish_pending_write(snap_key, seq, payload)
@@ -402,7 +414,7 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             "Lock order violation: queue_lock must be acquired before batch_lock"
         )
     def capture():
-        queue = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+        queue = (_queue_snapshot(), _queue_meta_snapshot())
         batches = (copy.deepcopy(_bot.batch_queue), None)
         q_seq = _next_write_seq("queue")
         b_seq = _next_write_seq("batches")
@@ -1093,7 +1105,7 @@ async def export_portable_backup() -> dict[str, Any]:
         return await file_io(
             build_backup_payload,
             queue=sanitize_queue_snapshot(_bot.queue),
-            queue_meta=copy.deepcopy(_bot.queue_meta),
+            queue_meta=_queue_meta_snapshot(),
             batch_queue=copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
             failed_jobs=copy.deepcopy(list(getattr(_bot, "failed_jobs", None) or [])),
         )

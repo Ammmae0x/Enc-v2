@@ -309,9 +309,10 @@ def partition_duplicates(
     history_records: Any = (),
     *,
     scope: str = "both",
+    known_keys: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split extracted items into (new_items, duplicate_items), also deduplicating within the batch."""
-    seen = collect_existing_dedup_keys(
+    seen = known_keys if known_keys is not None else collect_existing_dedup_keys(
         queue=queue,
         queue_meta=queue_meta,
         history_seen=history_seen,

@@ -13,6 +13,11 @@ from bot.utils.bot_utils import atomic_write_text
 
 STORE = Path(".quarantine.json")
 LOG = logging.getLogger(__name__)
+_queue_revision = 0
+
+
+def queue_revision():
+    return _queue_revision
 
 
 def key(qid):
@@ -63,10 +68,12 @@ def load():
 
 
 def commit(rows, mirror=True):
+    global _queue_revision
     payload = json.dumps(rows, ensure_ascii=False)
     if atomic_write_text(str(STORE), payload + "\n") is False:
         raise OSError("Quarantine persistence failed")
     _bot.quarantine = rows
+    _queue_revision += 1
     if mirror:
         from bot.utils.db_utils import schedule_mongo_mirror
 

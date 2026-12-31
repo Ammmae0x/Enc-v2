@@ -511,17 +511,20 @@ async def enleech(event, args: str, client, direct=False, *, force_dup: bool = F
                         f"Skipped duplicates: <code>{total_skip}</code>",
                         parse_mode="html",
                     )
-                tok = _register_yt_collection_token(
-                    chat_id=chat_id,
-                    sender_id=user_id,
-                    base_msg_id=event.id,
-                    items=fresh,
-                    options=options,
-                    title=extracted.get("title") or extracted["kind"],
-                    kind=extracted["kind"],
-                    total_discovered=extracted["total_discovered"],
-                    skipped_dups=len(skipped),
-                )
+                try:
+                    tok = _register_yt_collection_token(
+                        chat_id=chat_id,
+                        sender_id=user_id,
+                        base_msg_id=event.id,
+                        items=fresh,
+                        options=options,
+                        title=extracted.get("title") or extracted["kind"],
+                        kind=extracted["kind"],
+                        total_discovered=extracted["total_discovered"],
+                        skipped_dups=len(skipped),
+                    )
+                except ValueError as exc:
+                    return await _fail_reply(str(exc))
                 sample_lines = "\n".join(
                     f"  {i + 1}. <code>{facade.html_escape(str(it.get('title') or 'Untitled')[:60])}</code>"
                     for i, it in enumerate(fresh[:3])

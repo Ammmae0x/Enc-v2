@@ -583,6 +583,7 @@ async def enqueue_bulk_urls(
                 for item in facade._bot.queue.values()
                 if isinstance(item, (list, tuple)) and item
             }
+            suffix_counters: dict[tuple[str, str, int], int] = {}
             staged_normal: list[tuple[facade.Any, list[facade.Any]]] = []
             staged_meta: dict[facade.Any, dict[str, facade.Any]] = {}
             stamp = int(facade.time.time() * 1000)
@@ -615,6 +616,7 @@ async def enqueue_bulk_urls(
                         known_title=item.get("title"),
                         ext=".mkv",
                         existing_names=existing_names,
+                        suffix_counters=suffix_counters,
                         prefer_direct_leaf=False,
                     )
                     existing_names.add(name)
@@ -687,6 +689,7 @@ async def enqueue_bulk_urls(
                         clean_url,
                         ext=".mkv",
                         existing_names=existing_names,
+                        suffix_counters=suffix_counters,
                         prefer_direct_leaf=not yt_enabled,
                     )
                     existing_names.add(name)

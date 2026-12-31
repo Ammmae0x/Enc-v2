@@ -12,6 +12,7 @@ WORKFLOW_KEYS = (
     "preferred_default_subtitle", "telegram_video_chapters", "telegram_expandable_details",
     "telegram_caption_above_media", "telegram_start_at_chapter", "spoiler_mode",
     "size_guard_policy", "size_guard_min_savings_pct",
+    *intel_settings.STUDIO_OUTPUT_KEYS, "auto_compare_sheet",
 )
 
 

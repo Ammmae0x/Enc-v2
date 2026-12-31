@@ -566,6 +566,29 @@ async def send_strip(
             LOG.warning("Diff log failed: %s", exc)
 
 
+async def deliver_compare_sheet(src, out, info, client, requester, settings):
+    """Deliver an automatic comparison using existing measurements, when available."""
+    from .compare_utils import format_compare_caption_html, run_quality_comparison
+    from .os_utils import prepare_hd_photo
+
+    if not requester or int(requester) <= 0:
+        return
+    async with temporary_directory(prefix="compare_", dir="temp") as directory:
+        result = await run_quality_comparison(
+            src, out, directory, source_trim=source_trim_offset(info),
+            measure=False, existing_metrics=info,
+        )
+        path = result["png_path"]
+        if path:
+            mode = settings.get("hd_photo_mode", "hd")
+            photo = await file_io(prepare_hd_photo, path, mode=mode) if mode != "document" else None
+            await send_strip(
+                client, requester, (), None, photo or path,
+                caption=format_compare_caption_html(result), as_document=not photo,
+                spoiler=bool(info.get("spoiler", True)),
+            )
+
+
 async def visual(src, out, d, info, client, requester, conf, s):
     from PIL import Image, ImageDraw
 

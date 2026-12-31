@@ -232,6 +232,8 @@ def build_studio_plan(
     preserve_subtitles: bool = False,
     burn_subtitles: bool = False,
     available_filters: frozenset[str] | None = None,
+    stereo_mode: str = "off",
+    loudness_mode: str = "off",
 ) -> StudioPlan:
     """Assemble full video + audio + subtitle studio plan (no-op when options are off)."""
     _validate_streams(audio_streams, "audio_streams")
@@ -250,11 +252,13 @@ def build_studio_plan(
         available_filters=available_filters,
     )
     af, a_meta, a_disp, a_warn = build_audio_hygiene_args(
-        loudness_profile=loudness_profile,
+        loudness_profile=loudness_profile if loudness_mode == "off" else "passthrough",
         channels=inferred_channels,
-        dialogue_boost_downmix=dialogue_boost_downmix,
+        dialogue_boost_downmix=dialogue_boost_downmix and stereo_mode == "off",
         audio_streams=audio_streams if hygiene_tags else None,
     )
+    polish = audio_utils.build_studio_audio_filters(stereo_mode, loudness_mode, audio_streams)
+    af = [*polish, *af]
     sub_args, s_meta, s_disp, s_warn = build_subtitle_hygiene_args(
         subtitle_streams if hygiene_tags else None,
         container=container,

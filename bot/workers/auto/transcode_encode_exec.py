@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager
 
+from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, studio_output_policy
+
 from . import transcode as tc
 from .transcode_encode_calibration import (
     record_calibration,
@@ -29,6 +31,27 @@ def _preserve_generated_or_uploaded_subtitle(ctx):
         isinstance(attempt, dict)
         and attempt.get("mode") in ("soft", "hard")
         and attempt.get("status") == "planned"
+    )
+
+
+def _size_guard_preserves_transformations(ctx):
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    decisions = ctx.decisions or {}
+    return bool(
+        decisions.get("command_trim")
+        or {"-ss", "-t", "-to"}.intersection(_cmd_tokens(getattr(ctx, "nani", "") or ""))
+        or
+        _preserve_generated_or_uploaded_subtitle(ctx)
+        or studio_output_policy(ctx.policies)
+        or decisions.get("trim") or decisions.get("source_offset")
+        or any(getattr(ctx, key, None) for key in ("hardsub_note", "loudnorm_note", "mux_args"))
+        or any((ctx._qmeta_job or {}).get(key) for key in ("hardsub", "norm"))
+        or ((decisions.get("studio_plan") or {}).get("audio_filters"))
+        # Trim details are not always serialized with a resumed artifact.
+        or ctx.policies.get("auto_edge_trim")
+        or ctx.policies.get("studio_dialogue_boost_downmix")
+        or ctx.policies.get("studio_loudness_profile", "passthrough") != "passthrough"
     )
 
 
@@ -496,7 +519,14 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     trial_choice = await _select_vmaf_trial_template(ctx, probe_media_profile)
     ctx.policies = intel_settings.snapshot(tc._bot)
     policy_hash = ""
+    queued_studio = {
+        key: (tc._bot.queue_meta.get(ctx.queue_id) or {})[key]
+        for key in intel_settings.STUDIO_OUTPUT_KEYS
+        if key in (tc._bot.queue_meta.get(ctx.queue_id) or {})
+    }
     media_policy = intel_settings.media_output_policy(ctx.policies)
+    if queued_studio:
+        policy_hash = "\njob_studio=" + tc.json.dumps(queued_studio, sort_keys=True)
     if (
         media_policy
         or video_intel.enabled(ctx.policies)
@@ -507,7 +537,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         or not bool(ctx.policies.get("hd_video_cover", True))
         or bool(ctx.policies.get("anilist_video_cover"))
     ):
-        policy_hash = tc.json.dumps(
+        policy_hash += tc.json.dumps(
             {
                 k: value
                 for k, value in ctx.policies.items()
@@ -811,7 +841,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
     )
     ctx.policies.update({
         key: ctx._qmeta_job[key]
-        for key in ("video_cover_mode", "telegram_caption_above_media", "caption_template")
+        for key in JOB_PRESENTATION_KEYS
         if key in (ctx._qmeta_job or {})
     })
     cover_mode = ctx.policies.get("video_cover_mode", "smart_frame")
@@ -1136,6 +1166,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                             cmd,
                             sub_path=_hs_sub_p,
                             fonts_dir=_hs_fonts_d,
+                            style=ctx.policies.get("sub_burn_style", "original"),
+                            delay_ms=ctx.policies.get("sub_delay_ms", 0),
                             video_stream_indices=_hs_vid_indices,
                             subtitle_stream_indices=_hs_sub_indices,
                         )
@@ -1152,7 +1184,11 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             from bot.utils.web_subs import inject
             if ctx._src_meta is None:
                 ctx._src_meta = await tc.probe_media_details(ctx.dl)
-            cmd, ctx.hardsub_note = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
+            cmd, ctx.hardsub_note = await tc.asyncio.to_thread(
+                inject, cmd, _qmeta_cur, ctx._src_meta,
+                style=ctx.policies.get("sub_burn_style", "original"),
+                delay_ms=ctx.policies.get("sub_delay_ms", 0),
+            )
 
         # Optional E-16 Watermark overlay (applied after autocrop, tonemap & text hardsub so scaling aligns cleanly)
         _wm_requested = False
@@ -1265,7 +1301,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
         _is_ladder_job = bool((ctx._qmeta_job or {}).get("ladder"))
         if (
-            not _is_ladder_job and not uploaded
+            not _is_ladder_job and not uploaded and not studio_output_policy(ctx.policies)
             and not any(ctx.policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
             and tc._allow_smart_remux(ctx.target_size_note, ctx.watermark_note, ctx.autocrop_note, ctx.hdr_note, ctx.hardsub_note)
         ):
@@ -1428,7 +1464,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             if uploaded and _qmeta_cur.get("subtitle_mode") != "hardsub":
                 from bot.utils.web_subs import inject
 
-                cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
+                cmd, _ = await tc.asyncio.to_thread(
+                    inject, cmd, _qmeta_cur, ctx._src_meta, delay_ms=ctx.policies.get("sub_delay_ms", 0),
+                )
             if isinstance(cmd, list):
                 low_cmd = [str(x).strip().lower() for x in cmd]
                 ctx.decisions["strip_audio"] = "-an" in low_cmd
@@ -1456,6 +1494,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                             saw_to = True
                             out_to = _parse_duration_any(cmd[idx_c + 1])
                     offset = in_ss + out_ss
+                    ctx.decisions["command_trim"] = True
                     ctx.decisions["source_offset"] = offset
                     ctx.input_duration = max(0, ctx.input_duration - offset)
                     clipped = out_t
@@ -2194,7 +2233,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         _sg_pol = ctx.policies.get("size_guard_policy", "legacy")
         if _sg_pol == "legacy":
             _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
-        if _sg_pol in ("upload_original", "prefer_smaller_remux") and _preserve_generated_or_uploaded_subtitle(ctx):
+        if _sg_pol in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx):
             _sg_pol = "warn"
         _sg_res = await tc.asyncio.to_thread(
             tc.evaluate_larger_output_policy,
@@ -2208,7 +2247,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         ctx.size_guard_note = _sg_res.get("note")
         if (
             _sg_res.get("action") == "prefer_smaller_remux" and not ctx.resume.delivered
-            and not _preserve_generated_or_uploaded_subtitle(ctx)
+            and not _size_guard_preserves_transformations(ctx)
             and not ctx.mux_args and not ctx.policies.get("workflow_engine_enabled")
             and not any(ctx.policies.get(key) for key in ("studio_auto_chapters", "studio_track_hygiene"))
             and not any((ctx.hardsub_note, ctx.watermark_note, ctx.hdr_note, ctx.autocrop_note, ctx.loudnorm_note))
@@ -2264,6 +2303,17 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             except Exception:
                 pass
 
+    if (ctx.policies.get("auto_compare_sheet") and not ctx.kept_original_path
+            and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)):
+        try:
+            await tc.asyncio.wait_for(
+                quality_utils.deliver_compare_sheet(
+                    ctx.dl, ctx.out, dict(ctx.decisions, spoiler=bool(ctx._job_spoiler)),
+                    tc.pyro, ctx.sender_id, ctx.policies,
+                ), 60,
+            )
+        except (TimeoutError, RuntimeError, ValueError, OSError):
+            tc.LOGS.warning("Automatic comparison sheet unavailable.")
     if ctx.policies["auto_visual_diff"] and not ctx.kept_original_path and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
         try:
             ctx.decisions.update(

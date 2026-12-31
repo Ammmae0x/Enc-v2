@@ -1536,11 +1536,11 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     settings = snapshot_runtime_settings()
-    from bot.utils.intel_settings import media_output_policy
+    from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, media_output_policy
     from bot.utils.video_intel import enabled
 
     aux_meta = facade._bot.queue_meta.get(qid) or {}
-    if aux_meta.get("map_args") or aux_meta.get("web_subtitle"):
+    if aux_meta.get("map_args") or aux_meta.get("web_subtitle") or any(k in aux_meta for k in JOB_PRESENTATION_KEYS):
         return None
     jmo = getattr(facade._bot, "job_map_overrides", None) or {}
     if jmo and (
@@ -1553,6 +1553,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
         or enabled(settings)
         or settings["auto_quality_check"]
         or settings["auto_visual_diff"]
+        or settings.get("auto_compare_sheet")
         or settings.get("quality_guard_enabled")
         or str(settings.get("visual_restore", "off") or "off").strip().lower() != "off"
         or str(settings.get("smart_audio_mode", "off") or "off").strip().lower() != "off"

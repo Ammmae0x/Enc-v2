@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="755" viewBox="0 0 1440 755">
+<rect width="100%" height="100%" fill="#f5f7fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#17263d}.title{font-size:30px;font-weight:700}.subtitle{font-size:16px;fill:#536582}.header{font-size:17px;font-weight:700}.label{font-size:15px;font-weight:600}.value{font-size:15px;font-weight:600}.small{font-size:13px;fill:#536582}</style>
+<text x="36" y="46" class="title">AV1 vs measured x265 Q26: grain and local fidelity</text>
+<text x="36" y="77" class="subtitle">Native 720p60 · fractal strict 3/3, aggregate -6.865% bytes · independent holdout checked separately</text>
+<rect x="24" y="99" width="1392" height="602" rx="14" fill="#ffffff" stroke="#d8e0ec"/>
+<text x="44" y="136" class="header">Source / candidate</text>
+<text x="540" y="136" class="header">Size Δ</text>
+<text x="745" y="136" class="header">Original VMAF Δ V0 / V1</text>
+<text x="1000" y="136" class="header">Worst FR CAMBI Δ</text>
+<text x="1260" y="136" class="header">Local encode</text>
+<rect x="35" y="157" width="1370" height="62" fill="#fff5f4" rx="8"/>
+<text x="48" y="181" class="label">fractal late controls 40s · P4-Q39-T0-QPC3-TF0-H2</text>
+<text x="48" y="202" class="small">REJECT · weak 0 / negative 0</text>
+<text x="540" y="181" class="value">-8.628%</text>
+<text x="540" y="201" class="small">1,476,837 B</text>
+<text x="745" y="184" class="value">+2.606 / +1.626</text>
+<text x="1002" y="184" class="value" style="fill:#b42318">+0.000350</text>
+<text x="1260" y="184" class="value">32.41s</text>
+<rect x="35" y="232" width="1370" height="62" fill="#fff5f4" rx="8"/>
+<text x="48" y="256" class="label">fractal late controls 40s · P3-Q38.25-T1-QPC3-TF0-H2</text>
+<text x="48" y="277" class="small">REJECT · weak 0 / negative 0</text>
+<text x="540" y="256" class="value">-4.776%</text>
+<text x="540" y="276" class="small">1,539,093 B</text>
+<text x="745" y="259" class="value">+3.398 / +2.124</text>
+<text x="1002" y="259" class="value" style="fill:#b42318">+0.001885</text>
+<text x="1260" y="259" class="value">66.62s</text>
+<rect x="35" y="307" width="1370" height="62" fill="#f0fdf4" rx="8"/>
+<text x="48" y="331" class="label">fractal late refinement 40s · P4-Q39-T0-QPC3-TF0-H2-G4</text>
+<text x="48" y="352" class="small">PASS · weak 0 / negative 0</text>
+<text x="540" y="331" class="value">-7.168%</text>
+<text x="540" y="351" class="small">1,500,433 B</text>
+<text x="745" y="334" class="value">+2.602 / +1.648</text>
+<text x="1002" y="334" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1260" y="334" class="value">59.95s</text>
+<rect x="35" y="382" width="1370" height="62" fill="#f0fdf4" rx="8"/>
+<text x="48" y="406" class="label">fractal late refinement 40s · P4-Q38.5-T0-QPC3-TF0-H2-G4</text>
+<text x="48" y="427" class="small">PASS · weak 0 / negative 0</text>
+<text x="540" y="406" class="value">-3.578%</text>
+<text x="540" y="426" class="small">1,558,453 B</text>
+<text x="745" y="409" class="value">+2.783 / +1.826</text>
+<text x="1002" y="409" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1260" y="409" class="value">59.71s</text>
+<rect x="35" y="457" width="1370" height="62" fill="#f0fdf4" rx="8"/>
+<text x="48" y="481" class="label">fractal holdout 7s · P4-Q39-T0-QPC3-TF0-H2-G4</text>
+<text x="48" y="502" class="small">PASS · weak 0 / negative 0</text>
+<text x="540" y="481" class="value">-8.107%</text>
+<text x="540" y="501" class="small">1,148,141 B</text>
+<text x="745" y="484" class="value">+3.287 / +2.323</text>
+<text x="1002" y="484" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1260" y="484" class="value">55.49s</text>
+<rect x="35" y="532" width="1370" height="62" fill="#f0fdf4" rx="8"/>
+<text x="48" y="556" class="label">fractal holdout 24s · P4-Q39-T0-QPC3-TF0-H2-G4</text>
+<text x="48" y="577" class="small">PASS · weak 0 / negative 0</text>
+<text x="540" y="556" class="value">-5.478%</text>
+<text x="540" y="576" class="small">1,391,975 B</text>
+<text x="745" y="559" class="value">+2.621 / +2.276</text>
+<text x="1002" y="559" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1260" y="559" class="value">61.78s</text>
+<rect x="35" y="607" width="1370" height="62" fill="#fff5f4" rx="8"/>
+<text x="48" y="631" class="label">gradient/grid independent 24s · P4-Q39-T0-QPC3-TF0-H2-G4</text>
+<text x="48" y="652" class="small">REJECT · weak 70 / negative 6</text>
+<text x="540" y="631" class="value">-32.186%</text>
+<text x="540" y="651" class="small">117,504 B</text>
+<text x="745" y="634" class="value">+0.402 / -0.101</text>
+<text x="1002" y="634" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1260" y="634" class="value">40.11s</text>
+<text x="36" y="734" class="small">Pass requires size ≤ reference, exact cadence/colour, zero weak and negative local windows, no FR CAMBI increase, encode &lt; 90 s. Synthetic samples only.</text></svg>

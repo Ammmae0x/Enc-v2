@@ -183,6 +183,7 @@ class PrefetchManager:
     def evict_expired(self, *, active_qid=None, age=6 * 3600):
         """Evict only expired ready receipts that no foreground claim owns."""
         now = facade.time.time()
+        removed = 0
         with self._ready_lock:
             for qid, info in list(self.ready.items()):
                 if qid == active_qid or qid in self._promoting or qid in self.in_flight:
@@ -192,6 +193,8 @@ class PrefetchManager:
                     path = info.get("ready_path")
                     if path:
                         facade.s_remove(path)
+                        removed += 1
+        return removed
 
     def find_qid_by_dl(self, target_dl: str):
         """Find a ready or in-flight prefetch queue_id whose target path matches `target_dl`."""

@@ -29,7 +29,9 @@ def headroom():
     }
 
 
-async def reclaim_if_low(path, required_gib, *, active_qid=None, status_fn=get_disk_guard_status):
+async def reclaim_if_low(
+    path, required_gib, *, active_qid=None, status_fn=get_disk_guard_status, observed=None,
+):
     """Run bounded eviction only after admission sees disk pressure."""
     from bot.utils.os_utils import check_disk_guard_fast, cleanup_safe_temp_files
     from bot.workers.downloaders.dl_helpers import prefetch_manager
@@ -37,18 +39,22 @@ async def reclaim_if_low(path, required_gib, *, active_qid=None, status_fn=get_d
     async def read():
         return await check_disk_guard_fast(status_fn, path=path, min_free_gb=required_gib)
 
-    status = await read()
+    status = observed if observed is not None else await read()
     if status["ok"] and status["free_gb"] >= required_gib:
         return status
+    concurrent = _reclaim_lock.locked()
     async with _reclaim_lock:
-        status = await read()
-        if status["ok"] and status["free_gb"] >= required_gib:
-            return status
+        if concurrent:
+            status = await read()
+            if status["ok"] and status["free_gb"] >= required_gib:
+                return status
         try:
-            await file_io(prefetch_manager.evict_expired, active_qid=active_qid)
-            await file_io(prefetch_manager.cleanup_orphaned_staging_files, min_age=86400, max_entries=256)
-            await file_io(cleanup_safe_temp_files, 86400, max_entries=256)
+            expired = await file_io(prefetch_manager.evict_expired, active_qid=active_qid)
+            stale, _ = await file_io(
+                prefetch_manager.cleanup_orphaned_staging_files, min_age=86400, max_entries=256,
+            )
+            orphaned, _ = await file_io(cleanup_safe_temp_files, 86400, max_entries=256)
         except OSError:
             # A failed eviction never turns a low-space result into admission.
-            pass
-        return await read()
+            return status
+        return await read() if expired or stale or orphaned else status

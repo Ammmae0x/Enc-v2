@@ -440,7 +440,7 @@ async def acquire(ctx: tc.TranscodeJob):
                 if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
                     d_guard = await reclaim_if_low(
                         need.path, required_gb, active_qid=ctx.queue_id,
-                        status_fn=tc.get_disk_guard_status,
+                        status_fn=tc.get_disk_guard_status, observed=d_guard,
                     )
                 if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
                     from bot.utils.webhook_utils import emit

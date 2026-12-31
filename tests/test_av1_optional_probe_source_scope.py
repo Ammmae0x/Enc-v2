@@ -71,3 +71,25 @@ def test_default_180_rotation_and_unrotated_noautorotate_keep_floor():
     assert av1_probe_memory_floor([CMD[0], "-noautorotate", *CMD[1:]],
                                   _rotated_profile(0)) == 512 * 1024**2
 
+
+
+@pytest.mark.parametrize(("fmt", "raw_depth", "expected"), [
+    (None, None, 768), ("yuv420p9le", None, 768),
+    ("yuv422p", None, 768), ("yuv444p", None, 768),
+    ("yuv420p", "8", 640), ("nv12", "8", 640),
+    ("yuv420p10le", "10", 768),
+])
+def test_uhd_probe_requires_known_8bit_420_for_lower_floor(fmt, raw_depth, expected):
+    raw = {"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 3840,
+           "height": 2160, "duration": "60", "avg_frame_rate": "30/1"}
+    if fmt is not None:
+        raw["pix_fmt"] = fmt
+    if raw_depth is not None:
+        raw["bits_per_raw_sample"] = raw_depth
+    profile = parse_ffprobe_payload({"format": {"duration": "60"}, "streams": [raw]}, "neutral.mkv")
+    assert av1_probe_memory_floor(CMD, profile) == expected * 1024**2
+
+
+def test_unknown_hd_probe_floor_not_changed_by_uhd_precision_guard():
+    profile = dict(PROFILE, bit_depth=0, pix_fmt=None)
+    assert av1_probe_memory_floor(CMD, profile) == 512 * 1024**2

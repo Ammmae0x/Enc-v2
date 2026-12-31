@@ -33,8 +33,15 @@ def cmd(src, out, *vf):
     ((1920, 1080), [], 768),
 ])
 def test_optional_sample_floors_follow_output_and_source_geometry(shape, vf, floor):
-    assert av1_probe_memory_floor(cmd("in", "out", *vf),
-                                   dict(width=shape[0], height=shape[1])) == floor * MIB
+    # Geometry-only cases use the verified conventional 8-bit decoder layout.
+    profile = dict(width=shape[0], height=shape[1], pix_fmt="yuv420p", bit_depth=8)
+    assert av1_probe_memory_floor(cmd("in", "out", *vf), profile) == floor * MIB
+
+
+@pytest.mark.parametrize("shape", [(3840, 2160), (2160, 3840)])
+def test_uhd_geometry_without_precision_requires_conservative_floor(shape):
+    profile = dict(width=shape[0], height=shape[1])
+    assert av1_probe_memory_floor(cmd("in", "out", "-vf", "scale=-2:720"), profile) == 768 * MIB
 
 
 @pytest.mark.parametrize("shape,vf", [

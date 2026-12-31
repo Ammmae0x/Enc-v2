@@ -2126,6 +2126,8 @@ def test_native720_hevc8_full_bt709_direct_is_limited_to_reference26(full):
     (True, "full", "rejected", "local_full_quality", 1, 1),
     (True, "metrics", "inconclusive", "full_quality_unavailable", 1, 1),
     (True, "memory", "inconclusive", "memory_headroom", 0, 0),
+    (True, "candidate_color_missing", "inconclusive", "display_color_unverified", 0, 0),
+    (True, "stage_color_missing", "inconclusive", "display_color_unverified", 0, 0),
 ])
 async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
     monkeypatch, tmp_path, quality_first, fault, status, reason, scout_count, full_count,
@@ -2145,8 +2147,16 @@ async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
         output.write_bytes(b"x" * ((11 if fault == "size" else 9) if candidate else 10))
         return "", 3.0 if candidate else 2.0
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(side_effect=lambda path, *_a, **_kw:
-                    (_mock_sample_profile(path, profile()), (0, 1, 2))))
+    original = profile(color_space="bt709") if fault in ("candidate_color_missing", "stage_color_missing") else profile()
+
+    async def witness(path, *_args, **_kwargs):
+        sampled = _mock_sample_profile(path, original)
+        if ((fault == "candidate_color_missing" and Path(path).name == "candidate.mkv")
+                or (fault == "stage_color_missing" and Path(path).name == "source.mkv")):
+            sampled = dict(sampled, color_space="unknown")
+        return sampled, (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock(return_value={"status": "rejected" if fault == "psnr" else "full_evidence_required"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
     fidelity = AsyncMock(return_value={"status": "rejected" if fault == "full" else "full_sample_passed",
@@ -2155,7 +2165,7 @@ async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
         fidelity.side_effect = TimeoutError("controlled full metric timeout")
     monkeypatch.setattr(preview, "_full_quality_window", fidelity)
     report = await preview.run_av1_adaptive_preview(
-        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile()),
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=original),
         full=False, quality_first=quality_first,
     )
     assert (report["status"], report["reason"]) == (status, reason)

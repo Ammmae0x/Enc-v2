@@ -8,27 +8,44 @@
 
 <p align="center">
   <a href="https://github.com/Ammmae0x/Enc-v2/actions/workflows/ci.yml"><img src="https://github.com/Ammmae0x/Enc-v2/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status for main"></a>
-  &nbsp;·&nbsp;
-  <a href="./License">GPL-3.0</a>
-  &nbsp;·&nbsp;
+  <a href="./License"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
+  <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&amp;logoColor=white" alt="Python 3.11+"></a>
+  <a href="./Dockerfile"><img src="https://img.shields.io/badge/FFmpeg-8.x-007808.svg?logo=ffmpeg&amp;logoColor=white" alt="FFmpeg 8.x"></a>
+  <a href="./ruff.toml"><img src="https://img.shields.io/badge/lint-ruff-D7FF64.svg?logo=ruff&amp;logoColor=black" alt="Lint: Ruff"></a>
+</p>
+
+<p align="center">
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
-  <a href="./docs/commands.md">Command reference</a>
+  <a href="./docs/ARCHITECTURE.md">Architecture</a>
+  &nbsp;·&nbsp;
+  <a href="./docs/commands.md">Commands</a>
+  &nbsp;·&nbsp;
+  <a href="./docs/operations.md">Operations</a>
+  &nbsp;·&nbsp;
+  <a href="./SECURITY.md">Security</a>
+  &nbsp;·&nbsp;
+  <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 
 Send a video or link, choose a preset, and get the result back in Telegram, on TurboViPlay, or both. Enc-v2 runs FFmpeg behind a persistent queue, with tools to inspect tracks, compare encodes, and recover failed jobs without leaving the bot.
 
-```text
-Telegram files / direct links / RSS / torrents
-                    ↓
-             Download & probe
-                    ↓
-          FFmpeg encode or remux
-                    ↓
-          Validate the final output
-                    ↓
-          Telegram and/or TurboViPlay
+```mermaid
+flowchart LR
+    A["Telegram files, direct links, RSS, or torrents"] --> B["Download, prefetch & probe"]
+    B --> C["cgroup-aware FFmpeg 8.x encode or remux"]
+    C --> D["Validate final output"]
+    D --> E["Telegram and/or TurboViPlay + receipts"]
 ```
+
+## Engineering highlights
+
+- **1 GiB RAM cgroup-bounded FFmpeg pipelines:** Reads cgroup v2 limits, anonymous/shmem accounting, and PSI pressure (`bot/utils/encode_ram_governor.py`) with optional `/dev/shm` staging (`bot/utils/encode_staging.py`), low-memory Railway presets, and clean subprocess group teardown (`bot/utils/process_lifecycle.py`).
+- **50,000-job durable persistence:** Stores queue state in `zlib`-compressed, 4 MiB chunked, SHA-256 checksummed MongoDB manifests settled via `_enc_queue_revision` CAS writes (`bot/utils/mongo_blob.py`, `bot/utils/db_utils.py`), or serialized single-connection SQLite WAL (`bot/utils/sqlite_state.py`) with strict legacy snapshot allowlisting.
+- **Crash-safe per-destination delivery receipts:** `UploadCoordinator` (`bot/workers/uploaders/coordinator.py`) reuses a single encode across Telegram and TurboViPlay with failure isolation, split-upload reply chaining, persisted delivery receipts (`bot/workers/uploaders/receipts.py`), and owner reconciliation.
+- **Isolated pure-stdlib media extraction:** A 7,118-domain host registry (`bot/utils/media_registry.py`) and deterministic naming contract (`bot/utils/media_naming.py`) have zero third-party or `bot` imports so `python3 -I` workers (`bot/utils/ytdlp_worker.py`) run cleanly behind pinned-IP SSRF validation (`bot/utils/public_http.py`).
+- **Zero-`innerHTML` Web Dashboard & Telegram Mini App:** 18 vanilla ES JavaScript modules (`bot/web/js/`) enforced by strict CSP headers, `createElement`/`textContent`/`createElementNS` DOM helpers, CSRF/Origin checks, optional RBAC API keys, and HMAC-SHA256-verified Telegram Mini App launch (`/dashboard`).
+- **7-shard CI test suite:** 753 Python test files run across 7 parallel GitHub Actions shards alongside Ruff, isolated `bot/web`/lifecycle Ruff, strict `ResourceWarning`, and `node --check` checks (9/9 checks required on `main`).
 
 ## Features
 
@@ -64,7 +81,7 @@ The port mapping keeps the dashboard on your own machine. Start a private chat w
 
 ### Local / VPS deployment
 
-Use Python 3.13, the version tested by CI, and install `ffmpeg`, `ffprobe`, and MediaInfo. With the same `.env` file in place:
+Use Python 3.13 (the version tested by CI; Python 3.11+ supported), and install `ffmpeg`, `ffprobe`, and MediaInfo. With the same `.env` file in place:
 
 ```bash
 python3 -m venv .venv
@@ -206,6 +223,18 @@ Optional controls: enable `PIPELINE_OVERLAP` for overlapped processing, use `ENC
 
 [AV1 comparison evidence and limitations →](./docs/research/av1-evidence-map.md) (experimental, report-only).
 
+## Documentation map
+
+| Document | Purpose |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | V2 media pipeline, storage/durability, security boundaries, and dashboard diagrams |
+| [`docs/commands.md`](./docs/commands.md) | Full Telegram command and flag reference |
+| [`docs/configuration.md`](./docs/configuration.md) | Environment variables, persistence, backups, and RAM tuning |
+| [`docs/operations.md`](./docs/operations.md) | Local/VPS, Railway, web dashboard operations, and troubleshooting |
+| [`docs/openapi.yaml`](./docs/openapi.yaml) | OpenAPI 3.1.0 specification for the Control Center API |
+| [`SECURITY.md`](./SECURITY.md) | Supported versions, private advisory reporting, and security architecture |
+| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Local setup, Ruff/JS/pytest gates, 7-shard CI overview, and invariants |
+
 ## Railway deployment
 
 Connect your fork as a Railway service and use the repository’s Dockerfile. Set the four required variables in **Service → Variables**. For redeploys, plan for persistent storage before relying on the queue or session files. If you enable a dashboard health check, use `/healthz`; keep the public dashboard behind HTTPS.
@@ -220,6 +249,10 @@ Connect your fork as a Railway service and use the repository’s Dockerfile. Se
 
 [See more common problems →](./docs/operations.md#troubleshooting)
 
+## Related open-source projects
+
+- **[asyncvet](https://github.com/Ammmae0x/asyncvet)** — An MIT-licensed async Python static analyzer and `pytest` event-loop guard extracted from maintaining Enc-v2.
+
 ## Source and license
 
-Enc-v2 builds on [Danish CompressorQueue](https://github.com/1Danish-00/CompressorQueue) and uses [wzgram](https://github.com/rjriajul/wzgram) for Telegram. Licensed under the [GNU General Public License v3.0](./License).
+Enc-v2 builds on [Danish CompressorQueue](https://github.com/1Danish-00/CompressorQueue) and uses [wzgram](https://github.com/rjriajul/wzgram) for Telegram. Licensed under the [GNU General Public License v3.0](./License). See [`CHANGELOG.md`](./CHANGELOG.md) for engineering milestones and [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) for community standards.

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (Private Advisory)
+    url: https://github.com/Ammmae0x/Enc-v2/security/advisories/new
+    about: Please disclose security issues privately instead of opening a public issue.
+  - name: Documentation & Architecture Guide
+    url: https://github.com/Ammmae0x/Enc-v2/blob/main/docs/ARCHITECTURE.md
+    about: Review the V2 architecture, pipeline, storage, and security boundaries.
+  - name: Command & Configuration Reference
+    url: https://github.com/Ammmae0x/Enc-v2/blob/main/docs/commands.md
+    about: Browse bot commands, flags, and common operational workflows.

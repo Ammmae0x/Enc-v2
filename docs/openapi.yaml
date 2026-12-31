@@ -1190,6 +1190,46 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/settings/backup:
+    get:
+      summary: Download a portable configuration snapshot as the owner
+      description: Exports versioned intelligence settings, workflows, templates, autorules and portable RSS rules.
+      responses:
+        "200":
+          description: Configuration JSON with an X-Backup-Excluded count
+        "401":
+          description: Authentication required
+        "403":
+          description: Owner access required
+  /api/settings/restore:
+    post:
+      summary: Preview or apply a portable configuration restore as the owner
+      description: Omit review to receive the exact key paths in the dry-run diff. Supply the returned review with the same backup to commit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [backup]
+              properties:
+                backup:
+                  type: object
+                review:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: Dry-run diff or committed restore
+        "400":
+          description: Invalid or credential-bearing configuration
+        "401":
+          description: Authentication required
+        "403":
+          description: Owner access required
+        "409":
+          description: Configuration or backup changed since preview
   /api/settings/nsfw-test:
     post:
       tags: [settings]

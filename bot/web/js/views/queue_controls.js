@@ -13,7 +13,8 @@ function queueUrl() {
   : window.matchMedia?.("(max-width: 680px)").matches ? 30 : 50;
  const query = new URLSearchParams({page: S.qPage || 1, page_size: size});
  for (const [key, value] of Object.entries(queueFilters())) if (value && value !== "all") query.set(key, value);
- if (S.qAnchor && S.qPage > 1) query.set("anchor", S.qAnchor);
+ if (S.qJump) query.set("anchor", S.qJump);
+ else if (S.qAnchor && S.qPage > 1) query.set("anchor", S.qAnchor);
  return "/api/queue?" + query;
 }
 

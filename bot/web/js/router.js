@@ -1,8 +1,8 @@
 import { queueUrl } from "./views/queue_controls.js";
-import { req, reqSnapshot } from "./api.js";
+import { mutate, req, reqSnapshot } from "./api.js";
 import { clearProgressMotion } from "./charts.js";
 import { LIVE, S, VIEWS, dashboardPrivacyProjection } from "./store.js";
-import { $, btn, diskDisplayMetrics, el, fmtBytes, fmtDur, icon, ramUsagePct, setMoreOpen, setMoreTrigger, toast, tone } from "./ui.js";
+import { $, btn, choices, diskDisplayMetrics, el, field, fmtBytes, fmtDur, icon, ramUsagePct, setMoreOpen, setMoreTrigger, studio, toast, tone } from "./ui.js";
 import { renderHistory, stopHistoryStoryboards, stopHistoryThumbWork } from "./views/history.js";
 import { analyticsCard, renderOps, renderQuarantine, webhookCard } from "./views/ops.js";
 import { renderOverview } from "./views/overview.js";
@@ -387,6 +387,16 @@ async function refresh(conditionalQueue = false, afterMutation = false) {
     ? { ...data, logs: S.liveLogs } : data;
    (RENDERERS[view] || renderOverview)(renderData);
    deferredScroll = restoreNavigationScroll(view);
+   if (view === "queue" && S.qJump) {
+    const id = S.qJump;
+    S.qJump = "";
+    const row = [...document.querySelectorAll("[data-queue-job]")].find(node => node.dataset.queueJob === id);
+    if (row) {
+     row.tabIndex = -1;
+     row.scrollIntoView({block: "center"});
+     row.focus({preventScroll: true});
+    } else toast("That job is no longer in the queue", "info");
+   }
   }
   S.backoffMs = S.pollMs || 5000;
   // Keep the foreground poll cadence even if a secondary request is slow.
@@ -409,45 +419,116 @@ async function refresh(conditionalQueue = false, afterMutation = false) {
  }
  if (!scheduled) schedulePoll();
 }
-// Search only the dashboard's existing view catalog. No extra network
-// requests, command execution or mutation shortcuts are created here.
 function initQuickNav() {
  const trigger = $("quick-nav-toggle"), dialog = $("quick-nav-dialog"), input = $("quick-nav-search");
- const results = $("quick-nav-results"), count = $("quick-nav-count");
- if (!trigger || !dialog || !input || !results || !count) return;
- let buttons = [], previousFocus = null;
- const select = id => {
-  dialog.close();
-  if (id !== S.view) go(id);
+ const results = $("quick-nav-results"), count = $("quick-nav-count"), close = $("quick-nav-close");
+ if (!trigger || !dialog || !input || !results || !count || !close) return;
+ let buttons = [], previousFocus = null, queryTimer = null, searchRequest = null;
+ const stopSearch = () => {
+  clearTimeout(queryTimer);
+  searchRequest?.abort();
+  queryTimer = null;
+  searchRequest = null;
  };
- const render = () => {
+ const available = async () => reqSnapshot("/api/overview");
+ const actions = [
+  { label: "Toggle Drain", text: "Arm or release maintenance drain", run: async () => {
+   const state = await available();
+   const enabled = !state.draining && state.drain_state !== "drained";
+   await mutate("/api/ops/drain", {enabled}, enabled ? "Drain enabled" : "Drain released");
+  }},
+  { label: "Pause/Resume Queue", text: "Toggle the queue’s manual pause", run: async () => {
+   const state = await available();
+   await mutate(state.paused ? "/api/queue/resume" : "/api/queue/pause", {},
+    state.paused ? "Queue resumed" : "Queue paused");
+  }},
+  { label: "Apply Workflow Profile", text: "Choose a saved workflow", run: async () => {
+   const settings = await reqSnapshot("/api/settings");
+   const names = Object.keys(settings.workflow_profiles || {});
+   if (!names.length) return toast("No saved workflow profiles", "info");
+   const picker = studio("Apply Workflow Profile");
+   const select = choices(names.map(name => [name, name]), names[0]);
+   picker.append(field("Workflow profile", select), btn("Apply", async () => {
+    await mutate("/api/settings/profile", {profile: select.value}, "Workflow profile applied");
+    S.pending = {};
+    picker.close();
+   }, "btn primary"));
+   select.focus();
+  }},
+  { label: "Refresh", text: "Update the current view", run: () => refresh(false, true) },
+ ];
+
+ const match = (term, entry) => {
+  const label = entry.label.toLowerCase();
+  const searchable = [entry.id, label, entry.mb, entry.text].filter(Boolean).join(" ").toLowerCase();
+  if (searchable.includes(term)) return true;
+  if (term.length < 2) return false;
+  let next = 0;
+  for (const char of label) {
+   if (char === term[next]) next += 1;
+   if (next === term.length) return true;
+  }
+  return false;
+ };
+ const jump = id => {
+  S.qPage = 1;
+  S.qSearch = "";
+  S.qStage = "all";
+  S.qHost = S.qPreset = S.qPriority = S.qAnchor = "";
+  S.qJump = id;
+  go("queue");
+ };
+ const render = (jobs = []) => {
   const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = VIEWS.filter(v => {
-   const searchable = [v.id, v.label, v.mb, v.sub].filter(Boolean).join(" ").toLowerCase();
-   return terms.every(term => searchable.includes(term));
-  });
-  buttons = matches.map(v => {
+  const entries = [
+   ...VIEWS.map(view => ({...view, text: view.sub, current: view.id === S.view,
+    run: () => { if (view.id !== S.view) go(view.id); }})),
+   ...actions,
+  ].filter(entry => terms.every(term => match(term, entry)));
+  entries.push(...jobs.map(job => ({
+   label: job.name, id: "queue", text: `Queue position ${job.position}`,
+   run: () => jump(job.id),
+  })));
+  buttons = entries.map(entry => {
    const button = el("button", "quick-nav-result");
    button.type = "button";
-   button.append(icon(v.id));
+   button.append(icon(entry.id || "settings"));
    const text = el("span", "quick-nav-result-text");
-   text.append(el("strong", "", v.label), el("span", "kpi-meta", v.sub));
+   text.append(el("strong", "", entry.label), el("span", "kpi-meta", entry.text));
    button.append(text);
-   if (v.id === S.view) {
-    button.setAttribute("aria-current", "page");
-    button.append(el("span", "pill info", "Current"));
-   }
-   button.addEventListener("click", () => select(v.id));
+   if (entry.current) button.setAttribute("aria-current", "page");
+   button.addEventListener("click", async () => {
+    dialog.close();
+    try { await entry.run(); } catch (error) { toast(error.message || "Command unavailable", "err"); }
+   });
    return button;
   });
   results.replaceChildren(...buttons);
-  count.textContent = matches.length ? `${matches.length} section${matches.length === 1 ? "" : "s"}` : "No matching sections. Try another search.";
+  count.textContent = entries.length ? `${entries.length} result${entries.length === 1 ? "" : "s"}` : "No matches";
  };
+ const search = () => {
+  stopSearch();
+  render();
+  const query = input.value.trim().replace(/^job\s+/i, "").slice(0, 128);
+  if (query.length < 3) return;
+  queryTimer = setTimeout(async () => {
+   const request = new AbortController();
+   searchRequest = request;
+   try {
+    const data = await reqSnapshot("/api/queue?page_size=12&q=" + encodeURIComponent(query), request.signal);
+    if (dialog.open && searchRequest === request && document.activeElement === input) render(data.items || []);
+   } catch (_) {
+    // The command list stays usable if a queue search expires.
+   } finally {
+    if (searchRequest === request) searchRequest = null;
+   }
+  }, 250);
+ };
+ const nestedModal = () => document.querySelector("dialog[open]") ||
+  ["confirm-modal", "inspect-modal", "more-sheet"].some(id => !$(id)?.hidden);
  const open = () => {
   if (dialog.open) { input.focus(); return; }
-  // Do not steal focus from the existing confirmation, inspection, More
-  // sheet or native dialogs.
-  if (document.querySelector("dialog[open]") || ["confirm-modal","inspect-modal","more-sheet"].some(id => !$(id)?.hidden)) return;
+  if (nestedModal()) return;
   previousFocus = document.activeElement === document.body ? trigger : document.activeElement;
   input.value = "";
   render();
@@ -456,19 +537,31 @@ function initQuickNav() {
   input.focus();
  };
  trigger.addEventListener("click", open);
- $("quick-nav-close")?.addEventListener("click", () => dialog.close());
+ close.addEventListener("click", () => dialog.close());
  dialog.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !e.isComposing) {
-   e.preventDefault(); dialog.close();
+  if (e.isComposing) return;
+  if (e.key === "Escape") {
+   e.preventDefault();
+   dialog.close();
+  } else if (e.key === "Tab") {
+   const last = buttons.at(-1) || input;
+   if (e.shiftKey && document.activeElement === close) {
+    e.preventDefault();
+    last.focus();
+   } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    close.focus();
+   }
   }
  });
  dialog.addEventListener("close", () => {
+  stopSearch();
   trigger.setAttribute("aria-expanded", "false");
   const focusTarget = previousFocus?.isConnected && typeof previousFocus.focus === "function" ? previousFocus : trigger;
   focusTarget.focus({preventScroll:true});
   previousFocus = null;
  });
- input.addEventListener("input", render);
+ input.addEventListener("input", search);
  input.addEventListener("keydown", e => {
   if (e.isComposing || !buttons.length) return;
   if (e.key === "Enter") { e.preventDefault(); buttons[0].click(); }
@@ -489,8 +582,7 @@ function initQuickNav() {
  document.addEventListener("keydown", e => {
   if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
   const target = e.target;
-  if (!dialog.open && (target?.isContentEditable || target?.matches?.("input,textarea,select"))) return;
-  if (!dialog.open && (document.querySelector("dialog[open]") || ["confirm-modal","inspect-modal","more-sheet"].some(id => !$(id)?.hidden))) return;
+  if (!dialog.open && (target?.isContentEditable || target?.matches?.("input,textarea,select") || nestedModal())) return;
   e.preventDefault(); open();
  });
 }

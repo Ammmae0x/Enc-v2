@@ -334,6 +334,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("profile", "Save, switch, import or export workflow profiles", "config"),
     CommandSpec("qedit", "Edit pending jobs with inline controls", "queue"),
     CommandSpec("wrapped", "Generate weekly or monthly Wrapped visual report card", "config"),
+    CommandSpec("backup", "Export or review a configuration backup", "config"),
     CommandSpec(
         "settings",
         "Open interactive live settings panel and JSON sync",

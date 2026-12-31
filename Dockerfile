@@ -62,6 +62,7 @@ RUN dnf -qq -y update && \
         python3-pip \
         shadow-utils \
         tar \
+        tini \
         util-linux \
         wget \
         xz && \
@@ -167,4 +168,5 @@ RUN python3 /bot/scripts/transcribe_video.py --help > /dev/null && \
     test -r /opt/enc-stt-native/ggml-silero-v6.2.0.bin
 
 # 6. Start bot cleanly (exec preserves PID 1 signal handling)
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["bash", "run.sh"]

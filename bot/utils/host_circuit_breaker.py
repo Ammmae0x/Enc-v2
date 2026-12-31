@@ -94,8 +94,13 @@ class HostCircuitBreaker:
             return max(0, row.until - self.clock()) if row else 0
 
     def reset(self, host):
+        from bot.utils.operations_audit import record
+
         with self.lock:
-            return self.hosts.pop(normalize_host(host), None) is not None
+            changed = self.hosts.pop(normalize_host(host), None) is not None
+        if changed:
+            record("host_breaker_reset")
+        return changed
 
     def snapshot(self):
         with self.lock:

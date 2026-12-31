@@ -456,6 +456,15 @@ function renderOps(d) {
  // Keep the backup picker and busy preview button mounted across polling.
  // A native file input cannot be repopulated after replacing its DOM node.
  const restore = root.querySelector(".ops-restore-card") || restoreCard();
+ const operations = el("details", "card");
+ operations.append(el("summary", "", "Operations audit trail"));
+ const events = d.operations_audit || [];
+ if (!events.length) operations.append(el("p", "kpi-meta", "No operations recorded in this worker session."));
+ for (const row of events) {
+  const target = Number.isInteger(row.count) ? ` · ${row.count} jobs` : "";
+  operations.append(el("div", "kpi-meta mono",
+   `${fmtTime(row.timestamp)} · ${row.role} · ${row.actor} · ${row.summary}${target}`));
+ }
  const audit = el("details", "card");
  audit.append(el("summary", "", "Recent dashboard changes"));
  for (const row of (d.audit || []).slice(0, 100)) {
@@ -469,7 +478,7 @@ function renderOps(d) {
    el("p", "kpi-meta", failure.recovery_action));
   recovery.append(row);
  }
- const nodes = [kpi, ...(d.recent_failures?.length ? [recovery] : []), ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
+ const nodes = [kpi, ...(d.recent_failures?.length ? [recovery] : []), operations, ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

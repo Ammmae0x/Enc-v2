@@ -650,6 +650,15 @@ async def _execute_bulk_queue_action(
         f"• <b>Filter:</b> <code>{facade.html_escape(expr)}</code>\n"
         f"<i>Use <code>/qundo</code> within 10 minutes to revert this change.</i>"
     )
+    if affected:
+        from bot.utils.operations_audit import actor_scope, record
+        from bot.utils.msg_utils import user_is_owner
+
+        if actor_id is None:
+            record("bulk_queue_edit", count=affected)
+        else:
+            with actor_scope(actor_id, "owner" if user_is_owner(actor_id) else "operator"):
+                record("bulk_queue_edit", count=affected)
     return True, html, affected
 
 

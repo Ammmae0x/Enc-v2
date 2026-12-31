@@ -66,6 +66,7 @@ from .workers.handlers.manage import (
     vfilter,
     watermark_cmd,
 )
+from .workers.handlers.config_transfer import backup_cmd
 from .workers.handlers.manage import filter as filter_
 from .workers.handlers.media_tools import (
     abtest_cmd,
@@ -450,6 +451,10 @@ def register_handlers(pyro, identity):
     @on_command(command(["profile"]))
     async def _(e):
         await event_handler(e, profile_cmd, pyro)
+
+    @on_command(command(["backup"]))
+    async def _(e):
+        await event_handler(e, backup_cmd, pyro)
 
     @on_command(command(["settings"]))
     async def _(e):

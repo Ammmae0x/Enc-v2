@@ -1,5 +1,5 @@
 """Deterministic offline checks for research selector."""
-import unittest, tempfile, time, pathlib, os
+import unittest, tempfile, time, pathlib
 from decimal import Decimal
 from research_av1_packet_windows import parse_packet_lines,scan_local,study_offsets
 def row(t,s=100):return f'pts_time={t}|size={s}'

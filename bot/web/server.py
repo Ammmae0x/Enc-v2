@@ -497,7 +497,13 @@ def create_app(token=""):
     reviews = Reviews()
 
     async def mutation(request):
+        from bot.utils.operations_audit import actor_scope
+
         payload = await json_body(request)
+        with actor_scope(request[ACTOR], request[ROLE]):
+            return await dispatch_mutation(request, payload)
+
+    async def dispatch_mutation(request, payload):
         for field in ("id","job_id","host","key_id","review","revision"):
             if field in payload:
                 request[TARGET] = opaque(payload[field])
@@ -518,7 +524,14 @@ def create_app(token=""):
             info = request.get(RBAC_KEY) or {}
             actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
             return web.json_response(await reviews.request(payload, actor, info.get("role","owner")))
-        return web.json_response(await api.change(request.path, payload))
+        result = await api.change(request.path, payload)
+        if request.path == "/api/queue/bulk_remove" and payload.get("dry_run") is False:
+            from bot.utils.operations_audit import record
+
+            removed = result.get("removed", 0)
+            if removed:
+                record("bulk_queue_edit", count=removed)
+        return web.json_response(result)
 
     async def reconcile_delivery(request):
         from bot.workers.uploaders.receipts import reconcile_for_owner
@@ -535,13 +548,53 @@ def create_app(token=""):
     async def read(request):
         payload = await api.snapshot(request.path, request.query)
         if request.path == "/api/ops":
-            payload = dict(payload, audit=list(audit.rows))
+            from bot.utils.operations_audit import snapshot
+
+            payload = dict(payload, audit=list(audit.rows), operations_audit=snapshot())
+        if request.path == "/api/settings":
+            payload = dict(payload, config_backup=owner_request(request))
         if request.path == "/api/overview" and request.get(RBAC_KEY):
             payload = dict(payload, can_admin=request[RBAC_KEY]["role"] in ("admin","owner"))
         raw = getattr(payload, "serialized_bytes", None)
         if raw is not None:
             return web.Response(body=raw, content_type="application/json")
         return web.json_response(payload)
+
+    def owner_request(request):
+        return (request.get(RBAC_KEY) or {}).get("role", "owner") == "owner"
+
+    async def config_download(request):
+        from bot.utils import config_backup
+
+        if not owner_request(request):
+            raise web.HTTPForbidden()
+        data, excluded = await config_backup.export_config()
+        return web.json_response(data, dumps=config_backup.compact_json, headers={
+            "Content-Disposition": 'attachment; filename="enc-v2-config.json"',
+            "X-Backup-Excluded": str(excluded),
+            "Cache-Control": "no-store",
+        })
+
+    async def config_restore(request):
+        from bot.utils import config_backup
+        from bot.utils.operations_audit import actor_scope
+
+        if not owner_request(request):
+            raise web.HTTPForbidden()
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        raw = await request.clone(client_max_size=config_backup.MAX_BYTES + 1024).read()
+        try:
+            data = config_backup.read_json(raw)
+            if not isinstance(data, dict) or "backup" not in data or data.keys() - {"backup", "review"}:
+                raise web.HTTPBadRequest()
+            review = data.get("review")
+            if "review" in data and (not isinstance(review, str) or not re.fullmatch("[0-9a-f]{64}", review)):
+                raise web.HTTPBadRequest()
+            with actor_scope(request[ACTOR], request[ROLE]):
+                return web.json_response(await config_backup.restore_config(data["backup"], review))
+        except config_backup.BackupConflict:
+            raise web.HTTPConflict(reason="Configuration changed. Preview the import again.") from None
 
     async def backup_download(request):
         data, filename, warnings = await ops.build_gzip_backup_with_warnings()
@@ -735,6 +788,8 @@ def create_app(token=""):
     add_health_routes(app)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
+    app.router.add_get("/api/settings/backup", config_download)
+    app.router.add_post("/api/settings/restore", config_restore)
     app.router.add_post("/api/backup/restore", restore)
     app.router.add_get("/api/backup/download", backup_download)
     app.router.add_get("/api/history/export", history_export)

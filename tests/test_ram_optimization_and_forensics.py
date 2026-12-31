@@ -236,6 +236,12 @@ def test_sample_and_media_sampling_lookahead_caps():
 
 @pytest.mark.asyncio
 async def test_media_sampling_caps_x265_svtav1_x264(monkeypatch, tmp_path):
+    from bot.utils import av1_probe_admission
+
+    async def accept_mock_sample(_dest, _runner):
+        pass
+
+    monkeypatch.setattr(av1_probe_admission, "validate_av1_probe_output", accept_mock_sample)
     captured = []
 
     async def fake_run(*args, **_kw):

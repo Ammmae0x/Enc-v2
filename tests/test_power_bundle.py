@@ -573,7 +573,7 @@ async def test_autosub_defaults_flags_skip_and_mux_args(tmp_path, monkeypatch):
     mux_mkv = autosub_utils.build_softsub_mux_args(
         base_mkv, "/tmp/a.srt", "out.mkv", src_profile={"subtitle_streams": []}
     )
-    assert "-c:s" in mux_mkv and "srt" in mux_mkv
+    assert "-c:s:0" in mux_mkv and "srt" in mux_mkv
     assert "language=eng" in mux_mkv and "title=Auto-Sub (EN)" in mux_mkv
     assert "-metadata:s:s:0" in mux_mkv
 

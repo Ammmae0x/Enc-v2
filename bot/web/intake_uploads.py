@@ -222,7 +222,9 @@ async def enqueue_torrent(filename, data):
 
 
 def _valid_subtitle(data, ext):
-    text = data.decode("utf-8-sig").strip()
+    from bot.utils.sub_utils import decode_subtitle_text
+
+    text = decode_subtitle_text(data).strip()
     if not text or facade.re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text):
         return False
     if ext in (".ass", ".ssa"):

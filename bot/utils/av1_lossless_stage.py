@@ -152,9 +152,9 @@ def measured_hd_stage_source(profile):
     else:
         return False
     dims = (profile.get("width"), profile.get("height"))
-    if dims == (720, 1280) and rate != "30/1":
+    if dims in ((720, 1280), (540, 960)) and rate != "30/1":
         return False
-    if dims not in ((1920, 1080), (1080, 1920), (720, 1280)):
+    if dims not in ((1920, 1080), (1080, 1920), (720, 1280), (540, 960)):
         return False
     if (profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
             or type(profile.get("width")) is not int or type(profile.get("height")) is not int

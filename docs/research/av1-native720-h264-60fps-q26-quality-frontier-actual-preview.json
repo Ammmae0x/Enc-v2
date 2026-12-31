@@ -1,0 +1,459 @@
+[
+  {
+    "kind": "source",
+    "signature": [
+      2880,
+      "268c6d7541ca5f352bd7f7231c8e2998bd35374d490a6498890fc35f58e902e6"
+    ],
+    "generation": {
+      "seconds": 34.434,
+      "peak_kib": 189012,
+      "cpu_seconds": 62.072
+    },
+    "bytes": 63780674,
+    "offsets": [
+      7,
+      24,
+      40
+    ]
+  },
+  {
+    "kind": "run_start",
+    "budget": 420,
+    "adapter": "simulated 800 MiB available bound and local semaphore/memory watchdog adapters; actual small-cgroup command branch, preview control flow and FFmpeg tools"
+  },
+  {
+    "kind": "tool",
+    "label": "profile",
+    "seconds": 0.1274,
+    "peak_kib": 34252,
+    "cpu_seconds": 0.032091999999999996,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "packet_proxy",
+    "seconds": 0.1988,
+    "peak_kib": 34380,
+    "cpu_seconds": 0.033345,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "packet_proxy",
+    "seconds": 0.1263,
+    "peak_kib": 34312,
+    "cpu_seconds": 0.029169,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "packet_proxy",
+    "seconds": 0.1977,
+    "peak_kib": 33792,
+    "cpu_seconds": 0.034461,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "status",
+    "message": "Testing adaptive AV1 preview window 1/3\u2026"
+  },
+  {
+    "kind": "tool",
+    "label": "stage",
+    "seconds": 3.6821,
+    "peak_kib": 91032,
+    "cpu_seconds": 6.308452999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 5.5172,
+    "peak_kib": 34076,
+    "cpu_seconds": 5.266342,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "encode_x265",
+    "seconds": 12.9241,
+    "peak_kib": 359664,
+    "cpu_seconds": 23.716331,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 0.9065,
+    "peak_kib": 53196,
+    "cpu_seconds": 0.8016679999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "encode_av1",
+    "seconds": 32.3623,
+    "peak_kib": 224408,
+    "cpu_seconds": 37.387452,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 0.7828,
+    "peak_kib": 54988,
+    "cpu_seconds": 0.669157,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "paired_psnr",
+    "seconds": 5.9996,
+    "peak_kib": 108592,
+    "cpu_seconds": 9.064388000000001,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "status",
+    "message": "Evaluating full fidelity window 1/3\u2026"
+  },
+  {
+    "kind": "tool",
+    "label": "full_filtered",
+    "seconds": 13.4241,
+    "peak_kib": 303164,
+    "cpu_seconds": 26.104118,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "full_filtered",
+    "seconds": 13.2362,
+    "peak_kib": 286588,
+    "cpu_seconds": 25.585691,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "full_original",
+    "seconds": 15.0297,
+    "peak_kib": 311612,
+    "cpu_seconds": 29.356990999999997,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "full_original",
+    "seconds": 16.027,
+    "peak_kib": 305108,
+    "cpu_seconds": 31.15805,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "status",
+    "message": "Testing adaptive AV1 preview window 2/3\u2026"
+  },
+  {
+    "kind": "tool",
+    "label": "stage",
+    "seconds": 3.7221,
+    "peak_kib": 91236,
+    "cpu_seconds": 6.498336999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 5.0332,
+    "peak_kib": 34432,
+    "cpu_seconds": 4.870317,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "encode_x265",
+    "seconds": 13.4268,
+    "peak_kib": 358204,
+    "cpu_seconds": 24.279642,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 1.2836,
+    "peak_kib": 53036,
+    "cpu_seconds": 1.1314359999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "encode_av1",
+    "seconds": 36.515,
+    "peak_kib": 227060,
+    "cpu_seconds": 40.825268,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "witness",
+    "seconds": 0.8553,
+    "peak_kib": 54676,
+    "cpu_seconds": 0.7541599999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "paired_psnr",
+    "seconds": 5.1886,
+    "peak_kib": 111136,
+    "cpu_seconds": 8.153013999999999,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "status",
+    "message": "Evaluating full fidelity window 2/3\u2026"
+  },
+  {
+    "kind": "tool",
+    "label": "full_filtered",
+    "seconds": 12.4656,
+    "peak_kib": 303704,
+    "cpu_seconds": 24.171625000000002,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "tool",
+    "label": "full_filtered",
+    "seconds": 12.7751,
+    "peak_kib": 291888,
+    "cpu_seconds": 24.947615,
+    "returncode": 0,
+    "oversized": false
+  },
+  {
+    "kind": "run_result",
+    "budget": 420,
+    "result": {
+      "status": "rejected",
+      "reason": "local_full_quality",
+      "recipe": {
+        "fps": 60,
+        "av1_crf": 38.25,
+        "reference_crf": 26,
+        "gop": 240,
+        "prefiltered": false,
+        "cadence_rate": null,
+        "av1_preset": 4,
+        "av1_tune": 1,
+        "av1_qpc": 3,
+        "quality_first_native720": true,
+        "quality_first_native720_h264_ref26_60": true,
+        "av1_hierarchy": 2,
+        "av1_tf_strength": 0
+      },
+      "findings": [
+        {
+          "offset": 7,
+          "reference_bytes": 1636517,
+          "candidate_bytes": 1606698,
+          "reference_encode_seconds": 12.924206288000278,
+          "candidate_encode_seconds": 32.36253054400004,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.6235,
+              "psnr_u": 0.6121666666666666,
+              "psnr_v": 1.0293333333333334
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 1.7918516499999997,
+              "float_ssim": 0.0027387500000000064,
+              "psnr_y": 1.6223747166666669,
+              "psnr_cb": 0.6119171000000001,
+              "psnr_cr": 1.0294436500000004,
+              "vmaf_v1": 1.566565433333333
+            },
+            "mean_delta": {
+              "vmaf": 2.464875708333333,
+              "float_ssim": 0.003101479166666665,
+              "psnr_y": 1.760579804166667,
+              "psnr_cb": 0.6846820458333334,
+              "psnr_cr": 1.1845914333333336,
+              "vmaf_v1": 2.1383810125
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 1.7496753666666653,
+                "float_ssim": 0.002844066666666665,
+                "psnr_y": 1.5462380833333331,
+                "psnr_cb": 0.5839626166666669,
+                "psnr_cr": 0.9967391666666663,
+                "vmaf_v1": 1.5197382166666664
+              },
+              "mean_delta": {
+                "vmaf": 2.4280541125000004,
+                "float_ssim": 0.0031736625000000004,
+                "psnr_y": 1.6859473125,
+                "psnr_cb": 0.6558741333333332,
+                "psnr_cr": 1.1484988541666665,
+                "vmaf_v1": 2.0943701541666666
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": 0.53999655
+              }
+            }
+          }
+        },
+        {
+          "offset": 24,
+          "reference_bytes": 2013194,
+          "candidate_bytes": 1923883,
+          "reference_encode_seconds": 13.426987786999234,
+          "candidate_encode_seconds": 36.51516940899819,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.4811666666666667,
+              "psnr_u": 0.5455,
+              "psnr_v": 0.9326666666666666
+            }
+          },
+          "full_quality": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.17141695,
+              "float_ssim": 0.0020680833333333428,
+              "psnr_y": 1.4803982999999996,
+              "psnr_cb": 0.5453313833333333,
+              "psnr_cr": 0.9339251833333335,
+              "vmaf_v1": 1.5796574
+            },
+            "mean_delta": {
+              "vmaf": 2.407606708333333,
+              "float_ssim": 0.0023310541666666674,
+              "psnr_y": 1.5432086583333333,
+              "psnr_cb": 0.5675331416666665,
+              "psnr_cr": 1.0344158166666666,
+              "vmaf_v1": 1.8184569208333334
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 1,
+              "weak_frame_examples": [
+                {
+                  "frame": 75,
+                  "delta": -2.1805240000000055
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "probe_wall_seconds": 211.8949195560017,
+      "packet_ordered": false,
+      "full": true,
+      "quality_first": true,
+      "budget_seconds": 420
+    }
+  }
+]

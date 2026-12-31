@@ -241,10 +241,10 @@ def test_integer_25_portrait_stage_requires_exact_100_rows_and_geometry():
 
 
 @pytest.mark.parametrize(("fps", "rate", "expected"), [
-    (30, "30/1", True), (25, "25/1", False),
+    (30, "30/1", True), (25, "25/1", True),
     (30000 / 1001, "30000/1001", False), (24, "24/1", False),
 ])
-def test_720x1280_stage_source_is_limited_to_exact_integer30(fps, rate, expected):
+def test_720x1280_stage_source_is_limited_to_exact_integer25_or30(fps, rate, expected):
     source = measured_source()
     source.update(width=720, height=1280, fps=fps, r_frame_rate=rate, avg_frame_rate=rate)
     source["video_streams"][0].update(width=720, height=1280, r_frame_rate=rate, avg_frame_rate=rate)

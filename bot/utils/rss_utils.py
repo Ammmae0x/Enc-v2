@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import io
 import time
 
 from bot import pyro, rss_dict_lock
@@ -20,10 +21,12 @@ from .log_utils import log
 from .msg_utils import send_rss
 
 
-def feedparse(*args, **kwargs):
-    from feedparser import parse as _parse
+def feedparse(src, *args, **kwargs):
+    from feedparser import parse
 
-    return _parse(*args, **kwargs)
+    if isinstance(src, (str, bytes)):
+        src = io.BytesIO(src.encode("utf-8") if isinstance(src, str) else src)
+    return parse(src, *args, **kwargs)
 
 RSS_JOB_ID = "0"
 _rss_poll_slot = asyncio.Lock()

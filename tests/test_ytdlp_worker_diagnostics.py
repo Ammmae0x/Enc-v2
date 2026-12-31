@@ -351,7 +351,7 @@ async def test_download_and_extract_drain_noisy_stderr_and_log_scrubbed(monkeypa
         assert "download worker failed" in rendered
         assert "rc=1" in rendered
         assert "code=failed" in rendered
-        assert "SYNTHETIC_WORKER_STDERR_TAIL" in rendered
+        assert "SYNTHETIC_WORKER_STDERR_TAIL" not in rendered
         for secret in (
             "LEAK_COOKIE_1",
             "LEAK_BEARER_2",
@@ -368,7 +368,7 @@ async def test_download_and_extract_drain_noisy_stderr_and_log_scrubbed(monkeypa
         rendered = log_err.call_args.args[0] % log_err.call_args.args[1:]
         assert "extract worker failed" in rendered
         assert "rc=1" in rendered
-        assert "SYNTHETIC_WORKER_STDERR_TAIL" in rendered
+        assert "SYNTHETIC_WORKER_STDERR_TAIL" not in rendered
         assert "LEAK_COOKIE_1" not in rendered
 
 

@@ -108,9 +108,10 @@ async def test_request_and_approval(client, monkeypatch, choice):
     assert set(body) == {"ok", "challenge_id"}
     assert (await dashboard_post(client, path, headers={"X-Enc-Dashboard": "1"})).status == 429
     assert send.await_count == 1
-    poll = "/login/poll?challenge_id=" + body["challenge_id"]
-    assert (await client.get(poll)).status == 202
-    assert (await client.get(poll + "bad")).status == 410
+    poll = "/login/poll"
+    challenge = {"challenge_id": body["challenge_id"]}
+    assert (await dashboard_post(client, poll, json=challenge)).status == 202
+    assert (await dashboard_post(client, poll, json={"challenge_id": "invalid"})).status == 410
     key = next(iter(client.app[auth.KEY].pending))
     q = NS(
         from_user=NS(id=auth._primary_owner_id()),
@@ -119,9 +120,9 @@ async def test_request_and_approval(client, monkeypatch, choice):
         data=f"web_{choice}_{key}",
     )
     await auth.approval(None, q)
-    result = await client.get(poll)
+    result = await dashboard_post(client, poll, json=challenge)
     assert (server.COOKIE in result.cookies) == (choice == "yes")
-    assert (await client.get(poll)).status == 410
+    assert (await dashboard_post(client, poll, json=challenge)).status == 410
 
 
 async def test_command_and_revoke(client, monkeypatch):
@@ -633,10 +634,11 @@ def test_softsub_trailing_overwrite():
 
 
 async def test_poll_budget(client):
-    path = "/login/poll?challenge_id=expired"
+    path = "/login/poll"
+    challenge = {"challenge_id": "expired"}
     for _ in range(60):
-        assert (await client.get(path)).status == 410
-    assert (await client.get(path)).status == 429
+        assert (await dashboard_post(client, path, json=challenge)).status == 410
+    assert (await dashboard_post(client, path, json=challenge)).status == 429
 
 
 async def test_single_use_concurrent_login(client):
@@ -646,7 +648,7 @@ async def test_single_use_concurrent_login(client):
         dashboard_post(client, "/login", json={"code": magic}, headers={}),
     )
     assert sorted(res.status for res in results) == [200, 401]
-    assert (await client.get("/login/poll", headers=NULL)).status == 403
+    assert (await dashboard_post(client, "/login/poll", headers=NULL)).status == 403
     assert (await dashboard_post(client, "/logout", headers=NULL)).status == 403
     assert (await client.get("/api/queue", headers=NULL)).status == 403
 

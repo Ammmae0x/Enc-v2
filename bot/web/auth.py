@@ -17,6 +17,9 @@ from bot.utils.sqlite_state import State
 from .intake import _primary_owner_id
 
 KEY = web.AppKey("dashboard_auth", object)
+_TELEGRAM_REPLAY_TTL = 360
+_TELEGRAM_REPLAY_LIMIT = 512
+_REVOCATION_KEY = "_revoked_before"
 
 
 def digest(value):
@@ -34,6 +37,8 @@ class Auth:
     def __init__(self):
         self.pending = {}
         self.sessions = {}
+        self.revoked_before = 0.0
+        self.telegram_logins = {}
         self.streams = {}
         self.media_requests = {}
         self.lock = asyncio.Lock()
@@ -61,7 +66,12 @@ class Auth:
                     )
                     if isinstance(stored, dict) and stored:
                         await asyncio.to_thread(self.db.write, web_sessions=stored)
-            self.sessions = stored if isinstance(stored, dict) else {}
+            self.sessions = dict(stored) if isinstance(stored, dict) else {}
+            revocation = self.sessions.pop(_REVOCATION_KEY, {})
+            if isinstance(revocation, dict):
+                timestamp = revocation.get("timestamp")
+                if type(timestamp) in (int, float) and 0 < timestamp < float("inf"):
+                    self.revoked_before = timestamp
             if len(self.live()) != len(self.sessions):
                 async with self.lock:
                     await self.commit(self.live())
@@ -205,13 +215,16 @@ class Auth:
                 return False
         return True
 
-    async def commit(self, rows, revoke_all=False):
+    async def commit(self, rows, revoke_all=False, *, revoked_before=None):
+        cutoff = self.revoked_before if revoked_before is None else revoked_before
+        stored = {**rows, _REVOCATION_KEY: {"timestamp": cutoff}} if cutoff else rows
         try:
-            if not await _save_local(self.write, rows):
+            if not await _save_local(self.write, stored):
                 raise web.HTTPServiceUnavailable()
         except Exception as exc:
             raise web.HTTPServiceUnavailable() from exc
         self.sessions = rows
+        self.revoked_before = cutoff
         if revoke_all:
             self.pending.clear()
         for event, key in self.streams.items():
@@ -236,8 +249,28 @@ class Auth:
                 )
             return True
 
-    async def create(self, old, remember, ip, ua):
+    def consume_telegram(self, raw_digest, signature, auth_date):
+        from .telegram_webapp import DEFAULT_MAX_AUTH_AGE
+
+        now = time.monotonic()
+        while self.telegram_logins:
+            first = next(iter(self.telegram_logins))
+            if self.telegram_logins[first] > now:
+                break
+            del self.telegram_logins[first]
+        if (auth_date < self.revoked_before or time.time() - auth_date > DEFAULT_MAX_AUTH_AGE
+                or raw_digest in self.telegram_logins or signature in self.telegram_logins):
+            raise web.HTTPUnauthorized()
+        if len(self.telegram_logins) >= 2 * _TELEGRAM_REPLAY_LIMIT:
+            raise web.HTTPServiceUnavailable()
+        expires = now + _TELEGRAM_REPLAY_TTL
+        self.telegram_logins[raw_digest] = expires
+        self.telegram_logins[signature] = expires
+
+    async def create(self, old, remember, ip, ua, *, telegram=None):
         async with self.lock:
+            if telegram is not None:
+                self.consume_telegram(*telegram)
             rows = self.live()
             rows.pop(old, None)
             while len(rows) >= 32:
@@ -259,10 +292,9 @@ class Auth:
     async def revoke(self, prefix=None):
         async with self.lock:
             rows = self.live()
-            await self.commit(
-                {k: v for k, v in rows.items() if prefix and not k.startswith(prefix)},
-                prefix is None,
-            )
+            remaining = {k: v for k, v in rows.items() if prefix and not k.startswith(prefix)}
+            cutoff = max(self.revoked_before, time.time()) if prefix is None or remaining != rows else None
+            await self.commit(remaining, prefix is None, revoked_before=cutoff)
 
 
 async def web_cmd(event, args, client=None):

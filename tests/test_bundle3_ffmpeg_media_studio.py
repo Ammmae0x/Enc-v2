@@ -160,10 +160,12 @@ def test_transcode_skips_smart_remux_when_target_size_note_set():
 # ======================================================================
 
 
-def test_watermark_image_no_map_and_text_fc_apostrophe(tmp_path):
+def test_watermark_image_no_map_and_text_fc_apostrophe(tmp_path, monkeypatch):
     from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
-    wm_png = tmp_path / "logo.png"
+    monkeypatch.chdir(tmp_path)
+    wm_png = tmp_path / "fonts" / "logo.png"
+    wm_png.parent.mkdir(exist_ok=True)
     wm_png.write_bytes(b"\x89PNG\r\n\x1a\n")
 
     # Image watermark without existing -map must preserve 0:a? and 0:s?
@@ -221,13 +223,15 @@ def test_hdr_unspecified_vui_and_autocrop_copy_skip():
     assert '_detect_cmd_video_target(cmd)[0] == "copy"' in transcode_src
 
 
-def test_combined_pipeline_autocrop_hdr_wm_hardsub_norm(tmp_path):
+def test_combined_pipeline_autocrop_hdr_wm_hardsub_norm(tmp_path, monkeypatch):
     from bot.utils.audio_utils import apply_loudnorm_to_ffmpeg_cmd
     from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
     from bot.utils.video_filters import inject_vf_filter, maybe_apply_hdr_tonemap
     from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
-    wm_png = tmp_path / "wm.png"
+    monkeypatch.chdir(tmp_path)
+    wm_png = tmp_path / "fonts" / "wm.png"
+    wm_png.parent.mkdir(exist_ok=True)
     wm_png.write_bytes(b"\x89PNG\r\n\x1a\n")
     srt_file = tmp_path / "eng.srt"
     srt_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8")

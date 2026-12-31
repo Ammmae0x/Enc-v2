@@ -3,6 +3,7 @@
 import asyncio
 import json
 import struct
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -229,10 +230,11 @@ def test_ladder_bitmap_and_escaped_filtergraph(bitmap):
 
 def test_watermark_audio_first_stream_order():
     tracks = run(FF + SINE + VIDEO + ["-map", "0", "-map", "1", "src.mkv"])
-    Image.new("RGB", (32, 32), "red").save("logo.png")
+    os.makedirs("fonts", exist_ok=True)
+    Image.new("RGB", (32, 32), "red").save("fonts/logo.png")
     cmd, _ = apply_watermark_to_ffmpeg_cmd(
         FF + ["-i", "src.mkv", "-map", "0:0", "-map", "0:1", "out.mkv"],
-        {"mode": "image", "image_path": "logo.png"},
+        {"mode": "image", "image_path": "fonts/logo.png"},
         {"video_streams": [tracks[1]]},
     )
     assert [st["codec_type"] for st in run(cmd)] == ["audio", "video"]

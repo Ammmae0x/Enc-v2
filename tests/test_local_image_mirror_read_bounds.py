@@ -12,10 +12,14 @@ from bot.utils import db_utils, watermark_utils
 @pytest.mark.parametrize('kind', ['thumb', 'watermark'])
 @pytest.mark.parametrize('final_size', [512 * 1024, 512 * 1024 + 1, 24 * 1024 * 1024])
 def test_local_image_mirror_respects_cap_after_replace(monkeypatch, tmp_path, kind, final_size):
-    image = tmp_path / 'synthetic-image.bin'
+    monkeypatch.chdir(tmp_path)
+    image = tmp_path / 'fonts' / 'synthetic-image.bin'
+    image.parent.mkdir()
+    header = b'\x89PNG\r\n\x1a\n' if kind == 'watermark' else b''
     replacement = tmp_path / 'replacement.bin'
     image.write_bytes(b'initial')
     with replacement.open('wb') as stream:
+        stream.write(header)
         stream.truncate(final_size)
     replacement_done = False
     real_getsize = os.path.getsize
@@ -59,7 +63,7 @@ def test_local_image_mirror_respects_cap_after_replace(monkeypatch, tmp_path, ki
         assert not mirrors  # Local isolated config path, no persistence service.
         assert json.loads(config_path.read_text()) == result
         if final_size <= limit:
-            assert base64.b64decode(result['image_b64']) == b'\x00' * final_size
+            assert base64.b64decode(result['image_b64']) == header + b'\x00' * (final_size - len(header))
         else:
             assert 'image_b64' not in result
         assert result['enabled'] is True
@@ -69,11 +73,13 @@ def test_local_image_mirror_respects_cap_after_replace(monkeypatch, tmp_path, ki
 
 
 def test_watermark_preexisting_oversize_and_empty_behavior(monkeypatch, tmp_path):
-    image = tmp_path / 'local-logo.png'
+    monkeypatch.chdir(tmp_path)
+    image = tmp_path / 'fonts' / 'local-logo.png'
+    image.parent.mkdir()
     cfg = {'mode':'image', 'image_path':str(image), 'image_b64':'old'}
     target = str(tmp_path / 'watermark.json')
     image.write_bytes(b'')
-    assert watermark_utils.save_watermark_config(cfg, path=target)['image_b64'] == ''
+    assert 'image_b64' not in watermark_utils.save_watermark_config(cfg, path=target)
     with image.open('wb') as stream:
         stream.truncate(512 * 1024 + 1)
     assert 'image_b64' not in watermark_utils.save_watermark_config(cfg, path=target)

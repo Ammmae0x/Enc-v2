@@ -117,7 +117,6 @@ _POST_ENCODE_CONTROL = frozenset(
 _POST_STUDIO_WRITE = frozenset(
     {
         "/api/presets/activate",
-        "/api/presets/save",
         "/api/presets/delete",
         "/api/studio/plan",
         "/api/adaptive/decide",
@@ -136,6 +135,7 @@ _POST_WORKFLOW_WRITE = frozenset(
 )
 _POST_ADMIN = frozenset(
     {
+        "/api/presets/save",
         "/api/rss/add",
         "/api/rss/delete",
         "/api/rss/toggle",

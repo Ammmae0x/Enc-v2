@@ -137,6 +137,7 @@ qimport - Restore JSON queue backup (merge or replace)
 batch - View or live-preview queued batches
 pause - Pause or unpause encoding globally
 pauseafter - Pause queue automatically after the current job finishes
+drain - Finish active work and pause new jobs for deployment
 cancel - Cancel active encode or download safely
 failed - Inspect, retry, or clear failed encode jobs
 clear - Remove queue index, range, or all with backup

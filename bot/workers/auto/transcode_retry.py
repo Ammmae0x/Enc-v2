@@ -361,7 +361,7 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
                     job_timeline.record_event,
                     str(jid),
                     "failed",
-                    detail=RECOVERY_ACTIONS[recovery_category(reason, kwargs.get("err_type"))],
+                    detail=str(reason or "")[:160],
                     meta={"name": str(name or "")},
                     persist=True,
                 )
@@ -683,7 +683,9 @@ def get_next_processable_job(
     from bot.utils.host_telemetry import normalize_host
     from bot.utils.web_subs import missing
 
-    host_deadlines = {scope[5:]: until for scope, until in deadlines.items() if scope.startswith("host:")}
+    host_deadlines = {
+        scope[5:]: until for scope, until in deadlines.items() if scope.startswith("host:") and until > now
+    }
     for circuit in breaker.snapshot():
         if circuit["cooldown_s"]:
             host = circuit["host"]

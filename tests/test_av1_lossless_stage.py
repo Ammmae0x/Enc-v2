@@ -251,3 +251,17 @@ def test_720x1280_stage_source_is_limited_to_exact_integer30(fps, rate, expected
     assert measured_hd_stage_source(source) is expected
     source["video_streams"][0]["sample_aspect_ratio"] = "4:3"
     assert not measured_hd_stage_source(source)
+
+
+
+@pytest.mark.parametrize(("fps", "rate", "expected"), [
+    (30, "30/1", True), (25, "25/1", False),
+    (30000 / 1001, "30000/1001", False), (24, "24/1", False),
+])
+def test_540x960_stage_is_measured_integer30_only(fps, rate, expected):
+    source = measured_source()
+    source.update(width=540, height=960, fps=fps, r_frame_rate=rate, avg_frame_rate=rate)
+    source["video_streams"][0].update(width=540, height=960, r_frame_rate=rate, avg_frame_rate=rate)
+    assert measured_hd_stage_source(source) is expected
+    source["video_streams"][0]["sample_aspect_ratio"] = "4:3"
+    assert not measured_hd_stage_source(source)

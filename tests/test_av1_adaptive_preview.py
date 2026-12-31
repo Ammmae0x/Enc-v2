@@ -1411,3 +1411,42 @@ async def test_reference_verified_before_candidate_and_cached_only_while_stable(
     assert scout_mock.await_count == int(fault in ("scout_mutation", "scout_error", "quality_mutation", "quality_error", "stable"))
     assert quality_mock.await_count == int(fault in ("quality_mutation", "quality_error", "stable"))
     assert not list(workspace.iterdir())
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("full", "duration", "start", "origin", "fps", "expected"), [
+    (True, 600, 0, "0.000000", 30, True),
+    (False, 600, 0, "0.000000", 30, False),
+    (True, 599.999, 0, "0.000000", 30, False),
+    (True, 600, 1, "0.000000", 30, False),
+    (True, 600, 0, "1.000000", 30, False),
+    (True, 600, 0, None, 30, False),
+    (True, 600, 0, "0.000000", 25, False),
+    (True, 600, 0, "0.000000", 30000 / 1001, False),
+])
+async def test_540x960_proposal_only_full_verified_long_integer30(
+        monkeypatch, tmp_path, full, duration, start, origin, fps, expected):
+    src = tmp_path / "input.mkv"
+    src.write_bytes(b"neutral")
+    source = verified_hd_source()
+    rate = "30000/1001" if fps == 30000 / 1001 else f"{int(fps)}/1"
+    source.update(width=540, height=960, fps=fps, r_frame_rate=rate, avg_frame_rate=rate,
+                  format={"start_time": origin})
+    source["video_streams"][0].update(width=540, height=960, r_frame_rate=rate, avg_frame_rate=rate)
+    assert preview.preview_recipe(source) is None  # no generic/quick candidate
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (start, duration))
+    order = AsyncMock(side_effect=RuntimeError("stop before encoding"))
+    monkeypatch.setattr(preview, "_order_preview_offsets", order)
+    runner = AsyncMock()
+    work = tmp_path / "work"
+    report = await preview.run_av1_adaptive_preview(src, work, runner=runner,
+                                                     probe_profile=AsyncMock(return_value=source), full=full)
+    runner.assert_not_awaited()
+    if expected:
+        order.assert_awaited_once()
+        assert report["reason"] == "preview_unavailable" and report["recipe"]["av1_crf"] == 44
+        assert report["recipe"]["verified_h264_stage"] and report["recipe"]["av1_preset"] == 8
+        assert not list(work.iterdir())
+    else:
+        order.assert_not_awaited()
+        assert report["reason"] == "unmatched_source" and not work.exists()
+

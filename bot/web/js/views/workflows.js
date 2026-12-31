@@ -235,7 +235,7 @@ function renderAutorules(d) {
   sb.append(
    el("div", "", "Format: <matchers> -> <actions>. Post-probe matchers run after ffprobe."),
    el("div", "mono", "Matchers: *, category:anime, chat:<id>, re:<regex>, size>2G, height>=1080, dur>45m, vcodec:hevc, hdr:true, fps>50, kbps>4500, alang:jpn, slang:ara"),
-   el("div", "mono", "Actions: preset=<name>, target=500M|tg2g, pri=high|normal|low, autocrop=on|off, tonemap=auto|hable|mobius|off, norm=on|off, spoiler=on|off, skip=compact|copy")
+   el("div", "mono", "Actions: preset=<name>, target=500M|tg2g, pri=high|normal|low, autocrop=on|off, tonemap=auto|hable|mobius|off, norm=on|off, spoiler=on|off, video_cover_mode=smart_frame|source|grid_4x4|custom, telegram_caption_above_media=on|off, caption_template='{title} | {res}', skip=compact|copy")
   );
   const chips = el("div", "chip-row"), chipButtons = [];
   for (const ex of ["category=anime -> preset=hevc720_railway", "height>=1080 size>2G -> preset=hevc720_10bit pri=low", "hdr:true -> tonemap=hable preset=hevc720_10bit", "re:1080p -> preset=fast720 autocrop=on"]) {

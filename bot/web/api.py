@@ -121,9 +121,11 @@ HISTORY_KEYS = (
     "fallback",
     "quality_retry",
     "quality_below_threshold",
+    "size_guard_note",
 )
 EXTRA = {
     "quiet_mode",
+    "spoiler_mode",
     "smart_remux",
     "bloat_guard",
     "auto_sheet",
@@ -131,7 +133,7 @@ EXTRA = {
     "hw_sw_fallback",
     "auto_crop",
 }
-EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides"}) | EXTRA
+EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides", "workflow_profiles"}) | EXTRA | {"caption_template"}
 
 
 def identity(qid):
@@ -329,9 +331,14 @@ async def snapshot(path, query):
         )
         return {"ok": True, "counts": counts}
     if path == "/api/settings":
+        from bot.utils.caption_template import TEMPLATE_PRESETS
+        from bot.utils.intel_settings import get_runtime_flag
+
         return {
             "values": await asyncio.to_thread(current_settings),
-            "profiles": list(intel_settings.PROFILES),
+            "profiles": [*intel_settings.PROFILES, *get_runtime_flag("workflow_profiles")],
+            "workflow_profiles": get_runtime_flag("workflow_profiles"),
+            "template_presets": TEMPLATE_PRESETS,
             "profile_details": {k: dict(v) for k, v in intel_settings.PROFILES.items()},
             "choices": intel_settings.ENUMS,
             "limits": {
@@ -583,7 +590,16 @@ async def change(path, data):
             )
 
         return await nsfw_visual.probe_runtime(data["mode"], idle)
-    if path == "/api/settings/profile":
+    if path == "/api/settings/template-preview":
+        from bot.utils.caption_template import preview_media_template
+
+        return {"preview": preview_media_template(data.get("key"), data.get("value"))}
+    if path == "/api/settings/workflow-profiles":
+        await ops.backup_utils.change_config(
+            "settings", settings.change_workflow_profiles, data.get("action"),
+            name=data.get("name"), profiles=data.get("profiles"),
+        )
+    elif path == "/api/settings/profile":
         await ops.backup_utils.change_config(
             "settings", settings.apply_profile, data["profile"]
         )

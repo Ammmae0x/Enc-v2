@@ -510,6 +510,11 @@ def create_app(token=""):
             if not isinstance(host, str) or not host or len(host) > 253:
                 raise web.HTTPBadRequest()
             return web.json_response({"ok": True, "reset": breaker.reset(host)})
+        if (
+            request.path == "/api/queue/configure" and "delivery_chat_id" in payload
+            and request.get(ROLE) not in ("owner", "admin")
+        ):
+            raise web.HTTPForbidden()
         if request.path == "/api/queue/bulk":
             info = request.get(RBAC_KEY) or {}
             actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
@@ -911,6 +916,8 @@ def create_app(token=""):
         "ops/tracemalloc",
         "settings",
         "settings/profile",
+        "settings/template-preview",
+        "settings/workflow-profiles",
         "settings/nsfw-test",
     ):
         app.router.add_post("/api/" + path, mutation)

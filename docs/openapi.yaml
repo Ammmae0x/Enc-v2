@@ -1190,6 +1190,57 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/settings/template-preview:
+    post:
+      tags: [settings]
+      summary: Render a filename or caption template against sample media metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, value]
+              properties:
+                key:
+                  enum: [filename_template, caption_template]
+                value:
+                  type: string
+                  maxLength: 2048
+      responses:
+        '200':
+          description: Preview rendered as text
+        '400':
+          description: Invalid template
+        '403':
+          description: Settings administration required
+  /api/settings/workflow-profiles:
+    post:
+      tags: [settings]
+      summary: Save, delete or import named workflow profiles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  enum: [save, delete, import]
+                name:
+                  type: string
+                  maxLength: 24
+                profiles:
+                  type: object
+                  maxProperties: 24
+      responses:
+        '200':
+          description: Profile library saved
+        '400':
+          description: Invalid profile settings
+        '403':
+          description: Settings administration required
   /api/stream:
     get:
       tags: [stream]

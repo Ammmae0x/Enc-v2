@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
+
+from bot.utils.file_io import file_io
 
 QUIET_MILESTONE_INTERVAL = 25
 
@@ -14,13 +17,15 @@ def evaluate_larger_output_policy(
     dl_path: str | None = None,
     out_path: str | None = None,
     max_upload_bytes: int = 2000 * 1024 * 1024,
+    min_savings_pct: float = 0,
 ) -> dict[str, Any]:
     """Evaluate G2 negative-savings guard when encoded `out_bytes >= in_bytes > 0`."""
     from . import transcode as facade
 
     in_b = int(in_bytes or 0)
     out_b = int(out_bytes or 0)
-    if in_b <= 0 or out_b < in_b:
+    savings = (in_b - out_b) * 100 / in_b if in_b > 0 else 0
+    if in_b <= 0 or out_b <= 0 or (out_b < in_b and savings >= min_savings_pct):
         return {
             "triggered": False,
             "action": "none",
@@ -32,9 +37,14 @@ def evaluate_larger_output_policy(
     from bot.workers.handlers.settings import normalize_larger_output_policy
 
     delta_pct = ((out_b - in_b) / float(in_b)) * 100.0
-    pol = normalize_larger_output_policy(policy)
+    pol = {
+        "keep_encoded": "off", "warn_only": "warn",
+        "prefer_smaller_remux": "prefer_smaller_remux",
+    }.get(policy)
+    if pol is None:
+        pol = normalize_larger_output_policy(policy)
     facade.LOGS.warning(
-        f"[size_guard] Output >= input (in={facade.hbs(in_b)}, out={facade.hbs(out_b)}, delta=+{delta_pct:.1f}%, policy={pol})"
+        f"[size_guard] Savings threshold reached (in={facade.hbs(in_b)}, out={facade.hbs(out_b)}, delta={delta_pct:+.1f}%, policy={pol})"
     )
     if pol == "off":
         return {
@@ -60,11 +70,15 @@ def evaluate_larger_output_policy(
         facade.LOGS.warning(
             "[size_guard] Cannot upload_original (source missing or exceeds limit); falling back to warn."
         )
+        pol = "warn"
     return {
         "triggered": True,
-        "action": "warn",
+        "action": pol,
         "delta_pct": delta_pct,
-        "note": f"⚠️ Output larger than source (+{delta_pct:.1f}%)",
+        "note": (
+            f"⚠️ Output larger than source (+{delta_pct:.1f}%)" if delta_pct >= 0
+            else f"⚠️ Saved {savings:.1f}% (minimum {min_savings_pct:g}%)"
+        ),
         "use_original": False,
     }
 
@@ -92,13 +106,16 @@ async def _build_effective_job_caption(
     smart_remuxed: bool,
     decisions=None,
     return_out_profile: bool = False,
+    template_override: str | None = None,
+    host: str = "",
 ) -> tuple[Any, ...]:
     """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
     from . import transcode as facade
     from bot.utils.ui_utils import nsfw_delivery_caption
 
     category = (decisions or {}).get("category")
-    cap_tmpl = str(getattr(facade._bot, "caption_template", "") or "").strip()
+    selected_template = getattr(facade._bot, "caption_template", "") if template_override is None else template_override
+    cap_tmpl = str(selected_template or "").strip()
     if not cap_tmpl:
         out_dir = facade.os.path.dirname(str(out or ""))
         cap_folder = (out_dir.rstrip("/\\") + "/") if out_dir else "encode/"
@@ -186,6 +203,7 @@ async def _build_effective_job_caption(
         part_tag="",
         target_vcodec=facade._extract_target_codec(nani, remuxed=smart_remuxed),
         chapters=cap_chapters,
+        host=host,
     )
     facade._bot.last_caption_context = dict(cap_ctx)
     rendered = nsfw_delivery_caption(
@@ -376,6 +394,8 @@ def _record_quiet_job_outcome(
     output_bytes: int = 0,
     auto_healed: bool = False,
     chat_id: Any = None,
+    queue_id=None,
+    batch=False,
 ) -> None:
     from . import transcode as facade
 
@@ -385,6 +405,10 @@ def _record_quiet_job_outcome(
         rs["started_ts"] = now_ts
     in_b = max(0, int(input_bytes or 0))
     out_b = max(0, int(output_bytes or 0))
+    if queue_id is not None:
+        from bot.utils.batch_digest import record
+
+        record(queue_id, batch=batch, ok=ok, name=name, input_bytes=in_b, output_bytes=out_b)
     if ok:
         rs["completed_count"] = int(rs.get("completed_count") or 0) + 1
         rs["total_in_bytes"] = int(rs.get("total_in_bytes") or 0) + in_b
@@ -766,3 +790,121 @@ async def resolve_anilist_video_cover_for_job(
         )
     except Exception:
         return None
+
+
+async def try_smaller_remux(source, output, limit, source_duration):
+    """Replace an untouched encode only with a complete, smaller stream copy."""
+    import os
+
+    from bot.utils.file_io import temporary_directory
+    from bot.utils.media_profile import probe_media_profile
+    from bot.utils.media_sampling import run
+
+    if not source or not output or source_duration <= 0 or limit <= 0:
+        return None
+    src, dst = Path(source).absolute(), Path(output).absolute()
+    if src == dst or dst.suffix.lower() not in {".mp4", ".mkv", ".webm", ".mov"}:
+        return None
+    try:
+        async with temporary_directory(dir=dst.parent, prefix=".size-guard-") as scratch:
+            candidate = Path(scratch) / dst.name
+            await run(
+                "-loglevel", "error", "-protocol_whitelist", "file", "-i", str(src),
+                "-map", "0", "-c", "copy", "-fs", str(limit), "-y", str(candidate), timeout=120,
+            )
+            size = (await file_io(candidate.stat)).st_size
+            if not 0 < size < limit:
+                return None
+            profile = await probe_media_profile(str(candidate))
+            duration = float(profile.get("duration") or 0)
+            if not profile.get("vcodec") or duration <= 0 or abs(duration - source_duration) > min(0.5, source_duration * 0.01):
+                return None
+            await file_io(os.replace, candidate, dst)
+            return size
+    except (OSError, RuntimeError, TimeoutError, ValueError):
+        return None
+
+
+async def _output_template_name(ctx, path, input_bytes, output_bytes):
+    from bot.utils.caption_template import build_caption_context, render_filename_template
+    from bot.utils.media_profile import probe_media_profile
+    from bot.utils.queue_scheduler import job_host
+
+    template = ctx.policies.get("filename_template")
+    if not template or not output_bytes:
+        return path.name
+    profile = await probe_media_profile(str(path))
+    values = build_caption_context(
+        filename=ctx.name, output_filename=path.name, title=ctx.title, season=ctx.sn, episode=ctx.epi,
+        src_profile=ctx._src_meta, out_profile=profile, input_bytes=input_bytes,
+        output_bytes=output_bytes, preset=ctx._job_preset_name, decisions=ctx.decisions,
+        host=job_host(ctx.job_val, ctx._qmeta_job or {}),
+    )
+    return render_filename_template(template, values, path.name)
+
+
+@asynccontextmanager
+async def ladder_delivery_path(ctx, rung_out, input_bytes):
+    """Expose a templated basename while the ladder retains ownership of the artifact."""
+    import os
+
+    from bot.utils.file_io import temporary_directory
+
+    if not ctx.policies.get("filename_template"):
+        yield rung_out
+        return
+    path = Path(rung_out)
+    async with temporary_directory(dir=path.parent, prefix=".ladder-name-") as scratch:
+        try:
+            size = (await file_io(path.stat)).st_size
+            filename = await _output_template_name(ctx, path, input_bytes, size)
+            alias = Path(scratch) / filename
+            await file_io(os.link, path, alias)
+        except (OSError, RuntimeError, TimeoutError, ValueError):
+            alias = path
+        yield str(alias)
+
+
+async def apply_output_filename_template(ctx, input_bytes, output_bytes):
+    """Publish a portable basename after final sizing, retaining the source for reuse."""
+    import os
+
+    from bot.utils.journal_utils import record_checkpoint
+    from bot.workers.uploaders.receipts import has_receipt_state
+    from . import transcode as facade
+
+    if not ctx.policies.get("filename_template") or not ctx.out or not output_bytes:
+        return
+    if ctx.resume.delivered or has_receipt_state(ctx._qmeta_job):
+        return
+    old = Path(ctx.out)
+    try:
+        filename = await _output_template_name(ctx, old, input_bytes, output_bytes)
+        if filename == old.name:
+            return
+        def publish():
+            destination = Path("encode") / filename
+            # Do not overwrite an output retained by another job.
+            os.link(old, destination)
+            try:
+                stage = ctx.resume.stage if ctx.resume.stage in ctx.post_encode_stages else (
+                    "MUXED" if ctx.mux_args is not None else "ENCODED"
+                )
+                record_checkpoint(
+                    ctx.queue_id, stage, pass_index=ctx._pass_idx, dl_path=ctx.dl,
+                    out_path=str(destination), template_hash=ctx._tpl_hash,
+                    batch_select=facade.einfo.select, source_name=ctx.name,
+                )
+            except BaseException:
+                destination.unlink(missing_ok=True)
+                raise
+            ctx.out, ctx.file_name = str(destination), filename
+            ctx.kept_original_path = False
+            if not ctx.dl or old.absolute() != Path(ctx.dl).absolute():
+                old.unlink(missing_ok=True)
+
+        # Commit the new path and retire the old one before handling cancellation.
+        await file_io(publish)
+    except (OSError, RuntimeError, TimeoutError, ValueError):
+        # A template or basename collision must never suppress a valid encode.
+        return

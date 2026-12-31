@@ -117,3 +117,30 @@ def build_video_presentation(
         if plain:
             enhanced["parse_mode"] = normalize_parse_mode("html", is_pyrogram=True)
     return enhanced, player
+
+
+def video_delivery_settings(policies):
+    return {
+        key: policies[key]
+        for key in (
+            "hd_video_cover", "video_cover_mode", "video_cover_companion_hd_photo",
+            "telegram_caption_above_media", "telegram_video_chapters",
+            "telegram_expandable_details", "telegram_start_at_chapter",
+        )
+        if key in policies
+    }
+
+
+async def send_grid_companion(client, chat_id, cover, spoiler, video_message):
+    """The cover is already normalized to the HD photo bounds."""
+    from bot.utils.tg_gate import tg_gate
+
+    arguments = {"chat_id": chat_id, "photo": cover, "has_spoiler": spoiler}
+    if message_id := getattr(video_message, "id", None):
+        arguments["reply_to_message_id"] = message_id
+    try:
+        async with tg_gate.media_upload_slot():
+            await tg_gate.execute(client.send_photo, **arguments, max_retries=1, max_wait=3)
+    except Exception:
+        # A confirmed video stays delivered if the companion fails.
+        return

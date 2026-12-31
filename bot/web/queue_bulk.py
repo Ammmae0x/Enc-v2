@@ -1,5 +1,6 @@
 """Bounded, single-use reviews scoped to a dashboard principal."""
 
+import re
 import secrets
 import time
 from collections import OrderedDict
@@ -14,6 +15,19 @@ from bot.utils.queue_utils import get_protected_qids
 _MAX_REVIEW_JOBS = 5000
 
 
+_HDR_NAME = re.compile(r"(?<![a-z0-9])(?:hdr(?:10\+?)?|hlg|dolby[ ._-]?vision)(?![a-z0-9])", re.IGNORECASE)
+
+
+def is_hdr_queue_item(entry, meta):
+    for key in ("hdr", "is_hdr"):
+        if type(meta.get(key)) is bool:
+            return meta[key]
+    transfer = meta.get("color_transfer")
+    if transfer:
+        return transfer in ("smpte2084", "arib-std-b67", "pq", "hlg")
+    return bool(_HDR_NAME.search(str(entry[0] or "")))
+
+
 class QueueFilter:
     def __init__(self, filters):
         self.host = str(filters.get("host", "")).lower().removeprefix("www.")
@@ -24,7 +38,15 @@ class QueueFilter:
 
     def matches(self, entry, meta, stage, *, host=None):
         status = self.status
-        if status == "ready":
+        if status == "hdr":
+            if not is_hdr_queue_item(entry, meta):
+                return False
+        elif status == "large":
+            from bot.utils.queue_query import queue_item_size_bytes
+
+            if queue_item_size_bytes(meta) < 1024**3:
+                return False
+        elif status == "ready":
             if stage not in ("queued", "reserved"):
                 return False
         elif status == "waiting":

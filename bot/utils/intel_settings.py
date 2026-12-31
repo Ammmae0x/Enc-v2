@@ -45,6 +45,12 @@ TOGGLES = [
     "rbac_enabled",
     "storyboard_enabled",
     "wrapped_report_enabled",
+    "video_cover_grid_timestamps",
+    "video_cover_grid_header",
+    "video_cover_companion_hd_photo",
+    "preferred_keep_only",
+    "preferred_default_subtitle",
+    "batch_completion_digest",
     "telegram_video_chapters",
     "telegram_expandable_details",
     "telegram_caption_above_media",
@@ -62,6 +68,8 @@ ENUMS = {
     "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
     "hd_photo_mode": ("off", "hd", "document"),
+    "video_cover_grid_layout": ("4x4", "3x3", "2x2"),
+    "size_guard_policy": ("legacy", "keep_encoded", "prefer_smaller_remux", "warn_only"),
     "video_cover_mode": ("smart_frame", "source", "grid_4x4", "custom"),
     "visual_restore": ("off", "auto", "anime_deband", "denoise"),
     "smart_audio_mode": ("off", "auto", "opus", "aac"),
@@ -79,6 +87,14 @@ PROFILE_PRESERVED = (
     "hd_video_cover",
     "hd_photo_mode",
     "video_cover_mode",
+    "video_cover_grid_timestamps",
+    "video_cover_grid_header",
+    "video_cover_companion_hd_photo",
+    "video_cover_grid_layout",
+    "filename_template",
+    "workflow_preset",
+    "workflow_delivery_chat",
+    "workflow_profiles",
     "telegram_video_chapters",
     "telegram_expandable_details",
     "telegram_caption_above_media",
@@ -116,6 +132,7 @@ LIMITS = {
     "quick_wins_fairness_streak": (3, 1, 20),
     "queue_dedup_size_tol_pct": (1.0, 0.1, 10),
     "queue_dedup_dur_tol_sec": (2, 0, 30),
+    "size_guard_min_savings_pct": (0.0, 0, 100),
     "smart_fps_max": (60, 1, 240),
     "low_bitrate_720p_kbps": (700, 1, 100000),
     "low_bitrate_1080p_kbps": (1200, 1, 100000),
@@ -137,6 +154,13 @@ DEFAULTS = MappingProxyType(
         "auto_backup_enabled": False,
         "smart_frame_avoid_black": True,
         "smart_auto_thumb_enabled": True,
+        "filename_template": "",
+        "workflow_profiles": {},
+        "workflow_preset": "",
+        "workflow_delivery_chat": "",
+        "preferred_audio_languages": "",
+        "preferred_subtitle_languages": "",
+        "video_cover_grid_timestamps": True,
         "audio_lang_filter": "",
         "subtitle_lang_filter": "",
         **{k: v[0] for k, v in ENUMS.items()},
@@ -149,6 +173,20 @@ DEFAULTS = MappingProxyType(
         "classifier_overrides": {},
     }
 )
+
+
+JOB_PRESENTATION_KEYS = ("video_cover_mode", "telegram_caption_above_media", "caption_template")
+
+
+def validate_delivery_chat(value):
+    if value in (None, ""):
+        return ""
+    if type(value) not in (str, int) or not re.fullmatch(r"-?[0-9]{1,16}", str(value)):
+        raise ValueError("Enter a numeric Telegram chat ID.")
+    chat = int(value)
+    if not 0 < abs(chat) < 2**52:
+        raise ValueError("Enter a valid Telegram chat ID.")
+    return str(chat)
 
 
 _MISSING = object()
@@ -206,6 +244,20 @@ def snapshot(state):
 
 def validate(key, value):
     raw = str(value).strip().lower()
+    if key == "workflow_profiles":
+        from bot.utils.workflow_profiles import validate_library
+
+        return validate_library(json.loads(value) if isinstance(value, str) else value)
+    if key == "workflow_delivery_chat":
+        return validate_delivery_chat(value)
+    if key == "workflow_preset":
+        from bot.utils.preset_utils import normalize_preset_name
+
+        return normalize_preset_name(value) if raw else ""
+    if key in ("filename_template", "caption_template"):
+        from bot.utils.caption_template import validate_media_template
+
+        return validate_media_template(key, value)
     if key == "classifier_overrides":
         from bot.utils.content_classifier import validate_overrides
 
@@ -229,7 +281,10 @@ def validate(key, value):
         if raw in ("", "off"):
             return ""
         codes = [v.strip() for v in raw.split(",")]
-        if len(codes) <= 32 and all(re.fullmatch("[a-z]{2,3}", v) for v in codes):
+        allow_original = key in ("preferred_audio_languages", "preferred_subtitle_languages")
+        if len(codes) <= 32 and all(
+            re.fullmatch("[a-z]{2,3}", v) or (allow_original and v == "orig") for v in codes
+        ):
             return ",".join(dict.fromkeys(codes))
     raise ValueError(f"Invalid value for {key}")
 

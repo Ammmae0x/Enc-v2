@@ -162,6 +162,8 @@ mediainfo - Generate Telegraph MediaInfo report
 forward - Forward replied message to forward channel
 web - Sign in to the dashboard or revoke sessions
 dashboard - Open the Enc-v2 Telegram Mini App dashboard
+profile - Save, switch, import or export workflow profiles
+qedit - Edit pending jobs with inline controls
 wrapped - Generate weekly or monthly Wrapped visual report card
 settings - Open interactive live settings panel and JSON sync
 preset - Switch, save, or delete named encoding presets

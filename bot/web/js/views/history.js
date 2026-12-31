@@ -211,6 +211,7 @@ function renderHistory(d) {
   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
   if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
   if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
+  if (r.size_guard_note) tags.append(el("span", "pill warn", r.size_guard_note));
   if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
   if (tags.childElementCount) nm.append(tags);
   tr.append(nm,

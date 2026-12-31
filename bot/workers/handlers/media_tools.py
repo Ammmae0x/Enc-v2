@@ -766,11 +766,12 @@ class QueueRetryError(RuntimeError):
     """Retried jobs could not be persisted."""
 
 
-async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None) -> tuple[int, int, int]:
+async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None, batch_ids=None, batch_plan=None) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot import batch_lock, config_lock
     from bot.utils.batch_utils import retry_needs_batch_selection
+    from bot.utils.db_utils import save2db_queue_and_batches
     from bot.workers.handlers.queue import sync_active_queue_uids
 
     requeued = 0
@@ -790,20 +791,27 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
 
         from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority
 
-        before = QueueSnapshot()
+        before = QueueSnapshot(batches=batch_plan is not None)
+        restored_batch = False
         retried_ids = set()
         for item in failed_list:
             _, is_trans = _failed_item_category(item)
             if only_transient and not is_trans:
                 continue
             qid = item.get("queue_id")
+            if batch_ids is not None and qid not in batch_ids:
+                continue
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
                 if qid in queue:
                     already += 1
-                elif retry_needs_batch_selection(qid, entry):
+                elif retry_needs_batch_selection(qid, entry) and not (batch_plan and batch_plan[0] == qid):
                     unretryable += 1
                 else:
+                    if batch_plan and batch_plan[0] == qid:
+                        _, torrent, selections = batch_plan
+                        _bot.batch_queue[qid] = [torrent, dict.fromkeys(selections, 1)]
+                        restored_batch = True
                     qmeta = item.get("queue_meta")
                     pri_val = 1
                     if isinstance(qmeta, dict) and qmeta:
@@ -822,7 +830,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
             else:
                 unretryable += 1
         if requeued:
-            if not await before.persist_retry(save2db, retried_ids):
+            save = save2db_queue_and_batches if restored_batch else save2db
+            if not await before.persist_retry(save, retried_ids):
                 raise QueueRetryError(QUEUE_SAVE_ERROR)
             sync_active_queue_uids()
             bump_queue_version()
@@ -1051,16 +1060,28 @@ async def failed_callback(client, query):
         return
 
     note = None
-    if data in ("fail_all", "fail_retry_trans"):
+    if data in ("fail_all", "fail_retry_trans") or data.startswith("fail_batch_"):
         if not user_is_owner(user_id):
             return await safe_callback_answer(
                 query, "Only the owner can retry failed jobs!", show_alert=True
             )
         only_trans = data == "fail_retry_trans"
+        batch_ids = batch_plan = None
+        if data.startswith("fail_batch_"):
+            from bot.utils import batch_digest
+
+            batch_token = data.removeprefix("fail_batch_")
+            batch_ids, batch_plan = batch_digest.retry_payload(batch_token)
+            if batch_ids is None:
+                return await safe_callback_answer(query, "Batch retry expired. Open /failed.", show_alert=True)
         try:
-            requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+            requeued, already, unretryable = await _requeue_failed_jobs(
+                only_transient=only_trans, batch_ids=batch_ids, batch_plan=batch_plan,
+            )
         except QueueRetryError as exc:
             return await safe_callback_answer(query, str(exc), show_alert=True)
+        if batch_ids is not None and requeued:
+            batch_digest.mark_retried(batch_token)
         scope_lbl = "transient " if only_trans else ""
         note = (
             f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"

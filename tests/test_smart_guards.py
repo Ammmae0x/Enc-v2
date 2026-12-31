@@ -217,11 +217,18 @@ def test_g2_preserves_generated_or_uploaded_subtitles(job_meta, note, attempt, e
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "uploaded,auto_sub_status",
-    [(False, None), (True, None), (False, "planned"), (False, "not_generated")],
+    "uploaded,auto_sub_status,requested_policy",
+    [
+        (False, None, "upload_original"),
+        (True, None, "upload_original"),
+        (False, "planned", "upload_original"),
+        (False, "not_generated", "upload_original"),
+        (True, None, "prefer_smaller_remux"),
+        (False, "planned", "prefer_smaller_remux"),
+    ],
 )
 async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out(
-    tmp_path, monkeypatch, uploaded, auto_sub_status,
+    tmp_path, monkeypatch, uploaded, auto_sub_status, requested_policy,
 ):
     if uploaded:
         from bot.utils import web_subs
@@ -256,7 +263,7 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
 
     monkeypatch.setattr(conf, "PIPELINE_OVERLAP", False)
     _bot.bloat_guard = False
-    _bot.larger_output_policy = "upload_original"
+    _bot.larger_output_policy = requested_policy
     _bot.paused.clear()
     _bot.queue.clear()
     _bot.queue[(7, 77)] = ["source.mp4", (123456789, MagicMock(id=77, media=True, empty=False)), ("v1", "norm", ("tg", "None"), None, (False, None))]
@@ -286,6 +293,8 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
         async def await_completion(self):
             return b"", b""
 
+    size_policy = MagicMock(wraps=transcode_mod.evaluate_larger_output_policy)
+    remux = AsyncMock(side_effect=AssertionError("Subtitle-bearing output must not be replaced"))
     upload_calls: list[dict] = []
 
     async def _fake_upload(**kw):
@@ -309,6 +318,8 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
         transcode_mod.ejob.reset(force=True)
         with ExitStack() as stack:
             for p in (
+                patch.object(transcode_mod, "evaluate_larger_output_policy", size_policy),
+                patch("bot.workers.auto.transcode_delivery.try_smaller_remux", remux),
                 patch.object(transcode_mod, "get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}),
                 patch.object(transcode_mod.tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))),
                 patch.object(transcode_mod.tg_gate, "send_status_message", AsyncMock(return_value=None)),
@@ -340,6 +351,8 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
 
     assert len(upload_calls) == 1
     preserves_subtitles = uploaded or auto_sub_status == "planned"
+    assert size_policy.call_args.kwargs["policy"] == ("warn" if preserves_subtitles else requested_policy)
+    remux.assert_not_awaited()
     assert upload_calls[0]["filepath"] == str(out_file if preserves_subtitles else src_file)
     assert ("♻️ Kept original" in upload_calls[0]["caption"]) == (not preserves_subtitles)
     assert not out_file.exists()

@@ -573,7 +573,54 @@ def _badge(val: bool) -> str:
     return "🟢 ON" if val else "🔴 OFF"
 
 
+def change_workflow_profiles(action, *, name=None, profiles=None):
+    from bot.utils.preset_utils import find_matching_preset_name
+    from bot.utils.workflow_profiles import WORKFLOW_KEYS, profile_name, validate_library
+
+    before = getattr(_bot, "workflow_profiles", {})
+    if action == "save":
+        from bot.utils.bot_utils import encode_job
+        from bot import ffmpeg_file
+
+        values = snapshot_runtime_settings()
+        bundle = {key: values[key] for key in WORKFLOW_KEYS}
+        if not bundle["workflow_preset"]:
+            bundle["workflow_preset"] = find_matching_preset_name(encode_job.get_template(ffmpeg_file)) or ""
+        updated = {**before, profile_name(name): bundle}
+    elif action == "delete":
+        updated = dict(before)
+        updated.pop(profile_name(name), None)
+    elif action == "import":
+        updated = {**before, **validate_library(profiles)}
+    else:
+        raise ValueError("Unknown profile action.")
+    try:
+        update_runtime_setting("workflow_profiles", updated, persist=False)
+        if save_settings_store() is False:
+            raise RuntimeError("Failed to persist workflow profiles")
+    except BaseException:
+        _bot.workflow_profiles = before
+        raise
+
+
 def apply_profile(name, path=None):
+    custom = getattr(_bot, "workflow_profiles", {}).get(name)
+    if custom is not None:
+        from bot.utils.preset_utils import get_preset
+
+        if custom.get("workflow_preset") and not get_preset(custom["workflow_preset"]):
+            raise ValueError("This workflow's encoding preset is unavailable.")
+        settings_before = snapshot_runtime_settings()
+        try:
+            for key, value in custom.items():
+                update_runtime_setting(key, value, persist=False)
+            if save_settings_store(path=path) is False:
+                raise RuntimeError("Failed to persist workflow profile")
+        except BaseException:
+            for key in custom:
+                update_runtime_setting(key, settings_before[key], persist=False)
+            raise
+        return
     if name not in intel_settings.PROFILES:
         raise ValueError("Available profiles: " + ", ".join(intel_settings.PROFILES))
     before = intel_settings.snapshot(_bot)
@@ -597,6 +644,7 @@ def intel_nav():
     return [
         [
             ui_button("Telegram Video", data="cfg_i_telegram_0"),
+            ui_button("Templates", data="cfg_templates"),
             ui_button("Maintenance", data="cfg_i_maintenance_0"),
         ],
         [
@@ -611,7 +659,7 @@ def intel_nav():
 
 
 def intel_group(key):
-    if key in {
+    if key.startswith("video_cover_") or key in {
         "video_cover_mode", "telegram_video_chapters", "telegram_expandable_details",
         "telegram_caption_above_media", "telegram_start_at_chapter",
     }:
@@ -660,19 +708,25 @@ def intel_panel(group="video", page=0):
             "Custom uses your saved thumbnail.\n"
         )
     if group == "profiles":
-        text += "Applies safe defaults plus the selected profile. Custom categories are retained."
+        text += (
+            "Tap a profile to apply it. Save the current workflow with <code>/profile save NAME</code>. "
+            "Use <code>/profile export</code> or <code>/profile import JSON</code> to transfer workflows."
+        )
         buttons.extend(
             [
                 [ui_button(name.replace("_", " ").title(), data="cfg_profile_" + name)]
-                for name in intel_settings.PROFILES
+                for name in (*intel_settings.PROFILES, *getattr(_bot, "workflow_profiles", {}))
             ]
         )
     else:
         keys = [
             k
             for k in intel_settings.DEFAULTS
-            if intel_group(k) == group and k != "classifier_overrides"
+            if intel_group(k) == group and k not in {"classifier_overrides", "workflow_profiles"}
         ]
+        if group == "telegram":
+            keys.remove("video_cover_mode")
+            keys.insert(0, "video_cover_mode")
         pages = (len(keys) + 7) // 8
         if not 0 <= page < pages:
             raise ValueError("Invalid settings page")
@@ -920,6 +974,20 @@ async def settings_cmd(event, args, client=None):
     parts = raw.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
 
+    if sub == "templates":
+        if len(parts) == 1:
+            html, buttons = template_panel()
+            return await reply_message(event, html, buttons=buttons, parse_mode="html")
+        from bot.utils.caption_template import preview_media_template
+
+        key, _, value = parts[1].partition(" ")
+        try:
+            rendered = preview_media_template(key, value)
+        except ValueError as exc:
+            return await event.reply(str(exc))
+        return await event.reply("<pre>" + html_escape(rendered) + "</pre>", parse_mode="html")
+    if sub == "workflow":
+        return await profile_cmd(event, parts[1] if len(parts) > 1 else "", client)
     if sub == "web":
         from bot.web import owner_status
 
@@ -930,7 +998,7 @@ async def settings_cmd(event, args, client=None):
         group = parts[1] if len(parts) > 1 else (sub if sub != "intel" else "video")
         html, buttons = intel_panel(
             group
-            if group in ("profiles", "video", "queue", "quality", "maintenance")
+            if group in ("profiles", "video", "queue", "quality", "maintenance", "telegram")
             else "video"
         )
         return await reply_message(event, html, buttons=buttons, parse_mode="html")
@@ -1085,6 +1153,19 @@ def handle_settings_callback_action(
     Returns `(toast_text, updated_html_or_None, updated_buttons_or_None)`.
     """
     raw = str(data or "").strip()
+    if raw == "cfg_templates":
+        return "Templates", *template_panel()
+    if raw.startswith("cfg_template_"):
+        from bot.utils.caption_template import TEMPLATE_PRESETS
+
+        try:
+            _, _, kind, index = raw.split("_")
+            key = kind + "_template"
+            value = list(TEMPLATE_PRESETS[key].values())[int(index)]
+            update_runtime_setting(key, value, settings_path=settings_path)
+        except (ValueError, KeyError, IndexError):
+            return "Template preset unavailable", None, None
+        return "Template applied", *template_panel()
     if raw.startswith(("cfg_i_", "cfg_cycle_", "cfg_profile_")):
         try:
             toast = "Settings"
@@ -1101,7 +1182,7 @@ def handle_settings_callback_action(
                     raw == get_button_data_str(b) for row in buttons for b in row
                 ):
                     raise ValueError("Stale button")
-                value = intel_settings.next_value(key, getattr(_bot, key))
+                value = intel_settings.next_value(key, getattr(_bot, key, intel_settings.DEFAULTS[key]))
                 update_runtime_setting(key, value, settings_path=settings_path)
                 toast = f"{key} = {value}"
             else:
@@ -1313,6 +1394,10 @@ async def handle_settings_callback(client, query):
     if not user_is_owner(user_id):
         return await safe_callback_answer(query, "Owner only!", show_alert=True)
 
+    if data.startswith("cfg_qe_"):
+        from bot.workers.handlers.queue_edit import queue_edit_callback
+
+        return await queue_edit_callback(query, data)
     from bot.utils.backup_utils import change_config
     toast, html, btns = await change_config("settings", handle_settings_callback_action, data)
     await safe_callback_answer(query, toast)
@@ -1326,3 +1411,61 @@ async def handle_settings_callback(client, query):
             parse_mode="html",
             disable_preview=True,
         )
+
+
+def template_panel():
+    from bot.utils.caption_template import TEMPLATE_PRESETS, preview_media_template
+
+    text = ["<b>Media templates</b>"]
+    buttons = []
+    for key, presets in TEMPLATE_PRESETS.items():
+        title = key.removesuffix("_template")
+        try:
+            preview = preview_media_template(key, getattr(_bot, key, ""))
+        except ValueError as exc:
+            preview = str(exc)
+        text.append(f"<b>{title.title()}</b>\n<pre>{html_escape(preview)[:1300]}</pre>")
+        buttons.append([
+            ui_button(f"{title.title()} · {label}", data=f"cfg_template_{title}_{index}")
+            for index, label in enumerate(presets)
+        ])
+    text.append(
+        "Preview with <code>/settings templates KEY TEMPLATE</code>. "
+        "Apply with <code>/settings set KEY TEMPLATE</code>."
+    )
+    buttons.append([ui_button("Settings", data="cfg_tab_pipeline")])
+    return "\n\n".join(text), buttons
+
+
+async def profile_cmd(event, args, client=None):
+    """Use /profile list|save|apply|delete|export|import to manage named workflows."""
+    if not user_is_owner(event.sender_id):
+        return await try_delete(event)
+    from bot.utils.backup_utils import change_config
+
+    action, _, value = str(args or "").strip().partition(" ")
+    if not action or action == "list":
+        text, buttons = intel_panel("profiles")
+        return await reply_message(event, text, buttons=buttons, parse_mode="html")
+    if action == "export":
+        import io
+
+        payload = json.dumps(getattr(_bot, "workflow_profiles", {}), ensure_ascii=False, indent=2)
+        with io.BytesIO(payload.encode()) as doc:
+            doc.name = "workflow-profiles.json"
+            return await event.reply("Reply with /profile import to restore these workflows.", file=doc)
+    try:
+        if action in ("save", "delete"):
+            await change_config("settings", change_workflow_profiles, action, name=value)
+        elif action == "import":
+            if not value and getattr(event, "is_reply", False):
+                reply = await event.get_reply_message()
+                document = getattr(reply, "document", None)
+                if 0 < (getattr(document, "size", 0) or 0) <= 256 * 1024:
+                    value = (await reply.download_media(bytes)).decode("utf-8")
+            await change_config("settings", change_workflow_profiles, action, profiles=json.loads(value))
+        else:
+            await change_config("settings", apply_profile, value if action == "apply" else action)
+    except (ValueError, TypeError, KeyError) as exc:
+        return await event.reply(str(exc))
+    return await event.reply("Workflow profiles updated.")

@@ -16,6 +16,7 @@ from bot import LOGS
 from bot.utils.audio_utils import parse_norm_flag
 from bot.utils.bot_utils import atomic_write_text, hbs
 from bot.utils.preset_utils import normalize_preset_name
+from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, validate
 from bot.utils.sub_utils import _canon_lang
 from bot.utils.target_size import parse_target_size_spec
 from bot.utils.ui_utils import html_escape
@@ -453,7 +454,9 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
         elif k == "target":
             parse_target_size_spec(v)  # strict validation
             actions["target"] = "tg2g" if v.lower() in ("tg2g", "tg", "telegram", "2g_tg") else v
-        elif k == "spoiler":
+        elif k in JOB_PRESENTATION_KEYS:
+            actions[k] = validate(k, "" if k == "caption_template" and v == "off" else v)
+        elif k in ("spoiler", "has_spoiler"):
             actions["spoiler"] = _parse_bool_action(v, "spoiler")
         elif k in ("pri", "priority"):
             v_low = v.lower()
@@ -571,6 +574,7 @@ def format_rule_summary(rule: dict[str, Any]) -> str:
         "preset",
         "target",
         "spoiler",
+        *JOB_PRESENTATION_KEYS,
         "pri",
         "autocrop",
         "tonemap",
@@ -585,6 +589,8 @@ def format_rule_summary(rule: dict[str, Any]) -> str:
         v = actions[k]
         if isinstance(v, bool):
             a_parts.append(f"{k}={'on' if v else 'off'}")
+        elif k == "caption_template":
+            a_parts.append(f"{k}={json.dumps(v, ensure_ascii=False) if v else 'off'}")
         elif k == "fchannel" and int(v) == 0:
             a_parts.append("fchannel=off")
         else:
@@ -623,6 +629,7 @@ _VALID_ACTION_KEYS = frozenset(
         "preset",
         "target",
         "spoiler",
+        *JOB_PRESENTATION_KEYS,
         "pri",
         "autocrop",
         "tonemap",
@@ -830,6 +837,8 @@ def _normalize_loaded_rule(entry: Any) -> dict[str, Any] | None:
                     av_s = str(av or "").strip()
                     parse_target_size_spec(av_s)
                     norm_a["target"] = "tg2g" if av_s.lower() in ("tg2g", "tg", "telegram", "2g_tg") else av_s
+                elif ak in JOB_PRESENTATION_KEYS:
+                    norm_a[ak] = validate(ak, av)
                 elif ak in ("spoiler", "autocrop", "wm"):
                     if not isinstance(av, bool):
                         return None
@@ -1414,6 +1423,10 @@ def apply_autorule_actions_to_meta(
             applied["target"] = str(actions["target"])
         except ValueError as exc:
             LOGS.warning(f"[autorule] Skipping invalid target action {actions['target']!r}: {exc}")
+
+    for key in JOB_PRESENTATION_KEYS:
+        if key in actions and key not in explicit_set:
+            meta[key] = applied[key] = validate(key, actions[key])
 
     if "spoiler" in actions and "spoiler" not in explicit_set:
         meta["spoiler"] = bool(actions["spoiler"])

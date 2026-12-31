@@ -156,7 +156,7 @@ function renderSettings(d, focusCategory = null) {
    if (S.view === "settings") renderSettings(latestSettingsData);
   }
  };
- const vals = {...(d.values || {}), ...DASHBOARD_PRIVACY}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
+ const vals = {...(d.values || {}), ...DASHBOARD_PRIVACY}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = {...d.profile_details, ...d.workflow_profiles};
  const seen = new Set();
  const groups = GROUPS.map((g) => {
   const keys = g.keys.filter((k) => Object.prototype.hasOwnProperty.call(vals, k));
@@ -166,7 +166,19 @@ function renderSettings(d, focusCategory = null) {
  const extra = Object.keys(vals).filter((k) => !seen.has(k));
  if (extra.length) groups[0].keys.push(...extra);
  const telegramVideoHelp = {
-  video_cover_mode: ["HD video cover", "Choose an encoded frame, original source artwork, a 4×4 grid from the original video, or your saved Telegram thumbnail."],
+  video_cover_grid_layout: ["Cover grid layout", "Applies when using the original screenshot grid."],
+  video_cover_grid_timestamps: ["Grid timestamps", "Label tiles with their seek times."],
+  video_cover_grid_header: ["Grid metadata header", "Show source resolution, duration, and codec."],
+  video_cover_companion_hd_photo: ["Send grid as an HD photo", "Also send the cover grid alongside the video."],
+  preferred_audio_languages: ["Audio language priority", "Enter codes in order, such as orig,ar,en."],
+  preferred_subtitle_languages: ["Subtitle language priority", "Enter codes in order, such as ar,en,ja."],
+  preferred_keep_only: ["Keep preferred and original tracks", "Filter the track types that have a language list."],
+  preferred_default_subtitle: ["Default subtitle", "Mark the first selected subtitle track as default."],
+  size_guard_policy: ["Size guard policy", "Choose how to handle encodes that miss the savings target."],
+  size_guard_min_savings_pct: ["Minimum space saved (%)", "Triggers the size guard below this target or when the result is no smaller."],
+  workflow_preset: ["Workflow encoding preset", "Enter an existing preset name."],
+  workflow_delivery_chat: ["Workflow Telegram destination", "Enter a numeric chat ID or leave blank to reply in the source chat."],
+  video_cover_mode: ["HD video cover", "Choose an encoded frame, original source artwork, a grid from the original video, or your saved Telegram thumbnail."],
   telegram_video_chapters: ["Jump to chapters", "Add seek times to the caption. Longer videos without chapters get time markers."],
   telegram_expandable_details: ["Expandable encode details", "Add a collapsible panel for codec, resolution, bitrate and track counts."],
   telegram_caption_above_media: ["Caption above video", "Place the caption and jump times above the Telegram player."],
@@ -225,6 +237,31 @@ function renderSettings(d, focusCategory = null) {
    pg.append(card);
   }
   profHost.append(ph, pg);
+  if (d.workflow_profiles) {
+   const controls = el("div", "toolbar workflow-profile-tools");
+   const name = el("input"); name.maxLength = 24;
+   const picker = el("input"); picker.type = "file"; picker.accept = ".json,application/json";
+   const changeProfiles = async (payload, message) => {
+    if (S.settingsBusy) return;
+    await req("/api/settings/workflow-profiles", payload);
+    toast(message, "ok");
+    await refresh();
+   };
+   controls.append(field("Workflow name", name), btn("Save current workflow", async () => {
+    if (Object.keys(S.pending).length) throw new Error("Save your settings changes first.");
+    await changeProfiles({action: "save", name: name.value.trim()}, "Workflow saved");
+   }, "btn sm"), btn("Export workflows", () => {
+    const blob = new Blob([JSON.stringify(d.workflow_profiles, null, 2)], {type: "application/json"});
+    const path = URL.createObjectURL(blob), link = el("a");
+    link.href = path; link.download = "workflow-profiles.json"; link.click();
+    setTimeout(() => URL.revokeObjectURL(path), 1000);
+   }, "btn sm"), field("Workflow JSON file", picker), btn("Import workflows", async () => {
+    const file = picker.files[0];
+    if (!file || file.size > 256 * 1024) throw new Error("Choose a workflow JSON file up to 256 KiB.");
+    await changeProfiles({action: "import", profiles: JSON.parse(await file.text())}, "Workflows imported");
+   }, "btn sm"));
+   profHost.append(controls);
+  }
  }
  const fHost = el("div"), uHost = el("div");
  const drawUnsaved = () => {
@@ -298,10 +335,37 @@ function renderSettings(d, focusCategory = null) {
      drawUnsaved();
     }
    };
-   if (choices[k]) {
+   if (d.template_presets?.[k]) {
+    const input = el("textarea"); input.value = String(cur ?? ""); input.rows = 3; input.maxLength = 2048;
+    const preview = el("pre", "template-preview");
+    preview.setAttribute("aria-live", "polite");
+    let timer, requestId = 0;
+    const update = () => {
+     const id = ++requestId;
+     clearTimeout(timer);
+     timer = setTimeout(async () => {
+      if (!input.isConnected) return;
+      try {
+       const result = await req("/api/settings/template-preview", {key: k, value: input.value});
+       if (id === requestId && input.isConnected) preview.textContent = result.preview;
+      } catch (err) {
+       if (id === requestId && input.isConnected) preview.textContent = err.message;
+      }
+     }, 320);
+    };
+    const capture = () => { setV(input.value); update(); };
+    input.addEventListener("input", capture);
+    attachControl(input);
+    const presets = el("div", "cell-actions");
+    for (const [label, template] of Object.entries(d.template_presets[k])) {
+     presets.append(btn(label, () => { input.value = template; capture(); }, "btn sm"));
+    }
+    ctrl.append(presets, preview);
+    update();
+   } else if (choices[k]) {
     const s = el("select");
     for (const o of choices[k]) {
-     const label = k === "video_cover_mode" && o === "grid_4x4" ? "4×4 screenshot grid" : titleCase(o);
+     const label = k === "video_cover_mode" && o === "grid_4x4" ? "Original screenshot grid" : titleCase(o);
      s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || label, o));
     }
     s.value = String(cur); s.addEventListener("change", () => setV(s.value)); attachControl(s);

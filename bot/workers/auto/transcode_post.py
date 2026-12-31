@@ -7,7 +7,6 @@ from . import transcode as tc
 async def deliver(ctx: tc.TranscodeJob):
     """Route ready artifacts to overlapped or inline delivery and record outcomes."""
     from bot.web.media import remember_pair
-    remember_pair(ctx)
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
         gather_post_work,
@@ -21,6 +20,8 @@ async def deliver(ctx: tc.TranscodeJob):
 
     from bot.utils.content_classifier import classify
     from bot.utils.video_filters import is_hdr_profile
+    from bot.utils.queue_scheduler import job_host
+    from bot.utils.telegram_video import video_delivery_settings
 
     if isinstance(ctx._src_meta, dict):
         ctx.decisions.setdefault("is_hdr", is_hdr_profile(ctx._src_meta))
@@ -28,9 +29,14 @@ async def deliver(ctx: tc.TranscodeJob):
         ctx.decisions["category"] = classify(
             str(ctx.name or ""), ctx._src_meta or {}, overrides=getattr(tc._bot, "classifier_overrides", None)
         )[0]
-    fname = tc.path_split(ctx.out)[1]
     _cap_in_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
     _cap_out_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
+    if ctx.policies.get("filename_template"):
+        from .transcode_delivery import apply_output_filename_template
+
+        await apply_output_filename_template(ctx, _cap_in_bytes, _cap_out_bytes)
+    fname = tc.path_split(ctx.out)[1]
+    remember_pair(ctx)
     try:
         from bot.utils import alerts_hub
 
@@ -64,6 +70,8 @@ async def deliver(ctx: tc.TranscodeJob):
         smart_remuxed=bool(ctx.smart_remuxed),
         decisions=ctx.decisions,
         return_out_profile=True,
+        template_override=ctx.policies.get("caption_template"),
+        host=job_host(ctx.job_val, ctx._qmeta_job or {}),
     )
     if isinstance(_cap_out_profile, dict) and _cap_out_profile.get("fps"):
         ctx.decisions["fps"] = _cap_out_profile["fps"]
@@ -98,6 +106,8 @@ async def deliver(ctx: tc.TranscodeJob):
         )
         pcap = tc.clamp_telegram_caption(f"{pcap}{_q_line}", 1024, parse_mode=_cap_parse_mode)
 
+    video_settings = video_delivery_settings(ctx.policies)
+    forced_chat = (ctx._qmeta_job or {}).get("delivery_chat_id") or ctx.policies.get("workflow_delivery_chat")
     original_cover = getattr(ctx, "original_video_cover", None)
     if original_cover and not await tc.asyncio.to_thread(tc.file_exists, original_cover):
         original_cover = None
@@ -180,12 +190,14 @@ async def deliver(ctx: tc.TranscodeJob):
         upload_ctx = UploadJobContext(
             variant_fp=ctx._variant_fp,
             video_cover_override=original_cover or ctx._pipe_anilist_cover,
+            video_settings=video_settings,
+            delivery_chat_override=bool(forced_chat),
             visual_restore_note=ctx.visual_restore_note,
             quality_below_threshold=bool(ctx.decisions.get("quality_below_threshold", False)),
             content_category=ctx.decisions.get("category"),
             queue_id=ctx.queue_id,
             chat_id=ctx.chat_id,
-            target_chat_id=tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),
+            target_chat_id=int(forced_chat) if forced_chat else tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),
             target_c_id=ctx.target_c_id,
             enc_id=ctx._id,
             log_enc_id=_pipe_log_enc_id,
@@ -329,7 +341,7 @@ async def deliver(ctx: tc.TranscodeJob):
     await tc.edit_message(ctx.op, f"`Uploading…` `{ctx.out}`", force=True, min_interval=0.0) if ctx.op else None
 
     # --- Multi-destination upload via coordinator ---
-    ctx.target_chat_id = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
+    ctx.target_chat_id = int(forced_chat) if forced_chat else tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
 
     async def _on_upload_target_done(dest_name: str, _res_obj):
         if ctx.queue_id is None:
@@ -359,8 +371,10 @@ async def deliver(ctx: tc.TranscodeJob):
     )}
     if ctx.decisions.get("category") == "nsfw":
         _up_extra["content_category"] = "nsfw"
-    if ctx._job_spoiler:
-        _up_extra["has_spoiler"] = True
+    if ctx._job_spoiler is not None:
+        _up_extra["has_spoiler"] = ctx._job_spoiler
+    if video_settings:
+        _up_extra["video_settings"] = video_settings
     if ctx.resume.delivered:
         _up_extra["skip_targets"] = set(ctx.resume.delivered)
     if _cap_tmpl and tc._re.search(r"\{\??part_tag\}", _cap_tmpl, tc._re.IGNORECASE) and _cap_ctx:
@@ -392,10 +406,10 @@ async def deliver(ctx: tc.TranscodeJob):
         upload_stage = await tc.upload_to_all(
             filepath=ctx.out,
             chat_id=ctx.target_chat_id,
-            reply_msg=ctx.msg_p,
+            reply_msg=None if forced_chat else ctx.msg_p,
             thumb=tc.thumb2,
             caption=pcap,
-            message=ctx.message,
+            message=None if forced_chat else ctx.message,
             sender_id=ctx.sender_id,
             _id=ctx._id,
             title=ctx.name,
@@ -529,7 +543,7 @@ async def deliver(ctx: tc.TranscodeJob):
             timeline_job_id=ctx._id,
             err_type="UPLOAD",
         )
-        tc._record_quiet_job_outcome(ok=False)
+        tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
         try:
             if ctx.msg_p:
                 await tc.edit_message(
@@ -682,17 +696,18 @@ async def deliver(ctx: tc.TranscodeJob):
             file_unique_id=_rec_uid,
             output_file_unique_id=telegram_delivered_output_uid(tg_result),
             delivery_receipt=make_delivery_receipt(
-                ctx._variant_fp, tg_result, ctx.chat_id, saved_bytes=org_s,
+                ctx._variant_fp, tg_result, ctx.target_chat_id, saved_bytes=org_s,
                 encode_sec=max(0.0, ctx.eet - ctx._set), caption=pcap, parse_mode=_cap_parse_mode,
             ),
             avg_fps=_seq_avg_fps,
-            lineage=tc.job_lineage(ctx.decisions, tg_result, ctx.chat_id),
+            lineage=tc.job_lineage(ctx.decisions, tg_result, ctx.target_chat_id),
             timeline_job_id=str(ctx._id or ctx.queue_id),
         )
     except Exception as _hist_exc:
         tc.LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")
 
     tc._record_quiet_job_outcome(
+        queue_id=ctx.queue_id, batch=ctx.is_batch,
         ok=True,
         saved_bytes=max(0, org_s - out_s),
         name=ctx.name,
@@ -752,7 +767,7 @@ async def deliver(ctx: tc.TranscodeJob):
             dl_path=ctx.dl,
             name=ctx.name,
             fname=fname,
-            target_chat_id=tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),
+            target_chat_id=int(forced_chat) if forced_chat else tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),
             target_c_id=ctx.target_c_id,
             sender_id_num=ctx.sender_id_num,
             up=up,
@@ -1148,7 +1163,13 @@ async def cleanup(ctx: tc.TranscodeJob):
         if not tc.get_queue() and not upload_pipeline.is_active and not ctx.handed_off_to_pipeline:
             from bot.utils.webhook_utils import emit
             emit("queue_drained")
+        from bot.utils import batch_digest
+
         _digest_chat = ctx.queue_id[0] if isinstance(ctx.queue_id, tuple) and ctx.queue_id else None
+        if _digest_chat is not None and ctx.is_batch and ctx.queue_id not in tc.get_queue():
+            await batch_digest.send(_digest_chat, batch_id=ctx.queue_id)
+        if not tc.get_queue() and not upload_pipeline.is_active:
+            await batch_digest.send_drained()
         if _digest_chat is not None:
             if tc._is_quiet_mode():
                 if tc.get_queue():

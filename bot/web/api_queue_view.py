@@ -53,12 +53,19 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
         meta = {}
     from bot.workers.uploaders.receipts import needs_reconciliation
 
+    from .queue_bulk import is_hdr_queue_item
+
     return {
+        "hdr": is_hdr_queue_item(value, meta),
         "position": position,
         "delivery_unconfirmed": needs_reconciliation(meta),
         **facade._queue_source_view(value, meta),
         "target_size": meta.get("target_size"),
         "spoiler": meta.get("spoiler"),
+        "video_cover_mode": meta.get("video_cover_mode"),
+        "telegram_caption_above_media": meta.get("telegram_caption_above_media"),
+        "caption_template": meta.get("caption_template"),
+        "delivery_chat_id": meta.get("delivery_chat_id"),
         "audio_map": meta.get("audio_map"),
         "sub_map": meta.get("sub_map"),
         "subtitle_mode": meta.get("subtitle_mode"),

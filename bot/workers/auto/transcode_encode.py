@@ -84,7 +84,7 @@ async def _invalid_output(ctx, out_err):
         timeline_job_id=ctx._id,
         err_type="OUTPUT_INVALID",
     )
-    tc._record_quiet_job_outcome(ok=False)
+    tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
     await tc.retire_job(ctx)
     if (
         ctx.out
@@ -125,7 +125,7 @@ async def _invalid_final(ctx, final_err):
         timeline_job_id=ctx._id,
         err_type="OUTPUT_INVALID",
     )
-    tc._record_quiet_job_outcome(ok=False)
+    tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
     await tc.retire_job(ctx)
     if (
         ctx.out

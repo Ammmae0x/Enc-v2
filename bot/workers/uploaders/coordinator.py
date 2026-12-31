@@ -250,6 +250,7 @@ async def upload_to_all(
     caption_parse_mode: Any | None = None,
     cancel_token: str | None = None,
     video_cover_override: str | None = None,
+    video_settings: dict | None = None,
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
     dashboard_slot_sink: Callable[[Any], None] | None = None,
@@ -392,6 +393,7 @@ async def upload_to_all(
                     caption_context=caption_context,
                     caption_parse_mode=caption_parse_mode,
                     video_cover_override=video_cover_override,
+                    **({"video_settings": video_settings} if video_settings else {}),
                     split_state=split_state,
                     **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
                     **({"dashboard_slot_sink": dashboard_slot_sink} if dashboard_slot_sink is not None else {}),
@@ -455,6 +457,7 @@ async def upload_to_all(
             caption_context=caption_context,
             caption_parse_mode=caption_parse_mode,
             video_cover_override=video_cover_override,
+            **({"video_settings": video_settings} if video_settings else {}),
             split_state=split_state,
             **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
             **({"dashboard_slot_sink": dashboard_slot_sink} if dashboard_slot_sink is not None else {}),
@@ -483,6 +486,15 @@ async def upload_to_all(
     ):
         raise DeliverySettlementError("Upload receipt unavailable; awaiting reconciliation")
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
+    if (
+        video_settings and video_settings.get("video_cover_companion_hd_photo")
+        and video_settings.get("video_cover_mode") == "grid_4x4"
+        and video_cover_override and stage.telegram and stage.telegram.success
+        and "telegram" not in skip_set
+    ):
+        from bot.utils.telegram_video import send_grid_companion
+
+        await send_grid_companion(pyro, chat_id, video_cover_override, bool(has_spoiler), stage.telegram.message)
     return stage
 
 
@@ -500,6 +512,7 @@ async def _upload_telegram(
     caption_context: Mapping[str, Any] | None = None,
     caption_parse_mode: Any | None = None,
     video_cover_override: str | None = None,
+    video_settings: dict | None = None,
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
     dashboard_slot_sink: Callable[[Any], None] | None = None,
@@ -542,6 +555,8 @@ async def _upload_telegram(
         from bot.utils.ui_utils import _is_html_parse_mode
 
         _up_base_kw: dict[str, Any] = {}
+        if video_settings:
+            _up_base_kw["video_settings"] = video_settings
         if has_spoiler is not None:
             _up_base_kw["has_spoiler"] = has_spoiler
         if caption_parse_mode is not None:

@@ -1,0 +1,16 @@
+{"fault": "raw_color", "unchanged": true}
+{"fault": "flat_color", "unchanged": true}
+{"fault": "range", "unchanged": true}
+{"fault": "chroma", "unchanged": true}
+{"fault": "clock", "unchanged": true}
+{"fault": "origin", "unchanged": true}
+{"fault": "multiple", "unchanged": true}
+{"fault": "size", "unchanged": true}
+{"fault": "short", "unchanged": true}
+{"fault": "recipe", "unchanged": true}
+{"fault": "prefilter", "unchanged": true}
+{"quality_first": false, "reference": 26, "recipe": {"fps": 24, "av1_crf": 42, "reference_crf": 26, "gop": 96, "prefiltered": false, "cadence_rate": null}, "reason": "sample_speed", "candidate_count": 1, "full_metrics": 0, "staged": true, "clean": true}
+{"quality_first": true, "reference": 26, "recipe": {"fps": 24, "av1_crf": 32.5, "reference_crf": 26, "gop": 96, "prefiltered": false, "cadence_rate": null, "av1_preset": 5, "av1_tune": 1, "av1_qpc": 3}, "reason": "quality_size_sample_only", "candidate_count": 3, "full_metrics": 3, "staged": true, "clean": true}
+{"quality_first": false, "reference": 28, "recipe": {"fps": 24, "av1_crf": 42, "reference_crf": 28, "gop": 96, "prefiltered": false, "cadence_rate": null}, "reason": "sample_speed", "candidate_count": 1, "full_metrics": 0, "staged": true, "clean": true}
+{"quality_first": true, "reference": 28, "recipe": {"fps": 24, "av1_crf": 32.5, "reference_crf": 28, "gop": 96, "prefiltered": false, "cadence_rate": null, "av1_preset": 5, "av1_tune": 1, "av1_qpc": 3}, "reason": "quality_size_sample_only", "candidate_count": 3, "full_metrics": 3, "staged": true, "clean": true}
+{"paired_controlled_reports": 120, "unchanged_gate_and_worst": true, "exact_mean_and_negative_counts": true}

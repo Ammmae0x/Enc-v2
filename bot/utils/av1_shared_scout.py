@@ -126,6 +126,7 @@ def direct_source_shape(profile, fps):
         ((1280, 720), "hevc", "yuv420p10le", 24),
         ((854, 480), "hevc", "yuv420p10le", 24),
         ((1280, 720), "h264", "yuv420p", 30),
+        ((854, 480), "h264", "yuv420p", 24),
     ):
         return False
     streams = profile.get("video_streams")

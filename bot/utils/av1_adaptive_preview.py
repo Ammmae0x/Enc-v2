@@ -246,7 +246,30 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
     return sorted(offsets, key=lambda offset: -abs(values[offset] - median))
 
 
+def _reference_28_source_qualified(profile, recipe, video_start):
+    """Match the two measured native HEVC8 clocks for the alternate reference."""
+    dims = (profile.get("width"), profile.get("height"))
+    fps = recipe.get("fps")
+    if (dims, fps) not in (((854, 480), 24), ((1280, 720), 30)):
+        return False
+    fmt = profile.get("format")
+    rate = f"{fps}/1"
+    if (video_start != 0 or not isinstance(fmt, dict)
+            or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")
+            or recipe.get("prefiltered") or recipe.get("cadence_rate") is not None
+            or profile.get("r_frame_rate") != rate or profile.get("avg_frame_rate") != rate
+            or not measured_stage_metadata(profile, "left", dims=dims, codec="hevc", pix_fmt="yuv420p")):
+        return False
+    stream = profile["video_streams"][0]
+    disposition = stream.get("disposition")
+    return (stream.get("r_frame_rate") == rate and stream.get("avg_frame_rate") == rate
+            and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
+
+
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
+    # Existing staged-vs-direct parity was measured against CRF26 only.
+    if recipe.get("reference_crf", 26) != 26:
+        return False
     fmt = profile.get("format")
     native720_hevc8 = (
         (profile.get("width"), profile.get("height")) == (1280, 720)
@@ -312,7 +335,8 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
         argv.extend(["-vf", "setparams=chroma_location=unspecified",
                      "-chroma_sample_location", "unspecified"])
     elif not recipe.get("prefiltered"):
-        argv.extend(["-vf", _FILTER, "-filter_threads", "2"])
+        argv.extend(["-vf", _FILTER, "-filter_threads",
+                     "1" if not av1 and recipe.get("reference_crf", 26) == 28 else "2"])
     argv.extend(["-pix_fmt", "yuv420p10le", "-g", str(4 * fps)])
     if av1:
         preset = recipe.get("av1_preset", 9)
@@ -327,8 +351,12 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
             argv.extend(["-crf", str(recipe["av1_crf"])])
         argv.extend(["-svtav1-params", params])
     else:
-        argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "26", "-x265-params",
-                     "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
+        reference_crf = recipe.get("reference_crf", 26)
+        if type(reference_crf) is not int or reference_crf not in (26, 28):
+            raise ValueError("Unsupported fixed reference")
+        lookahead = 12 if reference_crf == 28 else 14
+        argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", str(reference_crf), "-x265-params",
+                     f"pools=2:frame-threads=1:rc-lookahead={lookahead}:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
     if recipe.get("cadence_rate") is not None:
         argv.extend(["-fps_mode", "passthrough", "-enc_time_base", "demux"])
     return argv + ["-threads", "2", str(output)]
@@ -449,11 +477,11 @@ def _source_identity(path):
 
 
 async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None,
-                                   full=False):
+                                   full=False, reference_crf=26):
     """Test three 4s local samples; reject early, never activate a codec.
 
-    Uses an explicit experimental x265 CRF26 reference rather than assuming
-    arbitrary owner presets have the same filters or runtime settings.
+    The default fixed x265 CRF26 reference remains unchanged. CRF28 is an
+    explicit alternate measured native HEVC8 reference, not live settings.
     """
     from bot.utils.media_timing import visual_track_seek_window
     from bot.utils.av1_probe_admission import prepare_av1_optional_probe
@@ -506,6 +534,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         report["observed_projected_net_saving_seconds"] = projected
         return report
 
+    if type(reference_crf) is not int or reference_crf not in (26, 28):
+        return result("inconclusive", "unsupported_reference")
+
     try:
         path = await file_io(Path(source).resolve, strict=True)
         if not await file_io(path.is_file):
@@ -543,6 +574,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
             recipe.pop("verified_h264_stage", None)
         recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
         recipe = _long_native480_full_proposal(profile, recipe, duration, video_start, full=full)
+        if reference_crf == 28 and not _reference_28_source_qualified(profile, recipe, video_start):
+            recipe = None
+            return result("inconclusive", "reference_scope")
+        recipe = dict(recipe, reference_crf=reference_crf)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
@@ -833,6 +868,8 @@ def format_av1_adaptive_preview(report):
     reasons = {
         "local_file_required": "A local video is required.",
         "unmatched_source": "The source is outside the measured preview family.",
+        "unsupported_reference": "Choose fixed x265 reference CRF26 or CRF28.",
+        "reference_scope": "CRF28 reference is measured only for exact native HEVC8 480p24 or 720p30 sources; use the default CRF26 elsewhere.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
         "stage_verification": "Lossless stage pixels, timestamps or metadata could not be verified.",
@@ -862,7 +899,11 @@ def format_av1_adaptive_preview(report):
         trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"
         if recipe.get("av1_qpc") is not None:
             trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
-        lines.append(f"Fixed reference: x265 CRF26; trial: {trial}, GOP {int(recipe['gop'])}.")
+        ref = recipe.get("reference_crf", 26)
+        if ref == 28:
+            lines.append(f"Fixed reference: x265 CRF28 / LA12 / filter threads 1; trial: {trial}, GOP {int(recipe['gop'])}.")
+        else:
+            lines.append(f"Fixed reference: x265 CRF26; trial: {trial}, GOP {int(recipe['gop'])}.")
         if recipe.get("verified_h264_stage"):
             lines.append("A verified lossless H.264 stage is shared only after complete SHA-256 and timestamp matching.")
         elif recipe.get("prefiltered"):

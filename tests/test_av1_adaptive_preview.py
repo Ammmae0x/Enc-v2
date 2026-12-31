@@ -174,8 +174,15 @@ async def test_unqualified_output_never_supplies_size_or_speed_evidence(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("args", "full"), [("adaptive", False), ("adaptive --full", True)])
-async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full):
+@pytest.mark.parametrize(("args", "full", "reference", "path_args"), [
+    ("adaptive", False, 26, []),
+    ("adaptive --full", True, 26, []),
+    ("adaptive --reference 28", False, 28, []),
+    ('adaptive --reference 28 --full "neutral sample.mkv"', True, 28, ["neutral sample.mkv"]),
+    ("adaptive --full --reference 26", True, 26, []),
+    ("adaptive --reference 28 -- --neutral.mkv", False, 28, ["--neutral.mkv"]),
+])
+async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full, reference, path_args):
     active = Mock(side_effect=AssertionError("preview cannot read active template"))
     monkeypatch.setattr(media_tools, "_get_active_ffmpeg_template", active)
     monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
@@ -192,6 +199,8 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full)
     await media_trim.crftest_cmd(SimpleNamespace(id=1), args, None)
     run.assert_awaited_once()
     assert run.await_args.kwargs["full"] is full
+    assert run.await_args.kwargs["reference_crf"] == reference
+    assert media_tools._acquire_media_source.await_args.args[1] == path_args
     assert edit.await_args.kwargs["buttons"] == [["crfd"]]
     active.assert_not_called()
     persist.assert_not_awaited()
@@ -1976,3 +1985,105 @@ async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path
     if full:
         assert full_scout.await_args.kwargs["window_offset"] == (None if direct_fails else 9)
     assert not list(work.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", [
+    "adaptive --reference", "adaptive --reference 27", "adaptive --reference 28.0",
+    "adaptive --reference 28 --reference 26", "adaptive --full --full",
+    "adaptive --unknown", 'adaptive --reference 28 "unterminated',
+])
+async def test_adaptive_invalid_reference_never_acquires_media(monkeypatch, args):
+    monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
+    monkeypatch.setattr(media_tools, "user_is_allowed", lambda _: True)
+    monkeypatch.setattr(media_tools, "reply_message", reply := AsyncMock())
+    monkeypatch.setattr(media_tools, "_acquire_media_source", acquire := AsyncMock())
+    monkeypatch.setattr(preview, "run_av1_adaptive_preview", run := AsyncMock())
+    await media_trim.crftest_cmd(SimpleNamespace(id=1), args, None)
+    reply.assert_awaited_once()
+    assert "Invalid adaptive preview argument" in reply.await_args.args[1]
+    acquire.assert_not_awaited()
+    run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fps", [24, 30])
+@pytest.mark.parametrize("full", [False, True])
+async def test_explicit_reference28_is_staged_and_matches_measured_argv(monkeypatch, tmp_path, fps, full):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    work = tmp_path / "work"
+    source = _native480_hevc8_profile() if fps == 24 else _native720_hevc8_integer30()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    launched = {}
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        launched[path.name] = argv
+        path.write_bytes(b"x" * (12 if path.name == "candidate.mkv" else 10))
+        return "", 1.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        assert Path(path) != source_path  # Q28 keeps the established FFV1 stage.
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    result = await preview.run_av1_adaptive_preview(
+        source_path, work, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        full=full, reference_crf=28,
+    )
+    assert result["reason"] == "sample_size"
+    assert result["recipe"]["reference_crf"] == 28
+    assert not result["findings"][0]["direct_source"]
+    assert "source.mkv" in launched
+    ref = launched["reference.mkv"]
+    cand = launched["candidate.mkv"]
+    default = preview._encode_argv("staged.mkv", "reference.mkv",
+                                  dict(result["recipe"], reference_crf=26), av1=False)
+    assert ref[ref.index("-crf") + 1] == "28"
+    assert "rc-lookahead=12" in ref[ref.index("-x265-params") + 1]
+    assert ref[ref.index("-filter_threads") + 1] == "1"
+    assert default[default.index("-crf") + 1] == "26"
+    assert "rc-lookahead=14" in default[default.index("-x265-params") + 1]
+    assert default[default.index("-filter_threads") + 1] == "2"
+    assert cand[cand.index("-crf") + 1] == ("42" if fps == 24 else "38")
+    assert "Fixed reference: x265 CRF28 / LA12 / filter threads 1" in preview.format_av1_adaptive_preview(result)
+    assert not list(work.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["color", "raw_rate", "origin", "multiple", "h264", "prefiltered", "bad_reference"])
+async def test_reference28_scope_fails_closed_before_media_process(monkeypatch, tmp_path, fault):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    work = tmp_path / "work"
+    source = _native720_hevc8_integer30()
+    reference = 28
+    if fault == "color":
+        source["video_streams"][0]["color_transfer"] = "bt709"
+    elif fault == "raw_rate":
+        source["video_streams"][0]["avg_frame_rate"] = "25/1"
+    elif fault == "origin":
+        source["format"]["start_time"] = "1"
+    elif fault == "multiple":
+        source["video_streams"].append(dict(source["video_streams"][0]))
+    elif fault == "h264":
+        source.update(vcodec="h264")
+        source["video_streams"][0].update(codec_name="h264")
+    elif fault == "prefiltered":
+        source = verified_hd_source()
+    else:
+        reference = "28"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    bounded = AsyncMock(side_effect=AssertionError("unmeasured reference cannot launch media"))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    report = await preview.run_av1_adaptive_preview(
+        source_path, work, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        full=True, reference_crf=reference,
+    )
+    assert report["reason"] == ("unsupported_reference" if fault == "bad_reference" else "reference_scope")
+    assert not report["findings"] and not work.exists()
+    bounded.assert_not_awaited()

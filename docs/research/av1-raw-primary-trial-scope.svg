@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="610" role="img">
+<title>AV1 trial raw selected stream qualification</title>
+<rect width="1100" height="610" rx="18" fill="#0f172a"/><g font-family="DejaVu Sans,sans-serif">
+<text x="32" y="41" fill="#67e8f9" font-size="14" font-weight="700" letter-spacing="1.4">ENC-V2 / AV1 / CONTROLLED SOURCE POLICY REGRESSION</text>
+<text x="32" y="80" fill="#f8fafc" font-size="30" font-weight="700">Reject explicit raw source contradictions</text>
+<text x="32" y="111" fill="#a5b4c9" font-size="15">Flattened profile kept at measured 1080p H.2648 SDR, integer 30 fps; only the raw selected stream changes.</text>
+<rect x="24" y="134" width="1052" height="37" rx="7" fill="#263449"/>
+<text x="38" y="158" fill="#cbd5e1" font-size="14" font-weight="700">Raw stream evidence</text>
+<text x="490" y="158" fill="#cbd5e1" font-size="14" font-weight="700" text-anchor="middle">Before</text>
+<text x="688" y="158" fill="#cbd5e1" font-size="14" font-weight="700" text-anchor="middle">After</text>
+<text x="865" y="158" fill="#cbd5e1" font-size="14" font-weight="700">Fixed rejection detail</text>
+<g font-size="15">
+<rect x="24" y="179" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="201" fill="#e2e8f0">3840×2160 geometry</text><text x="490" y="201" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="201" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="201" fill="#cbd5e1">geometry</text>
+<rect x="24" y="218" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="240" fill="#e2e8f0">HEVC codec</text><text x="490" y="240" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="240" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="240" fill="#cbd5e1">codec</text>
+<rect x="24" y="257" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="279" fill="#e2e8f0">10-bit format</text><text x="490" y="279" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="279" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="279" fill="#cbd5e1">pixel format / depth</text>
+<rect x="24" y="296" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="318" fill="#e2e8f0">PQ transfer</text><text x="490" y="318" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="318" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="318" fill="#cbd5e1">HDR</text>
+<rect x="24" y="335" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="357" fill="#e2e8f0">HLG transfer</text><text x="490" y="357" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="357" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="357" fill="#cbd5e1">HDR</text>
+<rect x="24" y="374" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="396" fill="#e2e8f0">Display matrix rotation 90°</text><text x="490" y="396" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="396" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="396" fill="#cbd5e1">rotation</text>
+<rect x="24" y="413" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="435" fill="#e2e8f0">Rotation tag −90°</text><text x="490" y="435" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="435" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="435" fill="#cbd5e1">rotation</text>
+<rect x="24" y="452" width="1052" height="34" rx="6" fill="#172235"/><text x="38" y="474" fill="#e2e8f0">Attached picture disposition</text><text x="490" y="474" fill="#fca5a5" font-weight="700" text-anchor="middle">ADMIT</text><text x="688" y="474" fill="#6ee7b7" font-weight="700" text-anchor="middle">REJECT</text><text x="865" y="474" fill="#cbd5e1">stream layout</text>
+</g>
+<rect x="24" y="499" width="1052" height="63" rx="9" fill="#164e43"/>
+<text x="38" y="524" fill="#a7f3d0" font-size="16" font-weight="700">8/8 contradictions safely rejected · matching raw profile and absent optional fields still qualify.</text>
+<text x="38" y="546" fill="#d1fae5" font-size="14">Ordinary and exact cadence trial decisions matched for all 10 controlled cases.</text>
+<text x="32" y="588" fill="#94a3b8" font-size="14">Actual policy function with injected metadata; no live-source claim or changed RAM floor.</text>
+</g></svg>

@@ -83,6 +83,41 @@ class TestTrialPolicy(unittest.TestCase):
                        video_streams=[{"r_frame_rate": "60000/1001"}])
         self.assertEqual(trial_source_research_classes(profile)[1], "nominal_above_30")
 
+    def test_raw_selected_source_contradictions_cannot_admit_trial(self):
+        base = dict(HD, r_frame_rate="30/1", avg_frame_rate="30/1",
+                    format={"format_name": "matroska,webm"})
+        rejected = [
+            ({"width": 3840, "height": 2160}, "geometry"),
+            ({"width": "1920"}, "geometry"),
+            ({"codec_name": "hevc"}, "codec"),
+            ({"pix_fmt": "yuv420p10le"}, "pixel_format_or_depth"),
+            ({"bits_per_raw_sample": "10"}, "pixel_format_or_depth"),
+            ({"color_transfer": "smpte2084"}, "hdr"),
+            ({"color_transfer": "arib-std-b67"}, "hdr"),
+            ({"side_data_list": [{"rotation": 90}]}, "rotation"),
+            ({"tags": {"rotate": "-90"}}, "rotation"),
+            ({"tags": {"rotate": "invalid"}}, "rotation"),
+            ({"disposition": {"attached_pic": 1}}, "stream_layout_or_recipe"),
+            ({"codec_type": "audio"}, "stream_layout_or_recipe"),
+        ]
+        for raw, reason in rejected:
+            with self.subTest(raw=raw):
+                stream = {"time_base": "1/1000", "field_order": "progressive",
+                          "codec_type": "video", **raw}
+                source = dict(base, video_streams=[stream])
+                for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE, TRIAL_CADENCE_TEMPLATE):
+                    self.assertFalse(source_qualifies(source, template))
+                    self.assertEqual(trial_source_rejection_detail(source, template), reason)
+        for raw in ({}, {"width": 1920, "height": 1080, "codec_name": "h264",
+                         "pix_fmt": "yuv420p", "bits_per_raw_sample": "8",
+                         "color_transfer": "bt709", "tags": {"rotate": "0"},
+                         "side_data_list": [{"rotation": 0}],
+                         "disposition": {"attached_pic": 0}}):
+            source = dict(base, video_streams=[{"time_base": "1/1000",
+                          "field_order": "progressive", **raw}])
+            for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE, TRIAL_CADENCE_TEMPLATE):
+                self.assertTrue(source_qualifies(source, template))
+
     def test_rejected_geometry_classes_are_fixed_and_bounded(self):
         cases = [
             (1280, 720, "landscape_720_or_less"),
@@ -253,4 +288,5 @@ class TestTrialPolicy(unittest.TestCase):
                 cmd[-2:-2] = extra
                 self.assertIsNone(build_reference_hevc_fallback(cmd, HD))
         self.assertIsNone(build_reference_hevc_fallback(TRIAL_TEMPLATE, HD))
+
 

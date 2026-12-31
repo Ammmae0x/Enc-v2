@@ -8,6 +8,7 @@ from bot.utils.av1_admission import (
     _trial_average_rate_outside_range,
     _trial_cadence_source_scope,
     _trial_nominal_rate_exceeds_30,
+    _trial_raw_source_rejection,
     _trial_source_has_unmeasured_field_order,
     measured_scaled_av1_floor,
     single_av1_video_output,
@@ -154,6 +155,9 @@ def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):
         return "hdr"
     if _trial_source_has_unmeasured_field_order(profile):
         return "field_order"
+    raw_rejection = _trial_raw_source_rejection(profile)
+    if raw_rejection is not None:
+        return raw_rejection
     if template == TRIAL_CADENCE_TEMPLATE and not _trial_cadence_source_scope(profile):
         return "cadence_scope"
     return "stream_layout_or_recipe"
@@ -222,4 +226,5 @@ def build_reference_hevc_fallback(cmd, profile):
             result.append(token)
             i += 1
     return result + list(cmd[stop:])
+
 

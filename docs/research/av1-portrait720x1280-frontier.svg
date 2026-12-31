@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="832" viewBox="0 0 1200 832" role="img" aria-labelledby="title desc">
+<title id="title">720x1280 portrait candidate frontier: ten strict rejections</title>
+<desc id="desc">Six full 60-second trials across two neutral source families and four 30-second motion screening trials. Faster or smaller averages do not overcome weaker individual frames or negative local metrics.</desc>
+<rect x="0" y="0" width="1200" height="832" rx="0" fill="#f4f7fb"/>
+<text x="34" y="47" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="29" font-weight="750" fill="#142138" text-anchor="start">720×1280 portrait AV1: ten tested candidates rejected</text>
+<text x="34" y="78" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Independent full 60s motion + distinct fixtures; separate 30s motion screen · x265 CRF26 · two CPUs</text>
+<rect x="34" y="101" width="1132" height="72" rx="10" fill="#fff3e6"/>
+<text x="52" y="130" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="750" fill="#9a4610" text-anchor="start">Nearest size-only miss: distinct P8/Q41 +1.56% bytes with all fidelity windows passing.</text>
+<text x="52" y="156" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#704b32" text-anchor="start">Nearest motion screen: P7/Q35 −3.90% bytes, +4.05% speed, still 3 weak frames and 2 negative SSIM windows.</text>
+<rect x="34" y="193" width="1132" height="563" rx="11" fill="#fff"/>
+<text x="51" y="224" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" fill="#142138" text-anchor="start">Every candidate compared against its own exact source/reference</text>
+<text x="51" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Fixture</text>
+<text x="252" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">SVT recipe</text>
+<text x="557" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Size Δ</text>
+<text x="678" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Speed gain</text>
+<text x="813" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Weak frames</text>
+<text x="956" y="255" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Reject gates</text>
+<rect x="45" y="267" width="1111" height="40" rx="5" fill="#f5f7fa"/>
+<text x="51" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 60s</text>
+<text x="252" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P9-Q38-T4-QPC0</text>
+<text x="557" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+29.83%</text>
+<text x="678" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+18.02%</text>
+<text x="813" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">210/1800</text>
+<text x="956" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size, weak</text>
+<text x="51" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 60s</text>
+<text x="252" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q38.25-T4-QPC0</text>
+<text x="557" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+9.19%</text>
+<text x="678" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">-4.72%</text>
+<text x="813" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">133/1800</text>
+<text x="956" y="335" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size, speed, weak</text>
+<rect x="45" y="357" width="1111" height="40" rx="5" fill="#f5f7fa"/>
+<text x="51" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 60s</text>
+<text x="252" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q41-T4-QPC0</text>
+<text x="557" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">-13.78%</text>
+<text x="678" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">-0.23%</text>
+<text x="813" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">182/1800</text>
+<text x="956" y="380" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">speed, weak, Cr</text>
+<text x="51" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Distinct · 60s</text>
+<text x="252" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P9-Q38-T4-QPC0</text>
+<text x="557" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+25.54%</text>
+<text x="678" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+38.02%</text>
+<text x="813" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">0/1800</text>
+<text x="956" y="425" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size</text>
+<rect x="45" y="447" width="1111" height="40" rx="5" fill="#f5f7fa"/>
+<text x="51" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Distinct · 60s</text>
+<text x="252" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q38.25-T4-QPC0</text>
+<text x="557" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+12.93%</text>
+<text x="678" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+22.87%</text>
+<text x="813" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">0/1800</text>
+<text x="956" y="470" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size</text>
+<text x="51" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Distinct · 60s</text>
+<text x="252" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q41-T4-QPC0</text>
+<text x="557" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+1.56%</text>
+<text x="678" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+23.62%</text>
+<text x="813" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534" text-anchor="start">0/1800</text>
+<text x="956" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size</text>
+<rect x="45" y="537" width="1111" height="40" rx="5" fill="#f5f7fa"/>
+<text x="51" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 30s</text>
+<text x="252" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q36-T1-QPC2</text>
+<text x="557" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+0.29%</text>
+<text x="678" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+20.42%</text>
+<text x="813" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">30/900</text>
+<text x="956" y="560" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size, weak, Ssim, Cb, Cr</text>
+<text x="51" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 30s</text>
+<text x="252" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P8-Q38-T1-QPC2</text>
+<text x="557" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">-23.78%</text>
+<text x="678" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+21.37%</text>
+<text x="813" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">74/900</text>
+<text x="956" y="605" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">weak, Vmaf, Ssim, Cb, Cr</text>
+<rect x="45" y="627" width="1111" height="40" rx="5" fill="#f5f7fa"/>
+<text x="51" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 30s</text>
+<text x="252" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P7-Q35-T1-QPC2</text>
+<text x="557" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">-3.90%</text>
+<text x="678" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+4.05%</text>
+<text x="813" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">3/900</text>
+<text x="956" y="650" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">weak, Ssim</text>
+<text x="51" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">Motion · 30s</text>
+<text x="252" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="650" fill="#142138" text-anchor="start">P9-Q36-T1-QPC2</text>
+<text x="557" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">+12.09%</text>
+<text x="678" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">+37.40%</text>
+<text x="813" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b45309" text-anchor="start">68/900</text>
+<text x="956" y="695" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" fill="#9a4610" text-anchor="start">size, weak, Vmaf, Ssim, Cb</text>
+<rect x="34" y="772" width="1132" height="39" rx="8" fill="#e8eef6"/>
+<text x="51" y="797" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#334155" text-anchor="start">All decoded timestamps match. No candidate in this matrix qualifies; no new source family or production settings enabled.</text>
+</svg>

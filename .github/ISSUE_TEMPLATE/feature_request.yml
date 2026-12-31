@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose a focused enhancement for Enc-v2.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or limitation does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, command/API surface, or UI flow you envision.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Queue / Scheduler
+        - Download / Extractor
+        - FFmpeg Encode / Media Studio
+        - Upload / Destinations
+        - Automation (RSS / Autorules / Presets)
+        - Web Dashboard / Telegram Mini App
+        - Documentation / Tooling
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints & alternatives considered
+      description: Note any 1 GiB RAM, persistence, security, or compatibility considerations and alternatives you evaluated.
+    validations:
+      required: false

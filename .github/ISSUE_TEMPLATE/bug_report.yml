@@ -1,0 +1,70 @@
+name: Bug report
+description: Report reproducible unexpected behavior in Enc-v2.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For **security vulnerabilities**, do not open a public issue — please use [GitHub Security Advisories](https://github.com/Ammmae0x/Enc-v2/security/advisories/new).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Include the command, dashboard action, or minimal input needed to reproduce.
+      placeholder: |
+        1. Configure ...
+        2. Run `/command ...` or open dashboard view ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Queue / Scheduler
+        - Download / Extractor (yt-dlp / aria2 / qBittorrent)
+        - FFmpeg Encode / Preset / AV1 / HDR
+        - Upload / Delivery Receipts (Telegram / TurboViPlay)
+        - Persistence (SQLite WAL / MongoDB)
+        - Web Dashboard / Telegram Mini App
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit SHA or version
+      description: Output of `git rev-parse --short HEAD` or value in `version.txt`.
+      placeholder: e.g. 91dcdbb / v2.4.3-beta
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Deployment type, container RAM limit, Python version, and FFmpeg version.
+      placeholder: |
+        - Deployment: Docker / Railway / Local VPS
+        - RAM / cgroup limit: e.g. 1 GiB
+        - Python: e.g. 3.13
+        - FFmpeg: e.g. 8.1
+        - Database: SQLite WAL / MongoDB
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redacted)
+      description: Paste redacted excerpts from `/logs -err` or container stdout. Remove tokens, cookies, API keys, and private URLs before posting.
+      render: shell
+    validations:
+      required: false

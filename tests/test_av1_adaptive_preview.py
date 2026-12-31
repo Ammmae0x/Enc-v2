@@ -1225,10 +1225,15 @@ async def test_long_portrait_size_retry_is_single_recipe_and_bounded(monkeypatch
     (True, 600, 1, "0.000000", 30, False),
     (True, 600, 0, "1.000000", 30, False),
     (True, 600, 0, None, 30, False),
-    (True, 600, 0, "0.000000", 25, False),
+    (True, 600, 0, "0.000000", 25, True),
+    (False, 600, 0, "0.000000", 25, False),
+    (True, 599.999, 0, "0.000000", 25, False),
+    (True, 600, 1, "0.000000", 25, False),
+    (True, 600, 0, "1.000000", 25, False),
+    (True, 600, 0, None, 25, False),
     (True, 600, 0, "0.000000", 30000 / 1001, False),
 ])
-async def test_720x1280_proposal_only_full_verified_long_integer30(
+async def test_720x1280_proposal_only_full_verified_long_integer25_or30(
         monkeypatch, tmp_path, full, duration, start, origin, fps, expected):
     src = tmp_path / "input.mkv"
     src.write_bytes(b"neutral")
@@ -1248,7 +1253,12 @@ async def test_720x1280_proposal_only_full_verified_long_integer30(
     runner.assert_not_awaited()
     if expected:
         order.assert_awaited_once()
-        assert report["reason"] == "preview_unavailable" and report["recipe"]["av1_crf"] == 42
+        assert report["reason"] == "preview_unavailable"
+        assert report["recipe"]["av1_crf"] == (43 if fps == 25 else 42)
+        assert report["recipe"]["fps"] == fps and report["recipe"]["gop"] == 4 * fps
+        cmd = preview._encode_argv("stage", "candidate", report["recipe"], av1=True)
+        assert f"crf={report['recipe']['av1_crf']}" in cmd[cmd.index("-svtav1-params") + 1]
+        assert cmd[cmd.index("-g") + 1] == str(4 * fps)
         assert report["recipe"]["verified_h264_stage"] and report["recipe"]["av1_preset"] == 8
         assert not list(work.iterdir())
     else:

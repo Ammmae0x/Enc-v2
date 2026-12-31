@@ -524,7 +524,11 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     or video_start != 0 or not isinstance(fmt, dict)
                     or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
                 return result("inconclusive", "unmatched_source")
-            recipe = {"fps": 30, "av1_crf": 44 if profile["width"] == 540 else 42, "reference_crf": 26, "gop": 120,
+            # The independently verified smaller portrait stages use
+            # source-specific measured proposals, never production admission.
+            fps = int(profile["fps"])
+            q = 43 if fps == 25 else 44 if profile["width"] == 540 else 42
+            recipe = {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
                       "prefiltered": True, "cadence_rate": None, "verified_h264_stage": True,
                       "av1_preset": 8, "av1_tune": 4, "av1_qpc": 0}
         else:

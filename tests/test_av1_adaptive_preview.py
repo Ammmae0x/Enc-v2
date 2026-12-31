@@ -1450,3 +1450,65 @@ async def test_540x960_proposal_only_full_verified_long_integer30(
         order.assert_not_awaited()
         assert report["reason"] == "unmatched_source" and not work.exists()
 
+
+
+
+@pytest.mark.parametrize(("full", "duration", "start", "change", "expected"), [
+    (True, 600, 0, None, True),
+    (False, 600, 0, None, False),
+    (True, 599.999, 0, None, False),
+    (True, 600, 1, None, False),
+    (True, 600, 0, "origin", False),
+    (True, 600, 0, "missing_origin", False),
+    (True, 600, 0, "raw_rate", False),
+    (True, 600, 0, "top_rate", False),
+    (True, 600, 0, "aspect", False),
+    (True, 600, 0, "field", False),
+    (True, 600, 0, "attached", False),
+    (True, 600, 0, "depth", False),
+])
+def test_native480_h2648_full_proposal_is_exact_scope(full, duration, start, change, expected):
+    source=verified_hd_source()
+    source.update(width=854,height=480,fps=24,r_frame_rate="24/1",avg_frame_rate="24/1")
+    raw=source["video_streams"][0]
+    raw.update(width=854,height=480,r_frame_rate="24/1",avg_frame_rate="24/1")
+    recipe=preview.preview_recipe(source)
+    assert recipe["av1_crf"]==42
+    if change=="origin":source["format"]["start_time"]="1.000"
+    elif change=="missing_origin":source["format"].pop("start_time")
+    elif change=="raw_rate":raw["avg_frame_rate"]="24000/1001"
+    elif change=="top_rate":source["avg_frame_rate"]="24000/1001"
+    elif change=="aspect":raw["sample_aspect_ratio"]="4:3"
+    elif change=="field":raw["field_order"]="tt"
+    elif change=="attached":raw["disposition"]["attached_pic"]=1
+    elif change=="depth":raw["pix_fmt"]="yuv420p10le"
+    got=preview._long_native480_full_proposal(source,recipe,duration,start,full=full)
+    if expected:
+        assert (got["av1_crf"],got["av1_preset"],got["av1_tune"],got["av1_qpc"])==(32.5,7,1,2)
+        assert got["fps"]==24 and got["prefiltered"] is False
+    else:
+        assert got is recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("full","duration","expected"), [
+    (True,600,32.5),(False,600,42),(True,599.999,42),
+])
+async def test_native480_h2648_full_proposal_in_actual_entrypoint(monkeypatch,tmp_path,full,duration,expected):
+    src=tmp_path/"source.mkv"
+    src.write_bytes(b"neutral")
+    source=verified_hd_source()
+    source.update(width=854,height=480,fps=24,r_frame_rate="24/1",avg_frame_rate="24/1")
+    source["video_streams"][0].update(width=854,height=480,r_frame_rate="24/1",avg_frame_rate="24/1")
+    monkeypatch.setattr(media_timing,"visual_track_seek_window",lambda _:(0,duration))
+    order=AsyncMock(side_effect=RuntimeError("stop before any media allocation"))
+    monkeypatch.setattr(preview,"_order_preview_offsets",order)
+    runner=AsyncMock()
+    work=tmp_path/"work"
+    report=await preview.run_av1_adaptive_preview(src,work,runner=runner,
+                         probe_profile=AsyncMock(return_value=source),full=full)
+    assert report["recipe"]["av1_crf"]==expected
+    assert report["reason"]=="preview_unavailable"
+    order.assert_awaited_once()
+    runner.assert_not_awaited()
+    assert not list(work.iterdir())

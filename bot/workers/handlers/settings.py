@@ -595,7 +595,10 @@ def apply_profile(name, path=None):
 
 def intel_nav():
     return [
-        [ui_button("Maintenance", data="cfg_i_maintenance_0")],
+        [
+            ui_button("Telegram Video", data="cfg_i_telegram_0"),
+            ui_button("Maintenance", data="cfg_i_maintenance_0"),
+        ],
         [
             ui_button("Intel · Video", data="cfg_i_video_0"),
             ui_button("Quality", data="cfg_i_quality_0"),
@@ -608,6 +611,11 @@ def intel_nav():
 
 
 def intel_group(key):
+    if key in {
+        "video_cover_mode", "telegram_video_chapters", "telegram_expandable_details",
+        "telegram_caption_above_media", "telegram_start_at_chapter",
+    }:
+        return "telegram"
     if key in (
         "quality_guard_enabled",
         "min_ssim_threshold",
@@ -645,6 +653,12 @@ def intel_panel(group="video", page=0):
         last = maintenance.last_delivery()
         text += "Backups go to the primary owner DM. Set cleanup to 0 to disable it.\n"
         text+=f"Last DM backup this session · {last:%Y-%m-%d %H:%M UTC}\n" if last else "No DM backup sent this session.\n"
+    if group == "telegram":
+        text += (
+            "HD covers for video uploads. Smart frame uses the encoded video. "
+            "Source uses original artwork. Grid 4x4 samples the original video. "
+            "Custom uses your saved thumbnail.\n"
+        )
     if group == "profiles":
         text += "Applies safe defaults plus the selected profile. Custom categories are retained."
         buttons.extend(
@@ -699,7 +713,7 @@ def intel_panel(group="video", page=0):
 
 def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
     """Render the live dashboard and its mobile keyboard."""
-    if tab in ("video", "queue", "quality", "profiles", "intel", "maintenance"):
+    if tab in ("video", "telegram", "queue", "quality", "profiles", "intel", "maintenance"):
         return intel_panel("video" if tab == "intel" else tab)
     active_tab = tab if tab in VALID_TABS else "pipeline"
     snap = snapshot_runtime_settings()
@@ -912,7 +926,7 @@ async def settings_cmd(event, args, client=None):
         if not getattr(event, "is_private", False) or event.chat_id != event.sender_id:
             return await event.reply("Use /settings web in a private chat with the bot.")
         return await event.reply(owner_status(), parse_mode="html")
-    if sub in ("intel", "profiles", "maintenance"):
+    if sub in ("intel", "telegram", "profiles", "maintenance"):
         group = parts[1] if len(parts) > 1 else (sub if sub != "intel" else "video")
         html, buttons = intel_panel(
             group

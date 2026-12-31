@@ -63,35 +63,58 @@ def _is_video_cover_error(exc: Exception) -> bool:
     )
 
 
-def _callable_accepts_video_cover(fn) -> bool:
+def _callable_accepts_keyword(fn, key) -> bool:
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return True
-    return "video_cover" in params or any(
+    return key in params or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
     )
 
 
-async def _call_send_video(fn, *, video_cover_path=None, **kwargs):
-    if video_cover_path and _callable_accepts_video_cover(fn):
+async def _call_send_video(fn, *, video_cover_path=None, presentation=None, player=None, **kwargs):
+    optional = {**(player or {})}
+    if video_cover_path:
+        optional["video_cover"] = video_cover_path
+    optional = {key: value for key, value in optional.items() if _callable_accepts_keyword(fn, key)}
+    enhanced = presentation or {}
+    if "parse_mode" in enhanced and not _callable_accepts_keyword(fn, "parse_mode"):
+        enhanced = {}
+    while True:
         try:
-            return await fn(**kwargs, video_cover=video_cover_path)
+            return await fn(**(kwargs | optional | enhanced))
         except TypeError as exc:
-            if "video_cover" in str(exc):
-                LOGS.debug(
-                    "[uploader] send_video callable rejected video_cover; retrying without cover."
-                )
-                return await fn(**kwargs)
-            raise
+            if "unexpected keyword" not in str(exc):
+                raise
+            rejected = next((key for key in optional if f"'{key}'" in str(exc)), None)
+            if rejected is not None:
+                del optional[rejected]
+            elif enhanced and "'parse_mode'" in str(exc) and "parse_mode" not in kwargs:
+                enhanced = {}
+            else:
+                raise
         except pyro_errors.BadRequest as exc:
-            if _is_video_cover_error(exc):
-                LOGS.warning(
-                    f"[uploader] Telegram rejected video_cover ({exc}); retrying without video_cover."
-                )
-                return await fn(**kwargs)
-            raise
-    return await fn(**kwargs)
+            code = str(exc).upper()
+            if "video_cover" in optional and _is_video_cover_error(exc):
+                del optional["video_cover"]
+            elif "video_start_timestamp" in optional and any(
+                token in code for token in ("VIDEO_TIMESTAMP", "START_TIMESTAMP")
+            ):
+                del optional["video_start_timestamp"]
+            elif "show_caption_above_media" in optional and any(
+                token in code for token in ("CAPTION_ABOVE_MEDIA", "INVERT_MEDIA")
+            ):
+                del optional["show_caption_above_media"]
+            elif enhanced and any(
+                token in code for token in ("ENTITY_", "ENTITIES_", "CAPTION_TOO_LONG", "BLOCKQUOTE")
+            ):
+                enhanced = {}
+            elif (optional or enhanced) and "MEDIA_INVALID" in code:
+                optional.clear()
+                enhanced = {}
+            else:
+                raise
 
 
 async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duration: float = 0):
@@ -444,28 +467,51 @@ class Uploader:
         )
         hd_cover = None
         try:
+            from bot.utils.intel_settings import get_runtime_flag
+            from bot.utils.telegram_video import build_video_presentation
+
             dur, width, height = await get_video_metadata(filepath)
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
-            if video_cover_override and await file_io(file_exists, video_cover_override):
-                hd_cover = video_cover_override
-            elif bool(getattr(_bot, "hd_video_cover", True)):
+            if get_runtime_flag("hd_video_cover"):
                 try:
-                    cover_src_thum = (
-                        "thumb.jpg"
-                        if (final_thumb == "thumb.jpg" and await file_io(file_exists, "thumb.jpg"))
-                        else None
+                    if video_cover_override and await file_io(file_exists, video_cover_override):
+                        hd_cover = video_cover_override
+                    elif get_runtime_flag("video_cover_mode") == "custom":
+                        from bot.utils.local_db_utils import is_local_thumb_deleted
+                        from bot.utils.video_covers import prepare_custom_video_cover
+
+                        if await file_io(file_exists, thumb) and not await file_io(is_local_thumb_deleted):
+                            hd_cover = await prepare_custom_video_cover(thumb, temp_cover)
+                    if not hd_cover:
+                        hd_cover = await prepare_hd_video_cover(
+                            filepath,
+                            thum=thumb if final_thumb == thumb else None,
+                            output=temp_cover,
+                            duration=dur,
+                            timestamp=thumb_ts,
+                        )
+                except Exception:
+                    LOGS.debug("[uploader] HD video cover preparation failed")
+            features = {
+                "chapters": get_runtime_flag("telegram_video_chapters"),
+                "details": get_runtime_flag("telegram_expandable_details"),
+                "start_at_chapter": get_runtime_flag("telegram_start_at_chapter"),
+            }
+            presentation, player = {}, {}
+            if any(features.values()):
+                try:
+                    from bot.utils.media_profile import probe_media_profile
+
+                    profile = await probe_media_profile(filepath)
+                    presentation, player = build_video_presentation(
+                        caption, parse_kw.get("parse_mode", getattr(pyro, "parse_mode", None)),
+                        profile, float(dur), **features,
                     )
-                    hd_cover = await prepare_hd_video_cover(
-                        filepath,
-                        thum=cover_src_thum,
-                        output=temp_cover,
-                        duration=dur,
-                        timestamp=thumb_ts,
-                    )
-                except Exception as cover_exc:
-                    LOGS.debug(f"[uploader] HD video cover skipped: {cover_exc}")
-                    hd_cover = None
+                except Exception:
+                    LOGS.debug("[uploader] Video caption enhancements unavailable")
+            if get_runtime_flag("telegram_caption_above_media"):
+                player["show_caption_above_media"] = True
             while curr_attempt <= max_retries:
                 try:
                     if reply:
@@ -485,6 +531,8 @@ class Uploader:
                             s = await _call_send_video(
                                 message.reply_video,
                                 video_cover_path=hd_cover,
+                                presentation=presentation,
+                                player=player,
                                 video=filepath,
                                 thumb=final_thumb,
                                 caption=caption,
@@ -508,6 +556,8 @@ class Uploader:
                             s = await _call_send_video(
                                 pyro.send_video,
                                 video_cover_path=hd_cover,
+                                presentation=presentation,
+                                player=player,
                                 chat_id=from_user_id,
                                 video=filepath,
                                 thumb=final_thumb,

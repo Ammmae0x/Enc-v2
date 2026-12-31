@@ -1552,6 +1552,11 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
         or str(settings.get("smart_audio_mode", "off") or "off").strip().lower() != "off"
         or not bool(settings.get("hd_video_cover", True))
         or bool(settings.get("anilist_video_cover"))
+        or settings.get("video_cover_mode", "smart_frame") != "smart_frame"
+        or any(settings.get(key) for key in (
+            "telegram_video_chapters", "telegram_expandable_details",
+            "telegram_caption_above_media", "telegram_start_at_chapter",
+        ))
     ):
         return None
     if (

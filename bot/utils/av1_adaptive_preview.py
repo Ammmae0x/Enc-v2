@@ -38,10 +38,15 @@ _FULL_PREVIEW_TIMEOUT_SECONDS = 120
 _NATIVE720_QUALITY_FIRST_PREVIEW_TIMEOUT_SECONDS = 210
 _NATIVE720_H264_REF28_PREVIEW_TIMEOUT_SECONDS = 270
 _NATIVE720_H264_REF28_SAMPLE_TIMEOUT_SECONDS = 60
+_NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS = 420
+_NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS = 120
 
 
 def _preview_budget_seconds(recipe, *, full, quality_first):
     """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref26") is True):
+        return _NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS
     if (full is True and quality_first is True
             and recipe.get("quality_first_native720_h264_ref28") is True):
         return _NATIVE720_H264_REF28_PREVIEW_TIMEOUT_SECONDS
@@ -365,14 +370,14 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
             and direct_source_shape(profile, recipe["fps"]))
 
 
-def _quality_first_native720_h264_ref28_qualified(profile, recipe, duration, video_start):
+def _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, reference_crf):
     """Report-only native H2648 BT.709 integer30 source, never direct input."""
     fmt = profile.get("format")
     if not (type(duration) in (int, float) and math.isfinite(duration) and duration >= 45
             and video_start == 0 and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
             and recipe.get("fps") == 30 and recipe.get("cadence_rate") is None
-            and not recipe.get("prefiltered") and recipe.get("reference_crf", 26) == 28
+            and not recipe.get("prefiltered") and recipe.get("reference_crf", 26) == reference_crf
             and recipe.get("av1_crf") == 38 and recipe.get("av1_preset", 9) == 9
             and recipe.get("av1_tune", 4) == 4 and recipe.get("av1_qpc") is None
             and profile.get("r_frame_rate") == profile.get("avg_frame_rate") == "30/1"
@@ -387,8 +392,26 @@ def _quality_first_native720_h264_ref28_qualified(profile, recipe, duration, vid
             and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
 
 
+def _quality_first_native720_h264_ref28_qualified(profile, recipe, duration, video_start):
+    return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 28)
+
+
+def _quality_first_native720_h264_ref26_qualified(profile, recipe, duration, video_start):
+    return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 26)
+
+
+def _native720_h264_quality_trial(recipe):
+    return (recipe.get("quality_first_native720_h264_ref28") is True
+            or recipe.get("quality_first_native720_h264_ref26") is True)
+
+
 def _quality_first_native720_proposal(profile, recipe, duration, video_start):
     """Only propose a measured bounded native720 BT.709 report-only trial."""
+    if _quality_first_native720_h264_ref26_qualified(profile, recipe, duration, video_start):
+        # Optional report-only P2 trial, never a preset or production admission.
+        return dict(recipe, av1_crf=35, av1_preset=2, av1_tune=1, av1_qpc=3,
+                    quality_first_native720=True, quality_first_native720_h264_ref26=True,
+                    av1_hierarchy=2, av1_tf_strength=0)
     if _quality_first_native720_h264_ref28_qualified(profile, recipe, duration, video_start):
         # Optional report-only proposal, never an active encoding recipe.
         return dict(recipe, av1_crf=37.5, av1_preset=3, av1_tune=1, av1_qpc=3,
@@ -436,7 +459,7 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
     if av1:
         preset = recipe.get("av1_preset", 9)
         tune = recipe.get("av1_tune", 4)
-        hierarchy = 2 if recipe.get("quality_first_native720_h264_ref28") is True else 4
+        hierarchy = 2 if _native720_h264_quality_trial(recipe) else 4
         params = f"lp=1:lookahead=8:hierarchical-levels={hierarchy}:tune={tune}"
         argv.extend(["-c:v", "libsvtav1", "-preset", str(preset)])
         qpc = recipe.get("av1_qpc")
@@ -445,7 +468,7 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
             params = f"crf={recipe['av1_crf']:g}:{params}:qp-scale-compress-strength={qpc}"
         else:
             argv.extend(["-crf", str(recipe["av1_crf"])])
-        if recipe.get("quality_first_native720_h264_ref28") is True:
+        if _native720_h264_quality_trial(recipe):
             params += ":tf-strength=0"
         argv.extend(["-svtav1-params", params])
     else:
@@ -857,11 +880,13 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             return source_changed_result()
                         if not await reference_unchanged():
                             return result("inconclusive", "reference_changed")
-                        # The explicitly opt-in H2/TF0 P3 trial took 33–36s per
-                        # measured four-second sample. Preserve the 30s default,
-                        # but keep this slow trial bounded within its full deadline.
+                        # Measured opt-in H2/TF0 samples take 33–42s at P3
+                        # and about 75s at P2. Keep the default 30s limit and
+                        # each slower trial bounded by its own full deadline.
                         candidate_options = {}
-                        if quality_first and recipe.get("quality_first_native720_h264_ref28") is True:
+                        if quality_first and recipe.get("quality_first_native720_h264_ref26") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref28") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF28_SAMPLE_TIMEOUT_SECONDS
                         _, cand_time = await _run_bounded(av1_cmd, runner,
                                                           floor=max(512, (floor or 0) // _MIB),
@@ -1101,7 +1126,7 @@ def format_av1_adaptive_preview(report):
         trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"
         if recipe.get("av1_qpc") is not None:
             trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
-        if recipe.get("quality_first_native720_h264_ref28") is True:
+        if _native720_h264_quality_trial(recipe):
             trial += ", hierarchy 2, temporal-filter strength 0"
         ref = recipe.get("reference_crf", 26)
         if ref == 28:

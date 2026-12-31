@@ -279,6 +279,9 @@ async def schedule_retry(qid, reason, *, scope="job", include_batches=False):
             return False
         if not await before.persist(save2db_queue_and_batches if include_batches else save2db):
             raise RuntimeError("Database refused retry")
+        from bot.utils.operations_audit import record
+
+        record("auto_recovery")
         return True
 
 

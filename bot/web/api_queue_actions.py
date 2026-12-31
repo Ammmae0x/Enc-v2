@@ -197,17 +197,18 @@ async def queue_action(action, data):
             reconcile_prefetch_with_queue(facade._bot.queue)
             return None
         if action == "drain":
-            if "maintenance" not in facade._bot.paused:
-                facade._bot.draining = True
-                owners = str(facade.conf.OWNER or "").split()
-                facade._bot.drain_owner = int(owners[0]) if owners else 0
+            from bot.utils.drain_state import set_drain
+
+            owners = str(facade.conf.OWNER or "").split()
+            set_drain(True, owner=int(owners[0]) if owners else 0)
             return None
         if action == "resume":
+            from bot.utils.drain_state import set_drain
+
             entime.stop_timer()
-            facade._bot.draining = False
-            facade._bot.drain_owner = None
+            set_drain(False)
             facade._bot.pause_after_current = False
-            facade._bot.paused[:] = [p for p in facade._bot.paused if p not in (0, "maintenance")]
+            facade._bot.paused[:] = [p for p in facade._bot.paused if p != 0]
             return None
         jobs = facade._bot.queue
         key = next((k for k in jobs if facade.identity(k) == data.get("id")), None)

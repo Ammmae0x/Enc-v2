@@ -622,6 +622,7 @@ tbody tr:hover{background:var(--row-hover)}
 .quick-nav-result .pill{flex:none}
 .quick-nav-result:hover,.quick-nav-result:focus-visible{background:var(--accent-dim);border-color:var(--accent-border)}
 .quick-nav-result:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+[data-queue-job]:focus{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:680px){.quick-nav-trigger{min-height:44px}.quick-nav-trigger kbd,.quick-nav-hint{display:none}.quick-nav-dialog{width:min(96vw,540px)}}
 
 /* Browser-local workspace appearance options, separate from server settings. */

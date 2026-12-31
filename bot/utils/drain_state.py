@@ -11,6 +11,9 @@ def drain_status():
 
 def set_drain(enabled, *, owner=None):
     """Arm or release maintenance without changing other pause reasons."""
+    from bot.utils.operations_audit import record
+
+    before = drain_status()
     if enabled:
         if drain_status() != "drained":
             _bot.draining = True
@@ -20,7 +23,10 @@ def set_drain(enabled, *, owner=None):
         _bot.draining = False
         _bot.drain_owner = None
         _bot.paused[:] = [reason for reason in _bot.paused if reason != "maintenance"]
-    return drain_status()
+    state = drain_status()
+    if state != before:
+        record("drain_on" if enabled else "drain_off")
+    return state
 
 
 def drain_message(status):

@@ -92,6 +92,10 @@ class Reviews:
                     n, _, _ = await media_tools._requeue_failed_jobs(
                         only_transient=True, selected=selected, revision=revision
                     )
+                    if n:
+                        from bot.utils.operations_audit import record
+
+                        record("bulk_queue_edit", count=n)
                 else:
                     ok, _, n = await queue_bulk._execute_bulk_queue_action(
                         op,

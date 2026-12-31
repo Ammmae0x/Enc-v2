@@ -604,6 +604,8 @@ def change_workflow_profiles(action, *, name=None, profiles=None):
 
 
 def apply_profile(name, path=None):
+    from bot.utils.operations_audit import record
+
     custom = getattr(_bot, "workflow_profiles", {}).get(name)
     if custom is not None:
         from bot.utils.preset_utils import get_preset
@@ -620,6 +622,7 @@ def apply_profile(name, path=None):
             for key in custom:
                 update_runtime_setting(key, settings_before[key], persist=False)
             raise
+        record("profile_applied")
         return
     if name not in intel_settings.PROFILES:
         raise ValueError("Available profiles: " + ", ".join(intel_settings.PROFILES))
@@ -638,6 +641,7 @@ def apply_profile(name, path=None):
         for key, value in before.items():
             setattr(_bot, key, value)
         raise
+    record("profile_applied")
 
 
 def intel_nav():
@@ -1009,7 +1013,10 @@ async def settings_cmd(event, args, client=None):
             if sub == "profile" or (sub == "reset" and key == "intel"):
                 name = key if sub == "profile" else "safe_default"
                 from bot.utils.backup_utils import change_config
-                await change_config("settings", apply_profile, name)
+                from bot.utils.operations_audit import actor_scope
+
+                with actor_scope(event.sender_id, "owner"):
+                    await change_config("settings", apply_profile, name)
                 return await event.reply(f"Applied {name}.")
             if key not in ALLOWLISTED_SETTING_KEYS or (sub == "set" and len(pair) != 2):
                 raise ValueError("Use /settings set KEY VALUE or /settings reset KEY")
@@ -1399,7 +1406,10 @@ async def handle_settings_callback(client, query):
 
         return await queue_edit_callback(query, data)
     from bot.utils.backup_utils import change_config
-    toast, html, btns = await change_config("settings", handle_settings_callback_action, data)
+    from bot.utils.operations_audit import actor_scope
+
+    with actor_scope(user_id, "owner"):
+        toast, html, btns = await change_config("settings", handle_settings_callback_action, data)
     await safe_callback_answer(query, toast)
     if html is not None:
         await edit_message(
@@ -1465,7 +1475,10 @@ async def profile_cmd(event, args, client=None):
                     value = (await reply.download_media(bytes)).decode("utf-8")
             await change_config("settings", change_workflow_profiles, action, profiles=json.loads(value))
         else:
-            await change_config("settings", apply_profile, value if action == "apply" else action)
+            from bot.utils.operations_audit import actor_scope
+
+            with actor_scope(event.sender_id, "owner"):
+                await change_config("settings", apply_profile, value if action == "apply" else action)
     except (ValueError, TypeError, KeyError) as exc:
         return await event.reply(str(exc))
     return await event.reply("Workflow profiles updated.")

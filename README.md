@@ -168,6 +168,7 @@ dashboard - Open the Enc-v2 Telegram Mini App dashboard
 profile - Save, switch, import or export workflow profiles
 qedit - Edit pending jobs with inline controls
 wrapped - Generate weekly or monthly Wrapped visual report card
+backup - Export or review a configuration backup
 settings - Open interactive live settings panel and JSON sync
 preset - Switch, save, or delete named encoding presets
 autorule - Manage declarative auto-routing rules for media

@@ -130,6 +130,53 @@ function nsfwRuntimeTestControls() {
  }
  return box;
 }
+function openConfigBackup() {
+ const dialog = studio("Configuration backup");
+ const upload = el("input"), diff = el("section");
+ upload.type = "file";
+ upload.accept = ".json,application/json";
+ const exportButton = btn("Download configuration", async () => {
+  const response = await fetch("/api/settings/backup");
+  if (response.status === 401) { location.replace("/login"); return; }
+  if (!response.ok) throw new Error("Configuration export failed.");
+  const excluded = Number(response.headers.get("X-Backup-Excluded")) || 0;
+  const url = URL.createObjectURL(await response.blob());
+  const link = el("a");
+  link.href = url; link.download = "enc-v2-config.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (excluded) toast(`Downloaded configuration · ${excluded} non-portable entries excluded`, "warn");
+ }, "btn sm");
+ upload.addEventListener("change", () => diff.replaceChildren());
+ const preview = btn("Preview restore", async () => {
+  const selected = upload.files[0];
+  if (!selected || selected.size > 256 * 1024) throw new Error("Choose a configuration JSON file up to 256 KiB.");
+  const backup = JSON.parse(await selected.text());
+  const result = await req("/api/settings/restore", {backup});
+  if (!dialog.open || upload.files[0] !== selected) return;
+  const groups = Object.entries(result.diff).map(([status, paths]) => {
+   const group = el("details", "card");
+   group.open = status === "added" || status === "changed" || status === "removed";
+   const list = el("ul");
+   for (const parts of paths) list.append(el("li", "mono", parts.join(" / ")));
+   group.append(el("summary", "", `${titleCase(status)} (${paths.length})`), list);
+   return group;
+  });
+  diff.replaceChildren(...groups, btn("Apply reviewed configuration", async () => {
+   if (!await confirmDialog({
+    title: "Restore reviewed configuration?",
+    body: "Applies the changes shown in the preview.", confirmText: "Restore",
+   })) return;
+   await req("/api/settings/restore", {backup, review: result.review});
+   S.pending = {};
+   dialog.close();
+   toast("Configuration restored", "ok");
+   await refresh(false, true);
+  }, "btn sm primary"));
+ }, "btn sm primary");
+ dialog.append(exportButton, field("Configuration JSON", upload), preview, diff);
+}
+
 function renderSettings(d, focusCategory = null) {
  latestSettingsData = d;
  $("view-actions").replaceChildren(
@@ -403,6 +450,8 @@ function renderSettings(d, focusCategory = null) {
  syncProfileVisibility();
  drawFields(); drawUnsaved();
  const root = $("view-root");
+ const backup = d.config_backup ? btn("Configuration backup", openConfigBackup, "btn sm") : null;
+ if (backup) bar.append(backup);
  root.replaceChildren(tabs, bar, profHost, fHost, uHost);
  if (focusCategory) categoryButtons.get(focusCategory)?.focus?.({ preventScroll: true });
  if (S.settingsBusy) {

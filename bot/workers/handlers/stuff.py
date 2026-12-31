@@ -70,7 +70,10 @@ async def drain_cmd(event, args, client):
         return await event.delete()
     action = str(args or "").strip().lower()
     if action in ("on", "off"):
-        state = set_drain(action == "on", owner=event.sender_id)
+        from bot.utils.operations_audit import actor_scope
+
+        with actor_scope(event.sender_id, "owner"):
+            state = set_drain(action == "on", owner=event.sender_id)
     elif action in ("", "status"):
         state = drain_status()
     else:

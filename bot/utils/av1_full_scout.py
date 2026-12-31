@@ -80,14 +80,20 @@ def full_scout_decision(reference_text, candidate_text, fps):
     reference = parse_full_scout_stats(reference_text, fps)
     candidate = parse_full_scout_stats(candidate_text, fps)
     worst = {}
+    mean = {}
+    negative = {}
     weak = 0
     for key in FULL_METRICS:
         deltas = [b[key] - a[key] for a, b in zip(reference, candidate)]
         if not all(math.isfinite(d) for d in deltas):
             raise ValueError("Unqualified full fidelity delta")
-        worst[key] = min(sum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps))
+        windows = [sum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps)]
+        worst[key] = min(windows)
+        mean[key] = sum(deltas) / len(deltas)
+        negative[key] = sum(value < 0 for value in windows)
         if key == "vmaf":
             weak = sum(d < -2.0 for d in deltas)
     ok = weak == 0 and all(v >= 0 for v in worst.values())
     return {"status": "full_sample_passed" if ok else "rejected",
-            "weak_frames": weak, "worst_second_delta": worst}
+            "weak_frames": weak, "worst_second_delta": worst,
+            "mean_delta": mean, "negative_second_windows": negative}

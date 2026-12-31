@@ -555,28 +555,53 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     # or its admission probe raced a change to the original.
                     if not await source_unchanged():
                         return source_changed_result()
+                    # Qualify the reference before spending memory on AV1.
+                    # Its scratch file is reused for the bounded first-window
+                    # retry only while its local identity remains unchanged.
+                    ref_identity = await file_io(_source_identity, ref)
+                    ref_size = ref_identity[2]
+                    if ref_size <= 0:
+                        return result("inconclusive", "empty_sample")
+                    rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+
+                    async def reference_unchanged():
+                        try:
+                            return await file_io(_source_identity, ref) == ref_identity
+                        except OSError:
+                            return False
+
+                    if not await source_unchanged():
+                        return source_changed_result()
+                    if not await reference_unchanged():
+                        return result("inconclusive", "reference_changed")
+                    if (source_pts != ref_pts or _shape(rp) != expected_shape
+                            or (expected_shape == (406, 720) and not portrait_aspect_verified(rp))):
+                        return result("inconclusive", "sample_alignment")
+                    if recipe.get("verified_h264_stage") and not measured_stage_metadata(
+                            rp, "left", dims=expected_shape, codec="hevc"):
+                        return result("inconclusive", "stage_verification")
                     size_retry = None
                     while True:
                         av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
                         if not await source_unchanged():
                             return source_changed_result()
+                        if not await reference_unchanged():
+                            return result("inconclusive", "reference_changed")
                         _, cand_time = await _run_bounded(av1_cmd, runner,
                                                           floor=max(512, (floor or 0) // _MIB))
-                        rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                         cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
                         if not await source_unchanged():
                             return source_changed_result()
-                        if (source_pts != ref_pts or source_pts != cand_pts
-                                or (expected_shape == (406, 720) and not all(
-                                    portrait_aspect_verified(p) for p in (rp, cp)))):
+                        if not await reference_unchanged():
+                            return result("inconclusive", "reference_changed")
+                        if (source_pts != cand_pts
+                                or (expected_shape == (406, 720) and not portrait_aspect_verified(cp))):
                             return result("inconclusive", "sample_alignment")
-                        if recipe.get("verified_h264_stage") and (
-                                not measured_stage_metadata(rp, "left", dims=expected_shape, codec="hevc")
-                                or not measured_stage_metadata(cp, None, dims=expected_shape, codec="av1")):
+                        if recipe.get("verified_h264_stage") and not measured_stage_metadata(
+                                cp, None, dims=expected_shape, codec="av1"):
                             return result("inconclusive", "stage_verification")
-                        ref_size = (await file_io(ref.stat)).st_size
                         cand_size = (await file_io(cand.stat)).st_size
-                        if min(ref_size, cand_size) <= 0:
+                        if cand_size <= 0:
                             return result("inconclusive", "empty_sample")
                         # Only the first verified long portrait sample may retry
                         # a measured higher-CRF recipe after a definite size loss.
@@ -609,16 +634,27 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return result("rejected", "sample_speed")
                     if rejected := unprofitable(duration):
                         return rejected
-                    verdict = await run_shared_psnr_scout(
-                        src, ref, cand, work_dir=scratch, source_profile=sp,
-                        reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
-                        source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
-                        prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
-                        source_window_offset=direct_offset,
-                        **({"verified_h264_stage": True} if recipe.get("verified_h264_stage") else {}),
-                    )
+                    try:
+                        verdict = await run_shared_psnr_scout(
+                            src, ref, cand, work_dir=scratch, source_profile=sp,
+                            reference_profile=rp, candidate_profile=cp, fps=recipe["fps"],
+                            source_pts=source_pts, reference_pts=ref_pts, candidate_pts=cand_pts, runner=runner,
+                            prefiltered=recipe["prefiltered"], cadence_rate=recipe["cadence_rate"],
+                            source_window_offset=direct_offset,
+                            **({"verified_h264_stage": True} if recipe.get("verified_h264_stage") else {}),
+                        )
+                    except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+                        if not await source_unchanged():
+                            return source_changed_result()
+                        if not await reference_unchanged():
+                            findings.pop()
+                            return result("inconclusive", "reference_changed")
+                        raise
                     if not await source_unchanged():
                         return source_changed_result()
+                    if not await reference_unchanged():
+                        findings.pop()
+                        return result("inconclusive", "reference_changed")
                     row["scout"] = verdict
                     if verdict["status"] == "rejected":
                         return result("rejected", "local_psnr")
@@ -634,14 +670,20 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         try:
                             full_result = await _full_quality_window(
                                 src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
-                        except ProbeHeadroomError:
-                            raise
-                        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
+                        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
                             if not await source_unchanged():
                                 return source_changed_result()
+                            if not await reference_unchanged():
+                                findings.pop()
+                                return result("inconclusive", "reference_changed")
+                            if isinstance(exc, ProbeHeadroomError):
+                                raise
                             return result("inconclusive", "full_quality_unavailable")
                         if not await source_unchanged():
                             return source_changed_result()
+                        if not await reference_unchanged():
+                            findings.pop()
+                            return result("inconclusive", "reference_changed")
                         row["full_quality"] = full_result
                         if full_result["status"] != "full_sample_passed":
                             return result("rejected", "local_full_quality")
@@ -685,6 +727,7 @@ def format_av1_adaptive_preview(report):
         "sample_alignment": "Sample timestamps could not be matched.",
         "stage_verification": "Lossless stage pixels, timestamps or metadata could not be verified.",
         "source_changed": "The local source changed during preview; measurements discarded.",
+        "reference_changed": "The temporary reference changed; affected window evidence discarded.",
         "empty_sample": "A disposable sample was empty.",
         "sample_size": "At least one AV1 sample was larger than the reference.",
         "sample_speed": "At least one AV1 sample was slower than the reference.",

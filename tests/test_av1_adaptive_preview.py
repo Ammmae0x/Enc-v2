@@ -1945,11 +1945,16 @@ def test_native720_hevc8_direct_path_is_exact_recipe_and_source(full, fault):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("full", [False, True])
 @pytest.mark.parametrize("direct_fails", [False, True])
-async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path, full, direct_fails):
+@pytest.mark.parametrize("bt709", [False, True])
+async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path, full, direct_fails, bt709):
     source_path = tmp_path / "input.mkv"
     source_path.write_bytes(b"neutral")
     work = tmp_path / "work"
     source = _native720_hevc8_integer30()
+    if bt709:
+        tags = {k: "bt709" for k in ("color_space", "color_transfer", "color_primaries")}
+        source.update(tags)
+        source["video_streams"][0].update(tags)
     monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
     monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
     monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
@@ -2087,3 +2092,22 @@ async def test_reference28_scope_fails_closed_before_media_process(monkeypatch, 
     assert report["reason"] == ("unsupported_reference" if fault == "bad_reference" else "reference_scope")
     assert not report["findings"] and not work.exists()
     bounded.assert_not_awaited()
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_native720_hevc8_full_bt709_direct_is_limited_to_reference26(full):
+    source = _native720_hevc8_integer30()
+    raw = source["video_streams"][0]
+    tags = {k: "bt709" for k in ("color_space", "color_transfer", "color_primaries")}
+    raw.update(tags)
+    source.update(tags)
+    recipe = preview.preview_recipe(source)
+    assert preview._direct_preview_source(source, recipe, 0, 60, full=full)
+    assert not preview._direct_preview_source(source, dict(recipe, reference_crf=28), 0, 60, full=full)
+    assert not preview._reference_28_source_qualified(source, recipe, 0)
+    for key in tags:
+        value = raw.pop(key)
+        assert not preview._direct_preview_source(source, recipe, 0, 60, full=full)
+        raw[key] = value
+    source["color_primaries"] = "bt2020"
+    assert not preview._direct_preview_source(source, recipe, 0, 60, full=full)

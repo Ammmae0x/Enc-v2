@@ -2400,8 +2400,9 @@ def test_motion_retry_declines_other_quality_first_recipes(changes):
     ("stage_changed", 3, None),
     ("normal_recipe", 2, "full_sample_passed"),
 ])
+@pytest.mark.parametrize(("native_flag", "fps"), [("quality_first_native480", 24), ("quality_first_native720", 30)])
 async def test_exact_native480_quality_first_requires_original_detail_gate(
-    monkeypatch, tmp_path, fault, expected_calls, expected_status,
+    monkeypatch, tmp_path, fault, expected_calls, expected_status, native_flag, fps,
 ):
     source = tmp_path / "source.mkv"
     source.write_bytes(b"neutral lossless stage")
@@ -2416,7 +2417,7 @@ async def test_exact_native480_quality_first_requires_original_detail_gate(
         assert ("hqdn3d" not in graph) is is_original
         assert ("name=cambi" in graph) is is_original
         frames = []
-        for i in range(96):
+        for i in range(4 * fps):
             metrics = {"vmaf": 95.0, "float_ssim": .99, "psnr_y": 40.,
                        "psnr_cb": 40., "psnr_cr": 40.}
             if ("candidate" in stats_name and i == 0
@@ -2441,8 +2442,8 @@ async def test_exact_native480_quality_first_requires_original_detail_gate(
         return "", 1.0
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    recipe = {"prefiltered": False, "fps": 24,
-              "quality_first_native480": fault != "normal_recipe"}
+    recipe = {"prefiltered": False, "fps": fps,
+              native_flag: fault != "normal_recipe"}
     if expected_status is None:
         with pytest.raises(ValueError):
             await preview._full_quality_window(source, "reference", "candidate", tmp_path,
@@ -2554,3 +2555,88 @@ def test_quality_first_malformed_tail_examples_not_displayed(bad):
     text = preview.format_av1_adaptive_preview(report)
     assert "1 weak VMAF frames" in text
     assert "weakest local decoded frames" not in text and "negative local 1s blocks" not in text
+
+@pytest.mark.parametrize("fault", [None, "unknown_tags", "partial_tags", "reference28", "rate", "short", "recipe"])
+def test_quality_first_native720_proposal_is_source_and_reference_scoped(fault):
+    source = _native720_hevc8_integer30()
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    if fault != "unknown_tags":
+        if fault == "partial_tags":
+            tags.pop("color_primaries")
+        source.update(tags)
+        source["video_streams"][0].update(tags)
+    recipe = preview.preview_recipe(source)
+    if fault == "reference28":
+        recipe = dict(recipe, reference_crf=28)
+    if fault == "recipe":
+        recipe = dict(recipe, av1_crf=39)
+    duration = 44 if fault == "short" else 60
+    if fault == "rate":
+        source["avg_frame_rate"] = "30000/1001"
+    got = preview._quality_first_native720_proposal(source, recipe, duration, 0)
+    if fault is None:
+        assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (5, 35, 1, 3)
+        assert got["quality_first_native720"] is True
+        assert not preview._direct_preview_source(source, got, 0, duration, full=True)
+        assert recipe["av1_crf"] == 38
+    else:
+        assert got is recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("banding_failure", [False, True])
+async def test_quality_first_native720_stages_original_and_preserves_full_gate(monkeypatch, tmp_path, banding_failure):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    source = _native720_hevc8_integer30()
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    source.update(tags)
+    source["video_streams"][0].update(tags)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    launched = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        launched.append((path.name, argv))
+        path.write_bytes(b"x" * (9 if path.name == "candidate.mkv" else 10))
+        return "", 3.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        assert Path(path) != source_path
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    async def full_gate(_source, _ref, _cand, _scratch, recipe, _runner, *, window_offset=None):
+        assert window_offset is None
+        assert recipe["quality_first_native720"] and not recipe["prefiltered"]
+        if banding_failure:
+            return {"status": "rejected", "weak_frames": 0,
+                    "original_detail": {"status": "rejected", "five_metric_status": "full_sample_passed",
+                                        "banding": {"status": "rejected"}}}
+        return {"status": "full_sample_passed", "weak_frames": 0}
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full_scout = AsyncMock(side_effect=full_gate)
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    result = await preview.run_av1_adaptive_preview(
+        source_path, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        quality_first=True,
+    )
+    assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
+    assert result["recipe"]["av1_crf"] == 35
+    candidates = [argv for name, argv in launched if name == "candidate.mkv"]
+    count = 1 if banding_failure else 3
+    assert len(candidates) == count == scout.await_count == full_scout.await_count
+    assert sum(name == "source.mkv" for name, _ in launched) == count
+    for argv in candidates:
+        assert argv[argv.index("-preset") + 1] == "5"
+        assert argv[argv.index("-svtav1-params") + 1] == "crf=35:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3"
+    assert all(not row["direct_source"] for row in result["findings"])
+    assert "Native 720p BT.709 trial requires" in preview.format_av1_adaptive_preview(result)
+    assert not list(workspace.iterdir())

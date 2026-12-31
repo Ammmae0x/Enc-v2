@@ -1,0 +1,28 @@
+[
+  {
+    "recipe": "AV1-P4-Q37-T1-QPC3-h4-off",
+    "reference": "x265-Q28-standard",
+    "weak_frame": 465,
+    "vmaf_delta": -3.9891369999999995,
+    "crop_box": [
+      880,
+      560,
+      1045,
+      640
+    ],
+    "tile_candidate_minus_reference_rgb_absolute_error_sum": 3.3998484848484836
+  },
+  {
+    "recipe": "AV1-P4-Q34.5-T1-QPC3-h3-off",
+    "reference": "x265-Q26-standard",
+    "weak_frame": 460,
+    "vmaf_delta": -3.0021830000000023,
+    "crop_box": [
+      770,
+      520,
+      935,
+      600
+    ],
+    "tile_candidate_minus_reference_rgb_absolute_error_sum": 7.131287878787873
+  }
+]

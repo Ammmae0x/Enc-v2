@@ -609,6 +609,7 @@ async def trim_cmd(event, args, client):
     Usage:
       /trim <start> <end> [-enc] [-q <crf>]   e.g. /trim 01:24 03:50
       /trim -ch <N> [-enc]                    extract 1-based chapter N
+      /trim detect [source]                   suggest black/silent edge trim points
       /trim -chapters                         list available chapters & times
     """
     from . import media_tools as facade
@@ -617,12 +618,14 @@ async def trim_cmd(event, args, client):
     if not facade.user_is_allowed(sender_id):
         return await facade.try_delete(event)
 
+    tokens = facade._tokenize_cli(args)
+    detect = bool(tokens and tokens[0].lower() == "detect")
     try:
-        opts, pos = facade.parse_trim_args(args)
+        opts, pos = (None, tokens[1:]) if detect else facade.parse_trim_args(args)
     except ValueError as err:
         return await facade.reply_message(event, f"`Invalid argument: {err}`")
 
-    if not opts.list_chapters and opts.chapter is None and (opts.start_s is None or opts.end_s is None):
+    if not detect and not opts.list_chapters and opts.chapter is None and (opts.start_s is None or opts.end_s is None):
         return await facade.reply_message(event, f"`{facade.trim_cmd.__doc__}`")
 
     work_dir = facade.os.path.join("temp", f"trim_{facade.uuid.uuid4().hex[:10]}")
@@ -636,8 +639,17 @@ async def trim_cmd(event, args, client):
             return
 
         meta = await facade.probe_media_details(src)
-        chapters = meta["chapters"]
         duration = meta["duration"]
+        if detect:
+            from bot.utils.media_sampling import detect_trim_range
+
+            ranges = await detect_trim_range(src, duration, has_audio=bool(meta["has_audio"]))
+            lines = ["Suggested trim ranges"] if ranges else ["No edge boundaries found in the sampled windows."]
+            for name, (start, end) in ranges.items():
+                lines.append(f"{name.title()} · `/trim {start:.3f} {end:.3f} -enc`")
+            return await facade.edit_message(status_msg, "\n".join(lines), force=True, min_interval=0.0)
+
+        chapters = meta["chapters"]
 
         if opts.list_chapters:
             if not chapters:
@@ -735,8 +747,11 @@ async def trim_cmd(event, args, client):
         else:
             await facade.edit_message(status_msg, "`Trim upload cancelled.`", force=True, min_interval=0.0)
     except Exception as exc:
-        await facade.logger(exc)
-        await facade.edit_message(status_msg, f"`Trim failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+        if detect:
+            await facade.edit_message(status_msg, "Trim detection could not complete.", force=True, min_interval=0.0)
+        else:
+            await facade.logger(exc)
+            await facade.edit_message(status_msg, f"`Trim failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
     finally:
         if download_obj:
             try:

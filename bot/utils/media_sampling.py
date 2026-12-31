@@ -242,6 +242,56 @@ async def edges(src, d, max_pct=15):
     return tuple(values) if sum(values) <= d * max_pct / 100 else (0, 0)
 
 
+def parse_trim_edges(log, length, *, tail):
+    """Report only measured boundaries touching the outer edge of the sample."""
+    black = re.findall(r"black_start:([\d.]+)\s+black_end:([\d.]+)", log)
+    silence = re.findall(r"silence_(start|end):\s*([\d.]+)", log)
+    audio = []
+    start = None
+    for marker, value in silence:
+        if marker == "start":
+            start = float(value)
+        elif start is not None:
+            audio.append((start, float(value)))
+            start = None
+
+    boundaries = {}
+    for name, intervals in (("black", black), ("silence", audio)):
+        for raw_start, raw_end in intervals:
+            start, end = float(raw_start), float(raw_end)
+            if not 0 <= start < end <= length + 0.15:
+                continue
+            if tail and end >= length - 0.15 and start > 0.05:
+                boundaries[name] = start
+            elif not tail and start <= 0.05 and end < length - 0.15:
+                boundaries[name] = end
+    return boundaries
+
+
+async def detect_trim_range(path, duration, *, has_audio):
+    """Probe two small, sequential windows and return absolute edit points."""
+    if not math.isfinite(duration) or duration < 2:
+        return {}
+    if not await file_io(os.path.isfile, path):
+        raise ValueError("Trim detection requires a local media file")
+    length = min(20.0, duration / 2)
+    detected = {}
+    for tail, seek in ((False, 0.0), (True, duration - length)):
+        audio = (
+            ["-map", "0:a:0", "-af", "silencedetect=n=-50dB:d=0.75"] if has_audio else ["-an"]
+        )
+        log = await run(
+            "-ss", f"{seek:.3f}", "-i", path, "-map", "0:V:0", *audio,
+            "-sn", "-dn", "-t", f"{length:.3f}",
+            "-vf", "scale=320:180,blackdetect=d=0.75:pix_th=0.06:pic_th=0.99",
+            "-threads", 1, "-f", "null", "-", timeout=12,
+        )
+        for name, timestamp in parse_trim_edges(log, length, tail=tail).items():
+            start, end = detected.get(name, (0.0, duration))
+            detected[name] = (start, seek + timestamp) if tail else (timestamp, end)
+    return detected
+
+
 def display_frame_scale(max_width: int, max_height: int, *, allow_upscale: bool = False) -> str:
     """Fit square-pixel stills to the video's display ratio, within the size bound."""
     max_width, max_height = (max(2, int(size) // 2 * 2) for size in (max_width, max_height))

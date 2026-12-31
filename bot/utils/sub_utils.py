@@ -610,13 +610,32 @@ def strip_subtitle_maps_and_codecs(
     return cleaned
 
 
-def build_text_sub_filter(sub_path: str, fonts_dir: str | None = None) -> str:
-    """Build `subtitles=filename=<escaped_path>:fontsdir=<escaped_fonts_dir>` filter expression."""
-    esc_sub = escape_ffmpeg_sub_path(sub_path)
+SUB_BURN_STYLES = {
+    "clean": "FontSize=22,Outline=2,Shadow=0,MarginV=20",
+    "cinema": "FontSize=24,Outline=2,Shadow=1,MarginV=34",
+    "high_contrast": "FontSize=26,Outline=3,Shadow=2,MarginV=24",
+}
+
+
+def build_text_sub_filter(
+    sub_path: str, fonts_dir: str | None = None, *, style="original", delay_ms=0,
+) -> str:
+    """Apply text styling and offset the subtitle clock while preserving video PTS."""
+    expression = f"subtitles=filename={escape_ffmpeg_sub_path(sub_path)}"
     if fonts_dir:
-        esc_fonts = escape_ffmpeg_sub_path(fonts_dir)
-        return f"subtitles=filename={esc_sub}:fontsdir={esc_fonts}"
-    return f"subtitles=filename={esc_sub}"
+        expression += f":fontsdir={escape_ffmpeg_sub_path(fonts_dir)}"
+    if style in SUB_BURN_STYLES:
+        expression += f":force_style='{SUB_BURN_STYLES[style]}'"
+    if delay_ms:
+        from bot.utils.intel_settings import validate
+
+        offset = validate("sub_delay_ms", delay_ms) / 1000
+        # Round both conversions to the same frame timebase so they cancel.
+        expression = (
+            f"setpts=PTS-round({offset:.3f}/TB),{expression},"
+            f"setpts=PTS+round({offset:.3f}/TB)"
+        )
+    return expression
 
 
 def _inject_bitmap_sub_overlay(
@@ -735,6 +754,8 @@ def inject_hardsub_into_ffmpeg_cmd(
     sub_path: str | None = None,
     fonts_dir: str | None = None,
     bitmap_sub_rel_idx: int | None = None,
+    style: str = "original",
+    delay_ms: int = 0,
     video_stream_indices: Any | None = None,
     subtitle_stream_indices: Any | None = None,
 ) -> tuple[Any, str | None]:
@@ -777,7 +798,7 @@ def inject_hardsub_into_ffmpeg_cmd(
     else:
         from bot.utils.video_filters import inject_vf_filter
 
-        flt = build_text_sub_filter(str(sub_path), fonts_dir=fonts_dir)
+        flt = build_text_sub_filter(str(sub_path), fonts_dir=fonts_dir, style=style, delay_ms=delay_ms)
         rewritten = inject_vf_filter(
             tokens, flt, before_scale=False, video_stream_indices=video_stream_indices
         )
@@ -989,11 +1010,15 @@ async def run_standalone_hardsub(
 
         base_argv, _ = maybe_apply_hdr_tonemap(base_argv, meta if isinstance(meta, dict) else None, hdr_mode="auto")
 
+        from bot.utils.intel_settings import get_runtime_flag
+
         final_argv, applied_note = inject_hardsub_into_ffmpeg_cmd(
             base_argv,
             sub_path=sub_path,
             fonts_dir=fonts_dir,
             bitmap_sub_rel_idx=bitmap_idx,
+            style=get_runtime_flag("sub_burn_style"),
+            delay_ms=get_runtime_flag("sub_delay_ms"),
             video_stream_indices=_vid_indices or None,
             subtitle_stream_indices=_sub_indices or None,
         )

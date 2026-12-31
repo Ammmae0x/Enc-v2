@@ -77,7 +77,9 @@ async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
     if ctx.policies.get("smart_skip_efficient") or ctx.policies.get("auto_content_tune"):
         from bot.utils import content_profiler
 
-        constrained = bool(uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note
+        from bot.utils.intel_settings import studio_output_policy
+
+        constrained = bool(studio_output_policy(ctx.policies) or uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note
                            or ctx.watermark_note or ctx.autocrop_note or ctx.hardsub_note)
         try:
             cmd = await content_profiler.apply(ctx, cmd, constrained=constrained)
@@ -361,7 +363,10 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
 
     # 2. Opt-in preprocess studio + media studio audio/subtitle hygiene
     wf_pp = (ctx.decisions or {}).get("workflow_preprocess")
-    if (preprocess_studio.is_enabled() or isinstance(wf_pp, dict)) and not ctx.smart_remuxed and isinstance(cmd, list):
+    stereo_mode = ctx.policies.get("audio_stereo_downmix_mode", "off")
+    loudness_mode = ctx.policies.get("audio_loudness_mode", "off")
+    if (preprocess_studio.is_enabled() or isinstance(wf_pp, dict) or stereo_mode != "off"
+            or loudness_mode != "off") and not ctx.smart_remuxed and isinstance(cmd, list):
         try:
             if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
                 ctx._src_meta = await tc.probe_media_details(ctx.dl)
@@ -394,6 +399,8 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                 auto_deinterlace=bool(wf_overrides.get("auto_deinterlace", pol.get("auto_deinterlace", False))),
                 interlaced_detected=bool(ctx.decisions.get("interlaced", meta.get("interlaced", False))),
                 loudness_profile=loudness,
+                stereo_mode=stereo_mode,
+                loudness_mode="off" if ctx.loudnorm_note else loudness_mode,
                 dialogue_boost_downmix=downmix,
                 audio_streams=audio_streams,
                 subtitle_streams=subtitle_streams,

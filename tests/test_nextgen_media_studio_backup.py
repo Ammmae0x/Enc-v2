@@ -1208,7 +1208,18 @@ async def test_media_tools_norm_hardsub_and_compare_handlers(tmp_path, monkeypat
         is_reply=True,
         get_reply_message=AsyncMock(return_value=SimpleNamespace(id=400)),
     )
+    from bot.utils import os_utils
+    from bot.workers.handlers import media_visuals
+
+    send_photo = AsyncMock()
+    monkeypatch.setattr(os_utils, "get_hd_photo_mode", lambda: "hd")
+    monkeypatch.setattr(media_visuals, "_send_chart_photo", send_photo)
     await media_tools.compare_cmd(ev_cmp, "", None)
+    send_photo.assert_awaited_once()
+    assert send_photo.await_args.args[1] == str(fake_png.with_name("cmp_hd.jpg"))
+    send_doc_mock.assert_not_called()
+
+    await media_tools.compare_cmd(ev_cmp, "--document", None)
     send_doc_mock.assert_awaited_once()
     assert send_doc_mock.await_args.args[2] == str(fake_png)
 

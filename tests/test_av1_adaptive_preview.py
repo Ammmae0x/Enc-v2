@@ -3057,13 +3057,15 @@ async def test_h264_ref26_p2_quality_first_does_not_change_default_preview(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ref_flag", ["quality_first_native720_h264_ref26", "quality_first_native720_h264_ref28"])
+@pytest.mark.parametrize("ref_flag", ["quality_first_native720_h264_ref26", "quality_first_native720_h264_ref28",
+                                      "quality_first_native720_h264_ref28_60"])
 @pytest.mark.parametrize("fault,calls,status", [(None, 4, "full_sample_passed"), ("filtered", 2, "rejected"),
                                                  ("original", 4, "rejected"), ("missing", 2, None)])
 async def test_h264_quality_first_dual_model_fail_closed(monkeypatch, tmp_path, ref_flag, fault, calls, status):
     source = tmp_path / "source.mkv"
     source.write_bytes(b"neutral stage")
     seen = []
+    fps = 60 if ref_flag.endswith("_60") else 30
 
     async def bounded(argv, _runner, **kwargs):
         graph = argv[argv.index("-filter_complex") + 1]
@@ -3074,7 +3076,7 @@ async def test_h264_quality_first_dual_model_fail_closed(monkeypatch, tmp_path, 
         original = "-original-vmaf.json" in stats_name
         assert ("name=cambi" in graph) is original
         frames = []
-        for i in range(120):
+        for i in range(4 * fps):
             metrics = {"vmaf": 95., "vmaf_v1": 95., "float_ssim": .99, "psnr_y": 40.,
                        "psnr_cb": 40., "psnr_cr": 40.}
             if original:
@@ -3089,7 +3091,7 @@ async def test_h264_quality_first_dual_model_fail_closed(monkeypatch, tmp_path, 
         return "", 1.0
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    recipe = {"prefiltered": False, "fps": 30, "quality_first_native720": True, ref_flag: True}
+    recipe = {"prefiltered": False, "fps": fps, "quality_first_native720": True, ref_flag: True}
     if status is None:
         with pytest.raises(ValueError):
             await preview._full_quality_window(source, "reference", "candidate", tmp_path, recipe, AsyncMock())
@@ -3120,3 +3122,174 @@ def test_h264_secondary_vmaf_rejection_is_visible_in_report():
     assert "both pinned VMAF models" in text
     assert "Filtered VMAF-v1: 1 weak" in text
     assert "#45 (-2.10 VMAF)" in text and "Report only" in text
+
+
+@pytest.mark.parametrize("fault", [None, "unknown_tags", "partial_tags", "reference26", "rate", "raw_rate",
+                                  "short", "recipe", "range", "chroma", "raw_codec", "attached", "multiple",
+                                  "aspect", "origin", "late", "prefiltered", "cadence", "contradictory_tags"])
+def test_quality_first_native720_h264_ref28_60_proposal_is_source_and_reference_scoped(fault):
+    source = _native720_hevc8_integer30()
+    raw = source["video_streams"][0]
+    source["vcodec"] = raw["codec_name"] = "h264"
+    source["fps"] = 60
+    source["r_frame_rate"] = source["avg_frame_rate"] = "60/1"
+    raw["r_frame_rate"] = raw["avg_frame_rate"] = "60/1"
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    if fault != "unknown_tags":
+        if fault == "partial_tags":
+            tags.pop("color_primaries")
+        source.update(tags)
+        raw.update(tags)
+    recipe = dict(preview.preview_recipe(source), reference_crf=28)
+    duration, start = 60, 0
+    if fault == "reference26":
+        recipe = dict(recipe, reference_crf=26)
+    elif fault == "recipe":
+        recipe = dict(recipe, av1_crf=41)
+    elif fault == "short":
+        duration = 44
+    elif fault == "late":
+        start = 1
+    elif fault == "origin":
+        source["format"]["start_time"] = "1.0"
+    elif fault == "rate":
+        source["avg_frame_rate"] = "60000/1001"
+    elif fault == "raw_rate":
+        raw["avg_frame_rate"] = "60000/1001"
+    elif fault == "range":
+        raw["color_range"] = "pc"
+    elif fault == "chroma":
+        raw["chroma_location"] = "center"
+    elif fault == "raw_codec":
+        raw["codec_name"] = "hevc"
+    elif fault == "attached":
+        raw["disposition"]["attached_pic"] = 1
+    elif fault == "multiple":
+        source["video_streams"].append(dict(raw))
+    elif fault == "aspect":
+        raw["sample_aspect_ratio"] = "4:3"
+    elif fault == "prefiltered":
+        recipe = dict(recipe, prefiltered=True)
+    elif fault == "cadence":
+        recipe = dict(recipe, cadence_rate=(60000, 1001))
+    elif fault == "contradictory_tags":
+        source["color_primaries"] = "bt2020"
+    got = preview._quality_first_native720_proposal(source, recipe, duration, start)
+    if fault is None:
+        assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (4, 41, 1, 3)
+        assert got["quality_first_native720"] is True
+        assert got["quality_first_native720_h264_ref28_60"] is True
+        assert got["av1_hierarchy"] == 2 and got["av1_tf_strength"] == 0
+        assert not preview._reference_28_source_qualified(source, recipe, start)
+        cmd = preview._encode_argv(Path("input.mkv"), Path("out.mkv"), got, av1=True)
+        params = cmd[cmd.index("-svtav1-params") + 1]
+        assert "hierarchical-levels=2" in params.split(":")
+        assert "tf-strength=0" in params.split(":")
+        assert preview._preview_budget_seconds(got, full=True, quality_first=True) == 420
+        assert preview._preview_budget_seconds(got, full=True, quality_first=False) == 120
+        default_cmd = preview._encode_argv(Path("input.mkv"), Path("out.mkv"), recipe, av1=True)
+        default_params = default_cmd[default_cmd.index("-svtav1-params") + 1]
+        assert "hierarchical-levels=4" in default_params.split(":")
+        assert "tf-strength=0" not in default_params.split(":")
+        assert not preview._direct_preview_source(source, got, start, duration, full=True)
+        assert recipe["av1_crf"] == 42
+    else:
+        assert got is recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("banding_failure", [False, True])
+async def test_quality_first_native720_h264_ref28_60_preserves_stage_and_full_gate(monkeypatch, tmp_path, banding_failure):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    source = _native720_hevc8_integer30()
+    source["vcodec"] = source["video_streams"][0]["codec_name"] = "h264"
+    source["fps"] = 60
+    source["r_frame_rate"] = source["avg_frame_rate"] = "60/1"
+    source["video_streams"][0]["r_frame_rate"] = source["video_streams"][0]["avg_frame_rate"] = "60/1"
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    source.update(tags)
+    source["video_streams"][0].update(tags)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    launched = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        launched.append((path.name, argv))
+        if path.name == "candidate.mkv":
+            assert _kwargs["timeout"] == 90
+        path.write_bytes(b"x" * (9 if path.name == "candidate.mkv" else 10))
+        return "", 3.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        assert Path(path) != source_path
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    async def full_gate(_source, _ref, _cand, _scratch, recipe, _runner, *, window_offset=None):
+        assert window_offset is None
+        assert recipe["quality_first_native720"] and not recipe["prefiltered"]
+        if banding_failure:
+            return {"status": "rejected", "weak_frames": 0,
+                    "original_detail": {"status": "rejected", "five_metric_status": "full_sample_passed",
+                                        "banding": {"status": "rejected"}}}
+        return {"status": "full_sample_passed", "weak_frames": 0}
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full_scout = AsyncMock(side_effect=full_gate)
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    result = await preview.run_av1_adaptive_preview(
+        source_path, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        quality_first=True, reference_crf=28,
+    )
+    assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
+    assert result["recipe"]["av1_crf"] == 41
+    assert result["recipe"]["quality_first_native720_h264_ref28_60"] is True
+    assert not result["recipe"].get("quality_first_native720_h264_ref28")
+    assert result["budget_seconds"] == 420
+    candidates = [argv for name, argv in launched if name == "candidate.mkv"]
+    count = 1 if banding_failure else 3
+    assert len(candidates) == count == scout.await_count == full_scout.await_count
+    assert sum(name == "source.mkv" for name, _ in launched) == count
+    for argv in candidates:
+        assert argv[argv.index("-preset") + 1] == "4"
+        assert argv[argv.index("-svtav1-params") + 1] == "crf=41:lp=1:lookahead=8:hierarchical-levels=2:tune=1:qp-scale-compress-strength=3:tf-strength=0"
+    assert all(not row["direct_source"] for row in result["findings"])
+    assert "Native 720p BT.709 trial requires" in preview.format_av1_adaptive_preview(result)
+    assert not list(workspace.iterdir())
+
+
+
+@pytest.mark.asyncio
+async def test_h264_ref28_60_quality_first_does_not_change_default_preview(monkeypatch, tmp_path):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    source = _native720_hevc8_integer30()
+    source["vcodec"] = source["video_streams"][0]["codec_name"] = "h264"
+    source["fps"] = 60
+    source["r_frame_rate"] = source["avg_frame_rate"] = "60/1"
+    source["video_streams"][0]["r_frame_rate"] = source["video_streams"][0]["avg_frame_rate"] = "60/1"
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    source.update(tags)
+    source["video_streams"][0].update(tags)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "preview_offsets", lambda _: [])
+    proposal = Mock(side_effect=AssertionError("default preview cannot select a quality-first recipe"))
+    monkeypatch.setattr(preview, "_quality_first_native720_proposal", proposal)
+    runner = AsyncMock()
+    report = await preview.run_av1_adaptive_preview(
+        source_path, tmp_path / "work", runner=runner, probe_profile=AsyncMock(return_value=source),
+        full=True, reference_crf=28,
+    )
+    assert report["reason"] == "reference_scope"
+    assert report["recipe"] is None
+    assert report["budget_seconds"] == 120
+    proposal.assert_not_called()
+    runner.assert_not_awaited()
+

@@ -125,6 +125,7 @@ def direct_source_shape(profile, fps):
     if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) not in (
         ((1280, 720), "hevc", "yuv420p10le", 24),
         ((854, 480), "hevc", "yuv420p10le", 24),
+        ((854, 480), "hevc", "yuv420p", 24),
         ((1280, 720), "h264", "yuv420p", 30),
         ((854, 480), "h264", "yuv420p", 24),
     ):

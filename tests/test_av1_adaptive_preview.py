@@ -174,15 +174,18 @@ async def test_unqualified_output_never_supplies_size_or_speed_evidence(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("args", "full", "reference", "path_args"), [
-    ("adaptive", False, 26, []),
-    ("adaptive --full", True, 26, []),
-    ("adaptive --reference 28", False, 28, []),
-    ('adaptive --reference 28 --full "neutral sample.mkv"', True, 28, ["neutral sample.mkv"]),
-    ("adaptive --full --reference 26", True, 26, []),
-    ("adaptive --reference 28 -- --neutral.mkv", False, 28, ["--neutral.mkv"]),
+@pytest.mark.parametrize(("args", "full", "reference", "quality_first", "path_args"), [
+    ("adaptive", False, 26, False, []),
+    ("adaptive --full", True, 26, False, []),
+    ("adaptive --reference 28", False, 28, False, []),
+    ('adaptive --reference 28 --full "neutral sample.mkv"', True, 28, False, ["neutral sample.mkv"]),
+    ("adaptive --full --reference 26", True, 26, False, []),
+    ("adaptive --reference 28 -- --neutral.mkv", False, 28, False, ["--neutral.mkv"]),
+    ("adaptive --quality-first", True, 26, True, []),
+    ("adaptive --quality-first --reference 28", True, 28, True, []),
+    ("adaptive --full --quality-first -- --video.mkv", True, 26, True, ["--video.mkv"]),
 ])
-async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full, reference, path_args):
+async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full, reference, quality_first, path_args):
     active = Mock(side_effect=AssertionError("preview cannot read active template"))
     monkeypatch.setattr(media_tools, "_get_active_ffmpeg_template", active)
     monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
@@ -200,6 +203,7 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full,
     run.assert_awaited_once()
     assert run.await_args.kwargs["full"] is full
     assert run.await_args.kwargs["reference_crf"] == reference
+    assert run.await_args.kwargs["quality_first"] is quality_first
     assert media_tools._acquire_media_source.await_args.args[1] == path_args
     assert edit.await_args.kwargs["buttons"] == [["crfd"]]
     active.assert_not_called()
@@ -1996,7 +2000,7 @@ async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path
 @pytest.mark.parametrize("args", [
     "adaptive --reference", "adaptive --reference 27", "adaptive --reference 28.0",
     "adaptive --reference 28 --reference 26", "adaptive --full --full",
-    "adaptive --unknown", 'adaptive --reference 28 "unterminated',
+    "adaptive --unknown", "adaptive --quality-first --quality-first", 'adaptive --reference 28 "unterminated',
 ])
 async def test_adaptive_invalid_reference_never_acquires_media(monkeypatch, args):
     monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
@@ -2111,3 +2115,57 @@ def test_native720_hevc8_full_bt709_direct_is_limited_to_reference26(full):
         raw[key] = value
     source["color_primaries"] = "bt2020"
     assert not preview._direct_preview_source(source, recipe, 0, 60, full=full)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("quality_first", "fault", "status", "reason", "scout_count", "full_count"), [
+    (False, None, "rejected", "sample_speed", 0, 0),
+    (True, None, "quality_size_sample_evidence", "quality_size_sample_only", 3, 3),
+    (True, "size", "rejected", "sample_size", 0, 0),
+    (True, "psnr", "rejected", "local_psnr", 1, 0),
+    (True, "full", "rejected", "local_full_quality", 1, 1),
+    (True, "metrics", "inconclusive", "full_quality_unavailable", 1, 1),
+    (True, "memory", "inconclusive", "memory_headroom", 0, 0),
+])
+async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
+    monkeypatch, tmp_path, quality_first, fault, status, reason, scout_count, full_count,
+):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    async def bounded(argv, *_args, **_kwargs):
+        output = Path(argv[-1])
+        candidate = output.name == "candidate.mkv"
+        if candidate and fault == "memory":
+            raise preview.ProbeHeadroomError("controlled memory denial")
+        output.write_bytes(b"x" * ((11 if fault == "size" else 9) if candidate else 10))
+        return "", 3.0 if candidate else 2.0
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(side_effect=lambda path, *_a, **_kw:
+                    (_mock_sample_profile(path, profile()), (0, 1, 2))))
+    scout = AsyncMock(return_value={"status": "rejected" if fault == "psnr" else "full_evidence_required"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    fidelity = AsyncMock(return_value={"status": "rejected" if fault == "full" else "full_sample_passed",
+                                      "weak_frames": int(fault == "full")})
+    if fault == "metrics":
+        fidelity.side_effect = TimeoutError("controlled full metric timeout")
+    monkeypatch.setattr(preview, "_full_quality_window", fidelity)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile()),
+        full=False, quality_first=quality_first,
+    )
+    assert (report["status"], report["reason"]) == (status, reason)
+    assert report["full"] is quality_first and report["quality_first"] is quality_first
+    assert scout.await_count == scout_count and fidelity.await_count == full_count
+    assert not list(workspace.iterdir())
+    rendered = preview.format_av1_adaptive_preview(report)
+    assert "active encoder and preset were not changed" in rendered
+    if status == "quality_size_sample_evidence":
+        assert len(report["findings"]) == 3 and report["observed_projected_net_saving_seconds"] < 0
+        assert "not admitted" in rendered and "Quality-first" in rendered
+    if not quality_first:
+        assert "Quality-first" not in rendered

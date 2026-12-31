@@ -1652,6 +1652,63 @@ async def test_native480_h2648_quick_direct_or_lossless_fallback(
     assert not list(work.iterdir())
 
 
+def test_native480_h2648_long_full_direct_scope_is_exact_proposal():
+    source = _native480_h26424_profile()
+    quick = preview.preview_recipe(source)
+    full = preview._long_native480_full_proposal(source, quick, 600, 0, full=True)
+    assert (full["av1_crf"], full["av1_preset"], full["av1_tune"], full["av1_qpc"]) == (32.5, 7, 1, 2)
+    assert preview._direct_preview_source(source, full, 0, 600, full=True)
+    assert not preview._direct_preview_source(source, quick, 0, 600, full=True)
+    assert not preview._direct_preview_source(source, full, 0, 599.999, full=True)
+    assert not preview._direct_preview_source(source, dict(full, av1_qpc=0), 0, 600, full=True)
+    source["video_streams"][0]["chroma_location"] = "center"
+    assert not preview._direct_preview_source(source, full, 0, 600, full=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct_fails", [False, True])
+async def test_native480_h2648_long_full_direct_metric_route(monkeypatch, tmp_path, direct_fails):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    work = tmp_path / "work"
+    source = _native480_h26424_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 600))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[90, 300, 510]))
+
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    launches = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        out = Path(argv[-1])
+        launches.append((out.name, argv))
+        out.write_bytes(b"x" * (9 if out.name == "candidate.mkv" else 10))
+        return "", 1.0 if out.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        if Path(path) == source_path and direct_fails:
+            raise RuntimeError("controlled seek witness failed")
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full_scout = AsyncMock(return_value={"status": "rejected"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    result = await preview.run_av1_adaptive_preview(
+        source_path, work, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source), full=True,
+    )
+    assert result["reason"] == "local_full_quality"
+    assert result["recipe"]["av1_crf"] == 32.5
+    assert result["findings"][0]["direct_source"] is (not direct_fails)
+    assert any(name == "source.mkv" for name, _ in launches) is direct_fails
+    assert full_scout.await_args.kwargs["window_offset"] == (None if direct_fails else 90)
+    assert scout.await_args.kwargs["source_window_offset"] == (None if direct_fails else 90)
+    assert not list(work.iterdir())
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("full","duration","expected"), [
     (True,600,32.5),(False,600,42),(True,599.999,42),

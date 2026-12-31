@@ -204,6 +204,8 @@ Optional controls: enable `PIPELINE_OVERLAP` for overlapped processing, use `ENC
 
 [Browse the configuration reference →](./docs/configuration.md)
 
+[AV1 comparison evidence and limitations →](./docs/research/av1-evidence-map.md) (experimental, report-only).
+
 ## Railway deployment
 
 Connect your fork as a Railway service and use the repository’s Dockerfile. Set the four required variables in **Service → Variables**. For redeploys, plan for persistent storage before relying on the queue or session files. If you enable a dashboard health check, use `/healthz`; keep the public dashboard behind HTTPS.

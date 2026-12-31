@@ -703,7 +703,7 @@ async def test_b09_overlap_safe_first_pending_slot_and_qundo_preserves_new_jobs(
         _ = upload_pipeline
 
 
-def test_b10_hardsub_and_watermark_preserve_audio_0_0_and_escape_drawtext(tmp_path):
+def test_b10_hardsub_and_watermark_preserve_audio_0_0_and_escape_drawtext(tmp_path, monkeypatch):
     from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
     from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
@@ -722,7 +722,9 @@ def test_b10_hardsub_and_watermark_preserve_audio_0_0_and_escape_drawtext(tmp_pa
     assert "0:1" not in maps
 
     # 2. Image watermark with explicit -map 0:v:0 and -map 0:0 preserves -map 0:0 and uses [0:V:0]
-    logo = tmp_path / "logo.png"
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "logo.png"
+    logo.parent.mkdir(exist_ok=True)
     logo.write_bytes(b"\x89PNG\r\n\x1a\n")
     wm_cmd = ["ffmpeg", "-i", "in.mkv", "-map", "0:v:0", "-map", "0:0", "-c:v", "libx265", "out.mkv"]
     wm_out, wm_note = apply_watermark_to_ffmpeg_cmd(

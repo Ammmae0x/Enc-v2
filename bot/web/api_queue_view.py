@@ -244,7 +244,6 @@ def _queue_window(query, protected, stages, cached):
 
     from .queue_bulk import QueueFilter
 
-    paged = "page" in query or "id" in query
     try:
         page = max(1, int(query.get("page", 1)))
         size = min(250, max(1, int(query.get("page_size", 50))))
@@ -259,57 +258,54 @@ def _queue_window(query, protected, stages, cached):
     movable = idle = 0
     recovery_counts = {"needs_subtitle": 0, "held": 0, "retrying": 0}
     now = facade.time.time()
+    retry_deadline = None
     for pos, (key, entry) in enumerate(facade._bot.queue.items(), 1):
         meta = facade._bot.queue_meta.get(key)
         if not isinstance(meta, dict):
             meta = {}
         stage = stages.get(key)
-        if stage is None and meta.get("host_paused"):
-            stage = "paused"
         if stage is None:
             stage = recovery_stage(key, meta, "reserved" if key in protected else "queued", now)
         if stage in recovery_counts:
             recovery_counts[stage] += 1
-        if paged:
-            if key in protected:
-                movable = pos
-            else:
-                idle += 1
-            host = None
-            if len(hosts) < 256:
-                host = job_host(entry, meta)
-                if host:
-                    hosts.add(host)
-            if target and facade.identity(key) != target:
-                continue
-            if not queue_filter.matches(entry, meta, stage, host=host):
-                continue
-            total += 1
-            if total > block_end:
-                block = []
-                block_page += 1
-                block_end += size
-            if anchor and facade.identity(key) == anchor:
-                page = block_page
-            # Keep the current block for an anchor or a clamped final page.
-            # After a requested page without an anchor, only count matches.
-            if anchor or block_page <= page:
-                block.append((pos, key, entry, stage))
-            if block_page == page:
-                rows = block
+        if stage == "retrying" and isinstance(retry := meta.get("retry"), dict):
+            eligible = facade._coerce_nonneg_float(retry.get("eligible_at"))
+            if eligible > now and (retry_deadline is None or eligible < retry_deadline):
+                retry_deadline = eligible
+        if key in protected:
+            movable = pos
         else:
-            rows.append((pos, key, entry, stage))
-    result = {}
-    if paged or any(recovery_counts.values()):
-        result["recovery_counts"] = recovery_counts
-    if paged:
-        last_page = max(1, (total + size - 1) // size)
-        if page > last_page:
-            page = last_page
+            idle += 1
+        host = job_host(entry, meta) if len(hosts) < 256 or queue_filter.host else ""
+        if host and len(hosts) < 256:
+            hosts.add(host)
+        if target and facade.identity(key) != target:
+            continue
+        if not queue_filter.matches(entry, meta, stage, host=host):
+            continue
+        total += 1
+        if total > block_end:
+            block = []
+            block_page += 1
+            block_end += size
+        if anchor and facade.identity(key) == anchor:
+            page = block_page
+        # Keep the current block for an anchor or a clamped final page.
+        if anchor or block_page <= page:
+            block.append((pos, key, entry, stage))
+        if block_page == page:
             rows = block
-        result.update(page=page, page_size=size, total=total, hosts=sorted(hosts),
-                      idle_count=idle, movable_start=movable,
-                      queue_total=len(facade._bot.queue), scheduler=mode(facade._bot))
+    last_page = max(1, (total + size - 1) // size)
+    if page > last_page:
+        page = last_page
+        rows = block
+    result = {
+        "page": page, "page_size": size, "total": total, "hosts": sorted(hosts),
+        "idle_count": idle, "movable_start": movable, "queue_total": len(facade._bot.queue),
+        "scheduler": mode(facade._bot), "recovery_counts": recovery_counts,
+    }
+    if retry_deadline is not None:
+        result["_retry_deadline"] = retry_deadline
     result["items"] = [
         _queue_item_view(pos, key, entry, protected, {key: stage}, cached.get(key))
         for pos, key, entry, stage in rows

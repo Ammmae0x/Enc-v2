@@ -41,7 +41,8 @@ const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2])
  const modal=vm.createContext({$:id=>nodes[id],document:doc,opener});
  const start=app.indexOf(" // The mobile More sheet"),end=app.indexOf(' document.addEventListener("keydown",',start);
  assert.ok(start>=0&&end>start,"More modal must manage keyboard focus");
- vm.runInContext(app.slice(start,end)+"\nmoreTrigger=opener; this.open=setMoreOpen; this.trap=trapMoreFocus;",modal);
+ const trap = app.slice(app.indexOf(" function trapOverlayFocus("), app.indexOf(" let modalRes"));
+ vm.runInContext(trap + app.slice(start,end)+"\nmoreTrigger=opener; this.open=setMoreOpen; this.trap=trapMoreFocus;",modal);
  modal.open(true);
  assert.equal(sheet.hidden,false);assert.equal(opener.attrs["aria-expanded"],"true");assert.equal(focused,close);
  const tab=(shiftKey=false)=>{let stopped=false;modal.trap({key:"Tab",shiftKey,preventDefault(){stopped=true;}});return stopped;};

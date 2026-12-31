@@ -106,8 +106,6 @@
         const fromHash = new URLSearchParams(hash).get("tgWebAppData");
         if (fromHash && fromHash.trim()) return fromHash.trim();
       }
-      const fromQuery = new URLSearchParams(location.search || "").get("tgWebAppData");
-      if (fromQuery && fromQuery.trim()) return fromQuery.trim();
     } catch (_) {}
     return "";
   }

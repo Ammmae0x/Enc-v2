@@ -626,16 +626,18 @@ def _is_getfile_query(query: Any) -> bool:
     return False
 
 
+FLOOD_WAIT_EXCEPTIONS = tuple(
+    cls for cls in (
+        getattr(pyro_errors, "FloodWait", None),
+        getattr(pyro_errors, "FloodPremiumWait", None),
+        getattr(tele_errors, "FloodWaitError", None),
+    ) if isinstance(cls, type)
+)
+
+
 def _is_floodwait_error(exc: BaseException) -> bool:
-    if pyro_errors is not None:
-        for attr in ("FloodWait", "FloodPremiumWait"):
-            cls = getattr(pyro_errors, attr, None)
-            if cls is not None and isinstance(exc, cls):
-                return True
-    if tele_errors is not None:
-        tfw = getattr(tele_errors, "FloodWaitError", None)
-        if tfw is not None and isinstance(exc, tfw):
-            return True
+    if isinstance(exc, FLOOD_WAIT_EXCEPTIONS):
+        return True
     return type(exc).__name__ in ("FloodWait", "FloodPremiumWait", "FloodWaitError")
 
 

@@ -107,6 +107,7 @@ def verify_init_data(
         "username": str(user.get("username") or "")[:64],
         "first_name": str(user.get("first_name") or "")[:64],
         "auth_date": auth_date,
+        "_signature": expected_hash,
         "query_id": str(data.get("query_id") or "")[:128],
     }
 

@@ -55,13 +55,14 @@ async def test_large_queue_conditional_poll_is_small_and_refreshes_live_changes(
     monkeypatch.setattr(api, "dashboard_ready_sizes", lambda: dict(cached))
     monkeypatch.setattr(api.job_control, "active", None)
 
-    full = await api.snapshot("/api/queue", {})
-    assert len(full["items"]) == 925
+    params = {"page_size": 250}
+    full = await api.snapshot("/api/queue", params)
+    assert len(full["items"]) == 250 and full["total"] == 925
     token = full["snapshot_token"]
-    same = await api.snapshot("/api/queue", {"since": token})
+    same = await api.snapshot("/api/queue", {**params, "since": token})
     assert same == {"unchanged": True, "snapshot_token": token}
     assert len(json.dumps(same)) * 500 < len(json.dumps(full))
-    assert (await api.snapshot("/api/queue", {"since": "unrecognized"}))[
+    assert (await api.snapshot("/api/queue", {**params, "since": "unrecognized"}))[
         "items"
     ] == full["items"]
 
@@ -71,20 +72,21 @@ async def test_large_queue_conditional_poll_is_small_and_refreshes_live_changes(
         "active",
         SimpleNamespace(job=SimpleNamespace(queue_id=qids[0]), stage="encode"),
     )
-    active = await api.snapshot("/api/queue", {"since": token})
+    active = await api.snapshot("/api/queue", {**params, "since": token})
     assert active["revision"] == full["revision"]
     assert active["snapshot_token"] != token
     assert active["items"][0]["stage"] == "encode"
     cached[qids[20]] = 999999
-    changed = await api.snapshot("/api/queue", {"since": active["snapshot_token"]})
+    changed = await api.snapshot("/api/queue", {**params, "since": active["snapshot_token"]})
     assert changed["items"][20]["cached_bytes"] == 999999
     assert changed["snapshot_token"] != active["snapshot_token"]
-    # Preset list and metadata changes are included even if no queue mutation bumps revision.
+    # Catalog changes and revisioned metadata updates invalidate the page.
     presets.append("av1")
-    updated = await api.snapshot("/api/queue", {"since": changed["snapshot_token"]})
+    updated = await api.snapshot("/api/queue", {**params, "since": changed["snapshot_token"]})
     assert updated["presets"] == ["hevc", "h264", "av1"]
     _bot.queue_meta[qids[20]]["priority"] = 3
-    meta = await api.snapshot("/api/queue", {"since": updated["snapshot_token"]})
+    api.bump_queue_version()
+    meta = await api.snapshot("/api/queue", {**params, "since": updated["snapshot_token"]})
     assert meta["items"][20]["priority"] == 3
     assert meta["snapshot_token"] != updated["snapshot_token"]
 
@@ -102,20 +104,21 @@ async def test_queue_conditional_http_response_saves_large_payload(monkeypatch):
     monkeypatch.setattr(api, "dashboard_ready_sizes", lambda: {})
     async with TestClient(TestServer(create_app("fixture-dashboard-token"))) as client:
         auth = {"Authorization": "Bearer fixture-dashboard-token"}
-        first = await client.get("/api/queue", headers=auth)
+        params = {"page_size": "250"}
+        first = await client.get("/api/queue", params=params, headers=auth)
         body = await first.read()
         assert first.status == 200
         token = json.loads(body)["snapshot_token"]
         unchanged = await client.get(
-            "/api/queue", params={"since": token}, headers=auth
+            "/api/queue", params={**params, "since": token}, headers=auth
         )
         small = await unchanged.read()
         assert unchanged.status == 200
         assert json.loads(small) == {"unchanged": True, "snapshot_token": token}
         assert len(small) * 500 < len(body)
-        # The service continues to send a complete snapshot on normal refresh.
         again = await client.get("/api/queue", headers=auth)
-        assert len((await again.json())["items"]) == 925
+        page = await again.json()
+        assert len(page["items"]) == 50 and page["total"] == 925
 
 
 def test_queue_conditional_poll_skips_steady_dom_render():

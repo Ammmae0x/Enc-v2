@@ -8,9 +8,9 @@ import sys
 import uuid
 
 def feedparse(*args, **kwargs):
-    from feedparser import parse as _parse
+    from bot.utils.rss_utils import feedparse as parse
 
-    return _parse(*args, **kwargs)
+    return parse(*args, **kwargs)
 
 
 from bot.utils.preset_utils import persist_override
@@ -503,7 +503,7 @@ async def rmfilter(event, args, client):
             pass
 
 
-async def _atomic_download_replace(download_fn, dest_path: str) -> str | None:
+async def _atomic_download_replace(download_fn, dest_path: str, *, validate=None) -> str | None:
     """Download media into a sibling temp file, verify non-empty, and atomically replace `dest_path`."""
     parent = os.path.dirname(os.path.abspath(dest_path)) or "."
     await file_io(os.makedirs, parent, exist_ok=True)
@@ -512,6 +512,8 @@ async def _atomic_download_replace(download_fn, dest_path: str) -> str | None:
         res = await download_fn(tmp_path)
         actual = str(res) if isinstance(res, str) and await file_io(os.path.isfile, res) else tmp_path
         if not await file_io(os.path.isfile, actual) or await file_io(os.path.getsize, actual) <= 0:
+            return None
+        if validate is not None and not await file_io(validate, actual):
             return None
         if os.path.abspath(actual) != os.path.abspath(dest_path):
             await file_io(os.replace, actual, dest_path)

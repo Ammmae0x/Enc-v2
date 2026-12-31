@@ -152,11 +152,13 @@ def test_b3_prefetch_cleanup_orphaned_staging_files(tmp_path):
     assert not orphan1.exists() and not orphan2.exists()
 
 
-def test_b4_b7_combined_filters_watermark_tracks_no_collision(tmp_path):
+def test_b4_b7_combined_filters_watermark_tracks_no_collision(tmp_path, monkeypatch):
     """Combined /tracks rule + autocrop + HDR + image watermark produces valid single-video filtergraph."""
     from bot.utils.media_profile import parse_ffprobe_payload
 
-    logo = tmp_path / "wm.png"
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "wm.png"
+    logo.parent.mkdir(exist_ok=True)
     logo.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
     profile = {
         "streams": [

@@ -1,8 +1,10 @@
-import subprocess
+import asyncio
 import time
-import uuid
+import tempfile
 
-from pymongo import MongoClient, timeout
+import aiofiles
+
+from pymongo import MongoClient, ReadPreference, timeout
 from pymongo.errors import ConnectionFailure, ExecutionTimeout, PyMongoError
 
 from bot import *
@@ -83,27 +85,36 @@ def download_env_thumb_if_needed(
         return False
     parent = os.path.dirname(os.path.abspath(target)) or "."
     os.makedirs(parent, exist_ok=True)
-    tmp_target = os.path.join(parent, f".{os.path.basename(target)}.{uuid.uuid4().hex[:8]}.tmp")
+    from bot.utils.public_http import request
+
+    async def download():
+        limit = 32 * 1024 * 1024
+        size = 0
+        async with asyncio.timeout(20), request("GET", url, timeout=20) as response:
+            response.raise_for_status()
+            if response.status != 200 or (response.content_length or 0) > limit:
+                return False
+            async with aiofiles.open(tmp_target, "wb") as handle:
+                async for chunk in response.content.iter_chunked(65536):
+                    size += len(chunk)
+                    if size > limit:
+                        return False
+                    await handle.write(chunk)
+        return bool(size)
+
+    tmp_target = None
     try:
-        res = subprocess.run(
-            ["wget", url, "-O", tmp_target],
-            shell=False,
-            timeout=20,
-            check=False,
-        )
-        if res.returncode != 0 or not os.path.isfile(tmp_target) or os.path.getsize(tmp_target) <= 0:
-            LOGS.warning(f"[before] wget conf.THUMB exited with {res.returncode}")
+        with tempfile.NamedTemporaryFile(dir=parent, suffix=".tmp", delete=False) as handle:
+            tmp_target = handle.name
+        if not asyncio.run(download()):
             return False
         os.replace(tmp_target, target)
-        return file_exists(target)
-    except subprocess.TimeoutExpired:
-        LOGS.warning("[before] Timed out downloading conf.THUMB after 20s")
-        return False
+        return True
     except Exception as exc:
-        LOGS.warning(f"[before] Failed downloading conf.THUMB: {exc}")
+        LOGS.warning("[before] Failed downloading conf.THUMB (%s)", type(exc).__name__)
         return False
     finally:
-        if os.path.exists(tmp_target):
+        if tmp_target:
             try:
                 os.remove(tmp_target)
             except OSError:
@@ -303,14 +314,15 @@ def hydrate_mongo_queue(collection) -> bool:
         if delay:
             time.sleep(delay)
         try:
-            with timeout(5):
-                doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1))
-                # Legacy documents may omit fields for stores that were never written.
-                decoded = {
-                    name: decode_mongo_field(collection, name, raw, default=_UNSET, owner_id=bot_id)
-                    if (raw := (doc or {}).get(name)) is not None else {}
-                    for name in stores
-                }
+            with timeout(10):
+                doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1)) or {}
+            # Legacy roots may omit never-written fields. An explicit null is malformed.
+            decoded = {
+                name: decode_mongo_field(
+                    collection, name, doc[name], default=_UNSET, owner_id=bot_id, network_timeout=25,
+                ) if name in doc else {}
+                for name in stores
+            }
             break
         except (ConnectionFailure, ExecutionTimeout):
             continue
@@ -365,7 +377,7 @@ if conf.DATABASE_URL:
         connectTimeoutMS=10000,
     )
     db = cluster[conf.DBNAME]
-    queuedb = db["queue"]
+    queuedb = db.get_collection("queue", read_preference=ReadPreference.PRIMARY)
     ffmpegdb = db["code"]
     filterdb = db["filter"]
     rssdb = db["rss"]

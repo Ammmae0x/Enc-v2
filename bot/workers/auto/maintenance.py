@@ -95,7 +95,10 @@ async def cleanup():
 
     if _cleanup_lock.locked() or not getattr(_bot, "orphan_cleanup_interval_hours", 6):
         return
+    from bot.workers.uploaders.coordinator import prune_orphaned_split_uploads
+
     async with _cleanup_lock:
+        await prune_orphaned_split_uploads()
         # Cancellation must not admit another cleanup while a filesystem
         # scan or removal is still executing in the worker.
         count, size = await file_io(

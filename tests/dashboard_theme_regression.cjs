@@ -9,7 +9,9 @@ const meta = {setAttribute(k,v){this[k]=v;}};
 const saved = new Map();
 const document = {documentElement:root, querySelector:()=>meta};
 const env = vm.createContext({document, $:id=>buttons[id], localStorage:{setItem:(k,v)=>saved.set(k,v)}});
-vm.runInContext(ui.slice(ui.indexOf("// Theme"),ui.indexOf("function studio("))+"\nthis.set=setTheme;this.flip=flipTheme;",env);
+const store = fs.readFileSync(path.join(web,"js/store.js"),"utf8");
+const telegramTheme = store.slice(store.indexOf("const TELEGRAM_THEME_PROPERTIES"), store.indexOf("function syncTelegramTheme"));
+vm.runInContext(telegramTheme + ui.slice(ui.indexOf("// Theme"),ui.indexOf("function studio("))+"\nthis.set=setTheme;this.flip=flipTheme;",env);
 env.set("invalid");
 for (const [theme,next,chrome] of [["dark","Light","#10182c"],["light","Dusk","#ffffff"],["dusk","Dark","#201823"],["dark","Light","#10182c"]]) {
  assert.equal(root.dataset.theme,theme);

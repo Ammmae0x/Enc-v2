@@ -268,7 +268,7 @@ def test_inject_hardsub_text_and_bitmap_strips_soft_sub_maps():
     assert txt_note is not None
     assert "-vf" in txt_cmd
     vf_val = txt_cmd[txt_cmd.index("-vf") + 1]
-    assert "subtitles=/tmp/work/ep.ass:fontsdir=/tmp/work/fonts" == vf_val
+    assert "subtitles=filename=/tmp/work/ep.ass:fontsdir=/tmp/work/fonts" == vf_val
     assert "0:s?" not in txt_cmd
     assert "-c:s" not in txt_cmd
     assert "-disposition:s" not in txt_cmd

@@ -10,10 +10,12 @@ from PIL import Image
 from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
 
-def test_image_watermark_keeps_external_audio_mapped(tmp_path):
+def test_image_watermark_keeps_external_audio_mapped(tmp_path, monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg tools not installed")
-    watermark = tmp_path / "image.png"
+    monkeypatch.chdir(tmp_path)
+    watermark = tmp_path / "fonts" / "image.png"
+    watermark.parent.mkdir(exist_ok=True)
     with Image.new("RGBA", (32, 32), (255, 0, 0, 255)) as im:
         im.save(watermark)
     output = tmp_path / "watermarked.mp4"

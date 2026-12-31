@@ -4,10 +4,11 @@ import random
 import threading
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bson import BSON
-from pymongo.errors import AutoReconnect
+from pymongo.errors import AutoReconnect, DuplicateKeyError
 
 from bot.config import _bot
 from bot.startup import before
@@ -34,31 +35,42 @@ class MemoryCollection:
         return True
 
     def update_one(self, query, update, *, upsert):
-        assert upsert
         fields = update["$set"]
-        self.before_update(fields)
+        self.before_update({name: value for name, value in fields.items() if name in STORES})
         doc_id = query["_id"]
-        doc = {"_id": doc_id, **self.docs.get(doc_id, {}), **fields}
-        assert len(BSON.encode(doc)) < 16 * 1024 * 1024
+        previous = self.docs.get(doc_id)
+        if previous is None and not upsert:
+            return SimpleNamespace(matched_count=0, upserted_id=None)
+        if previous is not None and not self._matches(previous, query):
+            if upsert:
+                raise DuplicateKeyError("root already exists")
+            return SimpleNamespace(matched_count=0, upserted_id=None)
+        doc = {"_id": doc_id, **(previous or {}), **fields}
+        assert len(BSON.encode(doc)) <= 16 * 1024 * 1024
         self.docs[doc_id] = doc
         self.after_update()
-        return True
+        return SimpleNamespace(matched_count=int(previous is not None), upserted_id=None if previous else doc_id)
 
-    def find_one(self, query, projection):
-        doc = self.docs.get(query["_id"], {})
+    @staticmethod
+    def _matches(doc, query):
+        return all(
+            key not in doc if value == {"$exists": False}
+            else doc.get(key) == value
+            for key, value in query.items() if key != "_id"
+        )
+
+    def find_one(self, query, projection=None):
+        doc = self.docs.get(query["_id"])
+        if doc is None or not self._matches(doc, query):
+            return None
+        if projection is None:
+            return doc.copy()
         return {key: doc[key] for key in projection if key in doc}
-
-    def find(self, query, *, sort):
-        assert sort == [("idx", 1)]
-        matches = (doc for doc in self.docs.values() if all(doc.get(k) == v for k, v in query.items()))
-        return sorted(matches, key=lambda doc: doc["idx"])
 
     def delete_many(self, query):
         self.prunes.append(query)
-        keep = query.get("gen", {}).get("$ne")
         for doc_id, doc in list(self.docs.items()):
-            if (doc.get("kind") == query["kind"] and doc.get("field") == query["field"]
-                    and doc.get("owner_id") == query.get("owner_id") and doc["gen"] != keep):
+            if all(doc.get(key) == value for key, value in query.items()):
                 del self.docs[doc_id]
 
 
@@ -136,7 +148,7 @@ async def test_chunked_generation_round_trip_and_pruning(collection):
     set_snapshot(latest)
     assert await db_utils.save2db_queue_and_batches()
     assert old_chunks.isdisjoint(collection.docs)
-    assert len(collection.prunes) == 2 * len(STORES)
+    assert len(collection.prunes) == len(STORES)
     load_fields(collection)
     assert_snapshot(latest)
     set_snapshot({})
@@ -159,7 +171,7 @@ def test_shared_collection_chunk_pruning_is_owner_scoped(collection):
     new_a, gen_new = mongo_blob.encode_mongo_field(collection, "queue", b, chunk_bytes=64, owner_id="bot-a")
     assert len({gen_a, gen_b, gen_legacy, gen_new}) == 4
 
-    mongo_blob.prune_old_chunks(collection, "queue", gen_new, owner_id="bot-a")
+    mongo_blob.prune_chunk_generation(collection, "queue", gen_a, owner_id="bot-a")
     with pytest.raises(ValueError, match="missing"):
         mongo_blob.decode_mongo_field(collection, "queue", old_a, owner_id="bot-a")
     assert mongo_blob.decode_mongo_field(collection, "queue", new_a, owner_id="bot-a") == b
@@ -168,14 +180,14 @@ def test_shared_collection_chunk_pruning_is_owner_scoped(collection):
     with pytest.raises(ValueError, match="owner mismatch"):
         mongo_blob.decode_mongo_field(collection, "queue", other, owner_id="bot-a")
 
-    # Switching to an inline snapshot removes only this bot's owned chunks.
-    mongo_blob.prune_old_chunks(collection, "queue", None, owner_id="bot-a")
+    # Removing the superseded generation leaves the other owner and legacy rows intact.
+    mongo_blob.prune_chunk_generation(collection, "queue", gen_new, owner_id="bot-a")
     with pytest.raises(ValueError, match="missing"):
         mongo_blob.decode_mongo_field(collection, "queue", new_a, owner_id="bot-a")
     assert mongo_blob.decode_mongo_field(collection, "queue", other, owner_id="bot-b") == b
     assert mongo_blob.decode_mongo_field(collection, "queue", legacy, owner_id="bot-b") == b
     before_ids = set(collection.docs)
-    mongo_blob.prune_old_chunks(collection, "queue", None)
+    mongo_blob.prune_chunk_generation(collection, "queue", gen_legacy, owner_id=None)
     assert set(collection.docs) == before_ids
 
 
@@ -212,8 +224,8 @@ async def test_interrupted_staging_preserves_previous_manifest(collection, inter
             await db_utils.save2db_queue_and_batches()
 
     assert collection.docs[before.bot_id] == old_doc
-    assert old_chunks < (collection.docs.keys() - {before.bot_id})
-    assert not collection.prunes
+    assert old_chunks == (collection.docs.keys() - {before.bot_id})
+    assert collection.prunes
     assert not db_utils.queue_write_pending()
     load_fields(collection)
     assert_snapshot(previous)
@@ -300,42 +312,25 @@ def test_dashboard_collection_limit_copy():
     assert "innerHTML" not in js
 
 
-@pytest.mark.parametrize("damage", [None, "missing", "extra", "index", "checksum", "zero_count"])
-def test_chunk_validation_uses_one_pass_and_closes_cursor(collection, monkeypatch, damage):
+@pytest.mark.parametrize("damage", [None, "missing", "truncated", "index", "checksum", "zero_count"])
+def test_chunk_validation_uses_primary_keys(collection, monkeypatch, damage):
     value = {"neutral": random.Random(14).randbytes(512)}
     manifest, _ = mongo_blob.encode_mongo_field(collection, "queue", value, chunk_bytes=64, owner_id="bot-a")
-    original_find = collection.find
-    cursors = []
+    queries = []
+    first_id = f"chunk:queue:{manifest['gen']}:0"
+    read = collection.find_one
 
-    class OnePassCursor:
-        def __init__(self, docs):
-            self.rows = iter(docs)
-            self.closed = False
+    def find_one(query):
+        queries.append(query)
+        chunk = read(query)
+        if damage == "index" and query["_id"] == first_id:
+            return {**chunk, "idx": -1}
+        return chunk
 
-        def __iter__(self):
-            return self
-
-        def __next__(self):
-            return next(self.rows)
-
-        def __length_hint__(self):
-            raise AssertionError("MongoDB cursor must not be materialized into a list")
-
-        def close(self):
-            self.closed = True
-
-    def find(query, *, sort):
-        docs = original_find(query, sort=sort)
-        if damage == "index":
-            docs[0] = {**docs[0], "idx": -1}
-        cursor = OnePassCursor(docs)
-        cursors.append(cursor)
-        return cursor
-
-    monkeypatch.setattr(collection, "find", find)
+    monkeypatch.setattr(collection, "find_one", find_one)
     if damage == "missing":
         manifest["count"] += 1
-    elif damage == "extra":
+    elif damage == "truncated":
         manifest["count"] -= 1
     elif damage == "checksum":
         manifest["sha256"] = "0" * 64
@@ -343,10 +338,12 @@ def test_chunk_validation_uses_one_pass_and_closes_cursor(collection, monkeypatc
         manifest["count"] = 0
     if damage is None:
         assert mongo_blob.decode_mongo_field(collection, "queue", manifest, owner_id="bot-a") == value
+        assert queries == [
+            {"_id": f"chunk:queue:{manifest['gen']}:{idx}", "owner_id": "bot-a"}
+            for idx in range(manifest["count"])
+        ]
     else:
         monkeypatch.setattr(mongo_blob.zlib, "decompress", lambda *_: pytest.fail("inflate before validation"))
         with pytest.raises(ValueError, match="Invalid MongoDB blob"):
             mongo_blob.decode_mongo_field(collection, "queue", manifest, owner_id="bot-a")
-
-    assert len(cursors) == (0 if damage == "zero_count" else 1)
-    assert all(cursor.closed for cursor in cursors)
+        assert bool(queries) == (damage != "zero_count")

@@ -1,7 +1,7 @@
 """One idle deadline per active transfer, armed only after admission."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 
 
@@ -27,6 +27,23 @@ class Progress:
 
 
 _active = ContextVar("transfer_watch", default=None)
+_observe_upload = ContextVar("observe_upload", default=None)
+
+
+@contextmanager
+def observe_upload():
+    """Track the current upload attempt through cancellation and context teardown."""
+    current = None
+
+    def capture(progress):
+        nonlocal current
+        current = progress
+
+    token = _observe_upload.set(capture)
+    try:
+        yield lambda: bool(current and current.sent)
+    finally:
+        _observe_upload.reset(token)
 
 
 def advance(current, total=0):
@@ -44,6 +61,8 @@ def restart_download_progress():
 async def watch(seconds=90, *, uploading=False):
     deadline = asyncio.timeout(seconds)
     state = Progress(seconds, deadline, asyncio.get_running_loop().time)
+    if uploading and (observe := _observe_upload.get()) is not None:
+        observe(state)
     token = _active.set(state)
     try:
         async with deadline:

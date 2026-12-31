@@ -18,7 +18,6 @@ function queueUrl() {
 }
 
 const selected = new Set();
-let selectionRevision;
 function selectionBox(it, toolbar) {
  const box = el("input", "select-job");
  box.type = "checkbox";
@@ -36,10 +35,10 @@ function selectionBox(it, toolbar) {
 }
 
 function queueControls(toolbar, d) {
- if (selectionRevision !== d.revision) {
-  selectionRevision = d.revision;
-  selected.clear();
- }
+ const visible = new Set(d.items.filter(it => !it.active || it.stage === "paused").map(it => it.id));
+ const complete = d.items.length === d.queue_total;
+ for (const it of d.items) if (!visible.has(it.id)) selected.delete(it.id);
+ if (complete) for (const id of selected) if (!visible.has(id)) selected.delete(id);
  toolbar.data = d;
  if (!toolbar.controls) {
   const group = toolbar.controls = el("div", "queue-controls");
@@ -62,25 +61,30 @@ function queueControls(toolbar, d) {
    finally { toolbar.scheduler.disabled = false; }
   });
   toolbar.host = select("Filter by host", [], filter("qHost"));
-  toolbar.host.hidden = DASHBOARD_PRIVACY.dashboard_hide_filenames || DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges;
   toolbar.preset = select("Filter by preset", [], filter("qPreset"));
   select("Filter by priority", [["","All priorities"],["2","High"],["1","Normal"],["0","Low"]], filter("qPriority")).value = S.qPriority || "";
   const action = select("Bulk action", [["top","Move to front"],["pri-high","High priority"],["pri-normal","Normal priority"],
     ["pri-low","Low priority"],["pause","Pause jobs"],["resume","Resume jobs"],["dedup","Remove duplicates"],
     ["retry_transient","Retry failed transfers"]], () => toolbar.updateSelection());
   const review = btn("Review", async () => {
+   const actionLabel = action.selectedOptions[0].text;
    const [op, priority] = action.value.split("-");
    const retry = op === "retry_transient";
    const filters = queueFilters();
    if (retry) delete filters.status;
    const payload = {action: op, revision: toolbar.data.revision, filters, priority};
    if (selected.size && !retry) { payload.ids = Array.from(selected); payload.filters = {}; }
-   const summary = await req("/api/queue/bulk", payload);
-   if (!summary.count) return toast("No eligible jobs", "warn");
-   if (!await confirmDialog({title: action.selectedOptions[0].text, body: "Apply to " + summary.count +
-     (retry ? " matching transient failures?" : payload.ids ? " selected pending jobs?" : " matching pending jobs across all pages?"),
-     danger: op === "dedup", confirmText: "Apply"})) return;
-   await mutate("/api/queue/bulk", {review: summary.review}, "Queue updated");
+   action.disabled = true;
+   try {
+    const summary = await req("/api/queue/bulk", payload);
+    if (!summary.count) return toast("No eligible jobs", "warn");
+    if (!await confirmDialog({title: actionLabel, body: "Apply to " + summary.count +
+      (retry ? " matching transient failures?" : payload.ids ? " selected pending jobs?" : " matching pending jobs across all pages?"),
+      danger: op === "dedup", confirmText: "Apply"})) return;
+    await mutate("/api/queue/bulk", {review: summary.review}, "Queue updated");
+   } finally {
+    action.disabled = false;
+   }
   }, "btn sm primary");
   const clear = btn("Clear selection", () => {
    selected.clear();
@@ -93,6 +97,7 @@ function queueControls(toolbar, d) {
   };
   group.append(review, clear);
  }
+ toolbar.host.hidden = DASHBOARD_PRIVACY.dashboard_hide_filenames || DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges;
  toolbar.updateSelection();
  toolbar.scheduler.value = d.scheduler;
  for (const [node, label, values, current] of [[toolbar.host,"All hosts",d.hosts,S.qHost],[toolbar.preset,"All presets",["default",...d.presets],S.qPreset]]) {

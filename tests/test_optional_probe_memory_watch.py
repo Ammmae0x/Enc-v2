@@ -19,7 +19,7 @@ async def test_crf_probe_aborts_mid_sample(tmp_path, monkeypatch):
     cleaned = False
     finished = False
     monkeypatch.setattr(_bot, "sampling_min_free_ram_mb", 128, raising=False)
-    monkeypatch.setattr(telemetry, "read_container_memory", lambda: {
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: {
         "effective_limit_bytes": 1024 * MIB, "available_bytes": available * MIB,
     })
     monkeypatch.setattr(telemetry, "read_container_vcpus", lambda: 2.0)
@@ -55,7 +55,7 @@ async def test_optional_sampler_reaps_before_unlocking(monkeypatch, required):
     cleaned = False
     slot = asyncio.Semaphore(1)
     monkeypatch.setattr(media_sampling, "_SLOT", slot)
-    monkeypatch.setattr(media_sampling, "read_container_memory", lambda: {
+    monkeypatch.setattr(media_sampling, "read_container_memory", lambda **_: {
         "effective_limit_bytes": 1024 * MIB, "available_bytes": available * MIB,
     })
 
@@ -119,7 +119,7 @@ async def test_watch_repeated_cancel_waits_for_cleanup():
             cleaned.set()
 
     task = asyncio.create_task(run_watched_probe(
-        operation, memory=memory, read_memory=lambda: memory, stage="test",
+        operation, memory=memory, read_memory=lambda **_: memory, stage="test",
     ))
     await started.wait()
     task.cancel()
@@ -193,18 +193,18 @@ async def test_strict_av1_unknown_initial_snapshot_never_launches():
     op = AsyncMock()
     with pytest.raises(probe_memory.ProbeHeadroomError,match="before"):
         await probe_memory.run_watched_probe(op,memory={"source":"host"},
-            read_memory=lambda: {},stage="controlled-av1",strict_av1_cgroup=True)
+            read_memory=lambda **_: {},stage="controlled-av1",strict_av1_cgroup=True)
     op.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_non_av1_watcher_still_uses_legacy_general_read(monkeypatch):
+async def test_non_av1_watcher_uses_uncached_general_read(monkeypatch):
     from bot.utils import probe_memory
 
     monkeypatch.setattr(probe_memory,"_POLL_SECONDS",0.001)
     reads = []
-    def general():
-        reads.append(True)
+    def general(**kwargs):
+        reads.append(kwargs)
         return _explicit_av1_memory(64)
     async def operation():
         await asyncio.Event().wait()
@@ -212,7 +212,7 @@ async def test_non_av1_watcher_still_uses_legacy_general_read(monkeypatch):
         await asyncio.wait_for(probe_memory.run_watched_probe(
             operation,memory=_explicit_av1_memory(),read_memory=general,
             stage="controlled-legacy"),timeout=2.0)
-    assert reads == [True]
+    assert reads == [{"cache_ttl_s": 0.0}]
 
 
 @pytest.mark.asyncio

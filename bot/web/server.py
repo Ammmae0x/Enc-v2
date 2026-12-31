@@ -69,7 +69,8 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 TELEGRAM_WEBAPP_CSP = (
-    "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self' data: blob:; "
+    "default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js; "
+    "object-src 'none'; style-src 'self'; img-src 'self' data: blob:; "
     "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; "
     "base-uri 'none'; form-action 'self'"
 )
@@ -79,7 +80,9 @@ def _security_headers() -> dict[str, str]:
     from .telegram_webapp import is_enabled as tg_webapp_enabled
 
     if tg_webapp_enabled():
-        return {**SECURITY_HEADERS, "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": TELEGRAM_WEBAPP_CSP}
+        headers = dict(SECURITY_HEADERS, **{"Content-Security-Policy": TELEGRAM_WEBAPP_CSP})
+        headers.pop("X-Frame-Options")
+        return headers
     return SECURITY_HEADERS
 
 
@@ -99,8 +102,8 @@ class _OverviewSampler:
 
     @staticmethod
     def _sample_bundle() -> tuple[dict, str, bytes]:
-        ov_data = api.overview()
-        comparable = {k: v for k, v in ov_data.items() if k != "uptime_seconds"}
+        ov_data = api.stamped_overview()
+        comparable = {k: v for k, v in ov_data.items() if k not in ("uptime_seconds", "sample_started")}
         fp = json.dumps(comparable, sort_keys=True, separators=(",", ":"))
         frame = f"event: overview\ndata: {json.dumps(ov_data, separators=(',', ':'))}\n\n".encode()
         return ov_data, fp, frame
@@ -398,7 +401,7 @@ def create_app(token=""):
         # The browser polls 24 times per minute while waiting for approval.
         budgets.check("poll", _client_rate_limit_key(request), 60)
         state.prune()
-        params = await json_body(request) if request.method == "POST" else request.query
+        params = await json_body(request)
         challenge = params.get("challenge_id", "")
         if not isinstance(challenge, str):
             raise web.HTTPBadRequest()
@@ -422,13 +425,14 @@ def create_app(token=""):
         body = await json_body(request)
         init_data = body.get("init_data")
         try:
-            verify_init_data(init_data)
+            verified = verify_init_data(init_data)
         except PermissionError as exc:
             raise web.HTTPForbidden() from exc
         except ValueError as exc:
             raise web.HTTPUnauthorized() from exc
         budgets.rows.pop(("login", key), None)
-        return await issue(request, body.get("remember") is True, False, webapp=True)
+        telegram = (digest(init_data), verified["_signature"], verified["auth_date"])
+        return await issue(request, body.get("remember") is True, False, telegram=telegram)
 
     async def list_sessions(request):
         return web.json_response(
@@ -451,12 +455,13 @@ def create_app(token=""):
             raise web.HTTPBadRequest()
         return web.json_response({"ok": True})
 
-    async def issue(request, remember, form, *, webapp: bool = False):
+    async def issue(request, remember, form, *, telegram=None):
         sid, ttl = await state.create(
             current(request),
             remember,
             _client_rate_limit_key(request),
             request.headers.get("User-Agent", ""),
+            telegram=telegram,
         )
         wants_json = "application/json" in request.headers.get("Accept", "").lower()
         response = (
@@ -469,7 +474,7 @@ def create_app(token=""):
             COOKIE,
             sid,
             httponly=True,
-            samesite="None" if (webapp and secure_req) else "Strict",
+            samesite="None" if (telegram is not None and secure_req) else "Strict",
             max_age=ttl,
             secure=secure_req,
         )
@@ -510,6 +515,15 @@ def create_app(token=""):
             actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))
             return web.json_response(await reviews.request(payload, actor, info.get("role","owner")))
         return web.json_response(await api.change(request.path, payload))
+
+    async def reconcile_delivery(request):
+        from bot.workers.uploaders.receipts import reconcile_for_owner
+
+        if request.get(ROLE) != "owner":
+            raise web.HTTPForbidden()
+        qid = request.match_info["qid"]
+        request[TARGET] = opaque(qid)
+        return web.json_response(await reconcile_for_owner(qid, await json_body(request), api.identity))
 
     async def restore(request):
         return web.json_response(await ops.restore_upload(request))
@@ -701,7 +715,6 @@ def create_app(token=""):
     app.on_startup.append(state.start)
     app.router.add_post("/login/request_code", request_code)
     app.router.add_post("/login/otp", login)
-    app.router.add_get("/login/poll", poll)
     app.router.add_post("/login/poll", poll)
     app.router.add_post("/api/auth/telegram", telegram_login)
     app.router.add_get("/api/auth/sessions", list_sessions)
@@ -712,6 +725,7 @@ def create_app(token=""):
     app.router.add_get("/api/encode/preview", media.preview)
     app.router.add_get("/api/encode/compare", media.compare)
     app.router.add_post("/api/queue/upload_aux", api.intake.upload_aux)
+    app.router.add_post(r"/api/queue/{qid:[0-9a-f]{24}}/reconcile", reconcile_delivery)
     app.router.add_get("/healthz", health)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
@@ -732,6 +746,11 @@ def create_app(token=""):
 
         async def asset(request, name=filename, kind=mime):
             body = await asyncio.to_thread((ROOT / name).read_bytes)
+            if name in ("index.html", "login.html"):
+                from .telegram_webapp import is_enabled
+
+                sdk = b'<script src="https://telegram.org/js/telegram-web-app.js" defer></script>' if is_enabled() else b""
+                body = body.replace(b"<!-- telegram-web-app -->", sdk)
             if name == "login.html" and not secret:
                 body = re.sub(b"<details>.*?</details>", b"", body, flags=re.DOTALL)
             return web.Response(body=body, content_type=kind, charset="utf-8")

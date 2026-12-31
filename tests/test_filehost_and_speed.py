@@ -530,12 +530,11 @@ def test_tuning_helpers_and_secret_scrubbing(monkeypatch):
     assert yt.effective_range_connections(6) == 1
 
     raw = "https://cdn.example.com/v.mp4?accountToken=GF_TOK_99&token=T_88&ex=99999&viewkey=abc"
-    for fn in (lambda s: yt._scrub_worker_text(s), lambda s: worker._sanitize_detail(s)):
-        scrubbed = fn(raw)
-        assert "GF_TOK_99" not in scrubbed
-        assert "T_88" not in scrubbed
-        assert "99999" not in scrubbed
-        assert "viewkey=abc" in scrubbed
+    scrubbed = worker._sanitize_detail(raw)
+    assert "GF_TOK_99" not in scrubbed
+    assert "T_88" not in scrubbed
+    assert "99999" not in scrubbed
+    assert "viewkey=abc" in scrubbed
 
 
 def test_bunkr_album_continues_past_image_only_page_and_stops_on_repeat():

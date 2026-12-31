@@ -48,7 +48,7 @@ async def test_p1_01_download_start_cleans_partial_files_on_bad_request(tmp_path
 
 @pytest.mark.asyncio
 async def test_p1_02_aria2_silent_mode_passes_download_object():
-    dl = Downloader(sender=123, _id="-1001:6", uri="https://example.com/file.mkv")
+    dl = Downloader(sender=123, _id="-1001:6", uri="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
     dl.aria2 = MagicMock()
     fake_dl_obj = MagicMock()
     fake_dl_obj.gid = "gid123"

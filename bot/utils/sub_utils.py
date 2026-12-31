@@ -9,6 +9,7 @@ soft subtitle maps (`-map 0:s`).
 from __future__ import annotations
 
 from bot.utils.file_io import file_io
+import asyncio
 import codecs
 import os
 import re
@@ -25,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bot import LOGS
+from bot import LOGS, _bot, conf
 from bot.utils.bot_utils import hbs
 from bot.utils.os_utils import sanitize_filename
 from bot.utils.sample_utils import (
@@ -181,6 +182,12 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
         if os.path.abspath(src_path) != os.path.abspath(dst_path):
             shutil.copy2(src_path, dst_path)
         return
+    with open(dst_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(decode_subtitle_text(raw))
+
+
+def decode_subtitle_text(raw: bytes) -> str:
+    """Decode bounded subtitle text, preferring explicit markers and valid UTF-8."""
     decoded: str | None = None
 
     if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
@@ -211,10 +218,7 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
                 pass
         if decoded is None:
             try:
-                raw.decode("utf-8")
-                if os.path.abspath(src_path) != os.path.abspath(dst_path):
-                    shutil.copy2(src_path, dst_path)
-                return
+                return raw.decode("utf-8")
             except UnicodeDecodeError:
                 pass
 
@@ -254,8 +258,7 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
     if decoded is None:
         decoded = raw.decode("utf-8", errors="replace")
 
-    with open(dst_path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(decoded)
+    return decoded
 
 
 def is_external_subtitle_file(filename: str | None) -> bool:
@@ -266,14 +269,14 @@ def is_external_subtitle_file(filename: str | None) -> bool:
 def escape_ffmpeg_sub_path(path: str) -> str:
     """Escape a file or directory path using FFmpeg's 2-level filtergraph escaping.
 
-    Level 1 (`av_opt` inside `subtitles`): escapes `\\`, `:`, `'`.
+    Level 1 (`av_opt` inside `subtitles`): escapes `\\`, `:`, `=`, `'`.
     Level 2 (`avfilter_graph_parse2`): escapes `\\`, `'`, `,`, `;`, `[`, `]`.
     Handles Linux paths with colons/quotes/brackets (e.g. `Re:Zero`, `JoJo's`) as
     well as Windows drive-letter paths (`C:/...`).
     """
     p = str(path or "").replace("\\", "/")
     # Level 1: subtitles filter option value
-    p = p.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    p = p.replace("\\", "\\\\").replace(":", "\\:").replace("=", "\\=").replace("'", "\\'")
     # Level 2: filtergraph parser
     p = (
         p.replace("\\", "\\\\")
@@ -608,12 +611,12 @@ def strip_subtitle_maps_and_codecs(
 
 
 def build_text_sub_filter(sub_path: str, fonts_dir: str | None = None) -> str:
-    """Build `subtitles=<escaped_path>:fontsdir=<escaped_fonts_dir>` filter expression."""
+    """Build `subtitles=filename=<escaped_path>:fontsdir=<escaped_fonts_dir>` filter expression."""
     esc_sub = escape_ffmpeg_sub_path(sub_path)
     if fonts_dir:
         esc_fonts = escape_ffmpeg_sub_path(fonts_dir)
-        return f"subtitles={esc_sub}:fontsdir={esc_fonts}"
-    return f"subtitles={esc_sub}"
+        return f"subtitles=filename={esc_sub}:fontsdir={esc_fonts}"
+    return f"subtitles=filename={esc_sub}"
 
 
 def _inject_bitmap_sub_overlay(
@@ -883,7 +886,7 @@ async def run_standalone_hardsub(
     timeout: float = 3600.0,
 ) -> tuple[str, dict[str, Any]]:
     """Burn embedded or external subtitles into `video_path` inside `work_dir` with full temp cleanup."""
-    from bot.workers.encoders.encode import apply_ffmpeg_nice_args
+    from bot.workers.encoders.encode import apply_cgroup_tune, apply_ffmpeg_nice_args
 
     eff_opts = opts or HardsubOptions()
     await file_io(os.makedirs, work_dir, exist_ok=True)
@@ -994,6 +997,13 @@ async def run_standalone_hardsub(
             video_stream_indices=_vid_indices or None,
             subtitle_stream_indices=_sub_indices or None,
         )
+        if getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True)):
+            final_argv, _ = await asyncio.to_thread(
+                apply_cgroup_tune, final_argv,
+                src_width=int(meta.get("width") or 0), src_height=int(meta.get("height") or 0),
+                src_codec=meta.get("vcodec"), src_fps=meta.get("fps"),
+                pix_fmt=meta.get("pix_fmt") or "", bit_depth=int(meta.get("bit_depth") or 0),
+            )
         final_argv = apply_ffmpeg_nice_args(list(final_argv))
 
         if on_status:

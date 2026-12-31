@@ -694,6 +694,7 @@ async def watermark_cmd(event, args, client=None):
         VALID_POSITIONS,
         WATERMARK_IMG_PATH,
         is_watermark_configured,
+        is_watermark_image_file,
         load_watermark_config,
         save_watermark_config,
     )
@@ -811,6 +812,7 @@ async def watermark_cmd(event, args, client=None):
                 dl_res = await facade._atomic_download_replace(
                     lambda p: rep.download_media(file=p),
                     WATERMARK_IMG_PATH,
+                    validate=is_watermark_image_file,
                 )
         except Exception as exc:
             return await facade.reply_message(

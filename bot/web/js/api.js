@@ -11,7 +11,7 @@ async function req(path, body, signal) {
  let data = null;
  try { data = await res.json(); } catch (_) {}
  if (!res.ok) {
-  const fallback = res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`;
+  const fallback = res.status === 409 ? "The dashboard state changed." : `Request failed (${res.status})`;
   const detail = data?.error;
   const message = DASHBOARD_PRIVACY.dashboard_hide_filenames && detail
    ? fallback + " (details hidden)"
@@ -46,9 +46,16 @@ async function reqSnapshot(path, signal) {
  }
 }
 async function mutate(path, body = {}, msg = null) {
- const res = await req(path, body);
+ let res;
+ try {
+  res = await req(path, body);
+ } catch (error) {
+  if (error.status !== 409) throw error;
+  await refresh(false, true);
+  throw Object.assign(new Error("The dashboard refreshed. Review the updated state and try again."), {status: 409});
+ }
  if (msg) toast(msg, "ok");
- await refresh();
+ await refresh(false, true);
  return res;
 }
 // Chrome & Nav
@@ -77,7 +84,7 @@ async function exchangeTelegramInitData(initData) {
  const res = await fetch("/api/auth/telegram", {
   method: "POST",
   headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" },
-  body: JSON.stringify({ init_data: initData }),
+  body: JSON.stringify({ init_data: initData, remember: true }),
  });
  return res.ok;
 }

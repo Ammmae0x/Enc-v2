@@ -1,4 +1,5 @@
 import { req } from "./api.js";
+import { clearTelegramTheme } from "./store.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -128,10 +129,40 @@ const toast = (msg, kind = "info") => {
  while (stack.children.length > 4) stack.firstElementChild.remove();
  setTimeout(rm, kind === "err" ? 6500 : 4200);
 };
+const overlayHomes = new WeakMap();
+function showOverlay(overlay) {
+ const dialogs = document.querySelectorAll("dialog[open]");
+ const parent = dialogs[dialogs.length - 1];
+ if (parent && !parent.contains(overlay)) {
+  overlayHomes.set(overlay, overlay.parentNode);
+  parent.append(overlay);
+ }
+ overlay.hidden = false;
+}
+function hideOverlay(overlay) {
+ overlay.hidden = true;
+ const home = overlayHomes.get(overlay);
+ if (home) { home.append(overlay); overlayHomes.delete(overlay); }
+}
+function restoreFocus(opener) {
+ if (opener?.isConnected !== false) opener?.focus?.({preventScroll:true});
+}
+function trapOverlayFocus(e, overlay) {
+ if (e.key !== "Tab" || !overlay) return;
+ const focusable = [...overlay.querySelectorAll(
+  'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+ )].filter(node => node.getClientRects().length);
+ if (!focusable.length) { e.preventDefault(); return; }
+ const index = focusable.indexOf(document.activeElement);
+ if (index < 0 || (e.shiftKey ? index === 0 : index === focusable.length - 1)) {
+  e.preventDefault();
+  focusable[e.shiftKey ? focusable.length - 1 : 0].focus();
+ }
+}
 let modalRes = null, prevFocus = null;
 const closeModal = (val) => {
- $("confirm-modal").hidden = true;
- if (prevFocus && prevFocus.focus) prevFocus.focus();
+ hideOverlay($("confirm-modal"));
+ restoreFocus(prevFocus);
  prevFocus = null;
  if (modalRes) { const r = modalRes; modalRes = null; r(val); }
 };
@@ -143,14 +174,16 @@ const confirmDialog = ({ title, body, confirmText = "Confirm", danger = false })
  const c = $("modal-confirm");
  c.textContent = confirmText;
  c.className = danger ? "btn danger" : "btn primary";
- $("confirm-modal").hidden = false;
- c.focus();
+ showOverlay($("confirm-modal"));
+ (danger ? $("modal-cancel") : c).focus();
  return new Promise((r) => { modalRes = r; });
 };
-let inspectController;
+let inspectController, inspectOpener;
 const closeInspect = () => {
  inspectController?.abort();
- $("inspect-modal").hidden = true;
+ hideOverlay($("inspect-modal"));
+ restoreFocus(inspectOpener);
+ inspectOpener = null;
 };
 let moreTrigger = null;
 // The mobile More sheet is a modal navigation surface. Keep its focus
@@ -168,21 +201,17 @@ const setMoreOpen = open => {
 };
 const trapMoreFocus = e => {
  const sheet = $("more-sheet");
- if (sheet.hidden || !$("confirm-modal").hidden || !$("inspect-modal").hidden || e.key !== "Tab") return;
- const buttons = [...sheet.querySelectorAll("button:not(:disabled)")];
- if (!buttons.length) return;
- const index = buttons.indexOf(document.activeElement);
- if (index < 0 || (e.shiftKey ? index === 0 : index === buttons.length - 1)) {
-  e.preventDefault();
-  buttons[e.shiftKey ? buttons.length - 1 : 0].focus();
- }
+ if (sheet.hidden || !$("confirm-modal").hidden || !$("inspect-modal").hidden) return;
+ trapOverlayFocus(e, sheet);
 };
 async function openInspectModal(jobId) {
  inspectController?.abort();
  const ctrl = inspectController = new AbortController();
  $("inspect-title").textContent = "Inspecting media…";
  $("inspect-body").replaceChildren(el("div", "kpi-meta", "Loading probe metadata…"));
- $("inspect-modal").hidden = false;
+ if ($("inspect-modal").hidden) inspectOpener = document.activeElement;
+ showOverlay($("inspect-modal"));
+ $("inspect-close").focus();
  let timedOut = false, onAbort;
  const stopped = new Promise((_, reject) => {
   onAbort = () => reject(Object.assign(new Error("Inspection interrupted"), { name: "AbortError" }));
@@ -263,16 +292,22 @@ const THEME_ORDER = ["dark", "light", "dusk"];
 const THEME_NAMES = {dark:"Cobalt", light:"Porcelain", dusk:"Dusk"};
 const THEME_CHROME = {dark:"#10182c", light:"#ffffff", dusk:"#201823"};
 const nextTheme = current => THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
-const setTheme = (t) => {
+const setTheme = (t, source = "manual") => {
  const v = THEME_ORDER.includes(t) ? t : "dark";
- document.documentElement.dataset.theme = v;
+ const root = document.documentElement;
+ if (source === "manual") {
+  root.dataset.telegramTheme = "manual";
+  clearTelegramTheme(root);
+  try { localStorage.setItem("enc_telegram_theme_manual", "1"); } catch (_) {}
+ }
+ root.dataset.theme = v;
  const next = nextTheme(v);
  for (const button of [$("theme-toggle"), $("mb-theme-toggle")]) {
   button.textContent = next === "dark" ? "Dark" : next === "light" ? "Light" : "Dusk";
   button.title = `Current theme: ${THEME_NAMES[v]}. Switch to ${THEME_NAMES[next]}.`;
  }
  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_CHROME[v]);
- try { localStorage.setItem("enc_theme", v); } catch (_) {}
+ if (source !== "telegram") { try { localStorage.setItem("enc_theme", v); } catch (_) {} }
 };
 let savedTheme = "dark";
 const flipTheme = () => setTheme(nextTheme(document.documentElement.dataset.theme));
@@ -334,12 +369,19 @@ function initDisplayPreferences() {
 }
 
 function studio(title) {
+ const opener = document.activeElement;
  const dialog = el("dialog", "studio");
+ dialog.setAttribute("aria-label", title);
  const head = el("div", "card-label");
  head.append(el("strong", "", title), btn("Close", () => dialog.close(), "btn sm ghost"));
  dialog.append(head);
  document.body.append(dialog);
- dialog.addEventListener("close", () => dialog.remove());
+ dialog.addEventListener("close", () => {
+  if (dialog.contains($("confirm-modal"))) closeModal(false);
+  if (dialog.contains($("inspect-modal"))) closeInspect();
+  dialog.remove();
+  restoreFocus(opener);
+ });
  dialog.showModal();
  return dialog;
 }
@@ -368,15 +410,24 @@ function initUI() {
  $("inspect-close").addEventListener("click", closeInspect);
  $("inspect-modal").addEventListener("click", (e) => { if (e.target === $("inspect-modal")) closeInspect(); });
  document.addEventListener("keydown", (e) => {
-  trapMoreFocus(e);
-  if (e.key === "Escape") {
-   if (!$("confirm-modal").hidden) closeModal(false);
-   if (!$("inspect-modal").hidden) closeInspect();
-   if (!$("more-sheet").hidden) setMoreOpen(false);
+  const confirm = $("confirm-modal"), inspect = $("inspect-modal");
+  const dialogs = document.querySelectorAll("dialog[open]");
+  const nativeDialog = dialogs[dialogs.length - 1];
+  if (!confirm.hidden) trapOverlayFocus(e, confirm);
+  else if (!inspect.hidden) trapOverlayFocus(e, inspect);
+  else if (nativeDialog) trapOverlayFocus(e, nativeDialog);
+  else trapMoreFocus(e);
+  if (e.key === "Escape" && !e.defaultPrevented) {
+   if (!confirm.hidden) { e.preventDefault(); closeModal(false); }
+   else if (!inspect.hidden) { e.preventDefault(); closeInspect(); }
+   else if (!nativeDialog && !$("more-sheet").hidden) { e.preventDefault(); setMoreOpen(false); }
   }
  });
- try { savedTheme = localStorage.getItem("enc_theme") || "dark"; } catch (_) {}
- setTheme(savedTheme);
+ try {
+  savedTheme = localStorage.getItem("enc_theme") || "dark";
+  if (localStorage.getItem("enc_telegram_theme_manual") === "1") document.documentElement.dataset.telegramTheme = "manual";
+ } catch (_) {}
+ setTheme(savedTheme, "initial");
  initDisplayPreferences();
  $("theme-toggle").addEventListener("click", flipTheme);
  $("mb-theme-toggle").addEventListener("click", flipTheme);

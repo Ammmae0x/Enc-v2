@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -376,22 +377,25 @@ def shared_scout_decision(reference_stats, candidate_stats, fps):
     reference = parse_shared_psnr_stats(reference_stats, fps)
     candidate = parse_shared_psnr_stats(candidate_stats, fps)
     worst = {}
-    for k in _KEYS:
-        d = []
-        for a, b in zip(reference, candidate):
-            a_perfect, b_perfect = math.isinf(a[k]), math.isinf(b[k])
+    reject = False
+    for key in _KEYS:
+        deltas = []
+        for ref, trial in zip(reference, candidate, strict=True):
+            a, b = ref[key], trial[key]
+            a_perfect, b_perfect = math.isinf(a), math.isinf(b)
             if a_perfect != b_perfect:
-                # An asymmetric infinity has no finite dB delta to average.
-                # Preserve the inconclusive path rather than invent a score.
                 raise ValueError("Asymmetric perfect PSNR scout metric")
-            d.append(0.0 if a_perfect else b[k] - a[k])
-        windows = [sum(d[i:i + fps]) / fps for i in range(0, len(d), fps)]
-        if not all(math.isfinite(value) for value in windows):
+            # Keep each frame in integer hundredths and compare the window
+            # sums before division. A mean loss of exactly 0.05 dB is allowed.
+            delta = 0 if a_perfect else round(Decimal(str(b)) * 100) - round(Decimal(str(a)) * 100)
+            deltas.append(delta)
+        windows = [sum(deltas[i:i + fps]) for i in range(0, len(deltas), fps)]
+        if any(abs(window) > int(sys.float_info.max) * 100 for window in windows):
             raise ValueError("Unqualified PSNR scout delta")
-        worst[k] = min(windows)
-    # Rounded stats are not full evidence. Only a definite local loss may
-    # reject early; anything else needs full aligned quality evaluation.
-    return {"status": "rejected" if min(worst.values()) < -0.05 else "full_evidence_required",
+        minimum = min(windows)
+        reject |= minimum < -5 * fps
+        worst[key] = minimum / (fps * 100)
+    return {"status": "rejected" if reject else "full_evidence_required",
             "worst_second_psnr_delta": worst}
 
 

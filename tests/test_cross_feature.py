@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -433,7 +434,8 @@ def test_real_ladder_image_overlay(tmp_path, monkeypatch, mode):
 
     monkeypatch.chdir(tmp_path)
     web_subs.store(SUB, DATA)
-    Image.new("RGB", (64, 48), "red").save("logo.png")
+    os.makedirs("fonts", exist_ok=True)
+    Image.new("RGB", (64, 48), "red").save("fonts/logo.png")
     run = subprocess.check_output
     run(
         [
@@ -486,7 +488,7 @@ def test_real_ladder_image_overlay(tmp_path, monkeypatch, mode):
     if mode == "hardsub":
         cmd, _ = web_subs.inject(cmd, meta)
     cmd, watermark = apply_watermark_to_ffmpeg_cmd(
-        cmd, {"mode": "image", "image_path": "logo.png"}
+        cmd, {"mode": "image", "image_path": "fonts/logo.png"}
     )
     cmd, norm = apply_loudnorm_to_ffmpeg_cmd(
         cmd,
@@ -515,7 +517,8 @@ def test_image_only_ladder(tmp_path, monkeypatch):
     from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
     monkeypatch.chdir(tmp_path)
-    Image.new("RGB", (64, 48), "red").save("logo.png")
+    os.makedirs("fonts", exist_ok=True)
+    Image.new("RGB", (64, 48), "red").save("fonts/logo.png")
     cmd, _ = apply_watermark_to_ffmpeg_cmd(
         [
             "ffmpeg",
@@ -527,7 +530,7 @@ def test_image_only_ladder(tmp_path, monkeypatch):
             "color=s=320x240:d=0.2",
             "out.mkv",
         ],
-        {"mode": "image", "image_path": "logo.png"},
+        {"mode": "image", "image_path": "fonts/logo.png"},
     )
     subprocess.check_call(transcode_ladder.apply_ladder_height_to_cmd(cmd, 144))
     assert (

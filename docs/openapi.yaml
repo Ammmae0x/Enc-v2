@@ -654,7 +654,18 @@ paths:
   /api/queue:
     get:
       tags: [queue]
-      summary: GET /api/queue
+      summary: List a bounded queue page
+      parameters:
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: page_size
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 250, default: 50}
+        - name: since
+          in: query
+          description: Return only the unchanged indicator and token when this snapshot still matches.
+          schema: {type: string}
       responses:
         '200':
           description: OK
@@ -979,6 +990,39 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/queue/{qid}/reconcile:
+    post:
+      tags: [queue]
+      summary: Review or retry an unconfirmed delivery as the dashboard owner
+      description: Review pending receipts, then verify the upload with the provider before authorizing a retry. A retry requires the receipt and queue revision returned by review.
+      parameters:
+        - name: qid
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{24}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [review, retry]}
+                receipt: {type: string}
+                revision: {type: integer}
+                discard_parts: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Pending receipt review or durable authorization to retry
+        '401':
+          description: Unauthorized
+        '403':
+          description: Dashboard owner required
+        '404':
+          description: Queue job not found
+        '409':
+          description: Job active, receipt changed, or queue revision stale
   /api/queue/resume:
     post:
       tags: [queue]

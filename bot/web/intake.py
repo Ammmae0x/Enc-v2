@@ -283,6 +283,7 @@ def _derive_url_filename_with_flag(
     ext: str = ".mkv",
     existing_names: set[str] | None = None,
     prefer_direct_leaf: bool = True,
+    suffix_counters: dict[tuple[str, str, int], int] | None = None,
 ) -> tuple[str, bool]:
     from bot.utils import media_naming
 
@@ -293,6 +294,7 @@ def _derive_url_filename_with_flag(
         ext=ext,
         existing_names=existing_names,
         prefer_direct_leaf=prefer_direct_leaf,
+        suffix_counters=suffix_counters,
     )
 
 

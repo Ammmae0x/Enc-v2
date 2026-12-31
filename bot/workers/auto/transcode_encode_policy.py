@@ -460,8 +460,16 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                             cmd, _srt_p, str(ctx.out), src_profile=ctx._src_meta
                         )
                     else:
-                        _as_flt = autosub_utils.build_hardsub_burn_filter(_srt_p)
-                        planned = _merge_ffmpeg_filter_arg(cmd, "-vf", _as_flt, str(ctx.out))
+                        from bot.utils.video_filters import inject_vf_filter
+
+                        video_indices = [
+                            stream["index"] for stream in ((ctx._src_meta or {}).get("video_streams") or [])
+                            if isinstance(stream, dict) and stream.get("index") is not None
+                        ]
+                        planned = inject_vf_filter(
+                            cmd, autosub_utils.build_hardsub_burn_filter(_srt_p),
+                            video_stream_indices=video_indices or None,
+                        )
                     if planned == cmd:
                         # For example, an explicit -sn or unresolved output token.
                         # Do not record an applied subtitle if nothing changed.

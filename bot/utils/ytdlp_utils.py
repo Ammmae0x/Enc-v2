@@ -28,7 +28,6 @@ from bot import LOGS
 from bot.config import _bot, conf
 from bot.utils import media_registry
 from bot.utils.file_io import temporary_directory
-from bot.utils.log_utils import scrub_log_secrets
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
     resolve_and_validate_public_http_url,
@@ -309,9 +308,10 @@ def partition_duplicates(
     history_records: Any = (),
     *,
     scope: str = "both",
+    known_keys: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split extracted items into (new_items, duplicate_items), also deduplicating within the batch."""
-    seen = collect_existing_dedup_keys(
+    seen = known_keys if known_keys is not None else collect_existing_dedup_keys(
         queue=queue,
         queue_meta=queue_meta,
         history_seen=history_seen,
@@ -515,78 +515,14 @@ async def _drain_stderr(stream, *, tail_limit: int = 8192) -> bytes:
     return bytes(tail)
 
 
-_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_WORKER_SCRUB_PATTERNS = (
-    (
-        re.compile(
-            r"""(?i)(["'](?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)["']\s*:\s*["'])([^"']*)(["'])"""
-        ),
-        r"\1[REDACTED]\3",
-    ),
-    (
-        re.compile(
-            r"(?i)\b((?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)\s*:\s*)([^\r\n]+)"
-        ),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(?i)(?<![a-z0-9_])((?:account[_-]?token|api[_-]?key|access[_-]?token|auth(?:[_-]?token)?|token|secret|password|passwd|session(?:id)?|cookie|sig(?:nature)?|ex|x-amz-signature|x-amz-security-token)\s*[=:]\s*)([^&\s;\"',]+)"
-        ),
-        r"\1[REDACTED]",
-    ),
-)
+_WORKER_ERROR_CODES = frozenset({"auth", "disk", "failed", "height", "live", "unsupported"})
 
 
-def _scrub_worker_text(text: Any, *, max_len: int = 800, from_tail: bool = False) -> str:
-    """Scrub cookies, auth headers, tokens, and ANSI escapes before collapsing to a single line."""
-    raw = _ANSI_ESCAPE_RE.sub("", str(text or ""))
-    if not raw:
-        return ""
-    for pat, repl in _WORKER_SCRUB_PATTERNS:
-        raw = pat.sub(repl, raw)
-    raw = scrub_log_secrets(raw)
-    cleaned = " ".join(raw.split())
-    if len(cleaned) > max_len:
-        if from_tail:
-            return "…" + cleaned[-(max_len - 1) :]
-        return cleaned[: max_len - 1] + "…"
-    return cleaned
-
-
-async def _read_stderr_tail(stderr_task: asyncio.Task[bytes] | None) -> str:
-    if stderr_task is None or stderr_task.cancelled():
-        return ""
-    try:
-        raw = (
-            stderr_task.result()
-            if stderr_task.done()
-            else await asyncio.wait_for(stderr_task, timeout=1.0)
-        )
-    except (TimeoutError, asyncio.CancelledError, OSError):
-        return ""
-    return raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
-
-
-def _log_worker_failure(
-    operation: str,
-    rc: int,
-    error_box: dict[str, Any],
-    stderr_text: str,
-) -> None:
-    err_code = _scrub_worker_text(error_box.get("code") or "", max_len=40) or "unknown"
-    safe_msg = _scrub_worker_text(error_box.get("message") or "", max_len=240)
-    safe_detail = _scrub_worker_text(error_box.get("detail") or "", max_len=300)
-    safe_stderr = _scrub_worker_text(stderr_text, max_len=800, from_tail=True)
-    LOGS.error(
-        "[ytdlp] %s worker failed rc=%s code=%s message=%r detail=%r stderr=%r",
-        operation,
-        rc,
-        err_code,
-        safe_msg,
-        safe_detail,
-        safe_stderr,
-    )
+def _log_worker_failure(operation: str, rc: int, error_box: dict[str, Any]) -> None:
+    code = error_box.get("code")
+    if not isinstance(code, str) or code not in _WORKER_ERROR_CODES:
+        code = "unknown"
+    LOGS.error("[ytdlp] %s worker failed rc=%s code=%s", operation, rc, code)
 
 
 async def _authorize(
@@ -891,8 +827,7 @@ async def extract_collection(
             if rc:
                 err_code = error_box.get("code")
                 if err_code == "unsupported" and _fallback_extractor is not None and has_gallery_dl():
-                    stderr_tail = await _read_stderr_tail(stderr_task)
-                    _log_worker_failure("extract", rc, error_box, stderr_tail)
+                    _log_worker_failure("extract", rc, error_box)
                     return await _fallback_extractor(
                         clean_url,
                         max_items=max_items,
@@ -901,8 +836,7 @@ async def extract_collection(
                         order=norm_order,
                         cancelled=cancelled,
                     )
-                stderr_tail = await _read_stderr_tail(stderr_task)
-                _log_worker_failure("extract", rc, error_box, stderr_tail)
+                _log_worker_failure("extract", rc, error_box)
                 raw_msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
                 classified = media_registry.classify_media_error(
                     raw_msg,
@@ -910,7 +844,10 @@ async def extract_collection(
                     str(error_box.get("code") or ""),
                     http_status=error_box.get("http_status"),
                 )
-                msg = classified["summary"] if classified["category"] != "failed" else raw_msg
+                msg = (
+                    classified["summary"] if classified["category"] != "failed"
+                    else "yt-dlp failed to fetch media metadata for this URL."
+                )
                 raise RuntimeError(msg)
             item_batches.extend(result_box.get("items") or ())
             items = _sanitize_extracted_items(item_batches)
@@ -1239,14 +1176,13 @@ async def download(
                         raise RuntimeError(f"Download stalled ({stall_reason})")
                     rc = await reader
                     if rc:
-                        stderr_tail = await _read_stderr_tail(stderr_task)
-                        _log_worker_failure("download", rc, error_box, stderr_tail)
+                        _log_worker_failure("download", rc, error_box)
                         if attempt == 0 and _is_retryable_token_error(error_box):
                             LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
                             continue
                         raw_msg = str(
                             error_box.get("message")
-                            or "yt-dlp failed. Check the URL, height cap and available space."
+                            or "yt-dlp failed to fetch media. Check the URL, height cap and available space."
                         )
                         classified = media_registry.classify_media_error(
                             raw_msg,
@@ -1259,7 +1195,10 @@ async def download(
                         record_download_event(
                             host, ok=False, mode="yt-dlp", error_category=classified["category"]
                         )
-                        error = RuntimeError(classified["summary"] if classified["category"] != "failed" else raw_msg)
+                        error = RuntimeError(
+                            classified["summary"] if classified["category"] != "failed"
+                            else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
+                        )
                         error.status = error_box.get("http_status")
                         raise error
                 await _guard(folder, reserve)

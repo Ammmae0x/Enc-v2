@@ -6,10 +6,13 @@ import base64
 import json
 import os
 import threading
+from pathlib import Path
 from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import atomic_write_bytes, atomic_write_text
+from bot.utils.media_registry import looks_like_image_magic
+from bot.utils.os_utils import safe_resolve_under
 
 WATERMARK_FILE = ".watermark.json"
 WATERMARK_IMG_PATH = os.path.join("fonts", "watermark.png")
@@ -72,21 +75,51 @@ def load_watermark_config(path: str | None = None) -> dict[str, Any]:
     return cfg
 
 
+def _watermark_image_path(value) -> Path | None:
+    # Reject a symlink at the root as well as escapes through children.
+    fonts = Path("fonts")
+    if fonts.is_symlink():
+        return None
+    try:
+        path = safe_resolve_under(fonts, value or WATERMARK_IMG_PATH, allow_prefix_overlap=True)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return path if path != fonts.resolve() else None
+
+
+def _has_image_header(data: bytes) -> bool:
+    # Only accept binary image signatures for FFmpeg inputs.
+    header = data[:12]
+    return not header.lstrip().startswith(b"<") and looks_like_image_magic(header)
+
+
+def is_watermark_image_file(path) -> bool:
+    if path is None or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as image:
+            return _has_image_header(image.read(12))
+    except OSError:
+        return False
+
+
 def restore_watermark_image_if_needed(path: str | None = None) -> bool:
     """Restore PNG logo watermark from embedded `image_b64` in `.watermark.json` after container rebuild."""
     cfg = load_watermark_config(path=path)
     img_b64 = cfg.get("image_b64")
     if not img_b64 or not isinstance(img_b64, str):
         return False
-    target = str(cfg.get("image_path") or WATERMARK_IMG_PATH)
-    if os.path.isfile(target) and os.path.getsize(target) > 0:
+    target = _watermark_image_path(cfg.get("image_path"))
+    if target is None or is_watermark_image_file(target):
+        return False
+    if len(img_b64) > 4 * ((_MAX_MIRROR_IMG_BYTES + 2) // 3):
         return False
     try:
         raw_bytes = base64.b64decode(img_b64.encode("ascii"), validate=True)
-        if not raw_bytes or len(raw_bytes) > _MAX_MIRROR_IMG_BYTES:
+        if len(raw_bytes) > _MAX_MIRROR_IMG_BYTES or not _has_image_header(raw_bytes):
             return False
-        os.makedirs(os.path.dirname(target) or "fonts", exist_ok=True)
-        atomic_write_bytes(target, raw_bytes)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(str(target), raw_bytes)
         return True
     except Exception as exc:
         LOGS.warning(f"[watermark] Failed restoring watermark image: {exc}")
@@ -103,8 +136,12 @@ def save_watermark_config(cfg: dict[str, Any], path: str | None = None) -> dict[
     merged["scale_pct"] = max(5, min(40, int(merged.get("scale_pct", 14))))
     merged["enabled"] = bool(merged.get("enabled", False))
     if merged.get("mode") == "image":
-        img_p = str(merged.get("image_path") or WATERMARK_IMG_PATH)
-        if os.path.isfile(img_p):
+        img_p = _watermark_image_path(merged.get("image_path"))
+        if img_p is None:
+            merged["image_path"] = WATERMARK_IMG_PATH
+            merged.pop("image_b64", None)
+            merged["enabled"] = False
+        elif img_p.is_file():
             try:
                 size = os.path.getsize(img_p)
                 if size <= _MAX_MIRROR_IMG_BYTES:
@@ -112,7 +149,7 @@ def save_watermark_config(cfg: dict[str, Any], path: str | None = None) -> dict[
 
                     # A local image replacement can race the size check.
                     raw = read_size_limited_file(img_p, _MAX_MIRROR_IMG_BYTES, size)
-                    if len(raw) <= _MAX_MIRROR_IMG_BYTES:
+                    if len(raw) <= _MAX_MIRROR_IMG_BYTES and _has_image_header(raw):
                         merged["image_b64"] = base64.b64encode(raw).decode("ascii")
                     else:
                         merged.pop("image_b64", None)
@@ -120,7 +157,7 @@ def save_watermark_config(cfg: dict[str, Any], path: str | None = None) -> dict[
                 else:
                     merged.pop("image_b64", None)
             except OSError:
-                pass
+                merged.pop("image_b64", None)
     else:
         merged.pop("image_b64", None)
 
@@ -184,8 +221,7 @@ def is_watermark_configured(cfg: dict[str, Any] | None) -> bool:
         return False
     mode = str(cfg.get("mode") or "text").lower()
     if mode == "image":
-        img_p = str(cfg.get("image_path") or "")
-        return bool(img_p and os.path.isfile(img_p))
+        return is_watermark_image_file(_watermark_image_path(cfg.get("image_path")))
     return bool(str(cfg.get("text") or "").strip())
 
 
@@ -198,7 +234,14 @@ def apply_watermark_to_ffmpeg_cmd(
 
     Returns `(updated_cmd, applied_note_or_None)`.
     """
-    if not isinstance(cmd, list) or not cmd or not is_watermark_configured(cfg):
+    if not isinstance(cmd, list) or not cmd or not isinstance(cfg, dict):
+        return cmd, None
+    mode = str(cfg.get("mode") or "text").lower()
+    image = _watermark_image_path(cfg.get("image_path")) if mode == "image" else None
+    if mode == "image":
+        if not is_watermark_image_file(image):
+            return cmd, None
+    elif not is_watermark_configured(cfg):
         return cmd, None
 
     # Do not apply video filter if video stream is set to stream-copy
@@ -209,7 +252,6 @@ def apply_watermark_to_ffmpeg_cmd(
 
     pos = cfg.get("position") if cfg.get("position") in VALID_POSITIONS else "bottom-right"
     opacity = max(0.1, min(1.0, float(cfg.get("opacity", 0.45))))
-    mode = str(cfg.get("mode") or "text").lower()
     out_cmd = list(cmd)
 
     # Locate existing -vf / -filter:v if present
@@ -220,9 +262,7 @@ def apply_watermark_to_ffmpeg_cmd(
             break
 
     if mode == "image":
-        img_p = str(cfg.get("image_path") or "")
-        if not img_p or not os.path.isfile(img_p):
-            return cmd, None
+        img_p = str(image)
         # If command already has -filter_complex, skip to avoid breaking custom graphs
         if any(str(t).lower() in ("-filter_complex", "-lavfi") for t in out_cmd):
             return cmd, None

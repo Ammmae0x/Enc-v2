@@ -24,7 +24,9 @@ const prefs=new Map([["enc_density","compact"],["enc_workspace_width","wide"],["
 const meta={setAttribute(){}};
 const document={documentElement:root,activeElement:trigger,other:null,querySelector:s=>s==='meta[name="theme-color"]'?meta:s==="dialog[open]"?(dialog.open?dialog:document.other):null};
 const env=vm.createContext({document,$:id=>nodes[id],localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)}});
-vm.runInContext(ui.slice(ui.indexOf("// Theme"),ui.indexOf("function studio("))+"\nthis.init=initDisplayPreferences;",env);
+const store = fs.readFileSync(path.join(web,"js/store.js"),"utf8");
+const telegramTheme = store.slice(store.indexOf("const TELEGRAM_THEME_PROPERTIES"), store.indexOf("function syncTelegramTheme"));
+vm.runInContext(telegramTheme + ui.slice(ui.indexOf("// Theme"),ui.indexOf("function studio("))+"\nthis.init=initDisplayPreferences;",env);
 env.init();
 assert.equal(root.dataset.density,"compact");assert.equal(root.dataset.workspaceWidth,"wide");
 trigger.click();assert.equal(dialog.open,true);assert.equal(trigger.attrs["aria-expanded"],"true");

@@ -7,6 +7,7 @@ scout still needs independent full fidelity evidence.
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from decimal import Decimal
 from fractions import Fraction
 import json
@@ -419,8 +420,7 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
         lookahead = 12 if reference_crf == 28 else 14
         argv.extend(["-c:v", "libx265", "-preset", "fast", "-crf", str(reference_crf), "-x265-params",
                      f"pools=2:frame-threads=1:rc-lookahead={lookahead}:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0"])
-    if recipe.get("cadence_rate") is not None:
-        argv.extend(["-fps_mode", "passthrough", "-enc_time_base", "demux"])
+    argv.extend(["-fps_mode", "passthrough", "-enc_time_base", "demux"])
     return argv + ["-threads", "2", str(output)]
 
 
@@ -431,7 +431,8 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
 
     memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
-    if is_small_av1_cgroup(memory):
+    small_cgroup = is_small_av1_cgroup(memory)
+    if small_cgroup:
         headroom = small_cgroup_av1_headroom(memory)
         if headroom is None or headroom < floor * _MIB:
             raise ProbeHeadroomError("Insufficient headroom for adaptive AV1 preview")
@@ -446,6 +447,13 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
         except RuntimeError as exc:
             raise ProbeHeadroomError("Insufficient headroom for adaptive AV1 preview") from exc
 
+    if small_cgroup and argv[0] == "ffmpeg" and ("libx265" in argv or "libsvtav1" in argv):
+        argv = list(argv)
+        if "-filter_threads" in argv:
+            argv[argv.index("-filter_threads") + 1] = "1"
+        else:
+            argv[1:1] = ["-filter_threads", "1"]
+
     async def operation():
         kwargs = {"timeout": timeout, "max_stdout": max_stdout, "max_stderr": 4096}
         if cwd is not None:
@@ -455,7 +463,7 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     start = time.monotonic()
     rc, stdout, stderr = await run_watched_probe(
         operation, memory=memory, read_memory=read_container_memory, stage="av1_adaptive_preview",
-        strict_av1_cgroup=is_small_av1_cgroup(memory),
+        strict_av1_cgroup=small_cgroup,
     )
     if rc or not isinstance(stderr, str) or ((argv[0] == "ffprobe" or strict_stderr) and stderr.strip()):
         raise RuntimeError("Adaptive AV1 preview media tool failed")
@@ -637,64 +645,68 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         return result("inconclusive", "unsupported_reference")
 
     try:
-        path = await file_io(Path(source).resolve, strict=True)
-        if not await file_io(path.is_file):
-            return result("inconclusive", "local_file_required")
-        identity = await file_io(_source_identity, path)
-        profile = await probe_profile(str(path), timeout=10, raise_on_error=True)
-        recipe = preview_recipe(profile)
-        if recipe is None:
-            if not (full is True and isinstance(profile, dict)
-                    and (profile.get("width"), profile.get("height")) in ((720, 1280), (540, 960))
-                    and measured_hd_stage_source(profile)):
-                return result("inconclusive", "unmatched_source")
-            video_start, duration = visual_track_seek_window(profile)
+        loop = asyncio.get_running_loop()
+        deadline_start = loop.time()
+        async with AsyncExitStack() as admission:
+            deadline = await admission.enter_async_context(asyncio.timeout_at(deadline_start + budget))
+            path = await file_io(Path(source).resolve, strict=True)
+            if not await file_io(path.is_file):
+                return result("inconclusive", "local_file_required")
+            identity = await file_io(_source_identity, path)
+            await admission.enter_async_context(get_media_tool_semaphore())
+            profile = await probe_profile(str(path), timeout=10, raise_on_error=True)
+            recipe = preview_recipe(profile)
+            if recipe is None:
+                if not (full is True and isinstance(profile, dict)
+                        and (profile.get("width"), profile.get("height")) in ((720, 1280), (540, 960))
+                        and measured_hd_stage_source(profile)):
+                    return result("inconclusive", "unmatched_source")
+                video_start, duration = visual_track_seek_window(profile)
+                fmt = profile.get("format")
+                if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 600
+                        or video_start != 0 or not isinstance(fmt, dict)
+                        or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
+                    return result("inconclusive", "unmatched_source")
+                # The independently verified smaller portrait stages use
+                # source-specific measured proposals, never production admission.
+                fps = int(profile["fps"])
+                q = 43 if fps == 25 else 44 if profile["width"] == 540 else 42
+                recipe = {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
+                          "prefiltered": True, "cadence_rate": None, "verified_h264_stage": True,
+                          "av1_preset": 8, "av1_tune": 4, "av1_qpc": 0}
+            else:
+                video_start, duration = visual_track_seek_window(profile)
+            # Verified stage research covered only zero-origin sources.
             fmt = profile.get("format")
-            if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 600
-                    or video_start != 0 or not isinstance(fmt, dict)
+            if recipe.get("verified_h264_stage") and (
+                    video_start != 0 or not isinstance(fmt, dict)
                     or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
-                return result("inconclusive", "unmatched_source")
-            # The independently verified smaller portrait stages use
-            # source-specific measured proposals, never production admission.
-            fps = int(profile["fps"])
-            q = 43 if fps == 25 else 44 if profile["width"] == 540 else 42
-            recipe = {"fps": fps, "av1_crf": q, "reference_crf": 26, "gop": 4 * fps,
-                      "prefiltered": True, "cadence_rate": None, "verified_h264_stage": True,
-                      "av1_preset": 8, "av1_tune": 4, "av1_qpc": 0}
-        else:
-            video_start, duration = visual_track_seek_window(profile)
-        # Verified stage research covered only zero-origin sources.
-        fmt = profile.get("format")
-        if recipe.get("verified_h264_stage") and (
-                video_start != 0 or not isinstance(fmt, dict)
-                or str(fmt.get("start_time")) not in ("0", "0.0", "0.000000")):
-            if _preview_source_shape(profile)[0] == (406, 720) and recipe["fps"] == 25:
-                return result("inconclusive", "unmatched_source")
-            recipe.pop("verified_h264_stage", None)
-        recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
-        recipe = _long_native480_full_proposal(profile, recipe, duration, video_start, full=full)
-        if quality_first:
-            recipe = _quality_first_native480_proposal(profile, recipe, duration, video_start)
-        if reference_crf == 28 and not _reference_28_source_qualified(profile, recipe, video_start):
-            recipe = None
-            return result("inconclusive", "reference_scope")
-        recipe = dict(recipe, reference_crf=reference_crf)
-        if quality_first:
-            recipe = _quality_first_native720_proposal(profile, recipe, duration, video_start)
-        offsets = preview_offsets(duration)
-        if len(offsets) != 3:
-            return result("inconclusive", "insufficient_sample_span")
-        await file_io(Path(work_dir).mkdir, parents=True, exist_ok=True)
-        # Charge source-profile and semaphore queue time to the same deadline.
-        # In particular, acquire the semaphore *inside* the timeout so a
-        # busy media tool cannot leave an optional preview waiting forever.
-        budget = _preview_budget_seconds(recipe, full=bool(full), quality_first=quality_first)
-        remaining = budget - (time.monotonic() - started)
-        if remaining <= 0:
-            return result("inconclusive", "preview_deadline")
-        async with asyncio.timeout(remaining), get_media_tool_semaphore(), temporary_directory(
-            dir=work_dir, prefix="av1-preview-",
-        ) as root:
+                if _preview_source_shape(profile)[0] == (406, 720) and recipe["fps"] == 25:
+                    return result("inconclusive", "unmatched_source")
+                recipe.pop("verified_h264_stage", None)
+            recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
+            recipe = _long_native480_full_proposal(profile, recipe, duration, video_start, full=full)
+            if quality_first:
+                recipe = _quality_first_native480_proposal(profile, recipe, duration, video_start)
+            if reference_crf == 28 and not _reference_28_source_qualified(profile, recipe, video_start):
+                recipe = None
+                return result("inconclusive", "reference_scope")
+            recipe = dict(recipe, reference_crf=reference_crf)
+            if quality_first:
+                recipe = _quality_first_native720_proposal(profile, recipe, duration, video_start)
+            # A measured native720 recipe can extend the original deadline.
+            # Charge the admission wait and metadata probe to that same budget.
+            if loop.time() >= deadline_start + budget:
+                return result("inconclusive", "preview_deadline")
+            budget = _preview_budget_seconds(recipe, full=bool(full), quality_first=quality_first)
+            deadline.reschedule(deadline_start + budget)
+            offsets = preview_offsets(duration)
+            if len(offsets) != 3:
+                return result("inconclusive", "insufficient_sample_span")
+            await file_io(Path(work_dir).mkdir, parents=True, exist_ok=True)
+            root = await admission.enter_async_context(
+                temporary_directory(dir=work_dir, prefix="av1-preview-")
+            )
             if not await source_unchanged():
                 return source_changed_result()
             ordered = await _order_preview_offsets(path, offsets, recipe, profile, video_start, duration, runner)

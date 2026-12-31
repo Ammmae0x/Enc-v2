@@ -15,7 +15,7 @@ from bot import LOGS
 from bot.utils.file_io import advise_clean_file_cache as _advise_source_cache
 from bot.utils.file_io import await_worker_completion, file_io
 from bot.utils.sample_utils import run_subprocess_exec
-from bot.utils.sub_utils import build_text_sub_filter
+from bot.utils.sub_utils import build_text_sub_filter, classify_subtitle_codec
 
 VALID_AUTO_SUB_MODES = frozenset({"off", "soft", "hard"})
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "transcribe_video.py"
@@ -238,8 +238,10 @@ def _output_index(cmd: list[str], output_path: str) -> int | None:
     return matches[0] if output_path and len(matches) == 1 else None
 
 
-def _count_mapped_subtitle_streams(output_opts: list[str], src_profile: dict[str, Any] | None) -> int:
-    """Estimate how many subtitle streams already precede an appended soft-sub input."""
+def _mapped_subtitle_streams(
+    output_opts: list[str], src_profile: dict[str, Any] | None,
+) -> list[dict[str, Any] | None]:
+    """Resolve the existing subtitle mappings in FFmpeg output order."""
     maps: list[str] = []
     for i, tok in enumerate(output_opts):
         if tok == "-map" and i + 1 < len(output_opts):
@@ -247,30 +249,58 @@ def _count_mapped_subtitle_streams(output_opts: list[str], src_profile: dict[str
         elif str(tok).startswith("-map="):
             maps.append(str(tok).split("=", 1)[1])
     if "-sn" in output_opts:
-        return 0
-    if not maps:
-        return 0
-    src_subs = 0
+        return []
+    subtitles = None
     if isinstance(src_profile, dict):
-        sub_list = src_profile.get("subtitle_streams")
-        if isinstance(sub_list, list):
-            src_subs = len(sub_list)
-        elif isinstance(src_profile.get("streams"), list):
-            src_subs = sum(
-                1
-                for s in src_profile["streams"]
-                if isinstance(s, dict) and str(s.get("codec_type") or "").lower() == "subtitle"
-            )
-    count = 0
+        subtitles = src_profile.get("subtitle_streams")
+        if not isinstance(subtitles, list):
+            streams = src_profile.get("streams")
+            subtitles = [
+                stream for stream in streams
+                if isinstance(stream, dict) and stream.get("codec_type") == "subtitle"
+            ] if isinstance(streams, list) else None
+    absolute_indices = {
+        str(stream["index"]): index
+        for index, stream in enumerate(subtitles or [])
+        if isinstance(stream, dict) and stream.get("index") is not None
+    }
+
+    selected: list[tuple[int, int]] = []
     for spec in maps:
-        low = spec.lower().rstrip("?")
-        if low.startswith("-"):
+        spec = spec.lower().removesuffix("?")
+        negative = spec.startswith("-")
+        source, _, selector = spec.removeprefix("-").partition(":")
+        if not source.isdecimal():
             continue
-        if ":s:" in low or low.endswith(":s"):
-            count += 1
-        elif low == "0" and src_subs > 0:
-            count += src_subs
-    return count
+        input_idx = int(source)
+        all_subtitles = selector in ("", "s")
+        if negative and all_subtitles:
+            selected = [mapping for mapping in selected if mapping[0] != input_idx]
+            continue
+        if all_subtitles:
+            count = len(subtitles) if input_idx == 0 and subtitles is not None else int(selector == "s")
+            indices = range(count)
+        elif selector.startswith("s:") and selector[2:].isdecimal():
+            index = int(selector[2:])
+            if input_idx == 0 and subtitles is not None and index >= len(subtitles):
+                continue
+            indices = (index,)
+        elif input_idx == 0 and selector in absolute_indices:
+            indices = (absolute_indices[selector],)
+        else:
+            continue
+        if negative:
+            selected = [mapping for mapping in selected if mapping[0] != input_idx or mapping[1] not in indices]
+        else:
+            selected.extend((input_idx, index) for index in indices)
+    return [
+        subtitles[index] if input_idx == 0 and subtitles is not None and index < len(subtitles) else None
+        for input_idx, index in selected
+    ]
+
+
+def _count_mapped_subtitle_streams(output_opts: list[str], src_profile: dict[str, Any] | None) -> int:
+    return len(_mapped_subtitle_streams(output_opts, src_profile))
 
 
 def build_softsub_mux_args(
@@ -303,7 +333,8 @@ def build_softsub_mux_args(
     has_explicit_map = any(
         tok == "-map" or str(tok).startswith("-map=") for tok in output_opts
     )
-    out_sub_idx = _count_mapped_subtitle_streams(output_opts, src_profile)
+    mapped_subtitles = _mapped_subtitle_streams(output_opts, src_profile)
+    out_sub_idx = len(mapped_subtitles)
 
     # Insert `-i <srt_path>` right after the last existing input pair.
     result[output_start:output_start] = ["-i", str(srt_path)]
@@ -312,11 +343,20 @@ def build_softsub_mux_args(
     extra_args: list[str] = []
     if not has_explicit_map:
         extra_args.extend(["-map", "0:v:0", "-map", "0:a?"])
+    if mapped_subtitles:
+        from bot.utils.track_utils import _subtitle_codec_at, _subtitle_codec_switches
+
+        switches = _subtitle_codec_switches(output_opts)
+        for index, stream in enumerate(mapped_subtitles):
+            if not _subtitle_codec_at(switches, index):
+                kind = classify_subtitle_codec(stream.get("codec_name") if isinstance(stream, dict) else None)
+                codec = "copy" if kind == "bitmap" else sub_codec
+                extra_args.extend([f"-c:s:{index}", codec])
     extra_args.extend(
         [
             "-map",
             f"{sub_input_idx}:0",
-            "-c:s",
+            f"-c:s:{out_sub_idx}",
             sub_codec,
             f"-metadata:s:s:{out_sub_idx}",
             "language=eng",

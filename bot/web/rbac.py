@@ -117,7 +117,6 @@ _POST_ENCODE_CONTROL = frozenset(
 _POST_STUDIO_WRITE = frozenset(
     {
         "/api/presets/activate",
-        "/api/presets/save",
         "/api/presets/delete",
         "/api/studio/plan",
         "/api/adaptive/decide",
@@ -136,6 +135,7 @@ _POST_WORKFLOW_WRITE = frozenset(
 )
 _POST_ADMIN = frozenset(
     {
+        "/api/presets/save",
         "/api/rss/add",
         "/api/rss/delete",
         "/api/rss/toggle",
@@ -292,6 +292,8 @@ def required_permission(method: str, path: str) -> str:
             return "read"
         return _DENY_PERMISSION
     if m == "POST":
+        if p.startswith("/api/queue/") and p.endswith("/reconcile"):
+            return "owner"
         if p in ("/api/queue/enqueue", "/api/queue/enqueue_bulk"):
             return "enqueue"
         if p in _POST_QUEUE_WRITE:
@@ -314,6 +316,8 @@ def role_allows(role: str, permission: str) -> bool:
     perms = ROLES.get(role)
     if not perms:
         return False
+    if permission == "owner":
+        return role == "owner"
     if "*" in perms:
         return True
     if permission == "read_minimal" and "read" in perms:

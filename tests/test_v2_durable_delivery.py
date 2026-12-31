@@ -161,8 +161,12 @@ async def test_interrupted_upload_keeps_intent_for_reconciliation(monkeypatch, d
     entered = asyncio.Event()
 
     async def send(*_):
-        entered.set()
-        await asyncio.Future()
+        from bot.utils.transfer_watchdog import watch
+
+        async with watch(uploading=True) as progress:
+            progress.update(1, 1)
+            entered.set()
+            await asyncio.Future()
 
     monkeypatch.setattr(coordinator, "_upload_turbo", send)
     scope = receipts.DeliveryReceipts(QID, "recipe", 1, None)

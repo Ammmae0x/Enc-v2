@@ -262,7 +262,7 @@ async def test_t3_progress_publisher_cancelled_error_cleans_in_flight():
 # ======================================================================
 
 
-def test_t4_watermark_output_pos_escaping_and_map0(tmp_path):
+def test_t4_watermark_output_pos_escaping_and_map0(tmp_path, monkeypatch):
     base_no_y = ["ffmpeg", "-y", "-i", "in.mkv", "-c:v", "libx265", "-crf", "26", "out.mkv"]
     cfg_txt = {
         **watermark_utils.default_watermark_config(),
@@ -277,7 +277,9 @@ def test_t4_watermark_output_pos_escaping_and_map0(tmp_path):
     vf_val = out_cmd[out_cmd.index("-vf") + 1]
     assert "\\," in vf_val and "\\;" in vf_val and "\\[" in vf_val and "\\]" in vf_val and "\n" not in vf_val
 
-    logo = tmp_path / "logo.png"
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "logo.png"
+    logo.parent.mkdir(exist_ok=True)
     logo.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
     base_map0 = ["ffmpeg", "-i", "in.mkv", "-map", "0", "-c:v", "libx265", "out.mkv"]
     cfg_img = {
@@ -543,6 +545,7 @@ async def test_t8_save2db_coalesces_50_concurrent_writes():
         saved_payloads.append(mongo_blob.decode_mongo_field(fake_qdb, "queue", doc["$set"]["queue"]))
 
     fake_qdb = MagicMock()
+    fake_qdb.find_one.return_value = None
     fake_qdb.update_one = MagicMock(side_effect=slow_update_one)
     try:
         db_utils.database = True
@@ -829,7 +832,7 @@ async def test_t13_validator_and_history_analytics_edge_cases(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_t14_window_disk_overlap_and_cli_settings_watermark_persistence(tmp_path):
+async def test_t14_window_disk_overlap_and_cli_settings_watermark_persistence(tmp_path, monkeypatch):
     tz = get_display_tz()
     orig_win = _bot.encode_window
     orig_paused = list(_bot.paused)
@@ -896,7 +899,9 @@ async def test_t14_window_disk_overlap_and_cli_settings_watermark_persistence(tm
         _bot.smart_remux = orig_sr
 
     wm_file = str(tmp_path / ".watermark.json")
-    logo_path = tmp_path / "wm_logo.png"
+    monkeypatch.chdir(tmp_path)
+    logo_path = tmp_path / "fonts" / "wm_logo.png"
+    logo_path.parent.mkdir(exist_ok=True)
     logo_bytes = b"\x89PNG\r\n\x1a\n" + b"LOGO_DATA" * 16
     logo_path.write_bytes(logo_bytes)
     with patch("bot.utils.db_utils.save2db2", AsyncMock()):

@@ -1152,6 +1152,7 @@ def disambiguate_filename(
     *,
     video_id: str | None = None,
     max_stem_bytes: int = MAX_STEM_BYTES,
+    suffix_counters: dict[tuple[str, str, int], int] | None = None,
 ) -> str:
     """Return a unique `<stem><ext>` using deterministic `Title (2).mkv` collision suffixes."""
     norm_ext = _normalize_ext(ext, fallback=".mkv")
@@ -1160,12 +1161,16 @@ def disambiguate_filename(
     if not existing_names or candidate not in existing_names:
         return candidate
 
-    for idx in range(2, 10000):
+    key = (safe_stem, norm_ext, max_stem_bytes)
+    start = suffix_counters.get(key, 2) if suffix_counters is not None else 2
+    for idx in range(start, 10000):
         suffix = f" ({idx})"
         budget = max(8, max_stem_bytes - len(suffix.encode("utf-8")))
         base = truncate_utf8_bytes(safe_stem, budget).strip(" ._-") or "video"
         alt = f"{_guard_windows_reserved(base)}{suffix}{norm_ext}"
         if alt not in existing_names:
+            if suffix_counters is not None:
+                suffix_counters[key] = idx + 1
             return alt
 
     tag_src = str(video_id or safe_stem)
@@ -1173,7 +1178,22 @@ def disambiguate_filename(
     suffix = f" [{short}]"
     budget = max(8, max_stem_bytes - len(suffix.encode("utf-8")))
     base = truncate_utf8_bytes(safe_stem, budget).strip(" ._-") or "video"
-    return f"{_guard_windows_reserved(base)}{suffix}{norm_ext}"
+    alt = f"{_guard_windows_reserved(base)}{suffix}{norm_ext}"
+    if alt not in existing_names:
+        if suffix_counters is not None:
+            suffix_counters[key] = max(10000, start)
+        return alt
+    idx = max(10000, start)
+    while True:
+        suffix = f" ({idx})"
+        budget = max(8, max_stem_bytes - len(suffix))
+        base = truncate_utf8_bytes(safe_stem, budget).strip(" ._-") or "video"
+        alt = f"{_guard_windows_reserved(base)}{suffix}{norm_ext}"
+        if alt not in existing_names:
+            if suffix_counters is not None:
+                suffix_counters[key] = idx + 1
+            return alt
+        idx += 1
 
 
 def derive_provisional_filename(
@@ -1185,17 +1205,24 @@ def derive_provisional_filename(
     existing_names: set[str] | None = None,
     prefer_direct_leaf: bool = True,
     max_stem_bytes: int = MAX_STEM_BYTES,
+    suffix_counters: dict[tuple[str, str, int], int] | None = None,
 ) -> tuple[str, bool]:
     """Derive `(filename, is_provisional)` using Priority 2 naming cascade with zero network I/O."""
     url = str(raw_url or "").strip()
     site, vid = extract_site_and_video_id(url)
     norm_ext = _normalize_ext(ext, fallback=".mkv")
 
+    def unique_name(stem, extension, identity=vid):
+        return disambiguate_filename(
+            stem, extension, existing_names, video_id=identity,
+            max_stem_bytes=max_stem_bytes, suffix_counters=suffix_counters,
+        )
+
     # 2a. Already-known real title (collection item title, RSS entry title).
     if known_title and not is_garbage_title(known_title, video_id=vid or None):
         stem = sanitize_title_stem(known_title, unquote_url=False, max_stem_bytes=max_stem_bytes)
         if stem and not is_garbage_title(stem, video_id=vid or None):
-            return disambiguate_filename(stem, norm_ext, existing_names, video_id=vid, max_stem_bytes=max_stem_bytes), False
+            return unique_name(stem, norm_ext), False
 
     # 2b. HTTP Content-Disposition header (if already known from probe).
     cd_name = parse_content_disposition_filename(content_disposition)
@@ -1205,7 +1232,7 @@ def derive_provisional_filename(
         if not is_garbage_title(cd_stem_raw, video_id=vid or None):
             stem = sanitize_title_stem(cd_stem_raw, unquote_url=False, max_stem_bytes=max_stem_bytes)
             if stem and not is_garbage_title(stem, video_id=vid or None):
-                return disambiguate_filename(stem, eff_ext, existing_names, video_id=vid, max_stem_bytes=max_stem_bytes), False
+                return unique_name(stem, eff_ext), False
 
     # 2c. Direct video URL leaf filename (when meaningful, preserve its container extension).
     if prefer_direct_leaf:
@@ -1221,7 +1248,7 @@ def derive_provisional_filename(
                     stem = sanitize_title_stem(leaf_stem_raw, unquote_url=False, max_stem_bytes=max_stem_bytes)
                     if stem and not is_garbage_title(stem):
                         return (
-                            disambiguate_filename(stem, leaf_ext, existing_names, video_id=vid, max_stem_bytes=max_stem_bytes),
+                            unique_name(stem, leaf_ext),
                             False,
                         )
 
@@ -1229,7 +1256,7 @@ def derive_provisional_filename(
     slug_title = extract_url_slug_title(url)
     if slug_title:
         return (
-            disambiguate_filename(slug_title, norm_ext, existing_names, video_id=vid, max_stem_bytes=max_stem_bytes),
+            unique_name(slug_title, norm_ext),
             True,
         )
 
@@ -1246,7 +1273,7 @@ def derive_provisional_filename(
             )
             if stem:
                 return (
-                    disambiguate_filename(stem, norm_ext, existing_names, video_id=vid, max_stem_bytes=max_stem_bytes),
+                    unique_name(stem, norm_ext),
                     True,
                 )
 
@@ -1254,7 +1281,7 @@ def derive_provisional_filename(
     short_hash = hashlib.sha256(url.encode("utf-8", errors="ignore")).hexdigest()[:10]
     fallback_stem = f"video_{short_hash}"
     return (
-        disambiguate_filename(fallback_stem, norm_ext, existing_names, video_id=short_hash, max_stem_bytes=max_stem_bytes),
+        unique_name(fallback_stem, norm_ext, short_hash),
         True,
     )
 

@@ -150,10 +150,10 @@ async def test_mongo_queue_settlement(local_queue, monkeypatch, case, paired):
         lock.release()
     if case == "unknown":
         assert ADDED in _bot.queue
-        assert await save() is False
-        assert len(writes) == 1
-        primary.update(writes[0]["$set"])
-        assert await save()
+        assert await db_utils.reconcile_queue_writes() is None
+        assert len(writes) == 2
+        assert writes[1] == writes[0]
+        assert not db_utils.queue_write_pending()
     expected = int(case not in ("failure", "before"))
     assert len(_bot.queue) == len(_bot.queue_meta) == expected
     assert len(mongo_blob.decode_mongo_field(collection, "queue", primary.get("queue"), default={})) == expected

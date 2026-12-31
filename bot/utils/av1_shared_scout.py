@@ -327,6 +327,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
 
         rc, _, stderr = await run_watched_probe(
             operation, memory=memory, read_memory=read_container_memory, stage="av1_shared_scout",
+            strict_av1_cgroup=is_small_av1_cgroup(memory),
         )
         if rc or not isinstance(stderr, str) or stderr.strip():
             raise RuntimeError("Shared AV1 scout decode failed")
@@ -343,3 +344,4 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             return shared_scout_decision(ref_stats, cand_stats, fps)
         except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("Shared AV1 scout evidence is incomplete") from exc
+

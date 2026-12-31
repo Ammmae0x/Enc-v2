@@ -61,6 +61,7 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
             return await run_watched_probe(
                 operation, memory=mem, read_memory=read_container_memory,
                 stage="sample_encode" if encode_sample else "media_sampling",
+                strict_av1_cgroup=encode_sample and av1_probe_floor is not None,
             )
         return await operation()
 
@@ -507,4 +508,5 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         current_requested=any(preset["name"] == "current" for preset in presets),
     ))
     return "\n".join(table)
+
 

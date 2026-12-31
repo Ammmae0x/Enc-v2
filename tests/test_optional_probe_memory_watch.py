@@ -144,3 +144,103 @@ async def test_large_or_unknown_budget_does_not_poll():
         assert await run_watched_probe(
             AsyncMock(return_value="ok"), memory=memory, read_memory=no_poll, stage="test",
         ) == "ok"
+
+
+
+def _explicit_av1_memory(available=800):
+    return {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+            "effective_limit_bytes": 1024 * MIB, "available_bytes": available * MIB}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["raw_pressure", "unknown_limit", "incomplete_stat", "read_error"])
+async def test_small_av1_poll_uses_raw_headroom_and_fails_closed(monkeypatch, failure):
+    from bot.utils import probe_memory
+
+    reads, cleaned = [], []
+    monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
+
+    def read(**kwargs):
+        reads.append(kwargs)
+        if not kwargs.get("require_explicit_limit"):
+            return _explicit_av1_memory(284)  # adjusted working set credits cache
+        if failure == "raw_pressure":
+            return _explicit_av1_memory(84)
+        if failure == "unknown_limit":
+            return {"source": "host", "available_bytes": 4 * 1024 * MIB}
+        if failure == "incomplete_stat":
+            return dict(_explicit_av1_memory(), stat_complete=False)
+        raise OSError("controlled telemetry error")
+
+    async def operation():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.append(True)
+
+    with pytest.raises(probe_memory.ProbeHeadroomError,match="headroom"):
+        await asyncio.wait_for(probe_memory.run_watched_probe(
+            operation,memory=_explicit_av1_memory(),read_memory=read,
+            stage="controlled-av1",strict_av1_cgroup=True),timeout=2.0)
+    assert cleaned == [True]
+    assert reads == [{"require_explicit_limit":True,"cache_ttl_s":0.0}]
+
+
+@pytest.mark.asyncio
+async def test_strict_av1_unknown_initial_snapshot_never_launches():
+    from bot.utils import probe_memory
+
+    op = AsyncMock()
+    with pytest.raises(probe_memory.ProbeHeadroomError,match="before"):
+        await probe_memory.run_watched_probe(op,memory={"source":"host"},
+            read_memory=lambda: {},stage="controlled-av1",strict_av1_cgroup=True)
+    op.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_non_av1_watcher_still_uses_legacy_general_read(monkeypatch):
+    from bot.utils import probe_memory
+
+    monkeypatch.setattr(probe_memory,"_POLL_SECONDS",0.001)
+    reads = []
+    def general():
+        reads.append(True)
+        return _explicit_av1_memory(64)
+    async def operation():
+        await asyncio.Event().wait()
+    with pytest.raises(probe_memory.ProbeHeadroomError,match="Insufficient"):
+        await asyncio.wait_for(probe_memory.run_watched_probe(
+            operation,memory=_explicit_av1_memory(),read_memory=general,
+            stage="controlled-legacy"),timeout=2.0)
+    assert reads == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["adaptive", "validation"])
+async def test_optional_av1_preview_and_witness_poll_raw_memory(monkeypatch, route):
+    from bot.utils import probe_memory
+    from bot.utils.av1_adaptive_preview import _run_bounded
+    from bot.utils.av1_probe_admission import validate_av1_probe_output
+
+    reads, cleaned = [], []
+    monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
+    def read(**kwargs):
+        reads.append(kwargs)
+        # Initial explicit admission passes. Only raw polling exposes pressure.
+        if kwargs.get("require_explicit_limit"):
+            return _explicit_av1_memory(800 if len(reads)==1 else 84)
+        return _explicit_av1_memory(284)
+    monkeypatch.setattr(telemetry, "read_container_memory", read)
+    async def runner(*args, **kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.append(True)
+    if route=="adaptive":
+        work=_run_bounded(["ffprobe","-v","error"],runner,floor=320)
+    else:
+        work=validate_av1_probe_output("sample.mkv",runner)
+    with pytest.raises(probe_memory.ProbeHeadroomError,match="Insufficient headroom"):
+        await asyncio.wait_for(work,timeout=2.0)
+    assert cleaned==[True]
+    assert reads==[{"require_explicit_limit":True,"cache_ttl_s":0.0}]*2

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" role="img">
+<title>Raw AV1 cgroup memory polling controlled proof</title>
+<rect width="1000" height="500" rx="18" fill="#0f172a"/><g font-family="DejaVu Sans,sans-serif">
+<text x="32" y="41" fill="#67e8f9" font-size="14" font-weight="700" letter-spacing="1.5">ENC-V2 / AV1 / CONTROLLED MEMORY PROTECTION</text>
+<text x="32" y="79" fill="#f8fafc" font-size="28" font-weight="700">Poll raw cgroup headroom, not working-set credit</text>
+<text x="32" y="108" fill="#a5b4c9" font-size="15">Same injected 1 GiB explicit cgroup and 128 MiB stop threshold.</text>
+<rect x="32" y="133" width="936" height="89" rx="10" fill="#1e293b"/>
+<text x="50" y="157" fill="#fca5a5" font-size="16" font-weight="700">GENERAL POLL (before)</text>
+<rect x="50" y="174" width="244" height="27" rx="6" fill="#512b36"/><text x="172" y="193" fill="#fecaca" font-size="14" text-anchor="middle">284 MiB adjusted free</text>
+<text x="315" y="193" fill="#94a3b8" font-size="22">→</text><text x="350" y="193" fill="#fca5a5" font-size="16" font-weight="700">Probe completes despite raw pressure</text>
+<rect x="32" y="231" width="936" height="89" rx="10" fill="#1e293b"/>
+<text x="50" y="255" fill="#6ee7b7" font-size="16" font-weight="700">STRICT EXPLICIT POLL (after)</text>
+<rect x="50" y="272" width="244" height="27" rx="6" fill="#16443e"/><text x="172" y="291" fill="#a7f3d0" font-size="14" text-anchor="middle">84 MiB raw free</text>
+<text x="315" y="291" fill="#94a3b8" font-size="22">→</text><text x="350" y="291" fill="#a7f3d0" font-size="16" font-weight="700">Below 128 MiB: cancel and reap</text>
+<rect x="32" y="329" width="936" height="111" rx="10" fill="#172235"/>
+<text x="50" y="354" fill="#cbd5e1" font-size="15" font-weight="700">Four controlled interruptions</text>
+<text x="52" y="381" fill="#cbd5e1" font-size="14">Raw pressure • Unknown finite limit • Incomplete stat • Telemetry read error</text>
+<rect x="50" y="394" width="430" height="28" rx="7" fill="#512b36"/><text x="265" y="414" text-anchor="middle" fill="#fecaca" font-size="15" font-weight="700">Before: 4/4 completed</text>
+<rect x="496" y="394" width="446" height="28" rx="7" fill="#16443e"/><text x="719" y="414" text-anchor="middle" fill="#a7f3d0" font-size="15" font-weight="700">After: 4/4 cancelled and reaped</text>
+<text x="32" y="475" fill="#94a3b8" font-size="14">Strict only for explicitly bounded AV1 probes; generic watcher unchanged. No live OOM claim.</text>
+</g></svg>

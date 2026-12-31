@@ -1477,7 +1477,7 @@ async def _run_crftest_encoder(argv):
         return await run_subprocess_exec(argv, timeout=300.0)
 
     return await run_watched_probe(
-        operation, memory=memory, read_memory=read_container_memory, stage="av1_crftest",
+        operation, memory=memory, read_memory=read_container_memory, stage="av1_crftest", strict_av1_cgroup=True,
     )
 
 
@@ -2516,4 +2516,5 @@ async def split_file_for_telegram_limit(
         except OSError:
             pass
     return final_parts
+
 

@@ -172,7 +172,7 @@ async def validate_av1_probe_output(path, runner):
 
     rc, stdout, stderr = await run_watched_probe(
         operation, memory=memory, read_memory=read_container_memory,
-        stage="av1_sample_validation",
+        stage="av1_sample_validation", strict_av1_cgroup=is_small_av1_cgroup(memory),
     )
     # -v error reports actual probe/decoder failures, even if ffprobe exits
     # zero. Do not use the byte count or retain raw stderr on any such error.
@@ -190,4 +190,5 @@ async def validate_av1_probe_output(path, runner):
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
+
 

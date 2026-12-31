@@ -398,7 +398,7 @@ async def _run_probe_slices(
 
             rc, _, err = await run_watched_probe(
                 operation, memory=memory, read_memory=read_container_memory,
-                stage="crf_probe",
+                stage="crf_probe", strict_av1_cgroup=av1_floor is not None,
             )
             if rc != 0 or not await file_io(os.path.isfile, out_p):
                 raise RuntimeError(f"CRF probe slice {idx} failed ({tag}, rc={rc}): {err[-180:]}")
@@ -754,4 +754,5 @@ async def evaluate_adaptive_crf(
         "est_total_bytes": est_total_bytes,
         "note": None,
     }
+
 

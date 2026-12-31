@@ -15,7 +15,9 @@ import time
 from pathlib import Path
 
 from bot.utils.file_io import file_io, temporary_directory
-from bot.utils.av1_full_scout import MAX_FULL_STATS_BYTES, full_scout_decision, full_vmaf_argv
+from bot.utils.av1_full_scout import (
+    MAX_FULL_STATS_BYTES, full_scout_decision, full_vmaf_argv, full_vmaf_stats_name,
+)
 from bot.utils.av1_lossless_stage import (
     MAX_STAGE_BYTES, hd_lossless_stage_argv, hd_stage_decode_hash_argv,
     measured_hd_stage_source, read_stage_hash, verify_hd_stage_hashes,
@@ -477,16 +479,41 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
 
 
 async def _full_quality_window(source, reference, candidate, scratch, recipe, runner, *, window_offset=None):
-    async def metrics(path, is_candidate):
-        argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate,
-                             source_window_offset=window_offset)
-        await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
-        stats = scratch / ("candidate-vmaf.json" if is_candidate else "reference-vmaf.json")
-        return await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES)
+    require_original = recipe.get("quality_first_native480") is True
+    stage_identity = None
+    if require_original:
+        if recipe["prefiltered"] or window_offset is not None:
+            raise ValueError("Original-detail metrics require an unfiltered lossless stage")
+        stage_identity = await file_io(_source_identity, Path(source))
 
-    ref_text = await metrics(reference, False)
-    candidate_text = await metrics(candidate, True)
-    return full_scout_decision(ref_text, candidate_text, recipe["fps"])
+    async def stage_unchanged():
+        if stage_identity is not None and await file_io(_source_identity, Path(source)) != stage_identity:
+            raise ValueError("Original-detail source stage changed")
+
+    async def metrics(path, is_candidate, *, original_detail=False):
+        await stage_unchanged()
+        argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate,
+                             source_window_offset=window_offset, original_detail=original_detail)
+        await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
+        stats = scratch / full_vmaf_stats_name(candidate=is_candidate, original_detail=original_detail)
+        text = await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES)
+        await stage_unchanged()
+        return text
+
+    async def compare(*, original_detail=False):
+        ref_text = await metrics(reference, False, original_detail=original_detail)
+        candidate_text = await metrics(candidate, True, original_detail=original_detail)
+        return full_scout_decision(ref_text, candidate_text, recipe["fps"])
+
+    fidelity = await compare()
+    # The exact native480 P5 quality-first route has unfiltered lossless
+    # 4s stages. Measure the scaled decoded original as a second strict
+    # target. Never let it waive the existing common-filter fidelity gate.
+    if fidelity["status"] != "full_sample_passed" or not require_original:
+        return fidelity
+    original = await compare(original_detail=True)
+    return dict(fidelity, filtered_status=fidelity["status"], original_detail=original,
+                status=original["status"])
 
 
 def _preview_output_qualified(profile, shape, codec):
@@ -881,7 +908,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             return result("inconclusive", changed)
                         row["full_quality"] = full_result
                         if full_result["status"] != "full_sample_passed":
-                            return result("rejected", "local_full_quality")
+                            original = full_result.get("original_detail", {})
+                            return result("rejected", "local_original_detail"
+                                          if original.get("status") == "rejected" else "local_full_quality")
                         if rejected := unprofitable(duration):
                             return rejected
         # Positive sampled results cannot establish full-video fidelity. Also charge
@@ -939,6 +968,7 @@ def format_av1_adaptive_preview(report):
         "sample_speed": "At least one AV1 sample was slower than the reference.",
         "local_psnr": "At least one local PSNR window lost fidelity.",
         "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
+        "local_original_detail": "Scaled original-source fidelity detected a local metric or paired frame loss.",
         "full_quality_unavailable": "Full sampled metrics were unavailable, incomplete or exceeded a resource limit.",
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "quality_size_sample_only": "All tested windows passed the full quality and size gates. The full video remains unverified.",
@@ -955,7 +985,10 @@ def format_av1_adaptive_preview(report):
     ]
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
-        lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
+        if (report.get("recipe") or {}).get("quality_first_native480") is True:
+            lines.append("Native 480p trial requires both filtered and original-scale fidelity; only completed metrics are shown.")
+        else:
+            lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
     recipe = report.get("recipe")
     if recipe:
         trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"
@@ -1041,6 +1074,15 @@ def format_av1_adaptive_preview(report):
                         f"Worst local Δ: VMAF {worst['vmaf']:+.2f}, SSIM {worst['float_ssim']:+.6f}, "
                         f"PSNR Y/Cb/Cr {worst['psnr_y']:+.2f}/{worst['psnr_cb']:+.2f}/{worst['psnr_cr']:+.2f} dB."
                     )
+                original = fidelity.get("original_detail")
+                if isinstance(original, dict):
+                    ow = original.get("worst_second_delta")
+                    if isinstance(ow, dict):
+                        lines.append(
+                            f"Original-scale: {int(original['weak_frames'])} weak; worst Δ VMAF "
+                            f"{ow['vmaf']:+.2f}, SSIM {ow['float_ssim']:+.6f}, "
+                            f"Y/Cb/Cr {ow['psnr_y']:+.2f}/{ow['psnr_cb']:+.2f}/{ow['psnr_cr']:+.2f} dB."
+                        )
     if report.get("observed_projected_net_saving_seconds") is not None:
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")

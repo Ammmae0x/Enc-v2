@@ -24,6 +24,7 @@ from bot.utils.av1_shared_scout import (
     _FILTER, _shape, direct_source_shape, measured_stage_metadata, portrait_aspect_verified,
     read_bounded_scout_stats, run_shared_psnr_scout, sample_cadence,
 )
+from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
 _SAMPLE_SECONDS = 4
@@ -206,6 +207,8 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
             ]
             stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=2.0, max_stdout=131072)
             values[offset] = _packet_window_bytes(stdout, offset, recipe["fps"], recipe.get("cadence_rate"))
+    except ProbeHeadroomError:
+        raise  # do not attempt more work after a measured memory denial
     except (OSError, RuntimeError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError):
         return offsets
     median = sorted(values.values())[len(offsets) // 2]
@@ -276,14 +279,17 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     if is_small_av1_cgroup(memory):
         headroom = small_cgroup_av1_headroom(memory)
         if headroom is None or headroom < floor * _MIB:
-            raise RuntimeError("Insufficient headroom for adaptive AV1 preview")
+            raise ProbeHeadroomError("Insufficient headroom for adaptive AV1 preview")
     else:
         avail = memory.get("available_bytes")
         if avail is None:
             avail = memory.get("free_bytes")
         if type(avail) not in (int, float) or not math.isfinite(avail):
-            raise RuntimeError("Unknown headroom for adaptive AV1 preview")
-        require_encode_probe_headroom(memory, floor)
+            raise ProbeHeadroomError("Unknown headroom for adaptive AV1 preview")
+        try:
+            require_encode_probe_headroom(memory, floor)
+        except RuntimeError as exc:
+            raise ProbeHeadroomError("Insufficient headroom for adaptive AV1 preview") from exc
 
     async def operation():
         kwargs = {"timeout": timeout, "max_stdout": max_stdout, "max_stderr": 4096}
@@ -490,6 +496,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                             sp, source_pts = await _sample_witness(path, runner, recipe["fps"], window_offset=relative)
                             if direct_source_shape(sp, recipe["fps"]):
                                 src, direct_offset = path, relative
+                        except ProbeHeadroomError:
+                            raise
                         except (OSError, RuntimeError, ValueError):
                             # Failed seek evidence: use the established lossless route.
                             pass
@@ -626,6 +634,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         try:
                             full_result = await _full_quality_window(
                                 src, ref, cand, scratch, recipe, runner, window_offset=direct_offset)
+                        except ProbeHeadroomError:
+                            raise
                         except (OSError, RuntimeError, TimeoutError, TypeError, ValueError):
                             if not await source_unchanged():
                                 return source_changed_result()
@@ -644,6 +654,10 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         ("sample_only" if full else "not_admitted") if conservative > 0 else "probe_overhead")
         report["observed_projected_net_saving_seconds"] = conservative
         return report
+    except ProbeHeadroomError:
+        if not await source_unchanged():
+            return source_changed_result()
+        return result("inconclusive", "memory_headroom")
     except TimeoutError:
         # A timeout may interrupt the next source identity check. Discard
         # accumulated evidence if the source changed before cancellation.
@@ -680,7 +694,8 @@ def format_av1_adaptive_preview(report):
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "probe_overhead": "The projected speed advantage does not repay the probe cost.",
         "not_admitted": "The quick scout did not reject; full aligned quality evidence is still required.",
-        "preview_unavailable": "Sample verification or headroom prevented a reliable result.",
+        "memory_headroom": "Memory headroom was insufficient or unknown; optional preview stopped safely.",
+        "preview_unavailable": "Sample verification prevented a reliable result.",
         "preview_deadline": "Preview time budget expired, including time waiting for the media tool.",
     }
     lines = [

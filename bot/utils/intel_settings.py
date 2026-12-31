@@ -16,6 +16,7 @@ CONTENT_LIMITS = {
 
 TOGGLES = [
     *CONTENT_FLAGS,
+    "smart_container_fastpath", "auto_preview_clip", "metadata_strip_spam_tags",
     "oom_codec_fallback", "anomaly_alerts_enabled",
     "smart_fps_cap",
     "auto_rotation_fix",
@@ -119,6 +120,7 @@ MAINTENANCE = (
 )
 LIMITS = {
     **CONTENT_LIMITS,
+    "auto_generate_chapters_min_duration": (0, 0, 86400),
     "sub_delay_ms": (0, -30000, 30000),
     "prefetch_max_ram_pct": (80, 50, 95),
     "auto_backup_interval_hours": (24, 6, 168),
@@ -246,6 +248,9 @@ def media_output_policy(policies):
         policies.get("smart_skip_efficient") or policies.get("auto_content_tune")
     ) else {}
     content.update(studio_output_policy(policies))
+    content.update({key: policies[key] for key in (
+        "smart_container_fastpath", "metadata_strip_spam_tags", "auto_generate_chapters_min_duration",
+    ) if policies.get(key)})
     if not active:
         return content
     keys = (

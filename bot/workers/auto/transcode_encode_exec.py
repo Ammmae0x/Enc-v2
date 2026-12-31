@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, studio_output_policy
 
@@ -43,6 +45,9 @@ def _size_guard_preserves_transformations(ctx):
         or {"-ss", "-t", "-to"}.intersection(_cmd_tokens(getattr(ctx, "nani", "") or ""))
         or
         _preserve_generated_or_uploaded_subtitle(ctx)
+        or ctx.decisions.get("container_fastpath")
+        or ctx.policies.get("metadata_strip_spam_tags")
+        or ctx.policies.get("auto_generate_chapters_min_duration")
         or studio_output_policy(ctx.policies)
         or decisions.get("trim") or decisions.get("source_offset")
         or any(getattr(ctx, key, None) for key in ("hardsub_note", "loudnorm_note", "mux_args"))
@@ -501,7 +506,45 @@ async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
     return converted
 
 
+async def _prepare_output_metadata(ctx, cmd, profile, scratch, *, duration, output=None, allow_chapters=True):
+    from bot.utils.file_io import file_io
+    from bot.utils.metadata_hygiene import apply_metadata, generated_chapters
+
+    sanitize = ctx.policies.get("metadata_strip_spam_tags")
+    threshold = ctx.policies.get("auto_generate_chapters_min_duration")
+    if not (sanitize or threshold) or not isinstance(cmd, list) or not profile:
+        return cmd
+    output = ctx.out if output is None else output
+    if not str(output).lower().endswith((".mkv", ".mp4", ".mov")) or cmd.count(output) != 1:
+        return cmd
+    chapter_path = None
+    chapters = generated_chapters(profile, duration, threshold) if allow_chapters else ""
+    if chapters:
+        temp = scratch.enter_context(TemporaryDirectory(dir="temp", prefix="chapters_"))
+        chapter_path = Path(temp, "chapters.ffmeta")
+        await file_io(chapter_path.write_text, chapters, encoding="utf-8")
+    return apply_metadata(cmd, profile, name=ctx.title or ctx.name, sanitize=sanitize, chapter_path=chapter_path, output=output)
+
+
+def _container_fastpath_allowed(ctx, *, ladder, uploaded):
+    job = ctx._qmeta_job or {}
+    return (
+        ctx.policies.get("smart_container_fastpath")
+        and not ladder and not uploaded and not ctx.smart_remuxed
+        and not any(job.get(key) for key in ("target_size_bytes", "target_size", "retry_crf", "hardsub", "av1_trial"))
+        and not ctx.decisions.get("auto_sub_attempt") and not ctx.decisions.get("trim")
+        and not any(getattr(ctx, key, None) for key in (
+            "target_size_note", "watermark_note", "hardsub_note", "hdr_note", "autocrop_note", "autosub_note",
+        ))
+    )
+
+
 async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
+    async with AsyncExitStack() as scratch:
+        return await _run_encode(ctx, invalid_output, invalid_final, scratch)
+
+
+async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scratch):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.utils.journal_utils import (
         load_valid_checkpoint,
@@ -1529,6 +1572,30 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             if cmd is None:
                 return
 
+            fallback_cmd = None
+            if profile and _container_fastpath_allowed(ctx, ladder=_is_ladder_job, uploaded=uploaded):
+                from bot.utils.container_fastpath import prepare_container_fastpath
+
+                min_savings = ctx.policies.get("size_guard_min_savings_pct", 0)
+                limit = min(1.15, 1 - min_savings / 100) if min_savings else 1.15
+                planned, eligible, note = prepare_container_fastpath(
+                    cmd, profile, source=ctx.dl, output=ctx.out, max_ratio=limit,
+                )
+                if eligible:
+                    fallback_cmd, cmd = cmd, planned
+                    ctx.smart_remuxed, ctx.smart_remux_note = True, note
+                    ctx.decisions["container_fastpath"] = True
+
+            allow_chapters = not any(ctx.decisions.get(key) for key in ("trim", "command_trim"))
+            if not _is_ladder_job:
+                cmd = await _prepare_output_metadata(
+                    ctx, cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
+                )
+            if fallback_cmd is not None:
+                fallback_cmd = await _prepare_output_metadata(
+                    ctx, fallback_cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
+                )
+
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (
                     filter_ladder_rungs,
@@ -1608,7 +1675,12 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     _lad_input_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl)
 
                 async def _lad_encode(rung_cmd, rung_out, rung_h):
-                    return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
+                    async with AsyncExitStack() as rung_scratch:
+                        rung_cmd = await _prepare_output_metadata(
+                            ctx, rung_cmd, _lad_src or profile, rung_scratch,
+                            output=rung_out, duration=ctx.input_duration, allow_chapters=allow_chapters,
+                        )
+                        return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
                     from .transcode_delivery import ladder_delivery_path
@@ -1773,6 +1845,18 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     return
                 exe_prefix = admitted_cmd[0] if isinstance(admitted_cmd, list) and admitted_cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
                 cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
+            if (
+                fallback_cmd is not None and ctx.encode.process and ctx.encode.process.returncode
+                and not ctx.encode.is_cancelled and not getattr(ctx.encode, "_killed_by_watchdog", False)
+                and not getattr(tc._bot, "shutting_down", False)
+            ):
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
+                ctx.smart_remuxed, ctx.smart_remux_note = False, ""
+                ctx.decisions.pop("container_fastpath", None)
+                async with _admit_measured_av1(ctx, fallback_cmd, profile) as admitted_cmd:
+                    if admitted_cmd is None:
+                        return
+                    cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:
@@ -1997,6 +2081,16 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         if upload_pipeline.is_active:
             await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx._out)
         cmd = tc._build_ffmpeg_exec(ffmpeg_mux, ctx.o_out, ctx._out, ep_info=_mux_ep, metadata=_mux_meta)
+        if ctx.policies.get("metadata_strip_spam_tags") or ctx.policies.get("auto_generate_chapters_min_duration"):
+            from bot.utils.highlight_preview import probe_local_media
+
+            try:
+                mux_profile = await probe_local_media(ctx.o_out, chapters=True)
+            except (ValueError, OSError, RuntimeError, TimeoutError):
+                mux_profile = None
+            cmd = await _prepare_output_metadata(
+                ctx, cmd, mux_profile, scratch, output=ctx._out, duration=ctx.input_duration,
+            )
         if isinstance(cmd, list) and "-an" in cmd:
             ctx.decisions["strip_audio"] = True
             ctx.decisions["need_audio"] = False

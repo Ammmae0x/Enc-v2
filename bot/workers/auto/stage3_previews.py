@@ -114,6 +114,7 @@ async def run_stage3_post_previews(
         wait_for_stage3_ram_gate,
     )
 
+    want_preview = bool(getattr(_bot, "auto_preview_clip", False))
     want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
     want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
     if out_profile is None:
@@ -513,6 +514,19 @@ async def run_stage3_post_previews(
         if fetch_dl_mi is not None:
             post_tasks.append(fetch_dl_mi)
         await run_post_tasks_fn(post_tasks, serialize_s3 or should_serialize_stage3())
+
+        if want_preview and up:
+            from bot import pyro
+            from bot.utils.highlight_preview import highlight_preview, send_highlight
+
+            try:
+                async with highlight_preview(out_path, profile=out_profile) as clip:
+                    await asyncio.wait_for(
+                        send_highlight(pyro, target_chat_id, clip, getattr(up, "id", None), spoiler=has_spoiler),
+                        timeout=60,
+                    )
+            except Exception:
+                LOGS.info("[AutoPreview] Highlight preview unavailable.")
 
         if gallery_deferred:
             cache_advice.add_paths(*_collect_ready_prefetch_paths())

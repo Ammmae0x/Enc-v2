@@ -370,3 +370,80 @@ def operations_analytics(days, *, history=None, failures=None, now=None):
         "hosts": top(hosts),
         "failure_categories": top(errors),
     }
+
+
+def estimate_preflight(meta, *, preset=None, records=(), days=(), ram_bytes=None, disk_bytes=None, disk_floor=0):
+    """Estimate one job using only shallow, bounded history and known source data."""
+    import re
+    from statistics import median
+
+    from bot.utils.target_size import parse_target_size_spec
+
+    height = number(meta.get("height"))
+    resolution = res_bucket_for_height(height)
+    label = str(preset or meta.get("preset") or "").casefold()
+    matches = [
+        row for row in records[-128:] if isinstance(row, dict)
+        and not row.get("remuxed") and not row.get("fallback")
+        and res_bucket_for_height(row.get("height")) == resolution
+        and str(row.get("preset") or "").casefold() == label
+    ]
+    rtfs = [
+        number(row.get("encode_seconds")) / number(row.get("media_seconds"))
+        for row in matches if number(row.get("media_seconds")) >= 5 and number(row.get("encode_seconds")) > 0.5
+    ]
+    ratios = [
+        number(row.get("output_bytes")) / number(row.get("input_bytes"))
+        for row in matches if number(row.get("input_bytes")) > 0 and number(row.get("output_bytes")) > 0
+    ]
+    measured = len(rtfs) >= 3
+    media = number(meta.get("media_seconds"))
+    size = max(0, number(meta.get("size_bytes")))
+    daily_in = sum(max(0, number(row.get("input_bytes"))) for row in days[:14] if isinstance(row, dict))
+    daily_out = sum(max(0, number(row.get("output_bytes"))) for row in days[:14] if isinstance(row, dict))
+    ratio = median(ratios) if len(ratios) >= 3 else daily_out / daily_in if daily_in and daily_out else 0.75
+    ratio = min(4.0, max(0.05, ratio))
+    target = number(meta.get("target_size_bytes"))
+    if target <= 0 and meta.get("target_size"):
+        try:
+            target = parse_target_size_spec(meta["target_size"])[0]
+        except (ValueError, TypeError):
+            pass
+    rtf = median(rtfs) if measured else {"480p": 1.0, "720p": 1.8, "1080p": 2.8, "4k": 6.0}.get(resolution, 3.0)
+    if not measured and re.search(r"av1|svt", label):
+        rtf *= 1.5
+    typical_bps = {"480p": 800_000, "720p": 1_300_000, "1080p": 2_200_000, "4k": 5_000_000}.get(resolution, 2_200_000)
+    expected = target if target > 0 else size * ratio if size else max(0, media * typical_bps / 8)
+    low, high = (round(expected * 0.7), round(expected * 1.35)) if expected else (None, None)
+    if target > 0:
+        low, high = round(target * 0.85), round(target * 1.1)
+    ram_floor = (512 if height > 1200 or "av1" in label else 256) << 20
+    disk_required = round(disk_floor + size + (high or 0))
+    ready = None if ram_bytes is None or disk_bytes is None else (
+        ram_bytes >= ram_floor and disk_bytes >= disk_required
+    )
+    return {
+        "encode_seconds": round(max(1, media * min(rtf, 50))) if media > 0 else None,
+        "output_bytes_min": low, "output_bytes_max": high,
+        "calibration": "preset_history" if measured else "heuristic",
+        "history_samples": len(rtfs), "ready": ready,
+        "ram_available_bytes": ram_bytes, "ram_required_bytes": ram_floor,
+        "disk_free_bytes": disk_bytes, "disk_required_bytes": disk_required,
+    }
+
+
+def queue_job_preflight(meta, preset=None):
+    from bot.utils.disk_governor import headroom, minimum_free_gib
+    from bot.utils.history_utils import preflight_history_snapshot
+    from bot.utils.telemetry import read_container_memory
+
+    records, days = preflight_history_snapshot()
+    try:
+        disk = headroom()
+    except (OSError, KeyError):
+        disk = {"free_bytes": None, "minimum_mb": round(minimum_free_gib() * 1024)}
+    return estimate_preflight(
+        meta, preset=preset, records=records, days=days,
+        ram_bytes=read_container_memory(cache_ttl_s=1.0).get("available_bytes"), disk_bytes=disk["free_bytes"],
+        disk_floor=disk["minimum_mb"] << 20,
+    )

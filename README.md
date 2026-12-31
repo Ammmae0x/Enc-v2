@@ -129,6 +129,7 @@ top - Promote queued job index to run next
 sortq - Sort pending queue by size, duration, name, or series
 move - Move a pending queue item to another slot
 qplan - Estimate queue runtime and storage savings
+qinfo - Estimate a queue job’s size, encode time and headroom
 qfilter - Filter large queues with one-tap bulk actions
 qbulk - Run atomic bulk queue edits with 10m undo
 qundo - Revert the last bulk queue edit within 10 minutes
@@ -143,6 +144,7 @@ failed - Inspect, retry, or clear failed encode jobs
 clear - Remove queue index, range, or all with backup
 clean - Stop active encodes and wipe workspace files
 sample - Generate multi-clip highlight sample montage
+preview - Send a silent animated highlight from a replied video
 sheet - Generate tiled thumbnail contact sheet
 crftest - Benchmark CRF values with projected output sizes
 norm - Normalize audio with EBU R128 2-pass loudnorm

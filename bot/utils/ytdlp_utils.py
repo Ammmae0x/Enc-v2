@@ -1072,6 +1072,7 @@ async def download(
     stall_timeout: float | None = None,
     public_mirror: bool = False,
     on_meta: Callable[[dict[str, Any]], Any] | None = None,
+    source_cover: bool = False,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
     url, quality = await validate(url, height)
@@ -1129,6 +1130,8 @@ async def download(
                     "range_threshold_bytes": effective_range_threshold_bytes(),
                     "stall_timeout_s": eff_stall,
                 }
+                if source_cover:
+                    payload["source_cover"] = True
                 if cookies_file:
                     payload["cookies_file"] = cookies_file
                 if headers:
@@ -1280,6 +1283,10 @@ async def download(
                         "ext": raw_ext.lstrip(".").lower(),
                         "download_mode": dl_mode,
                     }
+                    if source_cover and isinstance(result_box.get("source_cover_urls"), list):
+                        meta_payload["source_cover_urls"] = [
+                            url for url in result_box["source_cover_urls"][:3] if isinstance(url, str)
+                        ]
                     try:
                         cb_res = on_meta(meta_payload)
                         if asyncio.iscoroutine(cb_res):

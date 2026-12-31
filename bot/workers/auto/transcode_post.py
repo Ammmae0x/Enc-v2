@@ -98,6 +98,14 @@ async def deliver(ctx: tc.TranscodeJob):
         )
         pcap = tc.clamp_telegram_caption(f"{pcap}{_q_line}", 1024, parse_mode=_cap_parse_mode)
 
+    original_cover = getattr(ctx, "original_video_cover", None)
+    if original_cover and not await tc.asyncio.to_thread(tc.file_exists, original_cover):
+        original_cover = None
+    legacy_cover_enabled = (
+        ctx.policies.get("anilist_video_cover")
+        and ctx.policies.get("video_cover_mode", "smart_frame") == "smart_frame"
+    )
+
     # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
     if (
         is_pipeline_overlap_enabled()
@@ -156,7 +164,7 @@ async def deliver(ctx: tc.TranscodeJob):
         except Exception:
             _avg_fps_snap = 0.0
 
-        if ctx.policies.get("anilist_video_cover"):
+        if legacy_cover_enabled:
             try:
                 from .transcode_delivery import resolve_anilist_video_cover_for_job
 
@@ -171,7 +179,7 @@ async def deliver(ctx: tc.TranscodeJob):
 
         upload_ctx = UploadJobContext(
             variant_fp=ctx._variant_fp,
-            video_cover_override=ctx._pipe_anilist_cover,
+            video_cover_override=original_cover or ctx._pipe_anilist_cover,
             visual_restore_note=ctx.visual_restore_note,
             quality_below_threshold=bool(ctx.decisions.get("quality_below_threshold", False)),
             content_category=ctx.decisions.get("category"),
@@ -366,7 +374,9 @@ async def deliver(ctx: tc.TranscodeJob):
     _up_extra["dashboard_slot_sink"] = lambda slot: job_control.bind_inline_upload_slot(ctx, slot)
 
     _anilist_cover = None
-    if ctx.policies.get("anilist_video_cover"):
+    if original_cover:
+        _up_extra["video_cover_override"] = original_cover
+    elif legacy_cover_enabled:
         from .transcode_delivery import resolve_anilist_video_cover_for_job
 
         _ani_cat = ctx.decisions.get("category") or (
@@ -1036,6 +1046,11 @@ async def cleanup(ctx: tc.TranscodeJob):
 
     if not ctx.handed_off_to_pipeline:
         await tc.asyncio.to_thread(cleanup_video_cover, ctx._pipe_anilist_cover)
+        if ctx.original_video_cover:
+            await tc.asyncio.to_thread(cleanup_video_cover, ctx.original_video_cover)
+    if ctx.release_original_video_cover is not None:
+        ctx.release_original_video_cover()
+        ctx.release_original_video_cover = None
     if (
         not getattr(ctx, "retirement_pending", False)
         and ctx.queue_id not in tc._bot.queue

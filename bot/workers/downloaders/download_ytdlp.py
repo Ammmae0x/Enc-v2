@@ -15,6 +15,7 @@ class YtDlp:
             await self.log_download()
             self.time = ttt = facade.time.time()
             if self.yt_height is not None:
+                from bot.utils.intel_settings import get_runtime_flag
                 from bot.utils.ytdlp_utils import download
                 target = await facade.asyncio.to_thread(facade.safe_join_under, self.dl_folder or "downloads", dl)
                 display_name = (
@@ -34,10 +35,14 @@ class YtDlp:
                 from bot.utils.host_circuit_breaker import with_mirrors
 
                 async def fetch(url):
+                    source_cover = (
+                        get_runtime_flag("hd_video_cover") and get_runtime_flag("video_cover_mode") == "source"
+                    )
                     return await download(
                         url, target, self.yt_height, cancelled=lambda: self.is_cancelled,
                         on_progress=_on_yt_progress, on_meta=_on_yt_meta,
                         **({"public_mirror": True} if url != self.uri else {}),
+                        **({"source_cover": True} if source_cover else {}),
                     )
 
                 self.path = await with_mirrors(self.uri, fetch)

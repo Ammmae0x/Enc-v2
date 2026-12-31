@@ -779,6 +779,28 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         if _per_job_spoiler is not None
         else getattr(tc._bot, "spoiler_mode", getattr(tc.conf, "UVS", False))
     )
+    cover_mode = ctx.policies.get("video_cover_mode", "smart_frame")
+    if (
+        cover_mode in {"source", "grid_4x4"}
+        and ctx.policies.get("hd_video_cover", True)
+        and "telegram" in tc.conf.UPLOAD_TARGETS
+        and (tc.conf.UAV or ctx._job_spoiler)
+        and not _resumed_post_encode_no_dl
+    ):
+        from uuid import uuid4
+
+        from bot.utils.queue_utils import protect_temp_path
+        from bot.utils.video_covers import prepare_original_video_cover
+
+        path = f"temp/original_cover_{uuid4().hex}.jpg"
+        ctx.release_original_video_cover = protect_temp_path(path)
+        # Record the path before awaiting so job cleanup also owns it on cancellation.
+        ctx.original_video_cover = path
+        resolved = getattr(ctx.download, "resolved_meta", None) or {}
+        ctx.original_video_cover = await prepare_original_video_cover(
+            cover_mode, ctx.dl, path, message=ctx.message, client=tc.pyro,
+            urls=resolved.get("source_cover_urls") or (),
+        )
     ctx._job_fchannel = (
         ctx._qmeta_job.get("fchannel")
         if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("fchannel") is not None
@@ -1509,6 +1531,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         up_kw["content_category"] = "nsfw"
                     if ctx._job_spoiler:
                         up_kw["has_spoiler"] = True
+                    if ctx.original_video_cover:
+                        up_kw["video_cover_override"] = ctx.original_video_cover
                     if _lad_pm is not None:
                         up_kw["caption_parse_mode"] = _lad_pm
                     st = await tc.upload_to_all(

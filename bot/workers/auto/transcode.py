@@ -396,6 +396,8 @@ class TranscodeJob:
     download_unregistered: bool = False
     handed_off_to_pipeline: bool = False
     _pipe_anilist_cover: Any = None
+    original_video_cover: str | None = None
+    release_original_video_cover: Any = None
     isolated_thumb: Any = None
     self_cached: bool = False
     using_cached_self: bool = False

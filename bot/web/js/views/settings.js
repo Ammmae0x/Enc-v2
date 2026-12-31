@@ -165,7 +165,14 @@ function renderSettings(d, focusCategory = null) {
  });
  const extra = Object.keys(vals).filter((k) => !seen.has(k));
  if (extra.length) groups[0].keys.push(...extra);
- const settingLabel = k => DASHBOARD_PRIVACY_SETTINGS[k]?.[0] ||
+ const telegramVideoHelp = {
+  video_cover_mode: ["HD video cover", "Choose an encoded frame, original source artwork, a 4×4 grid from the original video, or your saved Telegram thumbnail."],
+  telegram_video_chapters: ["Jump to chapters", "Add seek times to the caption. Longer videos without chapters get time markers."],
+  telegram_expandable_details: ["Expandable encode details", "Add a collapsible panel for codec, resolution, bitrate and track counts."],
+  telegram_caption_above_media: ["Caption above video", "Place the caption and jump times above the Telegram player."],
+  telegram_start_at_chapter: ["Start at first content chapter", "Open the player at the first chapter after any opening material when the file has chapter markers."],
+ };
+ const settingLabel = k => DASHBOARD_PRIVACY_SETTINGS[k]?.[0] || telegramVideoHelp[k]?.[0] ||
   (k === "nsfw_visual_mode" ? "NSFW visual detection" : PREVIEW_SOURCE_SETTINGS[k] || titleCase(k));
  const categoryLabels = new Map(groups.flatMap(g => g.keys.map(k => [k, g.label])));
  const tabs = el("div", "subtabs"), categoryButtons = new Map();
@@ -258,7 +265,8 @@ function renderSettings(d, focusCategory = null) {
    const fieldId = "setting-" + encodeURIComponent(k);
    const label = el("label", "", settingLabel(k));
    label.setAttribute("for", fieldId);
-   const help = localSetting ? el("small", "", localSetting[1]) : sourceLabel
+   const help = localSetting || telegramVideoHelp[k]
+    ? el("small", "", (localSetting || telegramVideoHelp[k])[1]) : sourceLabel
     ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
     : k === "nsfw_visual_mode"
      ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
@@ -292,7 +300,10 @@ function renderSettings(d, focusCategory = null) {
    };
    if (choices[k]) {
     const s = el("select");
-    for (const o of choices[k]) s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || titleCase(o), o));
+    for (const o of choices[k]) {
+     const label = k === "video_cover_mode" && o === "grid_4x4" ? "4×4 screenshot grid" : titleCase(o);
+     s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || label, o));
+    }
     s.value = String(cur); s.addEventListener("change", () => setV(s.value)); attachControl(s);
    } else if (typeof orig === "boolean") {
     const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);

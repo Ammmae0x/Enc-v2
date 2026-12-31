@@ -106,6 +106,30 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 | `MI_IN_CAPTION` | bool | True | Include MediaInfo in captions |
 | `NO_BANNER` | bool | False | Disable banner in captions |
 
+### Telegram video presentation
+
+Open `/settings telegram` in Telegram or **Settings → Telegram Video** in the Dashboard or Mini App. These controls apply to native Telegram video delivery. Enable `/settings set upload_as_video on` if your bot currently uploads as documents.
+
+Set the cover with `/settings set video_cover_mode MODE`. HD video covers are enabled by default.
+
+| Mode | Cover |
+|------|-------|
+| `smart_frame` | The existing encoded-frame cover behavior. This is the default. |
+| `source` | The largest usable original artwork from the container, Telegram video cover or thumbnails, or extractor metadata. |
+| `grid_4x4` | Sixteen frames from the original video, arranged in a contact sheet with source timestamps when the tiles have room. |
+| `custom` | Your saved thumbnail. As the bot owner, send a photo in a private chat to update it or use `/delthumb` to clear it. |
+
+If the selected artwork is unavailable, the uploader uses the smart frame. The grid skips black frames, keeps the video's display proportions, and defers to the smart frame when the original is unavailable or the sampling budget is exceeded.
+
+The following settings default to off. Enable one with `/settings set KEY on`.
+
+| Setting | Player behavior |
+|---------|-----------------|
+| `telegram_video_chapters` | Add playable times from chapters present in the delivered video. Videos at least 60 seconds long get quarter-point markers when chapters are missing. |
+| `telegram_expandable_details` | Add a collapsible caption section showing codec, resolution, frame rate, bit depth, delivered size, bitrate and track counts when available. |
+| `telegram_caption_above_media` | Show the video caption above the player. |
+| `telegram_start_at_chapter` | Open the player at the first content chapter after a marked intro, opening or recap when a seek point is available. |
+
 ## Download Configuration
 
 | Variable | Type | Default | Description |

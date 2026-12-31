@@ -1126,7 +1126,20 @@ def _download_ranged_http(
     return True, True
 
 
-def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode):
+def _source_cover_urls(info):
+    def pixels(thumb):
+        width, height = thumb.get("width"), thumb.get("height")
+        return width * height if type(width) is int and type(height) is int and width > 0 and height > 0 else 0
+
+    thumbnails = [thumb for thumb in (info.get("thumbnails") or ()) if isinstance(thumb, dict)]
+    # yt-dlp orders thumbnails from least to most preferred if sizes are unknown.
+    urls = [thumb.get("url") for thumb in sorted(reversed(thumbnails), key=pixels, reverse=True)]
+    urls.insert(0 if not any(map(pixels, thumbnails)) else len(urls), info.get("thumbnail"))
+    return list(dict.fromkeys(url for url in urls if isinstance(url, str)
+                              and len(url) <= 4096 and url.startswith(("http://", "https://"))))[:3]
+
+
+def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode, source_cover=False):
     if not getattr(RedirectHandler.redirect_request, "_enc_guarded", False):
         redirect = RedirectHandler.redirect_request
 
@@ -1300,6 +1313,8 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode)
                     )
                 ),
             }
+            if source_cover:
+                self.recorded_meta["source_cover_urls"] = _source_cover_urls(info)
             return super().process_info(info)
 
     return GuardedDL
@@ -1956,7 +1971,8 @@ def main():
         _install_parent_deferred_merger()
         sys.addaudithook(audit)
         GuardedDL = _make_guarded_cls(
-            RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode
+            RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode,
+            source_cover=config.get("source_cover") is True,
         )
         try:
             if mode == "extract":

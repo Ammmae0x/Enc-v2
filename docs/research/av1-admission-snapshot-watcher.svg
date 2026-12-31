@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img">
+<title>Controlled AV1 memory watcher snapshot regression</title>
+<rect width="1000" height="460" rx="18" fill="#0f172a"/>
+<g font-family="DejaVu Sans,sans-serif">
+<text x="32" y="40" fill="#67e8f9" font-size="14" font-weight="700" letter-spacing="1.4">ENC-V2 / AV1 / CONTROLLED MEMORY GUARD REGRESSION</text>
+<text x="32" y="80" fill="#f8fafc" font-size="28" font-weight="700">Bind the watcher to the admitted cgroup</text>
+<text x="32" y="111" fill="#a5b4c9" font-size="15">Injected 1 GiB explicit limit, 800 MiB admission; later headroom 127 MiB.</text>
+<rect x="32" y="137" width="936" height="113" rx="12" fill="#1e293b"/>
+<text x="50" y="163" fill="#fca5a5" font-size="17" font-weight="700">BEFORE — stale or less-specific observation disables the watcher</text>
+<rect x="50" y="180" width="231" height="44" rx="8" fill="#334155"/><text x="165" y="208" fill="#e2e8f0" font-size="15" text-anchor="middle">Explicit admission: 1 GiB</text>
+<text x="300" y="208" fill="#94a3b8" font-size="22">→</text>
+<rect x="332" y="180" width="260" height="44" rx="8" fill="#512b36"/><text x="462" y="208" fill="#fecaca" font-size="15" text-anchor="middle">General snapshot: 2 GiB</text>
+<text x="610" y="208" fill="#94a3b8" font-size="22">→</text>
+<rect x="643" y="180" width="298" height="44" rx="8" fill="#512b36"/><text x="792" y="208" fill="#fecaca" font-size="15" text-anchor="middle">3/3 operations completed</text>
+<rect x="32" y="260" width="936" height="113" rx="12" fill="#1e293b"/>
+<text x="50" y="286" fill="#6ee7b7" font-size="17" font-weight="700">AFTER — exact admitted observation enables in-flight pressure stop</text>
+<rect x="50" y="303" width="231" height="44" rx="8" fill="#334155"/><text x="165" y="331" fill="#e2e8f0" font-size="15" text-anchor="middle">Explicit admission: 1 GiB</text>
+<text x="300" y="331" fill="#94a3b8" font-size="22">→</text>
+<rect x="332" y="303" width="260" height="44" rx="8" fill="#16443e"/><text x="462" y="331" fill="#a7f3d0" font-size="15" text-anchor="middle">Same 1 GiB snapshot</text>
+<text x="610" y="331" fill="#94a3b8" font-size="22">→</text>
+<rect x="643" y="303" width="298" height="44" rx="8" fill="#16443e"/><text x="792" y="331" fill="#a7f3d0" font-size="15" text-anchor="middle">3/3 cancelled and reaped</text>
+<rect x="32" y="388" width="936" height="50" rx="9" fill="#172f35" stroke="#2d6463"/>
+<text x="50" y="411" fill="#a7f3d0" font-size="15" font-weight="700">Media sample · CRF test · target-size slice: 3/3 protected, scratch clean.</text>
+<text x="50" y="429" fill="#cbd5e1" font-size="12">Controlled telemetry injection and lifecycle assertions, not production OOM evidence.</text>
+</g></svg>

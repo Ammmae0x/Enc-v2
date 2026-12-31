@@ -1,0 +1,3172 @@
+[
+  [
+    "grid",
+    [
+      [
+        "P4 Q34",
+        {
+          "family": "grid",
+          "source_packet_signature": [
+            720,
+            "08c964a84e94387b2c306c94fda95e0d3b54fae384490a798df6622b578fbcec"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 24476201,
+            "source_hash_sha256": "c66ede9231e345bb586de7245734f074e920687dafe523e73ce49e5a5bf4f8b5",
+            "filtered_expected_sha256": "71805ff5b380681d0bcaba0003643590fee21fd4578b87213fb9b98285392c62",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.571,
+              "peak_kib": 197496,
+              "cpu_seconds": 6.72
+            },
+            "verify": {
+              "seconds": 1.35,
+              "peak_kib": 90216,
+              "cpu_seconds": 1.926
+            }
+          },
+          "window_wall_seconds": 55.11425278399929,
+          "exact_dual_control_outputs": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": true
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 642399,
+              "signature": [
+                120,
+                "317e34adcc5025ffd5ffd5a4403c517a726025745a2c588b2f313ceebe2b6e3d"
+              ],
+              "encode": {
+                "seconds": 5.767,
+                "peak_kib": 387952,
+                "cpu_seconds": 10.394
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.594479,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 4.216,
+                    "peak_kib": 251916,
+                    "cpu_seconds": 8.147
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.677611,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 3.304,
+                    "peak_kib": 266448,
+                    "cpu_seconds": 6.306
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.42187,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407,
+                    "cambi": 0.000144,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.711,
+                    "peak_kib": 256180,
+                    "cpu_seconds": 9.192
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.587159,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407
+                  },
+                  "timing": {
+                    "seconds": 2.845,
+                    "peak_kib": 238108,
+                    "cpu_seconds": 5.42
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 600481,
+              "signature": [
+                120,
+                "5d64623f5d69a07bdd5beff95c21295ac4dd5b358e0f0ef05a2c468582b66bcd"
+              ],
+              "encode": {
+                "seconds": 12.406,
+                "peak_kib": 287628,
+                "cpu_seconds": 12.75
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 97.038583,
+                    "float_ssim": 0.997606,
+                    "psnr_y": 43.780944,
+                    "psnr_cb": 42.202603,
+                    "psnr_cr": 40.834356
+                  },
+                  "timing": {
+                    "seconds": 4.019,
+                    "peak_kib": 252288,
+                    "cpu_seconds": 7.802
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.849207,
+                    "float_ssim": 0.997606,
+                    "psnr_y": 43.780944,
+                    "psnr_cb": 42.202603,
+                    "psnr_cr": 40.834356
+                  },
+                  "timing": {
+                    "seconds": 3.194,
+                    "peak_kib": 261984,
+                    "cpu_seconds": 6.142
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.879534,
+                    "float_ssim": 0.997298,
+                    "psnr_y": 43.526502,
+                    "psnr_cb": 42.030667,
+                    "psnr_cr": 40.755265,
+                    "cambi": 0.000358,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 1e-06
+                  },
+                  "timing": {
+                    "seconds": 4.628,
+                    "peak_kib": 253236,
+                    "cpu_seconds": 8.997
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.782509,
+                    "float_ssim": 0.997298,
+                    "psnr_y": 43.526502,
+                    "psnr_cb": 42.030667,
+                    "psnr_cr": 40.755265
+                  },
+                  "timing": {
+                    "seconds": 2.933,
+                    "peak_kib": 236432,
+                    "cpu_seconds": 5.636
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -6.525228090330149,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.2691301,
+                "float_ssim": 0.0016397666666666754,
+                "psnr_y": 2.6091685333333334,
+                "psnr_cb": 2.2248950000000005,
+                "psnr_cr": 1.833454166666667
+              },
+              "mean_delta": {
+                "vmaf": 2.444104383333334,
+                "float_ssim": 0.0017521416666666696,
+                "psnr_y": 2.7340009083333334,
+                "psnr_cb": 2.3528705750000003,
+                "psnr_cr": 2.02495025
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 1.929870533333334,
+                "float_ssim": 0.0016397666666666754,
+                "psnr_y": 2.6091685333333334,
+                "psnr_cb": 2.2248950000000005,
+                "psnr_cr": 1.833454166666667
+              },
+              "mean_delta": {
+                "vmaf": 2.171595991666667,
+                "float_ssim": 0.0017521416666666696,
+                "psnr_y": 2.7340009083333334,
+                "psnr_cb": 2.3528705750000003,
+                "psnr_cr": 2.02495025
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.2860641333333347,
+                "float_ssim": 0.0016875666666666697,
+                "psnr_y": 2.5004448999999997,
+                "psnr_cb": 2.176892766666666,
+                "psnr_cr": 1.844780700000001
+              },
+              "mean_delta": {
+                "vmaf": 2.4576642250000003,
+                "float_ssim": 0.0018243500000000024,
+                "psnr_y": 2.6264884,
+                "psnr_cb": 2.3030882833333335,
+                "psnr_cr": 2.0311954750000005
+              },
+              "cambi_fr_mean_delta": 1.1166666666666666e-06,
+              "cambi_fr_worst_1s_delta": 4.4666666666666665e-06
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 1.9750109333333328,
+                "float_ssim": 0.0016875666666666697,
+                "psnr_y": 2.5004448999999997,
+                "psnr_cb": 2.176892766666666,
+                "psnr_cr": 1.844780700000001
+              },
+              "mean_delta": {
+                "vmaf": 2.195350566666666,
+                "float_ssim": 0.0018243500000000024,
+                "psnr_y": 2.6264884,
+                "psnr_cb": 2.3030882833333335,
+                "psnr_cr": 2.0311954750000005
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q33.5",
+        {
+          "family": "grid",
+          "source_packet_signature": [
+            720,
+            "08c964a84e94387b2c306c94fda95e0d3b54fae384490a798df6622b578fbcec"
+          ],
+          "offset": 3,
+          "q": 33.5,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 24476201,
+            "source_hash_sha256": "c66ede9231e345bb586de7245734f074e920687dafe523e73ce49e5a5bf4f8b5",
+            "filtered_expected_sha256": "71805ff5b380681d0bcaba0003643590fee21fd4578b87213fb9b98285392c62",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.443,
+              "peak_kib": 200156,
+              "cpu_seconds": 6.621
+            },
+            "verify": {
+              "seconds": 1.37,
+              "peak_kib": 93032,
+              "cpu_seconds": 1.951
+            }
+          },
+          "window_wall_seconds": 57.80918253100026,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 642399,
+              "signature": [
+                120,
+                "317e34adcc5025ffd5ffd5a4403c517a726025745a2c588b2f313ceebe2b6e3d"
+              ],
+              "encode": {
+                "seconds": 5.674,
+                "peak_kib": 394128,
+                "cpu_seconds": 10.324
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.594479,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 4.241,
+                    "peak_kib": 255668,
+                    "cpu_seconds": 8.214
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.677611,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 3.298,
+                    "peak_kib": 263456,
+                    "cpu_seconds": 6.204
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.42187,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407,
+                    "cambi": 0.000144,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.95,
+                    "peak_kib": 263104,
+                    "cpu_seconds": 9.613
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.587159,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407
+                  },
+                  "timing": {
+                    "seconds": 3.2,
+                    "peak_kib": 239884,
+                    "cpu_seconds": 5.987
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 623619,
+              "signature": [
+                120,
+                "4aff5aaff65c8c8a974da0a02d47f43e8cee9a8086721d4f6052a1a3593057a6"
+              ],
+              "encode": {
+                "seconds": 13.545,
+                "peak_kib": 287740,
+                "cpu_seconds": 13.86
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=33.5:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 97.112654,
+                    "float_ssim": 0.99768,
+                    "psnr_y": 43.890983,
+                    "psnr_cb": 42.359064,
+                    "psnr_cr": 41.066475
+                  },
+                  "timing": {
+                    "seconds": 4.216,
+                    "peak_kib": 252716,
+                    "cpu_seconds": 8.073
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.94586,
+                    "float_ssim": 0.99768,
+                    "psnr_y": 43.890983,
+                    "psnr_cb": 42.359064,
+                    "psnr_cr": 41.066475
+                  },
+                  "timing": {
+                    "seconds": 4.0,
+                    "peak_kib": 264792,
+                    "cpu_seconds": 7.625
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.957228,
+                    "float_ssim": 0.997375,
+                    "psnr_y": 43.632543,
+                    "psnr_cb": 42.184932,
+                    "psnr_cr": 40.988499,
+                    "cambi": 0.000106,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.638,
+                    "peak_kib": 246776,
+                    "cpu_seconds": 9.031
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.862254,
+                    "float_ssim": 0.997375,
+                    "psnr_y": 43.632543,
+                    "psnr_cb": 42.184932,
+                    "psnr_cr": 40.988499
+                  },
+                  "timing": {
+                    "seconds": 2.975,
+                    "peak_kib": 241128,
+                    "cpu_seconds": 5.683
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -2.923416755007402,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.345356733333332,
+                "float_ssim": 0.0016647000000000005,
+                "psnr_y": 2.7590399,
+                "psnr_cb": 2.3675949999999992,
+                "psnr_cr": 2.0797152333333337
+              },
+              "mean_delta": {
+                "vmaf": 2.51817505,
+                "float_ssim": 0.0018257916666666678,
+                "psnr_y": 2.8440396416666665,
+                "psnr_cb": 2.509330766666667,
+                "psnr_cr": 2.2570698583333337
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.082019200000001,
+                "float_ssim": 0.0016647000000000005,
+                "psnr_y": 2.7590399,
+                "psnr_cb": 2.3675949999999992,
+                "psnr_cr": 2.0797152333333337
+              },
+              "mean_delta": {
+                "vmaf": 2.2682497250000004,
+                "float_ssim": 0.0018257916666666678,
+                "psnr_y": 2.8440396416666665,
+                "psnr_cb": 2.509330766666667,
+                "psnr_cr": 2.2570698583333337
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.3618103333333336,
+                "float_ssim": 0.0017136000000000002,
+                "psnr_y": 2.6499266999999995,
+                "psnr_cb": 2.3166952333333333,
+                "psnr_cr": 2.0952929333333334
+              },
+              "mean_delta": {
+                "vmaf": 2.5353577666666665,
+                "float_ssim": 0.001900899999999995,
+                "psnr_y": 2.7325299333333333,
+                "psnr_cb": 2.457352975,
+                "psnr_cr": 2.2644294
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.0897366666666657,
+                "float_ssim": 0.0017136000000000002,
+                "psnr_y": 2.6499266999999995,
+                "psnr_cb": 2.3166952333333333,
+                "psnr_cr": 2.0952929333333334
+              },
+              "mean_delta": {
+                "vmaf": 2.2750951249999996,
+                "float_ssim": 0.001900899999999995,
+                "psnr_y": 2.7325299333333333,
+                "psnr_cb": 2.457352975,
+                "psnr_cr": 2.2644294
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q33.75",
+        {
+          "family": "grid",
+          "source_packet_signature": [
+            720,
+            "08c964a84e94387b2c306c94fda95e0d3b54fae384490a798df6622b578fbcec"
+          ],
+          "offset": 3,
+          "q": 33.75,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 24476201,
+            "source_hash_sha256": "c66ede9231e345bb586de7245734f074e920687dafe523e73ce49e5a5bf4f8b5",
+            "filtered_expected_sha256": "71805ff5b380681d0bcaba0003643590fee21fd4578b87213fb9b98285392c62",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.445,
+              "peak_kib": 200240,
+              "cpu_seconds": 6.451
+            },
+            "verify": {
+              "seconds": 1.34,
+              "peak_kib": 92920,
+              "cpu_seconds": 2.085
+            }
+          },
+          "window_wall_seconds": 53.496378631999505,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 642399,
+              "signature": [
+                120,
+                "317e34adcc5025ffd5ffd5a4403c517a726025745a2c588b2f313ceebe2b6e3d"
+              ],
+              "encode": {
+                "seconds": 5.434,
+                "peak_kib": 385044,
+                "cpu_seconds": 9.908
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.594479,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 4.026,
+                    "peak_kib": 246584,
+                    "cpu_seconds": 7.773
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.677611,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 3.271,
+                    "peak_kib": 261320,
+                    "cpu_seconds": 6.152
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.42187,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407,
+                    "cambi": 0.000144,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.541,
+                    "peak_kib": 263308,
+                    "cpu_seconds": 8.802
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.587159,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407
+                  },
+                  "timing": {
+                    "seconds": 2.909,
+                    "peak_kib": 246380,
+                    "cpu_seconds": 5.546
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 619327,
+              "signature": [
+                120,
+                "46717af0c92593147be3ac7bf4fd45db9b926a78a30fb5e66e79a4ae789d42bc"
+              ],
+              "encode": {
+                "seconds": 11.78,
+                "peak_kib": 288368,
+                "cpu_seconds": 12.08
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=33.75:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 97.043751,
+                    "float_ssim": 0.997659,
+                    "psnr_y": 43.84094,
+                    "psnr_cb": 42.242183,
+                    "psnr_cr": 40.956715
+                  },
+                  "timing": {
+                    "seconds": 4.044,
+                    "peak_kib": 249136,
+                    "cpu_seconds": 7.878
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.898529,
+                    "float_ssim": 0.997659,
+                    "psnr_y": 43.84094,
+                    "psnr_cb": 42.242183,
+                    "psnr_cr": 40.956715
+                  },
+                  "timing": {
+                    "seconds": 3.227,
+                    "peak_kib": 263848,
+                    "cpu_seconds": 6.165
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.887486,
+                    "float_ssim": 0.997351,
+                    "psnr_y": 43.585873,
+                    "psnr_cb": 42.070833,
+                    "psnr_cr": 40.877644,
+                    "cambi": 0.000201,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.501,
+                    "peak_kib": 246604,
+                    "cpu_seconds": 8.724
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.834921,
+                    "float_ssim": 0.997351,
+                    "psnr_y": 43.585873,
+                    "psnr_cb": 42.070833,
+                    "psnr_cr": 40.877644
+                  },
+                  "timing": {
+                    "seconds": 2.914,
+                    "peak_kib": 247044,
+                    "cpu_seconds": 5.496
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -3.5915373467268807,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.282344933333334,
+                "float_ssim": 0.001664400000000003,
+                "psnr_y": 2.6994428333333333,
+                "psnr_cb": 2.2711526666666666,
+                "psnr_cr": 1.956364433333333
+              },
+              "mean_delta": {
+                "vmaf": 2.4492715083333345,
+                "float_ssim": 0.0018041500000000035,
+                "psnr_y": 2.793996083333333,
+                "psnr_cb": 2.3924499666666668,
+                "psnr_cr": 2.1473093666666667
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.0287080000000017,
+                "float_ssim": 0.001664400000000003,
+                "psnr_y": 2.6994428333333333,
+                "psnr_cb": 2.2711526666666666,
+                "psnr_cr": 1.956364433333333
+              },
+              "mean_delta": {
+                "vmaf": 2.220917825000001,
+                "float_ssim": 0.0018041500000000035,
+                "psnr_y": 2.793996083333333,
+                "psnr_cb": 2.3924499666666668,
+                "psnr_cr": 2.1473093666666667
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.3037326333333334,
+                "float_ssim": 0.0017107999999999939,
+                "psnr_y": 2.5879114999999997,
+                "psnr_cb": 2.221500166666667,
+                "psnr_cr": 1.9684293000000002
+              },
+              "mean_delta": {
+                "vmaf": 2.4656152999999996,
+                "float_ssim": 0.001877824999999996,
+                "psnr_y": 2.6858602250000003,
+                "psnr_cb": 2.343254083333333,
+                "psnr_cr": 2.153573975
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.0778646666666662,
+                "float_ssim": 0.0017107999999999939,
+                "psnr_y": 2.5879114999999997,
+                "psnr_cb": 2.221500166666667,
+                "psnr_cr": 1.9684293000000002
+              },
+              "mean_delta": {
+                "vmaf": 2.247762583333333,
+                "float_ssim": 0.001877824999999996,
+                "psnr_y": 2.6858602250000003,
+                "psnr_cb": 2.343254083333333,
+                "psnr_cr": 2.153573975
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P3 Q34",
+        {
+          "family": "grid",
+          "source_packet_signature": [
+            720,
+            "08c964a84e94387b2c306c94fda95e0d3b54fae384490a798df6622b578fbcec"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 24476201,
+            "source_hash_sha256": "c66ede9231e345bb586de7245734f074e920687dafe523e73ce49e5a5bf4f8b5",
+            "filtered_expected_sha256": "71805ff5b380681d0bcaba0003643590fee21fd4578b87213fb9b98285392c62",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.595,
+              "peak_kib": 193672,
+              "cpu_seconds": 6.657
+            },
+            "verify": {
+              "seconds": 1.584,
+              "peak_kib": 91776,
+              "cpu_seconds": 2.187
+            }
+          },
+          "window_wall_seconds": 64.97889080500045,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 642399,
+              "signature": [
+                120,
+                "317e34adcc5025ffd5ffd5a4403c517a726025745a2c588b2f313ceebe2b6e3d"
+              ],
+              "encode": {
+                "seconds": 5.679,
+                "peak_kib": 388216,
+                "cpu_seconds": 10.253
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.594479,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 4.055,
+                    "peak_kib": 255336,
+                    "cpu_seconds": 7.777
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.677611,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 3.391,
+                    "peak_kib": 269236,
+                    "cpu_seconds": 6.446
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.42187,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407,
+                    "cambi": 0.000144,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.553,
+                    "peak_kib": 250056,
+                    "cpu_seconds": 8.833
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.587159,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407
+                  },
+                  "timing": {
+                    "seconds": 2.857,
+                    "peak_kib": 256524,
+                    "cpu_seconds": 5.454
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 584276,
+              "signature": [
+                120,
+                "f0a1556c548b948719033a526fb93476c0d1512a22d71cf6e2a720adda6d228b"
+              ],
+              "encode": {
+                "seconds": 22.466,
+                "peak_kib": 290096,
+                "cpu_seconds": 22.72
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "3",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 97.162733,
+                    "float_ssim": 0.997745,
+                    "psnr_y": 43.957652,
+                    "psnr_cb": 42.354432,
+                    "psnr_cr": 41.020011
+                  },
+                  "timing": {
+                    "seconds": 3.869,
+                    "peak_kib": 251788,
+                    "cpu_seconds": 7.464
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.987747,
+                    "float_ssim": 0.997745,
+                    "psnr_y": 43.957652,
+                    "psnr_cb": 42.354432,
+                    "psnr_cr": 41.020011
+                  },
+                  "timing": {
+                    "seconds": 3.298,
+                    "peak_kib": 267608,
+                    "cpu_seconds": 6.287
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 97.000468,
+                    "float_ssim": 0.997436,
+                    "psnr_y": 43.700917,
+                    "psnr_cb": 42.17276,
+                    "psnr_cr": 40.928656,
+                    "cambi": 0.000202,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.544,
+                    "peak_kib": 252836,
+                    "cpu_seconds": 8.845
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.920999,
+                    "float_ssim": 0.997436,
+                    "psnr_y": 43.700917,
+                    "psnr_cb": 42.17276,
+                    "psnr_cr": 40.928656
+                  },
+                  "timing": {
+                    "seconds": 2.892,
+                    "peak_kib": 241884,
+                    "cpu_seconds": 5.521
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -9.047803623604644,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.415680933333334,
+                "float_ssim": 0.0018080666666666708,
+                "psnr_y": 2.7991012,
+                "psnr_cb": 2.3757330000000003,
+                "psnr_cr": 2.0243658
+              },
+              "mean_delta": {
+                "vmaf": 2.5682541750000007,
+                "float_ssim": 0.0018909999999999992,
+                "psnr_y": 2.910709025,
+                "psnr_cb": 2.5046995,
+                "psnr_cr": 2.210605075
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.0912946333333347,
+                "float_ssim": 0.0018080666666666708,
+                "psnr_y": 2.7991012,
+                "psnr_cb": 2.3757330000000003,
+                "psnr_cr": 2.0243658
+              },
+              "mean_delta": {
+                "vmaf": 2.3101362500000002,
+                "float_ssim": 0.0018909999999999992,
+                "psnr_y": 2.910709025,
+                "psnr_cb": 2.5046995,
+                "psnr_cr": 2.210605075
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.4289052333333356,
+                "float_ssim": 0.0018510666666666639,
+                "psnr_y": 2.6880594333333336,
+                "psnr_cb": 2.319387933333333,
+                "psnr_cr": 2.0242168333333335
+              },
+              "mean_delta": {
+                "vmaf": 2.5785976416666667,
+                "float_ssim": 0.0019622666666666614,
+                "psnr_y": 2.8009042416666667,
+                "psnr_cb": 2.445180533333333,
+                "psnr_cr": 2.2045866083333334
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.124104733333332,
+                "float_ssim": 0.0018510666666666639,
+                "psnr_y": 2.6880594333333336,
+                "psnr_cb": 2.319387933333333,
+                "psnr_cr": 2.0242168333333335
+              },
+              "mean_delta": {
+                "vmaf": 2.333840391666666,
+                "float_ssim": 0.0019622666666666614,
+                "psnr_y": 2.8009042416666667,
+                "psnr_cb": 2.445180533333333,
+                "psnr_cr": 2.2045866083333334
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q34 TF0",
+        {
+          "family": "grid",
+          "source_packet_signature": [
+            720,
+            "08c964a84e94387b2c306c94fda95e0d3b54fae384490a798df6622b578fbcec"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 24476201,
+            "source_hash_sha256": "c66ede9231e345bb586de7245734f074e920687dafe523e73ce49e5a5bf4f8b5",
+            "filtered_expected_sha256": "71805ff5b380681d0bcaba0003643590fee21fd4578b87213fb9b98285392c62",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.399,
+              "peak_kib": 201208,
+              "cpu_seconds": 6.471
+            },
+            "verify": {
+              "seconds": 1.429,
+              "peak_kib": 93048,
+              "cpu_seconds": 2.024
+            }
+          },
+          "window_wall_seconds": 54.082677363000585,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 642399,
+              "signature": [
+                120,
+                "317e34adcc5025ffd5ffd5a4403c517a726025745a2c588b2f313ceebe2b6e3d"
+              ],
+              "encode": {
+                "seconds": 5.497,
+                "peak_kib": 398260,
+                "cpu_seconds": 10.027
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.594479,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 4.076,
+                    "peak_kib": 246856,
+                    "cpu_seconds": 7.878
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.677611,
+                    "float_ssim": 0.995854,
+                    "psnr_y": 41.046943,
+                    "psnr_cb": 39.849733,
+                    "psnr_cr": 38.809405
+                  },
+                  "timing": {
+                    "seconds": 3.225,
+                    "peak_kib": 263908,
+                    "cpu_seconds": 6.166
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 94.42187,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407,
+                    "cambi": 0.000144,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.588,
+                    "peak_kib": 256548,
+                    "cpu_seconds": 8.859
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 95.587159,
+                    "float_ssim": 0.995474,
+                    "psnr_y": 40.900013,
+                    "psnr_cb": 39.727579,
+                    "psnr_cr": 38.72407
+                  },
+                  "timing": {
+                    "seconds": 2.929,
+                    "peak_kib": 251340,
+                    "cpu_seconds": 5.577
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 683598,
+              "signature": [
+                120,
+                "56d5c01a370e0b2326545a72edfbc77b7e37b9a702ce201c30522249a9758880"
+              ],
+              "encode": {
+                "seconds": 12.458,
+                "peak_kib": 288952,
+                "cpu_seconds": 12.841
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.992515,
+                    "float_ssim": 0.997596,
+                    "psnr_y": 43.761377,
+                    "psnr_cb": 42.192065,
+                    "psnr_cr": 41.388678
+                  },
+                  "timing": {
+                    "seconds": 3.889,
+                    "peak_kib": 256916,
+                    "cpu_seconds": 7.595
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.930898,
+                    "float_ssim": 0.997596,
+                    "psnr_y": 43.761377,
+                    "psnr_cb": 42.192065,
+                    "psnr_cr": 41.388678
+                  },
+                  "timing": {
+                    "seconds": 3.166,
+                    "peak_kib": 265600,
+                    "cpu_seconds": 6.112
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.838752,
+                    "float_ssim": 0.997293,
+                    "psnr_y": 43.504166,
+                    "psnr_cb": 42.025605,
+                    "psnr_cr": 41.315428,
+                    "cambi": 0.000171,
+                    "cambi_source": 0.001919,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.578,
+                    "peak_kib": 249392,
+                    "cpu_seconds": 8.859
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 97.861334,
+                    "float_ssim": 0.997293,
+                    "psnr_y": 43.504166,
+                    "psnr_cb": 42.025605,
+                    "psnr_cr": 41.315428
+                  },
+                  "timing": {
+                    "seconds": 2.789,
+                    "peak_kib": 242860,
+                    "cpu_seconds": 5.363
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": 6.41330388123269,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.2095469333333333,
+                "float_ssim": 0.0015864333333333333,
+                "psnr_y": 2.5933803666666666,
+                "psnr_cb": 2.1895963999999997,
+                "psnr_cr": 2.499927533333333
+              },
+              "mean_delta": {
+                "vmaf": 2.3980360083333334,
+                "float_ssim": 0.0017418083333333352,
+                "psnr_y": 2.7144334999999997,
+                "psnr_cb": 2.3423323333333332,
+                "psnr_cr": 2.5792725250000004
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.1211992333333334,
+                "float_ssim": 0.0015864333333333333,
+                "psnr_y": 2.5933803666666666,
+                "psnr_cb": 2.1895963999999997,
+                "psnr_cr": 2.499927533333333
+              },
+              "mean_delta": {
+                "vmaf": 2.2532875750000003,
+                "float_ssim": 0.0017418083333333352,
+                "psnr_y": 2.7144334999999997,
+                "psnr_cb": 2.3423323333333332,
+                "psnr_cr": 2.5792725250000004
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.2331900666666673,
+                "float_ssim": 0.0016366999999999946,
+                "psnr_y": 2.5102640000000007,
+                "psnr_cb": 2.1446114333333335,
+                "psnr_cr": 2.500287733333333
+              },
+              "mean_delta": {
+                "vmaf": 2.4168821499999997,
+                "float_ssim": 0.0018193750000000026,
+                "psnr_y": 2.604153175,
+                "psnr_cb": 2.298026125,
+                "psnr_cr": 2.5913579916666665
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.1593629333333326,
+                "float_ssim": 0.0016366999999999946,
+                "psnr_y": 2.5102640000000007,
+                "psnr_cb": 2.1446114333333335,
+                "psnr_cr": 2.500287733333333
+              },
+              "mean_delta": {
+                "vmaf": 2.2741754916666665,
+                "float_ssim": 0.0018193750000000026,
+                "psnr_y": 2.604153175,
+                "psnr_cb": 2.298026125,
+                "psnr_cr": 2.5913579916666665
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  [
+    "pan",
+    [
+      [
+        "P4 Q34",
+        {
+          "family": "pan",
+          "source_packet_signature": [
+            720,
+            "22f9d33a278c15a774dcbdbae690ea50bbac842d023ad9449c6872ff5dae7fb5"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 40569263,
+            "source_hash_sha256": "ae57cb3660d9391e616aa429e5ff3f9ac3c8460adfcc81d7f4e2986b5853c163",
+            "filtered_expected_sha256": "381fd4c41211a2eee986f4356f36375af3245407faa8a250ee10e56a69af4655",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.492,
+              "peak_kib": 201712,
+              "cpu_seconds": 6.68
+            },
+            "verify": {
+              "seconds": 1.408,
+              "peak_kib": 95768,
+              "cpu_seconds": 2.386
+            }
+          },
+          "window_wall_seconds": 63.2765594020002,
+          "exact_dual_control_outputs": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": true
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 920313,
+              "signature": [
+                120,
+                "1a3ab2c6faec42631b2f61d21abfc6dacf872f2fb745e8602f2625b1ca345f43"
+              ],
+              "encode": {
+                "seconds": 7.385,
+                "peak_kib": 395564,
+                "cpu_seconds": 13.62
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.147403,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 4.535,
+                    "peak_kib": 254316,
+                    "cpu_seconds": 8.698
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.76303,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 3.547,
+                    "peak_kib": 269344,
+                    "cpu_seconds": 6.832
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.023057,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295,
+                    "cambi": 0.00265,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.201,
+                    "peak_kib": 261284,
+                    "cpu_seconds": 10.098
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.692919,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295
+                  },
+                  "timing": {
+                    "seconds": 3.43,
+                    "peak_kib": 247704,
+                    "cpu_seconds": 6.418
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 868686,
+              "signature": [
+                120,
+                "818d4d48162f6cfab647dc53e71af0a29a6cc88922eaebcb7bb07ae3cec05bd8"
+              ],
+              "encode": {
+                "seconds": 15.306,
+                "peak_kib": 292112,
+                "cpu_seconds": 15.804
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 95.962124,
+                    "float_ssim": 0.996328,
+                    "psnr_y": 42.734973,
+                    "psnr_cb": 39.964999,
+                    "psnr_cr": 39.88189
+                  },
+                  "timing": {
+                    "seconds": 4.353,
+                    "peak_kib": 258624,
+                    "cpu_seconds": 8.459
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.36813,
+                    "float_ssim": 0.996328,
+                    "psnr_y": 42.734973,
+                    "psnr_cb": 39.964999,
+                    "psnr_cr": 39.88189
+                  },
+                  "timing": {
+                    "seconds": 3.562,
+                    "peak_kib": 272448,
+                    "cpu_seconds": 6.841
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 95.857955,
+                    "float_ssim": 0.995851,
+                    "psnr_y": 42.494093,
+                    "psnr_cb": 39.820997,
+                    "psnr_cr": 39.752846,
+                    "cambi": 0.021238,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.027,
+                    "peak_kib": 252980,
+                    "cpu_seconds": 9.772
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.314186,
+                    "float_ssim": 0.995851,
+                    "psnr_y": 42.494093,
+                    "psnr_cb": 39.820997,
+                    "psnr_cr": 39.752846
+                  },
+                  "timing": {
+                    "seconds": 3.174,
+                    "peak_kib": 242868,
+                    "cpu_seconds": 6.124
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -5.609721909828503,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.763282966666666,
+                "float_ssim": 0.0012716999999999867,
+                "psnr_y": 1.831064533333334,
+                "psnr_cb": 1.258303966666667,
+                "psnr_cr": 1.582873999999999
+              },
+              "mean_delta": {
+                "vmaf": 2.8147207999999995,
+                "float_ssim": 0.0015961833333333314,
+                "psnr_y": 1.9135868083333334,
+                "psnr_cb": 1.4461728583333335,
+                "psnr_cr": 1.7947884916666668
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.339219933333334,
+                "float_ssim": 0.0012716999999999867,
+                "psnr_y": 1.831064533333334,
+                "psnr_cb": 1.258303966666667,
+                "psnr_cr": 1.582873999999999
+              },
+              "mean_delta": {
+                "vmaf": 2.6050999999999997,
+                "float_ssim": 0.0015961833333333314,
+                "psnr_y": 1.9135868083333334,
+                "psnr_cb": 1.4461728583333335,
+                "psnr_cr": 1.7947884916666668
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.7749666999999985,
+                "float_ssim": 0.0013570999999999963,
+                "psnr_y": 1.7956261666666662,
+                "psnr_cb": 1.268055833333333,
+                "psnr_cr": 1.601522466666667
+              },
+              "mean_delta": {
+                "vmaf": 2.8348986249999992,
+                "float_ssim": 0.0017119333333333292,
+                "psnr_y": 1.8780854166666665,
+                "psnr_cb": 1.45689475,
+                "psnr_cr": 1.8065510166666667
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.3547961999999996,
+                "float_ssim": 0.0013570999999999963,
+                "psnr_y": 1.7956261666666662,
+                "psnr_cb": 1.268055833333333,
+                "psnr_cr": 1.601522466666667
+              },
+              "mean_delta": {
+                "vmaf": 2.6212674083333334,
+                "float_ssim": 0.0017119333333333292,
+                "psnr_y": 1.8780854166666665,
+                "psnr_cb": 1.45689475,
+                "psnr_cr": 1.8065510166666667
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q33.5",
+        {
+          "family": "pan",
+          "source_packet_signature": [
+            720,
+            "22f9d33a278c15a774dcbdbae690ea50bbac842d023ad9449c6872ff5dae7fb5"
+          ],
+          "offset": 3,
+          "q": 33.5,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 40569263,
+            "source_hash_sha256": "ae57cb3660d9391e616aa429e5ff3f9ac3c8460adfcc81d7f4e2986b5853c163",
+            "filtered_expected_sha256": "381fd4c41211a2eee986f4356f36375af3245407faa8a250ee10e56a69af4655",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.485,
+              "peak_kib": 200560,
+              "cpu_seconds": 6.563
+            },
+            "verify": {
+              "seconds": 1.446,
+              "peak_kib": 95224,
+              "cpu_seconds": 2.478
+            }
+          },
+          "window_wall_seconds": 61.71981853699981,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 920313,
+              "signature": [
+                120,
+                "1a3ab2c6faec42631b2f61d21abfc6dacf872f2fb745e8602f2625b1ca345f43"
+              ],
+              "encode": {
+                "seconds": 7.153,
+                "peak_kib": 394764,
+                "cpu_seconds": 13.122
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.147403,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 4.237,
+                    "peak_kib": 254232,
+                    "cpu_seconds": 8.202
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.76303,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 3.733,
+                    "peak_kib": 270988,
+                    "cpu_seconds": 7.133
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.023057,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295,
+                    "cambi": 0.00265,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 4.973,
+                    "peak_kib": 265980,
+                    "cpu_seconds": 9.603
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.692919,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295
+                  },
+                  "timing": {
+                    "seconds": 3.173,
+                    "peak_kib": 250416,
+                    "cpu_seconds": 5.973
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 914491,
+              "signature": [
+                120,
+                "82f627d6c5c88b247089f77af7ee446686b1a8d4ca37ad7298be69ecf7810ad8"
+              ],
+              "encode": {
+                "seconds": 14.151,
+                "peak_kib": 290680,
+                "cpu_seconds": 14.595
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=33.5:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.113172,
+                    "float_ssim": 0.996383,
+                    "psnr_y": 42.825422,
+                    "psnr_cb": 40.087399,
+                    "psnr_cr": 40.052371
+                  },
+                  "timing": {
+                    "seconds": 4.128,
+                    "peak_kib": 254980,
+                    "cpu_seconds": 7.964
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.522632,
+                    "float_ssim": 0.996383,
+                    "psnr_y": 42.825422,
+                    "psnr_cb": 40.087399,
+                    "psnr_cr": 40.052371
+                  },
+                  "timing": {
+                    "seconds": 3.521,
+                    "peak_kib": 273132,
+                    "cpu_seconds": 6.704
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.006936,
+                    "float_ssim": 0.995913,
+                    "psnr_y": 42.583331,
+                    "psnr_cb": 39.945178,
+                    "psnr_cr": 39.92074,
+                    "cambi": 0.020934,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 4e-06
+                  },
+                  "timing": {
+                    "seconds": 5.545,
+                    "peak_kib": 254788,
+                    "cpu_seconds": 10.78
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.483985,
+                    "float_ssim": 0.995913,
+                    "psnr_y": 42.583331,
+                    "psnr_cb": 39.945178,
+                    "psnr_cr": 39.92074
+                  },
+                  "timing": {
+                    "seconds": 3.204,
+                    "peak_kib": 245716,
+                    "cpu_seconds": 6.112
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -0.6326108617394355,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.874894299999999,
+                "float_ssim": 0.0013625000000000035,
+                "psnr_y": 1.9251467666666673,
+                "psnr_cb": 1.347096066666666,
+                "psnr_cr": 1.7479463333333334
+              },
+              "mean_delta": {
+                "vmaf": 2.965768883333333,
+                "float_ssim": 0.0016513583333333294,
+                "psnr_y": 2.004036491666667,
+                "psnr_cb": 1.5685724749999999,
+                "psnr_cr": 1.9652697333333338
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.4204871333333347,
+                "float_ssim": 0.0013625000000000035,
+                "psnr_y": 1.9251467666666673,
+                "psnr_cb": 1.347096066666666,
+                "psnr_cr": 1.7479463333333334
+              },
+              "mean_delta": {
+                "vmaf": 2.7596021250000002,
+                "float_ssim": 0.0016513583333333294,
+                "psnr_y": 2.004036491666667,
+                "psnr_cb": 1.5685724749999999,
+                "psnr_cr": 1.9652697333333338
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.8978484666666664,
+                "float_ssim": 0.00142606666666667,
+                "psnr_y": 1.8869402999999998,
+                "psnr_cb": 1.3570482,
+                "psnr_cr": 1.763494333333333
+              },
+              "mean_delta": {
+                "vmaf": 2.983878791666666,
+                "float_ssim": 0.0017741083333333305,
+                "psnr_y": 1.9673231166666665,
+                "psnr_cb": 1.5810759166666668,
+                "psnr_cr": 1.9744452916666666
+              },
+              "cambi_fr_mean_delta": 4.475e-06,
+              "cambi_fr_worst_1s_delta": 1.79e-05
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.4637136333333323,
+                "float_ssim": 0.00142606666666667,
+                "psnr_y": 1.8869402999999998,
+                "psnr_cb": 1.3570482,
+                "psnr_cr": 1.763494333333333
+              },
+              "mean_delta": {
+                "vmaf": 2.7910658833333324,
+                "float_ssim": 0.0017741083333333305,
+                "psnr_y": 1.9673231166666665,
+                "psnr_cb": 1.5810759166666668,
+                "psnr_cr": 1.9744452916666666
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q33.75",
+        {
+          "family": "pan",
+          "source_packet_signature": [
+            720,
+            "22f9d33a278c15a774dcbdbae690ea50bbac842d023ad9449c6872ff5dae7fb5"
+          ],
+          "offset": 3,
+          "q": 33.75,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 40569263,
+            "source_hash_sha256": "ae57cb3660d9391e616aa429e5ff3f9ac3c8460adfcc81d7f4e2986b5853c163",
+            "filtered_expected_sha256": "381fd4c41211a2eee986f4356f36375af3245407faa8a250ee10e56a69af4655",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.418,
+              "peak_kib": 200608,
+              "cpu_seconds": 6.48
+            },
+            "verify": {
+              "seconds": 1.347,
+              "peak_kib": 93968,
+              "cpu_seconds": 2.263
+            }
+          },
+          "window_wall_seconds": 61.23349089199928,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 920313,
+              "signature": [
+                120,
+                "1a3ab2c6faec42631b2f61d21abfc6dacf872f2fb745e8602f2625b1ca345f43"
+              ],
+              "encode": {
+                "seconds": 7.23,
+                "peak_kib": 393472,
+                "cpu_seconds": 13.321
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.147403,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 4.229,
+                    "peak_kib": 249344,
+                    "cpu_seconds": 8.215
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.76303,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 3.589,
+                    "peak_kib": 266652,
+                    "cpu_seconds": 6.75
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.023057,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295,
+                    "cambi": 0.00265,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.088,
+                    "peak_kib": 259560,
+                    "cpu_seconds": 9.825
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.692919,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295
+                  },
+                  "timing": {
+                    "seconds": 3.315,
+                    "peak_kib": 243936,
+                    "cpu_seconds": 6.307
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 891281,
+              "signature": [
+                120,
+                "6e270915bcc7f3d43bbe3aacee0d6f5300e53b423531ea6ec17634ca73866ece"
+              ],
+              "encode": {
+                "seconds": 14.307,
+                "peak_kib": 291424,
+                "cpu_seconds": 14.798
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=33.75:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.071613,
+                    "float_ssim": 0.99633,
+                    "psnr_y": 42.754355,
+                    "psnr_cb": 39.979969,
+                    "psnr_cr": 39.92944
+                  },
+                  "timing": {
+                    "seconds": 4.206,
+                    "peak_kib": 253708,
+                    "cpu_seconds": 8.127
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.418069,
+                    "float_ssim": 0.99633,
+                    "psnr_y": 42.754355,
+                    "psnr_cb": 39.979969,
+                    "psnr_cr": 39.92944
+                  },
+                  "timing": {
+                    "seconds": 3.432,
+                    "peak_kib": 270732,
+                    "cpu_seconds": 6.613
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 95.970065,
+                    "float_ssim": 0.995855,
+                    "psnr_y": 42.513713,
+                    "psnr_cb": 39.840363,
+                    "psnr_cr": 39.800872,
+                    "cambi": 0.019611,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 1.7e-05
+                  },
+                  "timing": {
+                    "seconds": 5.017,
+                    "peak_kib": 249200,
+                    "cpu_seconds": 9.774
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.371066,
+                    "float_ssim": 0.995855,
+                    "psnr_y": 42.513713,
+                    "psnr_cb": 39.840363,
+                    "psnr_cr": 39.800872
+                  },
+                  "timing": {
+                    "seconds": 3.3,
+                    "peak_kib": 244908,
+                    "cpu_seconds": 6.238
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -3.1545789312983685,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.7434892666666655,
+                "float_ssim": 0.0012439666666666626,
+                "psnr_y": 1.8329099000000004,
+                "psnr_cb": 1.270337666666667,
+                "psnr_cr": 1.6437298000000002
+              },
+              "mean_delta": {
+                "vmaf": 2.9242106833333326,
+                "float_ssim": 0.0015980999999999949,
+                "psnr_y": 1.9329693583333334,
+                "psnr_cb": 1.4611430416666669,
+                "psnr_cr": 1.8423386583333334
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.3479324666666677,
+                "float_ssim": 0.0012439666666666626,
+                "psnr_y": 1.8329099000000004,
+                "psnr_cb": 1.270337666666667,
+                "psnr_cr": 1.6437298000000002
+              },
+              "mean_delta": {
+                "vmaf": 2.6550384,
+                "float_ssim": 0.0015980999999999949,
+                "psnr_y": 1.9329693583333334,
+                "psnr_cb": 1.4611430416666669,
+                "psnr_cr": 1.8423386583333334
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.752138133333331,
+                "float_ssim": 0.0013358333333333286,
+                "psnr_y": 1.7989168666666657,
+                "psnr_cb": 1.2803733666666668,
+                "psnr_cr": 1.6623403666666667
+              },
+              "mean_delta": {
+                "vmaf": 2.9470079333333326,
+                "float_ssim": 0.0017160999999999945,
+                "psnr_y": 1.8977057666666663,
+                "psnr_cb": 1.4762606000000005,
+                "psnr_cr": 1.854577375
+              },
+              "cambi_fr_mean_delta": 1.689166666666667e-05,
+              "cambi_fr_worst_1s_delta": 6.756666666666668e-05
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.3753352,
+                "float_ssim": 0.0013358333333333286,
+                "psnr_y": 1.7989168666666657,
+                "psnr_cb": 1.2803733666666668,
+                "psnr_cr": 1.6623403666666667
+              },
+              "mean_delta": {
+                "vmaf": 2.678147316666667,
+                "float_ssim": 0.0017160999999999945,
+                "psnr_y": 1.8977057666666663,
+                "psnr_cb": 1.4762606000000005,
+                "psnr_cr": 1.854577375
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P3 Q34",
+        {
+          "family": "pan",
+          "source_packet_signature": [
+            720,
+            "22f9d33a278c15a774dcbdbae690ea50bbac842d023ad9449c6872ff5dae7fb5"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 40569263,
+            "source_hash_sha256": "ae57cb3660d9391e616aa429e5ff3f9ac3c8460adfcc81d7f4e2986b5853c163",
+            "filtered_expected_sha256": "381fd4c41211a2eee986f4356f36375af3245407faa8a250ee10e56a69af4655",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.582,
+              "peak_kib": 200380,
+              "cpu_seconds": 6.823
+            },
+            "verify": {
+              "seconds": 1.327,
+              "peak_kib": 95692,
+              "cpu_seconds": 2.262
+            }
+          },
+          "window_wall_seconds": 76.33964627799924,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 920313,
+              "signature": [
+                120,
+                "1a3ab2c6faec42631b2f61d21abfc6dacf872f2fb745e8602f2625b1ca345f43"
+              ],
+              "encode": {
+                "seconds": 7.103,
+                "peak_kib": 403036,
+                "cpu_seconds": 13.367
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.147403,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 4.335,
+                    "peak_kib": 258672,
+                    "cpu_seconds": 8.291
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.76303,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 3.524,
+                    "peak_kib": 272120,
+                    "cpu_seconds": 6.686
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.023057,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295,
+                    "cambi": 0.00265,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.115,
+                    "peak_kib": 257420,
+                    "cpu_seconds": 9.941
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.692919,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295
+                  },
+                  "timing": {
+                    "seconds": 3.147,
+                    "peak_kib": 251056,
+                    "cpu_seconds": 5.975
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 840330,
+              "signature": [
+                120,
+                "039c46ccc2ed649b49a8a365d321ede90b2ffff50e3ec577ca7062cb37d9ca72"
+              ],
+              "encode": {
+                "seconds": 28.828,
+                "peak_kib": 294340,
+                "cpu_seconds": 29.278
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "3",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.302769,
+                    "float_ssim": 0.996551,
+                    "psnr_y": 42.922599,
+                    "psnr_cb": 40.20558,
+                    "psnr_cr": 40.130419
+                  },
+                  "timing": {
+                    "seconds": 4.348,
+                    "peak_kib": 257212,
+                    "cpu_seconds": 8.454
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.573338,
+                    "float_ssim": 0.996551,
+                    "psnr_y": 42.922599,
+                    "psnr_cb": 40.20558,
+                    "psnr_cr": 40.130419
+                  },
+                  "timing": {
+                    "seconds": 3.557,
+                    "peak_kib": 267928,
+                    "cpu_seconds": 6.897
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 96.196843,
+                    "float_ssim": 0.99609,
+                    "psnr_y": 42.672695,
+                    "psnr_cb": 40.046668,
+                    "psnr_cr": 39.98338,
+                    "cambi": 0.012743,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 1.6e-05
+                  },
+                  "timing": {
+                    "seconds": 5.143,
+                    "peak_kib": 249436,
+                    "cpu_seconds": 9.973
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.513031,
+                    "float_ssim": 0.99609,
+                    "psnr_y": 42.672695,
+                    "psnr_cb": 40.046668,
+                    "psnr_cr": 39.98338
+                  },
+                  "timing": {
+                    "seconds": 3.194,
+                    "peak_kib": 244216,
+                    "cpu_seconds": 6.085
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -8.690847570337478,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.9405724999999996,
+                "float_ssim": 0.0015332666666666773,
+                "psnr_y": 2.0386376000000004,
+                "psnr_cb": 1.4939599000000003,
+                "psnr_cr": 1.8519063999999998
+              },
+              "mean_delta": {
+                "vmaf": 3.1553661416666667,
+                "float_ssim": 0.0018190249999999973,
+                "psnr_y": 2.10121255,
+                "psnr_cb": 1.6867537166666666,
+                "psnr_cr": 2.0433175750000006
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.5580426333333355,
+                "float_ssim": 0.0015332666666666773,
+                "psnr_y": 2.0386376000000004,
+                "psnr_cb": 1.4939599000000003,
+                "psnr_cr": 1.8519063999999998
+              },
+              "mean_delta": {
+                "vmaf": 2.8103078083333335,
+                "float_ssim": 0.0018190249999999973,
+                "psnr_y": 2.10121255,
+                "psnr_cb": 1.6867537166666666,
+                "psnr_cr": 2.0433175750000006
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.944303433333332,
+                "float_ssim": 0.0015961999999999847,
+                "psnr_y": 2.0133438000000003,
+                "psnr_cb": 1.4879144333333323,
+                "psnr_cr": 1.8547689666666665
+              },
+              "mean_delta": {
+                "vmaf": 3.1737865833333325,
+                "float_ssim": 0.0019509749999999891,
+                "psnr_y": 2.0566868833333336,
+                "psnr_cb": 1.6825655416666665,
+                "psnr_cr": 2.0370847333333333
+              },
+              "cambi_fr_mean_delta": 1.5858333333333334e-05,
+              "cambi_fr_worst_1s_delta": 6.343333333333333e-05
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.5624136,
+                "float_ssim": 0.0015961999999999847,
+                "psnr_y": 2.0133438000000003,
+                "psnr_cb": 1.4879144333333323,
+                "psnr_cr": 1.8547689666666665
+              },
+              "mean_delta": {
+                "vmaf": 2.8201118500000004,
+                "float_ssim": 0.0019509749999999891,
+                "psnr_y": 2.0566868833333336,
+                "psnr_cb": 1.6825655416666665,
+                "psnr_cr": 2.0370847333333333
+              }
+            }
+          }
+        }
+      ],
+      [
+        "P4 Q34 TF0",
+        {
+          "family": "pan",
+          "source_packet_signature": [
+            720,
+            "22f9d33a278c15a774dcbdbae690ea50bbac842d023ad9449c6872ff5dae7fb5"
+          ],
+          "offset": 3,
+          "q": 34.0,
+          "reference_crf": 26,
+          "combined_stage": {
+            "stage_bytes": 40569263,
+            "source_hash_sha256": "ae57cb3660d9391e616aa429e5ff3f9ac3c8460adfcc81d7f4e2986b5853c163",
+            "filtered_expected_sha256": "381fd4c41211a2eee986f4356f36375af3245407faa8a250ee10e56a69af4655",
+            "verified_pixel_hashes": 120,
+            "pts_sha256": "c9c8c28ed66440736109295dd56fd5ecd2f00f94905c4be057409879f3a149e8",
+            "stage": {
+              "seconds": 3.529,
+              "peak_kib": 193780,
+              "cpu_seconds": 6.785
+            },
+            "verify": {
+              "seconds": 1.374,
+              "peak_kib": 96172,
+              "cpu_seconds": 2.289
+            }
+          },
+          "window_wall_seconds": 62.113228789999994,
+          "exact_reference_control_output": true,
+          "exact_prior_original_v0_means": {
+            "x265": true,
+            "av1": false
+          },
+          "exact_both_stage_pts": true,
+          "outputs": {
+            "x265": {
+              "bytes": 920313,
+              "signature": [
+                120,
+                "1a3ab2c6faec42631b2f61d21abfc6dacf872f2fb745e8602f2625b1ca345f43"
+              ],
+              "encode": {
+                "seconds": 7.241,
+                "peak_kib": 396444,
+                "cpu_seconds": 13.25
+              },
+              "argv": [
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "26",
+                "-x265-params",
+                "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+                "-threads",
+                "2"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.147403,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 4.226,
+                    "peak_kib": 252200,
+                    "cpu_seconds": 8.198
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.76303,
+                    "float_ssim": 0.994732,
+                    "psnr_y": 40.821386,
+                    "psnr_cb": 38.518826,
+                    "psnr_cr": 38.087102
+                  },
+                  "timing": {
+                    "seconds": 3.575,
+                    "peak_kib": 263252,
+                    "cpu_seconds": 6.839
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 93.023057,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295,
+                    "cambi": 0.00265,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.008,
+                    "peak_kib": 249020,
+                    "cpu_seconds": 9.722
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 93.692919,
+                    "float_ssim": 0.994139,
+                    "psnr_y": 40.616008,
+                    "psnr_cb": 38.364102,
+                    "psnr_cr": 37.946295
+                  },
+                  "timing": {
+                    "seconds": 3.234,
+                    "peak_kib": 248940,
+                    "cpu_seconds": 6.151
+                  }
+                }
+              }
+            },
+            "av1": {
+              "bytes": 910164,
+              "signature": [
+                120,
+                "f246f740f818b0c2cfd229bf2e6816425342947423c497105b0f27b750888e4f"
+              ],
+              "encode": {
+                "seconds": 15.187,
+                "peak_kib": 290960,
+                "cpu_seconds": 15.673
+              },
+              "argv": [
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "4",
+                "-svtav1-params",
+                "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1"
+              ],
+              "metrics": {
+                "filtered-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 95.990576,
+                    "float_ssim": 0.996485,
+                    "psnr_y": 42.826387,
+                    "psnr_cb": 40.17038,
+                    "psnr_cr": 40.163898
+                  },
+                  "timing": {
+                    "seconds": 4.157,
+                    "peak_kib": 259756,
+                    "cpu_seconds": 8.034
+                  }
+                },
+                "filtered-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.429047,
+                    "float_ssim": 0.996485,
+                    "psnr_y": 42.826387,
+                    "psnr_cb": 40.17038,
+                    "psnr_cr": 40.163898
+                  },
+                  "timing": {
+                    "seconds": 3.547,
+                    "peak_kib": 270896,
+                    "cpu_seconds": 6.835
+                  }
+                },
+                "original-vmaf_v0.6.1": {
+                  "means": {
+                    "vmaf": 95.88863,
+                    "float_ssim": 0.996007,
+                    "psnr_y": 42.581454,
+                    "psnr_cb": 40.02384,
+                    "psnr_cr": 40.027484,
+                    "cambi": 0.019143,
+                    "cambi_source": 0.116796,
+                    "cambi_full_reference": 0.0
+                  },
+                  "timing": {
+                    "seconds": 5.067,
+                    "peak_kib": 249080,
+                    "cpu_seconds": 9.785
+                  }
+                },
+                "original-vmaf_v1.0.16_3d0h": {
+                  "means": {
+                    "vmaf": 96.381999,
+                    "float_ssim": 0.996007,
+                    "psnr_y": 42.581454,
+                    "psnr_cb": 40.02384,
+                    "psnr_cr": 40.027484
+                  },
+                  "timing": {
+                    "seconds": 3.174,
+                    "peak_kib": 241972,
+                    "cpu_seconds": 6.043
+                  }
+                }
+              }
+            }
+          },
+          "size_delta": -1.1027769900023188,
+          "comparisons": {
+            "filtered-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.797321433333331,
+                "float_ssim": 0.0013831666666666612,
+                "psnr_y": 1.9006048333333339,
+                "psnr_cb": 1.5288209666666674,
+                "psnr_cr": 1.9668934666666664
+              },
+              "mean_delta": {
+                "vmaf": 2.8431735749999993,
+                "float_ssim": 0.0017535249999999938,
+                "psnr_y": 2.0050012916666664,
+                "psnr_cb": 1.6515532750000004,
+                "psnr_cr": 2.0767966083333333
+              }
+            },
+            "filtered-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.415887833333333,
+                "float_ssim": 0.0013831666666666612,
+                "psnr_y": 1.9006048333333339,
+                "psnr_cb": 1.5288209666666674,
+                "psnr_cr": 1.9668934666666664
+              },
+              "mean_delta": {
+                "vmaf": 2.6660171166666666,
+                "float_ssim": 0.0017535249999999938,
+                "psnr_y": 2.0050012916666664,
+                "psnr_cb": 1.6515532750000004,
+                "psnr_cr": 2.0767966083333333
+              }
+            },
+            "original-vmaf_v0.6.1": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.8265059666666663,
+                "float_ssim": 0.0014727333333333277,
+                "psnr_y": 1.8616313333333336,
+                "psnr_cb": 1.5315705999999996,
+                "psnr_cr": 1.9778804333333329
+              },
+              "mean_delta": {
+                "vmaf": 2.865573291666665,
+                "float_ssim": 0.0018682749999999924,
+                "psnr_y": 1.9654459999999998,
+                "psnr_cb": 1.6597381416666666,
+                "psnr_cr": 2.081189291666667
+              },
+              "cambi_fr_mean_delta": 0.0,
+              "cambi_fr_worst_1s_delta": 0.0
+            },
+            "original-vmaf_v1.0.16_3d0h": {
+              "weak_frames": 0,
+              "weak_frame_indices": [],
+              "negative_1s": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0
+              },
+              "worst_1s": {
+                "vmaf": 2.440237133333334,
+                "float_ssim": 0.0014727333333333277,
+                "psnr_y": 1.8616313333333336,
+                "psnr_cb": 1.5315705999999996,
+                "psnr_cr": 1.9778804333333329
+              },
+              "mean_delta": {
+                "vmaf": 2.6890800416666676,
+                "float_ssim": 0.0018682749999999924,
+                "psnr_y": 1.9654459999999998,
+                "psnr_cb": 1.6597381416666666,
+                "psnr_cr": 2.081189291666667
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ]
+]

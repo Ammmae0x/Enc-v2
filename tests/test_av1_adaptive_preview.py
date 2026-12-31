@@ -1792,3 +1792,83 @@ async def test_native480_h2648_full_proposal_in_actual_entrypoint(monkeypatch,tm
     order.assert_awaited_once()
     runner.assert_not_awaited()
     assert not list(work.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", [
+    "witness", "witness_error", "scout", "scout_error", "full_status",
+    "full", "full_error", "full_remove", "stable",
+])
+async def test_candidate_identity_binds_size_and_fidelity(monkeypatch, tmp_path, phase):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    p = profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 120))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[18, 60, 102]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    candidate = None
+
+    def replace_candidate(path):
+        # Deliberately retain the size: a size-only check misses replacement.
+        replacement = path.with_suffix(".replacement")
+        replacement.write_bytes(b"z" * 9)
+        replacement.replace(path)
+
+    async def bounded(argv, *_args, **_kwargs):
+        nonlocal candidate
+        path = Path(argv[-1])
+        if path.name == "candidate.mkv":
+            candidate = path
+        path.write_bytes(b"x" * (9 if path.name == "candidate.mkv" else 10))
+        return "", 1.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        if Path(path).name == "candidate.mkv" and phase in ("witness", "witness_error"):
+            replace_candidate(Path(path))
+            if phase == "witness_error":
+                raise RuntimeError("controlled witness failure")
+        return _mock_sample_profile(path, p), (0, 1, 2)
+
+    async def scout(*_args, **_kwargs):
+        if phase in ("scout", "scout_error"):
+            replace_candidate(candidate)
+            if phase == "scout_error":
+                raise RuntimeError("controlled scout failure")
+        return {"status": "full_evidence_required"}
+
+    async def full_quality(*_args, **_kwargs):
+        if phase in ("full", "full_error", "full_remove"):
+            if phase == "full_remove":
+                candidate.unlink()
+            else:
+                replace_candidate(candidate)
+            if phase == "full_error":
+                raise RuntimeError("controlled full-quality failure")
+        return {"status": "rejected", "weak_frames": 0}
+
+    async def status(text):
+        if phase == "full_status" and text.startswith("Evaluating"):
+            replace_candidate(candidate)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout_mock = AsyncMock(side_effect=scout)
+    quality_mock = AsyncMock(side_effect=full_quality)
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout_mock)
+    monkeypatch.setattr(preview, "_full_quality_window", quality_mock)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p),
+        full=True, on_status=status,
+    )
+    if phase == "stable":
+        assert (report["status"], report["reason"]) == ("rejected", "local_full_quality")
+        assert len(report["findings"]) == 1
+    else:
+        assert (report["status"], report["reason"]) == ("inconclusive", "candidate_changed")
+        assert not report["findings"]
+        assert "temporary candidate changed" in preview.format_av1_adaptive_preview(report)
+    assert scout_mock.await_count == int(phase not in ("witness", "witness_error"))
+    assert quality_mock.await_count == int(phase in ("full", "full_error", "full_remove", "stable"))
+    assert not list(workspace.iterdir())

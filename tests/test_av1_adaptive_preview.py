@@ -2270,3 +2270,101 @@ def test_quality_first_report_means_totals_and_local_losses_remain_distinct():
     assert "Negative 1s windows VMAF/SSIM/Y/Cb/Cr: 1/0/0/0/0" in text
     assert "Worst local Δ: VMAF -0.03" in text
     assert "Measured sample totals (1 window, not full video): 1,000 → 800 B (-20.00%)" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference,alternate", [(26, 34), (28, 36.5)])
+@pytest.mark.parametrize("fault,expected", [
+    (None, "quality_size_sample_only"), ("retry_size", "sample_size"),
+    ("retry_quality", "local_full_quality"), ("later_size", "sample_size"),
+    ("first_quality", "local_full_quality"), ("memory", "memory_headroom"),
+])
+async def test_quality_first_motion_size_retry_is_first_window_only_and_full_gate_remains(
+    monkeypatch, tmp_path, reference, alternate, fault, expected,
+):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    source = _native480_hevc8_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    candidate_crfs = []
+    ref_calls = []
+    stages = []
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        size = 10
+        if path.name == "source.mkv":
+            stages.append(path)
+        elif path.name == "reference.mkv":
+            ref_calls.append(path)
+        elif path.name == "candidate.mkv":
+            params = argv[argv.index("-svtav1-params") + 1]
+            q = float(params.split(":", 1)[0].split("=")[1])
+            candidate_crfs.append(q)
+            if fault == "memory" and q == alternate:
+                raise preview.ProbeHeadroomError("controlled memory denial")
+            if fault == "later_size":
+                size = 9 if len(candidate_crfs) == 1 else 11
+            elif fault == "first_quality":
+                size = 9
+            elif q == 32.5 or fault == "retry_size":
+                size = 11
+            else:
+                size = 9
+        path.write_bytes(b"x" * size)
+        return "", 3.0 if path.name == "candidate.mkv" else 2.0
+    async def witness(path, *_args, **_kwargs):
+        assert Path(path) != source_path
+        return _mock_sample_profile(path, source), (0, 1, 2)
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full_scout = AsyncMock(return_value={"status": "rejected" if fault in ("first_quality", "retry_quality")
+                                      else "full_sample_passed", "weak_frames": 0})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    report = await preview.run_av1_adaptive_preview(
+        source_path, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        reference_crf=reference, quality_first=True,
+    )
+    assert report["reason"] == expected
+    if fault == "later_size":
+        assert candidate_crfs == [32.5, 32.5] and len(stages) == len(ref_calls) == 2
+        assert scout.await_count == full_scout.await_count == 1
+        assert all("size_retry" not in row for row in report["findings"])
+    elif fault == "first_quality":
+        assert candidate_crfs == [32.5] and len(stages) == len(ref_calls) == 1
+        assert scout.await_count == full_scout.await_count == 1
+        assert "size_retry" not in report["findings"][0]
+    elif fault is None:
+        assert candidate_crfs == [32.5, alternate, alternate, alternate]
+        assert len(stages) == len(ref_calls) == 3
+        assert scout.await_count == full_scout.await_count == 3
+        assert report["recipe"]["av1_crf"] == alternate
+        assert report["findings"][0]["size_retry"] == {
+            "crf": 32.5, "replacement_crf": alternate, "candidate_bytes": 11, "candidate_encode_seconds": 3.0,
+        }
+        assert all("size_retry" not in row for row in report["findings"][1:])
+        assert report["observed_projected_net_saving_seconds"] < 0
+    else:
+        assert candidate_crfs == [32.5, alternate] and len(stages) == len(ref_calls) == 1
+        assert scout.await_count == full_scout.await_count == int(fault == "retry_quality")
+        if fault != "memory":
+            assert report["findings"][0]["size_retry"]["replacement_crf"] == alternate
+    assert not list(workspace.iterdir())
+
+
+@pytest.mark.parametrize("changes", [
+    {"quality_first_native480": False}, {"fps": 25}, {"cadence_rate": (24000, 1001)},
+    {"prefiltered": True}, {"av1_preset": 6}, {"av1_crf": 34}, {"av1_tune": 4},
+    {"av1_qpc": 2}, {"reference_crf": 27},
+])
+def test_motion_retry_declines_other_quality_first_recipes(changes):
+    recipe = dict(quality_first_native480=True, fps=24, cadence_rate=None,
+                  prefiltered=False, av1_preset=5, av1_crf=32.5,
+                  av1_tune=1, av1_qpc=3, reference_crf=26)
+    assert preview._quality_first_native480_retry_crf(dict(recipe, **changes), (854, 480)) is None
+    assert preview._quality_first_native480_retry_crf(recipe, (1280, 720)) is None

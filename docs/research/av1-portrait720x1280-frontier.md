@@ -37,3 +37,5 @@ Worst one-second average candidate-minus-reference full metrics; negative values
 ## Conclusion
 
 All six full-60s candidates and the four 30s motion screens reject. Q41 on the distinct source is close on size (+1.56%) and otherwise passes full local fidelity/speed on that fixture; Q41 on motion is smaller but slower and produces weak frames and chroma-window losses. This demonstrates why the 1080×1920 P8/Q41 size retry cannot be generalized based on identical 406×720 output geometry. Tune1 P7/Q35 is close on motion but not qualified: 3 weak frames and 2 negative SSIM windows. Further bounded sweeps may identify distinct source-specific candidates; until then, no admission or preset change.
+
+Follow-up: [higher-CRF convergence on the distinct source and further motion screens](av1-portrait720-distinct-crf.md). Results remain source-specific.

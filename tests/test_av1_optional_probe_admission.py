@@ -220,3 +220,70 @@ def test_shared_svt_probe_cap_is_idempotent(params, expected):
 
     assert bound_svtav1_probe_params(params) == expected
     assert bound_svtav1_probe_params(expected) == expected
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["sampling", "crftest", "target_size"])
+async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_path, route):
+    """A general telemetry read can miss the limit even when raw admission sees it."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from bot.config import _bot
+    from bot.utils import av1_probe_admission, os_utils, probe_memory, target_size
+
+    source = tmp_path / "source.mkv"
+    source.touch()
+    output = tmp_path / "sample.mkv"
+    calls = []
+    completed = []
+    freshly_approved = memory(800)
+
+    def read_memory(**kwargs):
+        if kwargs.get("require_explicit_limit"):
+            calls.append("explicit")
+            return freshly_approved
+        calls.append("general")
+        # Stale/less-specific snapshot: a host budget would disable the
+        # small-cgroup watcher. After it starts polling, simulate pressure.
+        return memory(127 if len([x for x in calls if x == "general"]) > 1 else 800, 2048)
+
+    async def guarded_operation(*args, **kwargs):
+        try:
+            await asyncio.sleep(0.05)
+            completed.append("finished")
+            return 0, "", ""
+        finally:
+            completed.append("reaped")
+
+    monkeypatch.setattr(telemetry, "read_container_memory", read_memory)
+    monkeypatch.setattr(media_sampling,"read_container_memory",read_memory)
+    monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
+    monkeypatch.setattr(os_utils,"_helper_ffmpeg_threads",lambda: 2)
+    monkeypatch.setattr(_bot,"auto_cgroup_tune",False)
+    monkeypatch.setattr(av1_probe_admission,"prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda argv:(argv,512*MIB)))
+    monkeypatch.setattr(media_sampling,"_run_probe_process",guarded_operation)
+    monkeypatch.setattr(sample_utils,"run_subprocess_exec",guarded_operation)
+    monkeypatch.setattr(target_size,"run_subprocess_exec",guarded_operation)
+    if route == "sampling":
+        work = media_sampling.run("-i",str(source),"-c:v","libsvtav1",str(output),
+                                 encode_sample=True,av1_probe_floor=512*MIB)
+    elif route == "crftest":
+        work = sample_utils._run_crftest_encoder(cmd(source,output))
+    else:
+        work = target_size._run_probe_slices(str(source),["-c:v","libsvtav1"],
+                       "-crf",[(0,1)],38,str(tmp_path),"test")
+    with pytest.raises(probe_memory.ProbeHeadroomError,match="Insufficient headroom"):
+        await work
+    assert completed == ["reaped"]
+    assert "explicit" in calls
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["source.mkv"]
+
+
+@pytest.mark.asyncio
+async def test_fresh_av1_admission_returns_the_exact_checked_snapshot(monkeypatch):
+    snapshot=memory(800)
+    monkeypatch.setattr(telemetry,"read_container_memory",lambda **_:snapshot)
+    assert await require_fresh_av1_probe_headroom(512*MIB) is snapshot

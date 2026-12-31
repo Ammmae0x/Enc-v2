@@ -669,6 +669,43 @@ def lower_measured_av1_parallelism(cmd, profile):
     return result
 
 
+def _optional_retry_source_conflict(profile):
+    """Known contradictory source evidence invalidates a measured retry floor.
+
+    Optional full-length retries are different from foreground admission:
+    retain the already validated artifact rather than launching an unmeasured
+    second encoder. Missing raw metadata remains compatible.
+    """
+    if not isinstance(profile, dict):
+        return False
+    if _trial_nominal_rate_exceeds_30(profile) or any(
+        10 * num < 239 * den or num > 30 * den
+        for num, den in _trial_reported_rates(profile, "avg_frame_rate")
+    ):
+        return True
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        return False
+    raw = streams[0]
+    for field in ("width", "height"):
+        value = raw.get(field)
+        if value is not None and (type(value) is not int or value != profile.get(field)):
+            return True
+    if (raw.get("codec_name") not in (None, profile.get("vcodec"))
+            or raw.get("pix_fmt") not in (None, profile.get("pix_fmt"))
+            or raw.get("codec_type") not in (None, "video")):
+        return True
+    disposition = raw.get("disposition")
+    if isinstance(disposition, dict) and disposition.get("attached_pic") not in (None, 0):
+        return True
+    depth = raw.get("bits_per_raw_sample")
+    if isinstance(depth, str) and len(depth) <= 3 and depth.isascii() and depth.isdecimal():
+        depth = int(depth)
+    fmt = profile.get("pix_fmt")
+    expected = 8 if fmt == "yuv420p" else 10 if fmt == "yuv420p10le" else None
+    return type(depth) is int and depth > 0 and expected is not None and depth != expected
+
+
 def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
     """Do not risk a completed encode for an optional full-length AV1 retry.
 
@@ -691,6 +728,8 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
         and isinstance(cmd[i + 1], str) and "tune=5" in cmd[i + 1].split(":") for i, t in enumerate(cmd)
     ):
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"
+    if _optional_retry_source_conflict(profile):
+        return None, "AV1 quality retry skipped: conflicting source metadata"
     floor = measured_scaled_av1_floor(cmd, profile)
     if floor is None:
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"

@@ -94,6 +94,7 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
 
 
 async def inspect_queue_job(query):
+    from bot.utils.analytics_utils import queue_job_preflight
     from bot.utils.media_profile import (
         build_media_inspection,
         build_queue_meta_inspection,
@@ -217,8 +218,17 @@ async def inspect_queue_job(query):
             preset_summary=preset_summary,
         )
 
+    preflight_meta = dict(meta)
+    if probed:
+        preflight_meta.update(
+            media_seconds=inspection.get("duration"),
+            size_bytes=inspection.get("size_bytes"),
+            height=(inspection.get("video") or {}).get("height"),
+        )
+    preflight = await facade.asyncio.to_thread(queue_job_preflight, preflight_meta, preset_name)
     return {
         "ok": True,
+        "preflight": preflight,
         "id": job_id,
         "name": name,
         "probed": probed,

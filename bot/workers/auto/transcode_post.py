@@ -31,6 +31,13 @@ async def deliver(ctx: tc.TranscodeJob):
         )[0]
     _cap_in_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
     _cap_out_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
+    source = str(getattr(tc.einfo, "uri", "") or "")
+    if source.startswith(("http://", "https://")):
+        from bot.utils.host_telemetry import normalize_host
+
+        source_host = normalize_host(source)
+        if source_host != "unknown":
+            ctx.decisions["source_host"] = source_host
     if ctx.policies.get("filename_template"):
         from .transcode_delivery import apply_output_filename_template
 

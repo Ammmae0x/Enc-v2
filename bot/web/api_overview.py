@@ -308,6 +308,8 @@ def overview():
     ready_sizes = [size for qid, size in facade.dashboard_ready_sizes().items() if qid in facade._bot.queue]
     from bot.utils import encode_ram_state
     from bot.utils.db_utils import unhydrated_queue_stores
+    from bot.utils.disk_governor import minimum_free_gib
+    from bot.utils.drain_state import drain_status
     from bot.utils.host_circuit_breaker import breaker
     from bot.utils.telemetry import read_container_cpu_percent
 
@@ -320,6 +322,8 @@ def overview():
         "disk": disk,
         "paused": bool(facade._bot.paused),
         "draining": facade._bot.draining,
+        "drain_state": drain_status(),
+        "disk_min_free_mb": round(minimum_free_gib() * 1024),
         "pause_after_current": bool(getattr(facade._bot, "pause_after_current", False)),
         "queue_length": len(facade._bot.queue),
         "queue_unhydrated_stores": unhydrated_queue_stores(),

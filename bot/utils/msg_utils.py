@@ -1639,7 +1639,10 @@ async def report_failed_download(download, msg, file, user=None):
                         else f"[{c_name}](tg://user?id={c_id})"
                     )
     else:
-        reply += f"failed.\n- `{download.download_error}`"
+        from bot.workers.auto.transcode_retry import failure_playbook
+
+        guide = failure_playbook({"reason": download.download_error, "err_type": "DOWNLOAD"})
+        reply += f"failed.\n`{guide['recovery_category']}` · {guide['recovery_action']}"
     reply += "!"
     if not download.is_cancelled and user and _bot.report_failed_dl:
         reportee = int(conf.OWNER.split()[0])

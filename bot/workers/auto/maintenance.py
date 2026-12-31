@@ -105,6 +105,13 @@ async def cleanup():
             clean_inactive_workspace_dirs, min_age=86400
         )
         extra, more = await file_io(cleanup_safe_temp_files, 86400)
+        from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+        stale, cached = await file_io(
+            prefetch_manager.cleanup_orphaned_staging_files, min_age=86400, max_entries=256,
+        )
+        extra += stale
+        more += cached
         if size + more:
             LOGS.info(
                 "Removed %d orphan entries, reclaimed %.2f MB",

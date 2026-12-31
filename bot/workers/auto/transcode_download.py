@@ -315,6 +315,10 @@ async def acquire(ctx: tc.TranscodeJob):
                 "[thing] Source Telegram media message is missing, deleted, or empty | queue_id=%s",
                 ctx.queue_id,
             )
+            await tc.record_failure(
+                ctx.queue_id, ctx.name, "Source Telegram message was deleted or is empty",
+                job_val=ctx.job_val, err_type="SOURCE_GONE",
+            )
             await tc.retire_job(ctx)
             await tc.asyncio.sleep(2)
             return
@@ -366,7 +370,9 @@ async def acquire(ctx: tc.TranscodeJob):
                           ctx.queue_id, receipt.get("saved_bytes", 0), float(receipt.get("encode_sec") or 0))
                 return
 
-    min_free_gb = float(getattr(tc.conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+    from bot.utils.disk_governor import minimum_free_gib, reclaim_if_low
+
+    min_free_gb = minimum_free_gib()
     needs_download = not (ctx._ckpt and (ctx._ckpt.get("dl_path") or checkpoint_has_output))
     incoming_bytes = 0
     if min_free_gb > 0 and needs_download:
@@ -431,6 +437,11 @@ async def acquire(ctx: tc.TranscodeJob):
                 d_guard = await tc.check_disk_guard_fast(
                     tc.get_disk_guard_status, path=need.path, min_free_gb=required_gb,
                 )
+                if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
+                    d_guard = await reclaim_if_low(
+                        need.path, required_gb, active_qid=ctx.queue_id,
+                        status_fn=tc.get_disk_guard_status, observed=d_guard,
+                    )
                 if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
                     from bot.utils.webhook_utils import emit
                     emit("disk_guard", free_gb=d_guard["free_gb"], required_gb=required_gb)
@@ -663,16 +674,21 @@ async def acquire(ctx: tc.TranscodeJob):
             if not downloaded or ctx.download.is_cancelled:
                 if not ctx.download.is_cancelled:
                     reason = getattr(ctx.download, "download_error", None) or "Download failed or empty file"
-                    if tc.classify_failure_category(reason)[0] == "TRANSIENT_NET":
-                        dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
-                        scope = f"dc:{dc_id}" if dc_id is not None else "job"
+                    from bot.utils.host_telemetry import normalize_host
+                    from .transcode_retry import download_retry_scope
+
+                    dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
+                    source = str(tc.einfo.uri or "")
+                    host = normalize_host(source) if source.startswith(("http://", "https://")) else None
+                    scope = download_retry_scope(reason, dc_id, host)
+                    if scope is not None:
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope):
                             ctx.keep_job_map = True
                             return
                     await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
-                        getattr(ctx.download, "download_error", None) or "Download failed or empty file",
+                        reason,
                         job_val=ctx.job_val,
                         timeline_job_id=ctx._id,
                         err_type="DOWNLOAD",

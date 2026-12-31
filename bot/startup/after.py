@@ -446,7 +446,10 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
 
 async def finish_drain():
+    from bot.utils.db_utils import flush_mongo_mirrors, queue_write_pending, reconcile_queue_writes
+    from bot.utils.drain_state import drain_message
     from bot.utils.queue_utils import is_any_stage_active
+    from bot.workers.auto import job_control
     from bot.workers.downloaders import dl_helpers
 
     task = getattr(dl_helpers, "_cache_task", None)
@@ -454,14 +457,24 @@ async def finish_drain():
         not _bot.draining
         or getattr(_bot, "abtest_active", False)
         or is_any_stage_active()
+        or job_control.active is not None
+        or bool(job_control.delivery_qids())
         or (task and not task.done())
     ):
         return False
-    _bot.paused.append("maintenance")
+    await reconcile_queue_writes()
+    if queue_write_pending() or not await flush_mongo_mirrors():
+        return False
+    if not _bot.draining:
+        return False
+    if "maintenance" not in _bot.paused:
+        _bot.paused.append("maintenance")
     _bot.draining = False
-    await tele.send_message(
-        _bot.drain_owner, "Drained and paused. Safe to restart or deploy."
-    )
+    if _bot.drain_owner:
+        try:
+            await asyncio.wait_for(tele.send_message(_bot.drain_owner, drain_message("drained")), 3)
+        except Exception:
+            LOGS.warning("Drain completed. Telegram notification unavailable.")
     return True
 
 

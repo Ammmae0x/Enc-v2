@@ -63,11 +63,30 @@ async def up(event, args, client):
     )
 
 
+async def drain_cmd(event, args, client):
+    from bot.utils.drain_state import drain_message, drain_status, set_drain
+
+    if not user_is_owner(event.sender_id):
+        return await event.delete()
+    action = str(args or "").strip().lower()
+    if action in ("on", "off"):
+        state = set_drain(action == "on", owner=event.sender_id)
+    elif action in ("", "status"):
+        state = drain_status()
+    else:
+        return await reply_message(event, "Usage /drain on|off|status")
+    return await reply_message(event, drain_message(state))
+
+
 async def status(event, args, client):
     """Gets status of bot and server where bot is hosted.
     Requires no arguments."""
     if not user_is_allowed(event.sender_id):
         return await event.delete()
+    from bot.utils.disk_governor import headroom
+    from bot.utils.drain_state import drain_message, drain_status
+
+    disk_headroom = await file_io(headroom)
     revision = await file_io(runtime_revision, _bot.repo_branch)
     branch = revision.branch or "?"
     last_commit = "UNAVAILABLE"
@@ -183,6 +202,9 @@ async def status(event, args, client):
         f"<b>⏱ Bot Uptime:</b> <code>{html_escape(currentTime)}</code>\n"
         f"<b>💾 Free Disk:</b> <code>{html_escape(free)}</code> | "
         f"<b>🧠 Free RAM:</b> <code>{html_escape(get_readable_file_size(mem_free_b))}</code>"
+        f"\n<b>Media disk:</b> {get_readable_file_size(disk_headroom['free_bytes'])} free"
+        f" · {disk_headroom['minimum_mb']} MiB minimum"
+        f"\n<b>Drain:</b> {html_escape(drain_message(drain_status()))}"
         f"{queue_line}\n"
         f"{expandable_quote(ext_details)}"
     )

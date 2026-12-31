@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from bot.utils.file_io import file_io
 from typing import Any
 
@@ -94,6 +95,73 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
     return "CODEC_CONFIG", False
 
 
+RECOVERY_ACTIONS = {
+    "transient_network": "Retry with backoff after the source is reachable.",
+    "cdn_rate_limit": "Wait for the host cooldown before retrying.",
+    "ffmpeg_stream_compat": "Review the selected tracks, output container and preset.",
+    "subtitle_mux_error": "Check the subtitle codec or choose a compatible container.",
+    "disk_pressure": "Reclaim disk space before retrying.",
+    "permanent_source_gone": "Replace the missing or corrupt source before replaying.",
+    "auth_or_policy": "Check source authorization or intake policy before replaying.",
+}
+_HTTP_CODE = re.compile(r"\b(401|403|404|410|429|502|503|504)\b")
+
+
+def recovery_category(reason, err_type=""):
+    """Project actionable categories independently of the legacy /failed taxonomy."""
+    detail = str(reason or "")[:2048].lower()
+    # URLs may contain untrusted paths, statuses or credentials. Only inspect
+    # the error text around them and never publish it in the playbook.
+    detail = re.sub(r"https?://[^\s<>]+", "", detail)
+    status = _HTTP_CODE.search(detail)
+    code = status[1] if status else ""
+    kind = str(err_type or "").upper()
+    legacy, _ = classify_failure_category(detail, kind)
+    if kind == "DISK_PRESSURE" or any(x in detail for x in (
+        "no space left", "insufficient disk", "disk full", "disk pressure", "quota exceeded", "enospc",
+    )):
+        return "disk_pressure"
+    if code in ("401", "403") or any(x in detail for x in (
+        "unauthorized", "forbidden", "policy", "private address", "ssrf", "blocked host",
+    )):
+        return "auth_or_policy"
+    if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or (
+        legacy == "CORRUPT_MEDIA" and kind not in ("OUTPUT_INVALID", "BLOAT_GUARD")
+    ) or any(x in detail for x in ("file not found", "source missing", "video unavailable", "non-video")):
+        return "permanent_source_gone"
+    if code == "429" or any(x in detail for x in ("rate limit", "too many requests", "cooling down")):
+        return "cdn_rate_limit"
+    if kind == "SUBTITLE_MUX_ERROR" or (
+        any(x in detail for x in ("subtitle", "mov_text", "subrip", "pgs"))
+        and any(x in detail for x in ("mux", "incompatible", "unsupported", "invalid", "header", "codec"))
+    ):
+        return "subtitle_mux_error"
+    if legacy == "TRANSIENT_NET" or code in ("502", "503", "504") or any(
+        x in detail for x in ("dns", "connection refused", "connection closed", "host unreachable")
+    ):
+        return "transient_network"
+    return "ffmpeg_stream_compat"
+
+
+def failure_playbook(record):
+    category = record.get("recovery_category")
+    if category not in RECOVERY_ACTIONS:
+        category = recovery_category(record.get("reason"), record.get("err_type"))
+    return {"recovery_category": category, "recovery_action": RECOVERY_ACTIONS[category]}
+
+
+def download_retry_scope(reason, dc_id=None, host=None):
+    """Return the scope for a bounded source retry, or None to park the job."""
+    category = recovery_category(reason)
+    if category not in ("transient_network", "cdn_rate_limit", "disk_pressure"):
+        return None
+    if host and host != "unknown" and category != "disk_pressure":
+        return f"host:{host}"
+    if dc_id is not None and category == "transient_network":
+        return f"dc:{dc_id}"
+    return "job"
+
+
 def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
     from . import transcode as facade
 
@@ -126,6 +194,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "err_type": str(item.get("err_type") or "ERROR"),
         "category": str(item.get("category") or "CODEC_CONFIG"),
         "is_transient": bool(item.get("is_transient", False)),
+        **failure_playbook(item),
         "timestamp": float(item.get("timestamp") or facade.time.time()),
         "job_entry": ser_entry,
         "queue_meta": ser_meta,
@@ -164,6 +233,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         "err_type": err_type,
         "category": cat,
         "is_transient": is_trans,
+        **failure_playbook(raw),
         "timestamp": float(raw.get("timestamp") or facade.time.time()),
         "job_entry": restored_entry,
         "queue_meta": raw.get("queue_meta")
@@ -355,6 +425,9 @@ def _record_failed_job(
     cat, is_trans = facade.classify_failure_category(
         str(reason or ""), str(err_type or "ERROR")
     )
+    recovery = recovery_category(reason, err_type)
+    if recovery in ("permanent_source_gone", "auth_or_policy"):
+        is_trans = False
     failed_list.append(
         {
             "queue_id": queue_id,
@@ -363,6 +436,8 @@ def _record_failed_job(
             "err_type": str(err_type or "ERROR"),
             "category": cat,
             "is_transient": is_trans,
+            "recovery_category": recovery,
+            "recovery_action": RECOVERY_ACTIONS[recovery],
             "timestamp": facade.time.time(),
             "job_entry": snapshot,
             "queue_meta": meta_snap,
@@ -372,6 +447,7 @@ def _record_failed_job(
     from bot.utils.smart_ops import outcome
 
     item = failed_list[-1]
+    failure_record = item
     held = record(item)
     if held:
         failed_list.pop()
@@ -386,7 +462,7 @@ def _record_failed_job(
             emit("encode_failed", name=str(name or "unknown"), category=cat)
         if held:
             emit("quarantined", name=str(name or "unknown"), category=cat)
-        elif snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
+        if snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
             notices or not is_trans or cat == "OOM" or err_type == "ENCODE"
         ):
             from bot.utils.bot_utils import track_background_task
@@ -395,7 +471,8 @@ def _record_failed_job(
                 asyncio.get_running_loop()
             except RuntimeError:
                 return
-            track_background_task(retry_notice(item, notices), name="owner_retry_notice")
+            notice = retry_notice(failure_record, notices, can_retry=False) if held else retry_notice(failure_record, notices)
+            track_background_task(notice, name="owner_retry_notice")
 
     if _callbacks is None:
         notify()
@@ -527,6 +604,10 @@ def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
     deadline = now + min(
         1800, 60 * 2 ** min(attempts - 1, 4) * facade.random.uniform(0.85, 1.15)
     )
+    if scope.startswith("host:"):
+        from bot.utils.host_circuit_breaker import breaker
+
+        deadline = max(deadline, now + breaker.cooldown(scope.removeprefix("host:")))
     if scope != "job":
         deadline = max(deadline, facade._scope_cooldowns.get(scope, 0))
         facade._scope_cooldowns[scope] = deadline
@@ -535,7 +616,7 @@ def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
         "scope_until": deadline,
         "scope": scope,
         "attempts": attempts,
-        "last_reason": reason[:160],
+        "last_reason": RECOVERY_ACTIONS[recovery_category(reason)] if scope.startswith("host:") else reason[:160],
     }
     facade._job_attempts[qid] = attempts
     from bot.utils.queue_utils import bump_queue_version
@@ -598,7 +679,17 @@ def get_next_processable_job(
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
 
+    from bot.utils.host_circuit_breaker import breaker
+    from bot.utils.host_telemetry import normalize_host
     from bot.utils.web_subs import missing
+
+    host_deadlines = {
+        scope[5:]: until for scope, until in deadlines.items() if scope.startswith("host:") and until > now
+    }
+    for circuit in breaker.snapshot():
+        if circuit["cooldown_s"]:
+            host = circuit["host"]
+            host_deadlines[host] = max(host_deadlines.get(host, 0), now + circuit["cooldown_s"])
 
     def iter_eligible():
         for q_id, q_val in queue.items():
@@ -630,6 +721,12 @@ def get_next_processable_job(
             if uri_str:
                 backend = str(m_spec[0]).lower() if isinstance(m_spec, (list, tuple)) and m_spec else ""
                 is_http_uri = uri_str.lower().startswith(("http://", "https://"))
+                if is_http_uri and host_deadlines:
+                    host_deadline = host_deadlines.get(normalize_host(uri_str), 0)
+                    if host_deadline > now:
+                        if observe_retry is not None:
+                            observe_retry(host_deadline)
+                        continue
                 if backend == "qbit":
                     backend_ready = bool(getattr(facade._bot, "sqs", False))
                 elif backend in ("http", "yt-dlp"):

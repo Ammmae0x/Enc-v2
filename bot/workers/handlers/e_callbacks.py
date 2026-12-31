@@ -938,30 +938,32 @@ def retry_buttons(item, message):
             [ui_button("Retry hevc720_railway", data=f"rjob_p_{token}")]]
 
 
-async def retry_notice(item, notices=()):
+async def retry_notice(item, notices=(), *, can_retry=True):
     from wzgram.enums import ParseMode
 
     from bot.config import conf
     from bot.utils.msg_utils import convert_buttons_to_pyrogram
 
-    delivered = False
-    for target in notices:
+    from bot.workers.auto.transcode_retry import failure_playbook
+
+    for target in notices if can_retry else ():
         if target and extract_chat_id(target) and extract_message_id(target):
             try:
                 await tg_gate.execute(
                     pyro.edit_message_reply_markup, extract_chat_id(target), extract_message_id(target),
                     reply_markup=convert_buttons_to_pyrogram(retry_buttons(item, target)),
                 )
-                delivered = True
             except (OSError, ValueError, RuntimeError, pyro_errors.RPCError) as exc:
                 LOGS.warning("Retry controls unavailable: %s", exc)
-    if delivered:
-        return
-    text = f"Failed · {html_escape(item['name'][:160])}\n{html_escape(item['reason'])}"
+    playbook = failure_playbook(item)
+    text = (
+        f"Failed · {html_escape(item['name'][:160])}\n"
+        f"<code>{playbook['recovery_category']}</code>\n{playbook['recovery_action']}"
+    )
     for owner in conf.OWNER.split():
         try:
             message = await tg_gate.execute(pyro.send_message, int(owner), text, parse_mode=ParseMode.HTML)
-            if message:
+            if message and can_retry:
                 await tg_gate.execute(message.edit_reply_markup, convert_buttons_to_pyrogram(retry_buttons(item, message)))
         except (OSError, RuntimeError, ValueError, pyro_errors.RPCError) as exc:
             LOGS.exception("Could not send retry controls: %s", exc)

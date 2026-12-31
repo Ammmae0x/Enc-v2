@@ -180,6 +180,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         detail_html="Arm/disarm auto-pause after active job finishes (<code>on|off|status</code>)",
     ),
     CommandSpec(
+        "drain",
+        "Finish active work and pause new jobs for deployment",
+        "queue",
+        detail_html="Toggle graceful drain (<code>on|off|status</code>)",
+    ),
+    CommandSpec(
         "cancel",
         "Cancel active encode or download safely",
         "queue",

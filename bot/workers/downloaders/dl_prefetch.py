@@ -65,7 +65,9 @@ class PrefetchManager:
                 return 0
         else:
             return 0
-        min_free_gb = float(getattr(facade.conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        from bot.utils.disk_governor import minimum_free_gib
+
+        min_free_gb = minimum_free_gib()
         reserve = int((min_free_gb + 2.0) * (1024 ** 3))
         return max(0, free_bytes - reserve - max(0, int(active_est_output_bytes or 0)))
 
@@ -177,6 +179,22 @@ class PrefetchManager:
                 if rp:
                     facade.s_remove(rp)
                 facade.LOGS.debug(f"[PrefetchManager] Evicted oldest ready prefetch for qid={old_qid}")
+
+    def evict_expired(self, *, active_qid=None, age=6 * 3600):
+        """Evict only expired ready receipts that no foreground claim owns."""
+        now = facade.time.time()
+        removed = 0
+        with self._ready_lock:
+            for qid, info in list(self.ready.items()):
+                if qid == active_qid or qid in self._promoting or qid in self.in_flight:
+                    continue
+                if now - info.get("completed_at", now) >= age:
+                    self.ready.pop(qid)
+                    path = info.get("ready_path")
+                    if path:
+                        facade.s_remove(path)
+                        removed += 1
+        return removed
 
     def find_qid_by_dl(self, target_dl: str):
         """Find a ready or in-flight prefetch queue_id whose target path matches `target_dl`."""
@@ -317,7 +335,9 @@ class PrefetchManager:
     def _copy_ready_to_stage(cls, source, staged, source_stat, mark_created):
         """Create an isolated target-side copy without publishing it."""
         target_dir = facade.os.path.dirname(facade.os.path.abspath(staged)) or "."
-        min_free = max(0.0, float(getattr(facade.conf, "DISK_MIN_FREE_GB", 2.0) or 0.0))
+        from bot.utils.disk_governor import minimum_free_gib
+
+        min_free = minimum_free_gib()
         if facade.shutil.disk_usage(target_dir).free < source_stat.st_size + min_free * (1024 ** 3):
             raise OSError(facade.errno.ENOSPC, "Insufficient disk space to promote cached input across devices")
         fd = facade.os.open(staged, facade.os.O_CREAT | facade.os.O_EXCL | facade.os.O_WRONLY, 0o600)
@@ -648,17 +668,20 @@ class PrefetchManager:
             "suppressed": None,
         }
 
-    def cleanup_orphaned_staging_files(self, base_dir: str = "downloads") -> tuple[int, int]:
+    def cleanup_orphaned_staging_files(
+        self, base_dir: str = "downloads", *, min_age=0, max_entries=None,
+    ) -> tuple[int, int]:
         """Remove stale `.prefetch/` files not tracked in `ready` or active `stage_paths`."""
         pref_dir = facade.os.path.join(facade.os.path.abspath(base_dir or "downloads"), ".prefetch")
-        if not facade.os.path.isdir(pref_dir):
+        if (not facade.os.path.isdir(pref_dir) or facade.os.path.islink(pref_dir)
+                or facade.os.path.islink(base_dir)):
             return 0, 0
         tracked: set[str] = set()
         for _, info in self.ready_snapshot():
             rp = info.get("ready_path") if isinstance(info, dict) else None
             if rp:
                 tracked.add(facade.os.path.normcase(facade.os.path.realpath(rp)))
-        for qid, task in self.in_flight.items():
+        for qid, task in tuple(self.in_flight.items()):
             if task is not None and not task.done():
                 sp = self.stage_paths.get(qid)
                 if sp:
@@ -668,7 +691,9 @@ class PrefetchManager:
         reclaimed = 0
         try:
             with facade.os.scandir(pref_dir) as it:
-                for entry in it:
+                for index, entry in enumerate(it):
+                    if max_entries is not None and index >= max_entries:
+                        break
                     try:
                         if entry.is_symlink():
                             continue
@@ -676,7 +701,10 @@ class PrefetchManager:
                         if norm_p in tracked:
                             continue
                         if entry.is_file(follow_symlinks=False):
-                            sz = int(entry.stat(follow_symlinks=False).st_size)
+                            stat = entry.stat(follow_symlinks=False)
+                            if min_age and facade.time.time() - stat.st_mtime < min_age:
+                                continue
+                            sz = int(stat.st_size)
                             facade.os.remove(entry.path)
                             removed += 1
                             reclaimed += sz

@@ -3,7 +3,9 @@
 import math
 import time
 from array import array
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime
+from itertools import chain
 from statistics import fmean
 
 from bot.config import _bot
@@ -269,3 +271,102 @@ def recommend(category, height, hdr, available):
         and bool(r.get("is_hdr") or r.get("hdr_tonemap")) == hdr
     ]
     return next((r for r in _rank(rows) if r["completed"] >= 2), None)
+
+
+def operations_analytics(days, *, history=None, failures=None, now=None):
+    """Combine persisted daily totals with bounded retained detail projections."""
+    from bot.utils.host_telemetry import normalize_host
+    from bot.web.ops_history import daily_series
+    from bot.workers.auto.transcode_retry import failure_playbook
+
+    if days not in (7, 30, 90):
+        raise ValueError("Invalid analytics window")
+    if history is None:
+        history = _bot.encode_history or {}
+    if failures is None:
+        failures = chain(
+            _bot.failed_jobs or (),
+            (held.get("record") for held in (_bot.quarantine or {}).values()
+             if isinstance(held, dict) and held.get("held")),
+        )
+    records = history.get("records") or ()
+    timezone = get_display_tz()
+    now = now or datetime.now(timezone)
+    daily = daily_series(
+        records, history.get("daily"), daily_history=history.get("daily_history"), days=days, _now=now,
+    )
+    day_by_key = {row["date"]: dict(row, failed=0) for row in daily}
+    end = now.timestamp()
+    presets, codecs, hosts, errors = Counter(), Counter(), Counter(), Counter()
+    ratios = 0.0
+    ratio_count = 0
+    covered = 0
+
+    def count(tally, label):
+        # Historic stores cap record retention. Limit label cardinality as
+        # well so an imported ledger cannot grow large per-label structures.
+        label = str(label or "Unknown")[:128]
+        tally[label if label in tally or len(tally) < 256 else "Other"] += 1
+
+    def in_window(row):
+        ts = parse_history_timestamp(row.get("timestamp"), tz=timezone)
+        if ts is None or ts > end:
+            return None
+        try:
+            return day_by_key.get(datetime.fromtimestamp(ts, tz=now.tzinfo).date().isoformat())
+        except (OSError, OverflowError, ValueError):
+            return None
+
+    def add_failure(row, day):
+        day["failed"] += 1
+        count(errors, failure_playbook(row)["recovery_category"])
+
+    for row in records:
+        if not isinstance(row, dict) or (day := in_window(row)) is None:
+            continue
+        if not is_completed_record(row):
+            if row.get("status") in ("failed", "quarantined") or row.get("success") is False:
+                add_failure(row, day)
+            continue
+        covered += 1
+        count(presets, row.get("preset"))
+        count(codecs, row.get("codec"))
+        host = normalize_host(row.get("source_host"))
+        if host != "unknown":
+            count(hosts, host)
+        sizes = _measured_sizes(row)
+        if sizes and (ratio := number(sizes[0] / sizes[1], None)) is not None:
+            ratio_count += 1
+            ratios += ratio
+    for row in failures:
+        if (isinstance(row, dict) and row.get("err_type") not in ("CANCELLED", "SHUTDOWN")
+                and (day := in_window(row)) is not None):
+            add_failure(row, day)
+            try:
+                source = row["job_entry"][2][4][1]
+            except (IndexError, KeyError, TypeError):
+                continue
+            if isinstance(source, str) and source.startswith(("http://", "https://")):
+                host = normalize_host(source)
+                if host != "unknown":
+                    count(hosts, host)
+
+    def top(tally):
+        return [{"label": label, "count": n} for label, n in tally.most_common(10)]
+
+    completed = sum(day["jobs"] for day in daily)
+    return {
+        "days": days,
+        "completed": completed,
+        "failed": sum(errors.values()),
+        "jobs_per_day": round(completed / days, 1),
+        "saved_gib": round(sum(day["saved_bytes"] for day in daily) / (1 << 30), 3),
+        "compression_ratio": round(ratios / ratio_count, 2) if ratio_count else None,
+        "ratio_samples": ratio_count,
+        "detail_completed": covered,
+        "daily": list(day_by_key.values()),
+        "presets": top(presets),
+        "codecs": top(codecs),
+        "hosts": top(hosts),
+        "failure_categories": top(errors),
+    }

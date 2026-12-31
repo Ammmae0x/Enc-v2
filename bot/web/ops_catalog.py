@@ -154,6 +154,8 @@ def autorule_action(action: str, data: dict[str, facade.Any]) -> dict[str, facad
 
 
 def quarantine_snapshot() -> dict[str, facade.Any]:
+    from bot.workers.auto.transcode_retry import failure_playbook
+
     held = facade.quarantine_utils.held_rows()
     items = []
     for k, v in held.items():
@@ -166,6 +168,7 @@ def quarantine_snapshot() -> dict[str, facade.Any]:
                 "count": v["count"],
                 "reason": grp,
                 "error_group": grp,
+                **failure_playbook(rec),
                 "error_message": str(rec.get("reason") or "")[:300],
                 "err_type": rec.get("err_type"),
                 "timestamp": rec.get("timestamp") or rec.get("failed_at"),

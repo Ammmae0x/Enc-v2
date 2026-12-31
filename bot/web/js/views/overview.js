@@ -134,11 +134,21 @@ function renderOverview(d) {
   actions.replaceChildren(
    btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
    btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
-   btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
+   btn("Drain", async () => {
+    const enabled = actions.querySelector(".ops-drain-toggle")?.getAttribute("aria-pressed") !== "true";
+    const result = await mutate("/api/ops/drain", { enabled });
+    toast(result.message, "ok");
+   }, "btn sm warn ops-drain-toggle"),
    btn("Compare frames", compareFrames, "btn sm"),
    btn("Refresh", refresh, "btn sm ghost"),
    pSel
   );
+ }
+ const drain = actions.querySelector(".ops-drain-toggle");
+ if (drain) {
+  const enabled = d.drain_state === "drained" || d.draining;
+  drain.textContent = enabled ? "Turn drain off" : "Turn drain on";
+  drain.setAttribute("aria-pressed", String(Boolean(enabled)));
  }
  const root = $("view-root");
  const kpi = Array.from(root.children).find(node => node.id === "overview-kpi-grid") || el("section", "kpi-grid");
@@ -178,7 +188,7 @@ function renderOverview(d) {
   for (const volume of volumes) card.append(el("div", "kpi-meta num", volume));
   return card;
  });
- const queueStatus = d.draining ? "Draining" : d.paused ? "Paused" : "Running";
+ const queueStatus = d.drain_state === "drained" ? "Drained & safe to deploy/restart" : d.draining ? "Draining" : d.paused ? "Paused" : "Running";
  const queueCount = `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`;
  const presetName = `Preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
  mountKpi(2, JSON.stringify([queueStatus, queueCount, presetName, presetSummary]), () => {

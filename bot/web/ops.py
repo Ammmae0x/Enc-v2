@@ -177,8 +177,16 @@ def ops_snapshot() -> dict[str, Any]:
     live_logs, log_seq = live_logs_since(0, limit=250)
     error_logs = log_utils.get_recent_error_logs(limit=100)
     from bot.utils.host_telemetry import get_host_health_snapshot
+    from bot.workers.auto.transcode_retry import failure_playbook
 
+    failures = [
+        {"name": str(row.get("name") or "Job")[:160], "timestamp": row.get("timestamp"),
+         **failure_playbook(row)}
+        for row in reversed((_bot.failed_jobs or [])[-12:])
+        if isinstance(row, dict) and row.get("err_type") not in ("CANCELLED", "SHUTDOWN")
+    ]
     return {
+        "recent_failures": failures,
         "errors": list(reversed(error_logs[-50:])),
         "error_count": len(error_logs),
         "logs": live_logs,

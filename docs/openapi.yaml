@@ -19,6 +19,29 @@ security:
   - bearerAuth: []
   - sessionCookie: []
 paths:
+  /api/ops/drain:
+    post:
+      tags: [ops]
+      summary: Enable or disable graceful drain as the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Drain state and operator message
+        '400':
+          description: Invalid drain request
+        '401':
+          description: Unauthorized
+        '403':
+          description: Owner permission required
   /api/ops/host_health/reset:
     post:
       summary: Reset one host circuit as an administrator
@@ -119,7 +142,14 @@ paths:
   /api/analytics:
     get:
       tags: [analytics]
-      summary: GET /api/analytics
+      summary: Read preset efficiency or windowed operations analytics
+      parameters:
+        - name: window
+          in: query
+          description: Operations analytics window. Omit for the existing preset efficiency response.
+          schema:
+            type: string
+            enum: [7d, 30d, 90d]
       responses:
         '200':
           description: OK
@@ -1436,11 +1466,21 @@ paths:
   /healthz:
     get:
       tags: [system]
-      summary: GET /healthz
+      summary: Check process liveness
       security: []
       responses:
         '200':
           description: OK
+  /readyz:
+    get:
+      tags: [system]
+      summary: Check database, event loop, disk and drain readiness
+      security: []
+      responses:
+        '200':
+          description: Ready to process jobs
+        '503':
+          description: Draining, shutting down, or a dependency is unavailable
   /icon-192.png:
     get:
       tags: [system]

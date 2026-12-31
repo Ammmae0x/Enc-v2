@@ -677,9 +677,16 @@ def selected_source_metadata_conflicts(profile):
     if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
         return False
     raw = streams[0]
-    for field in ("width", "height"):
+    # MediaProfile reports display-oriented dimensions, while the selected
+    # raw FFprobe stream retains coded dimensions. Orthogonal rotation can
+    # swap them without any inconsistency.
+    rotation = profile.get("rotation")
+    swapped = type(rotation) is int and rotation % 180 == 90
+    coded = (profile.get("height"), profile.get("width")) if swapped else (
+        profile.get("width"), profile.get("height"))
+    for field, expected in zip(("width", "height"), coded):
         value = raw.get(field)
-        if value is not None and (type(value) is not int or value != profile.get(field)):
+        if value is not None and (type(value) is not int or value != expected):
             return True
     if (raw.get("codec_name") not in (None, profile.get("vcodec"))
             or raw.get("pix_fmt") not in (None, profile.get("pix_fmt"))
@@ -694,6 +701,25 @@ def selected_source_metadata_conflicts(profile):
     fmt = profile.get("pix_fmt")
     expected = 8 if fmt == "yuv420p" else 10 if fmt == "yuv420p10le" else None
     return type(depth) is int and depth > 0 and expected is not None and depth != expected
+
+
+def unverified_av1_display_transform(argv, profile):
+    """The default orthogonal autorotation is known; overrides are not.
+
+    Geometry estimates use the display-oriented MediaProfile and default
+    FFmpeg autorotation. Do not estimate a different arbitrary transform.
+    """
+    rotation = profile.get("rotation") if isinstance(profile, dict) else None
+    if rotation not in (None, 0) and (type(rotation) is not int or rotation % 90):
+        return True
+    flags = ("-display_rotation", "-display_hflip", "-display_vflip")
+    if rotation not in (None, 0):
+        flags += ("-autorotate", "-noautorotate")
+    return any(
+        isinstance(token, str)
+        and any(token == flag or token.startswith((flag + ":", flag + "=")) for flag in flags)
+        for token in argv
+    )
 
 
 def _optional_retry_source_conflict(profile):
@@ -732,6 +758,8 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"
     if _optional_retry_source_conflict(profile):
         return None, "AV1 quality retry skipped: conflicting source metadata"
+    if unverified_av1_display_transform(cmd, profile):
+        return None, "AV1 quality retry skipped: unverified display transform"
     floor = measured_scaled_av1_floor(cmd, profile)
     if floor is None:
         return None, "AV1 quality retry skipped: unverified encoder memory requirements"

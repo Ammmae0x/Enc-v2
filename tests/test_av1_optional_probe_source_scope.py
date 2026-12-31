@@ -2,6 +2,7 @@
 import pytest
 
 from bot.utils.av1_probe_admission import av1_probe_memory_floor
+from bot.utils.media_profile import parse_ffprobe_payload
 
 CMD = [
     "ffmpeg", "-i", "neutral.mkv", "-vf",
@@ -36,3 +37,37 @@ def test_valid_and_unknown_raw_metadata_retain_measured_probe_floors():
     source = dict(PROFILE, width=3840, height=2160, vcodec="hevc",
                   pix_fmt="yuv420p10le", bit_depth=10, video_streams=[UHD10])
     assert av1_probe_memory_floor(CMD, source) == 768 * mib
+
+def _rotated_profile(rotation):
+    raw = dict(RAW, index=0, codec_type="video", field_order="progressive",
+               sample_aspect_ratio="1:1", duration="60", avg_frame_rate="30/1",
+               r_frame_rate="30/1", side_data_list=[{"rotation": rotation}])
+    return parse_ffprobe_payload({"format": {"duration": "60"}, "streams": [raw]}, "neutral.mkv")
+
+
+@pytest.mark.parametrize("rotation", [90, -90, 270])
+def test_real_parser_display_dimensions_are_not_raw_metadata_conflicts(rotation):
+    profile = _rotated_profile(rotation)
+    assert (profile["width"], profile["height"]) == (1080, 1920)
+    assert (profile["video_streams"][0]["width"], profile["video_streams"][0]["height"]) == (1920, 1080)
+    assert av1_probe_memory_floor(CMD, profile) == 512 * 1024**2
+    # A truly conflicting coded dimension must still reject.
+    profile["video_streams"][0]["width"] = 3840
+    with pytest.raises(RuntimeError, match="conflicting source metadata"):
+        av1_probe_memory_floor(CMD, profile)
+
+
+@pytest.mark.parametrize(("rotation", "extra"), [
+    (45, []), (90, ["-noautorotate"]), (90, ["-autorotate=0"]),
+    (0, ["-display_rotation", "90"]), (0, ["-display_rotation:v:0", "90"]),
+])
+def test_unmeasured_display_transform_cannot_use_probe_floor(rotation, extra):
+    with pytest.raises(RuntimeError, match="unverified display transform"):
+        av1_probe_memory_floor([CMD[0], *extra, *CMD[1:]], _rotated_profile(rotation))
+
+
+def test_default_180_rotation_and_unrotated_noautorotate_keep_floor():
+    assert av1_probe_memory_floor(CMD, _rotated_profile(180)) == 512 * 1024**2
+    assert av1_probe_memory_floor([CMD[0], "-noautorotate", *CMD[1:]],
+                                  _rotated_profile(0)) == 512 * 1024**2
+

@@ -190,9 +190,39 @@ def test_g2_settings_panel_cycle_and_persistence_roundtrip(tmp_path, monkeypatch
         settings_mod.apply_settings_dict(orig)
 
 
+@pytest.mark.parametrize(
+    "job_meta,note,attempt,expected",
+    [
+        ({}, None, None, False),
+        ({"web_subtitle": "uploaded.srt"}, None, None, True),
+        ({}, "Auto-Sub (EN soft)", None, True),
+        ({}, "Auto-Sub (EN hard)", None, True),
+        ({}, None, {"mode": "soft", "status": "planned"}, True),
+        ({}, None, {"mode": "hard", "status": "planned"}, True),
+        ({}, None, {"mode": "soft", "status": "not_generated"}, False),
+        ({}, None, {"mode": "soft", "status": "command_unchanged"}, False),
+        ({}, None, {"mode": "soft", "status": "error"}, False),
+        ({}, None, {"mode": "off", "status": "planned"}, False),
+        ({}, None, "invalid checkpoint", False),
+    ],
+)
+def test_g2_preserves_generated_or_uploaded_subtitles(job_meta, note, attempt, expected):
+    from bot.workers.auto.transcode_encode_exec import _preserve_generated_or_uploaded_subtitle
+
+    ctx = SimpleNamespace(
+        _qmeta_job=job_meta, autosub_note=note, decisions={"auto_sub_attempt": attempt},
+    )
+    assert _preserve_generated_or_uploaded_subtitle(ctx) is expected
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("uploaded", [False, True])
-async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out(tmp_path, monkeypatch, uploaded):
+@pytest.mark.parametrize(
+    "uploaded,auto_sub_status",
+    [(False, None), (True, None), (False, "planned"), (False, "not_generated")],
+)
+async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out(
+    tmp_path, monkeypatch, uploaded, auto_sub_status,
+):
     if uploaded:
         from bot.utils import web_subs
 
@@ -200,6 +230,21 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
         path = "temp/web_subs/" + "c" * 32 + ".srt"
         web_subs.store(path, b"1\n00:00:00,000 --> 00:00:00,900\nUploaded\n")
         _bot.queue_meta[7, 77] = {"web_subtitle": path, "subtitle_mode": "softsub"}
+    if auto_sub_status:
+        from bot.workers.auto import transcode_encode_exec
+
+        original_finalize = transcode_encode_exec._finalize_media_policy
+
+        async def _finalize_with_autosub_result(ctx, *args):
+            cmd = await original_finalize(ctx, *args)
+            # Simulate the state recorded by a completed Auto-Sub command plan.
+            # FFmpeg output is mocked by the encoder fixture below.
+            ctx.decisions["auto_sub_attempt"] = {"mode": "soft", "status": auto_sub_status}
+            if auto_sub_status == "planned":
+                ctx.autosub_note = "Auto-Sub (EN soft)"
+            return cmd
+
+        monkeypatch.setattr(transcode_encode_exec, "_finalize_media_policy", _finalize_with_autosub_result)
     dl_dir = tmp_path / "downloads"
     enc_dir = tmp_path / "encode"
     dl_dir.mkdir()
@@ -294,8 +339,9 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
             await transcode_mod.thing()
 
     assert len(upload_calls) == 1
-    assert upload_calls[0]["filepath"] == str(out_file if uploaded else src_file)
-    assert ("♻️ Kept original" in upload_calls[0]["caption"]) == (not uploaded)
+    preserves_subtitles = uploaded or auto_sub_status == "planned"
+    assert upload_calls[0]["filepath"] == str(out_file if preserves_subtitles else src_file)
+    assert ("♻️ Kept original" in upload_calls[0]["caption"]) == (not preserves_subtitles)
     assert not out_file.exists()
 
 

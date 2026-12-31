@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="620" viewBox="0 0 1120 620" role="img" aria-labelledby="title desc">
+<title id="title">Actual full long 720×1280 verified preview</title>
+<desc id="desc">Measured full preview at three windows of a 600-second neutral source. Exact stage and PTS, all five local metrics, no weak frames; report only.</desc>
+<rect x="0" y="0" width="1120" height="620" rx="0" fill="#f4f7fb"/>
+<text x="32" y="45" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="29" font-weight="750" fill="#142138">720×1280 portrait: actual P8/Q42 long-preview result</text>
+<text x="32" y="76" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569">600-second neutral H.2648 integer30 · verified lossless 406×720 stage · x265 CRF26</text>
+<rect x="32" y="99" width="1056" height="93" rx="10" fill="#e9f9f3"/>
+<text x="50" y="130" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="23" font-weight="750" fill="#08796d">3/3 full sampled windows passed · zero weak frames</text>
+<text x="50" y="160" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#166534">27.980s total actual benchmark · +36.176s conservative projected net</text>
+<rect x="32" y="215" width="1056" height="311" rx="10" fill="#fff"/>
+<text x="50" y="244" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="750" fill="#142138">Final sample measurements</text>
+<text x="50" y="276" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569">Offset</text>
+<text x="211" y="276" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569">Output bytes: x265 → AV1</text>
+<text x="560" y="276" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569">Encode wall: x265 → AV1</text>
+<text x="893" y="276" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569">Quality</text>
+<rect x="45" y="298" width="1031" height="59" rx="6" fill="#f3f8f6"/>
+<text x="50" y="321" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#142138">300s</text>
+<text x="211" y="321" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">28,777 → 26,310</text>
+<text x="560" y="321" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">1.808 → 1.191s</text>
+<text x="893" y="321" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534">PASS · 0 weak</text>
+<text x="211" y="343" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">8.57% smaller</text>
+<text x="560" y="343" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">34.16% faster</text>
+<text x="893" y="343" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569">VMAF Δ ≥ +0.860</text>
+<rect x="45" y="366" width="1031" height="59" rx="6" fill="#f9fafc"/>
+<text x="50" y="389" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#142138">90s</text>
+<text x="211" y="389" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">29,051 → 28,255</text>
+<text x="560" y="389" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">1.534 → 1.101s</text>
+<text x="893" y="389" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534">PASS · 0 weak</text>
+<text x="211" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">2.74% smaller</text>
+<text x="560" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">28.24% faster</text>
+<text x="893" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569">VMAF Δ ≥ +0.709</text>
+<rect x="45" y="434" width="1031" height="59" rx="6" fill="#f3f8f6"/>
+<text x="50" y="457" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#142138">510s</text>
+<text x="211" y="457" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">29,441 → 28,297</text>
+<text x="560" y="457" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#08796d">1.512 → 1.084s</text>
+<text x="893" y="457" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#166534">PASS · 0 weak</text>
+<text x="211" y="479" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">3.89% smaller</text>
+<text x="560" y="479" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569">28.30% faster</text>
+<text x="893" y="479" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569">VMAF Δ ≥ +0.682</text>
+<rect x="32" y="547" width="1056" height="45" rx="8" fill="#e8eef6"/>
+<text x="50" y="575" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#334155">Report only. Sampled fidelity and projected net do not prove full-source quality, production speed or Railway RAM.</text>
+</svg>

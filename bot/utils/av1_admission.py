@@ -275,21 +275,31 @@ def is_hd_hevc10_bt709_source(profile):
     )
 
 
-def _trial_nominal_rate_exceeds_30(profile):
-    """Reject an explicitly reported nominal rate above the measured trial range.
+def _trial_reported_rates(profile, field):
+    """Yield bounded positive FFprobe rationals from flat and selected raw metadata."""
+    raw_values = [profile.get(field)]
+    streams = profile.get("video_streams")
+    if isinstance(streams, list) and streams and isinstance(streams[0], dict):
+        raw_values.append(streams[0].get(field))
+    for raw in raw_values:
+        if not isinstance(raw, str) or len(raw) > 32:
+            continue
+        rate = re.fullmatch(r"([0-9]{1,9})/([0-9]{1,9})", raw.strip())
+        if rate is not None:
+            num, den = map(int, rate.groups())
+            if num > 0 and den > 0:
+                yield num, den
 
-    FFprobe's average can be 30/1 while its nominal rate is 60/1 for a
-    variable-cadence MP4. Matching rates alone do not prove constant cadence.
-    Ignore absent or invalid optional metadata rather than infer a rate.
-    """
-    raw = profile.get("r_frame_rate")
-    if not isinstance(raw, str):
-        return False
-    rate = re.fullmatch(r"([0-9]{1,9})/([0-9]{1,9})", raw.strip())
-    if rate is None:
-        return False
-    num, den = map(int, rate.groups())
-    return den > 0 and num > 30 * den
+
+def _trial_nominal_rate_exceeds_30(profile):
+    """Reject a positive nominal rate above the measured range, including raw metadata."""
+    return any(num > 30 * den for num, den in _trial_reported_rates(profile, "r_frame_rate"))
+
+
+def _trial_average_rate_outside_range(profile):
+    """Reject explicit average metadata contradicting the measured 29.9–30 fps scope."""
+    return any(10 * num < 299 * den or num > 30 * den
+               for num, den in _trial_reported_rates(profile, "avg_frame_rate"))
 
 
 def _trial_source_has_unmeasured_field_order(profile):
@@ -316,6 +326,8 @@ def _trial_cadence_source_scope(profile):
         and streams[0].get("time_base") == "1/1000"
         and profile.get("r_frame_rate") == "30/1"
         and profile.get("avg_frame_rate") == "30/1"
+        and streams[0].get("r_frame_rate") in (None, "30/1")
+        and streams[0].get("avg_frame_rate") in (None, "30/1")
     )
 
 
@@ -425,6 +437,7 @@ def measured_scaled_av1_floor(cmd, profile):
         geometry == (1920, 1080) and source_codec == "h264"
         and profile.get("pix_fmt") == "yuv420p" and depth in (None, 8)
         and fps >= 29.9 and not _trial_nominal_rate_exceeds_30(profile)
+        and not _trial_average_rate_outside_range(profile)
         and profile.get("rotation") in (None, 0)
         and not profile.get("is_hdr") and not _trial_source_has_unmeasured_field_order(profile)
         and str(profile.get("color_transfer") or "").lower() not in ("smpte2084", "arib-std-b67")
@@ -633,3 +646,4 @@ def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):
         f"AV1 quality retry skipped: {available // _MIB if available is not None else 'unknown'} MiB "
         f"raw headroom; {floor // _MIB if floor is not None else 'unknown'} MiB required"
     )
+

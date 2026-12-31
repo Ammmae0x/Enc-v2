@@ -5,6 +5,7 @@ import re
 import shlex
 
 from bot.utils.av1_admission import (
+    _trial_average_rate_outside_range,
     _trial_cadence_source_scope,
     _trial_nominal_rate_exceeds_30,
     _trial_source_has_unmeasured_field_order,
@@ -140,7 +141,8 @@ def trial_source_rejection_detail(profile, template=TRIAL_TEMPLATE):
     if profile.get("pix_fmt") != "yuv420p" or profile.get("bit_depth") not in (None, 8):
         return "pixel_format_or_depth"
     fps = profile.get("fps")
-    if type(fps) not in (int, float) or not 29.9 <= fps <= 30:
+    if (type(fps) not in (int, float) or not 29.9 <= fps <= 30
+            or _trial_average_rate_outside_range(profile)):
         return "frame_rate"
     if _trial_nominal_rate_exceeds_30(profile):
         return "nominal_frame_rate"
@@ -220,3 +222,4 @@ def build_reference_hevc_fallback(cmd, profile):
             result.append(token)
             i += 1
     return result + list(cmd[stop:])
+

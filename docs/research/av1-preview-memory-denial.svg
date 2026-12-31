@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="608" viewBox="0 0 1000 608" role="img" aria-labelledby="title desc">
+  <title id="title">AV1 preview: stop optional work after a memory denial</title>
+  <desc id="desc">Controlled run of old and fixed preview flow. Packet and direct witness memory denial now stop with no fallback attempt. Full fidelity memory denial retains the same number of operations but the report is accurate. Temporary workspaces cleaned in all six runs.</desc>
+  <rect width="1000" height="608" rx="18" fill="#0f172a"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="36" y="43" fill="#67e8f9" font-size="14" font-weight="700" letter-spacing="1.6">ENC-V2 / AV1 RELIABILITY / CONTROLLED REGRESSION</text>
+    <text x="36" y="83" fill="#f8fafc" font-size="29" font-weight="700">Stop on known memory pressure</text>
+    <text x="36" y="112" fill="#a5b4c9" font-size="15">Same injected headroom error, same source fixture. Counts reflect attempted operations.</text>
+    <rect x="36" y="137" width="454" height="42" rx="8" fill="#4b2830"/>
+    <rect x="510" y="137" width="454" height="42" rx="8" fill="#153d39"/>
+    <text x="52" y="164" fill="#fecaca" font-size="17" font-weight="700">BEFORE  /  Generic fallback</text>
+    <text x="526" y="164" fill="#a7f3d0" font-size="17" font-weight="700">AFTER  /  Typed memory denial</text>
+    <rect x="36" y="190" width="928" height="96" rx="12" fill="#1e293b"/>
+    <text x="52" y="214" fill="#cbd5e1" font-size="14" font-weight="700">01  PACKET ORDERING</text>
+    <text x="52" y="240" fill="#f8fafc" font-size="16">ffprobe → reference attempt</text>
+    <text x="52" y="263" fill="#fca5a5" font-size="14">2 attempted operations  ·  preview_unavailable</text>
+    <text x="526" y="240" fill="#f8fafc" font-size="16">ffprobe → STOP</text>
+    <text x="526" y="263" fill="#6ee7b7" font-size="14">1 attempted operation  ·  memory_headroom</text>
+    <rect x="36" y="296" width="928" height="96" rx="12" fill="#1e293b"/>
+    <text x="52" y="320" fill="#cbd5e1" font-size="14" font-weight="700">02  DIRECT TIMESTAMP WITNESS</text>
+    <text x="52" y="346" fill="#f8fafc" font-size="16">Direct witness → stage attempt</text>
+    <text x="52" y="369" fill="#fca5a5" font-size="14">2 attempted operations  ·  preview_unavailable</text>
+    <text x="526" y="346" fill="#f8fafc" font-size="16">Direct witness → STOP</text>
+    <text x="526" y="369" fill="#6ee7b7" font-size="14">1 attempted operation  ·  memory_headroom</text>
+    <rect x="36" y="402" width="928" height="96" rx="12" fill="#1e293b"/>
+    <text x="52" y="426" fill="#cbd5e1" font-size="14" font-weight="700">03  FULL FIDELITY EVALUATION</text>
+    <text x="52" y="452" fill="#f8fafc" font-size="16">Stage → reference → candidate → fidelity</text>
+    <text x="52" y="475" fill="#fca5a5" font-size="14">4 attempted operations  ·  full_quality_unavailable</text>
+    <text x="526" y="452" fill="#f8fafc" font-size="16">Same 4 operations → STOP</text>
+    <text x="526" y="475" fill="#6ee7b7" font-size="14">4 attempted operations  ·  memory_headroom</text>
+    <rect x="36" y="512" width="928" height="68" rx="10" fill="#172f35" stroke="#2d6463"/>
+    <text x="52" y="536" fill="#a7f3d0" font-size="15" font-weight="700">6/6 temporary workspaces cleaned  ·  Watcher cancelled and reaped operation</text>
+    <text x="52" y="560" fill="#cbd5e1" font-size="13">Injected 127 MiB available / 1 GiB limit; thresholds and codec gates unchanged. Not live Railway data.</text>
+  </g>
+</svg>

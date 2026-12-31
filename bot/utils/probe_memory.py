@@ -12,6 +12,10 @@ _POLL_SECONDS = 0.1
 _STOP_FREE_BYTES = 128 * _MIB
 
 
+class ProbeHeadroomError(RuntimeError):
+    """Optional probe was blocked or stopped by its memory budget."""
+
+
 async def run_watched_probe(operation, *, memory, read_memory, stage):
     """Cancel and reap optional work if a known small budget is exhausted.
 
@@ -42,7 +46,7 @@ async def run_watched_probe(operation, *, memory, read_memory, stage):
                     "[%s] Cancelling temporary probe: %.0f MiB RAM headroom",
                     stage, max(0, available) / _MIB,
                 )
-                raise RuntimeError(f"Insufficient headroom during {stage} probe")
+                raise ProbeHeadroomError(f"Insufficient headroom during {stage} probe")
     finally:
         if not task.done():
             task.cancel()

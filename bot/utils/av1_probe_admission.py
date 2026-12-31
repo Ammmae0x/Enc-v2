@@ -114,12 +114,13 @@ async def prepare_av1_optional_probe(argv):
 
 async def require_fresh_av1_probe_headroom(floor):
     from bot.utils.av1_admission import small_cgroup_av1_headroom
+    from bot.utils.probe_memory import ProbeHeadroomError
     from bot.utils.telemetry import read_container_memory
 
     memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
     headroom = small_cgroup_av1_headroom(memory)
     if headroom is None or headroom < floor:
-        raise RuntimeError(
+        raise ProbeHeadroomError(
             f"AV1 sample skipped: "
             f"{headroom // _MIB if headroom is not None else 'unknown'} MiB raw headroom; "
             f"{floor // _MIB} MiB required"
@@ -187,4 +188,3 @@ async def validate_av1_probe_output(path, runner):
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
-

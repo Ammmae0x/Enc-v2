@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440">
+<rect width="100%" height="100%" fill="#f5f7fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#17263d}.title{font-size:29px;font-weight:700}.subtitle{font-size:17px;fill:#536582}.label{font-size:19px;font-weight:700}.value{font-size:15px;font-weight:600}.small{font-size:14px;fill:#536582}</style>
+<text x="34" y="45" class="title">One AV1 recipe, different source outcomes</text>
+<text x="34" y="75" class="subtitle">Matched local native 720p60 Q26 · P4 Q39 T0 / grain 4 · independent samples</text>
+<rect x="34" y="108" width="594" height="257" rx="16" fill="white" stroke="#d7dfeb"/>
+<rect x="52" y="126" width="558" height="54" rx="8" fill="#effcf5"/>
+<text x="64" y="159" class="label" style="fill:#087a4e">motion60: STRICT PASS</text>
+<text x="64" y="207" class="small">Size change</text><text x="381" y="207" class="value">-0.051%</text>
+<text x="64" y="238" class="small">Original VMAF V0 / V1</text><text x="381" y="238" class="value">+2.280 / +2.269</text>
+<text x="64" y="269" class="small">Worst FR CAMBI Δ</text><text x="381" y="269" class="value">+0.000000</text>
+<text x="64" y="300" class="small">Weak / negative local metrics</text><text x="381" y="300" class="value">0 / 0</text>
+<text x="64" y="331" class="small">Local encoder duration</text><text x="381" y="331" class="value">58.726s</text>
+<rect x="652" y="108" width="594" height="257" rx="16" fill="white" stroke="#d7dfeb"/>
+<rect x="670" y="126" width="558" height="54" rx="8" fill="#fff4f2"/>
+<text x="682" y="159" class="label" style="fill:#b42318">texture60: SIZE REJECT</text>
+<text x="682" y="207" class="small">Size change</text><text x="999" y="207" class="value">+5.888%</text>
+<text x="682" y="238" class="small">Original VMAF V0 / V1</text><text x="999" y="238" class="value">+10.263 / +9.249</text>
+<text x="682" y="269" class="small">Worst FR CAMBI Δ</text><text x="999" y="269" class="value">+0.000000</text>
+<text x="682" y="300" class="small">Weak / negative local metrics</text><text x="999" y="300" class="value">0 / 0</text>
+<text x="682" y="331" class="small">Local encoder duration</text><text x="999" y="331" class="value">92.180s</text>
+<text x="34" y="406" class="small">Fractal 3/3 passed, gradient/grid rejected before this study. Every candidate still needs all local gates; no global recipe.</text></svg>

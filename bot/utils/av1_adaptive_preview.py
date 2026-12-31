@@ -430,6 +430,26 @@ def _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, 
     return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 26, fps=60)
 
 
+def _quality_first_native720_h264_ref26_60_grain_proposal(profile, recipe, duration, video_start):
+    """Explicit experimental report candidate; never a default or active preset."""
+    if not _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, video_start):
+        return None
+    return dict(recipe, av1_crf=39, av1_preset=4, av1_tune=0, av1_qpc=3,
+                quality_first_native720=True, quality_first_native720_h264_ref26_60=True,
+                av1_hierarchy=2, av1_tf_strength=0,
+                quality_first_native720_h264_ref26_60_grain_trial=True)
+
+
+def _native720_h264_ref26_60_grain_trial(recipe):
+    return (recipe.get("quality_first_native720_h264_ref26_60_grain_trial") is True
+            and recipe.get("quality_first_native720_h264_ref26_60") is True
+            and recipe.get("quality_first_native720") is True
+            and recipe.get("reference_crf") == 26 and recipe.get("fps") == 60
+            and recipe.get("av1_preset") == 4 and recipe.get("av1_crf") == 39
+            and recipe.get("av1_tune") == 0 and recipe.get("av1_qpc") == 3
+            and recipe.get("av1_hierarchy") == 2 and recipe.get("av1_tf_strength") == 0)
+
+
 def _native720_h264_quality_trial(recipe):
     return (recipe.get("quality_first_native720_h264_ref26_60") is True
             or recipe.get("quality_first_native720_h264_ref28_60") is True
@@ -512,6 +532,8 @@ def _encode_argv(source, output, recipe, *, av1, window_offset=None):
             argv.extend(["-crf", str(recipe["av1_crf"])])
         if _native720_h264_quality_trial(recipe):
             params += ":tf-strength=0"
+        if _native720_h264_ref26_60_grain_trial(recipe):
+            params += ":film-grain=4:film-grain-denoise=0"
         argv.extend(["-svtav1-params", params])
     else:
         reference_crf = recipe.get("reference_crf", 26)
@@ -678,7 +700,7 @@ def _source_identity(path):
 
 
 async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None,
-                                   full=False, reference_crf=26, quality_first=False):
+                                   full=False, reference_crf=26, quality_first=False, grain_trial=False):
     """Test three 4s local samples; reject early, never activate a codec.
 
     The default fixed x265 CRF26 reference remains unchanged. CRF28 is an
@@ -688,6 +710,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     while size, local fidelity, deadlines and memory safety remain mandatory.
     """
     quality_first = quality_first is True
+    grain_trial = grain_trial is True
     if quality_first:
         full = True
     from bot.utils.media_timing import visual_track_seek_window
@@ -752,6 +775,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
 
     if type(reference_crf) is not int or reference_crf not in (26, 28):
         return result("inconclusive", "unsupported_reference")
+    if grain_trial and (not quality_first or reference_crf != 26):
+        return result("inconclusive", "grain_trial_scope")
 
     try:
         loop = asyncio.get_running_loop()
@@ -807,7 +832,12 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                 recipe = None
                 return result("inconclusive", "reference_scope")
             recipe = dict(recipe, reference_crf=reference_crf)
-            if quality_first:
+            if grain_trial:
+                recipe = _quality_first_native720_h264_ref26_60_grain_proposal(
+                    profile, recipe, duration, video_start)
+                if recipe is None:
+                    return result("inconclusive", "grain_trial_scope")
+            elif quality_first:
                 recipe = _quality_first_native720_proposal(profile, recipe, duration, video_start)
             # A measured native720 recipe can extend the original deadline.
             # Charge the admission wait and metadata probe to that same budget.
@@ -1233,6 +1263,7 @@ def format_av1_adaptive_preview(report):
         "local_file_required": "A local video is required.",
         "unmatched_source": "The source is outside the measured preview family.",
         "unsupported_reference": "Choose fixed x265 reference CRF26 or CRF28.",
+        "grain_trial_scope": "The explicit grain trial requires x265 CRF26, quality-first mode and exact native H.264 BT.709 720p60.",
         "reference_scope": "CRF28 reference is measured for exact native HEVC8 480p24 or 720p30 sources and the opt-in native H.264 BT.709 720p30/60 quality-first trial; use CRF26 elsewhere.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
@@ -1278,6 +1309,9 @@ def format_av1_adaptive_preview(report):
             trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
         if _native720_h264_quality_trial(recipe):
             trial += ", hierarchy 2, temporal-filter strength 0"
+            if _native720_h264_ref26_60_grain_trial(recipe):
+                trial += ", film grain 4, denoise off"
+                lines.append("Explicit experimental grain trial; other source types can fail the same quality and size gates.")
             lines.append("This H.264 quality-first trial requires both pinned VMAF models in each fidelity domain.")
         ref = recipe.get("reference_crf", 26)
         if ref == 28:

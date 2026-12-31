@@ -174,18 +174,19 @@ async def test_unqualified_output_never_supplies_size_or_speed_evidence(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("args", "full", "reference", "quality_first", "path_args"), [
-    ("adaptive", False, 26, False, []),
-    ("adaptive --full", True, 26, False, []),
-    ("adaptive --reference 28", False, 28, False, []),
-    ('adaptive --reference 28 --full "neutral sample.mkv"', True, 28, False, ["neutral sample.mkv"]),
-    ("adaptive --full --reference 26", True, 26, False, []),
-    ("adaptive --reference 28 -- --neutral.mkv", False, 28, False, ["--neutral.mkv"]),
-    ("adaptive --quality-first", True, 26, True, []),
-    ("adaptive --quality-first --reference 28", True, 28, True, []),
-    ("adaptive --full --quality-first -- --video.mkv", True, 26, True, ["--video.mkv"]),
+@pytest.mark.parametrize(("args", "full", "reference", "quality_first", "grain_trial", "path_args"), [
+    ("adaptive", False, 26, False, False, []),
+    ("adaptive --full", True, 26, False, False, []),
+    ("adaptive --reference 28", False, 28, False, False, []),
+    ('adaptive --reference 28 --full "neutral sample.mkv"', True, 28, False, False, ["neutral sample.mkv"]),
+    ("adaptive --full --reference 26", True, 26, False, False, []),
+    ("adaptive --reference 28 -- --neutral.mkv", False, 28, False, False, ["--neutral.mkv"]),
+    ("adaptive --quality-first", True, 26, True, False, []),
+    ("adaptive --quality-first --reference 28", True, 28, True, False, []),
+    ("adaptive --full --quality-first -- --video.mkv", True, 26, True, False, ["--video.mkv"]),
+    ("adaptive --grain-trial --quality-first --reference 26", True, 26, True, True, []),
 ])
-async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full, reference, quality_first, path_args):
+async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full, reference, quality_first, grain_trial, path_args):
     active = Mock(side_effect=AssertionError("preview cannot read active template"))
     monkeypatch.setattr(media_tools, "_get_active_ffmpeg_template", active)
     monkeypatch.setattr(media_tools, "_get_sender_id", lambda _: 1)
@@ -204,6 +205,7 @@ async def test_adaptive_command_has_no_apply_or_persist(monkeypatch, args, full,
     assert run.await_args.kwargs["full"] is full
     assert run.await_args.kwargs["reference_crf"] == reference
     assert run.await_args.kwargs["quality_first"] is quality_first
+    assert run.await_args.kwargs.get("grain_trial", False) is grain_trial
     assert media_tools._acquire_media_source.await_args.args[1] == path_args
     assert edit.await_args.kwargs["buttons"] == [["crfd"]]
     active.assert_not_called()
@@ -2000,6 +2002,9 @@ async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path
 @pytest.mark.parametrize("args", [
     "adaptive --reference", "adaptive --reference 27", "adaptive --reference 28.0",
     "adaptive --reference 28 --reference 26", "adaptive --full --full",
+    "adaptive --grain-trial", "adaptive --full --grain-trial",
+    "adaptive --quality-first --grain-trial --reference 28",
+    "adaptive --quality-first --grain-trial --grain-trial",
     "adaptive --unknown", "adaptive --quality-first --quality-first", 'adaptive --reference 28 "unterminated',
 ])
 async def test_adaptive_invalid_reference_never_acquires_media(monkeypatch, args):
@@ -3349,6 +3354,18 @@ def test_quality_first_native720_h264_ref26_60_proposal_is_source_and_reference_
     elif fault == "contradictory_tags":
         source["color_primaries"] = "bt2020"
     got = preview._quality_first_native720_proposal(source, recipe, duration, start)
+    grain = preview._quality_first_native720_h264_ref26_60_grain_proposal(source, recipe, duration, start)
+    if fault is None:
+        assert preview._native720_h264_ref26_60_grain_trial(grain)
+        assert preview._preview_budget_seconds(grain, full=True, quality_first=True) == 540
+        grain_cmd = preview._encode_argv(Path("input.mkv"), Path("out.mkv"), grain, av1=True)
+        assert grain_cmd[grain_cmd.index("-svtav1-params") + 1] == (
+            "crf=39:lp=1:lookahead=8:hierarchical-levels=2:tune=0:"
+            "qp-scale-compress-strength=3:tf-strength=0:film-grain=4:film-grain-denoise=0"
+        )
+        assert not preview._native720_h264_ref26_60_grain_trial(got)
+    else:
+        assert grain is None
     if fault is None:
         assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (3, 38.25, 1, 3)
         assert got["quality_first_native720"] is True
@@ -3376,7 +3393,8 @@ def test_quality_first_native720_h264_ref26_60_proposal_is_source_and_reference_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("banding_failure", [False, True])
-async def test_quality_first_native720_h264_ref26_60_preserves_stage_and_full_gate(monkeypatch, tmp_path, banding_failure):
+@pytest.mark.parametrize("grain_trial", [False, True])
+async def test_quality_first_native720_h264_ref26_60_preserves_stage_and_full_gate(monkeypatch, tmp_path, banding_failure, grain_trial):
     source_path = tmp_path / "input.mkv"
     source_path.write_bytes(b"neutral")
     workspace = tmp_path / "work"
@@ -3423,10 +3441,10 @@ async def test_quality_first_native720_h264_ref26_60_preserves_stage_and_full_ga
     monkeypatch.setattr(preview, "_full_quality_window", full_scout)
     result = await preview.run_av1_adaptive_preview(
         source_path, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
-        quality_first=True, reference_crf=26,
+        quality_first=True, reference_crf=26, grain_trial=grain_trial,
     )
     assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
-    assert result["recipe"]["av1_crf"] == 38.25
+    assert result["recipe"]["av1_crf"] == (39 if grain_trial else 38.25)
     assert result["recipe"]["quality_first_native720_h264_ref26_60"] is True
     assert not result["recipe"].get("quality_first_native720_h264_ref26")
     assert result["budget_seconds"] == 540
@@ -3435,10 +3453,17 @@ async def test_quality_first_native720_h264_ref26_60_preserves_stage_and_full_ga
     assert len(candidates) == count == scout.await_count == full_scout.await_count
     assert sum(name == "source.mkv" for name, _ in launched) == count
     for argv in candidates:
-        assert argv[argv.index("-preset") + 1] == "3"
-        assert argv[argv.index("-svtav1-params") + 1] == "crf=38.25:lp=1:lookahead=8:hierarchical-levels=2:tune=1:qp-scale-compress-strength=3:tf-strength=0"
+        assert argv[argv.index("-preset") + 1] == ("4" if grain_trial else "3")
+        params = argv[argv.index("-svtav1-params") + 1]
+        if grain_trial:
+            assert params == ("crf=39:lp=1:lookahead=8:hierarchical-levels=2:tune=0:"
+                              "qp-scale-compress-strength=3:tf-strength=0:film-grain=4:film-grain-denoise=0")
+        else:
+            assert params == "crf=38.25:lp=1:lookahead=8:hierarchical-levels=2:tune=1:qp-scale-compress-strength=3:tf-strength=0"
     assert all(not row["direct_source"] for row in result["findings"])
-    assert "Native 720p BT.709 trial requires" in preview.format_av1_adaptive_preview(result)
+    report = preview.format_av1_adaptive_preview(result)
+    assert "Native 720p BT.709 trial requires" in report
+    assert ("film grain 4, denoise off" in report) is grain_trial
     assert not list(workspace.iterdir())
 
 
@@ -3735,3 +3760,33 @@ async def test_quality_first_h264_ref28_60_filtered_retry_is_single_bounded_reci
         assert len(candidate_crfs) == (2 if fault == "later_quality" else 1)
         assert report["budget_seconds"] == 420 and 600 not in budgets
         assert "discarded_quality_retry" not in report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("quality_first", "reference_crf"), [(False, 26), (True, 28)])
+async def test_grain_trial_wrong_reference_or_mode_never_probes(tmp_path, quality_first, reference_crf):
+    runner = AsyncMock()
+    probe = AsyncMock()
+    report = await preview.run_av1_adaptive_preview(
+        tmp_path / "unused", tmp_path / "work", runner=runner, probe_profile=probe,
+        quality_first=quality_first, reference_crf=reference_crf, grain_trial=True,
+    )
+    assert report["status"] == "inconclusive" and report["reason"] == "grain_trial_scope"
+    runner.assert_not_awaited()
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_grain_trial_wrong_source_never_encodes(monkeypatch, tmp_path):
+    path = tmp_path / "input.mkv"
+    path.write_bytes(b"neutral")
+    source = _native720_hevc8_integer30()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    runner = AsyncMock()
+    report = await preview.run_av1_adaptive_preview(
+        path, tmp_path / "work", runner=runner, probe_profile=AsyncMock(return_value=source),
+        quality_first=True, reference_crf=26, grain_trial=True,
+    )
+    assert report["status"] == "inconclusive" and report["reason"] == "grain_trial_scope"
+    assert report["recipe"] is None and not report["findings"]
+    runner.assert_not_awaited()

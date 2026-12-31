@@ -688,6 +688,8 @@ tbody tr:hover{background:var(--row-hover)}
 .queue-quick-filters [aria-pressed="true"]{color:var(--ink);border-color:var(--accent);background:var(--surface-hover)}
 .template-preview{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);margin:0}
 @media (max-width: 899px){
- .queue-quick-filters button,.workflow-profile-tools button,.setting-row textarea,
- .setting-row .cell-actions button,.studio-grid input,.studio-grid select,.studio-grid textarea{min-height:44px}
+ .queue-quick-filters button,.workflow-profile-tools button,.setting-ctrl input,
+ .setting-ctrl select,.setting-ctrl textarea,.setting-row .cell-actions button,
+ .studio-grid input,.studio-grid select,.studio-grid textarea{min-height:44px}
+ .setting-ctrl input[type="checkbox"],.studio-grid input[type="checkbox"]{min-width:44px}
 }

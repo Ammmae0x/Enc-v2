@@ -126,8 +126,7 @@ def direct_source_shape(profile, fps):
             (1280, 720), "hevc", "yuv420p", 30):
         # Exact native HEVC8 source/witness metadata from the measured
         # integer30 direct quick and full preview comparison.
-        return measured_stage_metadata(profile, "left", dims=(1280, 720),
-                                       codec="hevc", pix_fmt="yuv420p")
+        return measured_native720_hevc8_metadata(profile)
     if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) not in (
         ((1280, 720), "hevc", "yuv420p10le", 24),
         ((854, 480), "hevc", "yuv420p10le", 24),
@@ -142,7 +141,8 @@ def direct_source_shape(profile, fps):
             and streams[0].get("sample_aspect_ratio") == "1:1")
 
 
-def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt="yuv420p10le"):
+def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt="yuv420p10le",
+                            color_tags=(None, None, None)):
     """Strict measured metadata, including the primary raw stream."""
     if not _profile_stream_consistent(profile):
         return False
@@ -160,7 +160,20 @@ def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt
             and stream.get("sample_aspect_ratio") == ("405:406" if dims == (406, 720) else "1:1")
             and stream.get("color_range") == "tv"
             and stream.get("chroma_location") == chroma
-            and all(stream.get(k) is None for k in ("color_space", "color_transfer", "color_primaries")))
+            and tuple(stream.get(k) for k in ("color_space", "color_transfer", "color_primaries")) == color_tags)
+
+
+def measured_native720_hevc8_metadata(profile):
+    """Measured direct native HEVC8 scope; absent tags or complete SDR BT.709 only."""
+    if measured_stage_metadata(profile, "left", dims=(1280, 720), codec="hevc", pix_fmt="yuv420p"):
+        return True
+    # Do not relax the default stage metadata policy or admit partial tags.
+    # An actual decoded witness may omit flattened color fields; explicit
+    # flattened contradictions must still reject.
+    return (measured_stage_metadata(profile, "left", dims=(1280, 720), codec="hevc",
+                                    pix_fmt="yuv420p", color_tags=("bt709",) * 3)
+            and all(profile.get(k) in (None, "bt709")
+                    for k in ("color_space", "color_transfer", "color_primaries")))
 
 
 def _verified_stage_profiles(source, reference, candidate, fps, cadence_rate):

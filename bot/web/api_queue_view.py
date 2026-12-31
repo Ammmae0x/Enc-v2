@@ -52,6 +52,7 @@ def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None)
     if not isinstance(meta, dict):
         meta = {}
     from bot.workers.uploaders.receipts import needs_reconciliation
+
     from .queue_bulk import is_hdr_queue_item
 
     return {

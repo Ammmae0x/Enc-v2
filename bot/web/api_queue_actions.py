@@ -344,11 +344,15 @@ def configure_maps(meta, data):
 
 
 async def configure(data):
+    from bot.utils.intel_settings import (
+        JOB_PRESENTATION_KEYS,
+        validate,
+        validate_delivery_chat,
+    )
     from bot.utils.queue_utils import QueueSnapshot
     from bot.utils.target_size import parse_target_size_spec
-    from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, validate, validate_delivery_chat
-    from bot.workers.uploaders.receipts import has_receipt_state
     from bot.workers.auto.transcode_ladder import parse_ladder_heights
+    from bot.workers.uploaders.receipts import has_receipt_state
 
     async with facade.queue_lock:
         key = facade.pending_key(data.get("id", data.get("job_id")), data.get("revision"))

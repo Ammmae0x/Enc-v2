@@ -15,7 +15,7 @@ from bot.utils.queue_utils import get_protected_qids
 _MAX_REVIEW_JOBS = 5000
 
 
-_HDR_NAME = re.compile(r"(?<![a-z0-9])(?:hdr(?:10\+?)?|hlg|dolby[ ._-]?vision)(?![a-z0-9])", re.I)
+_HDR_NAME = re.compile(r"(?<![a-z0-9])(?:hdr(?:10\+?)?|hlg|dolby[ ._-]?vision)(?![a-z0-9])", re.IGNORECASE)
 
 
 def is_hdr_queue_item(entry, meta):

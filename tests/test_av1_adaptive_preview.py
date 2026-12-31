@@ -38,6 +38,26 @@ def test_preview_only_measured_families(changes, expected):
     assert (None if recipe is None else recipe["av1_crf"]) == expected
 
 
+@pytest.mark.parametrize("raw", [
+    {"width": 1920}, {"codec_name": "h264"}, {"pix_fmt": "yuv420p"},
+    {"bits_per_raw_sample": "8"}, {"color_transfer": "arib-std-b67"},
+    {"side_data_list": [{"rotation": 90}]}, {"disposition": {"attached_pic": 1}},
+    {"interlaced": True},
+])
+def test_preview_rejects_explicit_raw_source_conflicts(raw):
+    assert preview.preview_recipe(profile(video_streams=[raw])) is None
+
+
+def test_preview_shape_projection_keeps_consistent_actual_hd_dimensions():
+    raw = {"width": 1920, "height": 1080, "codec_name": "h264", "pix_fmt": "yuv420p",
+           "bits_per_raw_sample": "8", "field_order": "progressive", "sample_aspect_ratio": "1:1"}
+    source = profile(width=1920, height=1080, vcodec="h264", pix_fmt="yuv420p", fps=30,
+                     video_streams=[raw])
+    recipe = preview.preview_recipe(source)
+    assert recipe is not None and recipe["prefiltered"]
+    assert preview.preview_recipe(dict(source, video_streams=[dict(raw, width=1280)])) is None
+
+
 @pytest.mark.parametrize("duration", [0, 8, float("nan"), float("inf"), None])
 def test_invalid_span(duration):
     assert preview.preview_offsets(duration) == []

@@ -118,6 +118,36 @@ class TestTrialPolicy(unittest.TestCase):
             for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE, TRIAL_CADENCE_TEMPLATE):
                 self.assertTrue(source_qualifies(source, template))
 
+    def test_optional_av1_retry_rejects_conflicting_selected_source_metadata(self):
+        cmd = shlex.split(
+            "ffmpeg -threads 2 -i in.mkv -vf "
+            "\"scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4\" "
+            "-filter_threads 2 -c:v libsvtav1 -preset 9 -crf 38 -pix_fmt yuv420p10le "
+            "-threads 2 -svtav1-params lp=1:lookahead=8 -map 0:V:0 out.mkv"
+        )
+        memory = {"source": "cgroup_v2", "explicit_limit": True, "stat_complete": True,
+                  "effective_limit_bytes": 1024**3, "available_bytes": 600 * 1024**2}
+        raw = {"width": 1920, "height": 1080, "codec_name": "h264", "pix_fmt": "yuv420p",
+               "r_frame_rate": "30/1", "avg_frame_rate": "30/1", "field_order": "progressive"}
+        for change in (
+            {"width": 3840, "height": 2160}, {"codec_name": "hevc"},
+            {"pix_fmt": "yuv420p10le"}, {"bits_per_raw_sample": "10"},
+            {"r_frame_rate": "60/1"}, {"avg_frame_rate": "60/1"},
+            {"disposition": {"attached_pic": 1}},
+        ):
+            with self.subTest(change=change):
+                source = dict(HD, video_streams=[dict(raw, **change)])
+                # The optional gate must not change foreground admission behavior.
+                assert measured_scaled_av1_floor(cmd, source) == 512 * 1024**2
+                for auto in (True, False):
+                    chosen, reason = optional_av1_retry_command(cmd, source, memory, auto_tune=auto)
+                    assert chosen is None and "conflicting source metadata" in reason
+                larger = dict(memory, effective_limit_bytes=2 * 1024**3)
+                assert optional_av1_retry_command(cmd, source, larger, auto_tune=True) == (cmd, None)
+        for source in (HD, dict(HD, video_streams=[raw]),
+                       dict(HD, video_streams=[{"avg_frame_rate": "0/0"}])):
+            assert optional_av1_retry_command(cmd, source, memory, auto_tune=True) == (cmd, None)
+
     def test_known_anamorphic_pixels_do_not_admit_square_pixel_trial(self):
         base = dict(HD, r_frame_rate="30/1", avg_frame_rate="30/1",
                     format={"format_name": "matroska,webm"})

@@ -22,3 +22,50 @@ Worst local candidate-minus-reference 30-frame averages (each of 60 windows):
 | P8-Q44-T4-QPC0 | +0.098981 | +0.000272 | +3.037602 | +3.229512 | +3.142769 |
 
 CRF42 is the lowest tested passing choice and has the strongest worst-window VMAF margin among these higher CRFs. CRF43/44 also pass on this one fixture. The separate 720×1280 motion source failed strict metrics at the lower CRF41 and must not be generalized. Any additional proposal must remain report-only and prove the actual full preview/verified stage on a longer input. No output codec activation.
+
+## Actual experimental long-input report path
+
+An independent 600-second neutral 720×1280 integer30 H.2648 source with the same distinct pattern recipe but longer contrast/noise interval 120–470s. Exact primary metadata, verified zero origin and 406×720/SAR405:406 lossless stage. The experimental entrypoint admits only full preview with actual visual span ≥600s; quick/short/fractional/25fps and nonzero/missing origin remain unmatched. The actual stage/codec validation, source identity, admission, size/speed, PSNR, full quality and overhead gates remain unchanged. Each research proposal is run separately, not as an automatic retry.
+
+| Candidate | Actual elapsed | Result | Sample count | Net projection |
+|---|---:|---|---:|---:|
+| P8/Q42 | 27.980s | `full_sample_evidence` / `sample_only` | 3 | +36.176s |
+
+![Actual verified 600-second portrait preview](av1-portrait720-long-preview.svg)
+
+P8/Q42 is the first measured actual positive proposal in this exact family. No result from another recipe is combined.
+
+| Offset | Reference B | Candidate B | Reference seconds | Candidate seconds | Full gate |
+|---:|---:|---:|---:|---:|---|
+| 300 | 28,777 | 26,310 | 1.808 | 1.191 | PASS; 0 weak |
+| 90 | 29,051 | 28,255 | 1.534 | 1.101 | PASS; 0 weak |
+| 510 | 29,441 | 28,297 | 1.512 | 1.084 | PASS; 0 weak |
+
+Worst one-second metric deltas in each final window:
+
+| Offset | VMAF | SSIM | Y | Cb | Cr |
+|---:|---:|---:|---:|---:|---:|
+| 300 | +0.859617 | +0.000494 | +5.005040 | +4.823069 | +4.683211 |
+| 90 | +0.709164 | +0.000307 | +4.506386 | +4.439338 | +4.155734 |
+| 510 | +0.682419 | +0.000291 | +4.559514 | +4.475662 | +4.519854 |
+
+All three final stage/source/output timestamp and geometry witnesses passed; scratch cleaned. Controlled stage metadata and full/long scope tests passed locally. The initial full-file motion screens remain counterexamples; no global preset change or production admission.
+
+## Separate 30-second motion refinement screen
+
+Same deterministic 30s motion source recipe as the earlier Tune1 screen; independently regenerated container. Contemporaneous x265 reference: 16.422s, 1,504,094 bytes, process peak 205,576 KiB. The QPC/tune refinement tests retain the complete per-frame strict gate; do not generalize from this shorter source.
+
+| Candidate | Wall | Size Δ | Speed gain | Weak | Negative windows | Verdict |
+|---|---:|---:|---:|---:|---|---|
+| P8-Q36-T4-QPC2 | 16.855s | +4.57% | -2.64% | 59 | none | Reject |
+| P8-Q35-T4-QPC3 | 16.529s | +3.17% | -0.65% | 55 | none | Reject |
+| P7-Q36-T4-QPC2 | 22.479s | -7.68% | -36.88% | 42 | none | Reject |
+| P7-Q34.75-T1-QPC2 | 17.774s | -0.40% | -8.23% | 3 | float_ssim 1 | Reject |
+| P7-Q34.5-T1-QPC2 | 17.238s | +2.26% | -4.97% | 2 | none | Reject |
+| P7-Q34.5-T1-QPC3 | 16.294s | -5.91% | +0.78% | 4 | float_ssim 4 | Reject |
+
+This is a separate motion screening matrix, not evidence that the distinct-source CRF setting is suitable on motion. Candidate selection and preview gating remain source-specific.
+
+### Independent repeated-motion long input: rejection retained
+
+A neutral 60s `testsrc2` 720×1280 H.2648 motion fixture was stream-copied ten times to exact 600s (repeated fixture, not a separate full-length corpus). The same experimental verified full/long P8/Q42 path produced the first 300s sample at 200,617 → 154,490 bytes and 2.166 → 1.832s, but the actual shared scout rejected local chroma (worst Cr PSNR −0.178 dB, Y +0.475/Cb +0.688). It stopped at `local_psnr` after 6.610s, no full quality metric invocation or later window. Exact sampled stage/source verification and scratch cleanup completed. The positive distinct input therefore does not circumvent the per-source rejection gate on motion.

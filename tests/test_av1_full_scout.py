@@ -156,6 +156,8 @@ def test_identical_full_fidelity_has_no_tail_diagnostics():
 @pytest.mark.parametrize(("metric", "value"), [
     ("vmaf", -0.001), ("vmaf", 100.001), ("vmaf", 500.0),
     ("psnr_y", -0.001), ("psnr_cb", -1.0), ("psnr_cr", -50.0),
+    ("psnr_y", 72.001), ("psnr_cb", 100.0), ("psnr_cr", 500.0),
+    ("float_ssim", 1.001), ("float_ssim", -1.001), ("float_ssim", 500.0),
 ])
 @pytest.mark.parametrize("side", ["reference", "candidate"])
 def test_impossible_metric_value_cannot_qualify_quality(metric, value, side):
@@ -244,3 +246,12 @@ def test_invalid_band_metric_is_inconclusive(value):
 def test_inconsistent_source_banding_is_inconclusive():
     with pytest.raises(ValueError, match="Mismatched original-source banding"):
         full_scout_decision(_banding_stats(), _banding_stats(source=1.1), 24, banding=True)
+
+
+@pytest.mark.parametrize("ssim", [-1.0, 0.0, 1.0])
+def test_dimensionless_ssim_and_10bit_psnr_endpoints_remain_valid(ssim):
+    payload = json.loads(stats())
+    for frame in payload["frames"]:
+        frame["metrics"].update(float_ssim=ssim, psnr_y=72.0, psnr_cb=72.0, psnr_cr=72.0)
+    text = json.dumps(payload)
+    assert full_scout_decision(text, text, 24)["status"] == "full_sample_passed"

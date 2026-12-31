@@ -319,6 +319,7 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     start = time.monotonic()
     rc, stdout, stderr = await run_watched_probe(
         operation, memory=memory, read_memory=read_container_memory, stage="av1_adaptive_preview",
+        strict_av1_cgroup=is_small_av1_cgroup(memory),
     )
     if rc or not isinstance(stderr, str) or ((argv[0] == "ffprobe" or strict_stderr) and stderr.strip()):
         raise RuntimeError("Adaptive AV1 preview media tool failed")
@@ -830,4 +831,5 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
+
 

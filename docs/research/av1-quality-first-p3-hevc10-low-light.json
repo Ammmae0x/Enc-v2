@@ -1,0 +1,384 @@
+{
+  "rows": [
+    {
+      "fixture": "independent 10-bit HEVC low-light radial gradient holdout, moving text, fine grid and grain; original scale-only fidelity target",
+      "source_sha256": "adc9c977f5dc3e6dc085bb1b7b6767c629fab103c953d4063fcc7a8c0f7514cb",
+      "source_signature": [
+        720,
+        "44bdebb573ed29baf44b16e70d7ce4faad3a17adfc6da68b67cc131c2fb979ca"
+      ],
+      "duration": 24,
+      "fps": 30,
+      "recipe": "x265-Q26-standard",
+      "filter": "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+      "bytes": 189991,
+      "exact_pts": true,
+      "geometry": [
+        1280,
+        720,
+        "1:1",
+        "yuv420p10le"
+      ],
+      "signature": [
+        720,
+        "e34cb9d29f4f2c83220ec10e64d66da2abdd8dfd4ca78bf59ac1658f3b6c26f9"
+      ],
+      "means": {
+        "vmaf": 94.511975,
+        "float_ssim": 0.998576,
+        "psnr_y": 50.389977,
+        "psnr_cb": 53.18989,
+        "psnr_cr": 53.022397,
+        "cambi": 3.602169,
+        "cambi_source": 0.752025,
+        "cambi_full_reference": 2.850144
+      },
+      "frame": 360,
+      "seconds": 72.843,
+      "peak_kib": 417008,
+      "cpu_seconds": 138.535
+    },
+    {
+      "fixture": "independent 10-bit HEVC low-light radial gradient holdout, moving text, fine grid and grain; original scale-only fidelity target",
+      "source_sha256": "7558a4977e8e06faeccc476cab7ed2f91de1fc1a06b15f2ab0f72496736659e8",
+      "source_signature": [
+        720,
+        "44bdebb573ed29baf44b16e70d7ce4faad3a17adfc6da68b67cc131c2fb979ca"
+      ],
+      "duration": 24,
+      "fps": 30,
+      "recipe": "AV1-P4-Q28-T1-QPC3-h4-mild",
+      "filter": "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=0.6:0.6:2:2",
+      "bytes": 204821,
+      "exact_pts": true,
+      "geometry": [
+        1280,
+        720,
+        "1:1",
+        "yuv420p10le"
+      ],
+      "signature": [
+        720,
+        "47ff151f47268557fd012abb2e924e181c770ded60ac0418bf1bff3aaea310ad"
+      ],
+      "means": {
+        "vmaf": 95.555434,
+        "float_ssim": 0.999183,
+        "psnr_y": 53.231628,
+        "psnr_cb": 56.426048,
+        "psnr_cr": 55.356912,
+        "cambi": 3.332877,
+        "cambi_source": 0.752025,
+        "cambi_full_reference": 2.580852
+      },
+      "frame": 360,
+      "seconds": 61.144,
+      "peak_kib": 377340,
+      "cpu_seconds": 75.725,
+      "governed_params": "crf=28:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+      "filter_threads": "1",
+      "comparisons": {
+        "x265-Q26-standard": {
+          "banding": {
+            "cambi": {
+              "mean_delta": -0.2692915138888889,
+              "worst_1s_delta": 0.09516603333333333
+            },
+            "cambi_full_reference": {
+              "mean_delta": -0.2692915430555555,
+              "worst_1s_delta": 0.09516603333333332
+            }
+          },
+          "worst": {
+            "vmaf": -0.17156306666666693,
+            "float_ssim": 0.0005289333333333295,
+            "psnr_y": 2.3816471666666668,
+            "psnr_cb": 1.0441080666666664,
+            "psnr_cr": 1.1000556666666663
+          },
+          "negative_windows": {
+            "vmaf": 1,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 2,
+          "weak_vmaf_frames": [
+            {
+              "frame": 455,
+              "seconds": 15.166666666666666,
+              "delta": -2.0528929999999974
+            },
+            {
+              "frame": 545,
+              "seconds": 18.166666666666668,
+              "delta": -2.771458999999993
+            }
+          ],
+          "worst_window_offsets": {
+            "vmaf": 15,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "negative_window_offsets": {
+            "vmaf": [
+              15
+            ],
+            "float_ssim": [],
+            "psnr_y": [],
+            "psnr_cb": [],
+            "psnr_cr": []
+          },
+          "size_delta": 7.805632898400461,
+          "speed_delta": 14.183859649122809,
+          "strict_quality_size": false,
+          "mean_delta": {
+            "vmaf": 1.0434595430555558,
+            "float_ssim": 0.000607195833333334,
+            "psnr_y": 2.8416512194444445,
+            "psnr_cb": 3.236157940277778,
+            "psnr_cr": 2.3345153388888886
+          },
+          "worst_frame_visual": {
+            "frame": 545,
+            "delta": -2.771458999999993,
+            "source": "AV1-P4-Q28-T1-QPC3-h4-mild-x265-Q26-standard-frame545-source.png",
+            "reference": "AV1-P4-Q28-T1-QPC3-h4-mild-x265-Q26-standard-frame545-reference.png",
+            "candidate": "AV1-P4-Q28-T1-QPC3-h4-mild-x265-Q26-standard-frame545-candidate.png"
+          },
+          "strict_plus_banding": false
+        }
+      }
+    },
+    {
+      "fixture": "independent 10-bit HEVC low-light radial gradient holdout, moving text, fine grid and grain; original scale-only fidelity target",
+      "source_sha256": "7558a4977e8e06faeccc476cab7ed2f91de1fc1a06b15f2ab0f72496736659e8",
+      "source_signature": [
+        720,
+        "44bdebb573ed29baf44b16e70d7ce4faad3a17adfc6da68b67cc131c2fb979ca"
+      ],
+      "duration": 24,
+      "fps": 30,
+      "recipe": "AV1-P4-Q27-T1-QPC3-h4-mild",
+      "filter": "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=0.6:0.6:2:2",
+      "bytes": 222460,
+      "exact_pts": true,
+      "geometry": [
+        1280,
+        720,
+        "1:1",
+        "yuv420p10le"
+      ],
+      "signature": [
+        720,
+        "c7802d9fd1ec3f8875607a6c01e77823274f9050dba73d5c5c4365675f4f0278"
+      ],
+      "means": {
+        "vmaf": 95.685203,
+        "float_ssim": 0.999203,
+        "psnr_y": 53.377109,
+        "psnr_cb": 56.466088,
+        "psnr_cr": 55.388069,
+        "cambi": 3.260917,
+        "cambi_source": 0.752025,
+        "cambi_full_reference": 2.508892
+      },
+      "frame": 360,
+      "seconds": 59.788,
+      "peak_kib": 377120,
+      "cpu_seconds": 74.934,
+      "governed_params": "crf=27:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+      "filter_threads": "1",
+      "comparisons": {
+        "x265-Q26-standard": {
+          "banding": {
+            "cambi": {
+              "mean_delta": -0.34125195277777776,
+              "worst_1s_delta": 0.07286726666666662
+            },
+            "cambi_full_reference": {
+              "mean_delta": -0.3412519625,
+              "worst_1s_delta": 0.0728672333333334
+            }
+          },
+          "worst": {
+            "vmaf": -0.12936740000000052,
+            "float_ssim": 0.0005478666666666594,
+            "psnr_y": 2.4540585333333333,
+            "psnr_cb": 1.0595223000000003,
+            "psnr_cr": 1.0890392333333332
+          },
+          "negative_windows": {
+            "vmaf": 1,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 1,
+          "weak_vmaf_frames": [
+            {
+              "frame": 45,
+              "seconds": 1.5,
+              "delta": -2.260967000000008
+            }
+          ],
+          "worst_window_offsets": {
+            "vmaf": 15,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "negative_window_offsets": {
+            "vmaf": [
+              15
+            ],
+            "float_ssim": [],
+            "psnr_y": [],
+            "psnr_cb": [],
+            "psnr_cr": []
+          },
+          "size_delta": 17.089756883220787,
+          "speed_delta": 16.08701754385965,
+          "strict_quality_size": false,
+          "mean_delta": {
+            "vmaf": 1.1732282416666668,
+            "float_ssim": 0.0006269736111111121,
+            "psnr_y": 2.9871319222222223,
+            "psnr_cb": 3.276198104166667,
+            "psnr_cr": 2.365671733333333
+          },
+          "worst_frame_visual": {
+            "frame": 45,
+            "delta": -2.260967000000008,
+            "source": "AV1-P4-Q27-T1-QPC3-h4-mild-x265-Q26-standard-frame45-source.png",
+            "reference": "AV1-P4-Q27-T1-QPC3-h4-mild-x265-Q26-standard-frame45-reference.png",
+            "candidate": "AV1-P4-Q27-T1-QPC3-h4-mild-x265-Q26-standard-frame45-candidate.png"
+          },
+          "strict_plus_banding": false
+        }
+      }
+    },
+    {
+      "fixture": "independent 10-bit HEVC low-light radial gradient holdout, moving text, fine grid and grain; original scale-only fidelity target",
+      "source_sha256": "adc9c977f5dc3e6dc085bb1b7b6767c629fab103c953d4063fcc7a8c0f7514cb",
+      "source_signature": [
+        720,
+        "44bdebb573ed29baf44b16e70d7ce4faad3a17adfc6da68b67cc131c2fb979ca"
+      ],
+      "duration": 24,
+      "fps": 30,
+      "recipe": "AV1-P3-Q29-T1-QPC3-h4-mild",
+      "filter": "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=0.6:0.6:2:2",
+      "bytes": 199338,
+      "exact_pts": true,
+      "geometry": [
+        1280,
+        720,
+        "1:1",
+        "yuv420p10le"
+      ],
+      "signature": [
+        720,
+        "9559e12d905531cc9894180998649c902ac8f8e0bb69357b7027057323a39523"
+      ],
+      "means": {
+        "vmaf": 95.902872,
+        "float_ssim": 0.999214,
+        "psnr_y": 53.323709,
+        "psnr_cb": 56.47739,
+        "psnr_cr": 55.391264,
+        "cambi": 3.251326,
+        "cambi_source": 0.752025,
+        "cambi_full_reference": 2.499302
+      },
+      "frame": 360,
+      "seconds": 118.624,
+      "peak_kib": 379468,
+      "cpu_seconds": 133.368,
+      "governed_params": "crf=29:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:lp=1:lookahead=8",
+      "filter_threads": "1",
+      "comparisons": {
+        "x265-Q26-standard": {
+          "banding": {
+            "cambi": {
+              "mean_delta": -0.3508423944444444,
+              "worst_1s_delta": -0.00892023333333336
+            },
+            "cambi_full_reference": {
+              "mean_delta": -0.35084240972222225,
+              "worst_1s_delta": -0.008920433333333285
+            }
+          },
+          "worst": {
+            "vmaf": 0.1643298999999999,
+            "float_ssim": 0.000545566666666671,
+            "psnr_y": 2.366779966666667,
+            "psnr_cb": 1.0111164666666665,
+            "psnr_cr": 1.0786165999999995
+          },
+          "negative_windows": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 0,
+          "weak_vmaf_frames": [],
+          "worst_window_offsets": {
+            "vmaf": 15,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "negative_window_offsets": {
+            "vmaf": [],
+            "float_ssim": [],
+            "psnr_y": [],
+            "psnr_cb": [],
+            "psnr_cr": []
+          },
+          "size_delta": 4.919706722950035,
+          "speed_delta": -62.848866740798684,
+          "strict_quality_size": false,
+          "mean_delta": {
+            "vmaf": 1.3908974277777781,
+            "float_ssim": 0.0006381041666666667,
+            "psnr_y": 2.9337317347222225,
+            "psnr_cb": 3.287499995833333,
+            "psnr_cr": 2.368867013888889
+          },
+          "strict_plus_banding": false
+        }
+      }
+    }
+  ],
+  "exact_repeated_source_and_reference": true,
+  "prior_source_signature": [
+    720,
+    "44bdebb573ed29baf44b16e70d7ce4faad3a17adfc6da68b67cc131c2fb979ca"
+  ],
+  "crops": [
+    [
+      24,
+      54,
+      274,
+      175
+    ],
+    [
+      265,
+      220,
+      515,
+      341
+    ]
+  ],
+  "frame": 360,
+  "strict_plus_banding_passes": 0,
+  "original_quality_size_passes": 0
+}

@@ -25,7 +25,7 @@ from bot.utils.os_utils import (
     prepare_thumbnail,
     s_remove,
 )
-from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.tg_gate import FLOOD_WAIT_EXCEPTIONS, normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
 from bot.web.progress import TransferSlot, finish_transfer, transfer
@@ -174,6 +174,7 @@ class Uploader:
         self._progress_editing = False
         self.upload_error = None
         self.upload_retryable = True
+        self.receipt_unconfirmed = False
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
         self.part_label = None
         self.content_category: str | None = None
@@ -203,6 +204,7 @@ class Uploader:
         try:
             self.upload_error = None
             self.upload_retryable = True
+            self.receipt_unconfirmed = False
             eff_part_label = part_label or self.part_label
             caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
             parse_kw = (
@@ -253,6 +255,8 @@ class Uploader:
                 if eff_part_label
                 else f"**{conf.CAP_DECO} Uploading…**"
             )
+            unquoted = False
+            reply_kw = _extract_reply_params(reply)
             try:
                 final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb)
                 while curr_attempt <= max_retries:
@@ -270,7 +274,7 @@ class Uploader:
                                 pass
                         self.time = u_start = time.time()
                         async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
-                            if message is not None and hasattr(message, "reply_document"):
+                            if not unquoted and message is not None and hasattr(message, "reply_document"):
                                 s = await message.reply_document(
                                     document=filepath,
                                     thumb=final_thumb,
@@ -287,7 +291,6 @@ class Uploader:
                                     **parse_kw,
                                 )
                             else:
-                                reply_kw = _extract_reply_params(reply)
                                 s = await pyro.send_document(
                                     chat_id=from_user_id,
                                     document=filepath,
@@ -315,32 +318,11 @@ class Uploader:
                             pass
                         return s
                     except pyro_errors.BadRequest as exc:
-                        if _is_reply_id_invalid_error(exc):
-                            LOGS.warning(
-                                f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_document."
-                            )
-                            try:
-                                async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
-                                    s = await pyro.send_document(
-                                        chat_id=from_user_id,
-                                        document=filepath,
-                                        thumb=final_thumb,
-                                        caption=caption,
-                                        progress=self.progress_for_pyrogram,
-                                        progress_args=(
-                                            pyro,
-                                            ud_title,
-                                            reply,
-                                            u_start,
-                                            fm,
-                                            dashboard_slot,
-                                        ),
-                                        **parse_kw,
-                                    )
-                                decode(self.id, pop=True)
-                                return s
-                            except Exception as fallback_exc:
-                                exc = fallback_exc
+                        if not unquoted and _is_reply_id_invalid_error(exc):
+                            LOGS.warning("[uploader] Reply parent invalid. Sending document without a reply.")
+                            unquoted = True
+                            reply_kw = {}
+                            continue
                         self.upload_retryable = not isinstance(exc, pyro_errors.BadRequest)
                         self.upload_error = (
                             f"Telegram BadRequest: {exc}"
@@ -352,6 +334,7 @@ class Uploader:
                         return None
 
                     except transfer_watchdog.MissingReceipt:
+                        self.receipt_unconfirmed = True
                         self.upload_error = "Telegram upload receipt unavailable"
                         self.upload_retryable = False
                         return None
@@ -362,7 +345,7 @@ class Uploader:
                         self.upload_error = "Telegram upload stalled"
                         self.upload_retryable = True
                         return None
-                    except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                    except FLOOD_WAIT_EXCEPTIONS as e:
                         if self.is_cancelled:
                             self.upload_error = "Upload was cancelled"
                             self.upload_retryable = False
@@ -432,6 +415,9 @@ class Uploader:
         if self.dashboard_progress.closed:
             self.dashboard_progress = TransferSlot()
         dashboard_slot = self.dashboard_progress
+        self.receipt_unconfirmed = False
+        unquoted = False
+        reply_kw = _extract_reply_params(reply)
         eff_part_label = part_label or self.part_label
         caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
         parse_kw = (
@@ -495,7 +481,7 @@ class Uploader:
                             pass
                     self.time = u_start = time.time()
                     async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
-                        if message is not None and hasattr(message, "reply_video"):
+                        if not unquoted and message is not None and hasattr(message, "reply_video"):
                             s = await _call_send_video(
                                 message.reply_video,
                                 video_cover_path=hd_cover,
@@ -519,7 +505,6 @@ class Uploader:
                                 **parse_kw,
                             )
                         else:
-                            reply_kw = _extract_reply_params(reply)
                             s = await _call_send_video(
                                 pyro.send_video,
                                 video_cover_path=hd_cover,
@@ -554,46 +539,11 @@ class Uploader:
                         pass
                     return s
                 except pyro_errors.BadRequest as exc:
-                    if _is_reply_id_invalid_error(exc):
-                        LOGS.warning(
-                            f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_video."
-                        )
-                        try:
-                            async with tg_gate.media_upload_slot(), transfer_watchdog.watch(uploading=True):
-                                s = await _call_send_video(
-                                    pyro.send_video,
-                                    video_cover_path=hd_cover,
-                                    chat_id=from_user_id,
-                                    video=filepath,
-                                    thumb=final_thumb,
-                                    caption=caption,
-                                    duration=dur,
-                                    width=width,
-                                    height=height,
-                                    has_spoiler=spoiler_flag,
-                                    supports_streaming=True,
-                                    progress=self.progress_for_pyrogram,
-                                    progress_args=(
-                                        pyro,
-                                        ud_title,
-                                        reply,
-                                        u_start,
-                                        fm,
-                                        dashboard_slot,
-                                    ),
-                                    **parse_kw,
-                                )
-                            decode(self.id, pop=True)
-                            try:
-                                _fsize = await file_io(os.path.getsize, filepath) if await file_io(os.path.isfile, filepath) else 0
-                                tg_gate.media_gate.log_upload_complete(
-                                    os.path.basename(str(filepath)), _fsize, time.time() - u_start
-                                )
-                            except Exception:
-                                pass
-                            return s
-                        except Exception as fallback_exc:
-                            exc = fallback_exc
+                    if not unquoted and _is_reply_id_invalid_error(exc):
+                        LOGS.warning("[uploader] Reply parent invalid. Sending video without a reply.")
+                        unquoted = True
+                        reply_kw = {}
+                        continue
                     self.upload_retryable = not isinstance(exc, pyro_errors.BadRequest)
                     self.upload_error = (
                         f"Telegram BadRequest: {exc}"
@@ -604,6 +554,7 @@ class Uploader:
                     decode(self.id, pop=True)
                     return None
                 except transfer_watchdog.MissingReceipt:
+                    self.receipt_unconfirmed = True
                     self.upload_error = "Telegram upload receipt unavailable"
                     self.upload_retryable = False
                     return None
@@ -614,7 +565,7 @@ class Uploader:
                     self.upload_error = "Telegram upload stalled"
                     self.upload_retryable = True
                     return None
-                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                except FLOOD_WAIT_EXCEPTIONS as e:
                     if self.is_cancelled:
                         self.upload_error = "Upload was cancelled"
                         self.upload_retryable = False
@@ -751,7 +702,7 @@ class Uploader:
                         parse_mode="html",
                         disable_preview=True,
                     )
-                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                except FLOOD_WAIT_EXCEPTIONS as e:
                     wait_s = getattr(e, "value", None)
                     if wait_s is None:
                         wait_s = getattr(e, "seconds", 0)

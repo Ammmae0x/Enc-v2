@@ -513,6 +513,15 @@ def create_app(token=""):
             return web.json_response(await reviews.request(payload, actor, info.get("role","owner")))
         return web.json_response(await api.change(request.path, payload))
 
+    async def reconcile_delivery(request):
+        from bot.workers.uploaders.receipts import reconcile_for_owner
+
+        if request.get(ROLE) != "owner":
+            raise web.HTTPForbidden()
+        qid = request.match_info["qid"]
+        request[TARGET] = opaque(qid)
+        return web.json_response(await reconcile_for_owner(qid, await json_body(request), api.identity))
+
     async def restore(request):
         return web.json_response(await ops.restore_upload(request))
 
@@ -713,6 +722,7 @@ def create_app(token=""):
     app.router.add_get("/api/encode/preview", media.preview)
     app.router.add_get("/api/encode/compare", media.compare)
     app.router.add_post("/api/queue/upload_aux", api.intake.upload_aux)
+    app.router.add_post(r"/api/queue/{qid:[0-9a-f]{24}}/reconcile", reconcile_delivery)
     app.router.add_get("/healthz", health)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)

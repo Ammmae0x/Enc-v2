@@ -160,12 +160,12 @@ async def acquire(ctx: tc.TranscodeJob):
         job = (tc.get_next_processable_job(ctx.queue, claim=True)
                if tc._bot.quick_wins_first or tc._bot.series_grouping_enabled else tc.get_next_processable_job(ctx.queue))
         if job[0] is not None:
+            tc.einfo.queue_id = job[0]
             tc._stagger_retry_scope(job[0])
     if not job or not job[0]:
         await tc.asyncio.sleep(5)
         return
     ctx.queue_id, ctx.job_val = job
-    tc.einfo.queue_id = ctx.queue_id
     ctx.chat_id, msg_id = ctx.queue_id
     ctx.source_msg_id = tc.resolve_source_msg_id(msg_id)
     ctx.download = None
@@ -872,7 +872,7 @@ async def _hydrate_job_name_if_provisional(ctx: tc.TranscodeJob) -> str | None:
         if slot is not None:
             slot.display_name = hydrated
         if isinstance(ctx.job_val, list) and ctx.job_val:
-            ctx.job_val[0] = hydrated
+            ctx.job_val = [hydrated, *ctx.job_val[1:]]
         elif isinstance(ctx.job_val, tuple) and ctx.job_val:
             ctx.job_val = (hydrated, *ctx.job_val[1:])
         meta_updates["name_provisional"] = False
@@ -884,8 +884,11 @@ async def _hydrate_job_name_if_provisional(ctx: tc.TranscodeJob) -> str | None:
             qm_map = getattr(tc._bot, "queue_meta", None)
             if isinstance(q_map, dict) and ctx.queue_id in q_map:
                 before = QueueSnapshot()
-                if hydrated and isinstance(q_map[ctx.queue_id], list) and q_map[ctx.queue_id]:
-                    q_map[ctx.queue_id][0] = hydrated
+                entry = q_map[ctx.queue_id]
+                if hydrated and isinstance(entry, list) and entry:
+                    q_map[ctx.queue_id] = [hydrated, *entry[1:]]
+                elif hydrated and isinstance(entry, tuple) and entry:
+                    q_map[ctx.queue_id] = (hydrated, *entry[1:])
                 if isinstance(qm_map, dict):
                     merged = dict(qm_map.get(ctx.queue_id) or {})
                     for k, v in meta_updates.items():

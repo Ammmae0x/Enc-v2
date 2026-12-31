@@ -399,6 +399,7 @@ async def test_split_video_retry_resumes_at_part2_and_cleans_split_dir(tmp_path,
     monkeypatch.setattr(sample_utils, "TG_BOT_SPLIT_THRESHOLD_BYTES", 1000)
     monkeypatch.setattr(sample_utils, "split_file_for_telegram_limit", _fake_split)
     monkeypatch.setattr(coord_mod, "TelegramUploader", _FakeUploader)
+    monkeypatch.setattr(coord_mod.pyro, "get_messages", AsyncMock(return_value=msg_part1))
 
     try:
         # Attempt 1: Part 1 succeeds, Part 2 fails transiently -> split_dir retained for resume

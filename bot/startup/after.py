@@ -390,9 +390,6 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
             if job_timeline.is_enabled() and not (use_mongo and local_db_utils.is_store_unhydrated("job_timelines")):
                 flush_tasks.append(("job_timelines", asyncio.to_thread(job_timeline.flush)))
-            flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
-            if callable(flush_mirrors):
-                flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))
             results = await asyncio.gather(
                 *(coro for _, coro in flush_tasks), return_exceptions=True
             )
@@ -404,6 +401,13 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                         name,
                         res,
                     )
+            try:
+                if not await _db_utils.flush_mongo_mirrors(timeout=1.5):
+                    failed = True
+                    LOGS.error("[shutdown] CRITICAL: failed to flush MongoDB mirrors before exit")
+            except Exception:
+                failed = True
+                LOGS.exception("[shutdown] CRITICAL: error flushing MongoDB mirrors before exit")
             if failed:
                 _shutdown_flush_failed = True
                 _bot.shutdown_flush_failed = True
@@ -421,8 +425,15 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
     finally:
         from bot.utils.local_db_utils import close_local_db
 
+        async def close_settled_local_db():
+            from bot.utils.db_utils import wait_for_local_writes
+
+            await wait_for_local_writes()
+            await asyncio.to_thread(close_local_db)
+
         try:
-            await _wait_shutdown(asyncio.to_thread(close_local_db), deadline, 0.5)
+            remaining = deadline - asyncio.get_running_loop().time()
+            await _wait_shutdown(close_settled_local_db(), deadline, remaining)
         except (Exception, asyncio.CancelledError) as exc:
             LOGS.warning("Could not close local state: %s", exc)
 

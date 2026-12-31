@@ -4,7 +4,7 @@ import tempfile
 
 import aiofiles
 
-from pymongo import MongoClient, timeout
+from pymongo import MongoClient, ReadPreference, timeout
 from pymongo.errors import ConnectionFailure, ExecutionTimeout, PyMongoError
 
 from bot import *
@@ -314,14 +314,15 @@ def hydrate_mongo_queue(collection) -> bool:
         if delay:
             time.sleep(delay)
         try:
-            with timeout(5):
-                doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1))
-                # Legacy documents may omit fields for stores that were never written.
-                decoded = {
-                    name: decode_mongo_field(collection, name, raw, default=_UNSET, owner_id=bot_id)
-                    if (raw := (doc or {}).get(name)) is not None else {}
-                    for name in stores
-                }
+            with timeout(10):
+                doc = collection.find_one({"_id": bot_id}, dict.fromkeys(stores, 1)) or {}
+            # Legacy roots may omit never-written fields. An explicit null is malformed.
+            decoded = {
+                name: decode_mongo_field(
+                    collection, name, doc[name], default=_UNSET, owner_id=bot_id, network_timeout=25,
+                ) if name in doc else {}
+                for name in stores
+            }
             break
         except (ConnectionFailure, ExecutionTimeout):
             continue
@@ -376,7 +377,7 @@ if conf.DATABASE_URL:
         connectTimeoutMS=10000,
     )
     db = cluster[conf.DBNAME]
-    queuedb = db["queue"]
+    queuedb = db.get_collection("queue", read_preference=ReadPreference.PRIMARY)
     ffmpegdb = db["code"]
     filterdb = db["filter"]
     rssdb = db["rss"]

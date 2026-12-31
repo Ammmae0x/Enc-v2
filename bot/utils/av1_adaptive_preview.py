@@ -42,10 +42,15 @@ _NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS = 480
 _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS = 120
 _NATIVE720_H264_REF28_60_PREVIEW_TIMEOUT_SECONDS = 420
 _NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS = 90
+_NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS = 540
+_NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS = 120
 
 
 def _preview_budget_seconds(recipe, *, full, quality_first):
     """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720_h264_ref26_60") is True):
+        return _NATIVE720_H264_REF26_60_PREVIEW_TIMEOUT_SECONDS
     if (full is True and quality_first is True
             and recipe.get("quality_first_native720_h264_ref28_60") is True):
         return _NATIVE720_H264_REF28_60_PREVIEW_TIMEOUT_SECONDS
@@ -412,14 +417,24 @@ def _quality_first_native720_h264_ref28_60_qualified(profile, recipe, duration, 
     return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 28, fps=60)
 
 
+def _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, video_start):
+    return _quality_first_native720_h264_qualified(profile, recipe, duration, video_start, 26, fps=60)
+
+
 def _native720_h264_quality_trial(recipe):
-    return (recipe.get("quality_first_native720_h264_ref28_60") is True
+    return (recipe.get("quality_first_native720_h264_ref26_60") is True
+            or recipe.get("quality_first_native720_h264_ref28_60") is True
             or recipe.get("quality_first_native720_h264_ref28") is True
             or recipe.get("quality_first_native720_h264_ref26") is True)
 
 
 def _quality_first_native720_proposal(profile, recipe, duration, video_start):
     """Only propose a measured bounded native720 BT.709 report-only trial."""
+    if _quality_first_native720_h264_ref26_60_qualified(profile, recipe, duration, video_start):
+        # Opt-in integer 60fps quality-only trial; never a production preset.
+        return dict(recipe, av1_crf=38.25, av1_preset=3, av1_tune=1, av1_qpc=3,
+                    quality_first_native720=True, quality_first_native720_h264_ref26_60=True,
+                    av1_hierarchy=2, av1_tf_strength=0)
     if _quality_first_native720_h264_ref28_60_qualified(profile, recipe, duration, video_start):
         # Measured native integer 60fps only, not an active encoder choice.
         return dict(recipe, av1_crf=41, av1_preset=4, av1_tune=1, av1_qpc=3,
@@ -908,7 +923,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         # and about 75s at P2. Keep the default 30s limit and
                         # each slower trial bounded by its own full deadline.
                         candidate_options = {}
-                        if quality_first and recipe.get("quality_first_native720_h264_ref28_60") is True:
+                        if quality_first and recipe.get("quality_first_native720_h264_ref26_60") is True:
+                            candidate_options["timeout"] = _NATIVE720_H264_REF26_60_SAMPLE_TIMEOUT_SECONDS
+                        elif quality_first and recipe.get("quality_first_native720_h264_ref28_60") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF28_60_SAMPLE_TIMEOUT_SECONDS
                         elif quality_first and recipe.get("quality_first_native720_h264_ref26") is True:
                             candidate_options["timeout"] = _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS

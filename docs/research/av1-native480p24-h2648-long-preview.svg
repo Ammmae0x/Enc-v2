@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" role="img"><title>Native 480p24 H2648 actual full preview</title><rect width="1100" height="560" rx="18" fill="#0f172a"/><g font-family="DejaVu Sans,sans-serif">
+<text x="32" y="40" font-size="14" fill="#67e8f9" font-weight="700" text-anchor="start">ENC-V2 / AV1 / ACTUAL 600s INDEPENDENT FULL PREVIEWS</text>
+<text x="32" y="80" font-size="30" fill="#f8fafc" font-weight="700" text-anchor="start">Native 480p24 H.264: full-sample qualification</text>
+<text x="32" y="111" font-size="16" fill="#cbd5e1" font-weight="400" text-anchor="start">P7 / CRF32.5 / Tune1 / QPC2  ·  native SAR1:1  ·  x265 effective CRF26</text>
+<rect x="24" y="134" width="1052" height="45" rx="8" fill="#164e43"/>
+<text x="38" y="162" font-size="19" fill="#a7f3d0" font-weight="700" text-anchor="start">DISTINCT — all three full windows passed, zero weak frames</text>
+<text x="40" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="start">Time</text>
+<text x="240" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="middle">Reference / AV1</text>
+<text x="530" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="middle">Faster</text>
+<text x="665" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="middle">Smaller</text>
+<text x="810" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="middle">Worst VMAF</text>
+<text x="980" y="204" font-size="14" fill="#94a3b8" font-weight="700" text-anchor="middle">5 metrics</text>
+<rect x="24" y="216" width="1052" height="44" rx="8" fill="#172235"/>
+<text x="40" y="244" font-size="18" fill="#f8fafc" font-weight="700" text-anchor="start">90s</text>
+<text x="240" y="244" font-size="16" fill="#e2e8f0" font-weight="400" text-anchor="middle">32,515 / 26,057B</text>
+<rect x="483" y="223" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="530" y="244" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">37.15%</text>
+<rect x="618" y="223" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="665" y="244" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">19.86%</text>
+<text x="810" y="244" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">+0.127</text>
+<text x="980" y="244" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">PASS</text>
+<rect x="24" y="265" width="1052" height="44" rx="8" fill="#172235"/>
+<text x="40" y="293" font-size="18" fill="#f8fafc" font-weight="700" text-anchor="start">300s</text>
+<text x="240" y="293" font-size="16" fill="#e2e8f0" font-weight="400" text-anchor="middle">31,851 / 26,644B</text>
+<rect x="483" y="272" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="530" y="293" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">27.70%</text>
+<rect x="618" y="272" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="665" y="293" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">16.35%</text>
+<text x="810" y="293" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">+0.269</text>
+<text x="980" y="293" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">PASS</text>
+<rect x="24" y="314" width="1052" height="44" rx="8" fill="#172235"/>
+<text x="40" y="342" font-size="18" fill="#f8fafc" font-weight="700" text-anchor="start">510s</text>
+<text x="240" y="342" font-size="16" fill="#e2e8f0" font-weight="400" text-anchor="middle">32,662 / 27,368B</text>
+<rect x="483" y="321" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="530" y="342" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">25.36%</text>
+<rect x="618" y="321" width="94" height="30" rx="8" fill="#164e43"/>
+<text x="665" y="342" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">16.21%</text>
+<text x="810" y="342" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">+0.280</text>
+<text x="980" y="342" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="middle">PASS</text>
+<rect x="24" y="369" width="1052" height="43" rx="8" fill="#164e43"/>
+<text x="38" y="396" font-size="17" fill="#a7f3d0" font-weight="700" text-anchor="start">32.052s probe wall  ·  +44.412s conservative net projection  ·  30 commands</text>
+<rect x="24" y="426" width="1052" height="79" rx="8" fill="#7f2739"/>
+<text x="38" y="454" font-size="19" fill="#fecdd3" font-weight="700" text-anchor="start">MOTION — same recipe rejected size before quality checks</text>
+<text x="38" y="483" font-size="16" fill="#ffe4e6" font-weight="400" text-anchor="start">493,523 → 593,679B (+20.29%); stop after one sample even if 11.40% faster.</text>
+<text x="32" y="540" font-size="15" fill="#94a3b8" font-weight="400" text-anchor="start">Sampled evidence only. No global codec selection or production settings changes.</text>
+</g></svg>

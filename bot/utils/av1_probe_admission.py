@@ -70,11 +70,17 @@ def av1_probe_memory_floor(argv, profile):
         raise RuntimeError("AV1 sample skipped: native/high-resolution geometry exceeds verified probe budget")
     depth = profile.get("bit_depth")
     fmt = str(profile.get("pix_fmt") or "").lower()
-    high_bit_depth = (type(depth) is int and depth > 8) or (
-        fmt not in ("nv12", "nv21") and any(n in fmt for n in ("10", "12", "14", "16"))
+    # The lower UHD margin was measured for conventional 8-bit 4:2:0.
+    # Missing/ambiguous precision, higher precision and denser chroma
+    # layouts must not inherit an 8-bit floor merely because the format
+    # parser did not recognize a bit-depth suffix (e.g. yuv420p9le).
+    known_8bit_420 = (
+        fmt in ("yuv420p", "yuvj420p", "nv12", "nv21")
+        and (depth is None or (type(depth) is int and depth in (0, 8)))
     )
-    if out_w * out_h > 1280 * 720 or (w * h > 1920 * 1080 and high_bit_depth):
-        # 10-bit UHD decoding costs more even when the output is only 720p.
+    if out_w * out_h > 1280 * 720 or (w * h > 1920 * 1080 and not known_8bit_420):
+        # Preserve the existing conservative UHD10 allocation margin for
+        # unmeasured UHD decoder layouts rather than lowering it to 640 MiB.
         return 768 * _MIB
     return (512 if w * h <= 1920 * 1080 else 640) * _MIB
 

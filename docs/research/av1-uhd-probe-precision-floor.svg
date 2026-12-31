@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 610" role="img" aria-labelledby="title desc">
+<title id="title">AV1 optional UHD probe precision requirements</title><desc id="desc">Unknown, nine-bit, 4:2:2 and 4:4:4 UHD decoder formats shift from the 640 MiB to existing 768 MiB conservative headroom floor. Valid normal UHD and HD controls unchanged.</desc>
+<rect width="1120" height="610" rx="20" fill="#0b1322"/>
+<g font-family="system-ui,sans-serif" fill="#e4eefb">
+<text x="40" y="49" font-size="29" font-weight="700">AV1 UHD probe · unknown layout gets the safer floor</text>
+<text x="40" y="79" font-size="17" fill="#a9bfd9">Actual MediaProfile parser and floor function · neutral UHD → 720p command</text>
+<rect x="40" y="104" width="1040" height="313" rx="14" fill="#15243a"/>
+<text x="61" y="137" font-size="20" font-weight="650">Required headroom, MiB (not measured RSS)</text>
+<rect x="775" y="122" width="15" height="15" rx="4" fill="#5aade8"/><text x="797" y="135" font-size="15" fill="#a9bfd9">Before</text>
+<rect x="905" y="122" width="15" height="15" rx="4" fill="#73e4c0"/><text x="927" y="135" font-size="15" fill="#a9bfd9">After</text>
+<text x="61" y="180" font-size="17">Unknown UHD precision</text><rect x="330" y="160" width="384" height="16" rx="4" fill="#5aade8"/><text x="723" y="174" font-size="15" font-weight="650">640</text><rect x="330" y="181" width="460.8" height="16" rx="4" fill="#73e4c0"/><text x="800" y="195" font-size="15" font-weight="650">768</text>
+<text x="61" y="234" font-size="17">UHD 9-bit (parser depth 8)</text><rect x="330" y="214" width="384" height="16" rx="4" fill="#5aade8"/><text x="723" y="228" font-size="15" font-weight="650">640</text><rect x="330" y="235" width="460.8" height="16" rx="4" fill="#73e4c0"/><text x="800" y="249" font-size="15" font-weight="650">768</text>
+<text x="61" y="288" font-size="17">UHD 4:2:2 / 4:4:4</text><rect x="330" y="268" width="384" height="16" rx="4" fill="#5aade8"/><text x="723" y="282" font-size="15" font-weight="650">640</text><rect x="330" y="289" width="460.8" height="16" rx="4" fill="#73e4c0"/><text x="800" y="303" font-size="15" font-weight="650">768</text>
+<text x="61" y="342" font-size="17">Known UHD 8-bit 4:2:0</text><rect x="330" y="322" width="384" height="16" rx="4" fill="#5aade8"/><text x="723" y="336" font-size="15" font-weight="650">640</text><rect x="330" y="343" width="384" height="16" rx="4" fill="#73e4c0"/><text x="723" y="357" font-size="15" font-weight="650">640</text>
+<text x="61" y="395" font-size="16" fill="#a9bfd9">Known UHD10 768 MiB and unknown HD 512 MiB remain unchanged.</text>
+<rect x="40" y="436" width="1040" height="92" rx="13" fill="#25354a"/>
+<text x="61" y="467" font-size="20" fill="#73e4c0" font-weight="650">Four unmeasured decoder layouts use the existing conservative margin.</text>
+<text x="61" y="498" font-size="16" fill="#a9bfd9">No change to conventional 8-bit 4:2:0, output-size rules, or verified HD coverage.</text>
+<text x="40" y="564" font-size="19" font-weight="650">Optional probes only; retain the user's primary encode.</text>
+<text x="40" y="592" font-size="14" fill="#a9bfd9">Controlled floor values, not RSS measurements or an observed production OOM.</text>
+</g></svg>

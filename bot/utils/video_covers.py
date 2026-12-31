@@ -54,7 +54,7 @@ async def _extract_still(source, output, *, stream="0:V:0", timestamp=None, edge
     try:
         await run(
             "-loglevel", "error", *seek, "-protocol_whitelist", "file",
-            "-max_pixels", _MAX_IMAGE_PIXELS, "-i", str(Path(source).absolute()), "-map", stream,
+            "-max_pixels", _MAX_IMAGE_PIXELS, "-threads", "1", "-filter_threads", "1", "-i", str(Path(source).absolute()), "-map", stream,
             "-vf", display_frame_scale(edge, edge), "-frames:v", "1",
             "-threads", "1", "-q:v", "2", "-y", output,
             timeout=8,
@@ -143,14 +143,15 @@ async def _grid_frame(source, folder, index, timestamps):
     return None
 
 
-def _compose_grid(frames, output):
+def _compose_grid(frames, output, *, side=_GRID_SIDE, timestamps=True, header=""):
     from PIL import Image, ImageDraw, ImageFont
 
     with Image.open(frames[0][0]) as first:
         width, height = first.size
     # Keep even ultra-wide or tall material within Telegram's cover aspect limit.
     width, height = max(width, height // 12, 2), max(height, width // 12, 2)
-    canvas_size = tuple(size * _GRID_SIDE + _GUTTER * (_GRID_SIDE + 1) for size in (width, height))
+    strip = 36 if header else 0
+    canvas_size = (width * side + _GUTTER * (side + 1), height * side + _GUTTER * (side + 1) + strip)
     with Image.new("RGB", canvas_size, "#10151e") as canvas:
         draw = ImageDraw.Draw(canvas)
         try:
@@ -158,13 +159,15 @@ def _compose_grid(frames, output):
         except TypeError:  # Pillow 10.0 supplies only a fixed-size default font.
             font = ImageFont.load_default()
         _, _, _, label_bottom = font.getbbox("00:00")
+        if header and canvas.width >= 180:
+            draw.text((_GUTTER + 6, 8), header, font=font, fill="#e4edf8")
         for index, (path, timestamp) in enumerate(frames):
-            row, col = divmod(index, _GRID_SIDE)
-            x, y = _GUTTER + col * (width + _GUTTER), _GUTTER + row * (height + _GUTTER)
+            row, col = divmod(index, side)
+            x, y = _GUTTER + col * (width + _GUTTER), strip + _GUTTER + row * (height + _GUTTER)
             with Image.open(path) as frame:
                 frame.thumbnail((width, height), Image.Resampling.LANCZOS)
                 canvas.paste(frame, (x + (width - frame.width) // 2, y + (height - frame.height) // 2))
-            if width >= 96 and height >= 64:
+            if timestamps and width >= 96 and height >= 64:
                 minutes, seconds = divmod(int(timestamp), 60)
                 label = f"{minutes // 60}:{minutes % 60:02}:{seconds:02}" if minutes >= 60 else f"{minutes:02}:{seconds:02}"
                 left, top = x + 7, y + height - label_bottom - 12
@@ -174,7 +177,7 @@ def _compose_grid(frames, output):
         return _normalize_telegram_jpeg(None, output, source_image=canvas)
 
 
-async def _grid_cover(source, offset, duration, folder, output):
+async def _grid_cover(source, offset, duration, folder, output, *, side=_GRID_SIDE, timestamps=True, header=""):
     if not math.isfinite(duration) or duration <= 0:
         return None
     # Find real pictures at the edges before spreading the remaining seeks over the video.
@@ -182,12 +185,13 @@ async def _grid_cover(source, offset, duration, folder, output):
     first = await _grid_frame(source, folder, 0, (offset + duration * p for p in edges))
     if first is None:
         return None
-    last = await _grid_frame(source, folder, 15, (offset + duration * (1 - p) for p in edges))
+    last_index = side * side - 1
+    last = await _grid_frame(source, folder, last_index, (offset + duration * (1 - p) for p in edges))
     if last is None:
         return None
-    step = (last[1] - first[1]) / 15
+    step = (last[1] - first[1]) / last_index
     frames = [first]
-    for index in range(1, 15):
+    for index in range(1, last_index):
         frame = await _grid_frame(
             source, folder, index,
             (first[1] + step * (index + offset) for offset in (0, 0.35, -0.35)),
@@ -199,10 +203,13 @@ async def _grid_cover(source, offset, duration, folder, output):
     valid = [index for index, frame in enumerate(frames) if frame]
     frames = [frame or frames[min(valid, key=lambda other: abs(other - index))]
               for index, frame in enumerate(frames)]
-    return await file_io(_compose_grid, frames, output)
+    return await file_io(_compose_grid, frames, output, side=side, timestamps=timestamps, header=header)
 
 
-async def prepare_original_video_cover(mode, source, output, *, message=None, client=None, urls=()):
+async def prepare_original_video_cover(
+    mode, source, output, *, message=None, client=None, urls=(),
+    grid_layout="4x4", grid_timestamps=True, grid_header=False,
+):
     """Return an owned JPEG; remove all scratch files on success, error or cancellation."""
     try:
         async with _COVER_SLOT, asyncio.timeout(75):
@@ -216,7 +223,12 @@ async def prepare_original_video_cover(mode, source, output, *, message=None, cl
                 if mode == "source":
                     return await _source_cover(source, profile, message, client, urls, folder, output)
                 if mode == "grid_4x4":
-                    return await _grid_cover(source, *visual_track_seek_window(profile), folder, output)
+                    offset, duration = visual_track_seek_window(profile)
+                    side = {"2x2": 2, "3x3": 3, "4x4": 4}.get(grid_layout, 4)
+                    return await _grid_cover(
+                        source, offset, duration, folder, output, side=side, timestamps=grid_timestamps,
+                        header=_grid_header(profile, duration) if grid_header else "",
+                    )
     except (OSError, RuntimeError, TimeoutError, ValueError):
         # A source cover is optional. An earlier candidate might already be usable.
         return output if await file_io(Path(output).is_file) else None
@@ -228,3 +240,16 @@ async def prepare_custom_video_cover(path, output):
     if path and await file_io(_normalize_image, path, output):
         return output
     return None
+
+
+def _grid_header(profile, duration):
+    width, height = profile.get("width"), profile.get("height")
+    fields = [f"{width}x{height}"] if width and height else []
+    if math.isfinite(duration) and duration > 0:
+        hours, seconds = divmod(int(duration), 3600)
+        minutes, seconds = divmod(seconds, 60)
+        fields.append(f"{hours}:{minutes:02}:{seconds:02}")
+    codec = str(profile.get("vcodec") or "")[:16]
+    if codec.isascii() and codec.isalnum():
+        fields.append(codec.upper())
+    return "  |  ".join(fields)

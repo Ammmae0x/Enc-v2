@@ -220,6 +220,7 @@ class Uploader:
         part_label: str | None = None,
         parse_mode=None,
         video_cover_override: str | None = None,
+        video_settings: dict | None = None,
     ):
         if self.dashboard_progress.closed:
             self.dashboard_progress = TransferSlot()
@@ -264,6 +265,7 @@ class Uploader:
                     part_label=eff_part_label,
                     parse_mode=parse_mode,
                     video_cover_override=video_cover_override,
+                    **({"video_settings": video_settings} if video_settings else {}),
                 )
                 return s
 
@@ -434,6 +436,7 @@ class Uploader:
         part_label: str | None = None,
         parse_mode=None,
         video_cover_override: str | None = None,
+        video_settings: dict | None = None,
     ):
         if self.dashboard_progress.closed:
             self.dashboard_progress = TransferSlot()
@@ -470,14 +473,19 @@ class Uploader:
             from bot.utils.intel_settings import get_runtime_flag
             from bot.utils.telegram_video import build_video_presentation
 
+            def video_setting(key):
+                if video_settings is not None and key in video_settings:
+                    return video_settings[key]
+                return get_runtime_flag(key)
+
             dur, width, height = await get_video_metadata(filepath)
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
-            if get_runtime_flag("hd_video_cover"):
+            if video_setting("hd_video_cover"):
                 try:
                     if video_cover_override and await file_io(file_exists, video_cover_override):
                         hd_cover = video_cover_override
-                    elif get_runtime_flag("video_cover_mode") == "custom":
+                    elif video_setting("video_cover_mode") == "custom":
                         from bot.utils.local_db_utils import is_local_thumb_deleted
                         from bot.utils.video_covers import prepare_custom_video_cover
 
@@ -494,9 +502,9 @@ class Uploader:
                 except Exception:
                     LOGS.debug("[uploader] HD video cover preparation failed")
             features = {
-                "chapters": get_runtime_flag("telegram_video_chapters"),
-                "details": get_runtime_flag("telegram_expandable_details"),
-                "start_at_chapter": get_runtime_flag("telegram_start_at_chapter"),
+                "chapters": video_setting("telegram_video_chapters"),
+                "details": video_setting("telegram_expandable_details"),
+                "start_at_chapter": video_setting("telegram_start_at_chapter"),
             }
             presentation, player = {}, {}
             if any(features.values()):
@@ -510,7 +518,7 @@ class Uploader:
                     )
                 except Exception:
                     LOGS.debug("[uploader] Video caption enhancements unavailable")
-            if get_runtime_flag("telegram_caption_above_media"):
+            if video_setting("telegram_caption_above_media"):
                 player["show_caption_above_media"] = True
             while curr_attempt <= max_retries:
                 try:

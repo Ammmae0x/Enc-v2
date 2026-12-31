@@ -785,7 +785,7 @@ async def _evaluate_post_probe_autorules(
         if applied:
             parts = [
                 f"{k}={'on' if v else 'off'}" if isinstance(v, bool) else f"{k}={v}"
-                for k, v in applied.items()
+                for k, v in applied.items() if k != "caption_template"
             ]
             note = ", ".join(parts)
             facade.LOGS.info(
@@ -1471,8 +1471,14 @@ def _resolve_encode_template(qid, param_file):
     )
     if command:
         return command, preset, command
-    from bot.utils.preset_utils import load_presets
+    from bot.utils.preset_utils import get_preset, load_presets
 
+    from bot.utils.intel_settings import get_runtime_flag
+
+    if workflow_preset := get_runtime_flag("workflow_preset"):
+        workflow = get_preset(workflow_preset)
+        if workflow and workflow.get("command"):
+            return workflow["command"], workflow["name"], workflow["command"]
     active = next((name for name, row in load_presets().items()
                    if row["command"].strip() == str(template).strip()), None)
     return template, active, None
@@ -1553,9 +1559,13 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
         or not bool(settings.get("hd_video_cover", True))
         or bool(settings.get("anilist_video_cover"))
         or settings.get("video_cover_mode", "smart_frame") != "smart_frame"
+        or settings.get("size_guard_policy", "legacy") != "legacy"
+        or any(key in meta for key in ("video_cover_mode", "caption_template", "telegram_caption_above_media", "delivery_chat_id"))
         or any(settings.get(key) for key in (
             "telegram_video_chapters", "telegram_expandable_details",
             "telegram_caption_above_media", "telegram_start_at_chapter",
+            "filename_template", "preferred_audio_languages", "preferred_subtitle_languages",
+            "preferred_default_subtitle", "size_guard_min_savings_pct", "workflow_delivery_chat",
         ))
     ):
         return None

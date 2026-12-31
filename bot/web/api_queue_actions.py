@@ -346,11 +346,15 @@ def configure_maps(meta, data):
 async def configure(data):
     from bot.utils.queue_utils import QueueSnapshot
     from bot.utils.target_size import parse_target_size_spec
+    from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, validate, validate_delivery_chat
+    from bot.workers.uploaders.receipts import has_receipt_state
     from bot.workers.auto.transcode_ladder import parse_ladder_heights
 
     async with facade.queue_lock:
         key = facade.pending_key(data.get("id", data.get("job_id")), data.get("revision"))
         meta = dict(facade._bot.queue_meta.get(key) or {})
+        if has_receipt_state(meta):
+            raise facade.web.HTTPConflict(reason="Delivery already started")
         entry = list(facade._bot.queue[key])
         explicit = set(meta.get("explicit_fields") or [])
         for field in ("preset", "rename", "target_size", "ladder"):
@@ -388,6 +392,28 @@ async def configure(data):
                 if value.lower() not in await facade.asyncio.to_thread(facade.load_presets):
                     raise facade.APIError("Unknown preset", 400)
                 meta[field] = value.lower()
+        if "has_spoiler" in data:
+            if "spoiler" in data:
+                raise facade.web.HTTPBadRequest()
+            data = {**data, "spoiler": data["has_spoiler"]}
+        for field in (*JOB_PRESENTATION_KEYS, "priority", "delivery_chat_id"):
+            if field not in data:
+                continue
+            value = data[field]
+            flag = "pri" if field == "priority" else field
+            if value is None or (field == "delivery_chat_id" and value == ""):
+                meta.pop(field, None)
+                explicit.discard(flag)
+                continue
+            if field == "priority":
+                if type(value) is not int or value not in (0, 1, 2):
+                    raise facade.web.HTTPBadRequest()
+            elif field == "delivery_chat_id":
+                value = validate_delivery_chat(value)
+            else:
+                value = validate(field, value)
+            meta[field] = value
+            explicit.add(flag)
         if "spoiler" in data:
             if data["spoiler"] is None:
                 meta.pop("spoiler", None)
@@ -422,6 +448,17 @@ async def configure(data):
         before = QueueSnapshot()
         facade._bot.queue[key] = entry
         facade._bot.queue_meta[key] = meta
+        if "priority" in data:
+            from bot.utils.queue_scheduler import priority
+
+            protected = facade.get_protected_qids(facade._bot.queue, include_slot_zero=not facade._bot.paused)
+            pending = iter(sorted(
+                ((qid, row) for qid, row in facade._bot.queue.items() if qid not in protected),
+                key=lambda item: -priority(facade._bot.queue_meta.get(item[0])),
+            ))
+            ordered = [item if item[0] in protected else next(pending) for item in facade._bot.queue.items()]
+            facade._bot.queue.clear()
+            facade._bot.queue.update(ordered)
         if maps:
             before.snapshots.append((facade._bot.job_map_overrides, facade._bot.job_map_overrides.copy()))
             facade._bot.job_map_overrides.pop(key, None)

@@ -36,7 +36,8 @@ class YtDlp:
 
                 async def fetch(url):
                     source_cover = (
-                        get_runtime_flag("hd_video_cover") and get_runtime_flag("video_cover_mode") == "source"
+                        get_runtime_flag("hd_video_cover")
+                        and (getattr(self, "cover_mode", None) or get_runtime_flag("video_cover_mode")) == "source"
                     )
                     return await download(
                         url, target, self.yt_height, cancelled=lambda: self.is_cancelled,

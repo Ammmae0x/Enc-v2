@@ -705,7 +705,7 @@ async def thing():
                             job_val=_q_entry,
                             err_type=type(_exc).__name__,
                         )
-                        _record_quiet_job_outcome(ok=False)
+                        _record_quiet_job_outcome(ok=False, queue_id=_q_id, batch=ctx.is_batch, name=_j_name)
                         await retire_job(ctx)
                     if _e_id:
                         e_cancel().pop(_e_id, None)

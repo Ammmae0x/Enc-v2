@@ -683,3 +683,11 @@ tbody tr:hover{background:var(--row-hover)}
  .btn, .nav-item, .bnav-btn, .subtab, .chip, select, summary {min-height:44px}
  input:not([type="checkbox"]):not([type="radio"]), select, textarea {font-size:16px}
 }
+
+.queue-quick-filters{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%}
+.queue-quick-filters [aria-pressed="true"]{color:var(--ink);border-color:var(--accent);background:var(--surface-hover)}
+.template-preview{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);margin:0}
+@media (max-width: 899px){
+ .queue-quick-filters button,.workflow-profile-tools button,.setting-row textarea,
+ .setting-row .cell-actions button,.studio-grid input,.studio-grid select,.studio-grid textarea{min-height:44px}
+}

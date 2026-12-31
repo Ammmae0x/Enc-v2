@@ -628,6 +628,7 @@ async def acquire(ctx: tc.TranscodeJob):
             )
             if ctx.m[0] == "yt-dlp":
                 _yt_meta = tc._bot.queue_meta.get(ctx.queue_id) or {}
+                ctx.download.cover_mode = _yt_meta.get("video_cover_mode")
                 ctx.download.yt_height = (
                     _yt_meta.get("yt_height")
                     or getattr(tc._bot, "ytdlp_default_quality", "best")
@@ -673,7 +674,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         timeline_job_id=ctx._id,
                         err_type="DOWNLOAD",
                     )
-                    tc._record_quiet_job_outcome(ok=False)
+                    tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
                 await tc.retire_job(ctx)
                 await tc.asyncio.sleep(2)
                 return

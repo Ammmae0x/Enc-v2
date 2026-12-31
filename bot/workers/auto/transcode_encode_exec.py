@@ -117,6 +117,9 @@ async def _reject_unsafe_native_av1(ctx, cmd, profile):
         timeline_job_id=ctx._id, err_type="ENCODER_ERROR", notices=notices,
     )
     tc._record_quiet_job_outcome(ok=False)
+    from bot.utils.batch_digest import record
+
+    record(ctx.queue_id, batch=getattr(ctx, "is_batch", False), ok=False, name=ctx.name, input_bytes=0, output_bytes=0)
     await tc.retire_job(ctx)
     return True
 
@@ -147,6 +150,9 @@ async def _defer_measured_av1(ctx, available, floor, *, reason=None):
         notices=(ctx.msg_t or ctx.msg_p, ctx.op),
     )
     tc._record_quiet_job_outcome(ok=False)
+    from bot.utils.batch_digest import record
+
+    record(ctx.queue_id, batch=getattr(ctx, "is_batch", False), ok=False, name=ctx.name, input_bytes=0, output_bytes=0)
     await tc.retire_job(ctx)
 
 
@@ -525,6 +531,14 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             # Unknown policy identity cannot safely reuse an earlier artifact.
             tc.LOGS.warning("[workflow_engine] Could not fingerprint workflow rules: %s", exc)
             policy_hash += f"\nworkflow_rules_unavailable={tc.time.time()}"
+    for key in (
+        "preferred_audio_languages", "preferred_subtitle_languages", "preferred_keep_only",
+        "preferred_default_subtitle", "size_guard_min_savings_pct",
+    ):
+        if ctx.policies.get(key):
+            policy_hash += f"\n{key}={ctx.policies[key]}"
+    if ctx.policies.get("size_guard_policy", "legacy") != "legacy":
+        policy_hash += f"\nsize_guard_policy={ctx.policies['size_guard_policy']}"
     ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
     if ctx.resume_without_message:
         ctx._tpl_hash = ctx._ckpt.get("template_hash") or ctx._tpl_hash
@@ -650,7 +664,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             timeline_job_id=ctx._id,
             err_type="INPUT_INVALID",
         )
-        tc._record_quiet_job_outcome(ok=False)
+        tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
         await tc.retire_job(ctx)
         return
 
@@ -779,6 +793,11 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         if _per_job_spoiler is not None
         else getattr(tc._bot, "spoiler_mode", getattr(tc.conf, "UVS", False))
     )
+    ctx.policies.update({
+        key: ctx._qmeta_job[key]
+        for key in ("video_cover_mode", "telegram_caption_above_media", "caption_template")
+        if key in (ctx._qmeta_job or {})
+    })
     cover_mode = ctx.policies.get("video_cover_mode", "smart_frame")
     if (
         cover_mode in {"source", "grid_4x4"}
@@ -800,6 +819,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         ctx.original_video_cover = await prepare_original_video_cover(
             cover_mode, ctx.dl, path, message=ctx.message, client=tc.pyro,
             urls=resolved.get("source_cover_urls") or (),
+            grid_layout=ctx.policies.get("video_cover_grid_layout", "4x4"),
+            grid_timestamps=ctx.policies.get("video_cover_grid_timestamps", True),
+            grid_header=ctx.policies.get("video_cover_grid_header", False),
         )
     ctx._job_fchannel = (
         ctx._qmeta_job.get("fchannel")
@@ -874,9 +896,10 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 from bot.utils.track_utils import (
                     build_map_from_track_policy,
                     get_track_policy,
+                    preferred_track_policy,
                 )
 
-                _tpol = get_track_policy()
+                _tpol = preferred_track_policy(get_track_policy(), ctx.policies)
                 if _tpol.get("enabled"):
                     if ctx._src_meta is None:
                         ctx._src_meta = await tc.probe_media_details(ctx.dl)
@@ -1469,7 +1492,8 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                 _lad_ckpt = ctx._ckpt or {}
                 if _lad_ckpt.get("template_hash") != ctx._tpl_hash:
                     _lad_ckpt = {}
-                _lad_chat = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
+                _lad_destination = (ctx._qmeta_job or {}).get("delivery_chat_id") or ctx.policies.get("workflow_delivery_chat")
+                _lad_chat = int(_lad_destination) if _lad_destination else tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
 
                 from bot.workers.uploaders.receipts import DeliveryReceipts
 
@@ -1510,6 +1534,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         smart_remuxed=False,
                         decisions=ctx.decisions,
                         return_out_profile=True,
+                        template_override=ctx.policies.get("caption_template"),
                     )
                     if cap_tmpl:
                         from bot.utils.caption_template import template_uses_html
@@ -1529,8 +1554,11 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     up_kw = {"delivery_receipts": _lad_receipts(rung_h)}
                     if ctx.decisions.get("category") == "nsfw":
                         up_kw["content_category"] = "nsfw"
-                    if ctx._job_spoiler:
-                        up_kw["has_spoiler"] = True
+                    from bot.utils.telegram_video import video_delivery_settings
+
+                    up_kw["has_spoiler"] = ctx._job_spoiler
+                    up_kw["video_settings"] = video_delivery_settings(ctx.policies)
+                    up_kw["video_settings"]["video_cover_companion_hd_photo"] = False
                     if ctx.original_video_cover:
                         up_kw["video_cover_override"] = ctx.original_video_cover
                     if _lad_pm is not None:
@@ -1538,10 +1566,10 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     st = await tc.upload_to_all(
                         filepath=rung_out,
                         chat_id=_lad_chat,
-                        reply_msg=ctx.msg_p,
+                        reply_msg=None if _lad_destination else ctx.msg_p,
                         thumb=tc.thumb2,
                         caption=rung_cap,
-                        message=ctx.message,
+                        message=None if _lad_destination else ctx.message,
                         sender_id=ctx.sender_id,
                         _id=ctx._id,
                         title=f"[{rung_h}p] {ctx.name}",
@@ -1643,7 +1671,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                             pass
                     else:
                         tc.LOGS.info("[ladder] Skipping history entry with unknown completed rung sizes")
-                    tc._record_quiet_job_outcome(ok=True)
+                    tc._record_quiet_job_outcome(ok=True, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
                     rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
                     if ctx.msg_p:
                         await tc.edit_message(
@@ -1664,7 +1692,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         timeline_job_id=ctx._id,
                         err_type="ENCODE_ERR",
                     )
-                    tc._record_quiet_job_outcome(ok=False)
+                    tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
                 await tc.retire_job(ctx)
                 return
 
@@ -1970,7 +1998,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                     timeline_job_id=ctx._id,
                     err_type=mux_err_type or "MUX_ERROR",
                 )
-                tc._record_quiet_job_outcome(ok=False)
+                tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
             await tc.retire_job(ctx)
             tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
             return
@@ -2082,7 +2110,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
                         pass
             if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
                 await tc.asyncio.to_thread(tc.s_remove, ctx.out)
-            tc._record_quiet_job_outcome(ok=False)
+            tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
             await tc.retire_job(ctx, force=False)
             if tc.ejob.pending():
                 ctx.keep_job_map = True
@@ -2133,7 +2161,9 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
         if not ctx.size_guard_note:
             ctx.size_guard_note = "♻️ Kept original (resumed)"
     else:
-        _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
+        _sg_pol = ctx.policies.get("size_guard_policy", "legacy")
+        if _sg_pol == "legacy":
+            _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
         if (ctx._qmeta_job or {}).get("web_subtitle") and _sg_pol == "upload_original":
             _sg_pol = "warn"
         _sg_res = await tc.asyncio.to_thread(
@@ -2143,8 +2173,41 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             policy=_sg_pol,
             dl_path=ctx.dl,
             out_path=ctx.out,
+            min_savings_pct=ctx.policies.get("size_guard_min_savings_pct", 0),
         )
         ctx.size_guard_note = _sg_res.get("note")
+        if (
+            _sg_res.get("action") == "prefer_smaller_remux" and not ctx.resume.delivered
+            and not ctx.mux_args and not ctx.policies.get("workflow_engine_enabled")
+            and not any(ctx.policies.get(key) for key in ("studio_auto_chapters", "studio_track_hygiene"))
+            and not any((ctx.hardsub_note, ctx.watermark_note, ctx.hdr_note, ctx.autocrop_note, ctx.loudnorm_note))
+            and not ctx.track_policy_note and not tc.peek_effective_job_map(ctx.queue_id, consume_pending=False)
+            and not any(ctx.policies.get(key) for key in ("audio_lang_filter", "subtitle_lang_filter"))
+            and not any((ctx._qmeta_job or {}).get(key) for key in (
+                "web_subtitle", "hardsub", "watermark", "norm", "autocrop", "audio_map", "sub_map",
+            ))
+        ):
+            from .transcode_delivery import try_smaller_remux
+
+            remux_bytes = await try_smaller_remux(ctx.dl, ctx.out, _sg_out_b, ctx.input_duration)
+            if remux_bytes:
+                _sg_out_b = remux_bytes
+                ctx.smart_remuxed = True
+                qa_output = None
+                ctx.decisions["size_guard_remuxed"] = True
+                for measurement in ("ssim", "psnr", "quality_below_threshold", "quality_retry"):
+                    ctx.decisions.pop(measurement, None)
+                ctx.size_guard_note = "♻️ Delivered a smaller stream copy"
+                try:
+                    await tc.asyncio.to_thread(
+                        record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx,
+                        dl_path=ctx.dl, out_path=ctx.out, template_hash=ctx._tpl_hash,
+                        batch_select=tc.einfo.select, source_name=ctx.name,
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        if ctx.size_guard_note:
+            ctx.decisions["size_guard_note"] = ctx.size_guard_note
         if _sg_res.get("use_original") and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
             if ctx.out and tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl):
                 await tc.asyncio.to_thread(tc.s_remove, ctx.out)

@@ -616,6 +616,9 @@ def default_track_policy() -> dict[str, Any]:
         "drop_pgs_on_mp4": True,
         "default_audio_lang": "",
         "default_sub_lang": "",
+        "preferred_order": False,
+        "keep_only_preferred": False,
+        "auto_default_subtitle": False,
     }
 
 
@@ -651,6 +654,8 @@ def normalize_track_policy(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return base
     base["enabled"] = bool(raw.get("enabled", False))
+    for key in ("preferred_order", "keep_only_preferred", "auto_default_subtitle"):
+        base[key] = bool(raw.get(key))
     base["drop_commentary"] = bool(raw.get("drop_commentary", False))
     base["drop_pgs_on_mp4"] = bool(raw.get("drop_pgs_on_mp4", True))
     try:
@@ -668,7 +673,7 @@ def normalize_track_policy(raw: Any) -> dict[str, Any]:
             items = []
         normed: list[str] = []
         for it in items:
-            c = normalize_lang_code(it)
+            c = "orig" if it.lower() == "orig" else normalize_lang_code(it)
             if c and c not in normed:
                 normed.append(c)
         base[list_key] = normed
@@ -725,6 +730,46 @@ def _subtitle_codec_at(switches: list[tuple[int | None, str]], output_index: int
     )
 
 
+def preferred_track_policy(policy, settings):
+    audio = settings.get("preferred_audio_languages")
+    subs = settings.get("preferred_subtitle_languages")
+    auto_default = bool(settings.get("preferred_default_subtitle"))
+    if not (audio or subs or auto_default):
+        return policy
+    return {
+        **policy,
+        "enabled": True,
+        "audio_langs": audio or policy["audio_langs"],
+        "sub_langs": subs or policy["sub_langs"],
+        "preferred_order": True,
+        "keep_only_preferred": bool(settings.get("preferred_keep_only")),
+        "auto_default_subtitle": auto_default,
+    }
+
+
+def _preferred_streams(streams, languages, keep_only):
+    if not streams or not languages:
+        return streams
+    originals = [stream for stream in streams if stream["disposition"].get("original")]
+    if not originals:
+        originals = [next((stream for stream in streams if stream["disposition"].get("default")), streams[0])]
+    original_indices = {stream["index"] for stream in originals}
+    priorities = {lang: rank for rank, lang in enumerate(languages)}
+    last = len(languages)
+
+    def rank(stream):
+        lang_rank = priorities.get(normalize_lang_code(stream["lang"]), last)
+        if stream["index"] in original_indices:
+            return min(lang_rank, priorities.get("orig", last))
+        return lang_rank
+
+    chosen = [
+        stream for stream in streams
+        if not keep_only or rank(stream) < last or stream["index"] in original_indices
+    ]
+    return sorted(chosen, key=rank)
+
+
 def build_map_from_track_policy(
     profile: dict[str, Any] | None,
     policy: dict[str, Any] | None = None,
@@ -763,7 +808,9 @@ def build_map_from_track_policy(
             chosen_a = non_comm
 
     a_langs = pol["audio_langs"]
-    if a_langs and a_streams:
+    if pol["preferred_order"] and a_langs != ["none"]:
+        chosen_a = _preferred_streams(chosen_a, a_langs, pol["keep_only_preferred"])
+    elif a_langs and a_streams:
         if a_langs == ["none"]:
             chosen_a = []
         else:
@@ -811,7 +858,9 @@ def build_map_from_track_policy(
             ]
 
     s_langs = pol["sub_langs"]
-    if s_langs and chosen_s:
+    if pol["preferred_order"] and s_langs != ["none"]:
+        chosen_s = _preferred_streams(chosen_s, s_langs, pol["keep_only_preferred"])
+    elif s_langs and chosen_s:
         if s_langs == ["none"]:
             chosen_s = []
         else:
@@ -851,7 +900,9 @@ def build_map_from_track_policy(
 
     if def_a and chosen_a and normalize_lang_code(chosen_a[0].get("lang")) == def_a:
         args.extend(["-disposition:a", "-default", "-disposition:a:0", "+default"])
-    if def_s and chosen_s and normalize_lang_code(chosen_s[0].get("lang")) == def_s:
+    if chosen_s and (
+        pol["auto_default_subtitle"] or (def_s and normalize_lang_code(chosen_s[0].get("lang")) == def_s)
+    ):
         args.extend(["-disposition:s", "-default", "-disposition:s:0", "+default"])
 
     a_lbl = ",".join(str(s.get("lang", "UND")).lower() for s in chosen_a) or "none"

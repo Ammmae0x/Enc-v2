@@ -18,7 +18,12 @@ from bot.utils.ui_utils import contains_telegram_html as template_uses_html
 
 MAX_CAPTION_UTF16 = 1020
 
+TOKEN_ALIASES = {
+    "codec": "vcodec", "size": "out_size", "orig_size": "in_size",
+    "audio_lang": "alang", "sub_lang": "slang",
+}
 SUPPORTED_TOKENS: tuple[str, ...] = (
+    *TOKEN_ALIASES, "clean_title", "host",
     "category", "ssim", "psnr", "crf", "fps", "remux",
     "title",
     "clean_name",
@@ -57,6 +62,7 @@ DEFAULT_SAMPLE_TEMPLATE = (
 SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
     "category": "Anime", "ssim": "0.962", "psnr": "42.1", "crf": "28", "fps": "23.976", "remux": "Remux",
     "title": "Frieren Beyond Journey's End",
+    "host": "media.example",
     "clean_name": "Frieren Beyond Journey's End S01E01 1080p HEVC.mkv",
     "season": "01",
     "episode": "01",
@@ -78,6 +84,17 @@ SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
     "part_tag": "",
     "track_badges": "🔊 JP, EN | 💬 AR, EN",
     "chapters": "00:00 Opening\n01:30 Part A\n22:40 Ending",
+}
+
+TEMPLATE_PRESETS = {
+    "filename_template": {
+        "Compact": "{clean_title} [{res} {codec}]",
+        "Detailed": "{title}{?episode} S{season}E{episode}{/episode} [{res} {codec}] ({size})",
+    },
+    "caption_template": {
+        "Compact": "{title} · {res} · {codec}\n{orig_size} → {size} ({saved_pct})",
+        "Detailed": DEFAULT_SAMPLE_TEMPLATE,
+    },
 }
 
 _TAG_RE = re.compile(
@@ -141,6 +158,8 @@ def _parse_template_ast(template: str, *, strict: bool = True) -> tuple[list[Any
             key = open_name.lower()
             if key not in SUPPORTED_TOKEN_SET and key not in unknown_tokens:
                 unknown_tokens.append(key)
+            if len(stack) >= 32:
+                raise TemplateSyntaxError("Templates support up to 31 nested blocks.")
             stack.append((key, []))
         elif close_name is not None:
             key = close_name.lower()
@@ -365,14 +384,19 @@ def render_caption_template(
     norm_ctx: dict[str, str] = {}
     if isinstance(context, dict):
         for key in SUPPORTED_TOKENS:
-            val = context.get(key)
+            val = context.get(key, context.get(TOKEN_ALIASES.get(key, "")))
+            if key == "clean_title" and val is None:
+                val = os.path.splitext(str(context.get("clean_name") or context.get("title") or ""))[0]
             if val is None:
                 norm_ctx[key] = ""
             else:
                 sval = str(val).replace("\x00", "").strip()
                 norm_ctx[key] = html.escape(sval, quote=True) if (is_html and sval) else sval
 
-    nodes, _ = _parse_template_ast(raw_tmpl, strict=False)
+    try:
+        nodes, _ = _parse_template_ast(raw_tmpl[:2048], strict=False)
+    except TemplateSyntaxError:
+        return ""
     evaluated = _eval_nodes(nodes, norm_ctx)
 
     cleaned_lines: list[str] = []
@@ -770,6 +794,7 @@ def build_caption_context(
     decisions=None,
     remuxed=False,
     chapters: list[dict[str, Any]] | None = None,
+    host: str = "",
 ) -> dict[str, str]:
     """Build a complete context dictionary from media probe profiles and job stats."""
     source = src_profile if isinstance(src_profile, dict) else {}
@@ -867,6 +892,8 @@ def build_caption_context(
     return {
         "title": parsed_title,
         "clean_name": cleaned,
+        "clean_title": clean_filename(parsed_title),
+        "host": host,
         "season": parsed_season,
         "episode": parsed_episode,
         "res": res_lbl,
@@ -892,3 +919,45 @@ def build_caption_context(
         "fps": str(prof.get("fps") or (decisions or {}).get("fps") or source.get("fps") or ""),
         "remux": "Remux" if remuxed else "",
     }
+
+
+def validate_media_template(key, value):
+    """Validate a new template while allowing an empty value to restore defaults."""
+    if not isinstance(value, str) or key not in TEMPLATE_PRESETS:
+        raise ValueError("Expected a media template")
+    value = value.strip()
+    if not value:
+        return ""
+    valid, unknown, error = validate_caption_template(value)
+    if not valid or unknown:
+        raise ValueError(error or "Unknown tokens: " + ", ".join(unknown))
+    if key == "filename_template" and template_uses_html(value):
+        raise ValueError("Filename templates use plain text.")
+    return value
+
+
+def render_filename_template(template, context, fallback):
+    """Build one portable path component and preserve the actual container suffix."""
+    _, suffix = os.path.splitext(fallback)
+    rendered = render_caption_template(template, context, html_mode=False)
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]+', " ", rendered)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")
+    if not stem:
+        return fallback
+    if suffix and stem.lower().endswith(suffix.lower()):
+        stem = stem[:-len(suffix)].rstrip(" .")
+    if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])",
+                    stem.partition(".")[0].rstrip()):
+        stem = "_" + stem
+    stem = stem.encode("utf-8")[:220 - len(suffix.encode("utf-8"))].decode("utf-8", "ignore").rstrip(" .")
+    return stem + suffix if stem else fallback
+
+
+def preview_media_template(key, value):
+    value = validate_media_template(key, value)
+    if not value:
+        return "Uses the standard format."
+    context = {**SAMPLE_CAPTION_CONTEXT, "part_tag": ""}
+    if key == "filename_template":
+        return render_filename_template(value, context, "example.mkv")
+    return render_caption_template(value, context)

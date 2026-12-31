@@ -200,6 +200,8 @@ class UploadJobContext:
 
     variant_fp: str | None = None
     video_cover_override: str | None = None
+    video_settings: dict | None = None
+    delivery_chat_override: bool = False
     visual_restore_note: str | None = None
     quality_below_threshold: bool = False
     content_category: str | None = None

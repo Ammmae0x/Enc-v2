@@ -325,6 +325,8 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     # ---- Presets, Automation, Naming & Filters ----
     CommandSpec("web", "Sign in to the dashboard or revoke sessions", "config"),
     CommandSpec("dashboard", "Open the Enc-v2 Telegram Mini App dashboard", "config"),
+    CommandSpec("profile", "Save, switch, import or export workflow profiles", "config"),
+    CommandSpec("qedit", "Edit pending jobs with inline controls", "queue"),
     CommandSpec("wrapped", "Generate weekly or monthly Wrapped visual report card", "config"),
     CommandSpec(
         "settings",

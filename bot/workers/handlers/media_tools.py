@@ -766,7 +766,7 @@ class QueueRetryError(RuntimeError):
     """Retried jobs could not be persisted."""
 
 
-async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None) -> tuple[int, int, int]:
+async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None, batch_ids=None) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot import batch_lock, config_lock
@@ -797,6 +797,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
             if only_transient and not is_trans:
                 continue
             qid = item.get("queue_id")
+            if batch_ids is not None and qid not in batch_ids:
+                continue
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
                 if qid in queue:
@@ -1051,14 +1053,21 @@ async def failed_callback(client, query):
         return
 
     note = None
-    if data in ("fail_all", "fail_retry_trans"):
+    if data in ("fail_all", "fail_retry_trans") or data.startswith("fail_batch_"):
         if not user_is_owner(user_id):
             return await safe_callback_answer(
                 query, "Only the owner can retry failed jobs!", show_alert=True
             )
         only_trans = data == "fail_retry_trans"
+        batch_ids = None
+        if data.startswith("fail_batch_"):
+            from bot.utils.batch_digest import retry_ids
+
+            batch_ids = retry_ids(data.removeprefix("fail_batch_"))
+            if batch_ids is None:
+                return await safe_callback_answer(query, "Batch retry expired. Open /failed.", show_alert=True)
         try:
-            requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+            requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans, batch_ids=batch_ids)
         except QueueRetryError as exc:
             return await safe_callback_answer(query, str(exc), show_alert=True)
         scope_lbl = "transient " if only_trans else ""

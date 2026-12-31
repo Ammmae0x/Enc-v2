@@ -120,7 +120,7 @@ from .workers.handlers.rebut import (
     getminfo,
     getthumb,
 )
-from .workers.handlers.settings import settings_cmd
+from .workers.handlers.settings import profile_cmd, settings_cmd
 from .workers.handlers.stuff import (
     health_cmd,
     start,
@@ -434,6 +434,16 @@ def register_handlers(pyro, identity):
     async def wrapped_report_cmd(e):
         from bot.utils.wrapped_report import wrapped_cmd
         await event_handler(e, wrapped_cmd, pyro)
+
+    @on_command(command(["qedit"]))
+    async def _(e):
+        from .workers.handlers.queue_edit import queue_edit_cmd
+
+        await event_handler(e, queue_edit_cmd, pyro)
+
+    @on_command(command(["profile"]))
+    async def _(e):
+        await event_handler(e, profile_cmd, pyro)
 
     @on_command(command(["settings"]))
     async def _(e):

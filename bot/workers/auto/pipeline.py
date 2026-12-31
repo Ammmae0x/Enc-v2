@@ -674,6 +674,10 @@ class UploadPipelineManager:
         if digest_chat is None:
             return
         q_empty = self._queue is None or self._queue.empty()
+        if not _tc.get_queue() and q_empty:
+            from bot.utils.batch_digest import send_drained
+
+            await send_drained()
         if _tc._is_quiet_mode():
             if _tc.get_queue():
                 await _tc._maybe_send_quiet_milestone_digest(digest_chat)
@@ -771,8 +775,10 @@ class UploadPipelineManager:
             }
             if ctx.content_category == "nsfw":
                 up_extra["content_category"] = "nsfw"
-            if ctx.spoiler:
-                up_extra["has_spoiler"] = True
+            if ctx.spoiler is not None:
+                up_extra["has_spoiler"] = ctx.spoiler
+            if ctx.video_settings:
+                up_extra["video_settings"] = ctx.video_settings
             if uploaded_targets:
                 up_extra["skip_targets"] = set(uploaded_targets)
             if ctx.caption_template and re.search(r"\{\??part_tag\}", ctx.caption_template, re.IGNORECASE) and ctx.caption_context:
@@ -788,10 +794,10 @@ class UploadPipelineManager:
             upload_stage = await _tc.upload_to_all(
                 filepath=ctx.out,
                 chat_id=ctx.target_chat_id,
-                reply_msg=ctx.msg_p,
+                reply_msg=None if ctx.delivery_chat_override else ctx.msg_p,
                 thumb=ctx.thumb_path,
                 caption=ctx.caption,
-                message=ctx.message,
+                message=None if ctx.delivery_chat_override else ctx.message,
                 sender_id=ctx.sender_id,
                 _id=ctx.enc_id,
                 title=ctx.name,
@@ -947,7 +953,7 @@ class UploadPipelineManager:
                     timeline_job_id=ctx.enc_id,
                     err_type="UPLOAD",
                 )
-                _tc._record_quiet_job_outcome(ok=False)
+                _tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=False, name=ctx.name)
                 try:
                     if ctx.msg_p:
                         await _tc.edit_message(
@@ -1079,7 +1085,10 @@ class UploadPipelineManager:
                         ctx.variant_fp, tg_result, ctx.target_chat_id, saved_bytes=org_s,
                         encode_sec=ctx.encode_s, caption=ctx.caption, parse_mode=ctx.caption_parse_mode,
                     ),
-                    lineage=_tc.job_lineage(ctx.lineage, tg_result, ctx.target_chat_id),
+                    lineage=_tc.job_lineage(
+                        {**(ctx.lineage or {}), **({"size_guard_note": ctx.size_guard_note} if ctx.size_guard_note else {})},
+                        tg_result, ctx.target_chat_id,
+                    ),
                     timeline_job_id=str(ctx.enc_id or ctx.queue_id),
                     avg_fps=float(getattr(ctx, "avg_fps", 0.0) or 0.0),
                 )
@@ -1087,6 +1096,7 @@ class UploadPipelineManager:
                 LOGS.warning(f"[pipeline] Failed to record encode history: {hist_exc}")
 
             _tc._record_quiet_job_outcome(
+                queue_id=ctx.queue_id, batch=False,
                 ok=True,
                 saved_bytes=max(0, org_s - out_s),
                 name=ctx.name,
@@ -1400,7 +1410,7 @@ class UploadPipelineManager:
                     timeline_job_id=ctx.enc_id,
                     err_type=type(exc).__name__,
                 )
-                _tc._record_quiet_job_outcome(ok=False)
+                _tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=False, name=ctx.name)
                 await retire_job()
 
         finally:

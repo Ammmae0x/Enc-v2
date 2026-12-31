@@ -505,7 +505,24 @@ function renderQueue(d) {
   for (const [value, label] of [["all", "All stages"], ["ready", "Queued and reserved"], ["waiting", "Waiting"], ["protected", "Protected jobs"], ...Object.entries(QUEUE_STAGE_LABELS).filter(([value]) => value !== "active")]) {
    stageFilter.add(new Option(label, value));
   }
+  const quick = [["queued","Pending"],["waiting","Failed / Recovery"],["hdr","HDR"],["large","Large files"]];
+  stageFilter.add(new Option("HDR", "hdr"));
+  stageFilter.add(new Option("Large files (≥1 GiB)", "large"));
   stageFilter.value = S.qStage || "all";
+  const quickBar = el("div", "queue-quick-filters");
+  quickBar.setAttribute("aria-label", "Saved quick filters");
+  const chips = quick.map(([value, label]) => {
+   const chip = btn(label, () => {
+    stageFilter.value = S.qStage === value ? "all" : value;
+    stageFilter.dispatchEvent(new Event("change"));
+   }, "btn sm");
+   quickBar.append(chip);
+   return [value, chip];
+  });
+  const paintChips = () => {
+   for (const [value, chip] of chips) chip.setAttribute("aria-pressed", String(S.qStage === value));
+  };
+  paintChips();
   const layout = el("select", "queue-layout");
   layout.setAttribute("aria-label", "Queue layout");
   for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
@@ -546,7 +563,12 @@ function renderQueue(d) {
     S.qSearch = search.value; resetPage();
    }, 180);
   });
-  stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; resetPage(); });
+  stageFilter.addEventListener("change", () => {
+   S.qStage = stageFilter.value;
+   try { localStorage.setItem("enc_queue_quick_filter", S.qStage); } catch (_) {}
+   paintChips();
+   resetPage();
+  });
   pageSize.addEventListener("change", () => {
    S.qPageSize = pageSize.value;
    try { localStorage.setItem("enc_queue_page_size", S.qPageSize); } catch (_) {}
@@ -559,7 +581,7 @@ function renderQueue(d) {
    applyQueueLayout(table);
    restoreQueueViewport(host, viewport);
   });
-  bar.append(search, stageFilter, layout, pageSize, pageNav, count);
+  bar.append(search, stageFilter, layout, pageSize, pageNav, count, quickBar);
  }
  const { bar, count } = toolbar;
  count.textContent = `${items.length} total`;
@@ -577,7 +599,9 @@ function renderQueue(d) {
    matches = [];
    items.forEach((it, idx) => {
      const state = queueStage(it);
-    const matchesStage = stage === "ready" ? ["queued", "reserved"].includes(state) :
+    const matchesStage = stage === "hdr" ? it.hdr :
+     stage === "large" ? Number(it.size_bytes) >= 1024 ** 3 :
+     stage === "ready" ? ["queued", "reserved"].includes(state) :
      stage === "waiting" ? ["paused", "retrying", "held", "needs_subtitle", "delivery_pending"].includes(state) :
      stage === "protected" ? it.active : stage === "all" || state === stage;
     if (matchesStage &&

@@ -34,6 +34,15 @@ _MIB = 1024**2
 _SAMPLE_SECONDS = 4
 _QUICK_PREVIEW_TIMEOUT_SECONDS = 90
 _FULL_PREVIEW_TIMEOUT_SECONDS = 120
+_NATIVE720_QUALITY_FIRST_PREVIEW_TIMEOUT_SECONDS = 210
+
+
+def _preview_budget_seconds(recipe, *, full, quality_first):
+    """Give only the measured slower, opt-in original-detail trial more time."""
+    if (full is True and quality_first is True
+            and recipe.get("quality_first_native720") is True):
+        return _NATIVE720_QUALITY_FIRST_PREVIEW_TIMEOUT_SECONDS
+    return _FULL_PREVIEW_TIMEOUT_SECONDS if full else _QUICK_PREVIEW_TIMEOUT_SECONDS
 
 
 def _preview_source_shape(profile):
@@ -581,6 +590,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     findings = []
     recipe = None
     packet_ordered = False
+    budget = _preview_budget_seconds({}, full=bool(full), quality_first=quality_first)
     path = None
     identity = None
 
@@ -601,7 +611,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     def result(status, reason):
         return {"status": status, "reason": reason, "recipe": recipe,
                 "findings": findings, "probe_wall_seconds": time.monotonic() - started,
-                "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first}
+                "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first,
+                "budget_seconds": budget}
 
     def net_projection(duration):
         # The minimum observed saving cannot rise as more samples arrive;
@@ -675,7 +686,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         # Charge source-profile and semaphore queue time to the same deadline.
         # In particular, acquire the semaphore *inside* the timeout so a
         # busy media tool cannot leave an optional preview waiting forever.
-        budget = _FULL_PREVIEW_TIMEOUT_SECONDS if full else _QUICK_PREVIEW_TIMEOUT_SECONDS
+        budget = _preview_budget_seconds(recipe, full=bool(full), quality_first=quality_first)
         remaining = budget - (time.monotonic() - started)
         if remaining <= 0:
             return result("inconclusive", "preview_deadline")
@@ -1086,6 +1097,8 @@ def format_av1_adaptive_preview(report):
             count = len(rows)
             lines.append(f"Measured sample totals ({count} window{'s' if count != 1 else ''}, not full video): "
                          f"{ref_total:,} → {cand_total:,} B ({(cand_total / ref_total - 1) * 100:+.2f}%).")
+    if type(report.get("budget_seconds")) in (int, float):
+        lines.append(f"Preview deadline: {float(report['budget_seconds']):g}s, including source profiling and media-tool wait.")
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
     def append_tail_examples(label, fidelity):
         examples = fidelity.get("weak_frame_examples")

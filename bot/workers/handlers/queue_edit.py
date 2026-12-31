@@ -95,6 +95,7 @@ async def _job(job_id):
 
 
 async def queue_edit_cmd(event, args, client=None):
+    """Open pending-job editing controls with /qedit."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     if not args:
@@ -127,8 +128,10 @@ async def queue_edit_callback(query, data):
                 await _apply(job_id, int(revision), field, value)
                 text, buttons = await _job(job_id)
             elif action == "field":
-                prefix = f"cfg_qe_set_{job_id}_{revision}_{index}"
-                buttons = [[ui_button(title, data=f"{prefix}_{idx}")] for idx, title in enumerate(("Inherit", *choices.values()))]
+                buttons = [
+                    [ui_button(title, data=f"cfg_qe_set_{job_id}_{revision}_{index}_{idx}")]
+                    for idx, title in enumerate(("Inherit", *choices.values()))
+                ]
                 buttons.append([ui_button("Back", data=f"cfg_qe_open_{job_id}")])
                 if choices:
                     text = f"<b>{_FIELDS[field]}</b>"

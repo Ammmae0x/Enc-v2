@@ -1438,6 +1438,7 @@ def template_panel():
 
 
 async def profile_cmd(event, args, client=None):
+    """Use /profile list|save|apply|delete|export|import to manage named workflows."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     from bot.utils.backup_utils import change_config

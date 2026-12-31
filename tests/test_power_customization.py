@@ -1,5 +1,6 @@
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,7 +16,12 @@ from bot.utils.workflow_profiles import validate_library
 from bot.web import api, rbac
 from bot.web.queue_bulk import QueueFilter
 from bot.web.server import create_app
-from bot.workers.auto.transcode_delivery import evaluate_larger_output_policy, try_smaller_remux
+from bot.workers.auto.transcode_delivery import (
+    apply_output_filename_template,
+    evaluate_larger_output_policy,
+    ladder_delivery_path,
+    try_smaller_remux,
+)
 from bot.workers.handlers import settings
 
 
@@ -31,8 +37,37 @@ def test_template_aliases_and_portable_filename():
     }) == "<b>&lt;script&gt;</b> 50 MiB"
     assert len(templates.render_filename_template("{title}", {"title": "文" * 300}, "test.mkv").encode()) <= 220
     assert templates.render_filename_template("[{host}]", {}, "legacy.mkv") == "legacy.mkv"
+    assert templates.render_caption_template("{title} [({host})]", {"title": "Film"}) == "Film"
     with pytest.raises(ValueError, match="Unknown tokens"):
         templates.preview_media_template("filename_template", "{unknown}")
+
+
+async def test_outputs_use_the_completed_artifact_and_ladder_alias_cleans_up(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("encode").mkdir()
+    source = Path("input.mkv")
+    source.write_bytes(b"source")
+    output = Path("encode/legacy.mkv")
+    output.write_bytes(b"encoded")
+    monkeypatch.setattr("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={
+        "width": 1920, "height": 1080, "vcodec": "hevc",
+    }))
+    monkeypatch.setattr("bot.utils.journal_utils.record_checkpoint", lambda *a, **k: {})
+    ctx = SimpleNamespace(
+        policies={"filename_template": "{title} [{res} {codec}]"},
+        name="input.mkv", title="Film", sn=None, epi=None, _src_meta={}, _qmeta_job={}, _job_preset_name="fast",
+        decisions={}, job_val=None, out=str(output), dl=str(source),
+        resume=SimpleNamespace(delivered=set(), stage=None), post_encode_stages=(), mux_args=None,
+        queue_id=(1, 2), _pass_idx=0, _tpl_hash="test", kept_original_path=False, file_name=output.name,
+    )
+    async with ladder_delivery_path(ctx, str(output), 30) as alias:
+        assert Path(alias).name == "Film [1080p HEVC].mkv"
+        assert Path(alias).read_bytes() == b"encoded"
+    assert not Path(alias).exists() and output.exists()
+    await apply_output_filename_template(ctx, 30, 7)
+    assert Path(ctx.out).name == "Film [1080p HEVC].mkv"
+    assert Path(ctx.out).read_bytes() == b"encoded"
+    assert source.exists() and not output.exists()
 
 
 @pytest.mark.parametrize("side", [2, 3, 4])

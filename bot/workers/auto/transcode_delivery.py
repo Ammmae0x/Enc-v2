@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
+
+from bot.utils.file_io import file_io
 
 QUIET_MILESTONE_INTERVAL = 25
 
@@ -792,7 +795,6 @@ async def resolve_anilist_video_cover_for_job(
 async def try_smaller_remux(source, output, limit, source_duration):
     """Replace an untouched encode only with a complete, smaller stream copy."""
     import os
-    from pathlib import Path
 
     from bot.utils.file_io import temporary_directory
     from bot.utils.media_profile import probe_media_profile
@@ -823,30 +825,61 @@ async def try_smaller_remux(source, output, limit, source_duration):
         return None
 
 
+async def _output_template_name(ctx, path, input_bytes, output_bytes):
+    from bot.utils.caption_template import build_caption_context, render_filename_template
+    from bot.utils.media_profile import probe_media_profile
+    from bot.utils.queue_scheduler import job_host
+
+    template = ctx.policies.get("filename_template")
+    if not template or not output_bytes:
+        return path.name
+    profile = await probe_media_profile(str(path))
+    values = build_caption_context(
+        filename=ctx.name, output_filename=path.name, title=ctx.title, season=ctx.sn, episode=ctx.epi,
+        src_profile=ctx._src_meta, out_profile=profile, input_bytes=input_bytes,
+        output_bytes=output_bytes, preset=ctx._job_preset_name, decisions=ctx.decisions,
+        host=job_host(ctx.job_val, ctx._qmeta_job or {}),
+    )
+    return render_filename_template(template, values, path.name)
+
+
+@asynccontextmanager
+async def ladder_delivery_path(ctx, rung_out, input_bytes):
+    """Expose a templated basename while the ladder retains ownership of the artifact."""
+    import os
+
+    from bot.utils.file_io import temporary_directory
+
+    if not ctx.policies.get("filename_template"):
+        yield rung_out
+        return
+    path = Path(rung_out)
+    async with temporary_directory(dir=path.parent, prefix=".ladder-name-") as scratch:
+        try:
+            size = (await file_io(path.stat)).st_size
+            filename = await _output_template_name(ctx, path, input_bytes, size)
+            alias = Path(scratch) / filename
+            await file_io(os.link, path, alias)
+        except (OSError, RuntimeError, TimeoutError, ValueError):
+            alias = path
+        yield str(alias)
+
+
 async def apply_output_filename_template(ctx, input_bytes, output_bytes):
     """Publish a portable basename after final sizing, retaining the source for reuse."""
     import os
-    from pathlib import Path
 
-    from bot.utils.caption_template import build_caption_context, render_filename_template
     from bot.utils.journal_utils import record_checkpoint
-    from bot.utils.media_profile import probe_media_profile
-    from bot.utils.queue_scheduler import job_host
+    from bot.workers.uploaders.receipts import has_receipt_state
     from . import transcode as facade
 
-    template = ctx.policies.get("filename_template")
-    if not template or not ctx.out or not output_bytes or ctx.resume.delivered:
+    if not ctx.policies.get("filename_template") or not ctx.out or not output_bytes:
+        return
+    if ctx.resume.delivered or has_receipt_state(ctx._qmeta_job):
         return
     old = Path(ctx.out)
     try:
-        profile = await probe_media_profile(str(old))
-        values = build_caption_context(
-            filename=ctx.name, output_filename=old.name, title=ctx.title, season=ctx.sn, episode=ctx.epi,
-            src_profile=ctx._src_meta, out_profile=profile, input_bytes=input_bytes,
-            output_bytes=output_bytes, preset=ctx._job_preset_name, decisions=ctx.decisions,
-            host=job_host(ctx.job_val, ctx._qmeta_job or {}),
-        )
-        filename = render_filename_template(template, values, old.name)
+        filename = await _output_template_name(ctx, old, input_bytes, output_bytes)
         if filename == old.name:
             return
         def publish():

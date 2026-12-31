@@ -1546,11 +1546,18 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
                 _lad_pm = None
                 _lad_base_cap = ""
+                _lad_companion_sent = bool(_lad_done)
+                _lad_input_bytes = (ctx._src_meta or {}).get("size_bytes") or 0
+                if not _lad_input_bytes and ctx.dl and ctx.policies.get("filename_template"):
+                    _lad_input_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl)
 
                 async def _lad_encode(rung_cmd, rung_out, rung_h):
                     return await _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, _lad_src or profile)
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
+                    from .transcode_delivery import ladder_delivery_path
+
+                    nonlocal _lad_companion_sent
                     up_kw = {"delivery_receipts": _lad_receipts(rung_h)}
                     if ctx.decisions.get("category") == "nsfw":
                         up_kw["content_category"] = "nsfw"
@@ -1558,23 +1565,29 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
 
                     up_kw["has_spoiler"] = ctx._job_spoiler
                     up_kw["video_settings"] = video_delivery_settings(ctx.policies)
-                    up_kw["video_settings"]["video_cover_companion_hd_photo"] = False
+                    if _lad_companion_sent:
+                        up_kw["video_settings"]["video_cover_companion_hd_photo"] = False
                     if ctx.original_video_cover:
                         up_kw["video_cover_override"] = ctx.original_video_cover
                     if _lad_pm is not None:
                         up_kw["caption_parse_mode"] = _lad_pm
-                    st = await tc.upload_to_all(
-                        filepath=rung_out,
-                        chat_id=_lad_chat,
-                        reply_msg=None if _lad_destination else ctx.msg_p,
-                        thumb=tc.thumb2,
-                        caption=rung_cap,
-                        message=None if _lad_destination else ctx.message,
-                        sender_id=ctx.sender_id,
-                        _id=ctx._id,
-                        title=f"[{rung_h}p] {ctx.name}",
-                        **up_kw,
-                    )
+                    async with ladder_delivery_path(ctx, rung_out, _lad_input_bytes) as delivery_path:
+                        st = await tc.upload_to_all(
+                            filepath=delivery_path,
+                            chat_id=_lad_chat,
+                            reply_msg=None if _lad_destination else ctx.msg_p,
+                            thumb=tc.thumb2,
+                            caption=rung_cap,
+                            message=None if _lad_destination else ctx.message,
+                            sender_id=ctx.sender_id,
+                            _id=ctx._id,
+                            title=f"[{rung_h}p] {ctx.name}",
+                            **up_kw,
+                        )
+                        if delivery_path != rung_out and ladder_delivery_status(st) != "ok":
+                            await tc.cleanup_split_upload_state(ctx._id, delivery_path, _lad_chat)
+                    if st.telegram is not None and st.telegram.success:
+                        _lad_companion_sent = True
                     if getattr(tc._bot, "shutting_down", False):
                         return "shutdown"
                     status = ladder_delivery_status(st)

@@ -300,30 +300,28 @@ def _eval_nodes(nodes: list[Any], ctx: dict[str, str]) -> str:
 _OMIT_FILLER_CHARS = frozenset(_OMIT_SENTINEL + "|·/-,: \t")
 
 
-def _strip_empty_omission_brackets(s: str, open_ch: str, close_ch: str) -> str:
-    """Linear-time replacement of brackets containing only omission sentinels and separators."""
-    out: list[str] = []
-    i = 0
-    n = len(s)
-    while i < n:
-        if s[i] == open_ch:
-            j = i + 1
-            has_omit = False
-            all_filler = True
-            while j < n and s[j] != close_ch and s[j] != open_ch:
-                ch = s[j]
-                if ch == _OMIT_SENTINEL:
-                    has_omit = True
-                elif ch not in _OMIT_FILLER_CHARS:
-                    all_filler = False
-                    break
-                j += 1
-            if j < n and s[j] == close_ch and has_omit and all_filler:
+def _strip_empty_omission_brackets(text: str) -> str:
+    """Collapse nested empty token groups in one pass."""
+    pairs = {"[": "]", "(": ")"}
+    stack = []
+    out = []
+    omissions = 0
+    meaningful = 0
+    for char in text:
+        if char in pairs:
+            stack.append((char, len(out), omissions, meaningful))
+        elif char in pairs.values() and stack and pairs[stack[-1][0]] == char:
+            _, start, before_omissions, before_meaningful = stack.pop()
+            if omissions > before_omissions and meaningful == before_meaningful:
+                del out[start:]
                 out.append(_OMIT_SENTINEL)
-                i = j + 1
                 continue
-        out.append(s[i])
-        i += 1
+            meaningful += 1
+        elif char == _OMIT_SENTINEL:
+            omissions += 1
+        elif char not in _OMIT_FILLER_CHARS:
+            meaningful += 1
+        out.append(char)
     return "".join(out)
 
 
@@ -337,8 +335,7 @@ def _cleanup_line_omissions(line: str) -> str | None:
 
     s = line
     # Remove empty brackets/parens that only contained omitted tokens/separators (linear scan)
-    s = _strip_empty_omission_brackets(s, "[", "]")
-    s = _strip_empty_omission_brackets(s, "(", ")")
+    s = _strip_empty_omission_brackets(s)
 
     # Collapse repeated separators around omissions (e.g. `1080p | \x00 | AAC` -> `1080p | AAC`)
     prev = None

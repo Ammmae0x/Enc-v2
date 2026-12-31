@@ -29,6 +29,66 @@ def read_bounded_scout_stats(path, *, limit):
     return data.decode("utf-8")
 
 
+def _profile_stream_consistent(profile):
+    """Reject known contradictions before measuring a selected visual stream.
+
+    Metadata-only callers can lack raw evidence. A present selected stream
+    must not contradict the flattened geometry, codec, precision or SDR
+    progressive orientation. Call on actual profiles, not projected shapes.
+    """
+    if not isinstance(profile, dict):
+        return False
+    dims = (profile.get("width"), profile.get("height"))
+    allowed_sar = (None, "", "N/A", "0:1", "1:1")
+    if dims == (406, 720):
+        allowed_sar += ("405:406",)
+    if profile.get("sample_aspect_ratio") not in allowed_sar:
+        return False
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        return True
+    primary = streams[0]
+    for field in ("width", "height"):
+        value = primary.get(field)
+        if value is not None and (type(value) is not int or value != profile.get(field)):
+            return False
+    if (primary.get("codec_type") not in (None, "video")
+            or primary.get("codec_name") not in (None, profile.get("vcodec"))
+            or primary.get("pix_fmt") not in (None, profile.get("pix_fmt"))
+            or primary.get("interlaced") or primary.get("is_hdr")
+            or primary.get("field_order") not in (None, "", "unknown", "progressive")
+            or primary.get("sample_aspect_ratio") not in allowed_sar
+            or str(primary.get("color_transfer") or "").strip().lower() in ("smpte2084", "arib-std-b67")):
+        return False
+    fmt = profile.get("pix_fmt")
+    expected_depth = 8 if fmt == "yuv420p" else 10 if fmt == "yuv420p10le" else None
+    depth = primary.get("bits_per_raw_sample")
+    if isinstance(depth, str) and len(depth) <= 3 and depth.isascii() and depth.isdecimal():
+        depth = int(depth)
+    if type(depth) is int and depth > 0 and expected_depth is not None and depth != expected_depth:
+        return False
+
+    def nonzero_rotation(value):
+        if value is None:
+            return False
+        if type(value) not in (int, float, str) or (isinstance(value, str) and len(value) > 32):
+            return True
+        try:
+            return float(value) != 0
+        except (TypeError, ValueError, OverflowError):
+            return True
+
+    tags = primary.get("tags")
+    side_data = primary.get("side_data_list")
+    disposition = primary.get("disposition")
+    return not (
+        (isinstance(tags, dict) and nonzero_rotation(tags.get("rotate")))
+        or (isinstance(side_data, list) and any(
+            isinstance(row, dict) and nonzero_rotation(row.get("rotation")) for row in side_data))
+        or (isinstance(disposition, dict) and disposition.get("attached_pic") not in (None, 0))
+    )
+
+
 def _shape(profile):
     if not isinstance(profile, dict):
         return None
@@ -60,7 +120,7 @@ def _shape(profile):
 def direct_source_shape(profile, fps):
     """Measured native progressive square-pixel source/cadence pairs."""
     shape = _shape(profile)
-    if shape is None:
+    if shape is None or not _profile_stream_consistent(profile):
         return False
     if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) not in (
         ((1280, 720), "hevc", "yuv420p10le", 24),
@@ -76,7 +136,7 @@ def direct_source_shape(profile, fps):
 
 def measured_stage_metadata(profile, chroma, *, dims=(1280, 720), codec, pix_fmt="yuv420p10le"):
     """Strict measured metadata, including the primary raw stream."""
-    if not isinstance(profile, dict):
+    if not _profile_stream_consistent(profile):
         return False
     streams = profile.get("video_streams")
     if not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict):
@@ -139,6 +199,8 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
     The caller supplies trusted probe results for disposable four-second
     samples, never raw URL inputs or guessed cadence.
     """
+    if not all(_profile_stream_consistent(p) for p in (source_profile, reference_profile, candidate_profile)):
+        return False
     shape = _shape(source_profile)
     if shape is None or _shape(reference_profile) != shape or _shape(candidate_profile) != shape:
         return False

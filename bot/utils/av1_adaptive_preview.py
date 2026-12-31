@@ -21,7 +21,8 @@ from bot.utils.av1_lossless_stage import (
     measured_hd_stage_source, read_stage_hash, verify_hd_stage_hashes,
 )
 from bot.utils.av1_shared_scout import (
-    _FILTER, _shape, direct_source_shape, measured_stage_metadata, portrait_aspect_verified,
+    _FILTER, _profile_stream_consistent, _shape, direct_source_shape, measured_stage_metadata,
+    portrait_aspect_verified,
     read_bounded_scout_stats, run_shared_psnr_scout, sample_cadence,
 )
 from bot.utils.probe_memory import ProbeHeadroomError
@@ -33,6 +34,8 @@ _FULL_PREVIEW_TIMEOUT_SECONDS = 120
 
 
 def _preview_source_shape(profile):
+    if not _profile_stream_consistent(profile):
+        return None, False
     shape = _shape(profile)
     if shape is not None:
         # The narrow portrait sample geometry is verified only after the

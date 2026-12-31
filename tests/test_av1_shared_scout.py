@@ -56,6 +56,38 @@ def test_measurement_scope_and_exact_witness():
     assert not shared_scout_qualified(SOURCE, REF, dict(AV1, vcodec="h264"), 24, p, p, p)
 
 
+@pytest.mark.parametrize("raw", [
+    {"width": 1920}, {"codec_name": "h264"}, {"pix_fmt": "yuv420p"},
+    {"bits_per_raw_sample": "8"}, {"color_transfer": "smpte2084"},
+    {"side_data_list": [{"rotation": 90}]}, {"tags": {"rotate": "-90"}},
+    {"disposition": {"attached_pic": 1}}, {"interlaced": True},
+])
+def test_shared_witness_rejects_raw_stream_contradictions(raw):
+    p = pts()
+    source = dict(SOURCE, video_streams=[raw])
+    reference = dict(REF, video_streams=[raw])
+    candidate = dict(AV1, video_streams=[raw])
+    assert not shared_scout_qualified(source, REF, AV1, 24, p, p, p)
+    assert not shared_scout_qualified(SOURCE, reference, AV1, 24, p, p, p)
+    assert not shared_scout_qualified(SOURCE, REF, candidate, 24, p, p, p)
+    assert not direct_source_shape(dict(source, video_streams=[{
+        "field_order": "progressive", "sample_aspect_ratio": "1:1", **raw,
+    }]), 24)
+
+
+def test_shared_witness_retains_matching_or_optional_raw_metadata():
+    p = pts()
+    raw = {"width": 1280, "height": 720, "codec_name": "hevc",
+           "pix_fmt": "yuv420p10le", "bits_per_raw_sample": "10",
+           "field_order": "progressive", "sample_aspect_ratio": "1:1",
+           "tags": {"rotate": "0"}, "disposition": {"attached_pic": 0}}
+    source = dict(SOURCE, video_streams=[raw])
+    candidate = dict(AV1, video_streams=[dict(raw, codec_name="av1")])
+    assert direct_source_shape(source, 24)
+    assert shared_scout_qualified(source, source, candidate, 24, p, p, p)
+    assert shared_scout_qualified(SOURCE, REF, AV1, 24, p, p, p)
+
+
 def test_argv_has_one_source_path_two_outputs_and_fixed_local_filters():
     command = shared_psnr_scout_argv("source one.mkv", "reference.mkv", "candidate.mkv")
     assert command.count("-i") == 3

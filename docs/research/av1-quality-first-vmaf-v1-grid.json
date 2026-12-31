@@ -1,0 +1,229 @@
+[
+  {
+    "fixture": "grid",
+    "side": "reference",
+    "source_signature": [
+      240,
+      "01a2bb3d0dfe704815eb73f063f7fde6b71e779fa6d1c9bbb36aebcda52060f8"
+    ],
+    "output": {
+      "bytes": 1199661,
+      "signature": [
+        240,
+        "142b823f3c2339523d2d790422ca5994840df8b626252d94ca84e46b753e601e"
+      ],
+      "encode": {
+        "seconds": 29.052,
+        "peak_kib": 383692,
+        "cpu_seconds": 54.305
+      }
+    },
+    "exact_pts": true,
+    "models": {
+      "vmaf_v0.6.1": {
+        "means": {
+          "vmaf": 93.879509,
+          "float_ssim": 0.996176,
+          "psnr_y": 41.698063,
+          "psnr_cb": 40.564942,
+          "psnr_cr": 39.342869
+        },
+        "timing": {
+          "seconds": 27.044,
+          "peak_kib": 264616,
+          "cpu_seconds": 53.183
+        }
+      },
+      "vmaf_v1.0.16_3d0h": {
+        "means": {
+          "vmaf": 91.812428,
+          "float_ssim": 0.995733,
+          "psnr_y": 42.253304,
+          "psnr_cb": 41.116585,
+          "psnr_cr": 39.986142,
+          "v1_features": {
+            "cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_720_encw_1280": 0.003712,
+            "speed_chroma_u_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.894468,
+            "speed_chroma_v_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.724117,
+            "speed_chroma_uv_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.809292
+          }
+        },
+        "timing": {
+          "seconds": 33.486,
+          "peak_kib": 466404,
+          "cpu_seconds": 66.195
+        }
+      },
+      "vmaf_v1.0.16_5d0h": {
+        "means": {
+          "vmaf": 93.732611,
+          "float_ssim": 0.995733,
+          "psnr_y": 42.253304,
+          "psnr_cb": 41.116585,
+          "psnr_cr": 39.986142,
+          "v1_features": {
+            "cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_720_encw_1280": 0.003712,
+            "speed_chroma_u_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.502164,
+            "speed_chroma_v_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.351015,
+            "speed_chroma_uv_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.426589
+          }
+        },
+        "timing": {
+          "seconds": 33.454,
+          "peak_kib": 480680,
+          "cpu_seconds": 66.266
+        }
+      }
+    }
+  },
+  {
+    "fixture": "grid",
+    "side": "candidate",
+    "source_signature": [
+      240,
+      "01a2bb3d0dfe704815eb73f063f7fde6b71e779fa6d1c9bbb36aebcda52060f8"
+    ],
+    "output": {
+      "bytes": 1041276,
+      "signature": [
+        240,
+        "c6797aaaa821e0ba2e4a306a1a92026293783dabc2a3bb0324c771c91a762c22"
+      ],
+      "encode": {
+        "seconds": 37.438,
+        "peak_kib": 344896,
+        "cpu_seconds": 41.093
+      }
+    },
+    "exact_pts": true,
+    "models": {
+      "vmaf_v0.6.1": {
+        "means": {
+          "vmaf": 96.255806,
+          "float_ssim": 0.997701,
+          "psnr_y": 43.982025,
+          "psnr_cb": 42.185853,
+          "psnr_cr": 40.96455
+        },
+        "timing": {
+          "seconds": 25.34,
+          "peak_kib": 266904,
+          "cpu_seconds": 50.15
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 2.376297341666666,
+            "float_ssim": 0.0015246958333333279,
+            "psnr_y": 2.2839613500000002,
+            "psnr_cb": 1.6209113958333334,
+            "psnr_cr": 1.6216809916666663
+          },
+          "worst_1s": {
+            "vmaf": 2.191817466666667,
+            "float_ssim": 0.0013739999999999937,
+            "psnr_y": 2.1387603666666664,
+            "psnr_cb": 1.384681866666667,
+            "psnr_cr": 1.4087443999999998
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 0
+        }
+      },
+      "vmaf_v1.0.16_3d0h": {
+        "means": {
+          "vmaf": 95.034249,
+          "float_ssim": 0.997334,
+          "psnr_y": 44.526412,
+          "psnr_cb": 42.700352,
+          "psnr_cr": 41.606604,
+          "v1_features": {
+            "cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_720_encw_1280": 0.022062,
+            "speed_chroma_u_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.487611,
+            "speed_chroma_v_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.396095,
+            "speed_chroma_uv_mxv_45_nnf_0.1_snn_0.19_wvm_5": 1.441853
+          }
+        },
+        "timing": {
+          "seconds": 33.73,
+          "peak_kib": 474036,
+          "cpu_seconds": 66.808
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 3.221821158333333,
+            "float_ssim": 0.0016007000000000022,
+            "psnr_y": 2.273108183333333,
+            "psnr_cb": 1.5837669583333331,
+            "psnr_cr": 1.6204623583333333
+          },
+          "worst_1s": {
+            "vmaf": 2.9418194,
+            "float_ssim": 0.0014310666666666769,
+            "psnr_y": 2.128153233333333,
+            "psnr_cb": 1.3531100333333335,
+            "psnr_cr": 1.397645866666667
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 0
+        }
+      },
+      "vmaf_v1.0.16_5d0h": {
+        "means": {
+          "vmaf": 96.356101,
+          "float_ssim": 0.997334,
+          "psnr_y": 44.526412,
+          "psnr_cb": 42.700352,
+          "psnr_cr": 41.606604,
+          "v1_features": {
+            "cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_720_encw_1280": 0.022062,
+            "speed_chroma_u_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.081967,
+            "speed_chroma_v_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.074076,
+            "speed_chroma_uv_mxv_45_nnf_0.1_ps_0.6_psm_bilinear_snn_0.19_wvm_5": 1.078022
+          }
+        },
+        "timing": {
+          "seconds": 33.903,
+          "peak_kib": 493784,
+          "cpu_seconds": 67.069
+        },
+        "comparison": {
+          "mean_delta": {
+            "vmaf": 2.6234895708333332,
+            "float_ssim": 0.0016007000000000022,
+            "psnr_y": 2.273108183333333,
+            "psnr_cb": 1.5837669583333331,
+            "psnr_cr": 1.6204623583333333
+          },
+          "worst_1s": {
+            "vmaf": 2.2822003333333334,
+            "float_ssim": 0.0014310666666666769,
+            "psnr_y": 2.128153233333333,
+            "psnr_cb": 1.3531100333333335,
+            "psnr_cr": 1.397645866666667
+          },
+          "negative_1s": {
+            "vmaf": 0,
+            "float_ssim": 0,
+            "psnr_y": 0,
+            "psnr_cb": 0,
+            "psnr_cr": 0
+          },
+          "weak": 0
+        }
+      }
+    },
+    "size_delta": -13.20247970051539
+  }
+]

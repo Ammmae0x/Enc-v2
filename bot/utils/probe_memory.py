@@ -43,7 +43,7 @@ async def run_watched_probe(operation, *, memory, read_memory, stage, strict_av1
                     # reclaimable-cache or host-fallback credit.
                     current = await file_io(read_memory, require_explicit_limit=True, cache_ttl_s=0.0)
                 else:
-                    current = await file_io(read_memory)
+                    current = await file_io(read_memory, cache_ttl_s=0.0)
             except (OSError, TypeError, ValueError) as exc:
                 if task.done():
                     return task.result()

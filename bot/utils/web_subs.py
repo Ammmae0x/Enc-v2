@@ -18,12 +18,15 @@ def checked(path):
 
 
 def store(path, data):
+    from bot.utils.sub_utils import decode_subtitle_text
+
     target = Path(checked(path))
+    utf8_data = decode_subtitle_text(data).encode("utf-8")
     target.parent.mkdir(parents=True, exist_ok=True)
     handle = target.open("xb")
     try:
         with handle:
-            handle.write(data)
+            handle.write(utf8_data)
     except BaseException:
         target.unlink(missing_ok=True)
         raise

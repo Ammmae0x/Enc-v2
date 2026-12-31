@@ -201,7 +201,7 @@ async def _admit_measured_av1(ctx, cmd, profile):
         return
 
     auto = getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True))
-    if auto:
+    if auto and (available is not None or known_small):
         lowered = lower_measured_av1_parallelism(cmd, profile)
         if lowered is not None:
             cmd = lowered
@@ -234,13 +234,13 @@ async def _admit_measured_av1(ctx, cmd, profile):
             await _defer_measured_av1(ctx, available, floor)
             yield None
             return
-        fresh, _ = await headroom(raw)
+        fresh, fresh_small = await headroom(raw)
         if getattr(tc._bot, "shutting_down", False):
             ctx.keep_cached_download = ctx.keep_journal_ckpt = ctx.keep_job_map = True
             yield None
             return
-        if fresh is not None and fresh >= floor:
-            if trial:
+        if (fresh is None and not fresh_small) or (fresh is not None and fresh >= floor):
+            if trial and fresh is not None:
                 # Keep the exact launch-time sample visible in job diagnostics.
                 # This is an observation, not a different admission threshold.
                 ctx.decisions["av1_trial_memory"] = {

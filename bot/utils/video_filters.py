@@ -102,8 +102,8 @@ def _insert_into_vf_chain(vf_str: str, filter_expr: str, *, before_scale: bool =
             if low.startswith(("scale=", "scale:", "scale_")) or low == "scale":
                 parts.insert(idx, filter_expr)
                 return ",".join(parts)
-        # Preserve canonical `crop -> tonemap` ordering when no scale filter is present
-        if str(filter_expr).strip().lower().startswith("zscale="):
+        # Keep the existing crop before tonemapping when no scale filter is present.
+        if str(filter_expr).strip().lower().startswith(("zscale=", "crop=trunc(iw/2)*2:trunc(ih/2)*2:exact=1,zscale=")):
             last_crop = -1
             for idx, seg in enumerate(parts):
                 if seg.strip().lower().startswith(("crop=", "crop:")):
@@ -196,13 +196,18 @@ def inject_vf_filter(
     fc_idx: int | None = None
     for idx, tok in enumerate(rewritten):
         low = tok.lower()
-        if low in ("-vf", "-filter:v") and idx + 1 < len(rewritten):
+        name, separator, _ = low.partition("=")
+        if name in ("-vf", "-filter:v") and (separator or idx + 1 < len(rewritten)):
             vf_idx = idx
-        elif low in ("-filter_complex", "-lavfi") and idx + 1 < len(rewritten):
+        elif name in ("-filter_complex", "-lavfi") and idx + 1 < len(rewritten):
             fc_idx = idx
 
     if vf_idx is not None:
-        rewritten[vf_idx + 1] = _insert_into_vf_chain(rewritten[vf_idx + 1], expr, before_scale=before_scale)
+        option, separator, value = rewritten[vf_idx].partition("=")
+        if separator:
+            rewritten[vf_idx] = f"{option}={_insert_into_vf_chain(value, expr, before_scale=before_scale)}"
+        else:
+            rewritten[vf_idx + 1] = _insert_into_vf_chain(rewritten[vf_idx + 1], expr, before_scale=before_scale)
     elif fc_idx is not None:
         rewritten[fc_idx + 1] = _insert_into_filter_complex(
             rewritten[fc_idx + 1],
@@ -261,6 +266,7 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
     vcodec = ""
     pix_fmt = ""
     filters: list[str] = []
+    simple_filter = ""
     for idx, tok in enumerate(tokens):
         low = tok.lower()
         nxt = tokens[idx + 1].strip().lower() if idx + 1 < len(tokens) else ""
@@ -278,8 +284,15 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
                 pix_fmt = nxt
             elif any(low.startswith(p) for p in ("-pix_fmt=", "-pix_fmt:v=", "-pix_fmt:v:0=")):
                 pix_fmt = low.split("=", 1)[1].strip()
-        if low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
-            filters.append(tokens[idx + 1].lower())
+        name, separator, value = low.partition("=")
+        if idx >= last_in_end and name in ("-vf", "-filter:v", "-filter_complex", "-lavfi"):
+            expression = value if separator else nxt
+            filters.append(expression)
+            if name in ("-vf", "-filter:v"):
+                simple_filter = expression
+    if not pix_fmt and (parts := _split_top_level_commas(simple_filter)):
+        if match := re.fullmatch(r"format\s*=\s*(?:pix_fmts=)?(yuv420p(?:10le)?)", parts[-1].strip()):
+            pix_fmt = match[1]
     return vcodec, pix_fmt, " ".join(filters)
 
 
@@ -344,8 +357,14 @@ def build_hdr_tonemap_filter(
 ) -> str:
     alg = "mobius" if str(algo or "").strip().lower() == "mobius" else "hable"
     in_params = _resolve_hdr_zscale_input_params(src_profile)
+    profile = src_profile or {}
+    odd_dimensions = any(
+        str(profile.get(axis, "")).isdigit() and int(profile[axis]) % 2
+        for axis in ("width", "height")
+    )
+    crop = "crop=trunc(iw/2)*2:trunc(ih/2)*2:exact=1," if odd_dimensions else ""
     return (
-        f"zscale=t=linear:npl=100{in_params},format=gbrpf32le,zscale=p=bt709,"
+        f"{crop}zscale=t=linear:npl=100{in_params},format=gbrpf32le,zscale=p=bt709,"
         f"tonemap={alg}:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
     )
 

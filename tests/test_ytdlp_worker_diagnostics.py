@@ -810,7 +810,7 @@ async def test_zero_byte_update_preserves_first_byte_grace(tmp_path, monkeypatch
         return 1
 
     monkeypatch.setattr(yt, "_authorize", authorize)
-    with pytest.raises(RuntimeError, match="synthetic end of test"):
+    with pytest.raises(RuntimeError, match="yt-dlp failed to fetch media"):
         await yt.download(TEST_URL, tmp_path / "out.mp4", stall_timeout=.1, on_progress=progress.append)
     assert reached_first_byte == [True]
     assert [row["downloaded_bytes"] for row in progress] == [0, 500]

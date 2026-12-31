@@ -2,6 +2,8 @@ import asyncio
 import time
 import tempfile
 
+import aiofiles
+
 from pymongo import MongoClient, timeout
 from pymongo.errors import ConnectionFailure, ExecutionTimeout, PyMongoError
 
@@ -92,12 +94,12 @@ def download_env_thumb_if_needed(
             response.raise_for_status()
             if response.status != 200 or (response.content_length or 0) > limit:
                 return False
-            with open(tmp_target, "wb") as handle:
+            async with aiofiles.open(tmp_target, "wb") as handle:
                 async for chunk in response.content.iter_chunked(65536):
                     size += len(chunk)
                     if size > limit:
                         return False
-                    handle.write(chunk)
+                    await handle.write(chunk)
         return bool(size)
 
     tmp_target = None

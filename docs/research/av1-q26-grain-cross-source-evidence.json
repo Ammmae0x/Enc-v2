@@ -1,0 +1,1804 @@
+{
+  "environment": "Local pinned FFmpeg8.1.3/SVT4.3; fixed candidate lab only; simulated local resource admissions; neutral sources",
+  "samples": [
+    {
+      "source_signature": [
+        960,
+        "77b4d96b2152a36f60c141ed8c22f6daac5350614697c45331749289b6979f6d"
+      ],
+      "stage_signature": [
+        240,
+        "63643e8894c7e6f549de6238b8c572407bef6be6b9ad62097e8fae661835cece"
+      ],
+      "stage_exact_decoded_hash": "67642a475b402ad2b52a9783c0bb9c8432fe1fe6cea794c3034e6b5ce5f94805",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "x265-Q26",
+      "bytes": 1636517,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 12.768,
+        "peak_kib": 356956,
+        "cpu_seconds": 23.459
+      },
+      "output_signature": [
+        240,
+        "d94d5247a103e719b63bc1395ce5a872c38f150727d6d54af7e9c665dfc61230"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 89.203232,
+            "float_ssim": 0.990673,
+            "psnr_y": 39.038647,
+            "psnr_cb": 36.820717,
+            "psnr_cr": 36.549806
+          },
+          "timing": {
+            "seconds": 9.987,
+            "peak_kib": 231940,
+            "cpu_seconds": 19.307
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 90.678073,
+            "float_ssim": 0.990673,
+            "psnr_y": 39.038647,
+            "psnr_cb": 36.820717,
+            "psnr_cr": 36.549806
+          },
+          "timing": {
+            "seconds": 9.119,
+            "peak_kib": 235760,
+            "cpu_seconds": 17.017
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.720619,
+            "float_ssim": 0.989506,
+            "psnr_y": 38.850207,
+            "psnr_cb": 36.653496,
+            "psnr_cr": 36.415569,
+            "cambi": 0.235574,
+            "cambi_source": 11.248466,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 12.464,
+            "peak_kib": 244544,
+            "cpu_seconds": 24.657
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 90.416715,
+            "float_ssim": 0.989506,
+            "psnr_y": 38.850207,
+            "psnr_cb": 36.653496,
+            "psnr_cr": 36.415569
+          },
+          "timing": {
+            "seconds": 8.669,
+            "peak_kib": 239308,
+            "cpu_seconds": 16.114
+          }
+        }
+      },
+      "family": "motion60",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "77b4d96b2152a36f60c141ed8c22f6daac5350614697c45331749289b6979f6d"
+      ],
+      "stage_signature": [
+        240,
+        "63643e8894c7e6f549de6238b8c572407bef6be6b9ad62097e8fae661835cece"
+      ],
+      "stage_exact_decoded_hash": "67642a475b402ad2b52a9783c0bb9c8432fe1fe6cea794c3034e6b5ce5f94805",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P4-Q39-T0-QPC3-TF0-H2-G4",
+      "bytes": 1635690,
+      "size_delta": -0.05053415271579764,
+      "encode": {
+        "seconds": 58.726,
+        "peak_kib": 225172,
+        "cpu_seconds": 64.459
+      },
+      "output_signature": [
+        240,
+        "e9f696a01738f3fff5ebd710f56d04cfdb62a6e4bde1a02a7598d84b98e060f1"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.505762,
+            "float_ssim": 0.993658,
+            "psnr_y": 40.494309,
+            "psnr_cb": 37.183292,
+            "psnr_cr": 37.207483
+          },
+          "timing": {
+            "seconds": 9.866,
+            "peak_kib": 234944,
+            "cpu_seconds": 19.249
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 2.3025300208333332,
+              "float_ssim": 0.002985491666666667,
+              "psnr_y": 1.4556618750000003,
+              "psnr_cb": 0.36257441250000016,
+              "psnr_cr": 0.6576762500000001
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 1.674664966666667,
+              "float_ssim": 0.0027633833333333374,
+              "psnr_y": 1.3405729833333333,
+              "psnr_cb": 0.26639803333333373,
+              "psnr_cr": 0.5565117
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 92.969936,
+            "float_ssim": 0.993658,
+            "psnr_y": 40.494309,
+            "psnr_cb": 37.183292,
+            "psnr_cr": 37.207483
+          },
+          "timing": {
+            "seconds": 8.155,
+            "peak_kib": 236480,
+            "cpu_seconds": 15.788
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 2.291862845833333,
+              "float_ssim": 0.002985491666666667,
+              "psnr_y": 1.4556618750000003,
+              "psnr_cb": 0.36257441250000016,
+              "psnr_cr": 0.6576762500000001
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 1.594421499999999,
+              "float_ssim": 0.0027633833333333374,
+              "psnr_y": 1.3405729833333333,
+              "psnr_cb": 0.26639803333333373,
+              "psnr_cr": 0.5565117
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.000854,
+            "float_ssim": 0.992591,
+            "psnr_y": 40.254916,
+            "psnr_cb": 37.011851,
+            "psnr_cr": 37.063345,
+            "cambi": 0.0,
+            "cambi_source": 11.248466,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 11.747,
+            "peak_kib": 255644,
+            "cpu_seconds": 23.217
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 2.2802350708333328,
+              "float_ssim": 0.0030847708333333374,
+              "psnr_y": 1.4047087624999999,
+              "psnr_cb": 0.35835486666666677,
+              "psnr_cr": 0.6477762416666667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 1.6516634999999995,
+              "float_ssim": 0.0028609833333333333,
+              "psnr_y": 1.2907551333333336,
+              "psnr_cb": 0.26587521666666675,
+              "psnr_cr": 0.5478988833333333
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 92.685614,
+            "float_ssim": 0.992591,
+            "psnr_y": 40.254916,
+            "psnr_cb": 37.011851,
+            "psnr_cr": 37.063345
+          },
+          "timing": {
+            "seconds": 7.798,
+            "peak_kib": 236596,
+            "cpu_seconds": 14.68
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 2.2688992375,
+              "float_ssim": 0.0030847708333333374,
+              "psnr_y": 1.4047087624999999,
+              "psnr_cb": 0.35835486666666677,
+              "psnr_cr": 0.6477762416666667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 1.579672283333332,
+              "float_ssim": 0.0028609833333333333,
+              "psnr_y": 1.2907551333333336,
+              "psnr_cb": 0.26587521666666675,
+              "psnr_cr": 0.5478988833333333
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "family": "motion60",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=39:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "x265-Q26",
+      "bytes": 6108832,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 17.48,
+        "peak_kib": 369752,
+        "cpu_seconds": 32.105
+      },
+      "output_signature": [
+        240,
+        "6d9a74f2db90e6817712ff9830dedc8a58bf330bd7546fe22d01baedde07aff7"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.378759,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 11.041,
+            "peak_kib": 230328,
+            "cpu_seconds": 20.886
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.887642,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 10.087,
+            "peak_kib": 244856,
+            "cpu_seconds": 19.702
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.579704,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539,
+            "cambi": 0.154202,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.561,
+            "peak_kib": 247240,
+            "cpu_seconds": 26.563
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.679706,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539
+          },
+          "timing": {
+            "seconds": 10.08,
+            "peak_kib": 235496,
+            "cpu_seconds": 18.879
+          }
+        }
+      },
+      "family": "texture60",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P4-Q39-T0-QPC3-TF0-H2-G4",
+      "bytes": 6468501,
+      "size_delta": 5.887688513941791,
+      "encode": {
+        "seconds": 92.18,
+        "peak_kib": 244148,
+        "cpu_seconds": 98.537
+      },
+      "output_signature": [
+        240,
+        "fe3f55e7dca042c4b86ba2fa8d0f16546ee2ff34f79a12176d621de2efa09247"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.667887,
+            "float_ssim": 0.994945,
+            "psnr_y": 36.792338,
+            "psnr_cb": 36.511653,
+            "psnr_cr": 37.26865
+          },
+          "timing": {
+            "seconds": 11.298,
+            "peak_kib": 236912,
+            "cpu_seconds": 21.688
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.289127883333334,
+              "float_ssim": 0.004525949999999999,
+              "psnr_y": 3.7325074291666667,
+              "psnr_cb": 2.2063899208333333,
+              "psnr_cr": 0.9804973791666665
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.725988716666667,
+              "float_ssim": 0.004010066666666662,
+              "psnr_y": 3.3020326333333334,
+              "psnr_cb": 1.955238283333333,
+              "psnr_cr": 0.8707473499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 89.257402,
+            "float_ssim": 0.994945,
+            "psnr_y": 36.792338,
+            "psnr_cb": 36.511653,
+            "psnr_cr": 37.26865
+          },
+          "timing": {
+            "seconds": 10.133,
+            "peak_kib": 247928,
+            "cpu_seconds": 19.331
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.369759629166667,
+              "float_ssim": 0.004525949999999999,
+              "psnr_y": 3.7325074291666667,
+              "psnr_cb": 2.2063899208333333,
+              "psnr_cr": 0.9804973791666665
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.005513583333332,
+              "float_ssim": 0.004010066666666662,
+              "psnr_y": 3.3020326333333334,
+              "psnr_cb": 1.955238283333333,
+              "psnr_cr": 0.8707473499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.842998,
+            "float_ssim": 0.994659,
+            "psnr_y": 36.681377,
+            "psnr_cb": 36.37816,
+            "psnr_cr": 37.109819,
+            "cambi": 0.017512,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.513,
+            "peak_kib": 255652,
+            "cpu_seconds": 26.54
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.263294045833334,
+              "float_ssim": 0.004529679166666664,
+              "psnr_y": 3.660291216666667,
+              "psnr_cb": 2.150317129166667,
+              "psnr_cr": 0.9559191916666673
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.716696666666667,
+              "float_ssim": 0.00402876666666667,
+              "psnr_y": 3.2414118,
+              "psnr_cb": 1.9059901000000001,
+              "psnr_cr": 0.8491689500000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 88.928486,
+            "float_ssim": 0.994659,
+            "psnr_y": 36.681377,
+            "psnr_cb": 36.37816,
+            "psnr_cr": 37.109819
+          },
+          "timing": {
+            "seconds": 9.389,
+            "peak_kib": 248992,
+            "cpu_seconds": 17.884
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.248779633333333,
+              "float_ssim": 0.004529679166666664,
+              "psnr_y": 3.660291216666667,
+              "psnr_cb": 2.150317129166667,
+              "psnr_cr": 0.9559191916666673
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.91982835,
+              "float_ssim": 0.00402876666666667,
+              "psnr_y": 3.2414118,
+              "psnr_cb": 1.9059901000000001,
+              "psnr_cr": 0.8491689500000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "family": "texture60",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=39:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    }
+  ],
+  "actual_fractal_preview": {
+    "kind": "run_result",
+    "budget": 540,
+    "result": {
+      "status": "quality_size_sample_evidence",
+      "reason": "quality_size_sample_only",
+      "recipe": {
+        "fps": 60,
+        "av1_crf": 39,
+        "reference_crf": 26,
+        "gop": 240,
+        "prefiltered": false,
+        "cadence_rate": null,
+        "av1_preset": 4,
+        "av1_tune": 0,
+        "av1_qpc": 3,
+        "quality_first_native720": true,
+        "quality_first_native720_h264_ref26_60": true,
+        "av1_hierarchy": 2,
+        "av1_tf_strength": 0,
+        "av1_grain_strength": 4
+      },
+      "findings": [
+        {
+          "offset": 7,
+          "reference_bytes": 1249431,
+          "candidate_bytes": 1148141,
+          "reference_encode_seconds": 10.401480681997782,
+          "candidate_encode_seconds": 57.2430213750049,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.47,
+              "psnr_u": 0.5438333333333333,
+              "psnr_v": 0.5643333333333334
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 3.2191425833333343,
+              "float_ssim": 0.0004445166666666574,
+              "psnr_y": 1.4693409000000004,
+              "psnr_cb": 0.5443666166666663,
+              "psnr_cr": 0.5640259333333338,
+              "vmaf_v1": 2.2114057166666674
+            },
+            "mean_delta": {
+              "vmaf": 3.348506512500001,
+              "float_ssim": 0.0005800499999999945,
+              "psnr_y": 1.5223057125,
+              "psnr_cb": 0.6266046249999998,
+              "psnr_cr": 0.6514732875000002,
+              "vmaf_v1": 2.3587036666666665
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 3.150162583333333,
+                "float_ssim": 0.00044351666666666195,
+                "psnr_y": 1.3562566000000005,
+                "psnr_cb": 0.5225922333333329,
+                "psnr_cr": 0.551168266666667,
+                "vmaf_v1": 2.2402755333333317
+              },
+              "mean_delta": {
+                "vmaf": 3.2866146583333338,
+                "float_ssim": 0.0005750208333333344,
+                "psnr_y": 1.4111481708333333,
+                "psnr_cb": 0.5995989291666662,
+                "psnr_cr": 0.6368542125000004,
+                "vmaf_v1": 2.3229673666666666
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.09808513701910285
+              }
+            }
+          }
+        },
+        {
+          "offset": 40,
+          "reference_bytes": 1616282,
+          "candidate_bytes": 1500433,
+          "reference_encode_seconds": 9.450479482999071,
+          "candidate_encode_seconds": 58.71586095500243,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.2925,
+              "psnr_u": 0.13016666666666668,
+              "psnr_v": 0.16883333333333334
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.4812565666666675,
+              "float_ssim": 0.0003766166666666589,
+              "psnr_y": 1.2924340499999996,
+              "psnr_cb": 0.1298636999999997,
+              "psnr_cr": 0.1685699499999996,
+              "vmaf_v1": 1.513174450000001
+            },
+            "mean_delta": {
+              "vmaf": 2.638832504166667,
+              "float_ssim": 0.0004897541666666671,
+              "psnr_y": 1.370292333333333,
+              "psnr_cb": 0.15482550416666652,
+              "psnr_cr": 0.21164092499999976,
+              "vmaf_v1": 1.6272663083333336
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 2.4519349500000005,
+                "float_ssim": 0.0003753500000000002,
+                "psnr_y": 1.2485351333333334,
+                "psnr_cb": 0.1364515833333338,
+                "psnr_cr": 0.17700210000000033,
+                "vmaf_v1": 1.541691783333334
+              },
+              "mean_delta": {
+                "vmaf": 2.6024795083333334,
+                "float_ssim": 0.0004952041666666657,
+                "psnr_y": 1.3234126000000002,
+                "psnr_cb": 0.16067640833333344,
+                "psnr_cr": 0.21817260833333343,
+                "vmaf_v1": 1.6476667125000002
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.3850073621409669
+              }
+            }
+          }
+        },
+        {
+          "offset": 24,
+          "reference_bytes": 1472654,
+          "candidate_bytes": 1391975,
+          "reference_encode_seconds": 10.133611819997896,
+          "candidate_encode_seconds": 59.57285631700506,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.3235,
+              "psnr_u": 0.381,
+              "psnr_v": 0.37866666666666665
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.4031831499999985,
+              "float_ssim": 0.000427500000000001,
+              "psnr_y": 1.3230279000000003,
+              "psnr_cb": 0.38166178333333284,
+              "psnr_cr": 0.3790625000000002,
+              "vmaf_v1": 1.9690901333333335
+            },
+            "mean_delta": {
+              "vmaf": 2.673086295833333,
+              "float_ssim": 0.0005637916666666655,
+              "psnr_y": 1.3895088624999998,
+              "psnr_cb": 0.482931654166667,
+              "psnr_cr": 0.5035962375000003,
+              "vmaf_v1": 2.2959650791666664
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 2.325721966666667,
+                "float_ssim": 0.00041675000000000094,
+                "psnr_y": 1.2448159166666666,
+                "psnr_cb": 0.37313591666666696,
+                "psnr_cr": 0.3654597000000001,
+                "vmaf_v1": 1.9301832499999996
+              },
+              "mean_delta": {
+                "vmaf": 2.6207396416666664,
+                "float_ssim": 0.0005603999999999984,
+                "psnr_y": 1.3069315500000003,
+                "psnr_cb": 0.47842587916666657,
+                "psnr_cr": 0.5037976166666666,
+                "vmaf_v1": 2.275876733333333
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.4612769838295983
+              }
+            }
+          }
+        }
+      ],
+      "probe_wall_seconds": 394.97242538399587,
+      "packet_ordered": true,
+      "full": true,
+      "quality_first": true,
+      "budget_seconds": 540,
+      "observed_projected_net_saving_seconds": -988.2433581520818
+    }
+  },
+  "actual_fractal_source": {
+    "kind": "source",
+    "signature": [
+      2880,
+      "53fa7bf85f87834a9e91bb3d1be7b9fb9d5c4a1042b9bb7d222e199a81a1b2df"
+    ],
+    "generation": {
+      "seconds": 21.478,
+      "peak_kib": 180436,
+      "cpu_seconds": 36.96
+    },
+    "bytes": 35102104,
+    "offsets": [
+      7,
+      24,
+      40
+    ]
+  },
+  "actual_explicit_fractal_preview": {
+    "kind": "run_result",
+    "budget": 540,
+    "result": {
+      "status": "quality_size_sample_evidence",
+      "reason": "quality_size_sample_only",
+      "recipe": {
+        "fps": 60,
+        "av1_crf": 39,
+        "reference_crf": 26,
+        "gop": 240,
+        "prefiltered": false,
+        "cadence_rate": null,
+        "av1_preset": 4,
+        "av1_tune": 0,
+        "av1_qpc": 3,
+        "quality_first_native720": true,
+        "quality_first_native720_h264_ref26_60": true,
+        "av1_hierarchy": 2,
+        "av1_tf_strength": 0,
+        "quality_first_native720_h264_ref26_60_grain_trial": true
+      },
+      "findings": [
+        {
+          "offset": 7,
+          "reference_bytes": 1249431,
+          "candidate_bytes": 1148141,
+          "reference_encode_seconds": 10.661002955006552,
+          "candidate_encode_seconds": 56.424782196001615,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.47,
+              "psnr_u": 0.5438333333333333,
+              "psnr_v": 0.5643333333333334
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 3.2191425833333343,
+              "float_ssim": 0.0004445166666666574,
+              "psnr_y": 1.4693409000000004,
+              "psnr_cb": 0.5443666166666663,
+              "psnr_cr": 0.5640259333333338,
+              "vmaf_v1": 2.2114057166666674
+            },
+            "mean_delta": {
+              "vmaf": 3.348506512500001,
+              "float_ssim": 0.0005800499999999945,
+              "psnr_y": 1.5223057125,
+              "psnr_cb": 0.6266046249999998,
+              "psnr_cr": 0.6514732875000002,
+              "vmaf_v1": 2.3587036666666665
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 3.150162583333333,
+                "float_ssim": 0.00044351666666666195,
+                "psnr_y": 1.3562566000000005,
+                "psnr_cb": 0.5225922333333329,
+                "psnr_cr": 0.551168266666667,
+                "vmaf_v1": 2.2402755333333317
+              },
+              "mean_delta": {
+                "vmaf": 3.2866146583333338,
+                "float_ssim": 0.0005750208333333344,
+                "psnr_y": 1.4111481708333333,
+                "psnr_cb": 0.5995989291666662,
+                "psnr_cr": 0.6368542125000004,
+                "vmaf_v1": 2.3229673666666666
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.09808513701910285
+              }
+            }
+          }
+        },
+        {
+          "offset": 40,
+          "reference_bytes": 1616282,
+          "candidate_bytes": 1500433,
+          "reference_encode_seconds": 9.522590062995732,
+          "candidate_encode_seconds": 57.23483684800158,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.2925,
+              "psnr_u": 0.13016666666666668,
+              "psnr_v": 0.16883333333333334
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.4812565666666675,
+              "float_ssim": 0.0003766166666666589,
+              "psnr_y": 1.2924340499999996,
+              "psnr_cb": 0.1298636999999997,
+              "psnr_cr": 0.1685699499999996,
+              "vmaf_v1": 1.513174450000001
+            },
+            "mean_delta": {
+              "vmaf": 2.638832504166667,
+              "float_ssim": 0.0004897541666666671,
+              "psnr_y": 1.370292333333333,
+              "psnr_cb": 0.15482550416666652,
+              "psnr_cr": 0.21164092499999976,
+              "vmaf_v1": 1.6272663083333336
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 2.4519349500000005,
+                "float_ssim": 0.0003753500000000002,
+                "psnr_y": 1.2485351333333334,
+                "psnr_cb": 0.1364515833333338,
+                "psnr_cr": 0.17700210000000033,
+                "vmaf_v1": 1.541691783333334
+              },
+              "mean_delta": {
+                "vmaf": 2.6024795083333334,
+                "float_ssim": 0.0004952041666666657,
+                "psnr_y": 1.3234126000000002,
+                "psnr_cb": 0.16067640833333344,
+                "psnr_cr": 0.21817260833333343,
+                "vmaf_v1": 1.6476667125000002
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.3850073621409669
+              }
+            }
+          }
+        },
+        {
+          "offset": 24,
+          "reference_bytes": 1472654,
+          "candidate_bytes": 1391975,
+          "reference_encode_seconds": 10.384972662999644,
+          "candidate_encode_seconds": 59.90865377300361,
+          "direct_source": false,
+          "scout": {
+            "status": "full_evidence_required",
+            "worst_second_psnr_delta": {
+              "psnr_y": 1.3235,
+              "psnr_u": 0.381,
+              "psnr_v": 0.37866666666666665
+            }
+          },
+          "full_quality": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.4031831499999985,
+              "float_ssim": 0.000427500000000001,
+              "psnr_y": 1.3230279000000003,
+              "psnr_cb": 0.38166178333333284,
+              "psnr_cr": 0.3790625000000002,
+              "vmaf_v1": 1.9690901333333335
+            },
+            "mean_delta": {
+              "vmaf": 2.673086295833333,
+              "float_ssim": 0.0005637916666666655,
+              "psnr_y": 1.3895088624999998,
+              "psnr_cb": 0.482931654166667,
+              "psnr_cr": 0.5035962375000003,
+              "vmaf_v1": 2.2959650791666664
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "filtered_status": "full_sample_passed",
+            "original_detail": {
+              "status": "full_sample_passed",
+              "weak_frames": 0,
+              "worst_second_delta": {
+                "vmaf": 2.325721966666667,
+                "float_ssim": 0.00041675000000000094,
+                "psnr_y": 1.2448159166666666,
+                "psnr_cb": 0.37313591666666696,
+                "psnr_cr": 0.3654597000000001,
+                "vmaf_v1": 1.9301832499999996
+              },
+              "mean_delta": {
+                "vmaf": 2.6207396416666664,
+                "float_ssim": 0.0005603999999999984,
+                "psnr_y": 1.3069315500000003,
+                "psnr_cb": 0.47842587916666657,
+                "psnr_cr": 0.5037976166666666,
+                "vmaf_v1": 2.275876733333333
+              },
+              "negative_second_windows": {
+                "vmaf": 0,
+                "float_ssim": 0,
+                "psnr_y": 0,
+                "psnr_cb": 0,
+                "psnr_cr": 0,
+                "vmaf_v1": 0
+              },
+              "weak_frame_examples": [],
+              "negative_window_indices": {
+                "vmaf": [],
+                "float_ssim": [],
+                "psnr_y": [],
+                "psnr_cb": [],
+                "psnr_cr": [],
+                "vmaf_v1": []
+              },
+              "secondary_vmaf": {
+                "model": "vmaf_v1.0.16_3d0h",
+                "weak_frames": 0,
+                "weak_frame_examples": []
+              },
+              "five_metric_status": "full_sample_passed",
+              "banding": {
+                "status": "passed",
+                "mean_delta": 0.0,
+                "worst_second_delta": 0.0,
+                "positive_window_indices": [],
+                "no_reference_mean_delta": -0.4612769838295983
+              }
+            }
+          }
+        }
+      ],
+      "probe_wall_seconds": 396.02757332799956,
+      "packet_ordered": true,
+      "full": true,
+      "quality_first": true,
+      "budget_seconds": 540,
+      "observed_projected_net_saving_seconds": -990.3117455160464
+    }
+  },
+  "actual_explicit_tool_observations": [
+    {
+      "kind": "tool",
+      "label": "profile",
+      "seconds": 0.126,
+      "peak_kib": 34120,
+      "cpu_seconds": 0.023514,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "packet_proxy",
+      "seconds": 0.121,
+      "peak_kib": 33968,
+      "cpu_seconds": 0.028575999999999997,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "packet_proxy",
+      "seconds": 0.1255,
+      "peak_kib": 33956,
+      "cpu_seconds": 0.023348,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "packet_proxy",
+      "seconds": 0.1647,
+      "peak_kib": 34328,
+      "cpu_seconds": 0.027021999999999997,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "stage",
+      "seconds": 2.7072,
+      "peak_kib": 90396,
+      "cpu_seconds": 4.624745,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 3.756,
+      "peak_kib": 33728,
+      "cpu_seconds": 3.632053,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_x265",
+      "seconds": 10.6608,
+      "peak_kib": 356892,
+      "cpu_seconds": 19.527801,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 0.8562,
+      "peak_kib": 52776,
+      "cpu_seconds": 0.7474029999999999,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_av1",
+      "seconds": 56.4246,
+      "peak_kib": 224368,
+      "cpu_seconds": 60.176051,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 0.8564,
+      "peak_kib": 54588,
+      "cpu_seconds": 0.739069,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "paired_psnr",
+      "seconds": 5.0438,
+      "peak_kib": 125540,
+      "cpu_seconds": 7.307618000000001,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 12.0693,
+      "peak_kib": 299604,
+      "cpu_seconds": 23.497014,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 11.7063,
+      "peak_kib": 306008,
+      "cpu_seconds": 22.799290000000003,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 13.8546,
+      "peak_kib": 306708,
+      "cpu_seconds": 27.033831,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 12.932,
+      "peak_kib": 316216,
+      "cpu_seconds": 25.2204,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "stage",
+      "seconds": 2.407,
+      "peak_kib": 90124,
+      "cpu_seconds": 4.2075249999999995,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 2.9825,
+      "peak_kib": 33308,
+      "cpu_seconds": 2.870978,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_x265",
+      "seconds": 9.5225,
+      "peak_kib": 356452,
+      "cpu_seconds": 17.418175,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 1.054,
+      "peak_kib": 52644,
+      "cpu_seconds": 0.944921,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_av1",
+      "seconds": 57.2345,
+      "peak_kib": 223384,
+      "cpu_seconds": 61.092126,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 0.9643,
+      "peak_kib": 54776,
+      "cpu_seconds": 0.8516509999999999,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "paired_psnr",
+      "seconds": 4.7472,
+      "peak_kib": 118896,
+      "cpu_seconds": 6.770129,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 11.6587,
+      "peak_kib": 297836,
+      "cpu_seconds": 22.674422,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 11.1821,
+      "peak_kib": 310880,
+      "cpu_seconds": 21.793325,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 14.7809,
+      "peak_kib": 302540,
+      "cpu_seconds": 28.894144,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 12.8396,
+      "peak_kib": 316604,
+      "cpu_seconds": 25.099795999999998,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "stage",
+      "seconds": 2.7068,
+      "peak_kib": 89592,
+      "cpu_seconds": 4.636033,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 3.4095,
+      "peak_kib": 33980,
+      "cpu_seconds": 3.289004,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_x265",
+      "seconds": 10.3848,
+      "peak_kib": 355988,
+      "cpu_seconds": 18.558456999999997,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 0.9179,
+      "peak_kib": 52964,
+      "cpu_seconds": 0.813291,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "encode_av1",
+      "seconds": 59.9084,
+      "peak_kib": 224024,
+      "cpu_seconds": 63.796977,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "witness",
+      "seconds": 0.9044,
+      "peak_kib": 54760,
+      "cpu_seconds": 0.7966859999999999,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "paired_psnr",
+      "seconds": 4.9263,
+      "peak_kib": 119028,
+      "cpu_seconds": 7.036246,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 12.5943,
+      "peak_kib": 297796,
+      "cpu_seconds": 24.477926999999998,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_filtered",
+      "seconds": 11.5754,
+      "peak_kib": 301504,
+      "cpu_seconds": 22.496764,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 14.6368,
+      "peak_kib": 302300,
+      "cpu_seconds": 28.621896,
+      "returncode": 0,
+      "oversized": false
+    },
+    {
+      "kind": "tool",
+      "label": "full_original",
+      "seconds": 13.1875,
+      "peak_kib": 311092,
+      "cpu_seconds": 25.833567000000002,
+      "returncode": 0,
+      "oversized": false
+    }
+  ]
+}

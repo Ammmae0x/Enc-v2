@@ -953,3 +953,52 @@ async def test_long_portrait_proposal_uses_verified_origin_and_actual_window(
     assert report["recipe"]["av1_crf"] == expected
     assert ("av1_preset" in report["recipe"]) == (expected == 38.25)
     assert not list((tmp_path / "work").iterdir())
+
+
+@pytest.mark.parametrize("duplicate", ["time", "shape", "frames", "streams"])
+@pytest.mark.asyncio
+async def test_sample_witness_rejects_duplicate_json_evidence(monkeypatch, duplicate):
+    frames = [{"best_effort_timestamp_time": str(Decimal(i) / 24)} for i in range(96)]
+    stream = {"width": 1280, "height": 720, "codec_name": "hevc", "pix_fmt": "yuv420p10le",
+              "field_order": "progressive", "sample_aspect_ratio": "1:1"}
+    healthy = json.dumps({"streams": [stream], "frames": frames})
+    if duplicate == "time":
+        invalid = healthy.replace('"best_effort_timestamp_time": "0"',
+                                  '"best_effort_timestamp_time": "3", "best_effort_timestamp_time": "0"', 1)
+    elif duplicate == "shape":
+        invalid = healthy.replace('"width": 1280', '"width": 640, "width": 1280', 1)
+    elif duplicate == "frames":
+        invalid = healthy.replace('"frames":', '"frames": [], "frames":', 1)
+    else:
+        invalid = healthy.replace('"streams":', '"streams": [], "streams":', 1)
+    assert invalid != healthy
+    bounded = AsyncMock(return_value=(healthy, 1))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    _, pts = await preview._sample_witness("local", AsyncMock(), 24)
+    assert len(pts) == 96
+    bounded.return_value = (invalid, 1)
+    with pytest.raises(RuntimeError, match="sample witness failed"):
+        await preview._sample_witness("local", AsyncMock(), 24)
+
+
+@pytest.mark.parametrize("duplicate", ["pts", "size", "packets"])
+@pytest.mark.asyncio
+async def test_ambiguous_packet_proxy_keeps_original_sample_order(monkeypatch, duplicate):
+    offsets = [6, 22, 38]
+    healthy = json.dumps({"packets": packet_rows(6, 24)})
+    if duplicate == "pts":
+        invalid = healthy.replace('"pts_time": "6"', '"pts_time": "7", "pts_time": "6"', 1)
+    elif duplicate == "size":
+        invalid = healthy.replace('"size": "100"', '"size": "100000", "size": "100"', 1)
+    else:
+        invalid = healthy.replace('"packets":', '"packets": [], "packets":', 1)
+    assert invalid != healthy
+    assert preview._packet_window_bytes(healthy, 6, 24) == 9600
+    with pytest.raises(ValueError, match="Ambiguous ffprobe evidence"):
+        preview._packet_window_bytes(invalid, 6, 24)
+    bounded = AsyncMock(return_value=(invalid, 1))
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    recipe = {"fps": 24, "cadence_rate": None}
+    source_profile = {"format": {"start_time": "0.000000"}}
+    assert await preview._order_preview_offsets("local", offsets, recipe, source_profile, 0, 45, AsyncMock()) == offsets
+    assert bounded.await_count == 1

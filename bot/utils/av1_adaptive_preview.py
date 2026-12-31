@@ -248,6 +248,26 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
 
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
     fmt = profile.get("format")
+    native720_hevc8 = (
+        (profile.get("width"), profile.get("height")) == (1280, 720)
+        and profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p"
+    )
+    if native720_hevc8:
+        # The direct HEVC8 720p30 experiment used the exact P9/Q38/T4
+        # implicit-QPC recipe, one progressive square-pixel 8-bit stream
+        # and integer cadence. Do not broaden other recipes or clocks.
+        if (recipe.get("fps") != 30 or recipe.get("av1_crf") != 38
+                or recipe.get("av1_preset", 9) != 9 or recipe.get("av1_tune", 4) != 4
+                or recipe.get("av1_qpc") is not None
+                or profile.get("r_frame_rate") != "30/1" or profile.get("avg_frame_rate") != "30/1"
+                or not measured_stage_metadata(profile, "left", dims=(1280, 720),
+                                               codec="hevc", pix_fmt="yuv420p")):
+            return False
+        stream = profile["video_streams"][0]
+        disposition = stream.get("disposition")
+        if (stream.get("r_frame_rate") != "30/1" or stream.get("avg_frame_rate") != "30/1"
+                or not isinstance(disposition, dict) or disposition.get("attached_pic") != 0):
+            return False
     if ((profile.get("width"), profile.get("height")) == (854, 480)
             and profile.get("vcodec") in ("h264", "hevc") and profile.get("pix_fmt") == "yuv420p"):
         # The native 8-bit quick-path measurements used integer24 only.
@@ -270,7 +290,7 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
             # Other full H.264 variants retain staging. Six measured long
             # native 480p24 windows proved exact full-metric direct parity.
             and (not full or (profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le")
-                 or verified_long_h264)
+                 or verified_long_h264 or native720_hevc8)
             and direct_source_shape(profile, recipe["fps"]))
 
 

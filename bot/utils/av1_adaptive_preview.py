@@ -25,7 +25,8 @@ from bot.utils.av1_lossless_stage import (
 from bot.utils.av1_shared_scout import (
     _FILTER, _profile_stream_consistent, _shape, direct_source_shape, measured_stage_metadata,
     measured_native720_hevc8_metadata, portrait_aspect_verified,
-    read_bounded_scout_stats, run_shared_psnr_scout, sample_cadence,
+    quality_first_display_color_qualified, read_bounded_scout_stats, run_shared_psnr_scout,
+    sample_cadence,
 )
 from bot.utils.probe_memory import ProbeHeadroomError
 
@@ -812,6 +813,9 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         if recipe.get("verified_h264_stage") and not measured_stage_metadata(
                                 cp, None, dims=expected_shape, codec="av1"):
                             return result("inconclusive", "stage_verification")
+                        if quality_first and not quality_first_display_color_qualified(
+                                profile, sp, rp, cp):
+                            return result("inconclusive", "display_color_unverified")
                         # First-window size loss is the only retry point. Never
                         # combine fidelity rows from different recipes or exclude
                         # the discarded encode from the elapsed probe cost.
@@ -964,6 +968,7 @@ def format_av1_adaptive_preview(report):
         "reference_scope": "CRF28 reference is measured only for exact native HEVC8 480p24 or 720p30 sources; use the default CRF26 elsewhere.",
         "insufficient_sample_span": "The picture is too short for three distinct samples.",
         "sample_alignment": "Sample timestamps could not be matched.",
+        "display_color_unverified": "Known display-color declarations were not preserved or the outputs differ; quality evidence withheld.",
         "stage_verification": "Lossless stage pixels, timestamps or metadata could not be verified.",
         "source_changed": "The local source changed during preview; measurements discarded.",
         "reference_changed": "The temporary reference changed; affected window evidence discarded.",
@@ -991,6 +996,7 @@ def format_av1_adaptive_preview(report):
     ]
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
+        lines.append("Known display-color declarations must survive staging and both encodes; unknown source tags remain unverified.")
         if (report.get("recipe") or {}).get("quality_first_native480") is True:
             lines.append("Native 480p trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
         else:

@@ -29,26 +29,60 @@ def read_bounded_scout_stats(path, *, limit):
     return data.decode("utf-8")
 
 
+_DISPLAY_COLOR_FIELDS = ("color_range", "color_space", "color_transfer", "color_primaries")
+
+
+def _explicit_display_color(profile, key):
+    if not isinstance(profile, dict):
+        return None
+    streams = profile.get("video_streams")
+    primary = (streams[0] if isinstance(streams, list) and streams
+               and isinstance(streams[0], dict) else {})
+    explicit = set()
+    for value in (profile.get(key), primary.get(key)):
+        if value is None:
+            continue
+        if not isinstance(value, str) or len(value) > 32:
+            return None
+        value = value.strip().lower()
+        if value not in ("", "unknown", "unspecified", "n/a", "reserved"):
+            explicit.add(value)
+    return explicit
+
+
 def _display_color_compatible(*profiles):
     """Known display-color contradictions invalidate raw-domain fidelity evidence."""
-    for key in ("color_range", "color_space", "color_transfer", "color_primaries"):
+    for key in _DISPLAY_COLOR_FIELDS:
         explicit = set()
         for profile in profiles:
-            streams = profile.get("video_streams")
-            primary = (streams[0] if isinstance(streams, list) and streams
-                       and isinstance(streams[0], dict) else {})
-            for value in (profile.get(key), primary.get(key)):
-                if value is None:
-                    continue
-                if not isinstance(value, str) or len(value) > 32:
-                    return False
-                value = value.strip().lower()
-                if value not in ("", "unknown", "unspecified", "n/a", "reserved"):
-                    explicit.add(value)
+            values = _explicit_display_color(profile, key)
+            if values is None:
+                return False
+            explicit.update(values)
             if len(explicit) > 1:
                 return False
-    # Missing metadata remains unknown, not proof of equal display color.
-    # Chroma-location differences retain their existing source-specific policy.
+    # The ordinary scout still allows unknown metadata. It supplies rejection
+    # evidence rather than claiming original-source quality.
+    return True
+
+
+def quality_first_display_color_qualified(original, stage, reference, candidate):
+    """Do not certify quality-first samples with dropped known color tags."""
+    profiles = (original, stage, reference, candidate)
+    if not _display_color_compatible(*profiles):
+        return False
+    for key in _DISPLAY_COLOR_FIELDS:
+        original_values, stage_values, reference_values, candidate_values = (
+            _explicit_display_color(profile, key) for profile in profiles
+        )
+        # An explicit original declaration must survive staging. A known stage
+        # declaration must survive both encodes. Unknown source metadata remains
+        # unknown, but the two outputs cannot differ in declaration presence.
+        if ((original_values and not stage_values)
+                or ((original_values or stage_values)
+                    and not (reference_values and candidate_values))
+                or bool(reference_values) != bool(candidate_values)):
+            return False
     return True
 
 

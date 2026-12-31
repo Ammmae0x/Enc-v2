@@ -10,6 +10,7 @@ from bot.utils import telemetry
 from bot.utils.av1_shared_scout import (
     direct_source_shape,
     parse_shared_psnr_stats,
+    quality_first_display_color_qualified,
     read_bounded_scout_stats,
     run_shared_psnr_scout,
     shared_psnr_scout_argv,
@@ -570,3 +571,36 @@ async def test_scout_does_not_launch_metrics_for_color_conflict(tmp_path):
             reference_pts=p, candidate_pts=p, runner=runner,
         )
     runner.assert_not_awaited()
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("color_range", "tv"), ("color_space", "bt709"),
+    ("color_transfer", "bt709"), ("color_primaries", "bt709"),
+])
+@pytest.mark.parametrize("missing", ["stage", "reference", "candidate"])
+def test_quality_first_requires_known_source_color_to_survive(field, value, missing):
+    original = {field: value}
+    profiles = {part: {"video_streams": [{field: value}]}
+                for part in ("stage", "reference", "candidate")}
+    profiles[missing]["video_streams"][0][field] = "unknown"
+    assert not quality_first_display_color_qualified(
+        original, profiles["stage"], profiles["reference"], profiles["candidate"],
+    )
+
+
+def test_quality_first_declines_asymmetric_output_color_when_source_unknown():
+    assert not quality_first_display_color_qualified({}, {}, {"color_space": "bt709"}, {})
+    assert not quality_first_display_color_qualified({}, {}, {}, {"color_space": "bt709"})
+    assert quality_first_display_color_qualified({}, {}, {}, {})
+    assert quality_first_display_color_qualified(
+        {}, {}, {"color_space": "bt709"}, {"video_streams": [{"color_space": "bt709"}]},
+    )
+
+
+def test_quality_first_stage_color_must_survive_and_explicit_conflicts_reject():
+    known = {"color_range": "tv", "color_space": "bt709"}
+    assert quality_first_display_color_qualified(known, known, known, known)
+    assert not quality_first_display_color_qualified({}, known, {}, {})
+    assert not quality_first_display_color_qualified(known, known, known, {"color_range": "pc"})
+    assert not quality_first_display_color_qualified(
+        known, known, known, dict(known, video_streams=[{"color_space": "smpte170m"}]),
+    )

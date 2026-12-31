@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from bot import LOGS, pyro_errors
+from bot import LOGS, pyro, pyro_errors
 from bot.config import _bot, conf
 from bot.utils.ui_utils import clamp_telegram_caption, nsfw_delivery_caption
 from bot.workers.uploaders.receipts import DeliverySettlementError
@@ -124,6 +124,39 @@ async def cleanup_split_upload_state(
         for d in dirs_to_rm:
             if await file_io(os.path.isdir, d):
                 await async_rmtree(d)
+
+
+async def prune_orphaned_split_uploads():
+    from bot import queue_lock
+    from bot.utils.os_utils import async_rmtree, safe_resolve_under
+    from bot.workers.auto.pipeline import upload_pipeline
+
+    async with queue_lock:
+        live = {str(qid) for qid in _bot.queue}
+        live.update(str(qid) for qid in upload_pipeline.in_flight_qids)
+        stale = [
+            _SPLIT_UPLOAD_STATES.pop(key)
+            for key, state in list(_SPLIT_UPLOAD_STATES.items())
+            if state.get("queue_id") is not None and state["queue_id"] not in live
+        ]
+    for state in stale:
+        if path := state.get("split_dir"):
+            try:
+                target = await file_io(safe_resolve_under, "temp", path, allow_prefix_overlap=True)
+            except (ValueError, OSError, RuntimeError):
+                continue
+            if target.name.startswith("tgsplit_"):
+                await async_rmtree(str(target))
+
+
+async def _settle_delivery_task(task):
+    completion = asyncio.gather(task, return_exceptions=True)
+    while not completion.done():
+        try:
+            await asyncio.shield(completion)
+        except asyncio.CancelledError:
+            continue
+    return completion.result()[0]
 
 
 @dataclass
@@ -231,11 +264,39 @@ async def upload_to_all(
     eff_cancel_id = cancel_token or _id
 
     async def deliver(destination, upload, *args, **kwargs):
-        if delivery_receipts is not None:
-            await delivery_receipts.begin(destination, chat_id)
-        result = await upload(*args, **kwargs)
-        if delivery_receipts is not None:
-            await delivery_receipts.finish(destination, chat_id, result)
+        if delivery_receipts is None:
+            return await upload(*args, **kwargs)
+
+        from bot.utils.transfer_watchdog import observe_upload
+
+        async def finish(result):
+            task = asyncio.create_task(delivery_receipts.finish(destination, chat_id, result))
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await _settle_delivery_task(task)
+                raise
+
+        start = asyncio.create_task(delivery_receipts.begin(destination, chat_id))
+        if upload is _upload_telegram:
+            kwargs["delivery_receipts"] = delivery_receipts
+        with observe_upload() as bytes_fully_sent:
+            try:
+                await asyncio.shield(start)
+                result = await upload(*args, **kwargs)
+            except asyncio.CancelledError:
+                if not isinstance(await _settle_delivery_task(start), BaseException):
+                    settlement = asyncio.create_task(delivery_receipts.finish(
+                        destination, chat_id,
+                        UploadResult(destination=destination, success=False, state="CANCELLED",
+                                     receipt_unconfirmed=bytes_fully_sent()),
+                    ))
+                    if isinstance(await _settle_delivery_task(settlement), Exception):
+                        LOGS.warning("[coordinator] Cancelled %s delivery still awaiting settlement", destination)
+                raise
+            if result.state == "CANCELLED" and bytes_fully_sent():
+                result.receipt_unconfirmed = True
+        await finish(result)
         return result
 
     async def _cancel_peer(task: asyncio.Task, dest: str) -> UploadResult:
@@ -417,10 +478,10 @@ async def upload_to_all(
             await _notify_done("turbo", stage.turbo)
 
     if (
-        stage.turbo is not None and stage.turbo.receipt_unconfirmed
+        any(result and result.receipt_unconfirmed for result in (stage.telegram, stage.turbo))
         and delivery_receipts is not None and delivery_receipts.has_records()
     ):
-        raise DeliverySettlementError("TurboViPlay upload receipt unavailable; awaiting reconciliation")
+        raise DeliverySettlementError("Upload receipt unavailable; awaiting reconciliation")
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
     return stage
 
@@ -442,6 +503,7 @@ async def _upload_telegram(
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
     dashboard_slot_sink: Callable[[Any], None] | None = None,
+    delivery_receipts=None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     async def publish_dashboard_slot(uploader, path, known_size=None):
@@ -503,10 +565,12 @@ async def _upload_telegram(
                 managed_key = _split_state_key(_id, filepath, chat_id, file_fp=file_fp)
                 state = _SPLIT_UPLOAD_STATES.setdefault(managed_key, {})
                 state["owner_id"] = str(_id)
+                if delivery_receipts is not None and delivery_receipts.qid is not None:
+                    state["queue_id"] = str(delivery_receipts.qid)
 
             existing_dir = state.get("split_dir") if state is not None else None
             existing_parts = state.get("parts") if state is not None else None
-            completed_parts: dict[int, Any] = (
+            completed_parts: dict[int, int] = (
                 state.setdefault("completed_parts", {}) if state is not None else {}
             )
             if state is not None and state.get("fingerprint") != file_fp:
@@ -552,15 +616,24 @@ async def _upload_telegram(
 
             uploaded_msgs: list[Any] = []
             prev_up = None
+            prev_id = None
             total_parts = len(parts)
+            checkpoint = delivery_receipts.split_checkpoint(chat_id) if delivery_receipts is not None else None
+            if checkpoint:
+                if checkpoint["fingerprint"] != list(file_fp) or checkpoint["count"] != total_parts:
+                    return UploadResult(
+                        destination="telegram", success=False, state="FAILED", receipt_unconfirmed=True,
+                        error="Previously delivered parts belong to a different output",
+                    )
+                completed_parts.update(checkpoint["parts"])
             has_part_tag = bool(
                 caption_template and re.search(r"\{\??part_tag\}", caption_template, re.IGNORECASE)
             )
             html_override = _is_html_parse_mode(caption_parse_mode)
             for idx, part_path in enumerate(parts, start=1):
                 if idx in completed_parts:
-                    prev_up = completed_parts[idx]
-                    uploaded_msgs.append(prev_up)
+                    prev_id = completed_parts[idx]
+                    prev_up = None
                     LOGS.info(
                         f"[coordinator] Skipping already-uploaded split part {idx}/{total_parts} (resume)"
                     )
@@ -590,6 +663,11 @@ async def _upload_telegram(
                 upload.content_category = content_category
                 await publish_dashboard_slot(upload, part_path)
                 upload.part_label = f"Part {idx}/{total_parts}"
+                if prev_up is None and prev_id is not None:
+                    try:
+                        prev_up = await pyro.get_messages(chat_id, prev_id)
+                    except Exception:
+                        LOGS.debug("[coordinator] Could not resolve earlier split part reply")
                 part_reply_target = (
                     prev_up
                     if (prev_up is not None and (hasattr(prev_up, "reply_video") or hasattr(prev_up, "reply_document")))
@@ -603,8 +681,10 @@ async def _upload_telegram(
                         success=False,
                         state="CANCELLED",
                         messages=uploaded_msgs,
+                        message_ids=tuple(completed_parts.values()),
                         error="Upload was cancelled",
                         retryable=False,
+                        receipt_unconfirmed=getattr(upload, "receipt_unconfirmed", False),
                     )
                 if not up:
                     _retryable = bool(getattr(upload, "upload_retryable", True))
@@ -617,12 +697,21 @@ async def _upload_telegram(
                         state="FAILED",
                         message=uploaded_msgs[0] if uploaded_msgs else None,
                         messages=uploaded_msgs,
+                        message_ids=tuple(completed_parts.values()),
                         error=_err,
                         retryable=_retryable,
+                        receipt_unconfirmed=getattr(upload, "receipt_unconfirmed", False),
                     )
-                completed_parts[idx] = up
+                mid = getattr(up, "id", None)
+                if type(mid) is int:
+                    completed_parts[idx] = mid
+                    if delivery_receipts is not None:
+                        await delivery_receipts.record_split(chat_id, file_fp, total_parts, completed_parts)
+                elif delivery_receipts is not None:
+                    return UploadResult(destination="telegram", success=False, state="FAILED", receipt_unconfirmed=True)
                 uploaded_msgs.append(up)
                 prev_up = up
+                prev_id = mid
             cleanup_split = True
             return UploadResult(
                 destination="telegram",
@@ -631,6 +720,7 @@ async def _upload_telegram(
                 message=uploaded_msgs[0] if uploaded_msgs else None,
                 messages=uploaded_msgs,
                 part_count=total_parts,
+                message_ids=tuple(mid for _, mid in sorted(completed_parts.items())),
             )
 
         upload = TelegramUploader(sender_id, _id)
@@ -645,6 +735,7 @@ async def _upload_telegram(
                 state="CANCELLED",
                 error="Upload was cancelled",
                 retryable=False,
+                receipt_unconfirmed=getattr(upload, "receipt_unconfirmed", False),
             )
         if not up:
             _err = getattr(upload, "upload_error", None) or "Telegram upload failed or returned empty response"
@@ -655,6 +746,7 @@ async def _upload_telegram(
                 state="FAILED",
                 error=_err,
                 retryable=bool(getattr(upload, "upload_retryable", True)),
+                receipt_unconfirmed=getattr(upload, "receipt_unconfirmed", False),
             )
         return UploadResult(
             destination="telegram",
@@ -664,6 +756,8 @@ async def _upload_telegram(
             messages=[up],
             part_count=1,
         )
+    except DeliverySettlementError:
+        raise
     except Exception as exc:
         _retryable = not isinstance(exc, pyro_errors.BadRequest)
         if is_split_upload and _retryable and state is not None and state.get("parts"):

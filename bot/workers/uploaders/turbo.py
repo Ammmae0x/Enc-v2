@@ -47,96 +47,69 @@ class TurboUploadResult:
     receipt_unconfirmed: bool = False
 
 
+def _turbo_error_envelope(payload):
+    status = payload.get("status")
+    if type(status) in (int, float) and status >= 400:
+        return True
+    if isinstance(status, str):
+        code = status.strip().casefold()
+        if (code.isascii() and code.isdecimal() and len(code) <= 8 and int(code) >= 400
+                or code in {"error", "failed", "failure"}):
+            return True
+    if payload.get("error") or payload.get("errors") or payload.get("success") is False or payload.get("ok") is False:
+        return True
+    for field in ("msg", "message"):
+        message = payload.get(field)
+        if isinstance(message, str) and any(
+            marker in message.casefold()
+            for marker in ("error", "failed", "failure", "invalid", "forbidden", "denied", "rejected")
+        ):
+            return True
+    return False
+
+
+def _turbo_string(value):
+    return value.strip() or None if isinstance(value, str) else None
+
+
 def _extract_turbo_success_payload(
     body: Any,
     default_filename: str,
     default_folder: str | None = None,
 ) -> dict | None:
-    """
-    Defensively extracts success fields (video_id, slug, title, folder_id) from Turbo response.
-    Returns a dict with extracted fields if a valid video ID/filecode is found, else None.
-
-    Supported success shapes:
-      - Shape A: {"videoID": "6a93fbcfa8beb", "title": "..."}
-      - Shape B: {"videoID": {"status": 0, "slug": "...", "title": "...", "format": "mp4", "folder_id": 13}, "title": "..."}
-      - Shape C: {"msg": "OK", "status": 200, "result": [{"filecode": "...", "title": "..."}]}
-    """
-    if not isinstance(body, dict):
+    """Accept the provider's flat, nested-video and result envelopes."""
+    if not isinstance(body, dict) or _turbo_error_envelope(body):
         return None
 
-    video_id = None
-    slug = None
-    res_title = default_filename
-    res_folder = default_folder
-
-    # 1. Check top-level "videoID" (or "videoid", "video_id")
-    video_id_val = body.get("videoID") or body.get("videoid") or body.get("video_id")
-    if video_id_val is not None:
-        if isinstance(video_id_val, str) and video_id_val.strip():
-            video_id = video_id_val.strip()
-            res_title = body.get("title") or res_title
-            res_folder = body.get("folder_id") or res_folder
-            slug = body.get("slug")
-        elif isinstance(video_id_val, dict):
-            slug = video_id_val.get("slug")
-            video_id = str(
-                slug
-                or video_id_val.get("id")
-                or video_id_val.get("videoID")
-                or video_id_val.get("filecode")
-                or ""
-            ).strip() or None
-            res_title = video_id_val.get("title") or body.get("title") or res_title
-            res_folder = video_id_val.get("folder_id") or body.get("folder_id") or res_folder
-        elif isinstance(video_id_val, (int, float)):
-            video_id = str(video_id_val)
-            res_title = body.get("title") or res_title
-            res_folder = body.get("folder_id") or res_folder
-
-    # 2. Check top-level "filecode" / "id"
-    if not video_id:
-        filecode_val = body.get("filecode") or body.get("id")
-        if filecode_val is not None and isinstance(filecode_val, (str, int)) and str(filecode_val).strip():
-            video_id = str(filecode_val).strip()
-            slug = body.get("slug")
-            res_title = body.get("title") or res_title
-            res_folder = body.get("folder_id") or res_folder
-
-    # 3. Check "result" key (list or dict)
-    if not video_id and "result" in body:
-        result_data = body.get("result")
-        first_item = None
-        if isinstance(result_data, list) and result_data:
-            first_item = result_data[0]
-        elif isinstance(result_data, dict):
-            first_item = result_data
-
-        if isinstance(first_item, dict):
-            v_val = first_item.get("videoID") or first_item.get("videoid") or first_item.get("video_id")
-            if isinstance(v_val, str) and v_val.strip():
-                video_id = v_val.strip()
-            elif isinstance(v_val, dict):
-                slug = v_val.get("slug")
-                video_id = str(slug or v_val.get("id") or v_val.get("filecode") or "").strip() or None
-                res_folder = v_val.get("folder_id") or res_folder
-            if not video_id:
-                fc = first_item.get("filecode") or first_item.get("id")
-                if fc is not None and str(fc).strip():
-                    video_id = str(fc).strip()
-            slug = first_item.get("slug") or slug
-            res_title = first_item.get("title") or res_title
-            res_folder = first_item.get("folder_id") or res_folder
-
-    if video_id:
-        return {
-            "video_id": str(video_id),
-            "filecode": str(video_id),
-            "slug": str(slug) if slug else None,
-            "title": str(res_title) if res_title else default_filename,
-            "folder_id": str(res_folder) if res_folder else None,
-        }
-
-    return None
+    row = body
+    id_fields = ("videoID", "videoid", "video_id", "filecode", "id")
+    if not any(field in row for field in id_fields):
+        row = body.get("result")
+        if isinstance(row, list) and row:
+            row = row[0]
+        if not isinstance(row, dict) or _turbo_error_envelope(row):
+            return None
+    field = next((name for name in id_fields if name in row), None)
+    raw_id = row.get(field)
+    details = row
+    if field in id_fields[:3] and isinstance(raw_id, dict):
+        # Production's nested video envelope carries an inner string identifier.
+        details = raw_id
+        if _turbo_error_envelope(details):
+            return None
+        raw_id = next((details[key] for key in ("slug", *id_fields) if key in details), None)
+    video_id = _turbo_string(raw_id)
+    if video_id is None:
+        return None
+    folder = details.get("folder_id") or row.get("folder_id") or body.get("folder_id") or default_folder
+    return {
+        "video_id": video_id,
+        "filecode": video_id,
+        "slug": _turbo_string(details.get("slug")) or _turbo_string(row.get("slug")),
+        "title": _turbo_string(details.get("title")) or _turbo_string(row.get("title"))
+                 or _turbo_string(body.get("title")) or default_filename,
+        "folder_id": str(folder) if isinstance(folder, (str, int)) and type(folder) is not bool else None,
+    }
 
 
 async def _read_response_json(response):
@@ -414,6 +387,7 @@ async def upload_to_turbo_direct(
                             return TurboUploadResult(
                                 state="FAILED", http_status=status,
                                 error="TurboViPlay rejected upload (no videoID)",
+                                receipt_unconfirmed=progress.sent,
                             )
                         LOGS.info("[turbo] DIRECT/TURBO SUCCESS")
                         return TurboUploadResult(
@@ -432,6 +406,7 @@ async def upload_to_turbo_direct(
                 state="CANCELLED",
                 error="Upload was cancelled",
                 retryable=False,
+                receipt_unconfirmed=bool(progress and progress.sent),
             )
         except asyncio.CancelledError:
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")

@@ -159,22 +159,38 @@ async def _settle_local_worker(task):
     return result
 
 
+_active_local_writes: set[asyncio.Future] = set()
+
+
+async def wait_for_local_writes():
+    loop = asyncio.get_running_loop()
+    while active := {done for done in _active_local_writes if done.get_loop() is loop}:
+        await asyncio.wait(active)
+
+
 async def _save_local(writer, *args):
     """Keep the store locks until the executor settles, including on cancellation."""
     from .sqlite_state import WriteReceipt
 
     receipt = WriteReceipt()
+    settled = asyncio.get_running_loop().create_future()
+    _active_local_writes.add(settled)
     task = asyncio.create_task(sync_to_async(receipt.run, writer, *args))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         result = await _settle_local_worker(task)
         if result is True:
+            if getattr(_bot, "shutting_down", False):
+                raise SettledCancellation("committed")
             rollback = asyncio.create_task(asyncio.to_thread(receipt.rollback))
             rollback_result = await _settle_local_worker(rollback)
             if isinstance(rollback_result, BaseException):
                 raise rollback_result
         raise
+    finally:
+        _active_local_writes.discard(settled)
+        settled.set_result(None)
 
 
 def _has_unhydrated_mongo_keys(*keys: str) -> list[str]:

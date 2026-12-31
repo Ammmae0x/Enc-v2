@@ -22,7 +22,7 @@ from bot.utils.av1_lossless_stage import (
 )
 from bot.utils.av1_shared_scout import (
     _FILTER, _profile_stream_consistent, _shape, direct_source_shape, measured_stage_metadata,
-    portrait_aspect_verified,
+    measured_native720_hevc8_metadata, portrait_aspect_verified,
     read_bounded_scout_stats, run_shared_psnr_scout, sample_cadence,
 )
 from bot.utils.probe_memory import ProbeHeadroomError
@@ -283,8 +283,7 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
                 or recipe.get("av1_preset", 9) != 9 or recipe.get("av1_tune", 4) != 4
                 or recipe.get("av1_qpc") is not None
                 or profile.get("r_frame_rate") != "30/1" or profile.get("avg_frame_rate") != "30/1"
-                or not measured_stage_metadata(profile, "left", dims=(1280, 720),
-                                               codec="hevc", pix_fmt="yuv420p")):
+                or not measured_native720_hevc8_metadata(profile)):
             return False
         stream = profile["video_streams"][0]
         disposition = stream.get("disposition")

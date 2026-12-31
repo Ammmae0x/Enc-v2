@@ -502,3 +502,19 @@ def test_direct_native720_hevc8_witness_requires_measured_metadata():
                   {"chroma_location": "center"}, {"sample_aspect_ratio": "4:3"},
                   {"field_order": "unknown"}, {"pix_fmt": "yuv420p10le"}):
         assert not direct_source_shape(dict(source, video_streams=[dict(raw, **fault)]), 30)
+
+
+def test_direct_native720_hevc8_only_all_three_bt709_tags_or_absent():
+    raw = {"width": 1280, "height": 720, "codec_name": "hevc", "pix_fmt": "yuv420p",
+           "field_order": "progressive", "sample_aspect_ratio": "1:1",
+           "color_range": "tv", "chroma_location": "left",
+           "color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709"}
+    source = dict(SOURCE, pix_fmt="yuv420p", bit_depth=8, video_streams=[raw])
+    assert direct_source_shape(source, 30)
+    assert not direct_source_shape(source, 24)
+    for key in ("color_space", "color_transfer", "color_primaries"):
+        assert not direct_source_shape(dict(source, video_streams=[dict(raw, **{key: None})]), 30)
+        assert not direct_source_shape(dict(source, **{key: "bt2020"}), 30)
+    for raw_change in ({"color_transfer": "arib-std-b67"}, {"color_space": "bt2020nc"},
+                       {"color_range": "pc"}, {"chroma_location": "center"}, {"pix_fmt": "yuv420p10le"}):
+        assert not direct_source_shape(dict(source, video_streams=[dict(raw, **raw_change)]), 30)

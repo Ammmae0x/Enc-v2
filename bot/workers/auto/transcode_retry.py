@@ -438,11 +438,13 @@ def retry_deadlines(*, now=None, include_reentry=True) -> dict[str, float]:
     now = facade.time.time() if now is None else now
     deadlines = {
         key: deadline
-        for key, deadline in facade._scope_cooldowns.copy().items()
+        for key, deadline in facade._scope_cooldowns.items()
         if deadline + 1800 > now
     }
-    for meta in facade._bot.queue_meta.copy().values():
-        retry = facade._retry_record(meta)
+    for meta in facade._bot.queue_meta.values():
+        retry = meta.get("retry") if isinstance(meta, dict) else None
+        if not isinstance(retry, dict):
+            continue
         scope = retry.get("scope")
         if isinstance(scope, str) and scope != "job":
             deadline = facade._retry_number(
@@ -450,7 +452,7 @@ def retry_deadlines(*, now=None, include_reentry=True) -> dict[str, float]:
             )
             deadlines[scope] = max(deadline, deadlines.get(scope, 0))
     if include_reentry:
-        for scope, deadline in facade._scope_reentry.copy().items():
+        for scope, deadline in facade._scope_reentry.items():
             if deadline > now:
                 deadlines[scope] = max(deadline, deadlines.get(scope, 0))
     return deadlines
@@ -479,6 +481,8 @@ def retry_eligible_at(qid, deadlines=None) -> float:
     own = facade._retry_number(
         facade._retry_record(facade._bot.queue_meta.get(qid)).get("eligible_at")
     )
+    if not deadlines:
+        return own
     return max(
         own,
         max(
@@ -493,7 +497,7 @@ def get_next_retry_wake_seconds(queue) -> float | None:
 
     now = facade.time.time()
     deadlines = facade.retry_deadlines(now=now)
-    future = [facade.retry_eligible_at(qid, deadlines) - now for qid in queue]
+    future = (facade.retry_eligible_at(qid, deadlines) - now for qid in queue)
     return min((delay for delay in future if delay > 0), default=None)
 
 
@@ -534,6 +538,9 @@ def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
         "last_reason": reason[:160],
     }
     facade._job_attempts[qid] = attempts
+    from bot.utils.queue_utils import bump_queue_version
+
+    bump_queue_version()
     return True
 
 
@@ -547,7 +554,9 @@ def upload_retry_scope(results) -> str:
     return f"dest:{targets.pop()}" if len(targets) == 1 else "job"
 
 
-def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
+def get_next_processable_job(
+    queue, *, exclude_qids=None, claim=False, candidate_filter=None, observe_retry=None,
+):
     """
     Inspects queue items in their existing FIFO order and returns the first
     job that the current deployment can actually process.
@@ -596,7 +605,14 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
             row = facade._bot.queue_meta.get(q_id)
             if isinstance(row, dict) and (row.get("host_paused") or needs_reconciliation(row)):
                 continue
-            if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
+            if q_id in excluded:
+                continue
+            eligible_at = facade.retry_eligible_at(q_id, deadlines)
+            if eligible_at > now:
+                if observe_retry is not None:
+                    observe_retry(eligible_at)
+                continue
+            if candidate_filter is not None and not candidate_filter(q_id, q_val):
                 continue
             try:
                 # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]

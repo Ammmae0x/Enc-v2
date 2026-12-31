@@ -107,7 +107,7 @@ def choose(items, state, *, claim=False, now=None):
     if not items:
         return None, None
     meta = state.queue_meta
-    from bot.utils.queue_scheduler import mode, rank as scheduling_rank
+    from bot.utils.queue_scheduler import mode, priority as row_priority, rank as scheduling_rank
     policy = mode(state)
     grouping = getattr(state, "series_grouping_enabled", False)
     quick = getattr(state, "quick_wins_first", False)
@@ -136,11 +136,12 @@ def choose(items, state, *, claim=False, now=None):
         now = time.time() if now is None else now
         chosen = priority = best_rank = None
         for item in items:
-            item_priority = _get_item_priority(meta, item[0])
+            row = row_meta(item[0])
+            item_priority = row_priority(row)
             if priority is not None and item_priority < priority:
                 continue
             item_rank = scheduling_rank(
-                row_meta(item[0]), policy, now,
+                row, policy, now,
                 best_rank=best_rank if item_priority == priority else None,
             )
             if priority is None or item_priority > priority or item_rank < best_rank:

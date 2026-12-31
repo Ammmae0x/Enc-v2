@@ -151,62 +151,87 @@ def clear_self_cache(target_qid=None) -> None:
             facade._bot.cached = False
 
 
-def _next_prefetch_target(active_id):
-    """Select the first currently eligible Telegram job with the queue locked."""
+def _prefetch_order_state(active_id):
+    from bot.utils import quarantine_utils
+    from bot.utils.queue_scheduler import mode
+    from bot.workers.auto.pipeline import upload_pipeline
+
+    manager = facade.prefetch_manager
     queue = facade.get_queue()
-    items = list(queue.items())
+    return (
+        active_id, id(queue), len(queue), facade._bot.queue_version, mode(facade._bot),
+        id(facade._bot.quarantine), quarantine_utils.queue_revision(),
+        tuple(qid for qid, _ in manager.ready_snapshot()),
+        tuple(qid for qid, task in manager.in_flight.items() if task is not None and not task.done()),
+        upload_pipeline.in_flight_qids,
+    )
+
+
+def _next_prefetch_target(active_id, *, selection=None, prune=True):
+    """Select the first currently eligible Telegram job with the queue locked."""
+    from bot.utils.queue_scheduler import mode
+    from bot.workers.auto.transcode import get_next_processable_job, retry_deadlines, retry_eligible_at
+
+    queue = facade.get_queue()
+    manager = facade.prefetch_manager
+    if prune:
+        manager.prune_missing()
+    if len(manager.ready) >= manager.max_items():
+        return None, 0
     try:
         from bot.workers.auto.pipeline import upload_pipeline
 
         in_flight_uploads = upload_pipeline.in_flight_qids
     except Exception:
         in_flight_uploads = frozenset()
-    if active_id is not None and active_id in queue:
-        candidates = items
-    else:
-        candidates = items[1:]
+    protected = active_id if active_id in queue else next(iter(queue), None)
     meta_map = getattr(facade._bot, "queue_meta", None) or {}
-    from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
 
-    deadlines = retry_deadlines()
-    now = facade.time.time()
-    from bot.utils.queue_scheduler import mode
-    ranked = mode(facade._bot) != "fifo"
-    choices = []
-    for k, val in candidates:
-        if k == active_id or k in in_flight_uploads or retry_eligible_at(k, deadlines) > now:
-            continue
-        if facade.prefetch_manager.has_ready(k) or facade.prefetch_manager.is_in_flight(k):
-            continue
+    def prefetchable(key, entry):
+        if manager.has_ready(key, prune=False) or manager.is_in_flight(key):
+            return False
         try:
-            c_uri = val[2][4][1]
+            uri = entry[2][4][1]
         except (IndexError, KeyError, TypeError):
-            c_uri = None
-        if not c_uri:
-            c_meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
-            if c_meta.get("host_paused"):
-                continue
-            if ranked:
-                choices.append((k, val))
-            else:
-                return (k, val), int(c_meta.get("size_bytes") or 0)
-    if choices:
-        from bot.workers.auto.transcode import get_next_processable_job
-        key, entry = get_next_processable_job(dict(choices))
+            uri = None
+        row = meta_map.get(key)
+        return not uri and not (isinstance(row, dict) and row.get("host_paused"))
+
+    def note_retry(deadline):
+        if selection is not None:
+            selection["retry_at"] = min(selection.get("retry_at", deadline), deadline)
+
+    if mode(facade._bot) != "fifo":
+        key, entry = get_next_processable_job(
+            queue, exclude_qids=(protected,), candidate_filter=prefetchable, observe_retry=note_retry,
+        )
         if key is not None:
             row = meta_map.get(key)
-            return (key,entry), int(row.get("size_bytes") or 0) if isinstance(row,dict) else 0
+            return (key, entry), int(row.get("size_bytes") or 0) if isinstance(row, dict) else 0
+    else:
+        now = facade.time.time()
+        deadlines = retry_deadlines(now=now)
+        for key, entry in queue.items():
+            if key == protected or key in in_flight_uploads:
+                continue
+            eligible = retry_eligible_at(key, deadlines)
+            if eligible > now:
+                note_retry(eligible)
+                continue
+            if prefetchable(key, entry):
+                row = meta_map.get(key)
+                return (key, entry), int(row.get("size_bytes") or 0) if isinstance(row, dict) else 0
     return None, 0
 
 
 async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_est_output_bytes: int = 0):
-    facade.prefetch_manager.prune_missing()
     if check:
+        facade.prefetch_manager.prune_missing()
         has_self = bool(
             facade._bot.cached and (active_queue_id is None or facade._self_cached_qid == active_queue_id)
         )
         has_ready = bool(
-            active_queue_id is not None and facade.prefetch_manager.has_ready(active_queue_id)
+            active_queue_id is not None and facade.prefetch_manager.has_ready(active_queue_id, prune=False)
         )
         running_prefetch = facade._cache_task is not None and not facade._cache_task.done()
         legacy_target_cached = bool(
@@ -227,17 +252,17 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
 
     if facade.tg_gate.is_flooded() or overlap_state() == "PRESSURE" or facade._prefetch_memory_holds or facade._cache_spawning or (facade._cache_task is not None and not facade._cache_task.done()):
         return
-    if len(facade.prefetch_manager.ready) >= facade.prefetch_manager.max_items():
-        return
     facade._cache_spawning = True
     try:
         active_id = active_queue_id or getattr(facade.einfo, "queue_id", None)
         async with facade.queue_lock:
-            target_pair, est_size_bytes = facade._next_prefetch_target(active_id)
+            selection = {}
+            target_pair, est_size_bytes = facade._next_prefetch_target(active_id, selection=selection)
             if not target_pair:
                 return
             chat_id, msg_id = target_pair[0]
             filename, u_msg, v = target_pair[1]
+            initial_order = _prefetch_order_state(active_id)
 
         if not facade.prefetch_manager.has_disk_budget(
             est_size_bytes, active_est_output_bytes=active_est_output_bytes
@@ -301,9 +326,19 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
             ):
                 return
             current_active = getattr(facade.einfo, "queue_id", None) or active_id
-            current_pair, _ = facade._next_prefetch_target(current_active)
-            if not current_pair or current_pair[0] != target_pair[0] or current_pair[1][0] != filename:
+            manager = facade.prefetch_manager
+            manager.prune_missing()
+            if len(manager.ready) >= manager.max_items():
                 return
+            unchanged = (
+                _prefetch_order_state(current_active) == initial_order
+                and facade.get_queue().get(target_pair[0]) is target_pair[1]
+                and selection.get("retry_at", float("inf")) > facade.time.time()
+            )
+            if not unchanged:
+                current_pair, _ = facade._next_prefetch_target(current_active, prune=False)
+                if not current_pair or current_pair[0] != target_pair[0] or current_pair[1][0] != filename:
+                    return
             if not facade.prefetch_manager.ready:
                 facade._bot.cached = False
             # Publish the in-flight task before queue mutations can cancel it.

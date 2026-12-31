@@ -137,8 +137,9 @@ class PrefetchManager:
             if (t is None or t.done()) and self.in_flight.get(qid) is t:
                 self.in_flight.pop(qid, None)
 
-    def has_ready(self, qid) -> bool:
-        self.prune_missing()
+    def has_ready(self, qid, *, prune: bool = True) -> bool:
+        if prune:
+            self.prune_missing()
         with self._ready_lock:
             return qid in self.ready
 

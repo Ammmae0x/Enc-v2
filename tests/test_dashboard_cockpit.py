@@ -106,13 +106,14 @@ def test_queue_window_retains_absolute_order_and_clamped_pages(
         assert item["cached_bytes"] == (111 if pos == 1 else None)
 
 
-def test_unpaged_queue_keeps_all_rows(monkeypatch):
+def test_default_queue_page_is_bounded(monkeypatch):
     entries = {(1, i): [str(i), (1, None), []] for i in range(300)}
     monkeypatch.setattr(_bot, "queue", entries)
     monkeypatch.setattr(_bot, "queue_meta", {})
     result = api._queue_window({}, set(), {}, {})
-    assert set(result) == {"items"}
-    assert [item["position"] for item in result["items"]] == list(range(1, 301))
+    assert result["total"] == 300 and result["queue_total"] == 300
+    assert result["page"] == 1 and result["page_size"] == 50
+    assert [item["position"] for item in result["items"]] == list(range(1, 51))
 
 
 def test_filtered_50k_queue_resolves_each_host_once_without_copying_paused_stages(monkeypatch):

@@ -1,7 +1,7 @@
 """A metadata lookup must not launch caching for a stale queue selection."""
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -32,6 +32,8 @@ async def test_prefetch_rechecks_queue_after_message_resolution(tmp_path, monkey
     monkeypatch.setattr(dl_helpers, "_cache_task", None)
     monkeypatch.setattr(dl_helpers, "_cache_spawning", False)
     monkeypatch.setattr(dl_helpers, "download2", AsyncMock())
+    selector = Mock(wraps=dl_helpers._next_prefetch_target)
+    monkeypatch.setattr(dl_helpers, "_next_prefetch_target", selector)
 
     fetching = asyncio.Event()
     release = asyncio.Event()
@@ -67,4 +69,6 @@ async def test_prefetch_rechecks_queue_after_message_resolution(tmp_path, monkey
         assert dl_helpers.download2.await_args.kwargs["target_qid"] == target
     else:
         dl_helpers.download2.assert_not_awaited()
+    if change == "unchanged":
+        assert selector.call_count == 1
     assert not dl_helpers._cache_spawning

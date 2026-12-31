@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="820" viewBox="0 0 1120 820" role="img" aria-labelledby="title description">
+<title id="title">AV1 portrait quality and size frontier on an independent source</title>
+<desc id="description">Measured full 60 second portrait fixture: eight CRF candidates with exact decoded PTS and no negative one second fidelity windows; only CRF41 and CRF42 meet size and speed constraints.</desc>
+<rect x="0" y="0" width="1120" height="820" rx="0" fill="#f4f7fb"/>
+<text x="34" y="45" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="29" font-weight="750" fill="#13223a" text-anchor="start">Portrait AV1: quality alone is not enough</text>
+<text x="34" y="76" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Independent 60s H.264 synthetic source · full decode fidelity · exact x265 CRF26 reference</text>
+<rect x="34" y="99" width="512" height="94" rx="10" fill="#ecfdf5"/>
+<text x="51" y="126" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="750" fill="#087569" text-anchor="start">CRF 41</text>
+<text x="51" y="158" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="25" font-weight="750" fill="#065f46" text-anchor="start">17.9% faster · 1.0% smaller</text>
+<text x="51" y="181" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534" text-anchor="start">All 1,800 PTS matched; 0 weak frames</text>
+<rect x="560" y="99" width="526" height="94" rx="10" fill="#ecfdf5"/>
+<text x="577" y="126" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="750" fill="#087569" text-anchor="start">CRF 42</text>
+<text x="577" y="158" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="25" font-weight="750" fill="#065f46" text-anchor="start">20.0% faster · 3.0% smaller</text>
+<text x="577" y="181" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534" text-anchor="start">All 60 one-second windows pass all 5 metrics</text>
+<rect x="34" y="211" width="1052" height="521" rx="11" fill="#fff"/>
+<text x="54" y="242" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="18" font-weight="700" fill="#13223a" text-anchor="start">Every candidate: measured output size vs x265 (381,452 bytes)</text>
+<text x="54" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">CRF</text>
+<text x="170" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Output bytes</text>
+<text x="354" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Size difference</text>
+<text x="682" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Encode wall*</text>
+<text x="838" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Worst VMAF Δ</text>
+<text x="1002" y="281" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Verdict</text>
+<line x1="433" y1="291" x2="433" y2="694" stroke="#64748b" stroke-width="1.7" stroke-dasharray="4 5"/>
+<text x="433" y="290" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="middle">0%</text>
+<text x="54" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">38</text>
+<text x="170" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">418,724</text>
+<rect x="433" y="301" width="127.02410788251197" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+9.77%</text>
+<text x="682" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">35.69s</text>
+<text x="838" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.274</text>
+<text x="1002" y="315" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="750" fill="#b66325" text-anchor="start">SIZE+TIME</text>
+<rect x="47" y="340" width="1026" height="45" rx="5" fill="#f7f9fc"/>
+<text x="54" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">38.25</text>
+<text x="170" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">416,137</text>
+<rect x="433" y="349" width="118.20753332005066" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+9.09%</text>
+<text x="682" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">22.03s</text>
+<text x="838" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.210</text>
+<text x="1002" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#b66325" text-anchor="start">SIZE</text>
+<text x="54" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">39</text>
+<text x="170" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">405,989</text>
+<rect x="433" y="397" width="83.62284114383986" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+6.43%</text>
+<text x="682" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">20.25s</text>
+<text x="838" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.219</text>
+<text x="1002" y="411" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#b66325" text-anchor="start">SIZE</text>
+<rect x="47" y="436" width="1026" height="45" rx="5" fill="#f7f9fc"/>
+<text x="54" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">39.5</text>
+<text x="170" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">401,147</text>
+<rect x="433" y="445" width="67.12115810115034" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+5.16%</text>
+<text x="682" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">19.97s</text>
+<text x="838" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.195</text>
+<text x="1002" y="459" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#b66325" text-anchor="start">SIZE</text>
+<text x="54" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">40</text>
+<text x="170" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">388,396</text>
+<rect x="433" y="493" width="23.66536287658727" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+1.82%</text>
+<text x="682" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">19.98s</text>
+<text x="838" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.168</text>
+<text x="1002" y="507" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#b66325" text-anchor="start">SIZE</text>
+<rect x="47" y="532" width="1026" height="45" rx="5" fill="#f7f9fc"/>
+<text x="54" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">40.5</text>
+<text x="170" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">384,085</text>
+<rect x="433" y="541" width="8.973343959397372" height="16" rx="3" fill="#b66325"/>
+<text x="616" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#b66325" text-anchor="end">+0.69%</text>
+<text x="682" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">20.20s</text>
+<text x="838" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.189</text>
+<text x="1002" y="555" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#b66325" text-anchor="start">SIZE</text>
+<text x="54" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">41</text>
+<text x="170" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">377,744</text>
+<rect x="420.36302339481773" y="589" width="12.636976605182248" height="16" rx="3" fill="#0f8876"/>
+<text x="616" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#0f8876" text-anchor="end">-0.97%</text>
+<text x="682" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">20.68s</text>
+<text x="838" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.174</text>
+<text x="1002" y="603" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#0f8876" text-anchor="start">PASS</text>
+<rect x="47" y="628" width="1026" height="45" rx="5" fill="#f7f9fc"/>
+<text x="54" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#13223a" text-anchor="start">42</text>
+<text x="170" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">369,968</text>
+<rect x="393.86217925191113" y="637" width="39.13782074808885" height="16" rx="3" fill="#0f8876"/>
+<text x="616" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#0f8876" text-anchor="end">-3.01%</text>
+<text x="682" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#13223a" text-anchor="start">20.17s</text>
+<text x="838" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">+0.119</text>
+<text x="1002" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="750" fill="#0f8876" text-anchor="start">PASS</text>
+<text x="54" y="712" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">* Each wall time is compared to its own contemporaneous x265 run (25.20–27.06s). All peak RSS values are process-only.</text>
+<rect x="34" y="746" width="1052" height="49" rx="8" fill="#e8eef6"/>
+<text x="52" y="776" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#334155" text-anchor="start">Single-source lab result, not a general CRF rule. No production activation; real full preview must still earn its overhead.</text>
+</svg>

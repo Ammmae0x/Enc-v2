@@ -7,6 +7,11 @@ import math
 from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
 FULL_VMAF_MODEL = "vmaf_v0.6.1"
+SECONDARY_VMAF_MODEL = "vmaf_v1.0.16_3d0h"
+_DUAL_VMAF_MODELS = (
+    rf"version={FULL_VMAF_MODEL}\:name=vmaf|"
+    rf"version={SECONDARY_VMAF_MODEL}\:name=vmaf_v1"
+)
 FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
 _BANDING_METRICS = ("cambi", "cambi_source", "cambi_full_reference")
 MAX_FULL_STATS_BYTES = 1024 * 1024
@@ -20,7 +25,7 @@ def full_vmaf_stats_name(*, candidate=False, original_detail=False):
 
 
 def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, source_window_offset=None,
-                   original_detail=False, banding=False):
+                   original_detail=False, banding=False, dual_model=False):
     """Use fixed local paths and a fixed stats basename inside the workspace."""
     if source_window_offset is not None and (
             type(source_window_offset) is not int or source_window_offset < 0 or prefiltered):
@@ -29,6 +34,7 @@ def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, sourc
         raise ValueError("Original-detail metrics require an unfiltered lossless stage")
     if banding and not original_detail:
         raise ValueError("Full-reference banding requires the original-detail target")
+    model = f"'{_DUAL_VMAF_MODELS}'" if dual_model else f"version={FULL_VMAF_MODEL}"
     feature = "name=psnr|name=float_ssim"
     if banding:
         feature += r"|name=cambi\:full_ref=true"
@@ -37,7 +43,7 @@ def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, sourc
     graph = (
         f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le[r];"
         "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d];"
-        f"[d][r]libvmaf=model=version={FULL_VMAF_MODEL}:log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
+        f"[d][r]libvmaf=model={model}:log_fmt=json:log_path={stats}:n_threads=2:n_subsample=1:"
         f"feature='{feature}'"
     )
     argv = [
@@ -64,7 +70,7 @@ def _unique_stats_object(pairs):
     return obj
 
 
-def parse_full_scout_stats(text, fps, *, banding=False):
+def parse_full_scout_stats(text, fps, *, banding=False, dual_model=False):
     """Fail closed on missing, malformed, misordered or non-finite metrics."""
     if sample_cadence(fps) is None or not isinstance(text, str) or len(text) > MAX_FULL_STATS_BYTES:
         raise ValueError("Invalid full fidelity stats")
@@ -79,15 +85,15 @@ def parse_full_scout_stats(text, fps, *, banding=False):
             raise ValueError("Misordered full fidelity stats")
         metrics = frame["metrics"]
         row = {}
-        for key in FULL_METRICS:
+        for key in FULL_METRICS + (("vmaf_v1",) if dual_model else ()):
             value = metrics.get(key)
             if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
                 raise ValueError("Unqualified full fidelity metric")
-            # This graph uses the pinned clipped libvmaf v0.6.1 model and bounded
+            # This graph uses pinned clipped libvmaf models and bounded
             # 10-bit pixel planes. libvmaf caps 10-bit PSNR at 72 dB;
             # float_ssim is dimensionless (not dB). Reject impossible values rather
             # than letting them manufacture a quality gain or loss.
-            if ((key == "vmaf" and not 0 <= value <= 100)
+            if ((key in ("vmaf", "vmaf_v1") and not 0 <= value <= 100)
                     or (key == "float_ssim" and not -1 <= value <= 1)
                     or (key.startswith("psnr_") and not 0 <= value <= 72)):
                 raise ValueError("Unqualified full fidelity metric")
@@ -118,21 +124,23 @@ def parse_full_scout_stats(text, fps, *, banding=False):
     return result
 
 
-def full_scout_decision(reference_text, candidate_text, fps, *, banding=False):
+def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, dual_model=False):
     """Same strict five-metric/paired weak-frame criteria as offline research.
 
     The caller must separately verify exact source/reference/candidate PTS.
     Positive evidence is limited to these sampled frames, never the full video.
     """
-    reference = parse_full_scout_stats(reference_text, fps, banding=banding)
-    candidate = parse_full_scout_stats(candidate_text, fps, banding=banding)
+    reference = parse_full_scout_stats(reference_text, fps, banding=banding, dual_model=dual_model)
+    candidate = parse_full_scout_stats(candidate_text, fps, banding=banding, dual_model=dual_model)
     worst = {}
     mean = {}
     negative = {}
     negative_indices = {}
     weak = 0
     weak_examples = []
-    for key in FULL_METRICS:
+    secondary_weak = 0
+    secondary_examples = []
+    for key in FULL_METRICS + (("vmaf_v1",) if dual_model else ()):
         deltas = [b[key] - a[key] for a, b in zip(reference, candidate)]
         if not all(math.isfinite(d) for d in deltas):
             raise ValueError("Unqualified full fidelity delta")
@@ -141,18 +149,24 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False):
         mean[key] = sum(deltas) / len(deltas)
         negative_indices[key] = [i for i, value in enumerate(windows) if value < 0]
         negative[key] = len(negative_indices[key])
-        if key == "vmaf":
+        if key in ("vmaf", "vmaf_v1"):
             # Preserve the exact rejection count. Report only the three
             # worst paired frames, ordered by loss then decoded frame index.
             losses = [(d, i) for i, d in enumerate(deltas) if d < -2.0]
-            weak = len(losses)
-            weak_examples = [{"frame": i, "delta": d}
-                             for d, i in sorted(losses)[:MAX_WEAK_FRAME_EXAMPLES]]
-    ok = weak == 0 and all(v >= 0 for v in worst.values())
+            examples = [{"frame": i, "delta": d}
+                        for d, i in sorted(losses)[:MAX_WEAK_FRAME_EXAMPLES]]
+            if key == "vmaf":
+                weak, weak_examples = len(losses), examples
+            else:
+                secondary_weak, secondary_examples = len(losses), examples
+    ok = weak == secondary_weak == 0 and all(v >= 0 for v in worst.values())
     report = {"status": "full_sample_passed" if ok else "rejected",
               "weak_frames": weak, "worst_second_delta": worst,
               "mean_delta": mean, "negative_second_windows": negative,
               "weak_frame_examples": weak_examples, "negative_window_indices": negative_indices}
+    if dual_model:
+        report["secondary_vmaf"] = {"model": SECONDARY_VMAF_MODEL, "weak_frames": secondary_weak,
+                                    "weak_frame_examples": secondary_examples}
     if banding:
         # Both decoded outputs must have been measured against the same
         # native original target; do not compare unrelated source banding.
@@ -165,6 +179,7 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False):
         worst_delta = max(windows)
         no_ref_delta = math.fsum(b["cambi"] - a["cambi"] for a, b in zip(reference, candidate)) / len(deltas)
         band_ok = mean_delta <= 0 and worst_delta <= 0
+        # Keep the legacy key as the combined non-banding fidelity status.
         report["five_metric_status"] = report["status"]
         report["banding"] = {
             "status": "passed" if band_ok else "rejected",

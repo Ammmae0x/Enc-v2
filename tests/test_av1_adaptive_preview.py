@@ -2789,7 +2789,7 @@ def test_quality_first_native720_h264_ref28_h2_tf0_proposal_is_source_and_refere
         params = cmd[cmd.index("-svtav1-params") + 1]
         assert "hierarchical-levels=2" in params.split(":")
         assert "tf-strength=0" in params.split(":")
-        assert preview._preview_budget_seconds(got, full=True, quality_first=True) == 270
+        assert preview._preview_budget_seconds(got, full=True, quality_first=True) == 330
         assert preview._preview_budget_seconds(got, full=True, quality_first=False) == 120
         default_cmd = preview._encode_argv(Path("input.mkv"), Path("out.mkv"), recipe, av1=True)
         default_params = default_cmd[default_cmd.index("-svtav1-params") + 1]
@@ -2854,7 +2854,7 @@ async def test_quality_first_native720_h264_ref28_h2_tf0_preserves_stage_and_ful
     )
     assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
     assert result["recipe"]["av1_crf"] == 37.5
-    assert result["budget_seconds"] == 270
+    assert result["budget_seconds"] == 330
     candidates = [argv for name, argv in launched if name == "candidate.mkv"]
     count = 1 if banding_failure else 3
     assert len(candidates) == count == scout.await_count == full_scout.await_count
@@ -2948,7 +2948,7 @@ def test_quality_first_native720_h264_ref26_h2_tf0_p2_proposal_is_source_and_ref
         params = cmd[cmd.index("-svtav1-params") + 1]
         assert "hierarchical-levels=2" in params.split(":")
         assert "tf-strength=0" in params.split(":")
-        assert preview._preview_budget_seconds(got, full=True, quality_first=True) == 420
+        assert preview._preview_budget_seconds(got, full=True, quality_first=True) == 480
         assert preview._preview_budget_seconds(got, full=True, quality_first=False) == 120
         default_cmd = preview._encode_argv(Path("input.mkv"), Path("out.mkv"), recipe, av1=True)
         default_params = default_cmd[default_cmd.index("-svtav1-params") + 1]
@@ -3014,7 +3014,7 @@ async def test_quality_first_native720_h264_ref26_h2_tf0_p2_preserves_stage_and_
     )
     assert result["reason"] == ("local_original_banding" if banding_failure else "quality_size_sample_only")
     assert result["recipe"]["av1_crf"] == 35
-    assert result["budget_seconds"] == 420
+    assert result["budget_seconds"] == 480
     candidates = [argv for name, argv in launched if name == "candidate.mkv"]
     count = 1 if banding_failure else 3
     assert len(candidates) == count == scout.await_count == full_scout.await_count
@@ -3054,3 +3054,69 @@ async def test_h264_ref26_p2_quality_first_does_not_change_default_preview(monke
     assert report["budget_seconds"] == 120
     proposal.assert_not_called()
     runner.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ref_flag", ["quality_first_native720_h264_ref26", "quality_first_native720_h264_ref28"])
+@pytest.mark.parametrize("fault,calls,status", [(None, 4, "full_sample_passed"), ("filtered", 2, "rejected"),
+                                                 ("original", 4, "rejected"), ("missing", 2, None)])
+async def test_h264_quality_first_dual_model_fail_closed(monkeypatch, tmp_path, ref_flag, fault, calls, status):
+    source = tmp_path / "source.mkv"
+    source.write_bytes(b"neutral stage")
+    seen = []
+
+    async def bounded(argv, _runner, **kwargs):
+        graph = argv[argv.index("-filter_complex") + 1]
+        stats_name = graph.split("log_path=", 1)[1].split(":", 1)[0]
+        seen.append(stats_name)
+        assert "version=vmaf_v0.6.1" in graph and "version=vmaf_v1.0.16_3d0h" in graph
+        assert kwargs["floor"] == 576 and kwargs["timeout"] == 25 and kwargs["strict_stderr"]
+        original = "-original-vmaf.json" in stats_name
+        assert ("name=cambi" in graph) is original
+        frames = []
+        for i in range(120):
+            metrics = {"vmaf": 95., "vmaf_v1": 95., "float_ssim": .99, "psnr_y": 40.,
+                       "psnr_cb": 40., "psnr_cr": 40.}
+            if original:
+                metrics.update(cambi=1.2, cambi_source=1., cambi_full_reference=.2)
+            if "candidate" in stats_name:
+                if fault == "missing" and i == 0:
+                    metrics.pop("vmaf_v1")
+                elif i == 0 and ((fault == "original" and original) or (fault == "filtered" and not original)):
+                    metrics["vmaf_v1"] = 92.9
+            frames.append({"frameNum": i, "metrics": metrics})
+        (Path(kwargs["cwd"]) / stats_name).write_text(json.dumps({"frames": frames}))
+        return "", 1.0
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    recipe = {"prefiltered": False, "fps": 30, "quality_first_native720": True, ref_flag: True}
+    if status is None:
+        with pytest.raises(ValueError):
+            await preview._full_quality_window(source, "reference", "candidate", tmp_path, recipe, AsyncMock())
+    else:
+        result = await preview._full_quality_window(source, "reference", "candidate", tmp_path, recipe, AsyncMock())
+        assert result["status"] == status and result["weak_frames"] == 0
+        if fault == "filtered":
+            assert result["secondary_vmaf"]["weak_frames"] == 1 and "original_detail" not in result
+        else:
+            assert result["original_detail"]["secondary_vmaf"]["weak_frames"] == int(fault == "original")
+    assert len(seen) == calls
+
+
+def test_h264_secondary_vmaf_rejection_is_visible_in_report():
+    keys = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr", "vmaf_v1")
+    full = {"status": "rejected", "weak_frames": 0,
+            "mean_delta": dict.fromkeys(keys, .1), "worst_second_delta": dict.fromkeys(keys, .1),
+            "negative_second_windows": dict.fromkeys(keys, 0), "negative_window_indices": {"vmaf_v1": [0]},
+            "secondary_vmaf": {"model": "vmaf_v1.0.16_3d0h", "weak_frames": 1,
+                               "weak_frame_examples": [{"frame": 45, "delta": -2.1}]}}
+    recipe = {"quality_first_native720": True, "quality_first_native720_h264_ref26": True,
+              "av1_preset": 2, "av1_crf": 35, "av1_qpc": 3, "av1_tune": 1, "gop": 120, "reference_crf": 26}
+    report = {"status": "rejected", "reason": "local_quality", "recipe": recipe,
+              "full": True, "quality_first": True,
+              "findings": [{"offset": 9, "reference_bytes": 1000, "candidate_bytes": 900,
+                            "reference_encode_seconds": 2., "candidate_encode_seconds": 3., "full_quality": full}]}
+    text = preview.format_av1_adaptive_preview(report)
+    assert "both pinned VMAF models" in text
+    assert "Filtered VMAF-v1: 1 weak" in text
+    assert "#45 (-2.10 VMAF)" in text and "Report only" in text

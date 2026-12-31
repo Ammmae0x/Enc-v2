@@ -191,3 +191,56 @@ def test_full_metric_model_is_explicitly_pinned(options):
     graph = argv[argv.index("-filter_complex") + 1]
     assert graph.count("libvmaf=model=version=vmaf_v0.6.1:") == 1
     assert "n_subsample=1" in graph
+
+
+def _banding_stats(*, increase=0.0, source=1.0, missing=None, invalid=None):
+    payload = json.loads(stats())
+    for i, frame in enumerate(payload["frames"]):
+        metrics = frame["metrics"]
+        metrics.update(cambi=2.0, cambi_source=source, cambi_full_reference=0.25 + (increase if i < 24 else 0.0))
+        if missing is not None and i == 0:
+            metrics.pop(missing)
+        if invalid is not None and i == 0:
+            metrics["cambi_full_reference"] = invalid
+    return json.dumps(payload)
+
+
+def test_banding_is_opt_in_and_requires_original_target():
+    argv = full_vmaf_argv("source.mkv", "encoded.mkv", original_detail=True, banding=True)
+    graph = argv[argv.index("-filter_complex") + 1]
+    assert r"name=cambi\:full_ref=true" in graph
+    assert "hqdn3d" not in graph
+    with pytest.raises(ValueError, match="original-detail target"):
+        full_vmaf_argv("source.mkv", "encoded.mkv", banding=True)
+    normal = full_vmaf_argv("source.mkv", "encoded.mkv")
+    assert "cambi" not in normal[normal.index("-filter_complex") + 1]
+    assert "banding" not in full_scout_decision(stats(), stats(), 24)
+
+
+@pytest.mark.parametrize(("delta", "expected"), [
+    (0.1, "rejected"), (0.0, "full_sample_passed"), (-0.1, "full_sample_passed"),
+])
+def test_full_reference_banding_cannot_be_hidden_by_five_metric_pass(delta, expected):
+    report = full_scout_decision(_banding_stats(), _banding_stats(increase=delta), 24, banding=True)
+    assert report["five_metric_status"] == "full_sample_passed"
+    assert report["status"] == expected
+    assert report["banding"]["mean_delta"] == pytest.approx(delta / 4)
+    assert report["banding"]["worst_second_delta"] == pytest.approx(max(delta, 0))
+    assert report["banding"]["positive_window_indices"] == ([0] if delta > 0 else [])
+
+
+@pytest.mark.parametrize("key", ["cambi", "cambi_source", "cambi_full_reference"])
+def test_missing_band_metric_is_inconclusive(key):
+    with pytest.raises(ValueError, match="Unqualified full-reference banding"):
+        full_scout_decision(_banding_stats(), _banding_stats(missing=key), 24, banding=True)
+
+
+@pytest.mark.parametrize("value", [-0.01, float("nan"), float("inf"), True, "0.5", 10**400])
+def test_invalid_band_metric_is_inconclusive(value):
+    with pytest.raises(ValueError, match="Unqualified full-reference banding"):
+        full_scout_decision(_banding_stats(), _banding_stats(invalid=value), 24, banding=True)
+
+
+def test_inconsistent_source_banding_is_inconclusive():
+    with pytest.raises(ValueError, match="Mismatched original-source banding"):
+        full_scout_decision(_banding_stats(), _banding_stats(source=1.1), 24, banding=True)

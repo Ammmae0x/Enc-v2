@@ -1,15 +1,19 @@
 import base64
 import copy
+import hashlib
 import os
 import pickle
 import threading
 import time
+import uuid
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 from weakref import WeakKeyDictionary
 from typing import Any
 
-from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, WriteConcernError
+from bson import BSON
+from pymongo.errors import ConnectionFailure, DuplicateKeyError, ServerSelectionTimeoutError, WriteConcernError
 
 from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
@@ -78,23 +82,96 @@ def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
     return {k: pickle.dumps(v) for k, v in raw_fields.items()}
 
 
-def _encode_queue_fields(coll, fields):
+_QUEUE_ROOT_FIELDS = ("queue", "queue_meta", "batches")
+_QUEUE_ROOT_REVISION = "_enc_queue_revision"
+_QUEUE_BSON_LIMIT = 16 * 1024 * 1024
+_QUEUE_PROJECTION = dict.fromkeys((*_QUEUE_ROOT_FIELDS, _QUEUE_ROOT_REVISION), 1)
+
+
+def _queue_root_fingerprint(doc):
+    fields = {}
+    for name in _QUEUE_PROJECTION:
+        if name not in doc:
+            continue
+        value = doc[name]
+        if isinstance(value, bytes):
+            digest = hashlib.sha256(b"binary")
+            digest.update(value)
+        else:
+            digest = hashlib.sha256(BSON.encode({"value": value}))
+        fields[name] = digest.digest()
+    return fields
+
+
+def _queue_chunk_generations(doc):
     return {
-        name: mongo_blob.encode_mongo_field(
-            coll, name, value, chunk_bytes=mongo_blob.DEFAULT_CHUNK_BYTES,
-            owner_id=_filter["_id"],
-        )[0]
-        for name, value in fields.items()
+        name: manifest["gen"]
+        for name in _QUEUE_ROOT_FIELDS
+        if isinstance(manifest := doc.get(name), dict)
+        and manifest.get("__enc_v2_blob__") == 1
+        and manifest.get("chunked") is True
+        and manifest.get("owner_id") == _filter["_id"]
+        and isinstance(manifest.get("gen"), str)
     }
 
 
-async def _prune_queue_chunks(coll, update) -> bool:
-    """Keep the write locks through pruning and report any cancellation."""
-    def prune():
-        for name, manifest in update.items():
-            mongo_blob.prune_old_chunks(coll, name, manifest.get("gen"), owner_id=_filter["_id"])
+def _prune_generations(coll, generations):
+    for name, gen in generations.items():
+        mongo_blob.prune_chunk_generation(coll, name, gen, owner_id=_filter["_id"])
 
-    task = asyncio.create_task(asyncio.to_thread(prune))
+
+def _stage_queue_write(coll, fields, seqs):
+    doc = coll.find_one(_filter, None) or {}
+    if _QUEUE_ROOT_REVISION in doc:
+        revision = doc[_QUEUE_ROOT_REVISION]
+        if not isinstance(revision, str):
+            raise ValueError("Invalid MongoDB queue root revision")
+    else:
+        revision = {"$exists": False}
+    query = {**_filter, _QUEUE_ROOT_REVISION: revision}
+    previous = _queue_root_fingerprint(doc)
+    update = {_QUEUE_ROOT_REVISION: uuid.uuid4().hex}
+    try:
+        for name, value in fields.items():
+            update[name], _ = mongo_blob.encode_mongo_field(
+                coll, name, value, chunk_bytes=mongo_blob.DEFAULT_CHUNK_BYTES,
+                owner_id=_filter["_id"],
+            )
+        projected = {**_filter, **doc, **update}
+        if len(BSON.encode(projected)) > _QUEUE_BSON_LIMIT:
+            # Include existing fields even when a standalone queue or batch
+            # write would otherwise leave them in their legacy representation.
+            inline = {}
+            for name in _QUEUE_ROOT_FIELDS:
+                value = projected.get(name)
+                if isinstance(value, bytes):
+                    inline[name] = len(value)
+                elif (isinstance(value, dict) and value.get("__enc_v2_blob__") == 1
+                        and value.get("codec") == "zlib" and value.get("chunked") is False
+                        and isinstance(value.get("data"), bytes)):
+                    inline[name] = len(value["data"])
+            for name in sorted(inline, key=inline.get, reverse=True):
+                update[name] = projected[name] = mongo_blob.stage_inline_mongo_field(
+                    coll, name, projected[name], owner_id=_filter["_id"],
+                )
+                if len(BSON.encode(projected)) <= _QUEUE_BSON_LIMIT:
+                    break
+            else:
+                raise ValueError("MongoDB queue root exceeds the BSON document limit")
+    except BaseException:
+        _prune_generations(coll, _queue_chunk_generations(update))
+        raise
+    superseded = {
+        name: gen for name, gen in _queue_chunk_generations(doc).items() if name in update
+    }
+    return _QueueWriteReceipt(seqs, update, previous, query, not doc, superseded, [])
+
+
+async def _prune_queue_chunks(coll, generations) -> bool:
+    """Keep the write locks through pruning and report any cancellation."""
+    if not generations:
+        return False
+    task = asyncio.create_task(asyncio.to_thread(_prune_generations, coll, generations))
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -225,8 +302,11 @@ async def save2db(db="queue", retries=3) -> bool:
         async with state_lock:
             snapshot = capture()
 
-    async with _get_db_write_lock(store):
-        if not await _reconciled(store):
+    async with AsyncExitStack() as locks:
+        stores = ("queue", "batches") if database else (store,)
+        for name in stores:
+            await locks.enter_async_context(_get_db_write_lock(name))
+        if not await _reconciled(*stores):
             return False
         pending = snapshot if owned else _pending_write_data.get(snap_key, snapshot)
         actual_seq, (latest_snap, latest_meta) = pending
@@ -268,6 +348,10 @@ def _ack_snapshot(store, actual_seq):
 class _QueueWriteReceipt:
     seqs: dict
     update: dict
+    previous: dict
+    query: dict
+    upsert: bool
+    superseded: dict
     on_commit: list
 
 
@@ -301,80 +385,142 @@ class SettledCancellation(asyncio.CancelledError):
         self.outcome = outcome
 
 
+def _flag_queue_conflict():
+    from .local_db_utils import mark_store_unhydrated
+
+    for name in _QUEUE_ROOT_FIELDS:
+        mark_store_unhydrated(name)
+    for store in ("queue", "batches"):
+        _unsettled.pop(store, None)
+        _pending_write_data.pop(f"save2db:{store}", None)
+    LOGS.error("[db_utils] MongoDB queue root diverged during settlement. Rehydrate before resuming queue writes.")
+
+
+async def _mongo_update(coll, query, update, *, upsert):
+    task = asyncio.create_task(sync_to_async(coll.update_one, query, {"$set": update}, upsert=upsert))
+    try:
+        return await asyncio.shield(task), False
+    except asyncio.CancelledError:
+        return await _settle_local_worker(task), True
+    except Exception as exc:
+        return exc, False
+
+
+def _mongo_write_outcome(result, *, queue_write=False):
+    if isinstance(result, ServerSelectionTimeoutError):
+        return "failed"
+    if (isinstance(result, (ConnectionFailure, WriteConcernError, OSError, asyncio.CancelledError))
+            or getattr(result, "timeout", False) is True
+            or getattr(result, "acknowledged", True) is False):
+        return "unknown"
+    if queue_write and (isinstance(result, DuplicateKeyError) or (
+        getattr(result, "matched_count", None) == 0 and getattr(result, "upserted_id", None) is None
+    )):
+        return "conflict"
+    if isinstance(result, BaseException) or result is False:
+        return "failed"
+    return "committed"
+
+
+async def _commit_queue_receipt(coll, receipt):
+    for key, seq in receipt.seqs.items():
+        _ack_snapshot(key, seq)
+        _unsettled.pop(key, None)
+    cancelled = await _prune_queue_chunks(coll, receipt.superseded)
+    for finalize in receipt.on_commit:
+        await finalize()
+    return cancelled
+
+
 async def _reconciled(*stores):
     for store in stores:
         receipt = _unsettled.get(store)
         if receipt is None:
             continue
-        seqs, update = receipt.seqs, receipt.update
         try:
-            doc = await sync_to_async(queuedb.find_one, _filter, dict.fromkeys(update, 1))
+            doc = await sync_to_async(queuedb.find_one, _filter, _QUEUE_PROJECTION) or {}
         except Exception:
             return False
-        # Never overwrite a divergent or unreadable primary. Keep the latch
-        # until the full atomic snapshot is visible or the bot rehydrates.
-        if not doc or any(doc.get(k) != value for k, value in update.items()):
-            return False
-        if await _prune_queue_chunks(queuedb, update):
+        actual = _queue_root_fingerprint(doc)
+        cancelled = False
+        if all(
+            name in doc and doc[name] == value
+            for name, value in receipt.update.items() if name != _QUEUE_ROOT_REVISION
+        ):
+            outcome = "committed"
+        elif actual == receipt.previous:
+            # Reuse the staged chunks. The revision predicate prevents a
+            # delayed retry from replacing a snapshot published meanwhile.
+            result, cancelled = await _mongo_update(
+                queuedb, receipt.query, receipt.update, upsert=receipt.upsert,
+            )
+            outcome = _mongo_write_outcome(result, queue_write=True)
+            if isinstance(result, ServerSelectionTimeoutError):
+                outcome = "unknown"
+            if outcome in ("unknown", "conflict"):
+                if cancelled:
+                    raise asyncio.CancelledError
+                return False  # Read back again before classifying the write.
+        else:
+            outcome = "conflict"
+
+        if outcome == "committed":
+            if await _commit_queue_receipt(queuedb, receipt) or cancelled:
+                raise asyncio.CancelledError
+            continue
+        live = _queue_chunk_generations(doc)
+        staged = {
+            name: gen for name, gen in _queue_chunk_generations(receipt.update).items()
+            if live.get(name) != gen
+        }
+        _flag_queue_conflict()
+        if await _prune_queue_chunks(queuedb, staged) or cancelled:
             raise asyncio.CancelledError
-        for key, seq in seqs.items():
-            _ack_snapshot(key, seq)
-            _unsettled.pop(key, None)
-        for finalize in receipt.on_commit:
-            await finalize()
+        return False
     return True
 
 
 async def _write_mongo_shielded(coll, fields, retries=1, *, seqs=None):
-    is_queue_write = coll is not None and coll is queuedb
+    is_queue_write = seqs is not None
+    receipt = None
     if is_queue_write:
-        # Staging has no effect on the live manifest, but its worker must
-        # finish before another writer can prune or publish a generation.
-        staging = asyncio.create_task(asyncio.to_thread(_encode_queue_fields, coll, fields))
+        staging = asyncio.create_task(asyncio.to_thread(_stage_queue_write, coll, fields, seqs))
         try:
-            update = await asyncio.shield(staging)
+            receipt = await asyncio.shield(staging)
         except asyncio.CancelledError:
-            await _settle_local_worker(staging)
+            staged = await _settle_local_worker(staging)
+            if isinstance(staged, _QueueWriteReceipt):
+                await _prune_queue_chunks(coll, _queue_chunk_generations(staged.update))
             raise
+        query, update, upsert = receipt.query, receipt.update, receipt.upsert
     else:
-        update = await asyncio.to_thread(_pickle_fields, fields)
-    for remaining in range(max(1, retries), 0, -1):
-        worker = asyncio.create_task(
-            sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
-        )
-        cancelled = False
-        completion = asyncio.gather(worker, return_exceptions=True)
-        while not completion.done():
-            try:
-                await asyncio.shield(completion)
-            except asyncio.CancelledError:
-                cancelled = True
-        result, = completion.result()
-        outcome = "committed"
-        if isinstance(result, ServerSelectionTimeoutError):
-            if remaining > 1 and not cancelled:
-                await asyncio.sleep(0.5)
-                continue
-            outcome = "failed"
-        elif (isinstance(result, (ConnectionFailure, WriteConcernError, OSError, asyncio.CancelledError))
-              or getattr(result, "timeout", False) is True
-              or getattr(result, "acknowledged", True) is False):
-            outcome = "unknown"
-        elif isinstance(result, BaseException) or result is False:
-            outcome = "failed"
+        query, update, upsert = _filter, await asyncio.to_thread(_pickle_fields, fields), True
 
-        if seqs:
-            receipt = _QueueWriteReceipt(seqs, update, []) if outcome == "unknown" else None
-            for key, seq in seqs.items():
-                if outcome == "committed":
-                    _ack_snapshot(key, seq)
-                elif receipt is not None:
+    for remaining in range(max(1, retries), 0, -1):
+        result, cancelled = await _mongo_update(coll, query, update, upsert=upsert)
+        if isinstance(result, ServerSelectionTimeoutError) and remaining > 1 and not cancelled:
+            try:
+                await asyncio.sleep(0.5)
+            except asyncio.CancelledError:
+                if receipt is not None:
+                    await _prune_queue_chunks(coll, _queue_chunk_generations(update))
+                raise
+            continue
+        outcome = _mongo_write_outcome(result, queue_write=is_queue_write)
+        if receipt is not None:
+            if outcome == "committed":
+                cancelled = await _commit_queue_receipt(coll, receipt) or cancelled
+            elif outcome == "unknown":
+                for key in receipt.seqs:
                     _unsettled[key] = receipt
-        if is_queue_write and outcome == "committed":
-            cancelled = await _prune_queue_chunks(coll, update) or cancelled
+            else:
+                if outcome == "conflict":
+                    _flag_queue_conflict()
+                    outcome = "failed"
+                cancelled = await _prune_queue_chunks(coll, _queue_chunk_generations(update)) or cancelled
         if cancelled:
             raise SettledCancellation(outcome)
-        if outcome == "unknown" and seqs:
+        if outcome == "unknown" and receipt is not None:
             raise QueueWriteUnknown("Queue write pending primary reconciliation")
         if isinstance(result, BaseException):
             raise result

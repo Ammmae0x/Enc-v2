@@ -543,6 +543,7 @@ async def test_t8_save2db_coalesces_50_concurrent_writes():
         saved_payloads.append(mongo_blob.decode_mongo_field(fake_qdb, "queue", doc["$set"]["queue"]))
 
     fake_qdb = MagicMock()
+    fake_qdb.find_one.return_value = None
     fake_qdb.update_one = MagicMock(side_effect=slow_update_one)
     try:
         db_utils.database = True

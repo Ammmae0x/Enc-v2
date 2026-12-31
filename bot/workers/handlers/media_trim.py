@@ -225,7 +225,7 @@ async def crftest_cmd(event, args, client):
     Flags / Arguments:
       [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
-      adaptive [--full|--quality-first] [--reference 26|28] [local path]  Report-only AV1 scout; CRF28 native HEVC8 only
+      adaptive [--full|--quality-first] [--reference 26|28] [local path]  Report-only AV1 scout; CRF28 native HEVC8 or exact H.264 BT.709 720p30 with --quality-first
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder speed temporarily

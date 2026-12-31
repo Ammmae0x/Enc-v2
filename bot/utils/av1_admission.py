@@ -669,20 +669,10 @@ def lower_measured_av1_parallelism(cmd, profile):
     return result
 
 
-def _optional_retry_source_conflict(profile):
-    """Known contradictory source evidence invalidates a measured retry floor.
-
-    Optional full-length retries are different from foreground admission:
-    retain the already validated artifact rather than launching an unmeasured
-    second encoder. Missing raw metadata remains compatible.
-    """
+def selected_source_metadata_conflicts(profile):
+    """Known raw selected-stream contradictions of flattened memory evidence."""
     if not isinstance(profile, dict):
         return False
-    if _trial_nominal_rate_exceeds_30(profile) or any(
-        10 * num < 239 * den or num > 30 * den
-        for num, den in _trial_reported_rates(profile, "avg_frame_rate")
-    ):
-        return True
     streams = profile.get("video_streams")
     if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
         return False
@@ -704,6 +694,18 @@ def _optional_retry_source_conflict(profile):
     fmt = profile.get("pix_fmt")
     expected = 8 if fmt == "yuv420p" else 10 if fmt == "yuv420p10le" else None
     return type(depth) is int and depth > 0 and expected is not None and depth != expected
+
+
+def _optional_retry_source_conflict(profile):
+    """An optional full-length retry must retain the valid artifact when unverified."""
+    if not isinstance(profile, dict):
+        return False
+    return (
+        _trial_nominal_rate_exceeds_30(profile)
+        or any(10 * num < 239 * den or num > 30 * den
+               for num, den in _trial_reported_rates(profile, "avg_frame_rate"))
+        or selected_source_metadata_conflicts(profile)
+    )
 
 
 def optional_av1_retry_command(cmd, profile, memory, *, auto_tune):

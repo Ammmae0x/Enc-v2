@@ -49,6 +49,40 @@ class TestTrialPolicy(unittest.TestCase):
             with self.subTest(nominal=nominal):
                 self.assertTrue(source_qualifies(dict(HD, r_frame_rate=nominal)))
 
+    def test_selected_raw_rate_conflicts_cannot_admit_the_trial(self):
+        base = dict(HD, r_frame_rate="30/1", avg_frame_rate="30/1",
+                    format={"format_name": "matroska,webm"})
+        cases = [
+            ({"r_frame_rate": "60/1", "avg_frame_rate": "30/1"}, False, False, "nominal_frame_rate"),
+            ({"r_frame_rate": "30001/1000"}, False, False, "nominal_frame_rate"),
+            ({"r_frame_rate": "30/1", "avg_frame_rate": "60/1"}, False, False, "frame_rate"),
+            ({"avg_frame_rate": "24/1"}, False, False, "frame_rate"),
+            ({"r_frame_rate": "30000/1001", "avg_frame_rate": "30000/1001"}, True, False, "cadence_scope"),
+            ({"r_frame_rate": "30/1", "avg_frame_rate": "30/1"}, True, True, "stream_layout_or_recipe"),
+            ({}, True, True, "stream_layout_or_recipe"),
+            ({"r_frame_rate": "0/0", "avg_frame_rate": "N/A"}, True, False, "cadence_scope"),
+        ]
+        for raw, ordinary, cadence, detail in cases:
+            with self.subTest(raw=raw):
+                stream = {"time_base": "1/1000", "field_order": "progressive", **raw}
+                profile = dict(base, video_streams=[stream])
+                for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE):
+                    self.assertEqual(source_qualifies(profile, template), ordinary)
+                self.assertEqual(source_qualifies(profile, TRIAL_CADENCE_TEMPLATE), cadence)
+                self.assertEqual(trial_source_rejection_detail(profile, TRIAL_CADENCE_TEMPLATE), detail)
+
+        for average in ("24/1", "60000/1001", "30001/1000"):
+            with self.subTest(average=average):
+                profile = dict(base, avg_frame_rate=average)
+                self.assertFalse(source_qualifies(profile))
+                self.assertEqual(trial_source_rejection_detail(profile), "frame_rate")
+
+        # Research categories use the same raw nominal evidence, without
+        # exposing the stream's raw value or claiming admission.
+        profile = dict(base, width=1280, height=720,
+                       video_streams=[{"r_frame_rate": "60000/1001"}])
+        self.assertEqual(trial_source_research_classes(profile)[1], "nominal_above_30")
+
     def test_rejected_geometry_classes_are_fixed_and_bounded(self):
         cases = [
             (1280, 720, "landscape_720_or_less"),
@@ -219,3 +253,4 @@ class TestTrialPolicy(unittest.TestCase):
                 cmd[-2:-2] = extra
                 self.assertIsNone(build_reference_hevc_fallback(cmd, HD))
         self.assertIsNone(build_reference_hevc_fallback(TRIAL_TEMPLATE, HD))
+

@@ -230,7 +230,6 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
     import asyncio
     from unittest.mock import AsyncMock
 
-    from bot.config import _bot
     from bot.utils import av1_probe_admission, os_utils, probe_memory, target_size
 
     source = tmp_path / "source.mkv"
@@ -247,7 +246,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
         calls.append("general")
         # Stale/less-specific snapshot: a host budget would disable the
         # small-cgroup watcher. After it starts polling, simulate pressure.
-        return memory(127 if len([x for x in calls if x == "general"]) > 1 else 800, 2048)
+        return memory(127 if "explicit" in calls else 800, 2048)
 
     async def guarded_operation(*args, **kwargs):
         try:
@@ -261,7 +260,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
     monkeypatch.setattr(media_sampling,"read_container_memory",read_memory)
     monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
     monkeypatch.setattr(os_utils,"_helper_ffmpeg_threads",lambda: 2)
-    monkeypatch.setattr(_bot,"auto_cgroup_tune",False,raising=False)
+    monkeypatch.setattr(telemetry,"read_container_vcpus",lambda: 0)
     monkeypatch.setattr(av1_probe_admission,"prepare_av1_optional_probe",
                         AsyncMock(side_effect=lambda argv:(argv,512*MIB)))
     monkeypatch.setattr(media_sampling,"_run_probe_process",guarded_operation)

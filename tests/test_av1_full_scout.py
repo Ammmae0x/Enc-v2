@@ -100,3 +100,19 @@ def test_mean_gain_does_not_hide_negative_local_window():
     assert report["mean_delta"]["vmaf"] == pytest.approx(0.6875)
     assert report["worst_second_delta"]["vmaf"] == pytest.approx(-0.25)
     assert report["negative_second_windows"]["vmaf"] == 1
+
+
+@pytest.mark.parametrize("candidate", [False, True])
+def test_original_detail_uses_distinct_scale_only_local_stats(candidate):
+    argv = full_vmaf_argv("source.mkv", "encoded.mkv", candidate=candidate,
+                         original_detail=True)
+    graph = argv[argv.index("-filter_complex") + 1]
+    assert "flags=lanczos" in graph and "hqdn3d" not in graph and "n_subsample=1" in graph
+    assert ("candidate-original-vmaf.json" if candidate else "reference-original-vmaf.json") in graph
+    assert argv.count("-protocol_whitelist") == 2
+
+
+@pytest.mark.parametrize("kwargs", [{"prefiltered": True}, {"source_window_offset": 9}])
+def test_original_detail_declines_filtered_or_direct_source(kwargs):
+    with pytest.raises(ValueError, match="unfiltered lossless stage"):
+        full_vmaf_argv("source.mkv", "encoded.mkv", original_detail=True, **kwargs)

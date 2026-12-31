@@ -24,6 +24,8 @@ def test_identical_metrics_only_pass_sample_gate(fps):
     assert report["status"] == "full_sample_passed"
     assert report["weak_frames"] == 0
     assert all(value == 0 for value in report["worst_second_delta"].values())
+    assert all(value == 0 for value in report["mean_delta"].values())
+    assert all(value == 0 for value in report["negative_second_windows"].values())
 
 
 def test_local_chroma_or_single_weak_frame_rejects():
@@ -86,3 +88,15 @@ def test_full_decision_rejects_duplicate_fields_instead_of_last_value(needle, re
     assert malformed != valid
     with pytest.raises(ValueError, match="Ambiguous full fidelity stats"):
         full_scout_decision(valid, malformed, 24)
+
+
+def test_mean_gain_does_not_hide_negative_local_window():
+    fps = 24
+    candidate = json.loads(stats(fps))
+    for i, frame in enumerate(candidate["frames"]):
+        frame["metrics"]["vmaf"] += -0.25 if i < fps else 1.0
+    report = full_scout_decision(stats(fps), json.dumps(candidate), fps)
+    assert report["status"] == "rejected" and report["weak_frames"] == 0
+    assert report["mean_delta"]["vmaf"] == pytest.approx(0.6875)
+    assert report["worst_second_delta"]["vmaf"] == pytest.approx(-0.25)
+    assert report["negative_second_windows"]["vmaf"] == 1

@@ -389,6 +389,16 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
     return full_scout_decision(ref_text, candidate_text, recipe["fps"])
 
 
+def _preview_output_qualified(profile, shape, codec):
+    """A measured byte/time comparison needs the expected encoded output."""
+    return (
+        shape is not None and _profile_stream_consistent(profile)
+        and _shape(profile) == shape
+        and profile.get("vcodec") == codec and profile.get("pix_fmt") == "yuv420p10le"
+        and (shape != (406, 720) or portrait_aspect_verified(profile))
+    )
+
+
 def _source_identity(path):
     """Cheap local identity witness; a direct source is read by several processes."""
     st = path.stat()
@@ -571,7 +581,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     # witness raced a source change. All earlier evidence is stale.
                     if not await source_unchanged():
                         return source_changed_result()
-                    if (_shape(sp) != expected_shape
+                    if (not _profile_stream_consistent(sp) or _shape(sp) != expected_shape
                             or (expected_shape == (406, 720) and not portrait_aspect_verified(sp))):
                         return result("inconclusive", "sample_alignment")
                     _, ref_time = await _run_bounded(_encode_argv(src, ref, recipe, av1=False, window_offset=direct_offset), runner)
@@ -598,8 +608,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         return source_changed_result()
                     if not await reference_unchanged():
                         return result("inconclusive", "reference_changed")
-                    if (source_pts != ref_pts or _shape(rp) != expected_shape
-                            or (expected_shape == (406, 720) and not portrait_aspect_verified(rp))):
+                    if (source_pts != ref_pts
+                            or not _preview_output_qualified(rp, expected_shape, "hevc")):
                         return result("inconclusive", "sample_alignment")
                     if recipe.get("verified_h264_stage") and not measured_stage_metadata(
                             rp, "left", dims=expected_shape, codec="hevc"):
@@ -619,7 +629,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         if not await reference_unchanged():
                             return result("inconclusive", "reference_changed")
                         if (source_pts != cand_pts
-                                or (expected_shape == (406, 720) and not portrait_aspect_verified(cp))):
+                                or not _preview_output_qualified(cp, expected_shape, "av1")):
                             return result("inconclusive", "sample_alignment")
                         if recipe.get("verified_h264_stage") and not measured_stage_metadata(
                                 cp, None, dims=expected_shape, codec="av1"):

@@ -71,3 +71,39 @@ async def test_output_validation_rejects_corrupt_av1_even_with_frame_metadata(
         assert plain[1] == contract[1] == "Invalid AV1 bitstream reported by output probe"
     else:
         assert plain[1] is None and contract[1] is None
+
+
+
+@pytest.mark.parametrize(("codec", "returncode"), [("av1", 1), ("av1", -9), ("h264", 1)])
+@pytest.mark.asyncio
+async def test_failed_ffprobe_partial_json_is_not_valid_metadata(codec, returncode):
+    from types import SimpleNamespace
+
+    shell = AsyncMock(return_value=(SimpleNamespace(returncode=returncode),
+                                   json.dumps(_payload(codec)), "private-stderr-marker"))
+    with pytest.raises(RuntimeError, match="ffprobe exited with status") as error:
+        await media_profile._probe_media_uncached("neutral.mp4", shell, 5, True)
+    assert "private-stderr-marker" not in str(error.value)
+    profile = await media_profile._probe_media_uncached("neutral.mp4", shell, 5, False)
+    assert not profile["streams"] and not profile["has_video"]
+    assert profile["duration"] == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_partial_probe_does_not_poison_profile_cache(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = tmp_path / "neutral.mp4"
+    source.write_bytes(b"x" * 4096)
+    payload = json.dumps(_payload("av1"))
+    shell = AsyncMock(side_effect=[
+        (SimpleNamespace(returncode=1), payload, "private-stderr-marker"),
+        (SimpleNamespace(returncode=0), payload, ""),
+    ])
+    monkeypatch.setattr(os_utils, "enshell", shell)
+    first = await media_profile.probe_media_profile(str(source))
+    assert not first["streams"]
+    second = await media_profile.probe_media_profile(str(source), raise_on_error=True)
+    assert second["vcodec"] == "av1" and second["has_video"]
+    shell.assert_awaited()
+    assert shell.await_count == 2

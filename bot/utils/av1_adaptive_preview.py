@@ -266,6 +266,24 @@ def _reference_28_source_qualified(profile, recipe, video_start):
             and isinstance(disposition, dict) and disposition.get("attached_pic") == 0)
 
 
+def _quality_first_native480_proposal(profile, recipe, duration, video_start):
+    """Measured P5 quality/size proposal, never a source admission decision."""
+    if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 60
+            or (profile.get("width"), profile.get("height")) != (854, 480)
+            or recipe.get("fps") != 24 or recipe.get("av1_crf") != 42
+            or recipe.get("av1_preset", 9) != 9 or recipe.get("av1_tune", 4) != 4
+            or recipe.get("av1_qpc") is not None
+            or any(profile.get(k) not in (None, "", "unknown")
+                   for k in ("color_space", "color_primaries", "color_transfer"))
+            or profile.get("color_range") not in (None, "tv")
+            or profile.get("chroma_location") not in (None, "left")
+            or not _reference_28_source_qualified(profile, recipe, video_start)):
+        return recipe
+    # Lower speed preset is intentional. A full sampled quality/size verdict
+    # is still mandatory, and other source families/recipes cannot inherit it.
+    return dict(recipe, av1_crf=32.5, av1_preset=5, av1_tune=1, av1_qpc=3)
+
+
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
     # Existing staged-vs-direct parity was measured against CRF26 only.
     if recipe.get("reference_crf", 26) != 26:
@@ -580,6 +598,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
             recipe.pop("verified_h264_stage", None)
         recipe = _long_portrait_full_proposal(profile, recipe, duration, full=full)
         recipe = _long_native480_full_proposal(profile, recipe, duration, video_start, full=full)
+        if quality_first:
+            recipe = _quality_first_native480_proposal(profile, recipe, duration, video_start)
         if reference_crf == 28 and not _reference_28_source_qualified(profile, recipe, video_start):
             recipe = None
             return result("inconclusive", "reference_scope")
@@ -963,12 +983,32 @@ def format_av1_adaptive_preview(report):
                         f"Window {int(row['offset'])}s shared scout worst PSNR Δ Y/Cb/Cr: "
                         f"{values[0]:+.3f}/{values[1]:+.3f}/{values[2]:+.3f} dB (not full fidelity)."
                     )
+    if report.get("quality_first") and report.get("findings"):
+        rows = report["findings"]
+        ref_total = sum(int(row["reference_bytes"]) for row in rows)
+        cand_total = sum(int(row["candidate_bytes"]) for row in rows)
+        if ref_total > 0:
+            count = len(rows)
+            lines.append(f"Measured sample totals ({count} window{'s' if count != 1 else ''}, not full video): "
+                         f"{ref_total:,} → {cand_total:,} B ({(cand_total / ref_total - 1) * 100:+.2f}%).")
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
     if report.get("full"):
         for row in report.get("findings", ()):
             fidelity = row.get("full_quality")
             if fidelity:
                 lines.append(f"Window {int(row['offset'])}s full fidelity: {int(fidelity['weak_frames'])} weak VMAF frames.")
+                if report.get("quality_first"):
+                    mean = fidelity.get("mean_delta")
+                    negative = fidelity.get("negative_second_windows")
+                    keys = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
+                    if isinstance(mean, dict) and all(type(mean.get(k)) in (int, float)
+                                                      and math.isfinite(mean[k]) for k in keys):
+                        lines.append(f"Mean sampled Δ: VMAF {mean['vmaf']:+.2f}, SSIM {mean['float_ssim']:+.6f}, "
+                                     f"PSNR Y/Cb/Cr {mean['psnr_y']:+.2f}/{mean['psnr_cb']:+.2f}/{mean['psnr_cr']:+.2f} dB.")
+                    if isinstance(negative, dict) and all(type(negative.get(k)) is int and 0 <= negative[k] <= 4
+                                                           for k in keys):
+                        lines.append("Negative 1s windows VMAF/SSIM/Y/Cb/Cr: "
+                                     + "/".join(str(negative[k]) for k in keys) + ".")
                 worst = fidelity.get("worst_second_delta")
                 if worst:
                     lines.append(

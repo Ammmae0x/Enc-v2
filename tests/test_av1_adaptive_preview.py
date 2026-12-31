@@ -2169,3 +2169,104 @@ async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
         assert "not admitted" in rendered and "Quality-first" in rendered
     if not quality_first:
         assert "Quality-first" not in rendered
+
+
+@pytest.mark.parametrize("fault", [None, "raw_color", "flat_color", "range", "chroma", "clock", "origin",
+                                    "multiple", "size", "short", "recipe", "prefilter"])
+def test_quality_first_p5_proposal_scope(fault):
+    source = _native480_hevc8_profile()
+    recipe = preview.preview_recipe(source)
+    duration, start = 60, 0
+    if fault == "raw_color":
+        source["video_streams"][0]["color_space"] = "bt709"
+    elif fault == "flat_color":
+        source["color_primaries"] = "bt709"
+    elif fault == "range":
+        source["video_streams"][0]["color_range"] = "pc"
+    elif fault == "chroma":
+        source["video_streams"][0]["chroma_location"] = "center"
+    elif fault == "clock":
+        source["video_streams"][0]["avg_frame_rate"] = "24000/1001"
+    elif fault == "origin":
+        start = 1
+    elif fault == "multiple":
+        source["video_streams"].append(dict(source["video_streams"][0]))
+    elif fault == "size":
+        source["width"] = 856
+    elif fault == "short":
+        duration = 59.999
+    elif fault == "recipe":
+        recipe = dict(recipe, av1_crf=41)
+    elif fault == "prefilter":
+        recipe = dict(recipe, prefiltered=True)
+    got = preview._quality_first_native480_proposal(source, recipe, duration, start)
+    if fault is None:
+        assert (got["av1_preset"], got["av1_crf"], got["av1_tune"], got["av1_qpc"]) == (5, 32.5, 1, 3)
+        assert got["fps"] == 24 and got["gop"] == 96
+        assert recipe["av1_crf"] == 42 and "av1_preset" not in recipe
+        assert not preview._direct_preview_source(source, got, start, duration, full=True)
+    else:
+        assert got is recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quality_first", [False, True])
+@pytest.mark.parametrize("reference", [26, 28])
+async def test_quality_first_selects_p5_only_for_exact_native480(monkeypatch, tmp_path, quality_first, reference):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    work = tmp_path / "work"
+    source = _native480_hevc8_profile()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    launched = []
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        launched.append((path.name, argv))
+        path.write_bytes(b"x" * (9 if path.name == "candidate.mkv" else 10))
+        return "", 3.0 if path.name == "candidate.mkv" else 2.0
+    async def witness(path, *_args, **_kwargs):
+        assert Path(path) != source_path  # both full routes retain FFV1 staging
+        return _mock_sample_profile(path, source), (0, 1, 2)
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    full_scout = AsyncMock(return_value={"status": "full_sample_passed", "weak_frames": 0})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    report = await preview.run_av1_adaptive_preview(
+        source_path, work, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source),
+        full=True, reference_crf=reference, quality_first=quality_first,
+    )
+    assert report["recipe"]["reference_crf"] == reference
+    assert report["reason"] == ("quality_size_sample_only" if quality_first else "sample_speed")
+    candidates = [argv for name, argv in launched if name == "candidate.mkv"]
+    assert len(candidates) == (3 if quality_first else 1)
+    for argv in candidates:
+        assert argv[argv.index("-preset") + 1] == ("5" if quality_first else "9")
+        params = argv[argv.index("-svtav1-params") + 1]
+        if quality_first:
+            assert params == "crf=32.5:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3"
+        else:
+            assert argv[argv.index("-crf") + 1] == "42"
+    assert scout.await_count == full_scout.await_count == (3 if quality_first else 0)
+    assert not list(work.iterdir())
+
+
+def test_quality_first_report_means_totals_and_local_losses_remain_distinct():
+    metrics = {"vmaf": .5, "float_ssim": .0002, "psnr_y": 1.0, "psnr_cb": 2.0, "psnr_cr": 3.0}
+    negative = {k: 0 for k in metrics}
+    negative["vmaf"] = 1
+    report = {"status": "rejected", "reason": "local_full_quality", "full": True, "quality_first": True,
+              "findings": [{"offset": 9, "reference_bytes": 1000, "candidate_bytes": 800,
+                            "reference_encode_seconds": 1, "candidate_encode_seconds": 2,
+                            "full_quality": {"weak_frames": 0, "mean_delta": metrics,
+                                             "negative_second_windows": negative,
+                                             "worst_second_delta": dict(metrics, vmaf=-.03)}}]}
+    text = preview.format_av1_adaptive_preview(report)
+    assert "Candidate rejected" in text and "Mean sampled Δ: VMAF +0.50" in text
+    assert "Negative 1s windows VMAF/SSIM/Y/Cb/Cr: 1/0/0/0/0" in text
+    assert "Worst local Δ: VMAF -0.03" in text
+    assert "Measured sample totals (1 window, not full video): 1,000 → 800 B (-20.00%)" in text

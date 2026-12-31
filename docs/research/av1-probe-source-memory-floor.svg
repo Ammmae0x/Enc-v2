@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 580" role="img" aria-labelledby="title desc">
+<title id="title">Verified AV1 optional probe geometry for memory floor</title><desc id="desc">Contradictory 1080p flattened and UHD10 raw metadata incorrectly returned 512 MiB floor; valid UHD10 returns 768 MiB; contradicting profile now rejects.</desc>
+<rect width="1120" height="580" rx="20" fill="#0b1322"/>
+<g font-family="system-ui,sans-serif" fill="#e4eefb">
+<text x="40" y="49" font-size="29" font-weight="700">AV1 optional probe · verify the memory estimate</text>
+<text x="40" y="78" font-size="17" fill="#a9bfd9">Controlled source metadata on the actual floor recognizer · 1 GiB budget</text>
+<rect x="40" y="101" width="1040" height="224" rx="14" fill="#15243a"/>
+<text x="60" y="133" font-size="20" font-weight="650">Same downscale command, different source allocation evidence</text>
+<text x="61" y="171" font-size="17" fill="#a9bfd9">Matching 1080p8</text><rect x="329" y="153" width="360" height="23" rx="6" fill="#5aade8"/><text x="701" y="171" font-size="17" font-weight="650">512 MiB</text>
+<text x="61" y="211" font-size="17" fill="#a9bfd9">Matching UHD10</text><rect x="329" y="193" width="540" height="23" rx="6" fill="#5aade8"/><text x="881" y="211" font-size="17" font-weight="650">768 MiB</text>
+<text x="61" y="251" font-size="17" fill="#f4ae65">Conflict: HD8 / UHD10</text><rect x="329" y="233" width="360" height="23" rx="6" fill="#f4ae65"/><text x="701" y="251" font-size="17" fill="#f4ae65" font-weight="700">512 MiB (before)</text>
+<text x="61" y="291" font-size="17" fill="#73e4c0">Conflict after repair</text><text x="329" y="291" font-size="20" fill="#73e4c0" font-weight="700">REJECT · no disposable encode</text>
+<rect x="40" y="344" width="1040" height="118" rx="14" fill="#15243a"/>
+<text x="60" y="377" font-size="20" font-weight="650">Controlled floor comparisons</text>
+<text x="60" y="412" font-size="17" fill="#f4ae65">Before: 6/6 mismatches returned a 512 MiB floor</text>
+<text x="60" y="441" font-size="17" fill="#73e4c0">After: 6/6 mismatches reject · 4/4 valid/unknown controls unchanged</text>
+<rect x="40" y="480" width="1040" height="62" rx="13" fill="#25354a"/>
+<text x="61" y="507" font-size="19" font-weight="650">Optional probes only. Existing 60fps and valid UHD10 floors stay intact.</text>
+<text x="61" y="530" font-size="15" fill="#a9bfd9">No foreground encode, codec selection or deployment change.</text>
+<text x="40" y="565" font-size="14" fill="#a9bfd9">Floors are admission requirements, not measured RSS. No production OOM was reproduced.</text>
+</g></svg>

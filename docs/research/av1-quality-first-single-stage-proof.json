@@ -1,0 +1,422 @@
+{
+  "pixel_parity_v1": [
+    {
+      "family": "grid",
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.549,
+      "stage_verify_seconds": 3.868,
+      "derived_hash_seconds": 3.895,
+      "derived_peak_kib": 110420,
+      "filtered_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "derived_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "scale_only_stage_seconds": 7.184,
+      "scale_only_verify_seconds": 3.11
+    },
+    {
+      "family": "pan",
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.777,
+      "stage_verify_seconds": 3.081,
+      "derived_hash_seconds": 3.762,
+      "derived_peak_kib": 107688,
+      "filtered_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "derived_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "scale_only_stage_seconds": 6.844,
+      "scale_only_verify_seconds": 2.803
+    }
+  ],
+  "packet_parity_v2": [
+    {
+      "family": "grid",
+      "exact_encoded_output": true,
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 13.635,
+            "peak_kib": 362344,
+            "cpu_seconds": 24.663
+          },
+          "verify": {
+            "seconds": 3.407,
+            "peak_kib": 92728,
+            "cpu_seconds": 5.043
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        },
+        "single": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 13.094,
+            "peak_kib": 375420,
+            "cpu_seconds": 24.531
+          },
+          "verify": {
+            "seconds": 2.746,
+            "peak_kib": 95600,
+            "cpu_seconds": 3.944
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.438,
+      "stage_verify_seconds": 3.132,
+      "derived_hash_seconds": 3.782,
+      "derived_peak_kib": 111072,
+      "filtered_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "derived_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "scale_only_stage_seconds": 6.576,
+      "scale_only_verify_seconds": 2.974
+    },
+    {
+      "family": "pan",
+      "exact_encoded_output": true,
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 17.206,
+            "peak_kib": 365336,
+            "cpu_seconds": 32.305
+          },
+          "verify": {
+            "seconds": 2.921,
+            "peak_kib": 95668,
+            "cpu_seconds": 4.329
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        },
+        "single": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 19.86,
+            "peak_kib": 375336,
+            "cpu_seconds": 37.47
+          },
+          "verify": {
+            "seconds": 3.39,
+            "peak_kib": 92856,
+            "cpu_seconds": 5.049
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.848,
+      "stage_verify_seconds": 3.192,
+      "derived_hash_seconds": 3.608,
+      "derived_peak_kib": 104776,
+      "filtered_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "derived_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "scale_only_stage_seconds": 6.937,
+      "scale_only_verify_seconds": 2.836
+    }
+  ],
+  "inline_proof_v3": [
+    {
+      "family": "grid",
+      "exact_encoded_output": true,
+      "exact_inline_prefilter_hashes": true,
+      "direct_source_hash": {
+        "seconds": 5.733,
+        "peak_kib": 119076,
+        "cpu_seconds": 10.147
+      },
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 12.853,
+            "peak_kib": 363660,
+            "cpu_seconds": 23.156
+          },
+          "verify": {
+            "seconds": 2.708,
+            "peak_kib": 92520,
+            "cpu_seconds": 3.824
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        },
+        "single": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 15.05,
+            "peak_kib": 397004,
+            "cpu_seconds": 27.954
+          },
+          "verify": {
+            "seconds": 2.767,
+            "peak_kib": 92640,
+            "cpu_seconds": 3.919
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.544,
+      "stage_verify_seconds": 3.248,
+      "derived_hash_seconds": 3.822,
+      "derived_peak_kib": 108108,
+      "filtered_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "derived_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "scale_only_stage_seconds": 6.657,
+      "scale_only_verify_seconds": 3.044
+    },
+    {
+      "family": "pan",
+      "exact_encoded_output": true,
+      "exact_inline_prefilter_hashes": true,
+      "direct_source_hash": {
+        "seconds": 6.008,
+        "peak_kib": 116420,
+        "cpu_seconds": 10.677
+      },
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 17.224,
+            "peak_kib": 365488,
+            "cpu_seconds": 31.994
+          },
+          "verify": {
+            "seconds": 2.91,
+            "peak_kib": 95448,
+            "cpu_seconds": 4.413
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        },
+        "single": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 18.789,
+            "peak_kib": 387608,
+            "cpu_seconds": 35.33
+          },
+          "verify": {
+            "seconds": 3.014,
+            "peak_kib": 92672,
+            "cpu_seconds": 4.367
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.928,
+      "stage_verify_seconds": 3.157,
+      "derived_hash_seconds": 3.596,
+      "derived_peak_kib": 104616,
+      "filtered_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "derived_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "scale_only_stage_seconds": 7.131,
+      "scale_only_verify_seconds": 2.788
+    }
+  ],
+  "combined_proof_v4": [
+    {
+      "family": "grid",
+      "exact_encoded_output": true,
+      "exact_inline_prefilter_hashes": true,
+      "exact_combined_original": true,
+      "exact_combined_expected": true,
+      "combined_stage": {
+        "seconds": 10.885,
+        "peak_kib": 201980,
+        "cpu_seconds": 21.128
+      },
+      "combined_verify": {
+        "seconds": 3.235,
+        "peak_kib": 91884,
+        "cpu_seconds": 4.862
+      },
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 13.305,
+            "peak_kib": 363504,
+            "cpu_seconds": 24.097
+          },
+          "verify": {
+            "seconds": 2.778,
+            "peak_kib": 95552,
+            "cpu_seconds": 3.972
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        },
+        "single": {
+          "packets": [
+            120,
+            "e851faaa7befafc5b5efda133a92cb3eeca8813c44742c203947f524b20a2f72"
+          ],
+          "bytes": 613290,
+          "encode": {
+            "seconds": 14.798,
+            "peak_kib": 404384,
+            "cpu_seconds": 27.642
+          },
+          "verify": {
+            "seconds": 2.756,
+            "peak_kib": 92428,
+            "cpu_seconds": 3.809
+          },
+          "decoded_frames_sha256": "5a43a039a1fa7847e4d8a219f21a87a11659a4053056cfcb76655e64553e68a1"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.749,
+      "stage_verify_seconds": 3.163,
+      "derived_hash_seconds": 3.879,
+      "derived_peak_kib": 111660,
+      "filtered_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "derived_sha256": "2c32d7d93213253d2cab7f860bee51478056c8324e12d5d899ca8049cbefaa04",
+      "scale_only_stage_seconds": 6.737,
+      "scale_only_verify_seconds": 3.13,
+      "dual_extra_seconds": 34.084,
+      "single_extra_seconds": 28.918,
+      "reduction_seconds": 5.166000000000004,
+      "dual_encode_mib": 354.984375,
+      "single_encode_mib": 394.90625,
+      "exact_all": true
+    },
+    {
+      "family": "pan",
+      "exact_encoded_output": true,
+      "exact_inline_prefilter_hashes": true,
+      "exact_combined_original": true,
+      "exact_combined_expected": true,
+      "combined_stage": {
+        "seconds": 10.96,
+        "peak_kib": 195768,
+        "cpu_seconds": 21.186
+      },
+      "combined_verify": {
+        "seconds": 2.836,
+        "peak_kib": 91296,
+        "cpu_seconds": 4.069
+      },
+      "outputs": {
+        "dual": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 16.996,
+            "peak_kib": 365424,
+            "cpu_seconds": 32.21
+          },
+          "verify": {
+            "seconds": 2.976,
+            "peak_kib": 92596,
+            "cpu_seconds": 4.451
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        },
+        "single": {
+          "packets": [
+            120,
+            "ca3ca4ffd72fe7cf69ddad40a802e87bbd6542bfed4a80e185752a5fe29f31a6"
+          ],
+          "bytes": 806179,
+          "encode": {
+            "seconds": 19.243,
+            "peak_kib": 402692,
+            "cpu_seconds": 36.53
+          },
+          "verify": {
+            "seconds": 3.008,
+            "peak_kib": 92496,
+            "cpu_seconds": 4.404
+          },
+          "decoded_frames_sha256": "900e3997154ebd3d6dafbf2aa0abd7b70dd0c42c4bfd026256731932c6b79843"
+        }
+      },
+      "offset": 2,
+      "exact_filtered_pixel_hashes": true,
+      "mismatch_count": 0,
+      "first_mismatches": [],
+      "total_frames": 120,
+      "stage_encode_seconds": 7.791,
+      "stage_verify_seconds": 3.081,
+      "derived_hash_seconds": 3.77,
+      "derived_peak_kib": 104744,
+      "filtered_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "derived_sha256": "d6ca83879e1a7e5185638b1e1b27ec1ba18fd17de3fff38222439b93fe05f729",
+      "scale_only_stage_seconds": 6.845,
+      "scale_only_verify_seconds": 3.587,
+      "dual_extra_seconds": 38.3,
+      "single_extra_seconds": 33.039,
+      "reduction_seconds": 5.260999999999996,
+      "dual_encode_mib": 356.859375,
+      "single_encode_mib": 393.25390625,
+      "exact_all": true
+    }
+  ]
+}

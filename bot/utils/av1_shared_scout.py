@@ -295,7 +295,7 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
         raise RuntimeError("Shared AV1 scout requires distinct local samples") from exc
 
     from bot.utils.av1_admission import is_small_av1_cgroup, small_cgroup_av1_headroom
-    from bot.utils.probe_memory import run_watched_probe
+    from bot.utils.probe_memory import ProbeHeadroomError, run_watched_probe
     from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
 
     if runner is None:
@@ -307,14 +307,17 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
         if is_small_av1_cgroup(memory):
             available = small_cgroup_av1_headroom(memory)
             if available is None or available < 320 * _MIB:
-                raise RuntimeError("Insufficient headroom for shared AV1 scout")
+                raise ProbeHeadroomError("Insufficient headroom for shared AV1 scout")
         else:
             available = memory.get("available_bytes")
             if available is None:
                 available = memory.get("free_bytes")
             if type(available) not in (int, float) or not math.isfinite(available):
-                raise RuntimeError("Unknown headroom for shared AV1 scout")
-            require_encode_probe_headroom(memory, 320)
+                raise ProbeHeadroomError("Unknown headroom for shared AV1 scout")
+            try:
+                require_encode_probe_headroom(memory, 320)
+            except RuntimeError as exc:
+                raise ProbeHeadroomError("Insufficient headroom for shared AV1 scout") from exc
 
         argv = shared_psnr_scout_argv(*paths, prefiltered=prefiltered, source_window_offset=source_window_offset)
 
@@ -340,7 +343,3 @@ async def run_shared_psnr_scout(source, reference, candidate, *, work_dir,
             return shared_scout_decision(ref_stats, cand_stats, fps)
         except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("Shared AV1 scout evidence is incomplete") from exc
-
-
-
-

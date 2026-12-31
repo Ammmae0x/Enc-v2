@@ -191,7 +191,7 @@ async def test_real_av1_sample_preserves_lower_lookahead(monkeypatch, tmp_path, 
     original[params] = f"lp=2:lookahead={lookahead}:hierarchical-levels=3"
     snapshot = list(original)
     monkeypatch.setattr(telemetry, "read_container_memory", lambda **kw: memory(800, limit))
-    monkeypatch.setattr(media_sampling, "read_container_memory", lambda: memory(800, limit))
+    monkeypatch.setattr(media_sampling, "read_container_memory", lambda **kw: memory(800, limit))
     calls = []
     real_run = media_sampling.run
 
@@ -242,7 +242,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
     def read_memory(**kwargs):
         if kwargs.get("require_explicit_limit"):
             calls.append("explicit")
-            return freshly_approved
+            return freshly_approved if calls.count("explicit") == 1 else memory(127)
         calls.append("general")
         # Stale/less-specific snapshot: a host budget would disable the
         # small-cgroup watcher. After it starts polling, simulate pressure.

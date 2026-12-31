@@ -1027,6 +1027,7 @@ async def test_long_portrait_size_retry_is_single_recipe_and_bounded(monkeypatch
             for i in range(120)]
     witness_text = "\n".join(header + rows)
     reference_count = 0
+    reference_witness_count = 0
     candidate_crfs = []
     clock = [100.0]
     if case == "retry_overhead":
@@ -1063,7 +1064,9 @@ async def test_long_portrait_size_retry_is_single_recipe_and_bounded(monkeypatch
         return "", 4.0 if case == "first_speed" else 1.0
 
     async def witness(path, *_args, **_kwargs):
+        nonlocal reference_witness_count
         name = Path(path).name
+        reference_witness_count += int(name == "reference.mkv")
         codec = {"source.mkv": "h264", "reference.mkv": "hevc", "candidate.mkv": "av1"}[name]
         stream = {"width": 406, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
                   "field_order": "progressive", "sample_aspect_ratio": "405:406", "color_range": "tv"}
@@ -1083,9 +1086,11 @@ async def test_long_portrait_size_retry_is_single_recipe_and_bounded(monkeypatch
         with pytest.raises(asyncio.CancelledError):
             await run
         assert candidate_crfs == [38.25, 41]
+        assert reference_witness_count == reference_count == 1
         assert not list(workspace.iterdir())
         return
     report = await run
+    assert reference_witness_count == reference_count
     assert not list(workspace.iterdir())
     if case == "first_size":
         assert report["status"] == "full_sample_evidence"
@@ -1321,3 +1326,88 @@ async def test_watched_preview_memory_denial_reaps_operation(monkeypatch):
             stage="controlled-test",
         )
     assert cleaned.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["empty", "pts", "shape", "probe", "witness_mutation",
+                                  "admission_mutation", "encode_mutation", "scout_mutation",
+                                  "quality_mutation", "scout_error", "quality_error", "stable"])
+async def test_reference_verified_before_candidate_and_cached_only_while_stable(monkeypatch, tmp_path, fault):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    p = profile(duration=120)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 120))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[18, 60, 102]))
+    launched, witnesses = [], []
+    ref = None
+
+    async def bounded(argv, *_args, **_kwargs):
+        nonlocal ref
+        output = Path(argv[-1])
+        launched.append(output.name)
+        if output.name == "reference.mkv":
+            ref = output
+        size = 0 if output.name == "reference.mkv" and fault == "empty" else (
+            9 if output.name == "candidate.mkv" else 10)
+        output.write_bytes(b"x" * size)
+        if output.name == "candidate.mkv" and fault == "encode_mutation":
+            ref.write_bytes(b"changed")
+        return "", 1.0 if output.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        name = Path(path).name
+        witnesses.append(name)
+        if name == "reference.mkv":
+            if fault == "probe":
+                raise RuntimeError("controlled probe failure")
+            if fault == "pts":
+                return p, (0, 1, 3)
+            if fault == "shape":
+                return profile(width=854, height=480), (0, 1, 2)
+            if fault == "witness_mutation":
+                ref.write_bytes(b"changed")
+        return p, (0, 1, 2)
+
+    async def prepare(cmd):
+        if fault == "admission_mutation":
+            ref.write_bytes(b"changed")
+        return cmd, None
+
+    async def scout(*_args, **_kwargs):
+        if fault in ("scout_mutation", "scout_error"):
+            ref.write_bytes(b"changed")
+            if fault == "scout_error":
+                raise RuntimeError("controlled scout failure")
+        return {"status": "full_evidence_required"}
+
+    async def quality(*_args, **_kwargs):
+        if fault in ("quality_mutation", "quality_error"):
+            ref.write_bytes(b"changed")
+            if fault == "quality_error":
+                raise RuntimeError("controlled fidelity failure")
+        return {"status": "rejected"}
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    admission = AsyncMock(side_effect=prepare)
+    scout_mock = AsyncMock(side_effect=scout)
+    quality_mock = AsyncMock(side_effect=quality)
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", admission)
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout_mock)
+    monkeypatch.setattr(preview, "_full_quality_window", quality_mock)
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=p), full=True,
+    )
+    early = fault in ("empty", "pts", "shape", "probe", "witness_mutation", "admission_mutation")
+    assert launched == (["source.mkv", "reference.mkv"] if early else
+                        ["source.mkv", "reference.mkv", "candidate.mkv"])
+    assert admission.await_count == int(not early or fault == "admission_mutation")
+    assert witnesses.count("reference.mkv") == int(fault != "empty")
+    expected = {"empty": "empty_sample", "pts": "sample_alignment", "shape": "sample_alignment",
+                "probe": "preview_unavailable", "stable": "local_full_quality"}.get(fault, "reference_changed")
+    assert report["reason"] == expected
+    assert len(report["findings"]) == int(fault == "stable")
+    assert scout_mock.await_count == int(fault in ("scout_mutation", "scout_error", "quality_mutation", "quality_error", "stable"))
+    assert quality_mock.await_count == int(fault in ("quality_mutation", "quality_error", "stable"))
+    assert not list(workspace.iterdir())

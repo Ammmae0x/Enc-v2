@@ -514,6 +514,12 @@ async def _probe_media_uncached(
     ]
     try:
         res = await asyncio.wait_for(enshell(cmd), timeout=timeout)
+        # A failed ffprobe can emit partial JSON before exiting. Do not
+        # treat that metadata as proof of a valid encoded output or cache it.
+        proc = res[0] if isinstance(res, (list, tuple)) and res else None
+        returncode = proc if type(proc) is int else getattr(proc, "returncode", None)
+        if type(returncode) is int and returncode != 0:
+            raise RuntimeError(f"ffprobe exited with status {returncode}")
         raw_out = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else ""
         payload = json.loads(raw_out) if raw_out else {}
         if not isinstance(payload, dict):
@@ -1088,3 +1094,4 @@ async def inspect_local_media(path):
     if not profile.get("streams"):
         raise ValueError("No readable streams in sampled media")
     return profile
+

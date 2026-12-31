@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="485" role="img">
+<title>FFprobe known failed exit must not qualify partial metadata</title>
+<rect width="1000" height="485" rx="18" fill="#0f172a"/><g font-family="DejaVu Sans,sans-serif">
+<text x="32" y="40" fill="#67e8f9" font-size="14" font-weight="700" letter-spacing="1.4">ENC-V2 / OUTPUT INTEGRITY / CONTROLLED FFPROBE REGRESSION</text>
+<text x="32" y="80" fill="#f8fafc" font-size="28" font-weight="700">Failed ffprobe is not valid output evidence</text>
+<text x="32" y="108" fill="#a5b4c9" font-size="15">Injected process return code + otherwise valid JSON. Actual uncached probe path.</text>
+<rect x="24" y="134" width="952" height="40" rx="8" fill="#263449"/>
+<text x="40" y="159" fill="#cbd5e1" font-size="14" font-weight="700">Codec / process status</text>
+<text x="413" y="159" fill="#cbd5e1" font-size="14" font-weight="700" text-anchor="middle">Before strict / nonstrict</text>
+<text x="758" y="159" fill="#cbd5e1" font-size="14" font-weight="700" text-anchor="middle">After strict / nonstrict</text>
+<g font-size="16">
+<rect x="24" y="184" width="952" height="46" rx="7" fill="#172235"/><text x="40" y="213" fill="#e2e8f0">AV1 · exit 1</text><text x="413" y="213" fill="#fca5a5" font-weight="700" text-anchor="middle">Accept / metadata</text><text x="758" y="213" fill="#6ee7b7" font-weight="700" text-anchor="middle">Reject / empty profile</text>
+<rect x="24" y="238" width="952" height="46" rx="7" fill="#172235"/><text x="40" y="267" fill="#e2e8f0">AV1 · exit −9</text><text x="413" y="267" fill="#fca5a5" font-weight="700" text-anchor="middle">Accept / metadata</text><text x="758" y="267" fill="#6ee7b7" font-weight="700" text-anchor="middle">Reject / empty profile</text>
+<rect x="24" y="292" width="952" height="46" rx="7" fill="#172235"/><text x="40" y="321" fill="#e2e8f0">H.264 · exit 1</text><text x="413" y="321" fill="#fca5a5" font-weight="700" text-anchor="middle">Accept / metadata</text><text x="758" y="321" fill="#6ee7b7" font-weight="700" text-anchor="middle">Reject / empty profile</text>
+<rect x="24" y="346" width="952" height="46" rx="7" fill="#172235"/><text x="40" y="375" fill="#e2e8f0">AV1 · exit 0 control</text><text x="413" y="375" fill="#a7f3d0" font-weight="700" text-anchor="middle">Accept / metadata</text><text x="758" y="375" fill="#a7f3d0" font-weight="700" text-anchor="middle">Accept / metadata</text>
+</g>
+<rect x="24" y="408" width="952" height="47" rx="9" fill="#164e43"/>
+<text x="40" y="435" fill="#a7f3d0" font-size="16" font-weight="700">3/3 known failure paths refuse partial JSON; successful output unchanged.</text>
+<text x="32" y="474" fill="#94a3b8" font-size="12">Controlled regression, not a recorded Railway incident. No raw stderr in the new error.</text>
+</g></svg>

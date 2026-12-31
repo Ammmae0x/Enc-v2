@@ -154,7 +154,7 @@ async def test_all_commands_and_media(monkeypatch):
     monkeypatch.setattr(main, "me", None)
     monkeypatch.setattr(main, "cmd_suffix", "_test")
     main.register_handlers(client, client.me)
-    assert len(client.handlers[0]) == len(COMMAND_SPECS) == 90
+    assert len(client.handlers[0]) == len(COMMAND_SPECS) == 91
 
     async def matching(m, group=0):
         return [h for h in client.handlers[group] if await h.check(client, m)]

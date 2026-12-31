@@ -2414,14 +2414,14 @@ async def test_exact_native480_quality_first_requires_original_detail_gate(
                          or (fault == "original_loss" and is_original))):
                 metrics["vmaf"] -= 2.1
             if is_original:
-                metrics.update(cambi=2.0, cambi_source=1.0, cambi_full_reference=.2)
+                metrics.update(cambi=1.2, cambi_source=1.0, cambi_full_reference=.2)
                 if "candidate" in stats_name and i == 0:
                     if fault == "banding_loss":
-                        metrics["cambi_full_reference"] = .3
+                        metrics.update(cambi=1.3, cambi_full_reference=.3)
                     elif fault == "banding_missing":
                         metrics.pop("cambi_full_reference")
                     elif fault == "banding_source_mismatch":
-                        metrics["cambi_source"] = 1.1
+                        metrics.update(cambi=1.3, cambi_source=1.1)
             frames.append({"frameNum": i, "metrics": metrics})
         if fault == "original_invalid" and stats_name == "candidate-original-vmaf.json":
             frames.pop()

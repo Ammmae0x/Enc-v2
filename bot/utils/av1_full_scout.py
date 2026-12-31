@@ -99,6 +99,21 @@ def parse_full_scout_stats(text, fps, *, banding=False):
                         or not math.isfinite(value)):
                     raise ValueError("Unqualified full-reference banding metric")
                 row[key] = value
+            # Full-reference CAMBI is max(0, distorted - source). Some
+            # libvmaf versions cap each reported value independently (standalone
+            # CAMBI default 1000, no model-specific cap in this graph). Enforce
+            # the identity below that cap and safe inequalities at/above it.
+            # Allow only six-decimal JSON rounding error, not a quality margin.
+            distortion = row["cambi"]
+            source = row["cambi_source"]
+            full_reference = row["cambi_full_reference"]
+            expected = max(0.0, distortion - source)
+            rounding = 2e-6
+            if (full_reference + rounding < expected
+                    or full_reference > distortion + rounding
+                    or (distortion < 1000 - rounding
+                        and full_reference > expected + rounding)):
+                raise ValueError("Inconsistent full-reference banding metric")
         result.append(row)
     return result
 

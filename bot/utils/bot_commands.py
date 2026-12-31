@@ -129,6 +129,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         detail_html="Move pending item from slot A to slot B",
     ),
     CommandSpec("qplan", "Estimate queue runtime and storage savings", "queue"),
+    CommandSpec("qinfo", "Estimate a queue job’s size, encode time and headroom", "queue"),
     CommandSpec(
         "qfilter",
         "Filter large queues with one-tap bulk actions",
@@ -219,6 +220,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         aliases=("highlights", "hl"),
         detail_html="Multi-clip highlight montage",
     ),
+    CommandSpec("preview", "Send a silent animated highlight from a replied video", "media"),
     CommandSpec(
         "sheet",
         "Generate tiled thumbnail contact sheet",

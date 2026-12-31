@@ -380,11 +380,19 @@ async def _run_probe_slices(
             if tune_budget is not None:
                 limit, vcpus = tune_budget
                 argv, _ = apply_cgroup_tune(argv, cgroup_mem_bytes=limit, cgroup_vcpus=vcpus)
+            av1_floor = None
             if "libsvtav1" in argv:
-                from bot.utils.av1_probe_admission import prepare_av1_optional_probe
+                from bot.utils.av1_probe_admission import (
+                    prepare_av1_optional_probe, require_fresh_av1_probe_headroom,
+                )
 
-                argv, _ = await prepare_av1_optional_probe(argv)
+                argv, av1_floor = await prepare_av1_optional_probe(argv)
             argv = apply_ffmpeg_nice_args(argv)
+            if av1_floor is not None:
+                # The watcher needs the same explicit cgroup observation
+                # that admitted this candidate, not the earlier general
+                # sampling/tuning snapshot.
+                memory = await require_fresh_av1_probe_headroom(av1_floor)
             async def operation():
                 return await run_subprocess_exec(argv, timeout=timeout_per_slice)
 
@@ -746,3 +754,4 @@ async def evaluate_adaptive_crf(
         "est_total_bytes": est_total_bytes,
         "note": None,
     }
+

@@ -1468,8 +1468,10 @@ async def _run_crftest_encoder(argv):
     argv, floor = await prepare_av1_optional_probe(argv)
     if floor is None:
         return await run_subprocess_exec(argv, timeout=300.0)
-    await require_fresh_av1_probe_headroom(floor)
-    memory = await file_io(read_container_memory)
+    # Use the explicitly bounded memory observation that admitted this probe.
+    # A second default telemetry read can lose the cgroup limit and disable
+    # the in-flight watcher.
+    memory = await require_fresh_av1_probe_headroom(floor)
 
     async def operation():
         return await run_subprocess_exec(argv, timeout=300.0)
@@ -2514,3 +2516,4 @@ async def split_file_for_telegram_limit(
         except OSError:
             pass
     return final_parts
+

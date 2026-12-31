@@ -113,6 +113,7 @@ async def prepare_av1_optional_probe(argv):
 
 
 async def require_fresh_av1_probe_headroom(floor):
+    """Return the same explicit cgroup snapshot that proved the probe fits."""
     from bot.utils.av1_admission import small_cgroup_av1_headroom
     from bot.utils.probe_memory import ProbeHeadroomError
     from bot.utils.telemetry import read_container_memory
@@ -125,6 +126,7 @@ async def require_fresh_av1_probe_headroom(floor):
             f"{headroom // _MIB if headroom is not None else 'unknown'} MiB raw headroom; "
             f"{floor // _MIB} MiB required"
         )
+    return memory
 
 
 def _unique_validation_fields(pairs):
@@ -188,3 +190,4 @@ async def validate_av1_probe_output(path, runner):
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
+

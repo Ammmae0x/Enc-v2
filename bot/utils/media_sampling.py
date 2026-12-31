@@ -35,7 +35,7 @@ async def run(*args, timeout=15, probe=False, required=False, encode_sample=Fals
                 if av1_probe_floor is not None:
                     from bot.utils.av1_probe_admission import require_fresh_av1_probe_headroom
 
-                    await require_fresh_av1_probe_headroom(av1_probe_floor)
+                    mem = await require_fresh_av1_probe_headroom(av1_probe_floor)
             elif avail_b < minimum_mb * 1024**2:
                 raise RuntimeError("Insufficient headroom for media sampling")
         base = (
@@ -507,3 +507,4 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         current_requested=any(preset["name"] == "current" for preset in presets),
     ))
     return "\n".join(table)
+

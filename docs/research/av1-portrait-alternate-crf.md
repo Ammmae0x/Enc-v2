@@ -6,7 +6,13 @@
 
 Independent 60-second neutral 1080×1920 H.2648 integer30 source (not the motion or mixed `testsrc2` fixtures). Pinned FFmpeg 8.1.3 / SVT-AV1 4.3.0 with two-CPU affinity; actual low-memory governor, P8/T4/LP1/H4/LA8/QPC0 and filter_threads=1. The x265 baseline matches the effective CRF26 and existing 720p scale/denoise, same GOP and video stream. All reference outputs are 381,452 bytes with identical video packet signature. Each timed group uses its own x265 execution to avoid cherry-picking wall time. No audio; local per-process RSS, not Railway container memory.
 
-Source: `testsrc=s=1080x1920:r=30:d=60`; `eq=contrast=0.81:brightness=-0.03:enable='between(t,20,40)',noise=alls=5:allf=t+u:all_seed=45271,setsar=1`, encoded H.264 ultrafast CRF20, GOP120, two threads, yuv420p. Input SHA-256 `e9d77dc02789ddd7085c95a2e1467403d07d8b67601254552c9ad097091d507f`. Each candidate must match all 1,800 normalized decoded PTS; full per-frame VMAF + float SSIM + PSNR Y/Cb/Cr, no frame with VMAF delta <−2, no negative 1-second metric average, no larger output, faster encoding.
+Source: `testsrc=s=1080x1920:r=30:d=60`; `eq=contrast=0.81:brightness=-0.03:enable='between(t,20,40)',noise=alls=5:allf=t+u:all_seed=45271,setsar=1`, encoded H.264 ultrafast CRF20, GOP120, two threads, yuv420p. The source was regenerated from the same recipe in each group; container SHA-256 values differ:
+
+- CRF38/38.25 group: `e9d77dc02789ddd7085c95a2e1467403d07d8b67601254552c9ad097091d507f`
+- CRF39/39.5/40 group: `6dddf873468622ae21384eda8c4d3382963d4002f558820ba63ef0c9e65c3975`
+- CRF40.5/41/42 group: `787ab7ea3aaac0caaefe40a3b77f000a0378738593bd79242a475b7206f24d8e`
+
+All three x265 reference video packet fingerprints match exactly (`cd5d2bea459dff5345cb8812cd7a3301a2bb2f7037c81a5180fb42bafc588cf4`, 1,800 packets), with the same output size and decoded PTS; no claim of bit-identical source containers. Each candidate must match all 1,800 normalized decoded PTS; full per-frame VMAF + float SSIM + PSNR Y/Cb/Cr, no frame with VMAF delta <−2, no negative 1-second metric average, no larger output, faster encoding.
 
 ## Full-file evidence
 

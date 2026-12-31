@@ -712,6 +712,44 @@ def unverified_av1_display_transform(argv, profile):
     rotation = profile.get("rotation") if isinstance(profile, dict) else None
     if rotation not in (None, 0) and (type(rotation) is not int or rotation % 90):
         return True
+    # MediaProfile retains raw ffprobe evidence but its legacy flattened
+    # display angle truncates fractional values and defaults malformed
+    # values to zero. The optional memory estimate must not treat those
+    # values as an exact orthogonal transform.
+    if isinstance(profile, dict):
+        from decimal import Decimal, InvalidOperation
+
+        tracks = profile.get("video_streams")
+        if isinstance(tracks, list) and tracks and isinstance(tracks[0], dict):
+            raw = tracks[0]
+            tags = raw.get("tags")
+            matrices = raw.get("side_data_list")
+            tag_angle = tags.get("rotate") if isinstance(tags, dict) else None
+            side_angles = [
+                item["rotation"] for item in matrices
+                if isinstance(item, dict) and item.get("rotation") is not None
+            ] if isinstance(matrices, list) else []
+            declarations = [(True, tag_angle)] + [(False, v) for v in side_angles]
+            for is_tag, value in declarations:
+                if value is None:
+                    continue
+                if type(value) not in (int, float, str):
+                    return True
+                try:
+                    raw_text = str(value)
+                    if len(raw_text) > 32:
+                        return True
+                    angle = Decimal(raw_text)
+                    if not angle.is_finite() or abs(angle) > 3600 or angle % 90:
+                        return True
+                    # A zero rotation tag is the parser's documented fallback
+                    # to a present display matrix; preserve that valid case.
+                    if is_tag and angle == 0 and side_angles:
+                        continue
+                    if int(angle) % 360 != (rotation or 0) % 360:
+                        return True
+                except (ValueError, TypeError, InvalidOperation, OverflowError):
+                    return True
     flags = ("-display_rotation", "-display_hflip", "-display_vflip")
     if rotation not in (None, 0):
         flags += ("-autorotate", "-noautorotate")

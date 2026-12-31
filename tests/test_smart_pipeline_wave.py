@@ -99,9 +99,9 @@ async def test_highlight_sequential_paths_and_cleanup(monkeypatch, tmp_path, pro
             assert Path(path).is_file()
             assert set(Path(path).parent.iterdir()) == {Path(path)}
 
-    from bot.utils import os_utils
+    from bot.utils import disk_governor
     monkeypatch.setattr(telemetry, "wait_for_stage3_ram_gate", AsyncMock(return_value=True))
-    monkeypatch.setattr(os_utils, "get_disk_guard_status", lambda *a, **kw: {"ok": True})
+    monkeypatch.setattr(disk_governor, "minimum_free_gib", lambda: 0)
     monkeypatch.setattr(highlight_preview, "_run", run)
     if fail:
         with pytest.raises(RuntimeError):
@@ -135,7 +135,6 @@ def test_preflight_calibration_uses_preset_and_resolution():
 async def test_real_highlight_is_compact_muted_mp4(tmp_path, monkeypatch):
     import shutil
 
-    from bot.utils.disk_governor import minimum_free_gib
     from bot.utils.sample_utils import run_subprocess_exec
 
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -143,7 +142,7 @@ async def test_real_highlight_is_compact_muted_mp4(tmp_path, monkeypatch):
     monkeypatch.setattr(telemetry, "wait_for_stage3_ram_gate", AsyncMock(return_value=True))
     from bot.utils import disk_governor
 
-    monkeypatch.setattr(disk_governor, minimum_free_gib.__name__, lambda: 0)
+    monkeypatch.setattr(disk_governor, "minimum_free_gib", lambda: 0)
     source = tmp_path / "input.mp4"
     code, _, error = await run_subprocess_exec([
         "ffmpeg", "-v", "error", "-filter_threads", "1", "-f", "lavfi", "-i",

@@ -706,18 +706,36 @@ def format_av1_adaptive_preview(report):
     if any(row.get("direct_source") for row in report.get("findings", ())):
         lines.append("Verified native source windows were sought directly without lossless staging.")
     for row in report.get("findings", ()):
-        retry = row.get("size_retry")
-        if retry:
-            lines.append(f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference size; "
-                         "one higher-CRF retry was tested and charged to the preview.")
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])
+        retry = row.get("size_retry")
+        if retry and ref > 0:
+            failed_bytes = int(retry["candidate_bytes"])
+            lines.append(
+                f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
+                f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
+                "one higher-CRF retry was tested and charged to the preview."
+            )
         if ref > 0:
             delta = (cand / ref - 1) * 100
             lines.append(
-                f"Window {int(row['offset'])}s: size {delta:+.1f}%, "
+                f"Window {int(row['offset'])}s: size {ref:,} → {cand:,} B "
+                f"({cand - ref:+,} B; {delta:+.2f}%), "
                 f"encode {float(row['reference_encode_seconds']):.2f}s → {float(row['candidate_encode_seconds']):.2f}s."
             )
+        # If the paired scout rejected early, or this was quick-only, the
+        # independent full VMAF metrics are absent. Report only the actual
+        # finite shared-scout deltas; never imply full fidelity was tested.
+        scout = row.get("scout")
+        if isinstance(scout, dict) and not row.get("full_quality"):
+            worst_psnr = scout.get("worst_second_psnr_delta")
+            if isinstance(worst_psnr, dict):
+                values = [worst_psnr.get(key) for key in ("psnr_y", "psnr_u", "psnr_v")]
+                if all(type(value) in (int, float) and math.isfinite(value) for value in values):
+                    lines.append(
+                        f"Window {int(row['offset'])}s shared scout worst PSNR Δ Y/Cb/Cr: "
+                        f"{values[0]:+.3f}/{values[1]:+.3f}/{values[2]:+.3f} dB (not full fidelity)."
+                    )
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")
     if report.get("full"):
         for row in report.get("findings", ()):
@@ -734,7 +752,3 @@ def format_av1_adaptive_preview(report):
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")
     return "\n".join(lines)
-
-
-
-

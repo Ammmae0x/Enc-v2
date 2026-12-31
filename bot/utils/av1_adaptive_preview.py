@@ -100,6 +100,7 @@ def preview_recipe(profile):
     # A separate, measured neutral 480p HEVC10 integer-24 family. This is
     # only a proposal to test; the per-source gates remain mandatory.
     if (shape == (854, 480) and profile.get("vcodec") == "hevc"
+            and profile.get("pix_fmt") == "yuv420p10le"
             and cadence_rate is None and direct_source_shape(profile, fps)):
         recipe.update(av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
     if prefiltered and measured_hd_stage_source(profile):
@@ -247,8 +248,9 @@ async def _order_preview_offsets(path, offsets, recipe, profile, video_start, du
 
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
     fmt = profile.get("format")
-    if (profile.get("width"), profile.get("height"), profile.get("vcodec")) == (854, 480, "h264"):
-        # The native H2648 quick-path measurements used integer24 only.
+    if ((profile.get("width"), profile.get("height")) == (854, 480)
+            and profile.get("vcodec") in ("h264", "hevc") and profile.get("pix_fmt") == "yuv420p"):
+        # The native 8-bit quick-path measurements used integer24 only.
         # The decoded four-second witness still proves the local cadence.
         streams = profile.get("video_streams")
         if (profile.get("r_frame_rate") != "24/1" or profile.get("avg_frame_rate") != "24/1"
@@ -267,7 +269,8 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
             and recipe["cadence_rate"] is None and not recipe["prefiltered"]
             # Other full H.264 variants retain staging. Six measured long
             # native 480p24 windows proved exact full-metric direct parity.
-            and (not full or profile.get("vcodec") == "hevc" or verified_long_h264)
+            and (not full or (profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le")
+                 or verified_long_h264)
             and direct_source_shape(profile, recipe["fps"]))
 
 

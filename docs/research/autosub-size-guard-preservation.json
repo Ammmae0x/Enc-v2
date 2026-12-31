@@ -1,0 +1,102 @@
+{
+  "head": "1c611baac4c86494beb439886118280cd58df055",
+  "source": {
+    "bytes": 59933,
+    "duration": "4.021000",
+    "tracks": [
+      {
+        "codec_type": "video",
+        "codec_name": "h264",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 libx264",
+          "DURATION": "00:00:04.000000000"
+        }
+      },
+      {
+        "codec_type": "audio",
+        "codec_name": "aac",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 aac",
+          "DURATION": "00:00:04.021000000"
+        }
+      }
+    ],
+    "softsub_status": "tag_absent"
+  },
+  "before": {
+    "bytes": 1049686,
+    "duration": "4.031000",
+    "tracks": [
+      {
+        "codec_type": "video",
+        "codec_name": "h264",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 libx264",
+          "DURATION": "00:00:04.000000000"
+        }
+      },
+      {
+        "codec_type": "audio",
+        "codec_name": "aac",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 aac",
+          "DURATION": "00:00:04.031000000"
+        }
+      },
+      {
+        "codec_type": "subtitle",
+        "codec_name": "subrip",
+        "tags": {
+          "language": "eng",
+          "title": "Auto-Sub (EN)",
+          "ENCODER": "Lavc62.28.104 srt",
+          "DURATION": "00:00:01.500000000"
+        }
+      }
+    ],
+    "softsub_status": "matching_track_present"
+  },
+  "cue_before": "1\n00:00:00,500 --> 00:00:01,500\nNeutral generated English test cue.",
+  "guard_permitted": true,
+  "replacement_bytes": 59941,
+  "after": {
+    "bytes": 59941,
+    "duration": "4.031000",
+    "tracks": [
+      {
+        "codec_type": "video",
+        "codec_name": "h264",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 libx264",
+          "DURATION": "00:00:03.999000000"
+        }
+      },
+      {
+        "codec_type": "audio",
+        "codec_name": "aac",
+        "tags": {
+          "ENCODER": "Lavc62.28.104 aac",
+          "DURATION": "00:00:04.031000000"
+        }
+      }
+    ],
+    "softsub_status": "tag_absent"
+  },
+  "status": "reproduced with exact mux builder, guard expression and remux function; generated neutral SRT input simulated, actual FFmpeg/ffprobe; not production",
+  "main_before_fix": {
+    "commit": "0007573eadce97d77d657db79ca68b5e639b624f",
+    "policy": "upload_original",
+    "planned_attempt": {
+      "mode": "soft",
+      "status": "planned"
+    },
+    "use_original": true,
+    "result": "actual policy returns original source with no subtitle"
+  },
+  "main_proposed_fix": {
+    "policy": "warn",
+    "use_original": false,
+    "validated_cases": 11,
+    "result": "retain generated output; normal size guard unchanged for skipped/disabled attempts"
+  }
+}

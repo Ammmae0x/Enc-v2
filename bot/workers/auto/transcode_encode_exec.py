@@ -16,6 +16,22 @@ from .transcode_encode_policy import (
 )
 
 
+def _preserve_generated_or_uploaded_subtitle(ctx):
+    """Keep subtitle-bearing artifacts instead of substituting the source.
+
+    Auto-Sub is appended directly to the FFmpeg command, not ctx.mux_args.
+    A resumed encode may only retain the planned attempt in its decisions.
+    """
+    if (ctx._qmeta_job or {}).get("web_subtitle") or getattr(ctx, "autosub_note", None):
+        return True
+    attempt = (ctx.decisions or {}).get("auto_sub_attempt")
+    return (
+        isinstance(attempt, dict)
+        and attempt.get("mode") in ("soft", "hard")
+        and attempt.get("status") == "planned"
+    )
+
+
 async def execute_attempts(ctx, cmd):
     _ram_stats = {
         "peak_cgroup_mb": 0.0,
@@ -2134,7 +2150,7 @@ async def run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final):
             ctx.size_guard_note = "♻️ Kept original (resumed)"
     else:
         _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
-        if (ctx._qmeta_job or {}).get("web_subtitle") and _sg_pol == "upload_original":
+        if _sg_pol == "upload_original" and _preserve_generated_or_uploaded_subtitle(ctx):
             _sg_pol = "warn"
         _sg_res = await tc.asyncio.to_thread(
             tc.evaluate_larger_output_policy,

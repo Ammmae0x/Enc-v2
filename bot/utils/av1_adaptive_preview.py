@@ -1384,6 +1384,26 @@ def format_av1_adaptive_preview(report):
             count = len(rows)
             lines.append(f"Measured sample totals ({count} window{'s' if count != 1 else ''}, not full video): "
                          f"{ref_total:,} → {cand_total:,} B ({(cand_total / ref_total - 1) * 100:+.2f}%).")
+        # Byte totals may include a window encoded before the deadline but not
+        # fully quality-tested, or one that was explicitly rejected. State the
+        # coverage separately; positive total compression never implies a pass.
+        if len(rows) <= 3:
+            requires_original = bool(recipe and (recipe.get("quality_first_native480") is True
+                                                 or recipe.get("quality_first_native720") is True))
+            passed = rejected = 0
+            for row in rows:
+                fidelity = row.get("full_quality")
+                if not isinstance(fidelity, dict):
+                    continue
+                if fidelity.get("status") == "rejected":
+                    rejected += 1
+                elif fidelity.get("status") == "full_sample_passed":
+                    original = fidelity.get("original_detail")
+                    if not requires_original or (isinstance(original, dict)
+                                                 and original.get("status") == "full_sample_passed"):
+                        passed += 1
+            lines.append(f"Full quality coverage: {passed}/3 passed; {rejected} rejected; "
+                         f"{3 - passed - rejected} not completed.")
     if type(report.get("budget_seconds")) in (int, float):
         lines.append(f"Preview deadline: {float(report['budget_seconds']):g}s, including source profiling and media-tool wait.")
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")

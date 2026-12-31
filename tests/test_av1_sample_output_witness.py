@@ -60,3 +60,28 @@ async def test_sample_validation_fails_closed_on_small_cgroup_pressure(monkeypat
     with pytest.raises(RuntimeError, match="Insufficient headroom"):
         await validate_av1_probe_output("sample.mkv", run)
     run.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [
+    '{"streams":[{"codec_name":"h264","codec_name":"av1","nb_read_frames":"32"}]}',
+    '{"streams":[{"codec_name":"av1","nb_read_frames":"0","nb_read_frames":"32"}]}',
+    '{"streams":[],"streams":[{"codec_name":"av1","nb_read_frames":"32"}]}',
+    _json(count="٣٢"),
+])
+async def test_sample_validation_rejects_ambiguous_or_non_ascii_witness(monkeypatch, payload):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: _memory())
+    run = AsyncMock(return_value=(0, payload, ""))
+    with pytest.raises(RuntimeError, match="AV1 sample has no verified decoded picture"):
+        await validate_av1_probe_output("sample.mkv", run)
+    run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", ["32", 32])
+async def test_sample_validation_preserves_positive_ascii_or_integer_counts(monkeypatch, count):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: _memory())
+    run = AsyncMock(return_value=(0, _json(count=count), ""))
+    await validate_av1_probe_output("sample.mkv", run)
+    run.assert_awaited_once()

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="596" viewBox="0 0 1100 596" role="img" aria-labelledby="title desc">
+<title id="title">Reject malformed AV1 disposable decode evidence before sizing</title><desc id="desc">Four controlled malformed FFprobe decode witness outputs had been accepted; strict parsing now rejects them. Positive ASCII or integer counts remain unchanged.</desc>
+<rect width="1100" height="596" fill="#f4f7fb"/><g font-family="system-ui,Segoe UI,Arial,sans-serif" fill="#142138">
+<text x="32" y="43" font-size="28" font-weight="750">AV1 size estimates need unambiguous decode evidence</text><text x="32" y="73" font-size="16" fill="#475569">Controlled malformed FFprobe output · disposable sample validation · no production incident</text>
+<rect x="32" y="96" width="1036" height="90" rx="11" fill="#fff"/>
+<text x="49" y="125" font-size="15" font-weight="700" fill="#475569">EXAMPLE · CONFLICTING DECODED FRAME COUNTS</text>
+<rect x="49" y="139" width="1002" height="32" rx="5" fill="#e9eff6"/><text x="63" y="161" font-size="16" font-family="monospace">"nb_read_frames": <tspan fill="#b45309">"0"</tspan>, "nb_read_frames": <tspan fill="#0f766e">"32"</tspan></text>
+<rect x="32" y="207" width="1036" height="277" rx="11" fill="#fff"/>
+<text x="49" y="238" font-size="18" font-weight="750">Four observed controlled outcomes</text>
+<text x="50" y="270" font-size="15" font-weight="700" fill="#475569">Malformed witness</text><text x="572" y="270" font-size="15" font-weight="700" fill="#9a4610">Before</text><text x="820" y="270" font-size="15" font-weight="700" fill="#08796d">After</text>
+<rect x="45" y="284" width="1010" height="38" rx="5" fill="#f6f8fa"/><text x="50" y="309" font-size="16">codec_name: h264 → av1</text><text x="572" y="309" font-size="16" font-weight="700" fill="#b45309">Accepted</text><text x="820" y="309" font-size="16" font-weight="700" fill="#08796d">Rejected</text>
+<text x="50" y="351" font-size="16">nb_read_frames: 0 → 32</text><text x="572" y="351" font-size="16" font-weight="700" fill="#b45309">Accepted</text><text x="820" y="351" font-size="16" font-weight="700" fill="#08796d">Rejected</text>
+<rect x="45" y="366" width="1010" height="38" rx="5" fill="#f6f8fa"/><text x="50" y="391" font-size="16">Repeated streams: empty → valid</text><text x="572" y="391" font-size="16" font-weight="700" fill="#b45309">Accepted</text><text x="820" y="391" font-size="16" font-weight="700" fill="#08796d">Rejected</text>
+<text x="50" y="433" font-size="16">Non-ASCII decimal count</text><text x="572" y="433" font-size="16" font-weight="700" fill="#b45309">Accepted</text><text x="820" y="433" font-size="16" font-weight="700" fill="#08796d">Rejected</text>
+<text x="50" y="464" font-size="13" fill="#475569">Healthy ASCII “32” and integer 32 still pass the same bounded 32-packet witness.</text>
+<rect x="32" y="504" width="1036" height="65" rx="10" fill="#e9f9f2"/><text x="49" y="531" font-size="16" font-weight="700" fill="#08796d">Fail closed before disposable bytes can influence CRF / size prediction.</text><text x="49" y="554" font-size="14" fill="#166534">Packet limit, decode bounds, runtime headroom, active codec and production settings stay unchanged.</text>
+</g></svg>

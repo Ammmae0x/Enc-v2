@@ -125,6 +125,17 @@ async def require_fresh_av1_probe_headroom(floor):
             f"{floor // _MIB} MiB required"
         )
 
+
+def _unique_validation_fields(pairs):
+    """Do not accept a later duplicate field as decoding evidence."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Ambiguous AV1 decoding evidence")
+        obj[key] = value
+    return obj
+
+
 async def validate_av1_probe_output(path, runner):
     """Require a bounded decoding witness before using disposable AV1 bytes.
 
@@ -165,13 +176,14 @@ async def validate_av1_probe_output(path, runner):
     if rc or not isinstance(stderr, str) or stderr.strip():
         raise RuntimeError("AV1 sample decoding failed")
     try:
-        payload = json.loads(stdout)
+        payload = json.loads(stdout, object_pairs_hook=_unique_validation_fields)
         streams = payload["streams"]
         if not isinstance(streams, list) or len(streams) != 1:
             raise ValueError("Expected one video stream")
         stream = streams[0]
         count = stream["nb_read_frames"]
-        if stream["codec_name"] != "av1" or not str(count).isdigit() or int(count) <= 0:
+        valid_count = type(count) is int or (type(count) is str and count.isascii() and count.isdecimal())
+        if stream["codec_name"] != "av1" or not valid_count or int(count) <= 0:
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc

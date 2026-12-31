@@ -2640,3 +2640,84 @@ async def test_quality_first_native720_stages_original_and_preserves_full_gate(m
     assert all(not row["direct_source"] for row in result["findings"])
     assert "Native 720p BT.709 trial requires" in preview.format_av1_adaptive_preview(result)
     assert not list(workspace.iterdir())
+
+
+@pytest.mark.parametrize(("recipe", "full", "quality_first", "expected"), [
+    ({}, False, False, 90),
+    ({}, True, False, 120),
+    ({}, True, True, 120),
+    ({"quality_first_native480": True}, True, True, 120),
+    ({"quality_first_native720": True}, True, False, 120),
+    ({"quality_first_native720": True}, False, True, 90),
+    ({"quality_first_native720": False}, True, True, 120),
+    ({"quality_first_native720": "true"}, True, True, 120),
+    ({"quality_first_native720": True}, True, True, 210),
+])
+def test_preview_deadline_extension_is_opt_in_and_native720_scoped(recipe, full, quality_first, expected):
+    assert preview._preview_budget_seconds(recipe, full=full, quality_first=quality_first) == expected
+
+
+@pytest.mark.asyncio
+async def test_native720_extended_deadline_still_charges_profile_and_media_tool_wait(monkeypatch, tmp_path):
+    from bot.utils import sample_utils
+
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    profile = _native720_hevc8_integer30()
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    profile.update(tags)
+    profile["video_streams"][0].update(tags)
+    semaphore = asyncio.Semaphore(0)
+    monkeypatch.setattr(sample_utils, "get_media_tool_semaphore", lambda: semaphore)
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_FULL_PREVIEW_TIMEOUT_SECONDS", .025)
+    monkeypatch.setattr(preview, "_NATIVE720_QUALITY_FIRST_PREVIEW_TIMEOUT_SECONDS", .050)
+    runner = AsyncMock()
+    async with asyncio.timeout(1):
+        report = await preview.run_av1_adaptive_preview(
+            source, workspace, runner=runner, probe_profile=AsyncMock(return_value=profile),
+            quality_first=True,
+        )
+    assert report["recipe"]["quality_first_native720"] is True
+    assert report["budget_seconds"] == .050
+    assert (report["status"], report["reason"]) == ("inconclusive", "preview_deadline")
+    assert report["probe_wall_seconds"] >= .04
+    assert "Preview deadline: 0.05s" in preview.format_av1_adaptive_preview(report)
+    runner.assert_not_awaited()
+    assert semaphore.locked()
+    assert not list(workspace.glob("av1-preview-*"))
+    assert not report["findings"]
+
+
+@pytest.mark.asyncio
+async def test_native720_extended_deadline_counts_elapsed_source_profile(monkeypatch, tmp_path):
+    from bot.utils import sample_utils
+
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    profile = _native720_hevc8_integer30()
+    tags = {key: "bt709" for key in ("color_space", "color_transfer", "color_primaries")}
+    profile.update(tags)
+    profile["video_streams"][0].update(tags)
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(preview, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    semaphore = Mock()
+    monkeypatch.setattr(sample_utils, "get_media_tool_semaphore", semaphore)
+
+    async def profile_probe(*_args, **_kwargs):
+        clock.now = 211.0
+        return profile
+
+    runner = AsyncMock()
+    report = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=runner, probe_profile=profile_probe, quality_first=True,
+    )
+    assert report["budget_seconds"] == 210
+    assert report["probe_wall_seconds"] == 211
+    assert (report["status"], report["reason"]) == ("inconclusive", "preview_deadline")
+    semaphore.assert_not_called()
+    runner.assert_not_awaited()
+    assert not list(workspace.iterdir())

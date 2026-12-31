@@ -532,30 +532,53 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     # or its admission probe raced a change to the original.
                     if not await source_unchanged():
                         return source_changed_result()
-                    av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
-                    if not await source_unchanged():
-                        return source_changed_result()
-                    _, cand_time = await _run_bounded(av1_cmd, runner,
-                                                      floor=max(512, (floor or 0) // _MIB))
-                    rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
-                    cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
-                    if not await source_unchanged():
-                        return source_changed_result()
-                    if (source_pts != ref_pts or source_pts != cand_pts
-                            or (expected_shape == (406, 720) and not all(
-                                portrait_aspect_verified(p) for p in (rp, cp)))):
-                        return result("inconclusive", "sample_alignment")
-                    if recipe.get("verified_h264_stage") and (
-                            not measured_stage_metadata(rp, "left", dims=expected_shape, codec="hevc")
-                            or not measured_stage_metadata(cp, None, dims=expected_shape, codec="av1")):
-                        return result("inconclusive", "stage_verification")
-                    ref_size = (await file_io(ref.stat)).st_size
-                    cand_size = (await file_io(cand.stat)).st_size
-                    if min(ref_size, cand_size) <= 0:
-                        return result("inconclusive", "empty_sample")
+                    size_retry = None
+                    while True:
+                        av1_cmd, floor = await prepare_av1_optional_probe(_encode_argv(src, cand, recipe, av1=True, window_offset=direct_offset))
+                        if not await source_unchanged():
+                            return source_changed_result()
+                        _, cand_time = await _run_bounded(av1_cmd, runner,
+                                                          floor=max(512, (floor or 0) // _MIB))
+                        rp, ref_pts = await _sample_witness(ref, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                        cp, cand_pts = await _sample_witness(cand, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"])
+                        if not await source_unchanged():
+                            return source_changed_result()
+                        if (source_pts != ref_pts or source_pts != cand_pts
+                                or (expected_shape == (406, 720) and not all(
+                                    portrait_aspect_verified(p) for p in (rp, cp)))):
+                            return result("inconclusive", "sample_alignment")
+                        if recipe.get("verified_h264_stage") and (
+                                not measured_stage_metadata(rp, "left", dims=expected_shape, codec="hevc")
+                                or not measured_stage_metadata(cp, None, dims=expected_shape, codec="av1")):
+                            return result("inconclusive", "stage_verification")
+                        ref_size = (await file_io(ref.stat)).st_size
+                        cand_size = (await file_io(cand.stat)).st_size
+                        if min(ref_size, cand_size) <= 0:
+                            return result("inconclusive", "empty_sample")
+                        # Only the first verified long portrait sample may retry
+                        # a measured higher-CRF recipe after a definite size loss.
+                        # Never combine fidelity rows from different recipes or
+                        # exclude the discarded encode from the elapsed probe cost.
+                        if (index == 1 and size_retry is None and full is True
+                                and expected_shape == (406, 720)
+                                and recipe.get("verified_h264_stage") is True
+                                and recipe.get("fps") == 30 and recipe.get("cadence_rate") is None
+                                and recipe.get("av1_preset") == 8 and recipe.get("av1_crf") == 38.25
+                                and recipe.get("av1_tune") == 4 and recipe.get("av1_qpc") == 0
+                                and duration >= 600 and cand_size > ref_size and cand_time < ref_time):
+                            size_retry = {"crf": 38.25, "candidate_bytes": cand_size,
+                                          "candidate_encode_seconds": cand_time}
+                            await file_io(cand.unlink)
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            recipe = dict(recipe, av1_crf=41)
+                            continue
+                        break
                     row = {"offset": relative, "reference_bytes": ref_size, "candidate_bytes": cand_size,
                            "reference_encode_seconds": ref_time, "candidate_encode_seconds": cand_time,
                            "direct_source": direct_offset is not None}
+                    if size_retry is not None:
+                        row["size_retry"] = size_retry
                     findings.append(row)
                     if cand_size > ref_size:
                         return result("rejected", "sample_size")
@@ -668,6 +691,10 @@ def format_av1_adaptive_preview(report):
     if any(row.get("direct_source") for row in report.get("findings", ())):
         lines.append("Verified native source windows were sought directly without lossless staging.")
     for row in report.get("findings", ()):
+        retry = row.get("size_retry")
+        if retry:
+            lines.append(f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference size; "
+                         "one higher-CRF retry was tested and charged to the preview.")
         ref = int(row["reference_bytes"])
         cand = int(row["candidate_bytes"])
         if ref > 0:

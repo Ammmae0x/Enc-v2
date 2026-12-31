@@ -1002,3 +1002,112 @@ async def test_ambiguous_packet_proxy_keeps_original_sample_order(monkeypatch, d
     source_profile = {"format": {"start_time": "0.000000"}}
     assert await preview._order_preview_offsets("local", offsets, recipe, source_profile, 0, 45, AsyncMock()) == offsets
     assert bounded.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["first_size", "second_size", "first_speed", "retry_size", "retry_quality",
+                                   "retry_cancel", "retry_mutation", "retry_overhead", "quick", "short"])
+async def test_long_portrait_size_retry_is_single_recipe_and_bounded(monkeypatch, tmp_path, case):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    src_profile = verified_hd_source()
+    src_profile.update(width=1080, height=1920)
+    src_profile["video_streams"][0].update(width=1080, height=1920)
+    duration = 599 if case == "short" else 600
+    full = case != "quick"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, duration))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[300, 90, 510]))
+    admission = AsyncMock(side_effect=lambda cmd: (cmd, None))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", admission)
+    points = tuple(Decimal(round(i * 1000 / 30)) / 1000 for i in range(120))
+    header = ["#hash: SHA256", "#tb 0: 1/1000", "#media_type 0: video", "#codec_id 0: rawvideo",
+              "#dimensions 0: 406x720", "#sar 0: 405/406"]
+    rows = [f"0, {round(i * 1000 / 30)}, {round(i * 1000 / 30)}, 33, {406 * 720 * 3}, {'a' * 64}"
+            for i in range(120)]
+    witness_text = "\n".join(header + rows)
+    reference_count = 0
+    candidate_crfs = []
+    clock = [100.0]
+    if case == "retry_overhead":
+        monkeypatch.setattr(preview, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def bounded(argv, *_args, **_kwargs):
+        nonlocal reference_count
+        output = Path(argv[-1])
+        if "framehash" in argv:
+            if "libx264" in argv:
+                (output.parent / "source.mkv").write_bytes(b"stage")
+            output.write_text(witness_text, encoding="ascii")
+            return "", 0.01
+        if output.name == "reference.mkv":
+            reference_count += 1
+            output.write_bytes(b"r" * 10)
+            return "", 2.01 if case == "retry_overhead" else 4.0
+        assert output.name == "candidate.mkv" and not output.exists()
+        params = argv[argv.index("-svtav1-params") + 1]
+        crf = float(params.split("crf=", 1)[1].split(":", 1)[0]) if "crf=" in params else float(argv[argv.index("-crf") + 1])
+        candidate_crfs.append(crf)
+        if crf == 41 and case == "retry_cancel":
+            raise asyncio.CancelledError
+        if crf == 41 and case == "retry_mutation":
+            source.write_bytes(b"changed source")
+        oversized = ((reference_count == 1 and crf != 41 and case != "second_size")
+                     or (reference_count == 2 and case == "second_size")
+                     or (crf == 41 and case == "retry_size"))
+        output.write_bytes(b"c" * (11 if oversized else 9))
+        if case == "retry_overhead":
+            if crf == 38.25:
+                clock[0] += 3.0  # charge the discarded candidate to total probe time
+            return "", 2.0
+        return "", 4.0 if case == "first_speed" else 1.0
+
+    async def witness(path, *_args, **_kwargs):
+        name = Path(path).name
+        codec = {"source.mkv": "h264", "reference.mkv": "hevc", "candidate.mkv": "av1"}[name]
+        stream = {"width": 406, "height": 720, "codec_name": codec, "pix_fmt": "yuv420p10le",
+                  "field_order": "progressive", "sample_aspect_ratio": "405:406", "color_range": "tv"}
+        if codec != "av1":
+            stream["chroma_location"] = "left"
+        return profile(width=406, height=720, vcodec=codec, video_streams=[stream]), points
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required"})
+    quality = AsyncMock(return_value={"status": "rejected" if case == "retry_quality" else "full_sample_passed"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", quality)
+    run = preview.run_av1_adaptive_preview(source, workspace, runner=AsyncMock(),
+                                           probe_profile=AsyncMock(return_value=src_profile), full=full)
+    if case == "retry_cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        assert candidate_crfs == [38.25, 41]
+        assert not list(workspace.iterdir())
+        return
+    report = await run
+    assert not list(workspace.iterdir())
+    if case == "first_size":
+        assert report["status"] == "full_sample_evidence"
+        assert candidate_crfs == [38.25, 41, 41, 41] and reference_count == 3
+        assert report["recipe"]["av1_crf"] == 41 and admission.await_count == 4
+        assert scout.await_count == quality.await_count == 3
+        assert report["findings"][0]["size_retry"]["candidate_bytes"] == 11
+        assert all("size_retry" not in row for row in report["findings"][1:])
+        assert report["observed_projected_net_saving_seconds"] < 450
+    elif case == "second_size":
+        assert report["reason"] == "sample_size" and candidate_crfs == [38.25, 38.25]
+    elif case == "first_speed":
+        assert report["reason"] == "sample_size" and candidate_crfs == [38.25]
+    elif case == "retry_size":
+        assert report["reason"] == "sample_size" and candidate_crfs == [38.25, 41]
+    elif case == "retry_quality":
+        assert report["reason"] == "local_full_quality" and candidate_crfs == [38.25, 41]
+    elif case == "retry_overhead":
+        assert report["reason"] == "probe_overhead" and candidate_crfs == [38.25, 41]
+        assert report["observed_projected_net_saving_seconds"] < 0
+        assert not quality.await_count and not scout.await_count
+    elif case == "retry_mutation":
+        assert report["reason"] == "source_changed" and not report["findings"]
+    else:
+        assert report["reason"] == "sample_size" and candidate_crfs == [38]

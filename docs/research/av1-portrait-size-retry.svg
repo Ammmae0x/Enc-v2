@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="736" viewBox="0 0 1100 736" role="img" aria-labelledby="title desc">
+<title id="title">One bounded CRF41 retry rescues a long portrait preview</title>
+<desc id="desc">Actual 600-second neutral portrait test. CRF38.25 rejected first size; CRF41 reused same reference and passed three sampled windows; total elapsed included failed candidate. Not full video validation.</desc>
+<rect x="0" y="0" width="1100" height="736" rx="0" fill="#f4f7fb"/>
+<text x="32" y="43" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="28" font-weight="750" fill="#172338" text-anchor="start">One bounded AV1 retry rescues a size-rejected preview</text>
+<text x="32" y="73" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400" fill="#475569" text-anchor="start">Actual 600-second neutral H.264 portrait input · x265 CRF26 reference · report only</text>
+<rect x="32" y="96" width="504" height="116" rx="10" fill="#fff3e6"/>
+<text x="49" y="124" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#a64b10" text-anchor="start">FIRST CANDIDATE · P8 / CRF38.25</text>
+<text x="49" y="154" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="23" font-weight="750" fill="#a64b10" text-anchor="start">28,696 → 30,701 B</text>
+<text x="49" y="181" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#704b32" text-anchor="start">+6.99% output size; rejected before fidelity.</text>
+<rect x="550" y="96" width="518" height="116" rx="10" fill="#e9f9f3"/>
+<text x="567" y="124" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" fill="#08796d" text-anchor="start">RETRY · P8 / CRF41 · SAME REFERENCE</text>
+<text x="567" y="154" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="23" font-weight="750" fill="#08796d" text-anchor="start">3/3 full sample windows passed</text>
+<text x="567" y="181" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#166534" text-anchor="start">29.664s total probe · +40.247s projected net</text>
+<rect x="32" y="234" width="1036" height="344" rx="11" fill="#fff"/>
+<text x="49" y="265" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="20" font-weight="750" fill="#172338" text-anchor="start">Every final window: smaller, faster, five-metric minimum nonnegative</text>
+<text x="49" y="298" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Offset</text>
+<text x="171" y="298" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Bytes: reference → AV1</text>
+<text x="518" y="298" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Wall: reference → AV1</text>
+<text x="861" y="298" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" fill="#475569" text-anchor="start">Full fidelity</text>
+<rect x="45" y="313" width="1009" height="67" rx="6" fill="#f3f8f6"/>
+<text x="49" y="338" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#172338" text-anchor="start">300s</text>
+<text x="171" y="338" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">28,696 → 28,044</text>
+<text x="518" y="338" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">1.643 → 0.997s</text>
+<text x="861" y="338" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="171" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">2.27% smaller</text>
+<text x="518" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">39.34% faster</text>
+<text x="861" y="363" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">Worst VMAF Δ +0.816</text>
+<rect x="45" y="389" width="1009" height="67" rx="6" fill="#f9fafc"/>
+<text x="49" y="414" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#172338" text-anchor="start">90s</text>
+<text x="171" y="414" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">29,010 → 25,386</text>
+<text x="518" y="414" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">1.595 → 1.062s</text>
+<text x="861" y="414" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="171" y="439" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">12.49% smaller</text>
+<text x="518" y="439" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">33.41% faster</text>
+<text x="861" y="439" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">Worst VMAF Δ +0.521</text>
+<rect x="45" y="465" width="1009" height="67" rx="6" fill="#f3f8f6"/>
+<text x="49" y="490" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#172338" text-anchor="start">510s</text>
+<text x="171" y="490" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">29,142 → 26,317</text>
+<text x="518" y="490" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="17" font-weight="700" fill="#08796d" text-anchor="start">1.539 → 1.073s</text>
+<text x="861" y="490" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#166534" text-anchor="start">PASS · 0 weak</text>
+<text x="171" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">9.69% smaller</text>
+<text x="518" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">30.29% faster</text>
+<text x="861" y="515" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">Worst VMAF Δ +0.708</text>
+<rect x="32" y="596" width="1036" height="106" rx="10" fill="#e8eef6"/>
+<text x="49" y="625" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" fill="#334155" text-anchor="start">One extra AV1 encode only · 3 x265 references · all 3 final windows use CRF41</text>
+<text x="49" y="651" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400" fill="#334155" text-anchor="start">All discarded work is charged to the 29.664s elapsed budget; failed gates still reject.</text>
+<text x="49" y="677" font-family="system-ui,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">Projected saving is a conservative estimate from sampled timing, not a full-video or Railway measurement.</text>
+</svg>

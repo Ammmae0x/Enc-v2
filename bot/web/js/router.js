@@ -107,6 +107,13 @@ function updateStreamUptime(seconds) {
  if (overview) overview.textContent = "Uptime " + value;
  if (ops) ops.textContent = value;
 }
+function acceptOverview(data) {
+ const started = data?.sample_started;
+ if (!Number.isFinite(started)) return true;
+ if (S.overviewSampleStarted != null && started < S.overviewSampleStarted) return false;
+ S.overviewSampleStarted = started;
+ return true;
+}
 function connectSSE() {
  if (typeof EventSource === "undefined" || document.hidden || !S.pollMs || S.es) return;
  try {
@@ -123,6 +130,7 @@ function connectSSE() {
    if (S.es !== es) return;
    try {
     const ov = dashboardPrivacyProjection("/api/overview", JSON.parse(ev.data));
+    if (!acceptOverview(ov)) return;
     S.sseLive = true;
     if (S.view === "overview") { renderOverview(ov); restoreNavigationScroll(S.view); }
     else if (S.view === "live") { updateLive(ov); restoreNavigationScroll(S.view); }
@@ -319,7 +327,7 @@ function renderNavigationError(view) {
   btn("Retry", refresh, "btn sm primary"));
  $("view-root").replaceChildren(card);
 }
-async function refresh(conditionalQueue = false) {
+async function refresh(conditionalQueue = false, afterMutation = false) {
  clearTimeout(S.timer); S.timer = null;
  if (S.opsPollCtrl) { S.opsPollCtrl.abort(); S.opsPollCtrl = null; }
  if (S.refreshCtrl) { try { S.refreshCtrl.abort(); } catch (_) {} }
@@ -335,7 +343,7 @@ async function refresh(conditionalQueue = false) {
   const logStreamVersion = S.sseLogsVersion;
   // Queue and other views still refresh their own data. Skip the redundant
   // chrome-only overview request when a recent streaming snapshot exists.
-  const freshStream = hasFreshStreamOverview();
+  const freshStream = !afterMutation && hasFreshStreamOverview();
   // Only quiet background queue polls may skip the renderer. Navigation,
   // mutation and explicit refresh always retrieve a complete queue view.
   const queueToken = view === "queue" && conditionalQueue === true && !S.pendingViewScroll
@@ -344,7 +352,8 @@ async function refresh(conditionalQueue = false) {
   const primaryRequest = reqSnapshot(queueToken ? path + (path.includes("?") ? "&since=" : "?since=") + encodeURIComponent(queueToken) : path, ctrl.signal);
   const chromeRequest = primaryOverview || freshStream ? Promise.resolve() :
    reqSnapshot("/api/overview", ctrl.signal).then(ov => {
-    if (ov && S.seq === id && !ctrl.signal.aborted && S.sseOverviewVersion === streamVersion) updateChrome(ov);
+    if (ov && S.seq === id && !ctrl.signal.aborted
+      && (Number.isFinite(ov.sample_started) || S.sseOverviewVersion === streamVersion) && acceptOverview(ov)) updateChrome(ov);
    }).catch(() => {});
   const data = await primaryRequest;
   if (S.seq !== id || ctrl.signal.aborted) return;
@@ -358,7 +367,9 @@ async function refresh(conditionalQueue = false) {
   if (secondary) data.secondaryPending = true;
   const newerStream = S.sseOverviewVersion !== streamVersion;
   let deferredScroll = null;
-  if (!queueUnchanged && (!primaryOverview || !newerStream)) {
+  const overviewCurrent = !primaryOverview
+   || (Number.isFinite(data?.sample_started) ? acceptOverview(data) : !newerStream);
+  if (!queueUnchanged && overviewCurrent) {
    // Ops can receive new log entries while its full snapshot is in flight.
    // Keep the current streamed ring instead of erasing those entries with
    // an older REST response (which the live stream would not replay).

@@ -77,7 +77,9 @@ async def test_cancelled_waiter_does_not_cancel_shared_snapshot(monkeypatch):
         assert not second.done()
     finally:
         release.set()
-    assert await second == {"queue_length": 7}
+    result = await second
+    assert result["queue_length"] == 7
+    assert result["sample_started"] > 0
     assert len(calls) == 1
     await sampler.close()
 
@@ -98,7 +100,9 @@ async def test_failed_shared_snapshot_is_not_reused(monkeypatch):
     monkeypatch.setattr(api, "overview", overview)
     with pytest.raises(OSError, match="fixture error"):
         await sampler.read()
-    assert await sampler.read() == {"queue_length": 1}
+    result = await sampler.read()
+    assert result["queue_length"] == 1
+    assert result["sample_started"] > 0
     assert len(calls) == 2
     await sampler.close()
 

@@ -186,9 +186,14 @@ _QUEUE_PAGE_CACHE_ENTRIES = 8
 _QUEUE_PAGE_CACHE_MAX_RESPONSE = 64 * 1024
 
 
+def stamped_overview():
+    started = time.time()
+    return {**overview(), "sample_started": started}
+
+
 async def snapshot(path, query):
     if path == "/api/overview":
-        return await asyncio.to_thread(overview)
+        return await asyncio.to_thread(stamped_overview)
     if path == "/api/queue":
         # The independent preset catalog may perform disk I/O; never hold the
         # worker's queue lock while waiting for that read.

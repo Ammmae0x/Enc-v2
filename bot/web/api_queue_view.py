@@ -264,8 +264,6 @@ def _queue_window(query, protected, stages, cached):
         if not isinstance(meta, dict):
             meta = {}
         stage = stages.get(key)
-        if stage is None and meta.get("host_paused"):
-            stage = "paused"
         if stage is None:
             stage = recovery_stage(key, meta, "reserved" if key in protected else "queued", now)
         if stage in recovery_counts:

@@ -30,7 +30,7 @@ const PREVIEW_SOURCE_OPTIONS = {
 };
 const S = {
  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
- es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+ es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, overviewSampleStarted: null, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
  queueSnapshotToken: null, qPageSize: "auto", qPage: 1, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "", bulkMode: false, bulkText: "", bulkForce: false, bulkExpandCollections: false, bulkSummary: null }, qSortBy: "series", qSortOrder: "asc", qFilterDelOpen: false, qFilterDel: { host: "", contains: "", min_size_mb: "", max_size_mb: "", preview: null }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
  hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
  setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
@@ -50,6 +50,10 @@ function readDashboardPrivacy() {
 function setDashboardPrivacy(key, value) {
  if (!Object.prototype.hasOwnProperty.call(DASHBOARD_PRIVACY, key)) return;
  DASHBOARD_PRIVACY[key] = Boolean(value);
+ if (DASHBOARD_PRIVACY.dashboard_hide_filenames || DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges) {
+  S.qHost = "";
+  if (S.qFilterDel) { S.qFilterDel.host = ""; S.qFilterDel.preview = null; }
+ }
  // A preserved Add Job draft may contain a result from before the toggle.
  S.qDraft?.probe?.controller?.abort();
  if (S.qDraft) S.qDraft.probe = null;
@@ -64,6 +68,10 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
  const hideNames = Boolean(privacy.dashboard_hide_filenames), hideNsfw = Boolean(privacy.dashboard_hide_nsfw_badges);
  if (!data || typeof data !== "object" || (!hideNames && !hideNsfw)) return data;
  const endpoint = path.split("?")[0];
+ const hiddenHosts = health => {
+  const {hosts, circuits, ...metrics} = health || {};
+  return metrics;
+ };
  const masked = value => (hideNames && typeof value === "string" && value ? "File name hidden" : value);
  const media = (item, queue = false) => {
   if (!item || typeof item !== "object") return item;
@@ -72,10 +80,12 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
    if (queue && item.name) result._search_name = item.name;
    if ("name" in item) result.name = masked(item.name);
    if ("display_name" in item) result.display_name = masked(item.display_name);
+   if ("title" in item) result.title = masked(item.title);
   }
   // A specific site can disclose sensitive context even without a filename.
   // Retain the generic Website/Telegram distinction in privacy modes.
-  if (queue && (hideNames || hideNsfw) && "source_host" in item) result.source_host = null;
+  if ("source_host" in item) result.source_host = null;
+  if ("host" in item) result.host = null;
   if (hideNsfw) {
    if (item.category === "nsfw") {
     if (queue) result._search_category = item.category;
@@ -88,25 +98,35 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
  if (endpoint === "/api/overview") {
   const stages = {};
   for (const [key, stage] of Object.entries(data.stages || {})) stages[key] = media(stage);
-  return {...data, active_job:media(data.active_job), stages,
+  const {hosts, circuits, ...visible} = data;
+  return {...visible, active_job:media(data.active_job), stages,
    ...(hideNsfw && data.active_category === "nsfw" ? {active_category:null} : {}),
    ...(hideNsfw && data.preflight?.kind === "nsfw_visual"
     ? {preflight:{kind:"visual_scan",samples:data.preflight.samples}} : {})};
  }
  if (endpoint === "/api/queue" || endpoint === "/api/history") {
-  return {...data, items:(data.items || []).map(item => media(item, endpoint === "/api/queue"))};
+  const {hosts, ...visible} = data;
+  return {...visible, items:(data.items || []).map(item => media(item, endpoint === "/api/queue"))};
  }
  if (endpoint === "/api/queue/inspect" || endpoint === "/api/queue/probe_url") {
   const result = media(data);
+  if (data.inspection && hideNames) {
+   const {chapters, subtitles} = data.inspection;
+   result.inspection = {...data.inspection,
+    ...(chapters && {chapters:{...chapters, op_ed_titles:(chapters.op_ed_titles || []).map(masked)}}),
+    ...(Array.isArray(subtitles) && {subtitles:subtitles.map(row => media(row))})};
+  }
   if (data.inspection && hideNsfw) {
    const cls = data.inspection.classification;
    const rec = data.inspection.recommendation;
-   result.inspection = {...data.inspection,
+   result.inspection = {...(result.inspection || data.inspection),
     ...(cls?.category === "nsfw" ? {classification:{...cls,category:null}} : {}),
     ...(rec && typeof rec === "object" ? {recommendation:{...rec,reason:dashboardPrivacyText(rec.reason,false,true),summary:dashboardPrivacyText(rec.summary,false,true)}} : {})};
   }
   return result;
  }
+ if (endpoint === "/api/ops/host_health") return hiddenHosts(data);
+ if (endpoint === "/api/ops" && data.host_health) return {...data, host_health:hiddenHosts(data.host_health)};
  if (endpoint === "/api/queue/enqueue") return media(data);
  if (endpoint === "/api/queue/bulk_remove" && hideNames && Array.isArray(data.sample_names)) {
   return {...data, sample_names:data.sample_names.map(n => masked(n))};
@@ -171,30 +191,46 @@ function extractTelegramInitData() {
  return "";
 }
 
-function syncTelegramTheme() {
+const TELEGRAM_THEME_PROPERTIES = [
+ "--bg", "--bg-elev", "--surface", "--surface-top", "--surface-2", "--surface-hover",
+ "--ink", "--ink-2", "--muted", "--accent", "--accent-ink", "--accent-dim", "--border",
+];
+
+function clearTelegramTheme(root = document.documentElement) {
+ for (const property of TELEGRAM_THEME_PROPERTIES) root.style?.removeProperty?.(property);
+}
+
+function syncTelegramTheme(applyScheme) {
  const wa = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
  if (!wa) return false;
  try { wa.ready?.(); wa.expand?.(); } catch (_) {}
+ const root = document.documentElement;
+ const color = value => typeof value === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : null;
+ const blend = (first, second, weight) => first && second
+  ? `color-mix(in srgb, ${first} ${weight}%, ${second})` : null;
  const apply = () => {
+  const height = Number(wa.viewportStableHeight);
+  if (Number.isFinite(height) && height > 0) root.style.setProperty("--tg-viewport-height", `${height}px`);
+  if (root.dataset.telegramTheme === "manual") return;
   const tp = wa.themeParams || {};
-  const root = document.documentElement;
   if (wa.colorScheme === "light" || wa.colorScheme === "dark") {
    root.dataset.theme = wa.colorScheme;
+   applyScheme?.(wa.colorScheme);
   }
+  clearTelegramTheme(root);
+  const bg = color(tp.bg_color);
+  const surface = color(tp.section_bg_color) || color(tp.secondary_bg_color) || bg;
+  const secondary = color(tp.secondary_bg_color);
+  const ink = color(tp.text_color), accent = color(tp.button_color);
   const map = {
-   "--bg": tp.bg_color,
-   "--surface": tp.secondary_bg_color || tp.section_bg_color,
-   "--text": tp.text_color,
-   "--muted": tp.hint_color,
-   "--accent": tp.button_color,
-   "--accent-text": tp.button_text_color,
+   "--bg": bg, "--bg-elev": surface, "--surface": surface,
+   "--surface-top": blend(ink, surface, 5), "--surface-2": secondary || blend(ink, surface, 7),
+   "--surface-hover": blend(ink, surface, 12), "--border": blend(ink, surface, 22),
+   "--ink": ink, "--ink-2": color(tp.subtitle_text_color) || blend(ink, surface, 85),
+   "--muted": color(tp.hint_color), "--accent": accent, "--accent-ink": color(tp.button_text_color),
+   "--accent-dim": blend(accent, "transparent", 14),
   };
-  for (const [k, v] of Object.entries(map)) {
-   if (typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v)) root.style.setProperty(k, v);
-  }
-  if (Number.isFinite(Number(wa.viewportStableHeight)) && Number(wa.viewportStableHeight) > 0) {
-   root.style.setProperty("--tg-viewport-height", `${Number(wa.viewportStableHeight)}px`);
-  }
+  for (const [property, value] of Object.entries(map)) if (value) root.style.setProperty(property, value);
  };
  apply();
  try {
@@ -204,4 +240,4 @@ function syncTelegramTheme() {
  return true;
 }
 
-export { VIEWS, GROUPS, PREVIEW_SOURCE_SETTINGS, PREVIEW_SOURCE_OPTIONS, S, DASHBOARD_PRIVACY_SETTINGS, DASHBOARD_PRIVACY, readDashboardPrivacy, setDashboardPrivacy, dashboardPrivacyText, dashboardPrivacyProjection, LIVE, initStorePrefs, extractTelegramInitData, syncTelegramTheme };
+export { VIEWS, GROUPS, PREVIEW_SOURCE_SETTINGS, PREVIEW_SOURCE_OPTIONS, S, DASHBOARD_PRIVACY_SETTINGS, DASHBOARD_PRIVACY, readDashboardPrivacy, setDashboardPrivacy, dashboardPrivacyText, dashboardPrivacyProjection, LIVE, initStorePrefs, extractTelegramInitData, syncTelegramTheme, clearTelegramTheme };

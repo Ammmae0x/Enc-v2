@@ -646,7 +646,7 @@ function renderQueue(d) {
    return;
   }
   const catalogKey = JSON.stringify(presets);
-  const key = JSON.stringify([catalogKey, list, movableStart, total, d.page ? d.revision : null]);
+  const key = JSON.stringify([catalogKey, list, movableStart, total]);
   applyQueueLayout(oldTable);
   const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
   const updateRowState = (state) => {
@@ -718,7 +718,7 @@ function renderQueue(d) {
   const rows = list.map(({ it, idx }) => {
    // Rebuild only when the actual controls or their identity/labels change.
    // Renumbering, read-only badges, or configuration metadata can update in place.
-   const rowKey = JSON.stringify([it.id, it.name, it.active, it.preset, d.page ? d.revision : null, it.id == null ? idx : null]);
+   const rowKey = JSON.stringify([it.id, it.name, it.active, it.preset, Boolean(d.page && (!it.active || it.stage === "paused")), it.id == null ? idx : null]);
    const retained = reusableRows?.get(rowKey);
    if (retained) {
     updateRowState(retained);

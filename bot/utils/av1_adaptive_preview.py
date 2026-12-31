@@ -141,13 +141,23 @@ def _extract_argv(source, output, pix_fmt, start, *, prefiltered=False):
                    "-threads", "2", str(output)]
 
 
+def _unique_probe_object(pairs):
+    """Reject duplicate ffprobe JSON evidence rather than keeping its last value."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Ambiguous ffprobe evidence")
+        obj[key] = value
+    return obj
+
+
 def _packet_window_bytes(stdout, offset, fps, cadence_rate=None):
     """Verify packet proxy coverage; packet bytes do not measure quality."""
     rate = sample_cadence(fps, cadence_rate)
     if rate is None:
         raise ValueError("Unsupported packet proxy cadence")
     num, den = rate
-    rows = json.loads(stdout)["packets"]
+    rows = json.loads(stdout, object_pairs_hook=_unique_probe_object)["packets"]
     if not isinstance(rows, list) or not 0 < len(rows) <= 2048:
         raise ValueError("Packet proxy exceeded bound")
     selected = []
@@ -308,7 +318,7 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
     ])
     stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
     try:
-        payload = json.loads(stdout)
+        payload = json.loads(stdout, object_pairs_hook=_unique_probe_object)
         streams = payload["streams"]
         if len(streams) != 1:
             raise ValueError("Missing primary video")

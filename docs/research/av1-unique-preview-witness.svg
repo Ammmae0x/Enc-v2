@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
+<title id="title">Reject contradictory ffprobe preview evidence</title><desc id="desc">Seven controlled cases. Four ambiguous frame or stream witnesses previously parsed as valid, now rejected. Three ambiguous packet proxy cases now keep the original sampling order.</desc>
+<rect width="1100" height="620" fill="#f4f7fb"/>
+<g font-family="system-ui,Segoe UI,Arial,sans-serif" fill="#142138">
+<text x="32" y="44" font-size="29" font-weight="750">FFprobe evidence: conflicting fields must not win</text>
+<text x="32" y="75" font-size="16" fill="#475569">Controlled malformed-output reproduction · AV1 report-only preview · no production media</text>
+<rect x="32" y="96" width="1036" height="98" rx="10" fill="#fff"/>
+<text x="48" y="124" font-size="15" font-weight="700" fill="#475569">EXAMPLE: FIRST DECODED FRAME CONTAINS TWO TIMESTAMPS</text>
+<rect x="48" y="139" width="1004" height="39" rx="6" fill="#e9eff6"/>
+<text x="65" y="164" font-family="monospace" font-size="17">{ "best_effort_timestamp_time": <tspan fill="#b45309">"3"</tspan>, "best_effort_timestamp_time": <tspan fill="#08796d">"0"</tspan> }</text>
+<rect x="32" y="216" width="504" height="104" rx="10" fill="#fff4e8"/>
+<text x="49" y="243" font-size="15" font-weight="700" fill="#9a4610">BEFORE · DEFAULT JSON DECODER</text>
+<text x="49" y="274" font-size="22" font-weight="750" fill="#9a4610">Last value overwrites conflict</text>
+<text x="49" y="299" font-size="15" fill="#6f4b2b">7/7 malformed cases parsed successfully</text>
+<rect x="554" y="216" width="514" height="104" rx="10" fill="#e9f9f2"/>
+<text x="571" y="243" font-size="15" font-weight="700" fill="#08796d">AFTER · STRICT OBJECT PAIRS</text>
+<text x="571" y="274" font-size="22" font-weight="750" fill="#08796d">Ambiguous record rejected</text>
+<text x="571" y="299" font-size="15" fill="#166534">7/7 controlled faults handled; valid evidence unchanged</text>
+<rect x="32" y="341" width="1036" height="212" rx="11" fill="#fff"/>
+<text x="50" y="371" font-size="19" font-weight="750">What changes in each path?</text>
+<line x1="550" y1="385" x2="550" y2="535" stroke="#dbe4ef" stroke-width="2"/>
+<text x="50" y="405" font-size="16" font-weight="700">4 frame/stream witness faults</text>
+<text x="50" y="432" font-size="14" fill="#475569">Duplicate timestamp · width · frame list · stream list</text>
+<text x="50" y="465" font-size="18" font-weight="700" fill="#08796d">No valid sample witness</text>
+<text x="50" y="493" font-size="14" fill="#475569">Verified stage must not continue with ambiguous PTS.</text>
+<text x="50" y="519" font-size="14" fill="#475569">Direct path may take existing safe extraction fallback.</text>
+<text x="571" y="405" font-size="16" font-weight="700">3 packet-proxy faults</text>
+<text x="571" y="432" font-size="14" fill="#475569">Duplicate packet PTS · size · packet list</text>
+<text x="571" y="465" font-size="18" font-weight="700" fill="#08796d">Keep original offsets</text>
+<text x="571" y="493" font-size="14" fill="#475569">Optional proxy cannot reorder samples from bad evidence.</text>
+<text x="571" y="519" font-size="14" fill="#475569">All downstream sample and fidelity gates stay unchanged.</text>
+<text x="32" y="588" font-size="14" font-weight="650" fill="#475569">Reproduced with injected local outputs. Not an observed production incident; no thresholds or codec settings changed.</text>
+</g></svg>

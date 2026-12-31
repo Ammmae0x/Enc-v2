@@ -1,0 +1,7 @@
+{"quality_first": false, "fault": null, "status": "rejected", "reason": "sample_speed", "scout": 0, "full": 0, "windows": 1, "net": null, "clean": true}
+{"quality_first": true, "fault": null, "status": "quality_size_sample_evidence", "reason": "quality_size_sample_only", "scout": 3, "full": 3, "windows": 3, "net": -15.001177989999633, "clean": true}
+{"quality_first": true, "fault": "size", "status": "rejected", "reason": "sample_size", "scout": 0, "full": 0, "windows": 1, "net": null, "clean": true}
+{"quality_first": true, "fault": "psnr", "status": "rejected", "reason": "local_psnr", "scout": 1, "full": 0, "windows": 1, "net": null, "clean": true}
+{"quality_first": true, "fault": "full", "status": "rejected", "reason": "local_full_quality", "scout": 1, "full": 1, "windows": 1, "net": null, "clean": true}
+{"quality_first": true, "fault": "metrics", "status": "inconclusive", "reason": "full_quality_unavailable", "scout": 1, "full": 1, "windows": 1, "net": null, "clean": true}
+{"quality_first": true, "fault": "memory", "status": "inconclusive", "reason": "memory_headroom", "scout": 0, "full": 0, "windows": 0, "net": null, "clean": true}

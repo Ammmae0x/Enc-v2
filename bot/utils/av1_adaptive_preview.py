@@ -1,7 +1,7 @@
 """Report-only, bounded per-source AV1 preview.
 
 Do not use its result as an encoder selection or a production quality guarantee.
-The preview stops at the first definite size/speed/PSNR rejection; a successful
+The default preview stops at the first definite size/speed/PSNR rejection; a successful
 scout still needs independent full fidelity evidence.
 """
 from __future__ import annotations
@@ -476,12 +476,17 @@ def _source_identity(path):
 
 
 async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profile=None, on_status=None,
-                                   full=False, reference_crf=26):
+                                   full=False, reference_crf=26, quality_first=False):
     """Test three 4s local samples; reject early, never activate a codec.
 
     The default fixed x265 CRF26 reference remains unchanged. CRF28 is an
     explicit alternate measured native HEVC8 reference, not live settings.
+    Quality-first is a separate full report: speed is a measured tradeoff,
+    while size, local fidelity, deadlines and memory safety remain mandatory.
     """
+    quality_first = quality_first is True
+    if quality_first:
+        full = True
     from bot.utils.media_timing import visual_track_seek_window
     from bot.utils.av1_probe_admission import prepare_av1_optional_probe
     from bot.utils.sample_utils import get_media_tool_semaphore
@@ -516,7 +521,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     def result(status, reason):
         return {"status": status, "reason": reason, "recipe": recipe,
                 "findings": findings, "probe_wall_seconds": time.monotonic() - started,
-                "packet_ordered": packet_ordered, "full": bool(full)}
+                "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first}
 
     def net_projection(duration):
         # The minimum observed saving cannot rise as more samples arrive;
@@ -526,6 +531,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                 / _SAMPLE_SECONDS * duration - (time.monotonic() - started))
 
     def unprofitable(duration):
+        if quality_first:
+            return None  # Time is reported, not the quality-size decision gate.
         projected = net_projection(duration)
         if projected > 0:
             return None
@@ -771,7 +778,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                     findings.append(row)
                     if cand_size > ref_size:
                         return result("rejected", "sample_size")
-                    if cand_time >= ref_time:
+                    if not quality_first and cand_time >= ref_time:
                         return result("rejected", "sample_speed")
                     if rejected := unprofitable(duration):
                         return rejected
@@ -836,8 +843,15 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         # Positive sampled results cannot establish full-video fidelity. Also charge
         # all disposable probe time, including extraction, metadata and scout.
         conservative = net_projection(duration)
-        report = result(("full_sample_evidence" if full else "full_evidence_required") if conservative > 0 else "rejected",
-                        ("sample_only" if full else "not_admitted") if conservative > 0 else "probe_overhead")
+        if quality_first:
+            # Distinct report status must never be mistaken for speed-qualified
+            # evidence by a caller. All three full fidelity gates passed.
+            report = result("quality_size_sample_evidence", "quality_size_sample_only")
+        else:
+            report = result(("full_sample_evidence" if full else "full_evidence_required")
+                            if conservative > 0 else "rejected",
+                            ("sample_only" if full else "not_admitted")
+                            if conservative > 0 else "probe_overhead")
         report["observed_projected_net_saving_seconds"] = conservative
         return report
     except ProbeHeadroomError:
@@ -863,6 +877,7 @@ def format_av1_adaptive_preview(report):
         "inconclusive": "Preview inconclusive",
         "full_evidence_required": "More fidelity evidence required",
         "full_sample_evidence": "Sample fidelity passed; not admitted",
+        "quality_size_sample_evidence": "Sample quality and size passed; not admitted",
     }
     reasons = {
         "local_file_required": "A local video is required.",
@@ -882,6 +897,7 @@ def format_av1_adaptive_preview(report):
         "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
         "full_quality_unavailable": "Full sampled metrics were unavailable, incomplete or exceeded a resource limit.",
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
+        "quality_size_sample_only": "All tested windows passed the full quality and size gates. The full video remains unverified.",
         "probe_overhead": "The projected speed advantage does not repay the probe cost.",
         "not_admitted": "The quick scout did not reject; full aligned quality evidence is still required.",
         "memory_headroom": "Memory headroom was insufficient or unknown; optional preview stopped safely.",
@@ -893,6 +909,8 @@ def format_av1_adaptive_preview(report):
         f"<b>{statuses.get(report.get('status'), 'Preview inconclusive')}</b>",
         reasons.get(report.get("reason"), "No verified decision."),
     ]
+    if report.get("quality_first"):
+        lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
     recipe = report.get("recipe")
     if recipe:
         trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"

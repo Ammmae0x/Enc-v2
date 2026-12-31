@@ -197,6 +197,7 @@ def _crftest_template_id(template: str) -> str:
 def _parse_adaptive_preview_options(tokens):
     """Only explicit leading preview options; never read or update the preset."""
     full = False
+    quality_first = False
     reference = 26
     seen = set()
     pos = list(tokens)
@@ -204,16 +205,18 @@ def _parse_adaptive_preview_options(tokens):
         flag = pos.pop(0)
         if flag == "--":
             break
-        if flag in seen or flag not in ("--full", "--reference"):
+        if flag in seen or flag not in ("--full", "--reference", "--quality-first"):
             raise ValueError("Invalid adaptive preview option")
         seen.add(flag)
         if flag == "--full":
             full = True
+        elif flag == "--quality-first":
+            quality_first = full = True
         else:
             if not pos or pos[0] not in ("26", "28"):
                 raise ValueError("Choose reference CRF26 or CRF28")
             reference = int(pos.pop(0))
-    return full, reference, pos
+    return full, reference, quality_first, pos
 
 
 async def crftest_cmd(event, args, client):
@@ -222,7 +225,7 @@ async def crftest_cmd(event, args, client):
     Flags / Arguments:
       [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
-      adaptive [--full] [--reference 26|28] [local path]  Report-only AV1 scout; CRF28 native HEVC8 only
+      adaptive [--full|--quality-first] [--reference 26|28] [local path]  Report-only AV1 scout; CRF28 native HEVC8 only
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder speed temporarily
@@ -246,9 +249,9 @@ async def crftest_cmd(event, args, client):
 
         try:
             tokens = shlex.split(preview_tokens[1]) if len(preview_tokens) > 1 else []
-            full, reference_crf, pos = _parse_adaptive_preview_options(tokens)
+            full, reference_crf, quality_first, pos = _parse_adaptive_preview_options(tokens)
         except ValueError:
-            return await facade.reply_message(event, "`Invalid adaptive preview argument. Use --full and/or --reference 26|28.`")
+            return await facade.reply_message(event, "`Invalid adaptive preview argument. Use --full or --quality-first, and/or --reference 26|28.`")
         work_dir = facade.os.path.join("temp", f"av1prev_{facade.uuid.uuid4().hex[:10]}")
         download_obj = None
         status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing report-only AV1 adaptive preview…`")
@@ -264,6 +267,7 @@ async def crftest_cmd(event, args, client):
 
             report = await run_av1_adaptive_preview(
                 src, work_dir, on_status=_adaptive_status, full=full, reference_crf=reference_crf,
+                quality_first=quality_first,
             )
             await facade.edit_message(
                 status_msg,

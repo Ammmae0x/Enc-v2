@@ -300,8 +300,9 @@ def _quality_first_native480_retry_crf(recipe, expected_shape):
 
 
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
+    # Quality-first native720 must retain a decoded original lossless stage.
     # Existing staged-vs-direct parity was measured against CRF26 only.
-    if recipe.get("reference_crf", 26) != 26:
+    if recipe.get("quality_first_native720") is True or recipe.get("reference_crf", 26) != 26:
         return False
     fmt = profile.get("format")
     native720_hevc8 = (
@@ -347,6 +348,24 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
             and (not full or (profile.get("vcodec") == "hevc" and profile.get("pix_fmt") == "yuv420p10le")
                  or verified_long_h264 or native720_hevc8)
             and direct_source_shape(profile, recipe["fps"]))
+
+
+def _quality_first_native720_proposal(profile, recipe, duration, video_start):
+    """Only propose the measured bounded native720 BT.709/Q26 research path."""
+    if ((profile.get("width"), profile.get("height")) != (1280, 720)
+            or profile.get("vcodec") != "hevc" or profile.get("pix_fmt") != "yuv420p"
+            or recipe.get("reference_crf", 26) != 26
+            or not _direct_preview_source(profile, recipe, video_start, duration, full=True)):
+        return recipe
+    stream = profile["video_streams"][0]
+    # The independent holdout was explicitly tagged SDR BT.709. Do not extend
+    # this proposal to unknown/partial color tags or other reference recipes.
+    if tuple(stream.get(k) for k in ("color_space", "color_transfer", "color_primaries")) != ("bt709",) * 3:
+        return recipe
+    # No selection or persistence. Every sampled size, filtered and original
+    # fidelity gate (including banding), deadline and memory check still applies.
+    return dict(recipe, av1_crf=35, av1_preset=5, av1_tune=1, av1_qpc=3,
+                quality_first_native720=True)
 
 
 def _encode_argv(source, output, recipe, *, av1, window_offset=None):
@@ -480,7 +499,8 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
 
 
 async def _full_quality_window(source, reference, candidate, scratch, recipe, runner, *, window_offset=None):
-    require_original = recipe.get("quality_first_native480") is True
+    require_original = (recipe.get("quality_first_native480") is True
+                        or recipe.get("quality_first_native720") is True)
     stage_identity = None
     if require_original:
         if recipe["prefiltered"] or window_offset is not None:
@@ -509,8 +529,8 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
                                    banding=original_detail)
 
     fidelity = await compare()
-    # The exact native480 P5 quality-first route has unfiltered lossless
-    # 4s stages. Measure the scaled decoded original as a second strict
+    # The exact native480/native720 P5 quality-first routes have unfiltered
+    # lossless 4s stages. Measure the scaled decoded original as a second strict
     # target. Never let it waive the existing common-filter fidelity gate.
     if fidelity["status"] != "full_sample_passed" or not require_original:
         return fidelity
@@ -646,6 +666,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
             recipe = None
             return result("inconclusive", "reference_scope")
         recipe = dict(recipe, reference_crf=reference_crf)
+        if quality_first:
+            recipe = _quality_first_native720_proposal(profile, recipe, duration, video_start)
         offsets = preview_offsets(duration)
         if len(offsets) != 3:
             return result("inconclusive", "insufficient_sample_span")
@@ -999,6 +1021,8 @@ def format_av1_adaptive_preview(report):
         lines.append("Known display-color declarations must survive staging and both encodes; unknown source tags remain unverified.")
         if (report.get("recipe") or {}).get("quality_first_native480") is True:
             lines.append("Native 480p trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
+        elif (report.get("recipe") or {}).get("quality_first_native720") is True:
+            lines.append("Native 720p BT.709 trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
         else:
             lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
     recipe = report.get("recipe")

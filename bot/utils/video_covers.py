@@ -153,7 +153,11 @@ def _compose_grid(frames, output):
     canvas_size = tuple(size * _GRID_SIDE + _GUTTER * (_GRID_SIDE + 1) for size in (width, height))
     with Image.new("RGB", canvas_size, "#10151e") as canvas:
         draw = ImageDraw.Draw(canvas)
-        font = ImageFont.load_default(size=max(10, min(22, height // 13)))
+        try:
+            font = ImageFont.load_default(size=max(10, min(22, height // 13)))
+        except TypeError:  # Pillow 10.0 supplies only a fixed-size default font.
+            font = ImageFont.load_default()
+        _, _, _, label_bottom = font.getbbox("00:00")
         for index, (path, timestamp) in enumerate(frames):
             row, col = divmod(index, _GRID_SIDE)
             x, y = _GUTTER + col * (width + _GUTTER), _GUTTER + row * (height + _GUTTER)
@@ -163,7 +167,7 @@ def _compose_grid(frames, output):
             if width >= 96 and height >= 64:
                 minutes, seconds = divmod(int(timestamp), 60)
                 label = f"{minutes // 60}:{minutes % 60:02}:{seconds:02}" if minutes >= 60 else f"{minutes:02}:{seconds:02}"
-                left, top = x + 7, y + height - font.size - 12
+                left, top = x + 7, y + height - label_bottom - 12
                 draw.rounded_rectangle((left, top, left + draw.textlength(label, font=font) + 12, y + height - 5),
                                        radius=4, fill="#10151e")
                 draw.text((left + 6, top + 1), label, font=font, fill="#e4edf8")

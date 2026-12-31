@@ -140,6 +140,24 @@ async def test_grid_4x4_skips_black_edges_and_uses_display_aspect(tmp_path, ffmp
     assert not list(tmp_path.glob(".cover-*"))
 
 
+def test_grid_timestamp_labels_work_with_pillow_fixed_size_font(tmp_path, monkeypatch):
+    from PIL import ImageFont
+
+    load_default = ImageFont.load_default
+
+    def fixed_size_font():
+        return load_default()
+
+    monkeypatch.setattr(ImageFont, "load_default", fixed_size_font)
+    frame = tmp_path / "frame.jpg"
+    cover = str(tmp_path / "grid.jpg")
+    with Image.new("RGB", (150, 100), "red") as image:
+        image.save(frame)
+    assert video_covers._compose_grid([(frame, 60 + i) for i in range(16)], cover) == cover
+    with Image.open(cover) as image:
+        assert image.size == (640, 440)
+
+
 async def test_grid_cleans_scratch_on_cancellation(tmp_path, monkeypatch):
     source = tmp_path / "source.mp4"
     source.touch()

@@ -281,7 +281,19 @@ def _quality_first_native480_proposal(profile, recipe, duration, video_start):
         return recipe
     # Lower speed preset is intentional. A full sampled quality/size verdict
     # is still mandatory, and other source families/recipes cannot inherit it.
-    return dict(recipe, av1_crf=32.5, av1_preset=5, av1_tune=1, av1_qpc=3)
+    return dict(recipe, av1_crf=32.5, av1_preset=5, av1_tune=1, av1_qpc=3,
+                quality_first_native480=True)
+
+
+def _quality_first_native480_retry_crf(recipe, expected_shape):
+    """One measured alternate after definite first-window size loss only."""
+    if (expected_shape != (854, 480) or recipe.get("quality_first_native480") is not True
+            or recipe.get("fps") != 24 or recipe.get("cadence_rate") is not None
+            or recipe.get("prefiltered") or recipe.get("av1_preset") != 5
+            or recipe.get("av1_crf") != 32.5 or recipe.get("av1_tune") != 1
+            or recipe.get("av1_qpc") != 3):
+        return None
+    return {26: 34, 28: 36.5}.get(recipe.get("reference_crf", 26))
 
 
 def _direct_preview_source(profile, recipe, video_start, duration, *, full=False):
@@ -771,10 +783,22 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                         if recipe.get("verified_h264_stage") and not measured_stage_metadata(
                                 cp, None, dims=expected_shape, codec="av1"):
                             return result("inconclusive", "stage_verification")
-                        # Only the first verified long portrait sample may retry
-                        # a measured higher-CRF recipe after a definite size loss.
-                        # Never combine fidelity rows from different recipes or
-                        # exclude the discarded encode from the elapsed probe cost.
+                        # First-window size loss is the only retry point. Never
+                        # combine fidelity rows from different recipes or exclude
+                        # the discarded encode from the elapsed probe cost.
+                        quality_retry = (_quality_first_native480_retry_crf(recipe, expected_shape)
+                                         if quality_first and full is True and index == 1
+                                         and size_retry is None and not findings and direct_offset is None
+                                         and cand_size > ref_size else None)
+                        if quality_retry is not None:
+                            size_retry = {"crf": recipe["av1_crf"], "replacement_crf": quality_retry,
+                                          "candidate_bytes": cand_size, "candidate_encode_seconds": cand_time}
+                            await file_io(cand.unlink)
+                            if not await source_unchanged():
+                                return source_changed_result()
+                            recipe = dict(recipe, av1_crf=quality_retry)
+                            continue
+                        # Preserve the separately measured existing portrait rule.
                         if (index == 1 and size_retry is None and full is True
                                 and expected_shape == (406, 720)
                                 and recipe.get("verified_h264_stage") is True
@@ -931,6 +955,7 @@ def format_av1_adaptive_preview(report):
     ]
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
+        lines.append("Both encoders are measured against the same filtered input; this is not unfiltered-source fidelity.")
     recipe = report.get("recipe")
     if recipe:
         trial = f"SVT P{int(recipe.get('av1_preset', 9))} CRF{float(recipe['av1_crf']):g}"
@@ -961,7 +986,8 @@ def format_av1_adaptive_preview(report):
             lines.append(
                 f"Window {int(row['offset'])}s: CRF{float(retry['crf']):g} exceeded reference by "
                 f"{failed_bytes - ref:+,} B ({failed_bytes:,} B); "
-                "one higher-CRF retry was tested and charged to the preview."
+                + (f"one higher-CRF {float(retry['replacement_crf']):g} retry was tested and charged to the preview."
+                 if "replacement_crf" in retry else "one higher-CRF retry was tested and charged to the preview.")
             )
         if ref > 0:
             delta = (cand / ref - 1) * 100

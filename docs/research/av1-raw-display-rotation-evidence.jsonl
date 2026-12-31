@@ -1,0 +1,26 @@
+{"version": "before", "case": "no_rotation", "raw_rotation": {}, "flat_rotation": 0, "floor_mib": 512, "error": null}
+{"version": "before", "case": "90", "raw_rotation": {"side_data_list": [{"rotation": 90}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "before", "case": "minus90", "raw_rotation": {"side_data_list": [{"rotation": -90}]}, "flat_rotation": -90, "floor_mib": 512, "error": null}
+{"version": "before", "case": "180", "raw_rotation": {"side_data_list": [{"rotation": 180}]}, "flat_rotation": 180, "floor_mib": 512, "error": null}
+{"version": "before", "case": "equivalent_tags", "raw_rotation": {"tags": {"rotate": "270"}, "side_data_list": [{"rotation": -90}]}, "flat_rotation": 270, "floor_mib": 512, "error": null}
+{"version": "before", "case": "zero_tag_matrix", "raw_rotation": {"tags": {"rotate": "0"}, "side_data_list": [{"rotation": 90}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "before", "case": "fractional_near_90", "raw_rotation": {"side_data_list": [{"rotation": 90.6}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "before", "case": "fractional_near_zero", "raw_rotation": {"tags": {"rotate": ".6"}}, "flat_rotation": 0, "floor_mib": 512, "error": null}
+{"version": "before", "case": "inf_tag", "raw_rotation": {"tags": {"rotate": "inf"}}, "flat_rotation": null, "floor_mib": null, "error": "OverflowError: cannot convert float infinity to integer"}
+{"version": "before", "case": "inf_side_data", "raw_rotation": {"side_data_list": [{"rotation": "-inf"}]}, "flat_rotation": null, "floor_mib": null, "error": "OverflowError: cannot convert float infinity to integer"}
+{"version": "before", "case": "conflicting_declarations", "raw_rotation": {"tags": {"rotate": "90"}, "side_data_list": [{"rotation": 180}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "before", "case": "unknown_tag", "raw_rotation": {"tags": {"rotate": "invalid"}}, "flat_rotation": 0, "floor_mib": 512, "error": null}
+{"version": "before", "case": "nan_side", "raw_rotation": {"side_data_list": [{"rotation": "nan"}]}, "flat_rotation": 0, "floor_mib": 512, "error": null}
+{"version": "after", "case": "no_rotation", "raw_rotation": {}, "flat_rotation": 0, "floor_mib": 512, "error": null}
+{"version": "after", "case": "90", "raw_rotation": {"side_data_list": [{"rotation": 90}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "after", "case": "minus90", "raw_rotation": {"side_data_list": [{"rotation": -90}]}, "flat_rotation": -90, "floor_mib": 512, "error": null}
+{"version": "after", "case": "180", "raw_rotation": {"side_data_list": [{"rotation": 180}]}, "flat_rotation": 180, "floor_mib": 512, "error": null}
+{"version": "after", "case": "equivalent_tags", "raw_rotation": {"tags": {"rotate": "270"}, "side_data_list": [{"rotation": -90}]}, "flat_rotation": 270, "floor_mib": 512, "error": null}
+{"version": "after", "case": "zero_tag_matrix", "raw_rotation": {"tags": {"rotate": "0"}, "side_data_list": [{"rotation": 90}]}, "flat_rotation": 90, "floor_mib": 512, "error": null}
+{"version": "after", "case": "fractional_near_90", "raw_rotation": {"side_data_list": [{"rotation": 90.6}]}, "flat_rotation": 90, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "fractional_near_zero", "raw_rotation": {"tags": {"rotate": ".6"}}, "flat_rotation": 0, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "inf_tag", "raw_rotation": {"tags": {"rotate": "inf"}}, "flat_rotation": 0, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "inf_side_data", "raw_rotation": {"side_data_list": [{"rotation": "-inf"}]}, "flat_rotation": 0, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "conflicting_declarations", "raw_rotation": {"tags": {"rotate": "90"}, "side_data_list": [{"rotation": 180}]}, "flat_rotation": 90, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "unknown_tag", "raw_rotation": {"tags": {"rotate": "invalid"}}, "flat_rotation": 0, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}
+{"version": "after", "case": "nan_side", "raw_rotation": {"side_data_list": [{"rotation": "nan"}]}, "flat_rotation": 0, "floor_mib": null, "error": "RuntimeError: AV1 sample skipped: unverified display transform"}

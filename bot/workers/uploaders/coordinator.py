@@ -616,7 +616,6 @@ async def _upload_telegram(
 
             uploaded_msgs: list[Any] = []
             prev_up = None
-            prev_id = None
             total_parts = len(parts)
             checkpoint = delivery_receipts.split_checkpoint(chat_id) if delivery_receipts is not None else None
             if checkpoint:
@@ -632,8 +631,16 @@ async def _upload_telegram(
             html_override = _is_html_parse_mode(caption_parse_mode)
             for idx, part_path in enumerate(parts, start=1):
                 if idx in completed_parts:
-                    prev_id = completed_parts[idx]
                     prev_up = None
+                    mid = completed_parts[idx]
+                    try:
+                        recovered = await pyro.get_messages(chat_id, mid)
+                    except Exception:
+                        LOGS.debug("[coordinator] Could not resolve earlier split part reply")
+                    else:
+                        if getattr(recovered, "id", None) == mid and not getattr(recovered, "empty", False):
+                            prev_up = recovered
+                            uploaded_msgs.append(recovered)
                     LOGS.info(
                         f"[coordinator] Skipping already-uploaded split part {idx}/{total_parts} (resume)"
                     )
@@ -663,11 +670,6 @@ async def _upload_telegram(
                 upload.content_category = content_category
                 await publish_dashboard_slot(upload, part_path)
                 upload.part_label = f"Part {idx}/{total_parts}"
-                if prev_up is None and prev_id is not None:
-                    try:
-                        prev_up = await pyro.get_messages(chat_id, prev_id)
-                    except Exception:
-                        LOGS.debug("[coordinator] Could not resolve earlier split part reply")
                 part_reply_target = (
                     prev_up
                     if (prev_up is not None and (hasattr(prev_up, "reply_video") or hasattr(prev_up, "reply_document")))
@@ -711,7 +713,6 @@ async def _upload_telegram(
                     return UploadResult(destination="telegram", success=False, state="FAILED", receipt_unconfirmed=True)
                 uploaded_msgs.append(up)
                 prev_up = up
-                prev_id = mid
             cleanup_split = True
             return UploadResult(
                 destination="telegram",

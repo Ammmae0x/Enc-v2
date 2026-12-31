@@ -84,10 +84,12 @@ def parse_full_scout_stats(text, fps, *, banding=False):
             if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
                 raise ValueError("Unqualified full fidelity metric")
             # This graph uses the pinned clipped libvmaf v0.6.1 model and bounded
-            # 10-bit pixel planes. Reject finite but impossible scores rather
+            # 10-bit pixel planes. libvmaf caps 10-bit PSNR at 72 dB;
+            # float_ssim is dimensionless (not dB). Reject impossible values rather
             # than letting them manufacture a quality gain or loss.
             if ((key == "vmaf" and not 0 <= value <= 100)
-                    or (key.startswith("psnr_") and value < 0)):
+                    or (key == "float_ssim" and not -1 <= value <= 1)
+                    or (key.startswith("psnr_") and not 0 <= value <= 72)):
                 raise ValueError("Unqualified full fidelity metric")
             row[key] = value
         if banding:

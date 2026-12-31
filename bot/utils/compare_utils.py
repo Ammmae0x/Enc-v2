@@ -370,13 +370,11 @@ def build_metrics_argv(
         enc_width=enc_width,
         enc_height=enc_height,
         use_vmaf=use_vmaf,
-        vmaf_threads=vmaf_threads,
+        vmaf_threads=vmaf_threads if vmaf_threads is not None else 1,
         src_meta=src_meta,
         enc_meta=enc_meta,
     )
-    from .os_utils import _helper_ffmpeg_threads
-
-    ht = str(_helper_ffmpeg_threads())
+    ht = "1"
     argv: list[str] = ["ffmpeg", "-hide_banner", "-nostats"]
     enc_start_s = start_s if enc_start_s is None else enc_start_s
     if is_http_url(enc_path):
@@ -401,9 +399,9 @@ async def _extract_single_frame_png(
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if is_http_url(video_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    from .os_utils import _helper_ffmpeg_threads, _wrap_helper_ffmpeg_priority
+    from .os_utils import _wrap_helper_ffmpeg_priority
 
-    threads = str(_helper_ffmpeg_threads())
+    threads = "1"
     argv.extend([
         "-threads", threads, "-filter_threads", threads,
         "-ss", f"{max(0.0, float(ts_sec)):.3f}",
@@ -415,7 +413,7 @@ async def _extract_single_frame_png(
     ])
     if vf:
         argv.extend(["-vf", vf])
-    argv.append(out_png)
+    argv.extend(["-pix_fmt", "rgb24", out_png])
     rc, _, _ = await run_subprocess_exec(_wrap_helper_ffmpeg_priority(argv), timeout=timeout)
     return rc == 0 and await file_io(os.path.isfile, out_png) and await file_io(os.path.getsize, out_png) > 0
 
@@ -612,14 +610,23 @@ def render_compare_png(
         if s_sz > 0 and e_sz > 0:
             saved_pct = (1.0 - (e_sz / float(s_sz))) * 100.0
             delta_txt = f" ({saved_pct:+.1f}% saved)"
-        s_short = str(src_name or "Source")[:34]
-        e_short = str(enc_name or "Encoded")[:34]
+        s_codec = str((src_meta or {}).get("vcodec") or "unknown")[:12].upper()
+        e_codec = str((enc_meta or {}).get("vcodec") or "unknown")[:12].upper()
+        s_rate = float((src_meta or {}).get("bitrate_bps") or 0) / 1000
+        e_rate = float((enc_meta or {}).get("bitrate_bps") or 0) / 1000
+        rate_delta = f" ({100 * (e_rate / s_rate - 1):+.1f}%)" if s_rate and e_rate else ""
+        s_short = str(src_name or "Source")[:22]
+        e_short = str(enc_name or "Encoded")[:22]
         info_line = (
-            f"SRC: {s_short} [{s_res}, {hbs(s_sz) if s_sz else '-'}]   →   "
-            f"ENC: {e_short} [{e_res}, {hbs(e_sz) if e_sz else '-'}]{delta_txt}"
+            f"Original · {s_short} [{s_codec} {s_res}, {hbs(s_sz) if s_sz else '-'}]   →   "
+            f"Encoded · {e_short} [{e_codec} {e_res}, {hbs(e_sz) if e_sz else '-'}]{delta_txt}"
         )
         draw.text((pad + 2, 44), info_line, font=sub_font, fill=(168, 180, 204, 255))
 
+        draw.text(
+            (pad + 2, 65), f"Bitrate {s_rate:.0f} → {e_rate:.0f} kb/s{rate_delta}",
+            font=sub_font, fill=(168, 180, 204, 255),
+        )
         ssim_v = metrics.get("ssim")
         psnr_v = metrics.get("psnr")
         vmaf_v = metrics.get("vmaf")
@@ -631,7 +638,7 @@ def render_compare_png(
         if vmaf_v is not None:
             metric_parts.append(f"VMAF: {vmaf_v:.2f}")
         metric_parts.append(f"Verdict: {verdict}")
-        draw.text((pad + 2, 74), "   |   ".join(metric_parts), font=metric_font, fill=(116, 226, 178, 255))
+        draw.text((pad + 2, 88), "   |   ".join(metric_parts), font=metric_font, fill=(116, 226, 178, 255))
 
         # Render 2x2 grid rows
         for row_idx, ((ts, pct, sp, ep), region_mode) in enumerate(row_specs):
@@ -767,6 +774,9 @@ async def run_quality_comparison(
     clip_seconds: float = DEFAULT_CLIP_SECONDS,
     on_status: Callable[[str], Any] | None = None,
     timeout_per_clip: float = 180.0,
+    source_trim: float = 0,
+    measure: bool = True,
+    existing_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run 3x 4s objective comparison (SSIM/PSNR/+libvmaf) and render 2x2 1:1 crop PNG.
 
@@ -784,12 +794,17 @@ async def run_quality_comparison(
 
         src_offset, src_dur = _visual_sampling_interval(src_meta)
         enc_offset, enc_dur = _visual_sampling_interval(enc_meta)
+        if source_trim > src_offset:
+            src_dur = max(0, src_dur - (source_trim - src_offset))
+            src_offset = source_trim
+            if src_dur <= 0:
+                raise ValueError("No source picture remains after the comparison offset.")
         eff_dur = min(src_dur, enc_dur) if (src_dur > 0 and enc_dur > 0) else max(src_dur, enc_dur)
         if eff_dur <= 0.0:
             raise ValueError("Could not determine video duration for comparison.")
 
         windows = compute_compare_timestamps(eff_dur, clip_seconds=clip_seconds)
-        use_vmaf = await check_libvmaf_available()
+        use_vmaf = measure and await check_libvmaf_available()
 
         src_w = int(src_meta.get("width") or 0)
         src_h = int(src_meta.get("height") or 0)
@@ -814,32 +829,8 @@ async def run_quality_comparison(
                     if hasattr(res, "__await__"):
                         await res
 
-                argv = build_metrics_argv(
-                    src_path,
-                    enc_path,
-                    start_s=src_offset + start_s,
-                    enc_start_s=enc_offset + start_s,
-                    clip_s=dur_s,
-                    src_width=src_w,
-                    src_height=src_h,
-                    enc_width=enc_w,
-                    enc_height=enc_h,
-                    use_vmaf=use_vmaf,
-                    src_meta=src_meta,
-                    enc_meta=enc_meta,
-                )
-                rc, _, stderr_txt = await run_subprocess_exec(
-                    apply_ffmpeg_nice_args(argv),
-                    timeout=timeout_per_clip,
-                    max_stderr=131_072,
-                )
-
-                # If libvmaf failed (e.g. missing model file), gracefully retry clip with SSIM + PSNR only
-                if use_vmaf and (rc != 0 or parse_ssim_stderr(stderr_txt) is None):
-                    LOGS.debug(f"[compare] libvmaf pass failed (rc={rc}); falling back to SSIM+PSNR.")
-                    vmaf_err_txt = stderr_txt
-                    use_vmaf = False
-                    fb_argv = build_metrics_argv(
+                if measure:
+                    argv = build_metrics_argv(
                         src_path,
                         enc_path,
                         start_s=src_offset + start_s,
@@ -849,37 +840,62 @@ async def run_quality_comparison(
                         src_height=src_h,
                         enc_width=enc_w,
                         enc_height=enc_h,
-                        use_vmaf=False,
+                        use_vmaf=use_vmaf,
                         src_meta=src_meta,
                         enc_meta=enc_meta,
                     )
                     rc, _, stderr_txt = await run_subprocess_exec(
-                        apply_ffmpeg_nice_args(fb_argv),
+                        apply_ffmpeg_nice_args(argv),
                         timeout=timeout_per_clip,
                         max_stderr=131_072,
                     )
-                    if _is_permanent_libvmaf_error(vmaf_err_txt):
-                        global _LIBVMAF_AVAILABLE
-                        _LIBVMAF_AVAILABLE = False
 
-                if rc != 0:
-                    raise RuntimeError(
-                        f"FFmpeg comparison failed at {pct}% (rc={rc}): {(stderr_txt or '').strip()[-260:]}"
+                    # If libvmaf failed (e.g. missing model file), gracefully retry clip with SSIM + PSNR only
+                    if use_vmaf and (rc != 0 or parse_ssim_stderr(stderr_txt) is None):
+                        LOGS.debug(f"[compare] libvmaf pass failed (rc={rc}); falling back to SSIM+PSNR.")
+                        vmaf_err_txt = stderr_txt
+                        use_vmaf = False
+                        fb_argv = build_metrics_argv(
+                            src_path,
+                            enc_path,
+                            start_s=src_offset + start_s,
+                            enc_start_s=enc_offset + start_s,
+                            clip_s=dur_s,
+                            src_width=src_w,
+                            src_height=src_h,
+                            enc_width=enc_w,
+                            enc_height=enc_h,
+                            use_vmaf=False,
+                            src_meta=src_meta,
+                            enc_meta=enc_meta,
+                        )
+                        rc, _, stderr_txt = await run_subprocess_exec(
+                            apply_ffmpeg_nice_args(fb_argv),
+                            timeout=timeout_per_clip,
+                            max_stderr=131_072,
+                        )
+                        if _is_permanent_libvmaf_error(vmaf_err_txt):
+                            global _LIBVMAF_AVAILABLE
+                            _LIBVMAF_AVAILABLE = False
+
+                    if rc != 0:
+                        raise RuntimeError(
+                            f"FFmpeg comparison failed at {pct}% (rc={rc})."
+                        )
+
+                    ssim_val = parse_ssim_stderr(stderr_txt)
+                    psnr_val = parse_psnr_stderr(stderr_txt)
+                    vmaf_val = parse_vmaf_stderr(stderr_txt) if use_vmaf else None
+                    clip_results.append(
+                        {
+                            "pct": pct,
+                            "start_s": round(src_offset + start_s, 3),
+                            "duration_s": dur_s,
+                            "ssim": ssim_val,
+                            "psnr": psnr_val,
+                            "vmaf": vmaf_val,
+                        }
                     )
-
-                ssim_val = parse_ssim_stderr(stderr_txt)
-                psnr_val = parse_psnr_stderr(stderr_txt)
-                vmaf_val = parse_vmaf_stderr(stderr_txt) if use_vmaf else None
-                clip_results.append(
-                    {
-                        "pct": pct,
-                        "start_s": round(src_offset + start_s, 3),
-                        "duration_s": dur_s,
-                        "ssim": ssim_val,
-                        "psnr": psnr_val,
-                        "vmaf": vmaf_val,
-                    }
-                )
 
                 # Extract aligned midpoint frame PNGs only for visual grid endpoints
                 # (render_compare_png displays at most 2 frames: first & last; middle is only
@@ -913,8 +929,8 @@ async def run_quality_comparison(
         psnr_vals = [c["psnr"] for c in clip_results if c["psnr"] is not None]
         vmaf_vals = [c["vmaf"] for c in clip_results if c["vmaf"] is not None]
 
-        avg_ssim = _mean_finite(ssim_vals)
-        avg_psnr = _mean_finite(psnr_vals)
+        avg_ssim = _mean_finite(ssim_vals) if measure else (existing_metrics or {}).get("ssim")
+        avg_psnr = _mean_finite(psnr_vals) if measure else (existing_metrics or {}).get("psnr")
         avg_vmaf = _mean_finite(vmaf_vals)
         verdict = quality_verdict_label(ssim=avg_ssim, psnr=avg_psnr, vmaf=avg_vmaf)
 

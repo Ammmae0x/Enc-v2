@@ -65,4 +65,4 @@
 <text x="745" y="634" class="value">+0.402 / -0.101</text>
 <text x="1002" y="634" class="value" style="fill:#087a4e">+0.000000</text>
 <text x="1260" y="634" class="value">40.11s</text>
-<text x="36" y="734" class="small">Pass requires size ≤ reference, exact cadence/colour, zero weak and negative local windows, no FR CAMBI increase, encode &lt; 90 s. Synthetic samples only.</text></svg>
+<text x="36" y="734" class="small">Pass requires size ≤ reference, exact cadence/colour, zero weak and negative local windows, no FR CAMBI increase, encode &lt; 90 s study target (Q26 code cap 120 s). Synthetic samples only.</text></svg>

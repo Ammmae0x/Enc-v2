@@ -29,6 +29,7 @@ TOGGLES = [
     "auto_quality_check",
     "auto_quality_retry",
     "auto_visual_diff",
+    "auto_compare_sheet",
     "visual_diff_log_channel",
     "queue_dedup_enabled",
     "series_grouping_enabled",
@@ -69,9 +70,12 @@ ENUMS = {
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
     "hd_photo_mode": ("off", "hd", "document"),
     "video_cover_grid_layout": ("4x4", "3x3", "2x2"),
-    "size_guard_policy": ("legacy", "keep_encoded", "prefer_smaller_remux", "warn_only"),
+    "size_guard_policy": ("legacy", "keep_encoded", "prefer_smaller_remux", "warn_only", "upload_original"),
     "video_cover_mode": ("smart_frame", "source", "grid_4x4", "custom"),
     "visual_restore": ("off", "auto", "anime_deband", "denoise"),
+    "audio_stereo_downmix_mode": ("off", "standard", "dialogue_boost"),
+    "audio_loudness_mode": ("off", "dynaudnorm", "loudnorm"),
+    "sub_burn_style": ("original", "clean", "cinema", "high_contrast"),
     "smart_audio_mode": ("off", "auto", "opus", "aac"),
     "ytdlp_default_quality": ("best", "1080", "720"),
     "adaptive_per_title_mode": ("off", "recommend", "auto"),
@@ -115,6 +119,7 @@ MAINTENANCE = (
 )
 LIMITS = {
     **CONTENT_LIMITS,
+    "sub_delay_ms": (0, -30000, 30000),
     "prefetch_max_ram_pct": (80, 50, 95),
     "auto_backup_interval_hours": (24, 6, 168),
     "orphan_cleanup_interval_hours": (6, 0, 72),
@@ -177,7 +182,18 @@ DEFAULTS = MappingProxyType(
 )
 
 
-JOB_PRESENTATION_KEYS = ("video_cover_mode", "telegram_caption_above_media", "caption_template")
+STUDIO_OUTPUT_KEYS = ("audio_stereo_downmix_mode", "audio_loudness_mode", "sub_delay_ms", "sub_burn_style")
+JOB_PRESENTATION_KEYS = (
+    "video_cover_mode", "telegram_caption_above_media", "caption_template",
+    *STUDIO_OUTPUT_KEYS, "auto_compare_sheet",
+)
+
+
+def studio_output_policy(policies):
+    return {
+        key: policies[key] for key in STUDIO_OUTPUT_KEYS
+        if key in policies and policies[key] != DEFAULTS[key]
+    }
 
 
 def validate_delivery_chat(value):
@@ -229,6 +245,7 @@ def media_output_policy(policies):
     content = {key: policies.get(key, DEFAULTS[key]) for key in (*CONTENT_FLAGS, *CONTENT_LIMITS)} if (
         policies.get("smart_skip_efficient") or policies.get("auto_content_tune")
     ) else {}
+    content.update(studio_output_policy(policies))
     if not active:
         return content
     keys = (

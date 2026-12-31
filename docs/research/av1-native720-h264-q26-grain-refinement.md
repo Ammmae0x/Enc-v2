@@ -20,7 +20,7 @@ The exact fractal source retained all local fidelity gates for both ungrained co
 | fractal holdout 24s | P4-Q39-T0-QPC3-TF0-H2-G4 | 1,472,654 | 1,391,975 | -5.478% | +2.621 / +2.276 | +0.000000 / +0.000000 | 0 / 0 | 61.777 | 224,096 | Pass |
 | gradient/grid independent 24s | P4-Q39-T0-QPC3-TF0-H2-G4 | 173,275 | 117,504 | -32.186% | +0.402 / -0.101 | +0.000000 / +0.000000 | 70 / 6 | 40.114 | 224,380 | Reject |
 
-Fractal source exact shared P4/Q39/T0/QPC3/H2/TF0/G4 recipe: aggregate sampled size -6.865%, 3/3 strict passes; all samples fit the 90-second per-candidate encoder cap, but an actual full scout must still verify total deadline, memory and identity.
+Fractal source exact shared P4/Q39/T0/QPC3/H2/TF0/G4 recipe: aggregate sampled size -6.865%, 3/3 strict passes; all samples are below the conservative 90-second study target (actual Q26 native720p60 encoder cap is 120 seconds, Q28 is 90 seconds), but an actual full scout must still verify total deadline, memory and identity.
 
 Independent gradient/grid 24s holdout: -32.186% size, original VMAF V0/V1 +0.402/-0.101, 70 weak and 6 negative local metric observations; strict reject; do not generalize the fractal recipe.
 

@@ -11,6 +11,7 @@ async def _send_chart_photo(
     caption: str,
     *,
     source_msg: Any = None,
+    client: Any = None,
 ) -> None:
     """Send a chart PNG with iterative FloodWait retry and topic/thread context preservation."""
     from . import media_tools as facade
@@ -34,7 +35,7 @@ async def _send_chart_photo(
     while curr_attempt <= max_retries:
         try:
             async with facade.tg_gate.media_upload_slot():
-                await facade.pyro.send_photo(
+                await (client or facade.pyro).send_photo(
                     chat_id=chat_id,
                     photo=chart_path,
                     caption=caption,
@@ -247,6 +248,8 @@ async def compare_cmd(event, args, client):
     rep_event = await event.get_reply_message() if getattr(event, "is_reply", False) else None
     pyro_rep = await facade._resolve_pyro_message(pyro_client, chat_id, getattr(rep_event, "id", None)) if rep_event else None
 
+    document = "--document" in tokens
+    tokens = [token for token in tokens if token != "--document"]
     src_spec: Any = None  # ("path", path, name) | ("msg", pyro_msg) | ("url", url, name)
     enc_spec: Any = None
 
@@ -406,13 +409,17 @@ async def compare_cmd(event, args, client):
         png_path = result.get("png_path")
         reply_target = await facade._get_pyro_reply_target(event, pyro_client, rep_event)
         if png_path and facade.os.path.isfile(png_path):
-            await facade._send_studio_document(
-                pyro_client,
-                chat_id,
-                png_path,
-                cap_html,
-                reply_to_msg=reply_target,
-            )
+            from bot.utils.file_io import file_io
+            from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
+
+            mode = "document" if document else get_hd_photo_mode()
+            photo = await file_io(prepare_hd_photo, png_path, mode=mode) if mode != "document" else None
+            if photo:
+                await _send_chart_photo(chat_id, photo, cap_html, source_msg=reply_target, client=pyro_client)
+            else:
+                await facade._send_studio_document(
+                    pyro_client, chat_id, png_path, cap_html, reply_to_msg=reply_target,
+                )
             await facade.try_delete(status_msg)
         else:
             await facade.edit_message(

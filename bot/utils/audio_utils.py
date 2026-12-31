@@ -62,6 +62,30 @@ _NORM_FLAG_ALIASES: dict[str, tuple[bool, str | None, str | None]] = {
 _JSON_BLOCK_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
 
 
+def build_studio_audio_filters(stereo_mode, loudness_mode, streams):
+    """Create a shared surround mix only when every selected track supports it."""
+    if streams == []:
+        return []
+    filters = []
+    layouts = {stream.get("channel_layout") for stream in (streams or ())}
+    surround = {"5.1", "5.1(side)", "7.1"}
+    if stereo_mode in ("standard", "dialogue_boost") and layouts and layouts <= surround:
+        center = 1.1 if stereo_mode == "dialogue_boost" else 0.707
+        filters.append(
+            f"pan=stereo|FL<FL+{center}*FC+0.5*SL+0.5*BL+0.2*LFE|"
+            f"FR<FR+{center}*FC+0.5*SR+0.5*BR+0.2*LFE"
+        )
+    if loudness_mode == "dynaudnorm":
+        filters.append("dynaudnorm=f=250:g=15:p=0.9")
+    elif loudness_mode == "loudnorm":
+        filters.extend([
+            "loudnorm=I=-16:LRA=11:TP=-1.5",
+            "aresample=48000",
+            "aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':channel_layout=same",
+        ])
+    return filters
+
+
 def _norm_channel_filter(channels: int | None) -> str:
     layout = _NORM_CHANNEL_LAYOUTS.get(channels)
     return f"aformat=channel_layouts={layout}" if layout else ""

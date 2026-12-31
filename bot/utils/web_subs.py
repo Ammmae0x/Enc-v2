@@ -60,7 +60,8 @@ def discard(meta):
             return
 
 
-def inject(cmd, meta, profile=None):
+def inject(cmd, meta, profile=None, *, style="original", delay_ms=0):
+    from bot.utils.intel_settings import validate
     from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
     from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos, _has_unquoted_shell_ops
 
@@ -73,7 +74,7 @@ def inject(cmd, meta, profile=None):
         ] or None
         updated, note = inject_hardsub_into_ffmpeg_cmd(
             cmd, sub_path=path, subtitle_stream_indices=indices,
-            video_stream_indices=video_indices,
+            video_stream_indices=video_indices, style=style, delay_ms=delay_ms,
         )
         if not note:
             raise ValueError("Cannot burn subtitles with this preset")
@@ -92,9 +93,11 @@ def inject(cmd, meta, profile=None):
     tokens = [token for token in tokens if token.lower() != "-sn"]
     index = max(i for i, t in enumerate(tokens) if t.lower() == "-i") + 2
     count = sum(1 for t in tokens if t.lower() == "-i")
-    tokens[index:index] = ["-i", path]
+    offset = ["-itsoffset", f'{validate("sub_delay_ms", delay_ms) / 1000:.3f}'] if delay_ms else []
+    input_args = [*offset, "-i", path]
+    tokens[index:index] = input_args
     output = _find_ffmpeg_output_pos(tokens)
-    if output is None or output < index + 2 or output >= len(tokens):
+    if output is None or output < index + len(input_args) or output >= len(tokens):
         raise ValueError("Missing subtitle output")
     is_mp4 = tokens[output].lower().endswith((".mp4", ".mov", ".m4v"))
     if is_mp4:
@@ -103,7 +106,7 @@ def inject(cmd, meta, profile=None):
         while i < len(tokens):
             low = tokens[i].lower()
             nxt = tokens[i + 1].lower() if i + 1 < len(tokens) else ""
-            if i >= index + 2 and i < output:
+            if i >= index + len(input_args) and i < output:
                 if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy":
                     i += 2
                     continue

@@ -261,7 +261,7 @@ async def test_explicit_av1_admission_snapshot_drives_watcher(monkeypatch, tmp_p
     monkeypatch.setattr(media_sampling,"read_container_memory",read_memory)
     monkeypatch.setattr(probe_memory, "_POLL_SECONDS", 0.001)
     monkeypatch.setattr(os_utils,"_helper_ffmpeg_threads",lambda: 2)
-    monkeypatch.setattr(_bot,"auto_cgroup_tune",False)
+    monkeypatch.setattr(_bot,"auto_cgroup_tune",False,raising=False)
     monkeypatch.setattr(av1_probe_admission,"prepare_av1_optional_probe",
                         AsyncMock(side_effect=lambda argv:(argv,512*MIB)))
     monkeypatch.setattr(media_sampling,"_run_probe_process",guarded_operation)

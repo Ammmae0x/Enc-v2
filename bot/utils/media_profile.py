@@ -217,18 +217,33 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             bprs = int(vstream.get("bits_per_raw_sample") or 0)
             if bprs > 0:
                 return bprs
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
         pf = str(vstream.get("pix_fmt") or "").lower()
+        if not pf:
+            return 0
         import re as _re
 
-        if _re.search(r"(?:p12|12le|12be)", pf):
-            return 12
-        if _re.search(r"(?:p10|10le|10be)", pf):
-            return 10
-        if pf:
+        # FFmpeg pixel format names encode component depth, not always
+        # total bits per pixel. Planar/semi-planar formats use depth
+        # suffixes; packed RGB/YUV exceptions use aggregate-width names.
+        # Bayer16 names describe packed samples rather than 16-bit RGB
+        # components, so preserve their previous ordinary classification.
+        if pf.startswith("bayer_"):
             return 8
-        return 0
+        packed = {
+            "nv20": 10, "xv30": 10, "v30x": 10, "xv36": 12,
+            "rgb48": 16, "bgr48": 16, "rgba64": 16, "bgra64": 16,
+            "ayuv64": 16, "xv48": 16, "rgb96": 32, "rgba128": 32,
+        }
+        match = _re.fullmatch(r"([a-z0-9]+)(?:le|be)", pf)
+        if match and match[1] in packed:
+            return packed[match[1]]
+        match = _re.search(
+            r"(?:p(9|10|12|14|16|32)(?:msb)?(?:le|be)?|(9|10|12|14|16|32)(?:msb)?(?:le|be))$",
+            pf,
+        )
+        return int(match[1] or match[2]) if match else 8
 
     rotation = 0
     if primary_video is not None:

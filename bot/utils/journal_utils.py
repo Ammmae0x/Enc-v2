@@ -179,6 +179,11 @@ def record_checkpoint(
                 if out_stat != previous_output:
                     # An earlier artifact's deliveries do not cover this output.
                     entry.pop("uploaded_targets", None)
+                    if isinstance(decisions := entry.get("decisions"), dict):
+                        entry["decisions"] = {
+                            key: value for key, value in decisions.items()
+                            if key != "source_substitution_allowed"
+                        }
                 entry["out_path"], entry["out_size"], entry["out_mtime_ns"] = out_stat
         if uploaded_target:
             tgt_norm = str(uploaded_target).strip().lower()

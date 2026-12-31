@@ -36,28 +36,71 @@ def _preserve_generated_or_uploaded_subtitle(ctx):
     )
 
 
-def _size_guard_preserves_transformations(ctx):
+def _size_guard_preserves_transformations(ctx, cmd=None):
+    """Keep output when its edits or checkpoint provenance preclude substitution."""
     from bot.workers.encoders.encode import _cmd_tokens
 
     decisions = ctx.decisions or {}
-    return bool(
-        decisions.get("command_trim")
-        or {"-ss", "-t", "-to"}.intersection(_cmd_tokens(getattr(ctx, "nani", "") or ""))
-        or
-        _preserve_generated_or_uploaded_subtitle(ctx)
-        or ctx.decisions.get("container_fastpath")
-        or ctx.policies.get("metadata_strip_spam_tags")
-        or ctx.policies.get("auto_generate_chapters_min_duration")
-        or studio_output_policy(ctx.policies)
-        or decisions.get("trim") or decisions.get("source_offset")
-        or any(getattr(ctx, key, None) for key in ("hardsub_note", "loudnorm_note", "mux_args"))
-        or any((ctx._qmeta_job or {}).get(key) for key in ("hardsub", "norm"))
-        or ((decisions.get("studio_plan") or {}).get("audio_filters"))
-        # Trim details are not always serialized with a resumed artifact.
-        or ctx.policies.get("auto_edge_trim")
-        or ctx.policies.get("studio_dialogue_boost_downmix")
-        or ctx.policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+    policies = ctx.policies
+    job = ctx._qmeta_job or {}
+    if (
+        getattr(getattr(ctx, "resume", None), "delivered", None)
+        or _preserve_generated_or_uploaded_subtitle(ctx)
+        or any(decisions.get(key) for key in (
+            "command_trim", "container_fastpath", "trim", "source_offset", "strip_audio",
+        ))
+        or any(getattr(ctx, key, None) for key in (
+            "hardsub_note", "loudnorm_note", "mux_args", "watermark_note", "hdr_note",
+            "autocrop_note", "track_policy_note", "visual_restore_note", "smart_audio_note",
+        ))
+        or any(job.get(key) for key in ("hardsub", "norm", "watermark", "map_args", "autocrop"))
+        or any(key in job and job[key] is not None for key in ("audio_map", "sub_map"))
+        or studio_output_policy(policies)
+        or any(policies.get(key) for key in (
+            "metadata_strip_spam_tags", "auto_generate_chapters_min_duration", "auto_edge_trim",
+            "studio_auto_chapters", "studio_track_hygiene", "studio_dialogue_boost_downmix",
+            "preferred_audio_languages", "preferred_subtitle_languages", "preferred_default_subtitle",
+            "audio_lang_filter", "subtitle_lang_filter", "workflow_engine_enabled",
+        ))
+        or policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+        or any((decisions.get("studio_plan") or {}).get(key) for key in ("audio_filters", "video_filters"))
+    ):
+        return True
+
+    if cmd is None:
+        return decisions.get("source_substitution_allowed") is not True
+
+    argv = _cmd_tokens(cmd)
+    profile = getattr(ctx, "_src_meta", None) or {}
+    if any(len(profile.get(kind) or ()) > 1 for kind in (
+        "video_streams", "audio_streams", "subtitle_streams",
+    )) or any(stream.get("codec_type") in ("attachment", "data") for stream in profile.get("streams") or ()):
+        # FFmpeg's default selection can leave these out even without an explicit map.
+        return True
+    edit_flags = {
+        "-an", "-sn", "-dn", "-vn", "-ss", "-t", "-to", "-s", "-r", "-aspect",
+        "-af", "-vf", "-lavfi", "-ac", "-ar", "-aclayout", "-shortest", "-itsoffset",
+        "-map", "-map_metadata", "-map_chapters", "-metadata", "-disposition", "-filter",
+        "-filter_complex", "-filter_complex_script", "-filter_script", "-bsf", "-frames",
+    }
+    return (
+        not argv or Path(argv[0]).name != "ffmpeg" or argv.count("-i") != 1
+        or any(token.partition("=")[0].partition(":")[0].lower() in edit_flags for token in argv[1:])
     )
+
+
+def _configured_size_guard_policy(policies):
+    policy = policies.get("size_guard_policy", "legacy")
+    if policy == "legacy":
+        return getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
+    return policy
+
+
+def _size_guard_policy(ctx, *, cmd=None):
+    policy = _configured_size_guard_policy(ctx.policies)
+    if policy in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx, cmd):
+        return "warn"
+    return policy
 
 
 async def execute_attempts(ctx, cmd):
@@ -640,6 +683,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             source_name=ctx.name,
         )
         if _recheck and _recheck.get("stage") in ctx.post_encode_stages and _recheck.get("out_path") and await tc.asyncio.to_thread(tc.file_exists, _recheck["out_path"]):
+            ctx._ckpt = _recheck
             ctx.resume.stage = _recheck["stage"]
             ctx.resume.output = _recheck["out_path"]
             ctx.resume.delivered = {
@@ -1433,6 +1477,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         except Exception as _cg_cnt_exc:
             tc.LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
 
+        adaptive_skip_note = None
         if not ctx.smart_remuxed and not (_target_sz and int(_target_sz) > 0):
             try:
                 from bot.utils.target_size import (
@@ -1454,9 +1499,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     _acrf_max_ratio = float(
                         getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
                     )
-                    _acrf_lop = getattr(
-                        tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn")
-                    )
+                    _acrf_lop = _configured_size_guard_policy(ctx.policies)
                     tc.LOGS.info("[preflight] Adaptive CRF analysis started")
                     _acrf_res = await evaluate_adaptive_crf(
                         ctx.dl,
@@ -1470,29 +1513,8 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         meta=ctx._src_meta,
                         target_bytes=_target_sz,
                     )
-                    if not _is_ladder_job and not uploaded and _acrf_res.get("action") == "skip_original" and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
-                        _skip_encode = True
-                        ctx.out = ctx.dl
-                        ctx.file_name = tc.path_split(ctx.out)[1]
-                        tc.einfo.current = ctx.file_name
-                        ctx.kept_original_path = True
-                        ctx.eet = ctx._set
-                        ctx.etime = "0s (Pre-Check Skip)"
-                        ctx.acrf_note = _acrf_res.get("note")
-                        ctx.size_guard_note = ctx.acrf_note
-                        try:
-                            await tc.asyncio.to_thread(record_checkpoint,
-                                ctx.queue_id,
-                                "ENCODED",
-                                pass_index=ctx._pass_idx,
-                                dl_path=ctx.dl,
-                                out_path=ctx.out,
-                                template_hash=ctx._tpl_hash,
-                                batch_select=tc.einfo.select,
-                                source_name=ctx.name,
-                            )
-                        except Exception:
-                            pass
+                    if not _is_ladder_job and not uploaded and _acrf_res.get("action") == "skip_original":
+                        adaptive_skip_note = _acrf_res.get("note") or "Adaptive CRF kept the original"
                     elif _acrf_res.get("action") == "nudge" and _acrf_res.get("new_crf") is not None:
                         cmd = replace_crf_in_command(cmd, _acrf_res["new_crf"])
                         ctx.nani = replace_crf_in_command(ctx.nani, _acrf_res["new_crf"])
@@ -1500,102 +1522,127 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             except Exception as _acrf_exc:
                 tc.LOGS.debug(f"[acrf] Pre-check skipped (non-fatal): {_acrf_exc}")
 
-        if not _skip_encode:
-            await tc._wait_if_paused_for_encode(ctx.msg_p or ctx.op)
+        await tc._wait_if_paused_for_encode(ctx.msg_p or ctx.op)
 
-            cmd = await _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job)
-            if uploaded and _qmeta_cur.get("subtitle_mode") != "hardsub":
-                from bot.utils.web_subs import inject
+        cmd = await _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job)
+        if uploaded and _qmeta_cur.get("subtitle_mode") != "hardsub":
+            from bot.utils.web_subs import inject
 
-                cmd, _ = await tc.asyncio.to_thread(
-                    inject, cmd, _qmeta_cur, ctx._src_meta, delay_ms=ctx.policies.get("sub_delay_ms", 0),
-                )
-            if isinstance(cmd, list):
-                low_cmd = [str(x).strip().lower() for x in cmd]
-                ctx.decisions["strip_audio"] = "-an" in low_cmd
-                if not ctx.decisions.get("trim") and any(x in low_cmd for x in ("-ss", "-t", "-to")):
-                    from bot.utils.media_profile import _parse_duration_any
-
-                    in_ss = 0.0
-                    out_ss = 0.0
-                    out_t = 0.0
-                    out_to = 0.0
-                    saw_to = False
-                    seen_input = False
-                    for idx_c, tok_c in enumerate(low_cmd):
-                        if tok_c == "-i" and idx_c + 1 < len(cmd):
-                            seen_input = True
-                        elif tok_c == "-ss" and idx_c + 1 < len(cmd):
-                            val = _parse_duration_any(cmd[idx_c + 1])
-                            if seen_input:
-                                out_ss = val
-                            else:
-                                in_ss = val
-                        elif tok_c == "-t" and idx_c + 1 < len(cmd) and seen_input:
-                            out_t = _parse_duration_any(cmd[idx_c + 1])
-                        elif tok_c == "-to" and idx_c + 1 < len(cmd) and seen_input:
-                            saw_to = True
-                            out_to = _parse_duration_any(cmd[idx_c + 1])
-                    offset = in_ss + out_ss
-                    ctx.decisions["command_trim"] = True
-                    ctx.decisions["source_offset"] = offset
-                    ctx.input_duration = max(0, ctx.input_duration - offset)
-                    clipped = out_t
-                    if saw_to:
-                        clipped = max(0, out_to - out_ss)
-                    if clipped:
-                        ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
-            ctx.decisions["expected_duration"] = ctx.input_duration
-            from bot.utils.audio_utils import output_needs_audio
-
-            # Only override the sanity gate's source check with a known stream map.
-            profile = ctx._src_meta or await probe_media_profile(ctx.dl)
-            if profile and (profile.get("streams") or profile.get("audio_streams")):
-                ctx.decisions["need_audio"] = output_needs_audio(cmd, profile)
-                from bot.utils.media_timing import expected_picture_duration
-
-                picture = expected_picture_duration(
-                    profile, cmd, ctx.decisions.get("source_offset", 0), ctx.input_duration
-                )
-                if picture is not None:
-                    ctx.decisions["picture_duration"] = picture
-            if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
-                await tc.update_metadata(ctx.queue_id, **{k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
-            if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
-                from bot.utils.target_size import replace_crf_in_command
-                cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
-
-            cmd = await _ensure_vmaf_trial_command(
-                ctx, cmd, profile,
-                ladder=bool(isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder")),
+            cmd, _ = await tc.asyncio.to_thread(
+                inject, cmd, _qmeta_cur, ctx._src_meta, delay_ms=ctx.policies.get("sub_delay_ms", 0),
             )
-            if cmd is None:
-                return
+        if isinstance(cmd, list):
+            low_cmd = [str(x).strip().lower() for x in cmd]
+            ctx.decisions["strip_audio"] = "-an" in low_cmd
+            if not ctx.decisions.get("trim") and any(x in low_cmd for x in ("-ss", "-t", "-to")):
+                from bot.utils.media_profile import _parse_duration_any
 
-            fallback_cmd = None
-            if profile and _container_fastpath_allowed(ctx, ladder=_is_ladder_job, uploaded=uploaded):
-                from bot.utils.container_fastpath import prepare_container_fastpath
+                in_ss = 0.0
+                out_ss = 0.0
+                out_t = 0.0
+                out_to = 0.0
+                saw_to = False
+                seen_input = False
+                for idx_c, tok_c in enumerate(low_cmd):
+                    if tok_c == "-i" and idx_c + 1 < len(cmd):
+                        seen_input = True
+                    elif tok_c == "-ss" and idx_c + 1 < len(cmd):
+                        val = _parse_duration_any(cmd[idx_c + 1])
+                        if seen_input:
+                            out_ss = val
+                        else:
+                            in_ss = val
+                    elif tok_c == "-t" and idx_c + 1 < len(cmd) and seen_input:
+                        out_t = _parse_duration_any(cmd[idx_c + 1])
+                    elif tok_c == "-to" and idx_c + 1 < len(cmd) and seen_input:
+                        saw_to = True
+                        out_to = _parse_duration_any(cmd[idx_c + 1])
+                offset = in_ss + out_ss
+                ctx.decisions["command_trim"] = True
+                ctx.decisions["source_offset"] = offset
+                ctx.input_duration = max(0, ctx.input_duration - offset)
+                clipped = out_t
+                if saw_to:
+                    clipped = max(0, out_to - out_ss)
+                if clipped:
+                    ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
+        ctx.decisions["expected_duration"] = ctx.input_duration
+        from bot.utils.audio_utils import output_needs_audio
 
-                min_savings = ctx.policies.get("size_guard_min_savings_pct", 0)
-                limit = min(1.15, 1 - min_savings / 100) if min_savings else 1.15
-                planned, eligible, note = prepare_container_fastpath(
-                    cmd, profile, source=ctx.dl, output=ctx.out, max_ratio=limit,
-                )
-                if eligible:
-                    fallback_cmd, cmd = cmd, planned
-                    ctx.smart_remuxed, ctx.smart_remux_note = True, note
-                    ctx.decisions["container_fastpath"] = True
+        # Only override the sanity gate's source check with a known stream map.
+        profile = ctx._src_meta or await probe_media_profile(ctx.dl)
+        if profile and (profile.get("streams") or profile.get("audio_streams")):
+            ctx.decisions["need_audio"] = output_needs_audio(cmd, profile)
+            from bot.utils.media_timing import expected_picture_duration
 
-            allow_chapters = not any(ctx.decisions.get(key) for key in ("trim", "command_trim"))
-            if not _is_ladder_job:
-                cmd = await _prepare_output_metadata(
-                    ctx, cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
-                )
-            if fallback_cmd is not None:
-                fallback_cmd = await _prepare_output_metadata(
-                    ctx, fallback_cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
-                )
+            picture = expected_picture_duration(
+                profile, cmd, ctx.decisions.get("source_offset", 0), ctx.input_duration
+            )
+            if picture is not None:
+                ctx.decisions["picture_duration"] = picture
+        if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
+            await tc.update_metadata(ctx.queue_id, **{k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
+        if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
+            from bot.utils.target_size import replace_crf_in_command
+            cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
 
+        cmd = await _ensure_vmaf_trial_command(
+            ctx, cmd, profile,
+            ladder=bool(isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder")),
+        )
+        if cmd is None:
+            return
+
+        fallback_cmd = None
+        if profile and _container_fastpath_allowed(ctx, ladder=_is_ladder_job, uploaded=uploaded):
+            from bot.utils.container_fastpath import prepare_container_fastpath
+
+            min_savings = ctx.policies.get("size_guard_min_savings_pct", 0)
+            limit = min(1.15, 1 - min_savings / 100) if min_savings else 1.15
+            planned, eligible, note = prepare_container_fastpath(
+                cmd, profile, source=ctx.dl, output=ctx.out, max_ratio=limit,
+            )
+            if eligible:
+                fallback_cmd, cmd = cmd, planned
+                ctx.smart_remuxed, ctx.smart_remux_note = True, note
+                ctx.decisions["container_fastpath"] = True
+
+        allow_chapters = not any(ctx.decisions.get(key) for key in ("trim", "command_trim"))
+        if not _is_ladder_job:
+            cmd = await _prepare_output_metadata(
+                ctx, cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
+            )
+        if fallback_cmd is not None:
+            fallback_cmd = await _prepare_output_metadata(
+                ctx, fallback_cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
+            )
+
+        if (
+            adaptive_skip_note and _size_guard_policy(ctx, cmd=cmd) == "upload_original"
+            and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)
+        ):
+            pending_mux = await tc.asyncio.to_thread(tc.file_exists, tc.mux_file)
+            if not pending_mux:
+                _skip_encode = True
+                ctx.out = ctx.dl
+                ctx.file_name = tc.path_split(ctx.out)[1]
+                tc.einfo.current = ctx.file_name
+                ctx.kept_original_path = True
+                ctx.eet = ctx._set
+                ctx.etime = "0s (Pre-Check Skip)"
+                ctx.acrf_note = ctx.size_guard_note = adaptive_skip_note
+                ctx.decisions["source_substitution_allowed"] = False
+                try:
+                    await tc.asyncio.to_thread(
+                        record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx,
+                        dl_path=ctx.dl, out_path=ctx.out, template_hash=ctx._tpl_hash,
+                        batch_select=tc.einfo.select, source_name=ctx.name,
+                        extra={"decisions": ctx.decisions},
+                    )
+                except Exception:
+                    pass
+
+        if not _skip_encode:
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (
                     filter_ladder_rungs,
@@ -1857,6 +1904,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     if admitted_cmd is None:
                         return
                     cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
+            ctx.decisions["source_substitution_allowed"] = not _size_guard_preserves_transformations(ctx, cmd)
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:
@@ -2048,6 +2096,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
     ctx.mux_args = None
     if _raw_mux_args and ctx.resume.stage not in _POST_MUX_STAGES:
         ctx.mux_args = _raw_mux_args
+        ctx.decisions["source_substitution_allowed"] = False
         ctx.o_out = ctx.out
         o_fold, o_fname = tc.path_split(ctx.out)
         o_ext = tc.split_ext(o_fname)[-1]
@@ -2324,33 +2373,17 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         if not ctx.size_guard_note:
             ctx.size_guard_note = "♻️ Kept original (resumed)"
     else:
-        _sg_pol = ctx.policies.get("size_guard_policy", "legacy")
-        if _sg_pol == "legacy":
-            _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
-        if _sg_pol in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx):
-            _sg_pol = "warn"
         _sg_res = await tc.asyncio.to_thread(
             tc.evaluate_larger_output_policy,
             _sg_in_b,
             _sg_out_b,
-            policy=_sg_pol,
+            policy=_size_guard_policy(ctx),
             dl_path=ctx.dl,
             out_path=ctx.out,
             min_savings_pct=ctx.policies.get("size_guard_min_savings_pct", 0),
         )
         ctx.size_guard_note = _sg_res.get("note")
-        if (
-            _sg_res.get("action") == "prefer_smaller_remux" and not ctx.resume.delivered
-            and not _size_guard_preserves_transformations(ctx)
-            and not ctx.mux_args and not ctx.policies.get("workflow_engine_enabled")
-            and not any(ctx.policies.get(key) for key in ("studio_auto_chapters", "studio_track_hygiene"))
-            and not any((ctx.hardsub_note, ctx.watermark_note, ctx.hdr_note, ctx.autocrop_note, ctx.loudnorm_note))
-            and not ctx.track_policy_note and not tc.peek_effective_job_map(ctx.queue_id, consume_pending=False)
-            and not any(ctx.policies.get(key) for key in ("audio_lang_filter", "subtitle_lang_filter"))
-            and not any((ctx._qmeta_job or {}).get(key) for key in (
-                "web_subtitle", "hardsub", "watermark", "norm", "autocrop", "audio_map", "sub_map",
-            ))
-        ):
+        if _sg_res.get("action") == "prefer_smaller_remux":
             from .transcode_delivery import try_smaller_remux
 
             remux_bytes = await try_smaller_remux(ctx.dl, ctx.out, _sg_out_b, ctx.input_duration)
@@ -2358,7 +2391,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 _sg_out_b = remux_bytes
                 ctx.smart_remuxed = True
                 qa_output = None
-                ctx.decisions["size_guard_remuxed"] = True
+                ctx.decisions.update(size_guard_remuxed=True, source_substitution_allowed=False)
                 for measurement in ("ssim", "psnr", "quality_below_threshold", "quality_retry"):
                     ctx.decisions.pop(measurement, None)
                 ctx.size_guard_note = "♻️ Delivered a smaller stream copy"
@@ -2367,6 +2400,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx,
                         dl_path=ctx.dl, out_path=ctx.out, template_hash=ctx._tpl_hash,
                         batch_select=tc.einfo.select, source_name=ctx.name,
+                        extra={"decisions": ctx.decisions},
                     )
                 except (OSError, RuntimeError, ValueError):
                     pass
@@ -2378,6 +2412,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             ctx.out = ctx.dl
             ctx.file_name = tc.path_split(ctx.out)[1]
             ctx.kept_original_path = True
+            ctx.decisions["source_substitution_allowed"] = False
             _kept_stage = (
                 ctx.resume.stage
                 if ctx.resume.stage in _POST_MUX_STAGES
@@ -2393,6 +2428,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     template_hash=ctx._tpl_hash,
                     batch_select=tc.einfo.select,
                     source_name=ctx.name,
+                    extra={"decisions": ctx.decisions},
                 )
             except Exception:
                 pass

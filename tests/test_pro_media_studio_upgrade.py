@@ -66,7 +66,7 @@ def test_subtitle_offset_and_burn_style_are_scoped(monkeypatch):
 ])
 def test_size_guard_protects_transformations(policies, decisions, meta, template, expected):
     ctx = SimpleNamespace(policies=policies, decisions=decisions, _qmeta_job=meta, nani=template)
-    assert _size_guard_preserves_transformations(ctx) is expected
+    assert _size_guard_preserves_transformations(ctx, template) is expected
 
 
 def test_trim_edges_ignore_interiors_and_unmeasured_boundaries():

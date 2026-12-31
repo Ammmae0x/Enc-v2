@@ -17,6 +17,30 @@ _OPTIONS = {
 _SWITCHES = {"-an", "-sn", "-dn", "-hide_banner", "-nostdin", "-y", "-nostats"}
 
 
+def _selected_audio(maps, audio, *, disabled):
+    if disabled:
+        return []
+    if not maps:
+        # Multiple inputs of this media type leave selection to FFmpeg.
+        return audio if len(audio) <= 1 else None
+
+    by_index = {str(stream["index"]): stream for stream in audio if "index" in stream}
+    selected = []
+    for mapping in maps:
+        spec = mapping[2:].removesuffix("?")
+        if spec == "a":
+            selected.extend(audio)
+        elif spec.startswith("a:"):
+            ordinal = int(spec[2:])
+            if ordinal < len(audio):
+                selected.append(audio[ordinal])
+        elif spec in by_index:
+            selected.append(by_index[spec])
+    if len({stream.get("index") for stream in selected}) != len(selected):
+        return None
+    return selected
+
+
 def prepare_container_fastpath(cmd, profile, *, source, output, max_ratio=1.0):
     original = cmd
     if isinstance(cmd, list) and len(cmd) > 1 and cmd[-1] == "-y":
@@ -31,7 +55,7 @@ def prepare_container_fastpath(cmd, profile, *, source, output, max_ratio=1.0):
     video = profile.get("video_streams") or []
     audio = profile.get("audio_streams") or []
     if (
-        len(video) != 1 or len(audio) > 2 or profile.get("subtitle_streams")
+        len(video) != 1 or profile.get("subtitle_streams")
         or len(profile.get("streams") or []) != len(video) + len(audio)
         or profile.get("vcodec") != "h264" or profile.get("pix_fmt") != "yuv420p"
         or profile.get("rotation") or profile.get("hdr")
@@ -75,8 +99,22 @@ def prepare_container_fastpath(cmd, profile, *, source, output, max_ratio=1.0):
     # An implicit video selection is safe on a proven single-video source.
     if any(p in ("-an", "-sn") for p in cmd[:cmd.index("-i")]):
         return original, False, ""
-    incompatible = any(s.get("codec_name") != "aac" or (s.get("channels") or 0) > 2 for s in audio)
-    transcode = bool(audio and "-an" not in cmd and (incompatible or not ac or ac[0] == "aac"))
+    audio = _selected_audio(maps, audio, disabled="-an" in cmd)
+    if audio is None or len(audio) > 2:
+        return original, False, ""
+    channel_counts = [value for flag, value in pairs if flag == "-ac"]
+    if channel_counts and (len(channel_counts) != 1 or channel_counts[0] not in ("1", "2")):
+        return original, False, ""
+    copying_audio = ac == ["copy"]
+    if copying_audio and (channel_counts or any(
+        stream.get("codec_name") != "aac" or stream.get("channels") not in (1, 2) for stream in audio
+    )):
+        return original, False, ""
+    if not copying_audio and not channel_counts and any(
+        stream.get("channels") not in (1, 2) for stream in audio
+    ):
+        return original, False, ""
+    transcode = bool(audio and not copying_audio)
     duration = profile.get("duration") or 0
     source_bytes = profile.get("size_bytes") or 0
     video_bps = profile.get("vbitrate_bps") or profile.get("bitrate_bps") or 0
@@ -88,11 +126,13 @@ def prepare_container_fastpath(cmd, profile, *, source, output, max_ratio=1.0):
         if len(audio_rates) != 1 or not re.fullmatch(r"[1-9]\d{1,2}k", audio_rates[0]):
             return original, False, ""
         rate = int(audio_rates[0][:-1]) * 1000
-    audio_bps = len(audio) * rate if transcode else sum(
-        int(s.get("bit_rate") or 0) if str(s.get("bit_rate") or "").isdigit() else 0 for s in audio
-    )
-    if not transcode and audio and "-an" not in cmd and audio_bps <= 0:
-        audio_bps = max(0, source_bytes * 8 / duration - video_bps)
+    stream_rates = [
+        int(stream["bit_rate"]) if str(stream.get("bit_rate", "")).isdigit() else 0
+        for stream in audio
+    ]
+    audio_bps = len(audio) * rate if transcode else sum(stream_rates)
+    if not transcode and audio and not all(stream_rates):
+        audio_bps = max(audio_bps, source_bytes * 8 / duration - video_bps)
     projected = (video_bps + audio_bps) * duration / 8 * 1.04
     if not math.isfinite(projected) or projected > min(2_000_000_000, source_bytes * max_ratio):
         return original, False, ""
@@ -100,15 +140,10 @@ def prepare_container_fastpath(cmd, profile, *, source, output, max_ratio=1.0):
     if not enabled:
         return original, False, ""
     if transcode:
-        for i, value in enumerate(planned[:-1]):
-            if value in ("-c:a", "-codec:a", "-acodec"):
-                planned[i + 1] = "aac"
         if not ac:
             planned[-1:-1] = ["-c:a", "aac"]
         if not audio_rates:
             planned[-1:-1] = ["-b:a", "192k"]
-        if "-ac" not in planned:
-            planned[-1:-1] = ["-ac", "2"]
     if "-movflags" not in planned:
         planned[-1:-1] = ["-movflags", "+faststart"]
     planned[1:1] = ["-filter_threads", "1", "-filter_complex_threads", "1"]

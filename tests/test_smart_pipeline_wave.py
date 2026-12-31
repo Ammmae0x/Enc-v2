@@ -26,7 +26,7 @@ def profile():
 
 def test_container_keep_video_and_selected_audio(profile):
     cmd = ["ffmpeg", "-i", "in.mkv", "-map", "0:0", "-map", "0:1",
-           "-c:v", "libx264", "-c:a", "copy", "out.mp4", "-y"]
+           "-c:v", "libx264", "-c:a", "aac", "-ac", "2", "out.mp4", "-y"]
     planned, enabled, note = prepare_container_fastpath(cmd, profile, source="in.mkv", output="out.mp4")
     assert enabled and "AAC" in note
     assert planned[planned.index("-c:v") + 1] == "copy"

@@ -1,0 +1,13 @@
+{"case": "report", "pass": true}
+{"case": "argv", "candidate": false, "pass": true}
+{"case": "argv", "candidate": true, "pass": true}
+{"case": "scope", "kwargs": {"prefiltered": true}, "pass": true}
+{"case": "scope", "kwargs": {"source_window_offset": 9}, "pass": true}
+{"case": "entrypoint", "fault": null, "calls": 4, "status": "full_sample_passed", "pass": true}
+{"case": "entrypoint", "fault": "filtered_loss", "calls": 2, "status": "rejected", "pass": true}
+{"case": "entrypoint", "fault": "original_loss", "calls": 4, "status": "rejected", "pass": true}
+{"case": "entrypoint", "fault": "original_invalid", "calls": 4, "status": null, "pass": true}
+{"case": "entrypoint", "fault": "stage_changed", "calls": 3, "status": null, "pass": true}
+{"case": "entrypoint", "fault": "normal_recipe", "calls": 2, "status": "full_sample_passed", "pass": true}
+{"case": "scope_entrypoint", "prefiltered": true, "offset": null, "pass": true}
+{"case": "scope_entrypoint", "prefiltered": false, "offset": 9, "pass": true}

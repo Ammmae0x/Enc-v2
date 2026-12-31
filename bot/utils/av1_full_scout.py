@@ -8,15 +8,24 @@ from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
 FULL_METRICS = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
 MAX_FULL_STATS_BYTES = 1024 * 1024
+_SCALE_ONLY = "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos"
 
 
-def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, source_window_offset=None):
+def full_vmaf_stats_name(*, candidate=False, original_detail=False):
+    stem = "candidate" if candidate else "reference"
+    return stem + ("-original-vmaf.json" if original_detail else "-vmaf.json")
+
+
+def full_vmaf_argv(source, encoded, *, prefiltered=False, candidate=False, source_window_offset=None,
+                   original_detail=False):
     """Use fixed local paths and a fixed stats basename inside the workspace."""
     if source_window_offset is not None and (
             type(source_window_offset) is not int or source_window_offset < 0 or prefiltered):
         raise ValueError("Unqualified direct full-fidelity window")
-    prefix = "" if prefiltered else _FILTER + ","
-    stats = "candidate-vmaf.json" if candidate else "reference-vmaf.json"
+    if original_detail and (prefiltered or source_window_offset is not None):
+        raise ValueError("Original-detail metrics require an unfiltered lossless stage")
+    prefix = "" if prefiltered else (_SCALE_ONLY if original_detail else _FILTER) + ","
+    stats = full_vmaf_stats_name(candidate=candidate, original_detail=original_detail)
     graph = (
         f"[0:V:0]{prefix}setpts=PTS-STARTPTS,format=yuv420p10le[r];"
         "[1:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[d];"

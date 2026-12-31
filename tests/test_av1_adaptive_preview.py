@@ -2276,7 +2276,7 @@ def test_quality_first_report_means_totals_and_local_losses_remain_distinct():
 @pytest.mark.parametrize("reference,alternate", [(26, 34), (28, 36.5)])
 @pytest.mark.parametrize("fault,expected", [
     (None, "quality_size_sample_only"), ("retry_size", "sample_size"),
-    ("retry_quality", "local_full_quality"), ("later_size", "sample_size"),
+    ("retry_quality", "local_full_quality"), ("original_quality", "local_original_detail"), ("later_size", "sample_size"),
     ("first_quality", "local_full_quality"), ("memory", "memory_headroom"),
 ])
 async def test_quality_first_motion_size_retry_is_first_window_only_and_full_gate_remains(
@@ -2322,8 +2322,11 @@ async def test_quality_first_motion_size_retry_is_first_window_only_and_full_gat
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
-    full_scout = AsyncMock(return_value={"status": "rejected" if fault in ("first_quality", "retry_quality")
-                                      else "full_sample_passed", "weak_frames": 0})
+    full_result = {"status": "rejected" if fault in ("first_quality", "retry_quality", "original_quality")
+                   else "full_sample_passed", "weak_frames": 0}
+    if fault == "original_quality":
+        full_result["original_detail"] = {"status": "rejected", "weak_frames": 1}
+    full_scout = AsyncMock(return_value=full_result)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
     monkeypatch.setattr(preview, "_full_quality_window", full_scout)
     report = await preview.run_av1_adaptive_preview(
@@ -2351,7 +2354,7 @@ async def test_quality_first_motion_size_retry_is_first_window_only_and_full_gat
         assert report["observed_projected_net_saving_seconds"] < 0
     else:
         assert candidate_crfs == [32.5, alternate] and len(stages) == len(ref_calls) == 1
-        assert scout.await_count == full_scout.await_count == int(fault == "retry_quality")
+        assert scout.await_count == full_scout.await_count == int(fault in ("retry_quality", "original_quality"))
         if fault != "memory":
             assert report["findings"][0]["size_retry"]["replacement_crf"] == alternate
     assert not list(workspace.iterdir())
@@ -2368,3 +2371,98 @@ def test_motion_retry_declines_other_quality_first_recipes(changes):
                   av1_tune=1, av1_qpc=3, reference_crf=26)
     assert preview._quality_first_native480_retry_crf(dict(recipe, **changes), (854, 480)) is None
     assert preview._quality_first_native480_retry_crf(recipe, (1280, 720)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault,expected_calls,expected_status", [
+    (None, 4, "full_sample_passed"),
+    ("filtered_loss", 2, "rejected"),
+    ("original_loss", 4, "rejected"),
+    ("original_invalid", 4, None),
+    ("stage_changed", 3, None),
+    ("normal_recipe", 2, "full_sample_passed"),
+])
+async def test_exact_native480_quality_first_requires_original_detail_gate(
+    monkeypatch, tmp_path, fault, expected_calls, expected_status,
+):
+    source = tmp_path / "source.mkv"
+    source.write_bytes(b"neutral lossless stage")
+    seen = []
+
+    async def bounded(argv, _runner, **kwargs):
+        graph = argv[argv.index("-filter_complex") + 1]
+        stats_name = graph.split("log_path=", 1)[1].split(":", 1)[0]
+        seen.append(stats_name)
+        assert kwargs["floor"] == 512 and kwargs["timeout"] == 25 and kwargs["strict_stderr"]
+        is_original = "-original-vmaf.json" in stats_name
+        assert ("hqdn3d" not in graph) is is_original
+        frames = []
+        for i in range(96):
+            metrics = {"vmaf": 95.0, "float_ssim": .99, "psnr_y": 40.,
+                       "psnr_cb": 40., "psnr_cr": 40.}
+            if ("candidate" in stats_name and i == 0
+                    and ((fault == "filtered_loss" and not is_original)
+                         or (fault == "original_loss" and is_original))):
+                metrics["vmaf"] -= 2.1
+            frames.append({"frameNum": i, "metrics": metrics})
+        if fault == "original_invalid" and stats_name == "candidate-original-vmaf.json":
+            frames.pop()
+        (Path(kwargs["cwd"]) / stats_name).write_text(json.dumps({"frames": frames}))
+        if fault == "stage_changed" and stats_name == "reference-original-vmaf.json":
+            source.write_bytes(b"changed stage")
+        return "", 1.0
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    recipe = {"prefiltered": False, "fps": 24,
+              "quality_first_native480": fault != "normal_recipe"}
+    if expected_status is None:
+        with pytest.raises(ValueError):
+            await preview._full_quality_window(source, "reference", "candidate", tmp_path,
+                                               recipe, AsyncMock())
+    else:
+        result = await preview._full_quality_window(source, "reference", "candidate", tmp_path,
+                                                    recipe, AsyncMock())
+        assert result["status"] == expected_status
+        if fault in (None, "original_loss"):
+            assert result["filtered_status"] == "full_sample_passed"
+            assert result["original_detail"]["status"] == expected_status
+            assert result["original_detail"]["weak_frames"] == int(fault == "original_loss")
+        else:
+            assert "original_detail" not in result
+    assert seen == ["reference-vmaf.json", "candidate-vmaf.json",
+                    "reference-original-vmaf.json", "candidate-original-vmaf.json"][:expected_calls]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefiltered,offset", [(True, None), (False, 9)])
+async def test_original_detail_gate_refuses_nonlossless_stage(monkeypatch, tmp_path, prefiltered, offset):
+    bounded = AsyncMock()
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    with pytest.raises(ValueError, match="unfiltered lossless stage"):
+        await preview._full_quality_window("source", "ref", "cand", tmp_path,
+                                           {"prefiltered": prefiltered, "fps": 24,
+                                            "quality_first_native480": True},
+                                           AsyncMock(), window_offset=offset)
+    bounded.assert_not_awaited()
+
+
+def test_original_detail_report_is_distinct_and_preserves_filtered_metrics():
+    keys = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr")
+    full = {"status": "rejected", "filtered_status": "full_sample_passed", "weak_frames": 0,
+            "worst_second_delta": dict.fromkeys(keys, .1),
+            "mean_delta": dict.fromkeys(keys, .2), "negative_second_windows": dict.fromkeys(keys, 0),
+            "original_detail": {"status": "rejected", "weak_frames": 1,
+                                "worst_second_delta": dict.fromkeys(keys, -.1)}}
+    recipe = {"quality_first_native480": True, "av1_preset": 5, "av1_crf": 34,
+              "av1_qpc": 3, "av1_tune": 1, "gop": 96, "reference_crf": 26}
+    report = {"status": "rejected", "reason": "local_original_detail", "recipe": recipe,
+              "full": True, "quality_first": True,
+              "findings": [{"offset": 9, "reference_bytes": 1000, "candidate_bytes": 900,
+                            "reference_encode_seconds": 2., "candidate_encode_seconds": 3.,
+                            "full_quality": full}]}
+    text = preview.format_av1_adaptive_preview(report)
+    assert "Scaled original-source fidelity detected" in text
+    assert "requires both filtered and original-scale fidelity" in text
+    assert "full fidelity: 0 weak VMAF frames" in text
+    assert "Original-scale: 1 weak; worst Δ VMAF -0.10" in text
+    assert "Report only" in text

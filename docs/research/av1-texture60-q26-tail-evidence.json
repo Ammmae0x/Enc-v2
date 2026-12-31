@@ -1,0 +1,4918 @@
+{
+  "environment": "Local FFmpeg8.1.3/SVT4.3 neutral synthetic 720p60 texture, not production",
+  "measurements": [
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "x265-Q26",
+      "bytes": 6108832,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 17.48,
+        "peak_kib": 369752,
+        "cpu_seconds": 32.105
+      },
+      "output_signature": [
+        240,
+        "6d9a74f2db90e6817712ff9830dedc8a58bf330bd7546fe22d01baedde07aff7"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.378759,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 11.041,
+            "peak_kib": 230328,
+            "cpu_seconds": 20.886
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.887642,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 10.087,
+            "peak_kib": 244856,
+            "cpu_seconds": 19.702
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.579704,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539,
+            "cambi": 0.154202,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.561,
+            "peak_kib": 247240,
+            "cpu_seconds": 26.563
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.679706,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539
+          },
+          "timing": {
+            "seconds": 10.08,
+            "peak_kib": 235496,
+            "cpu_seconds": 18.879
+          }
+        }
+      },
+      "group": "middle baseline",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P4-Q39-T0-QPC3-TF0-H2-G4",
+      "bytes": 6468501,
+      "size_delta": 5.887688513941791,
+      "encode": {
+        "seconds": 92.18,
+        "peak_kib": 244148,
+        "cpu_seconds": 98.537
+      },
+      "output_signature": [
+        240,
+        "fe3f55e7dca042c4b86ba2fa8d0f16546ee2ff34f79a12176d621de2efa09247"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.667887,
+            "float_ssim": 0.994945,
+            "psnr_y": 36.792338,
+            "psnr_cb": 36.511653,
+            "psnr_cr": 37.26865
+          },
+          "timing": {
+            "seconds": 11.298,
+            "peak_kib": 236912,
+            "cpu_seconds": 21.688
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.289127883333334,
+              "float_ssim": 0.004525949999999999,
+              "psnr_y": 3.7325074291666667,
+              "psnr_cb": 2.2063899208333333,
+              "psnr_cr": 0.9804973791666665
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.725988716666667,
+              "float_ssim": 0.004010066666666662,
+              "psnr_y": 3.3020326333333334,
+              "psnr_cb": 1.955238283333333,
+              "psnr_cr": 0.8707473499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 89.257402,
+            "float_ssim": 0.994945,
+            "psnr_y": 36.792338,
+            "psnr_cb": 36.511653,
+            "psnr_cr": 37.26865
+          },
+          "timing": {
+            "seconds": 10.133,
+            "peak_kib": 247928,
+            "cpu_seconds": 19.331
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.369759629166667,
+              "float_ssim": 0.004525949999999999,
+              "psnr_y": 3.7325074291666667,
+              "psnr_cb": 2.2063899208333333,
+              "psnr_cr": 0.9804973791666665
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.005513583333332,
+              "float_ssim": 0.004010066666666662,
+              "psnr_y": 3.3020326333333334,
+              "psnr_cb": 1.955238283333333,
+              "psnr_cr": 0.8707473499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.842998,
+            "float_ssim": 0.994659,
+            "psnr_y": 36.681377,
+            "psnr_cb": 36.37816,
+            "psnr_cr": 37.109819,
+            "cambi": 0.017512,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.513,
+            "peak_kib": 255652,
+            "cpu_seconds": 26.54
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.263294045833334,
+              "float_ssim": 0.004529679166666664,
+              "psnr_y": 3.660291216666667,
+              "psnr_cb": 2.150317129166667,
+              "psnr_cr": 0.9559191916666673
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.716696666666667,
+              "float_ssim": 0.00402876666666667,
+              "psnr_y": 3.2414118,
+              "psnr_cb": 1.9059901000000001,
+              "psnr_cr": 0.8491689500000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 88.928486,
+            "float_ssim": 0.994659,
+            "psnr_y": 36.681377,
+            "psnr_cb": 36.37816,
+            "psnr_cr": 37.109819
+          },
+          "timing": {
+            "seconds": 9.389,
+            "peak_kib": 248992,
+            "cpu_seconds": 17.884
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.248779633333333,
+              "float_ssim": 0.004529679166666664,
+              "psnr_y": 3.660291216666667,
+              "psnr_cb": 2.150317129166667,
+              "psnr_cr": 0.9559191916666673
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.91982835,
+              "float_ssim": 0.00402876666666667,
+              "psnr_y": 3.2414118,
+              "psnr_cb": 1.9059901000000001,
+              "psnr_cr": 0.8491689500000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "middle baseline",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=39:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "x265-Q26",
+      "bytes": 6108832,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 17.64,
+        "peak_kib": 368892,
+        "cpu_seconds": 32.635
+      },
+      "output_signature": [
+        240,
+        "6d9a74f2db90e6817712ff9830dedc8a58bf330bd7546fe22d01baedde07aff7"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.378759,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 10.931,
+            "peak_kib": 239948,
+            "cpu_seconds": 20.646
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.887642,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 9.96,
+            "peak_kib": 241364,
+            "cpu_seconds": 19.267
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.579704,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539,
+            "cambi": 0.154202,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.634,
+            "peak_kib": 246748,
+            "cpu_seconds": 26.823
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.679706,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539
+          },
+          "timing": {
+            "seconds": 9.623,
+            "peak_kib": 229568,
+            "cpu_seconds": 17.969
+          }
+        }
+      },
+      "group": "middle size refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P4-Q40.5-T0-QPC3-TF0-H2-G4",
+      "bytes": 5726930,
+      "size_delta": -6.25163697413843,
+      "encode": {
+        "seconds": 99.93,
+        "peak_kib": 243768,
+        "cpu_seconds": 106.122
+      },
+      "output_signature": [
+        240,
+        "fc84bacd6843e123b1158cdd71a2ab621fcd2e47b8aa5a52d0fc3fcc67d823ca"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.409801,
+            "float_ssim": 0.994157,
+            "psnr_y": 36.152486,
+            "psnr_cb": 35.845147,
+            "psnr_cr": 36.776435
+          },
+          "timing": {
+            "seconds": 10.91,
+            "peak_kib": 237464,
+            "cpu_seconds": 21.197
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.031042025,
+              "float_ssim": 0.0037381625000000003,
+              "psnr_y": 3.092655175,
+              "psnr_cb": 1.539883575,
+              "psnr_cr": 0.48828255416666655
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.480505533333334,
+              "float_ssim": 0.003137133333333336,
+              "psnr_y": 2.6702158333333332,
+              "psnr_cb": 1.2962141500000002,
+              "psnr_cr": 0.4263266666666662
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 87.525838,
+            "float_ssim": 0.994157,
+            "psnr_y": 36.152486,
+            "psnr_cb": 35.845147,
+            "psnr_cr": 36.776435
+          },
+          "timing": {
+            "seconds": 10.181,
+            "peak_kib": 249180,
+            "cpu_seconds": 19.364
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.638195466666667,
+              "float_ssim": 0.0037381625000000003,
+              "psnr_y": 3.092655175,
+              "psnr_cb": 1.539883575,
+              "psnr_cr": 0.48828255416666655
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.062341050000001,
+              "float_ssim": 0.003137133333333336,
+              "psnr_y": 2.6702158333333332,
+              "psnr_cb": 1.2962141500000002,
+              "psnr_cr": 0.4263266666666662
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.549103,
+            "float_ssim": 0.993855,
+            "psnr_y": 36.053844,
+            "psnr_cb": 35.729588,
+            "psnr_cr": 36.629226,
+            "cambi": 0.020588,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.596,
+            "peak_kib": 255828,
+            "cpu_seconds": 26.782
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 8.969399708333334,
+              "float_ssim": 0.0037252208333333277,
+              "psnr_y": 3.0327579375,
+              "psnr_cb": 1.501745029166667,
+              "psnr_cr": 0.47532581666666684
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.419370216666668,
+              "float_ssim": 0.0031376166666666613,
+              "psnr_y": 2.6203471166666668,
+              "psnr_cb": 1.2600237333333333,
+              "psnr_cr": 0.41379125000000033
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 87.180953,
+            "float_ssim": 0.993855,
+            "psnr_y": 36.053844,
+            "psnr_cb": 35.729588,
+            "psnr_cr": 36.629226
+          },
+          "timing": {
+            "seconds": 9.498,
+            "peak_kib": 244108,
+            "cpu_seconds": 18.08
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.501246704166667,
+              "float_ssim": 0.0037252208333333277,
+              "psnr_y": 3.0327579375,
+              "psnr_cb": 1.501745029166667,
+              "psnr_cr": 0.47532581666666684
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.97079115,
+              "float_ssim": 0.0031376166666666613,
+              "psnr_y": 2.6203471166666668,
+              "psnr_cb": 1.2600237333333333,
+              "psnr_cr": 0.41379125000000033
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "middle size refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=40.5:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P4-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 5537139,
+      "size_delta": -9.358466561201883,
+      "encode": {
+        "seconds": 101.173,
+        "peak_kib": 242976,
+        "cpu_seconds": 107.676
+      },
+      "output_signature": [
+        240,
+        "d29948ae8e324dffefe0427aeba70a8d6abe98267e0294e5981a696876ed9c66"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 89.990112,
+            "float_ssim": 0.993777,
+            "psnr_y": 35.913571,
+            "psnr_cb": 35.603909,
+            "psnr_cr": 36.643556
+          },
+          "timing": {
+            "seconds": 10.865,
+            "peak_kib": 243632,
+            "cpu_seconds": 20.993
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 8.6113528,
+              "float_ssim": 0.003358099999999997,
+              "psnr_y": 2.8537402333333333,
+              "psnr_cb": 1.2986463041666665,
+              "psnr_cr": 0.35540404583333335
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.023197933333334,
+              "float_ssim": 0.002701416666666658,
+              "psnr_y": 2.4310968833333333,
+              "psnr_cb": 1.0536988000000003,
+              "psnr_cr": 0.28887264999999973
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.923937,
+            "float_ssim": 0.993777,
+            "psnr_y": 35.913571,
+            "psnr_cb": 35.603909,
+            "psnr_cr": 36.643556
+          },
+          "timing": {
+            "seconds": 10.161,
+            "peak_kib": 244996,
+            "cpu_seconds": 19.886
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.036295108333333,
+              "float_ssim": 0.003358099999999997,
+              "psnr_y": 2.8537402333333333,
+              "psnr_cb": 1.2986463041666665,
+              "psnr_cr": 0.35540404583333335
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.5981654,
+              "float_ssim": 0.002701416666666658,
+              "psnr_y": 2.4310968833333333,
+              "psnr_cb": 1.0536988000000003,
+              "psnr_cr": 0.28887264999999973
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.11125,
+            "float_ssim": 0.993464,
+            "psnr_y": 35.818911,
+            "psnr_cb": 35.494097,
+            "psnr_cr": 36.499161,
+            "cambi": 0.025457,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.778,
+            "peak_kib": 257356,
+            "cpu_seconds": 27.163
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 8.531546133333334,
+              "float_ssim": 0.0033348624999999968,
+              "psnr_y": 2.7978249083333333,
+              "psnr_cb": 1.266253941666667,
+              "psnr_cr": 0.3452611750000005
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.948774600000001,
+              "float_ssim": 0.0026945166666666686,
+              "psnr_y": 2.38500025,
+              "psnr_cb": 1.0229547000000005,
+              "psnr_cr": 0.27888913333333415
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.557896,
+            "float_ssim": 0.993464,
+            "psnr_y": 35.818911,
+            "psnr_cb": 35.494097,
+            "psnr_cr": 36.499161
+          },
+          "timing": {
+            "seconds": 10.27,
+            "peak_kib": 241300,
+            "cpu_seconds": 19.294
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 6.878190066666667,
+              "float_ssim": 0.0033348624999999968,
+              "psnr_y": 2.7978249083333333,
+              "psnr_cb": 1.266253941666667,
+              "psnr_cr": 0.3452611750000005
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.465308583333334,
+              "float_ssim": 0.0026945166666666686,
+              "psnr_y": 2.38500025,
+              "psnr_cb": 1.0229547000000005,
+              "psnr_cr": 0.27888913333333415
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "middle size refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "x265-Q26",
+      "bytes": 11364600,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 24.748,
+        "peak_kib": 375980,
+        "cpu_seconds": 44.933
+      },
+      "output_signature": [
+        240,
+        "b1a7c9804e7552b8cac231c9607baffdcebeb0214dc22d9aa523a02355b87a49"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.3328,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 13.178,
+            "peak_kib": 238620,
+            "cpu_seconds": 25.034
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.313437,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 11.867,
+            "peak_kib": 230064,
+            "cpu_seconds": 21.425
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.551716,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267,
+            "cambi": 0.034761,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.589,
+            "peak_kib": 253900,
+            "cpu_seconds": 29.54
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.119137,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267
+          },
+          "timing": {
+            "seconds": 11.831,
+            "peak_kib": 228740,
+            "cpu_seconds": 21.558
+          }
+        }
+      },
+      "group": "outer-window validation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 11320487,
+      "size_delta": -0.38816148390616867,
+      "encode": {
+        "seconds": 111.376,
+        "peak_kib": 237016,
+        "cpu_seconds": 119.963
+      },
+      "output_signature": [
+        240,
+        "0587b6e22c40436dcc7de295cd25c1ff3c413e9f1ffb09fbde43deb30077e32f"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.447143,
+            "float_ssim": 0.988695,
+            "psnr_y": 32.654385,
+            "psnr_cb": 32.808535,
+            "psnr_cr": 34.228666
+          },
+          "timing": {
+            "seconds": 12.84,
+            "peak_kib": 235640,
+            "cpu_seconds": 24.646
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.114342704166667,
+              "float_ssim": 0.0046188875000000035,
+              "psnr_y": 2.3369863916666667,
+              "psnr_cb": 1.0543324416666666,
+              "psnr_cr": 0.26279167916666657
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.055962166666665,
+              "float_ssim": 0.003047349999999997,
+              "psnr_y": 2.05624745,
+              "psnr_cb": 0.9040798333333332,
+              "psnr_cr": 0.07007488333333356
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.98211,
+            "float_ssim": 0.988695,
+            "psnr_y": 32.654385,
+            "psnr_cb": 32.808535,
+            "psnr_cr": 34.228666
+          },
+          "timing": {
+            "seconds": 12.609,
+            "peak_kib": 241580,
+            "cpu_seconds": 23.469
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.6686727,
+              "float_ssim": 0.0046188875000000035,
+              "psnr_y": 2.3369863916666667,
+              "psnr_cb": 1.0543324416666666,
+              "psnr_cr": 0.26279167916666657
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.845170950000001,
+              "float_ssim": 0.003047349999999997,
+              "psnr_y": 2.05624745,
+              "psnr_cb": 0.9040798333333332,
+              "psnr_cr": 0.07007488333333356
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                105,
+                -2.352741000000009
+              ],
+              [
+                135,
+                -2.1775750000000045
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.668246,
+            "float_ssim": 0.988219,
+            "psnr_y": 32.580498,
+            "psnr_cb": 32.721357,
+            "psnr_cr": 34.095957,
+            "cambi": 0.043621,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.845,
+            "peak_kib": 263008,
+            "cpu_seconds": 30.483
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.116530183333333,
+              "float_ssim": 0.004604783333333336,
+              "psnr_y": 2.296214604166667,
+              "psnr_cb": 1.0302735375,
+              "psnr_cr": 0.25328667916666636
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.032662449999998,
+              "float_ssim": 0.003039283333333335,
+              "psnr_y": 2.0221055999999997,
+              "psnr_cb": 0.883617133333333,
+              "psnr_cr": 0.06393326666666646
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.638163,
+            "float_ssim": 0.988219,
+            "psnr_y": 32.580498,
+            "psnr_cb": 32.721357,
+            "psnr_cr": 34.095957
+          },
+          "timing": {
+            "seconds": 11.772,
+            "peak_kib": 237072,
+            "cpu_seconds": 21.313
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.51902605,
+              "float_ssim": 0.004604783333333336,
+              "psnr_y": 2.296214604166667,
+              "psnr_cb": 1.0302735375,
+              "psnr_cr": 0.25328667916666636
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.698885833333334,
+              "float_ssim": 0.003039283333333335,
+              "psnr_y": 2.0221055999999997,
+              "psnr_cb": 0.883617133333333,
+              "psnr_cr": 0.06393326666666646
+            },
+            "weak_frames": 3,
+            "weak_indices_and_delta": [
+              [
+                105,
+                -2.5112339999999875
+              ],
+              [
+                135,
+                -2.216419000000002
+              ],
+              [
+                185,
+                -2.1954700000000003
+              ]
+            ]
+          }
+        }
+      },
+      "group": "outer-window validation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e752983a27942c63c06924a44eac374d32a3c4cba1c44254015b4317cc05476"
+      ],
+      "stage_exact_decoded_hash": "94c9b850e5c2316671427e2f34cb0dfcc3b1c76d7db41a98bcb39950812dfb37",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 11,
+      "label": "x265-Q26",
+      "bytes": 4572290,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 15.299,
+        "peak_kib": 365576,
+        "cpu_seconds": 28.258
+      },
+      "output_signature": [
+        240,
+        "74d09f99bf9ce4ccde47037c1edf68e264def8d7d4ce336bade0bc17cedc02ce"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 83.036632,
+            "float_ssim": 0.99248,
+            "psnr_y": 34.349268,
+            "psnr_cb": 35.517119,
+            "psnr_cr": 37.333477
+          },
+          "timing": {
+            "seconds": 10.286,
+            "peak_kib": 232176,
+            "cpu_seconds": 20.031
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 81.347501,
+            "float_ssim": 0.99248,
+            "psnr_y": 34.349268,
+            "psnr_cb": 35.517119,
+            "psnr_cr": 37.333477
+          },
+          "timing": {
+            "seconds": 10.009,
+            "peak_kib": 239732,
+            "cpu_seconds": 19.274
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 83.234069,
+            "float_ssim": 0.992253,
+            "psnr_y": 34.310265,
+            "psnr_cb": 35.440048,
+            "psnr_cr": 37.197776,
+            "cambi": 0.196608,
+            "cambi_source": 2.395181,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.898,
+            "peak_kib": 248360,
+            "cpu_seconds": 27.264
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 81.120137,
+            "float_ssim": 0.992253,
+            "psnr_y": 34.310265,
+            "psnr_cb": 35.440048,
+            "psnr_cr": 37.197776
+          },
+          "timing": {
+            "seconds": 10.027,
+            "peak_kib": 247776,
+            "cpu_seconds": 18.565
+          }
+        }
+      },
+      "group": "outer-window validation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e752983a27942c63c06924a44eac374d32a3c4cba1c44254015b4317cc05476"
+      ],
+      "stage_exact_decoded_hash": "94c9b850e5c2316671427e2f34cb0dfcc3b1c76d7db41a98bcb39950812dfb37",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 11,
+      "label": "P4-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 4237826,
+      "size_delta": -7.315021575621838,
+      "encode": {
+        "seconds": 87.994,
+        "peak_kib": 236144,
+        "cpu_seconds": 93.957
+      },
+      "output_signature": [
+        240,
+        "67831a703e13aef6bdedfc5ca01c755373145f39a3b274572b4b48d9f060267d"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.643535,
+            "float_ssim": 0.994924,
+            "psnr_y": 37.650603,
+            "psnr_cb": 37.107059,
+            "psnr_cr": 37.683233
+          },
+          "timing": {
+            "seconds": 11.046,
+            "peak_kib": 236724,
+            "cpu_seconds": 21.66
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.606902270833333,
+              "float_ssim": 0.00244435,
+              "psnr_y": 3.301335841666667,
+              "psnr_cb": 1.5899393124999996,
+              "psnr_cr": 0.34975639583333323
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.357140616666667,
+              "float_ssim": 0.002023666666666668,
+              "psnr_y": 3.2397350333333335,
+              "psnr_cb": 1.4583195166666665,
+              "psnr_cr": 0.10817004999999989
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 87.076956,
+            "float_ssim": 0.994924,
+            "psnr_y": 37.650603,
+            "psnr_cb": 37.107059,
+            "psnr_cr": 37.683233
+          },
+          "timing": {
+            "seconds": 10.429,
+            "peak_kib": 244916,
+            "cpu_seconds": 19.736
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 5.7294554458333335,
+              "float_ssim": 0.00244435,
+              "psnr_y": 3.301335841666667,
+              "psnr_cb": 1.5899393124999996,
+              "psnr_cr": 0.34975639583333323
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 5.214694233333334,
+              "float_ssim": 0.002023666666666668,
+              "psnr_y": 3.2397350333333335,
+              "psnr_cb": 1.4583195166666665,
+              "psnr_cr": 0.10817004999999989
+            },
+            "weak_frames": 1,
+            "weak_indices_and_delta": [
+              [
+                165,
+                -2.622010000000003
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.711926,
+            "float_ssim": 0.99466,
+            "psnr_y": 37.534745,
+            "psnr_cb": 36.977135,
+            "psnr_cr": 37.528246,
+            "cambi": 0.007213,
+            "cambi_source": 2.395181,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 12.918,
+            "peak_kib": 259584,
+            "cpu_seconds": 25.516
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.477856849999999,
+              "float_ssim": 0.0024066333333333306,
+              "psnr_y": 3.2244794375,
+              "psnr_cb": 1.5370872041666668,
+              "psnr_cr": 0.33046942083333314
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.231765449999999,
+              "float_ssim": 0.0019736333333333395,
+              "psnr_y": 3.1627693333333338,
+              "psnr_cb": 1.409827783333334,
+              "psnr_cr": 0.09489506666666661
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.721375,
+            "float_ssim": 0.99466,
+            "psnr_y": 37.534745,
+            "psnr_cb": 36.977135,
+            "psnr_cr": 37.528246
+          },
+          "timing": {
+            "seconds": 9.132,
+            "peak_kib": 240936,
+            "cpu_seconds": 17.3
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 5.6012383875,
+              "float_ssim": 0.0024066333333333306,
+              "psnr_y": 3.2244794375,
+              "psnr_cb": 1.5370872041666668,
+              "psnr_cr": 0.33046942083333314
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 5.085641966666667,
+              "float_ssim": 0.0019736333333333395,
+              "psnr_y": 3.1627693333333338,
+              "psnr_cb": 1.409827783333334,
+              "psnr_cr": 0.09489506666666661
+            },
+            "weak_frames": 1,
+            "weak_indices_and_delta": [
+              [
+                165,
+                -2.9156540000000035
+              ]
+            ]
+          }
+        }
+      },
+      "group": "outer-window validation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "x265-Q26",
+      "bytes": 11364600,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 25.272,
+        "peak_kib": 375640,
+        "cpu_seconds": 45.833
+      },
+      "output_signature": [
+        240,
+        "b1a7c9804e7552b8cac231c9607baffdcebeb0214dc22d9aa523a02355b87a49"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.3328,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 14.022,
+            "peak_kib": 236576,
+            "cpu_seconds": 26.934
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.313437,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 12.241,
+            "peak_kib": 232920,
+            "cpu_seconds": 22.996
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.551716,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267,
+            "cambi": 0.034761,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.79,
+            "peak_kib": 250048,
+            "cpu_seconds": 30.089
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.119137,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267
+          },
+          "timing": {
+            "seconds": 11.979,
+            "peak_kib": 236836,
+            "cpu_seconds": 21.976
+          }
+        }
+      },
+      "group": "early fidelity refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q40.75-T1-QPC3-TF0-H2-G4",
+      "bytes": 11350907,
+      "size_delta": -0.12048818260211869,
+      "encode": {
+        "seconds": 108.875,
+        "peak_kib": 238844,
+        "cpu_seconds": 117.737
+      },
+      "output_signature": [
+        240,
+        "8cec5aca7146460a9d20ed1316080c64469a3b7605c7ebc99e2af24b93b0e8a8"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 89.525019,
+            "float_ssim": 0.990635,
+            "psnr_y": 33.897416,
+            "psnr_cb": 33.56529,
+            "psnr_cr": 33.878719
+          },
+          "timing": {
+            "seconds": 13.776,
+            "peak_kib": 237064,
+            "cpu_seconds": 26.237
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 11.192218966666667,
+              "float_ssim": 0.006558845833333336,
+              "psnr_y": 3.5800164708333333,
+              "psnr_cb": 1.8110865374999998,
+              "psnr_cr": -0.08715461666666639
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 3
+            },
+            "worst_1s": {
+              "vmaf": 10.352414733333333,
+              "float_ssim": 0.005313183333333336,
+              "psnr_y": 3.3055726,
+              "psnr_cb": 1.6399088833333335,
+              "psnr_cr": -0.3638471333333329
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.727822,
+            "float_ssim": 0.990635,
+            "psnr_y": 33.897416,
+            "psnr_cb": 33.56529,
+            "psnr_cr": 33.878719
+          },
+          "timing": {
+            "seconds": 13.157,
+            "peak_kib": 240648,
+            "cpu_seconds": 24.217
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.4143850166666665,
+              "float_ssim": 0.006558845833333336,
+              "psnr_y": 3.5800164708333333,
+              "psnr_cb": 1.8110865374999998,
+              "psnr_cr": -0.08715461666666639
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 3
+            },
+            "worst_1s": {
+              "vmaf": 6.631595450000001,
+              "float_ssim": 0.005313183333333336,
+              "psnr_y": 3.3055726,
+              "psnr_cb": 1.6399088833333335,
+              "psnr_cr": -0.3638471333333329
+            },
+            "weak_frames": 1,
+            "weak_indices_and_delta": [
+              [
+                175,
+                -2.9063289999999995
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 89.607962,
+            "float_ssim": 0.990108,
+            "psnr_y": 33.79013,
+            "psnr_cb": 33.457097,
+            "psnr_cr": 33.74869,
+            "cambi": 0.047418,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.779,
+            "peak_kib": 253884,
+            "cpu_seconds": 30.648
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 11.056246766666666,
+              "float_ssim": 0.006493862500000001,
+              "psnr_y": 3.5058463583333332,
+              "psnr_cb": 1.7660137833333334,
+              "psnr_cr": -0.09398002499999984
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 3
+            },
+            "worst_1s": {
+              "vmaf": 10.20177225,
+              "float_ssim": 0.005259016666666655,
+              "psnr_y": 3.24068815,
+              "psnr_cb": 1.5982731333333333,
+              "psnr_cr": -0.3642123166666662
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.329248,
+            "float_ssim": 0.990108,
+            "psnr_y": 33.79013,
+            "psnr_cb": 33.457097,
+            "psnr_cr": 33.74869
+          },
+          "timing": {
+            "seconds": 12.193,
+            "peak_kib": 243184,
+            "cpu_seconds": 22.205
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.210110879166667,
+              "float_ssim": 0.006493862500000001,
+              "psnr_y": 3.5058463583333332,
+              "psnr_cb": 1.7660137833333334,
+              "psnr_cr": -0.09398002499999984
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 3
+            },
+            "worst_1s": {
+              "vmaf": 6.44667955,
+              "float_ssim": 0.005259016666666655,
+              "psnr_y": 3.24068815,
+              "psnr_cb": 1.5982731333333333,
+              "psnr_cr": -0.3642123166666662
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                155,
+                -2.148220000000009
+              ],
+              [
+                175,
+                -2.8608259999999888
+              ]
+            ]
+          }
+        }
+      },
+      "group": "early fidelity refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=40.75:hierarchical-levels=2:tune=1:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P3-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 10466136,
+      "size_delta": -7.905812787075661,
+      "encode": {
+        "seconds": 158.282,
+        "peak_kib": 233168,
+        "cpu_seconds": 166.216
+      },
+      "output_signature": [
+        240,
+        "49d405eeb1e443f7cda0e513c059ab61756445445eab54880019138a82fc615b"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.667644,
+            "float_ssim": 0.989665,
+            "psnr_y": 33.053706,
+            "psnr_cb": 33.012649,
+            "psnr_cr": 34.53469
+          },
+          "timing": {
+            "seconds": 13.664,
+            "peak_kib": 246016,
+            "cpu_seconds": 25.286
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.334843558333333,
+              "float_ssim": 0.005588720833333342,
+              "psnr_y": 2.7363070041666666,
+              "psnr_cb": 1.2584455666666667,
+              "psnr_cr": 0.5688158083333332
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.377068999999999,
+              "float_ssim": 0.0046375666666666725,
+              "psnr_y": 2.5445065666666666,
+              "psnr_cb": 1.0406801666666665,
+              "psnr_cr": 0.36164308333333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.918506,
+            "float_ssim": 0.989665,
+            "psnr_y": 33.053706,
+            "psnr_cb": 33.012649,
+            "psnr_cr": 34.53469
+          },
+          "timing": {
+            "seconds": 12.62,
+            "peak_kib": 244048,
+            "cpu_seconds": 23.125
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.605069075,
+              "float_ssim": 0.005588720833333342,
+              "psnr_y": 2.7363070041666666,
+              "psnr_cb": 1.2584455666666667,
+              "psnr_cr": 0.5688158083333332
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.810459783333334,
+              "float_ssim": 0.0046375666666666725,
+              "psnr_y": 2.5445065666666666,
+              "psnr_cb": 1.0406801666666665,
+              "psnr_cr": 0.36164308333333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.881563,
+            "float_ssim": 0.989185,
+            "psnr_y": 32.972487,
+            "psnr_cb": 32.918404,
+            "psnr_cr": 34.393606,
+            "cambi": 0.037759,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.793,
+            "peak_kib": 255844,
+            "cpu_seconds": 30.467
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 10.3298474125,
+              "float_ssim": 0.005570800000000002,
+              "psnr_y": 2.6882035041666668,
+              "psnr_cb": 1.2273207625000002,
+              "psnr_cr": 0.5509360666666668
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 9.3396794,
+              "float_ssim": 0.004639099999999996,
+              "psnr_y": 2.503130033333333,
+              "psnr_cb": 1.0075887500000003,
+              "psnr_cr": 0.34736083333333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.54524,
+            "float_ssim": 0.989185,
+            "psnr_y": 32.972487,
+            "psnr_cb": 32.918404,
+            "psnr_cr": 34.393606
+          },
+          "timing": {
+            "seconds": 11.727,
+            "peak_kib": 229180,
+            "cpu_seconds": 21.619
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.426102841666666,
+              "float_ssim": 0.005570800000000002,
+              "psnr_y": 2.6882035041666668,
+              "psnr_cb": 1.2273207625000002,
+              "psnr_cr": 0.5509360666666668
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.6241966,
+              "float_ssim": 0.004639099999999996,
+              "psnr_y": 2.503130033333333,
+              "psnr_cb": 1.0075887500000003,
+              "psnr_cr": 0.34736083333333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "early fidelity refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "3",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "x265-Q26",
+      "bytes": 11364600,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 26.032,
+        "peak_kib": 374948,
+        "cpu_seconds": 47.36
+      },
+      "output_signature": [
+        240,
+        "b1a7c9804e7552b8cac231c9607baffdcebeb0214dc22d9aa523a02355b87a49"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.3328,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 13.383,
+            "peak_kib": 230932,
+            "cpu_seconds": 25.322
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.313437,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 12.5,
+            "peak_kib": 238944,
+            "cpu_seconds": 23.184
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.551716,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267,
+            "cambi": 0.034761,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 16.14,
+            "peak_kib": 248312,
+            "cpu_seconds": 30.778
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.119137,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267
+          },
+          "timing": {
+            "seconds": 11.87,
+            "peak_kib": 227836,
+            "cpu_seconds": 21.252
+          }
+        }
+      },
+      "group": "early temporal refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41-T0-QPC3-TF0-H3-G4",
+      "bytes": 11403672,
+      "size_delta": 0.34380444538302246,
+      "encode": {
+        "seconds": 101.843,
+        "peak_kib": 290448,
+        "cpu_seconds": 110.736
+      },
+      "output_signature": [
+        240,
+        "57e977ea8c648c2850b6e759f357a2da4ebba0d93055206633e8f2180d197498"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.916807,
+            "float_ssim": 0.990131,
+            "psnr_y": 32.730701,
+            "psnr_cb": 32.862749,
+            "psnr_cr": 34.399995
+          },
+          "timing": {
+            "seconds": 14.082,
+            "peak_kib": 244268,
+            "cpu_seconds": 26.245
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.584006891666666,
+              "float_ssim": 0.006055533333333335,
+              "psnr_y": 2.4133020833333334,
+              "psnr_cb": 1.1085459375,
+              "psnr_cr": 0.4341211791666664
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.816465116666667,
+              "float_ssim": 0.00472093333333334,
+              "psnr_y": 2.2152664,
+              "psnr_cb": 0.9910497333333335,
+              "psnr_cr": 0.35954763333333306
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.821872,
+            "float_ssim": 0.990131,
+            "psnr_y": 32.730701,
+            "psnr_cb": 32.862749,
+            "psnr_cr": 34.399995
+          },
+          "timing": {
+            "seconds": 13.111,
+            "peak_kib": 249864,
+            "cpu_seconds": 24.059
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.508435466666667,
+              "float_ssim": 0.006055533333333335,
+              "psnr_y": 2.4133020833333334,
+              "psnr_cb": 1.1085459375,
+              "psnr_cr": 0.4341211791666664
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.823450883333333,
+              "float_ssim": 0.00472093333333334,
+              "psnr_y": 2.2152664,
+              "psnr_cb": 0.9910497333333335,
+              "psnr_cr": 0.35954763333333306
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.252558,
+            "float_ssim": 0.989804,
+            "psnr_y": 32.670669,
+            "psnr_cb": 32.77443,
+            "psnr_cr": 34.266354,
+            "cambi": 0.041819,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 16.083,
+            "peak_kib": 262588,
+            "cpu_seconds": 31.344
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.700842554166666,
+              "float_ssim": 0.006189762500000002,
+              "psnr_y": 2.3863853916666664,
+              "psnr_cb": 1.0833466083333334,
+              "psnr_cr": 0.4236834041666668
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.912303233333333,
+              "float_ssim": 0.00484998333333333,
+              "psnr_y": 2.192671,
+              "psnr_cb": 0.9686096333333332,
+              "psnr_cr": 0.3499335333333336
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.551514,
+            "float_ssim": 0.989804,
+            "psnr_y": 32.670669,
+            "psnr_cb": 32.77443,
+            "psnr_cr": 34.266354
+          },
+          "timing": {
+            "seconds": 11.749,
+            "peak_kib": 242972,
+            "cpu_seconds": 21.853
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.4323763624999994,
+              "float_ssim": 0.006189762500000002,
+              "psnr_y": 2.3863853916666664,
+              "psnr_cb": 1.0833466083333334,
+              "psnr_cr": 0.4236834041666668
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.7841494666666655,
+              "float_ssim": 0.00484998333333333,
+              "psnr_y": 2.192671,
+              "psnr_cb": 0.9686096333333332,
+              "psnr_cr": 0.3499335333333336
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "early temporal refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=3:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41-T0-QPC1-TF0-H2-G4",
+      "bytes": 11975711,
+      "size_delta": 5.377320803195884,
+      "encode": {
+        "seconds": 127.167,
+        "peak_kib": 231908,
+        "cpu_seconds": 136.578
+      },
+      "output_signature": [
+        240,
+        "16bd251165efc6d1b198b3b36466f23532bfba9c421138ff1e07a80612e98d39"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.318345,
+            "float_ssim": 0.990812,
+            "psnr_y": 33.480494,
+            "psnr_cb": 33.493097,
+            "psnr_cr": 34.884791
+          },
+          "timing": {
+            "seconds": 16.623,
+            "peak_kib": 234688,
+            "cpu_seconds": 32.109
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 11.98554495,
+              "float_ssim": 0.006736041666666671,
+              "psnr_y": 3.1630948375,
+              "psnr_cb": 1.7388937875,
+              "psnr_cr": 0.9189165666666667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 10.938299383333332,
+              "float_ssim": 0.005147533333333339,
+              "psnr_y": 2.8774491500000003,
+              "psnr_cb": 1.578407466666667,
+              "psnr_cr": 0.7136902833333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 87.997392,
+            "float_ssim": 0.990812,
+            "psnr_y": 33.480494,
+            "psnr_cb": 33.493097,
+            "psnr_cr": 34.884791
+          },
+          "timing": {
+            "seconds": 13.077,
+            "peak_kib": 246860,
+            "cpu_seconds": 24.461
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.683955145833334,
+              "float_ssim": 0.006736041666666671,
+              "psnr_y": 3.1630948375,
+              "psnr_cb": 1.7388937875,
+              "psnr_cr": 0.9189165666666667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.830559483333333,
+              "float_ssim": 0.005147533333333339,
+              "psnr_y": 2.8774491500000003,
+              "psnr_cb": 1.578407466666667,
+              "psnr_cr": 0.7136902833333334
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.577867,
+            "float_ssim": 0.990383,
+            "psnr_y": 33.389642,
+            "psnr_cb": 33.389131,
+            "psnr_cr": 34.739072,
+            "cambi": 0.032246,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 16.253,
+            "peak_kib": 255420,
+            "cpu_seconds": 31.522
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 12.026151858333334,
+              "float_ssim": 0.00676822916666667,
+              "psnr_y": 3.1053586291666666,
+              "psnr_cb": 1.6980477458333336,
+              "psnr_cr": 0.8964019000000001
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 10.95404735,
+              "float_ssim": 0.005183116666666667,
+              "psnr_y": 2.8275216833333334,
+              "psnr_cb": 1.5406395833333335,
+              "psnr_cr": 0.6931110333333333
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 87.660747,
+            "float_ssim": 0.990383,
+            "psnr_y": 33.389642,
+            "psnr_cb": 33.389131,
+            "psnr_cr": 34.739072
+          },
+          "timing": {
+            "seconds": 11.859,
+            "peak_kib": 241252,
+            "cpu_seconds": 21.781
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.5416090875,
+              "float_ssim": 0.00676822916666667,
+              "psnr_y": 3.1053586291666666,
+              "psnr_cb": 1.6980477458333336,
+              "psnr_cr": 0.8964019000000001
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.722270216666667,
+              "float_ssim": 0.005183116666666667,
+              "psnr_y": 2.8275216833333334,
+              "psnr_cb": 1.5406395833333335,
+              "psnr_cr": 0.6931110333333333
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "early temporal refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=1:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "x265-Q26",
+      "bytes": 11364600,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 26.012,
+        "peak_kib": 375192,
+        "cpu_seconds": 47.658
+      },
+      "output_signature": [
+        240,
+        "b1a7c9804e7552b8cac231c9607baffdcebeb0214dc22d9aa523a02355b87a49"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.3328,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 13.365,
+            "peak_kib": 235864,
+            "cpu_seconds": 25.253
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.313437,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 12.426,
+            "peak_kib": 230416,
+            "cpu_seconds": 22.829
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.551716,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267,
+            "cambi": 0.034761,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.746,
+            "peak_kib": 248716,
+            "cpu_seconds": 30.064
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.119137,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267
+          },
+          "timing": {
+            "seconds": 11.949,
+            "peak_kib": 230736,
+            "cpu_seconds": 21.506
+          }
+        }
+      },
+      "group": "early H3 fractional refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41.25-T0-QPC3-TF0-H3-G4",
+      "bytes": 11258906,
+      "size_delta": -0.9300283335973103,
+      "encode": {
+        "seconds": 101.363,
+        "peak_kib": 290704,
+        "cpu_seconds": 109.777
+      },
+      "output_signature": [
+        240,
+        "44a208b90e3811f7c5eb8d967c2394fe57a052a33c80d074b52ee48d3e900d57"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.502111,
+            "float_ssim": 0.989737,
+            "psnr_y": 32.596677,
+            "psnr_cb": 32.736256,
+            "psnr_cr": 34.323509
+          },
+          "timing": {
+            "seconds": 13.383,
+            "peak_kib": 243516,
+            "cpu_seconds": 25.877
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.169310804166667,
+              "float_ssim": 0.005660925000000002,
+              "psnr_y": 2.2792782458333334,
+              "psnr_cb": 0.9820530208333333,
+              "psnr_cr": 0.3576349916666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.482596716666665,
+              "float_ssim": 0.0042453166666666705,
+              "psnr_y": 2.0862692,
+              "psnr_cb": 0.8690519833333339,
+              "psnr_cr": 0.27236593333333353
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.404104,
+            "float_ssim": 0.989737,
+            "psnr_y": 32.596677,
+            "psnr_cb": 32.736256,
+            "psnr_cr": 34.323509
+          },
+          "timing": {
+            "seconds": 12.44,
+            "peak_kib": 247072,
+            "cpu_seconds": 23.04
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.090666716666667,
+              "float_ssim": 0.005660925000000002,
+              "psnr_y": 2.2792782458333334,
+              "psnr_cb": 0.9820530208333333,
+              "psnr_cr": 0.3576349916666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.281714766666666,
+              "float_ssim": 0.0042453166666666705,
+              "psnr_y": 2.0862692,
+              "psnr_cb": 0.8690519833333339,
+              "psnr_cr": 0.27236593333333353
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                85,
+                -2.0113890000000083
+              ],
+              [
+                165,
+                -2.338435000000004
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.833003,
+            "float_ssim": 0.989405,
+            "psnr_y": 32.537962,
+            "psnr_cb": 32.650395,
+            "psnr_cr": 34.191256,
+            "cambi": 0.042331,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.838,
+            "peak_kib": 257772,
+            "cpu_seconds": 30.662
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.281287320833334,
+              "float_ssim": 0.005790483333333331,
+              "psnr_y": 2.2536785041666665,
+              "psnr_cb": 0.9593109791666666,
+              "psnr_cr": 0.3485860166666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.569950866666664,
+              "float_ssim": 0.0043655666666666615,
+              "psnr_y": 2.0643213666666664,
+              "psnr_cb": 0.8490877499999997,
+              "psnr_cr": 0.26348050000000023
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.145402,
+            "float_ssim": 0.989405,
+            "psnr_y": 32.537962,
+            "psnr_cb": 32.650395,
+            "psnr_cr": 34.191256
+          },
+          "timing": {
+            "seconds": 11.982,
+            "peak_kib": 240680,
+            "cpu_seconds": 21.868
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.0262641708333335,
+              "float_ssim": 0.005790483333333331,
+              "psnr_y": 2.2536785041666665,
+              "psnr_cb": 0.9593109791666666,
+              "psnr_cr": 0.3485860166666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.228271683333334,
+              "float_ssim": 0.0043655666666666615,
+              "psnr_y": 2.0643213666666664,
+              "psnr_cb": 0.8490877499999997,
+              "psnr_cr": 0.26348050000000023
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                85,
+                -2.0323379999999958
+              ],
+              [
+                165,
+                -2.576679999999996
+              ]
+            ]
+          }
+        }
+      },
+      "group": "early H3 fractional refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41.25:hierarchical-levels=3:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41.5-T0-QPC3-TF0-H3-G4",
+      "bytes": 11045940,
+      "size_delta": -2.8039702233250585,
+      "encode": {
+        "seconds": 99.111,
+        "peak_kib": 291488,
+        "cpu_seconds": 108.06
+      },
+      "output_signature": [
+        240,
+        "e0bb2182e523509bd58cd995502bfc7b67b3b6ce7a01f50d477bcfb02ed52d4a"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.545894,
+            "float_ssim": 0.989551,
+            "psnr_y": 32.501315,
+            "psnr_cb": 32.62993,
+            "psnr_cr": 34.288123
+          },
+          "timing": {
+            "seconds": 13.35,
+            "peak_kib": 243044,
+            "cpu_seconds": 25.573
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.21309435,
+              "float_ssim": 0.0054749666666666676,
+              "psnr_y": 2.1839157791666666,
+              "psnr_cb": 0.8757272791666666,
+              "psnr_cr": 0.32224852916666635
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.385044299999999,
+              "float_ssim": 0.004050083333333338,
+              "psnr_y": 1.9939385666666667,
+              "psnr_cb": 0.7660460000000001,
+              "psnr_cr": 0.2435286499999999
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.374511,
+            "float_ssim": 0.989551,
+            "psnr_y": 32.501315,
+            "psnr_cb": 32.62993,
+            "psnr_cr": 34.288123
+          },
+          "timing": {
+            "seconds": 12.663,
+            "peak_kib": 247420,
+            "cpu_seconds": 23.229
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.0610737625,
+              "float_ssim": 0.0054749666666666676,
+              "psnr_y": 2.1839157791666666,
+              "psnr_cb": 0.8757272791666666,
+              "psnr_cr": 0.32224852916666635
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.327116416666667,
+              "float_ssim": 0.004050083333333338,
+              "psnr_y": 1.9939385666666667,
+              "psnr_cb": 0.7660460000000001,
+              "psnr_cr": 0.2435286499999999
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                155,
+                -2.7266419999999982
+              ],
+              [
+                185,
+                -2.7381829999999923
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.872079,
+            "float_ssim": 0.989216,
+            "psnr_y": 32.443686,
+            "psnr_cb": 32.545596,
+            "psnr_cr": 34.156592,
+            "cambi": 0.043989,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.373,
+            "peak_kib": 256876,
+            "cpu_seconds": 29.591
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.320363616666667,
+              "float_ssim": 0.005601716666666669,
+              "psnr_y": 2.1594022791666667,
+              "psnr_cb": 0.8545118708333332,
+              "psnr_cr": 0.3139220041666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.451053333333332,
+              "float_ssim": 0.004173499999999993,
+              "psnr_y": 1.973607183333333,
+              "psnr_cb": 0.7469657333333332,
+              "psnr_cr": 0.2353575166666669
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.105751,
+            "float_ssim": 0.989216,
+            "psnr_y": 32.443686,
+            "psnr_cb": 32.545596,
+            "psnr_cr": 34.156592
+          },
+          "timing": {
+            "seconds": 11.67,
+            "peak_kib": 247156,
+            "cpu_seconds": 21.305
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 6.986613504166667,
+              "float_ssim": 0.005601716666666669,
+              "psnr_y": 2.1594022791666667,
+              "psnr_cb": 0.8545118708333332,
+              "psnr_cr": 0.3139220041666666
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.286769533333333,
+              "float_ssim": 0.004173499999999993,
+              "psnr_y": 1.973607183333333,
+              "psnr_cb": 0.7469657333333332,
+              "psnr_cr": 0.2353575166666669
+            },
+            "weak_frames": 2,
+            "weak_indices_and_delta": [
+              [
+                155,
+                -2.4848030000000136
+              ],
+              [
+                185,
+                -2.985665999999995
+              ]
+            ]
+          }
+        }
+      },
+      "group": "early H3 fractional refinement",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41.5:hierarchical-levels=3:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "x265-Q26",
+      "bytes": 6108832,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 17.233,
+        "peak_kib": 368200,
+        "cpu_seconds": 31.749
+      },
+      "output_signature": [
+        240,
+        "6d9a74f2db90e6817712ff9830dedc8a58bf330bd7546fe22d01baedde07aff7"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.378759,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 11.343,
+            "peak_kib": 230956,
+            "cpu_seconds": 21.359
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.887642,
+            "float_ssim": 0.990419,
+            "psnr_y": 33.05983,
+            "psnr_cb": 34.305263,
+            "psnr_cr": 36.288152
+          },
+          "timing": {
+            "seconds": 10.064,
+            "peak_kib": 239408,
+            "cpu_seconds": 19.534
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 81.579704,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539,
+            "cambi": 0.154202,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 14.051,
+            "peak_kib": 251644,
+            "cpu_seconds": 27.659
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 79.679706,
+            "float_ssim": 0.990129,
+            "psnr_y": 33.021086,
+            "psnr_cb": 34.227843,
+            "psnr_cr": 36.1539
+          },
+          "timing": {
+            "seconds": 9.575,
+            "peak_kib": 241760,
+            "cpu_seconds": 18.113
+          }
+        }
+      },
+      "group": "P3 outer confirmation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e489b355cc0a35ddeb8b3f62d379c74a4eb44dd8e71fc8eff2914d744f78868"
+      ],
+      "stage_exact_decoded_hash": "ae93be882f7fae8bff5335c358201790dbc0f991f1c35b160858b00ed16dacda",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 7,
+      "label": "P3-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 3865887,
+      "size_delta": -36.716429589158786,
+      "encode": {
+        "seconds": 144.489,
+        "peak_kib": 242744,
+        "cpu_seconds": 151.356
+      },
+      "output_signature": [
+        240,
+        "2dd8859c501f7c384bac6ce5ca9fd960b671999273d8a48ca941441f6a05e1c5"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.694657,
+            "float_ssim": 0.994814,
+            "psnr_y": 36.992532,
+            "psnr_cb": 35.912454,
+            "psnr_cr": 36.952508
+          },
+          "timing": {
+            "seconds": 11.556,
+            "peak_kib": 237968,
+            "cpu_seconds": 22.277
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.315897825,
+              "float_ssim": 0.004395445833333331,
+              "psnr_y": 3.932701783333333,
+              "psnr_cb": 1.6071905666666666,
+              "psnr_cr": 0.6643556208333333
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.888226383333333,
+              "float_ssim": 0.00393641666666667,
+              "psnr_y": 3.4694574,
+              "psnr_cb": 1.4019002500000002,
+              "psnr_cr": 0.5896703166666664
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.769463,
+            "float_ssim": 0.994814,
+            "psnr_y": 36.992532,
+            "psnr_cb": 35.912454,
+            "psnr_cr": 36.952508
+          },
+          "timing": {
+            "seconds": 10.468,
+            "peak_kib": 244512,
+            "cpu_seconds": 19.981
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 6.8818204375,
+              "float_ssim": 0.004395445833333331,
+              "psnr_y": 3.932701783333333,
+              "psnr_cb": 1.6071905666666666,
+              "psnr_cr": 0.6643556208333333
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.581241,
+              "float_ssim": 0.00393641666666667,
+              "psnr_y": 3.4694574,
+              "psnr_cb": 1.4019002500000002,
+              "psnr_cr": 0.5896703166666664
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 90.752859,
+            "float_ssim": 0.994486,
+            "psnr_y": 36.854257,
+            "psnr_cb": 35.791852,
+            "psnr_cr": 36.799772,
+            "cambi": 0.04763,
+            "cambi_source": 2.358391,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.615,
+            "peak_kib": 255636,
+            "cpu_seconds": 26.784
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.173155108333333,
+              "float_ssim": 0.004357062499999996,
+              "psnr_y": 3.8331711125,
+              "psnr_cb": 1.5640086583333332,
+              "psnr_cr": 0.645871854166667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.754256566666667,
+              "float_ssim": 0.003908133333333333,
+              "psnr_y": 3.3851302499999996,
+              "psnr_cb": 1.3546666000000003,
+              "psnr_cr": 0.5728146000000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.401807,
+            "float_ssim": 0.994486,
+            "psnr_y": 36.854257,
+            "psnr_cb": 35.791852,
+            "psnr_cr": 36.799772
+          },
+          "timing": {
+            "seconds": 10.357,
+            "peak_kib": 238600,
+            "cpu_seconds": 19.537
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 6.722100975,
+              "float_ssim": 0.004357062499999996,
+              "psnr_y": 3.8331711125,
+              "psnr_cb": 1.5640086583333332,
+              "psnr_cr": 0.645871854166667
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.4109654833333325,
+              "float_ssim": 0.003908133333333333,
+              "psnr_y": 3.3851302499999996,
+              "psnr_cb": 1.3546666000000003,
+              "psnr_cr": 0.5728146000000011
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "P3 outer confirmation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "3",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e752983a27942c63c06924a44eac374d32a3c4cba1c44254015b4317cc05476"
+      ],
+      "stage_exact_decoded_hash": "94c9b850e5c2316671427e2f34cb0dfcc3b1c76d7db41a98bcb39950812dfb37",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 11,
+      "label": "x265-Q26",
+      "bytes": 4572290,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 15.658,
+        "peak_kib": 365244,
+        "cpu_seconds": 28.793
+      },
+      "output_signature": [
+        240,
+        "74d09f99bf9ce4ccde47037c1edf68e264def8d7d4ce336bade0bc17cedc02ce"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 83.036632,
+            "float_ssim": 0.99248,
+            "psnr_y": 34.349268,
+            "psnr_cb": 35.517119,
+            "psnr_cr": 37.333477
+          },
+          "timing": {
+            "seconds": 10.968,
+            "peak_kib": 232540,
+            "cpu_seconds": 21.045
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 81.347501,
+            "float_ssim": 0.99248,
+            "psnr_y": 34.349268,
+            "psnr_cb": 35.517119,
+            "psnr_cr": 37.333477
+          },
+          "timing": {
+            "seconds": 10.245,
+            "peak_kib": 237676,
+            "cpu_seconds": 19.781
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 83.234069,
+            "float_ssim": 0.992253,
+            "psnr_y": 34.310265,
+            "psnr_cb": 35.440048,
+            "psnr_cr": 37.197776,
+            "cambi": 0.196608,
+            "cambi_source": 2.395181,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 13.147,
+            "peak_kib": 245780,
+            "cpu_seconds": 25.973
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 81.120137,
+            "float_ssim": 0.992253,
+            "psnr_y": 34.310265,
+            "psnr_cb": 35.440048,
+            "psnr_cr": 37.197776
+          },
+          "timing": {
+            "seconds": 9.432,
+            "peak_kib": 238364,
+            "cpu_seconds": 17.573
+          }
+        }
+      },
+      "group": "P3 outer confirmation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "3e752983a27942c63c06924a44eac374d32a3c4cba1c44254015b4317cc05476"
+      ],
+      "stage_exact_decoded_hash": "94c9b850e5c2316671427e2f34cb0dfcc3b1c76d7db41a98bcb39950812dfb37",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 11,
+      "label": "P3-Q41-T0-QPC3-TF0-H2-G4",
+      "bytes": 3071175,
+      "size_delta": -32.83070408919819,
+      "encode": {
+        "seconds": 131.646,
+        "peak_kib": 235452,
+        "cpu_seconds": 137.428
+      },
+      "output_signature": [
+        240,
+        "dd4629fcceb837facdb564856182752f573059cf2882a5f5e27a885cc4b1562d"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.206021,
+            "float_ssim": 0.995842,
+            "psnr_y": 38.668954,
+            "psnr_cb": 37.121886,
+            "psnr_cr": 37.93103
+          },
+          "timing": {
+            "seconds": 10.835,
+            "peak_kib": 241812,
+            "cpu_seconds": 20.891
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 8.169389191666667,
+              "float_ssim": 0.0033625916666666644,
+              "psnr_y": 4.319686166666667,
+              "psnr_cb": 1.6047665500000001,
+              "psnr_cr": 0.5975533708333333
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.9243159,
+              "float_ssim": 0.0028474833333333336,
+              "psnr_y": 4.259474816666667,
+              "psnr_cb": 1.5190241,
+              "psnr_cr": 0.3265956499999997
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.68744,
+            "float_ssim": 0.995842,
+            "psnr_y": 38.668954,
+            "psnr_cb": 37.121886,
+            "psnr_cr": 37.93103
+          },
+          "timing": {
+            "seconds": 10.2,
+            "peak_kib": 239892,
+            "cpu_seconds": 19.575
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 5.339939183333334,
+              "float_ssim": 0.0033625916666666644,
+              "psnr_y": 4.319686166666667,
+              "psnr_cb": 1.6047665500000001,
+              "psnr_cr": 0.5975533708333333
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 4.825494616666667,
+              "float_ssim": 0.0028474833333333336,
+              "psnr_y": 4.259474816666667,
+              "psnr_cb": 1.5190241,
+              "psnr_cr": 0.3265956499999997
+            },
+            "weak_frames": 3,
+            "weak_indices_and_delta": [
+              [
+                115,
+                -2.167997999999997
+              ],
+              [
+                215,
+                -2.2907590000000084
+              ],
+              [
+                235,
+                -2.3613420000000076
+              ]
+            ]
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 91.209943,
+            "float_ssim": 0.995583,
+            "psnr_y": 38.50553,
+            "psnr_cb": 36.989626,
+            "psnr_cr": 37.767774,
+            "cambi": 0.019714,
+            "cambi_source": 2.395181,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 14.18,
+            "peak_kib": 257760,
+            "cpu_seconds": 27.992
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.9758742375,
+              "float_ssim": 0.0033297666666666672,
+              "psnr_y": 4.195264554166666,
+              "psnr_cb": 1.5495778083333334,
+              "psnr_cr": 0.5699978958333329
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 7.724244583333333,
+              "float_ssim": 0.0027825166666666716,
+              "psnr_y": 4.137562583333334,
+              "psnr_cb": 1.4675759499999999,
+              "psnr_cr": 0.3061125499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 86.356133,
+            "float_ssim": 0.995583,
+            "psnr_y": 38.50553,
+            "psnr_cb": 36.989626,
+            "psnr_cr": 37.767774
+          },
+          "timing": {
+            "seconds": 9.934,
+            "peak_kib": 244288,
+            "cpu_seconds": 18.494
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 5.235995991666667,
+              "float_ssim": 0.0033297666666666672,
+              "psnr_y": 4.195264554166666,
+              "psnr_cb": 1.5495778083333334,
+              "psnr_cr": 0.5699978958333329
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 4.754873849999999,
+              "float_ssim": 0.0027825166666666716,
+              "psnr_y": 4.137562583333334,
+              "psnr_cb": 1.4675759499999999,
+              "psnr_cr": 0.3061125499999996
+            },
+            "weak_frames": 3,
+            "weak_indices_and_delta": [
+              [
+                115,
+                -2.0429379999999924
+              ],
+              [
+                215,
+                -2.1394289999999927
+              ],
+              [
+                235,
+                -2.398303999999996
+              ]
+            ]
+          }
+        }
+      },
+      "group": "P3 outer confirmation",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "3",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=2:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=4:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "x265-Q26",
+      "bytes": 11364600,
+      "size_delta": 0.0,
+      "encode": {
+        "seconds": 25.713,
+        "peak_kib": 375212,
+        "cpu_seconds": 46.821
+      },
+      "output_signature": [
+        240,
+        "b1a7c9804e7552b8cac231c9607baffdcebeb0214dc22d9aa523a02355b87a49"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.3328,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 12.636,
+            "peak_kib": 230276,
+            "cpu_seconds": 24.322
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.313437,
+            "float_ssim": 0.984076,
+            "psnr_y": 30.317399,
+            "psnr_cb": 31.754203,
+            "psnr_cr": 33.965874
+          },
+          "timing": {
+            "seconds": 12.077,
+            "peak_kib": 238792,
+            "cpu_seconds": 22.827
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 78.551716,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267,
+            "cambi": 0.034761,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.42,
+            "peak_kib": 254600,
+            "cpu_seconds": 29.748
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 78.119137,
+            "float_ssim": 0.983615,
+            "psnr_y": 30.284284,
+            "psnr_cb": 31.691084,
+            "psnr_cr": 33.84267
+          },
+          "timing": {
+            "seconds": 11.908,
+            "peak_kib": 234920,
+            "cpu_seconds": 21.096
+          }
+        }
+      },
+      "group": "early H3 grain target",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-x265-params",
+        "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41-T0-QPC3-TF0-H3-G2",
+      "bytes": 11403672,
+      "size_delta": 0.34380444538302246,
+      "encode": {
+        "seconds": 100.454,
+        "peak_kib": 290848,
+        "cpu_seconds": 108.924
+      },
+      "output_signature": [
+        240,
+        "ccb7e1040fba77fe314650d0140bc0610363920b947cde34c5b207544c8c3b53"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.918319,
+            "float_ssim": 0.990134,
+            "psnr_y": 32.731693,
+            "psnr_cb": 32.86524,
+            "psnr_cr": 34.406555
+          },
+          "timing": {
+            "seconds": 12.766,
+            "peak_kib": 241000,
+            "cpu_seconds": 24.513
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.5855192875,
+              "float_ssim": 0.006058462500000002,
+              "psnr_y": 2.4142934,
+              "psnr_cb": 1.1110368791666667,
+              "psnr_cr": 0.44068057916666653
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.818465916666666,
+              "float_ssim": 0.004724366666666664,
+              "psnr_y": 2.2163506666666666,
+              "psnr_cb": 0.9934771666666674,
+              "psnr_cr": 0.3680659499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.757686,
+            "float_ssim": 0.990134,
+            "psnr_y": 32.731693,
+            "psnr_cb": 32.86524,
+            "psnr_cr": 34.406555
+          },
+          "timing": {
+            "seconds": 11.903,
+            "peak_kib": 242104,
+            "cpu_seconds": 22.304
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.444248883333334,
+              "float_ssim": 0.006058462500000002,
+              "psnr_y": 2.4142934,
+              "psnr_cb": 1.1110368791666667,
+              "psnr_cr": 0.44068057916666653
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.745016483333334,
+              "float_ssim": 0.004724366666666664,
+              "psnr_y": 2.2163506666666666,
+              "psnr_cb": 0.9934771666666674,
+              "psnr_cr": 0.3680659499999996
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.254006,
+            "float_ssim": 0.989807,
+            "psnr_y": 32.6716,
+            "psnr_cb": 32.776851,
+            "psnr_cr": 34.272701,
+            "cambi": 0.128839,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.347,
+            "peak_kib": 255180,
+            "cpu_seconds": 29.606
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.702290395833334,
+              "float_ssim": 0.006192554166666668,
+              "psnr_y": 2.3873161458333336,
+              "psnr_cb": 1.0857673,
+              "psnr_cr": 0.43003062500000017
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.911875266666666,
+              "float_ssim": 0.004853233333333327,
+              "psnr_y": 2.193690133333333,
+              "psnr_cb": 0.9709533833333335,
+              "psnr_cr": 0.35819568333333307
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.487491,
+            "float_ssim": 0.989807,
+            "psnr_y": 32.6716,
+            "psnr_cb": 32.776851,
+            "psnr_cr": 34.272701
+          },
+          "timing": {
+            "seconds": 11.595,
+            "peak_kib": 235180,
+            "cpu_seconds": 21.622
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.368353716666666,
+              "float_ssim": 0.006192554166666668,
+              "psnr_y": 2.3873161458333336,
+              "psnr_cb": 1.0857673,
+              "psnr_cr": 0.43003062500000017
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.7058862,
+              "float_ssim": 0.004853233333333327,
+              "psnr_y": 2.193690133333333,
+              "psnr_cb": 0.9709533833333335,
+              "psnr_cr": 0.35819568333333307
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "early H3 grain target",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=3:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=2:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    },
+    {
+      "source_signature": [
+        960,
+        "0594093ab68a9d588beae00b4316d0c8fb1856743d8510e91876bd1640eda8f0"
+      ],
+      "stage_signature": [
+        240,
+        "375d9fe58bd671c8eaba7c952fac666a68a78f6fc52417671c0d627a43b18f94"
+      ],
+      "stage_exact_decoded_hash": "6296f1a351834d2e1eb7dbb5a5986ae891c6b5dc8387af7630c60415513cca0c",
+      "color_verified": true,
+      "exact_pts": true,
+      "offset": 1,
+      "label": "P4-Q41-T0-QPC3-TF0-H3-G0",
+      "bytes": 11380273,
+      "size_delta": 0.13791070517219506,
+      "encode": {
+        "seconds": 75.72,
+        "peak_kib": 293276,
+        "cpu_seconds": 81.473
+      },
+      "output_signature": [
+        240,
+        "792017a96ac2eb3bc0f6e1a3d37c26bbda118d531d071d0489c03844e155e469"
+      ],
+      "metrics": {
+        "filtered-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 87.918283,
+            "float_ssim": 0.990134,
+            "psnr_y": 32.731692,
+            "psnr_cb": 32.865287,
+            "psnr_cr": 34.406996
+          },
+          "timing": {
+            "seconds": 13.055,
+            "peak_kib": 235892,
+            "cpu_seconds": 24.625
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.585482516666666,
+              "float_ssim": 0.006058462500000002,
+              "psnr_y": 2.4142932666666663,
+              "psnr_cb": 1.1110835958333336,
+              "psnr_cr": 0.44112166666666686
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.8184469,
+              "float_ssim": 0.004724366666666664,
+              "psnr_y": 2.216350266666667,
+              "psnr_cb": 0.9934926666666674,
+              "psnr_cr": 0.36884235000000015
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "filtered-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.757402,
+            "float_ssim": 0.990134,
+            "psnr_y": 32.731692,
+            "psnr_cb": 32.865287,
+            "psnr_cr": 34.406996
+          },
+          "timing": {
+            "seconds": 12.261,
+            "peak_kib": 234140,
+            "cpu_seconds": 22.243
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.443965441666666,
+              "float_ssim": 0.006058462500000002,
+              "psnr_y": 2.4142932666666663,
+              "psnr_cb": 1.1110835958333336,
+              "psnr_cr": 0.44112166666666686
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.7450098333333335,
+              "float_ssim": 0.004724366666666664,
+              "psnr_y": 2.216350266666667,
+              "psnr_cb": 0.9934926666666674,
+              "psnr_cr": 0.36884235000000015
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        },
+        "original-vmaf_v0.6.1": {
+          "means": {
+            "vmaf": 88.253994,
+            "float_ssim": 0.989807,
+            "psnr_y": 32.6716,
+            "psnr_cb": 32.776896,
+            "psnr_cr": 34.27313,
+            "cambi": 0.128839,
+            "cambi_source": 2.28302,
+            "cambi_full_reference": 0.0
+          },
+          "timing": {
+            "seconds": 15.206,
+            "peak_kib": 251048,
+            "cpu_seconds": 29.241
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 9.702278016666666,
+              "float_ssim": 0.006192554166666668,
+              "psnr_y": 2.3873160083333334,
+              "psnr_cb": 1.0858125958333333,
+              "psnr_cr": 0.43046002500000013
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 8.911866433333332,
+              "float_ssim": 0.004853233333333327,
+              "psnr_y": 2.1936896999999997,
+              "psnr_cb": 0.9709684166666669,
+              "psnr_cr": 0.35894960000000026
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": [],
+            "cambi_fr_mean_delta": 0.0,
+            "cambi_fr_worst_1s_delta": 0.0
+          }
+        },
+        "original-vmaf_v1.0.16_3d0h": {
+          "means": {
+            "vmaf": 85.48699,
+            "float_ssim": 0.989807,
+            "psnr_y": 32.6716,
+            "psnr_cb": 32.776896,
+            "psnr_cr": 34.27313
+          },
+          "timing": {
+            "seconds": 11.585,
+            "peak_kib": 242088,
+            "cpu_seconds": 21.156
+          },
+          "comparison": {
+            "mean_delta": {
+              "vmaf": 7.367852975000001,
+              "float_ssim": 0.006192554166666668,
+              "psnr_y": 2.3873160083333334,
+              "psnr_cb": 1.0858125958333333,
+              "psnr_cr": 0.43046002500000013
+            },
+            "negative_1s": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0
+            },
+            "worst_1s": {
+              "vmaf": 6.705734500000001,
+              "float_ssim": 0.004853233333333327,
+              "psnr_y": 2.1936896999999997,
+              "psnr_cb": 0.9709684166666669,
+              "psnr_cr": 0.35894960000000026
+            },
+            "weak_frames": 0,
+            "weak_indices_and_delta": []
+          }
+        }
+      },
+      "group": "early H3 grain target",
+      "argv": [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-y",
+        "-threads",
+        "2",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        "STAGE.mkv",
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-g",
+        "240",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "4",
+        "-svtav1-params",
+        "crf=41:hierarchical-levels=3:tune=0:qp-scale-compress-strength=3:tf-strength=0:lp=1:lookahead=8:film-grain=0:film-grain-denoise=0",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "demux",
+        "-threads",
+        "2",
+        "-filter_complex_threads",
+        "1",
+        "OUTPUT.mkv"
+      ]
+    }
+  ]
+}

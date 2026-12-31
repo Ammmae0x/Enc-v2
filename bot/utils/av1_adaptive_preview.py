@@ -36,9 +36,9 @@ _SAMPLE_SECONDS = 4
 _QUICK_PREVIEW_TIMEOUT_SECONDS = 90
 _FULL_PREVIEW_TIMEOUT_SECONDS = 120
 _NATIVE720_QUALITY_FIRST_PREVIEW_TIMEOUT_SECONDS = 210
-_NATIVE720_H264_REF28_PREVIEW_TIMEOUT_SECONDS = 270
+_NATIVE720_H264_REF28_PREVIEW_TIMEOUT_SECONDS = 330
 _NATIVE720_H264_REF28_SAMPLE_TIMEOUT_SECONDS = 60
-_NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS = 420
+_NATIVE720_H264_REF26_PREVIEW_TIMEOUT_SECONDS = 480
 _NATIVE720_H264_REF26_SAMPLE_TIMEOUT_SECONDS = 120
 
 
@@ -578,6 +578,8 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
 async def _full_quality_window(source, reference, candidate, scratch, recipe, runner, *, window_offset=None):
     require_original = (recipe.get("quality_first_native480") is True
                         or recipe.get("quality_first_native720") is True)
+    dual_model = _native720_h264_quality_trial(recipe)
+    dual_options = {"dual_model": True} if dual_model else {}
     stage_identity = None
     if require_original:
         if recipe["prefiltered"] or window_offset is not None:
@@ -592,8 +594,9 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
         await stage_unchanged()
         argv = full_vmaf_argv(source, path, prefiltered=recipe["prefiltered"], candidate=is_candidate,
                              source_window_offset=window_offset, original_detail=original_detail,
-                             banding=original_detail)
-        await _run_bounded(argv, runner, floor=512, timeout=25, cwd=scratch, strict_stderr=True)
+                             banding=original_detail, **dual_options)
+        await _run_bounded(argv, runner, floor=576 if dual_model else 512,
+                           timeout=25, cwd=scratch, strict_stderr=True)
         stats = scratch / full_vmaf_stats_name(candidate=is_candidate, original_detail=original_detail)
         text = await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES)
         await stage_unchanged()
@@ -603,7 +606,7 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
         ref_text = await metrics(reference, False, original_detail=original_detail)
         candidate_text = await metrics(candidate, True, original_detail=original_detail)
         return full_scout_decision(ref_text, candidate_text, recipe["fps"],
-                                   banding=original_detail)
+                                   banding=original_detail, **dual_options)
 
     fidelity = await compare()
     # The exact native480/native720 quality-first routes have unfiltered
@@ -1128,6 +1131,7 @@ def format_av1_adaptive_preview(report):
             trial += f", Tune {int(recipe['av1_tune'])}, QPC {int(recipe['av1_qpc'])}"
         if _native720_h264_quality_trial(recipe):
             trial += ", hierarchy 2, temporal-filter strength 0"
+            lines.append("This H.264 quality-first trial requires both pinned VMAF models in each fidelity domain.")
         ref = recipe.get("reference_crf", 26)
         if ref == 28:
             lines.append(f"Fixed reference: x265 CRF28 / LA12 / filter threads 1; trial: {trial}, GOP {int(recipe['gop'])}.")
@@ -1199,7 +1203,7 @@ def format_av1_adaptive_preview(report):
             ) + ".")
         indices = fidelity.get("negative_window_indices")
         if isinstance(indices, dict):
-            metric_labels = {"vmaf": "VMAF", "float_ssim": "SSIM", "psnr_y": "Y",
+            metric_labels = {"vmaf": "VMAF", "vmaf_v1": "VMAF-v1", "float_ssim": "SSIM", "psnr_y": "Y",
                              "psnr_cb": "Cb", "psnr_cr": "Cr"}
             parts = []
             for key, name in metric_labels.items():
@@ -1209,6 +1213,18 @@ def format_av1_adaptive_preview(report):
                     parts.append(name + " " + ",".join(str(i) for i in values))
             if parts:
                 lines.append(f"{label} negative local 1s blocks (0-based): " + "; ".join(parts) + ".")
+
+    def append_secondary_vmaf(label, fidelity):
+        secondary = fidelity.get("secondary_vmaf")
+        means = fidelity.get("mean_delta")
+        worsts = fidelity.get("worst_second_delta")
+        mean = means.get("vmaf_v1") if isinstance(means, dict) else None
+        worst = worsts.get("vmaf_v1") if isinstance(worsts, dict) else None
+        if (isinstance(secondary, dict) and type(secondary.get("weak_frames")) is int
+                and all(type(v) in (int, float) and math.isfinite(v) for v in (mean, worst))):
+            lines.append(f"{label} VMAF-v1: {secondary['weak_frames']} weak; "
+                         f"mean Δ {mean:+.2f}, worst local Δ {worst:+.2f}.")
+            append_tail_examples(label + " VMAF-v1", {"weak_frame_examples": secondary.get("weak_frame_examples")})
 
     if report.get("full"):
         for row in report.get("findings", ()):
@@ -1235,6 +1251,7 @@ def format_av1_adaptive_preview(report):
                     )
                 if report.get("quality_first"):
                     append_tail_examples("Filtered", fidelity)
+                    append_secondary_vmaf("Filtered", fidelity)
                 original = fidelity.get("original_detail")
                 if isinstance(original, dict):
                     ow = original.get("worst_second_delta")
@@ -1253,6 +1270,7 @@ def format_av1_adaptive_preview(report):
                                          f"worst local {worst:+.6f} (lower is better).")
                     if report.get("quality_first"):
                         append_tail_examples("Original-scale", original)
+                        append_secondary_vmaf("Original-scale", original)
     if report.get("observed_projected_net_saving_seconds") is not None:
         lines.append(f"Observed projected net saving: {float(report['observed_projected_net_saving_seconds']):.1f}s (not guaranteed).")
     lines.append("<i>Report only. The active encoder and preset were not changed.</i>")

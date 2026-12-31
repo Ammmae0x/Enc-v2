@@ -292,3 +292,42 @@ def test_rounding_and_possible_clipping_remain_valid(distortion, source, full_re
                                 cambi_full_reference=full_reference)
     text = json.dumps(payload)
     assert full_scout_decision(text, text, 24, banding=True)["status"] == "full_sample_passed"
+
+
+def dual_stats(*, loss=0., fault=None):
+    payload = json.loads(stats(fps=30))
+    for i, frame in enumerate(payload["frames"]):
+        if fault == "missing" and i == 0:
+            continue
+        frame["metrics"]["vmaf_v1"] = 95. - loss if i == 0 else 95.
+        if i == 0 and fault is not None and fault != "missing":
+            frame["metrics"]["vmaf_v1"] = fault
+    return json.dumps(payload)
+
+
+def test_dual_model_only_explicit_scope_and_strict_secondary_tail():
+    normal = full_vmaf_argv("source", "encoded")
+    dual = full_vmaf_argv("source", "encoded", dual_model=True)
+    graph = dual[dual.index("-filter_complex") + 1]
+    assert "vmaf_v1.0.16_3d0h" not in normal[normal.index("-filter_complex") + 1]
+    assert r"version=vmaf_v0.6.1\:name=vmaf|version=vmaf_v1.0.16_3d0h\:name=vmaf_v1" in graph
+    same = full_scout_decision(dual_stats(), dual_stats(), 30, dual_model=True)
+    assert same["status"] == "full_sample_passed" and same["secondary_vmaf"]["weak_frames"] == 0
+    bad = full_scout_decision(dual_stats(), dual_stats(loss=2.1), 30, dual_model=True)
+    assert bad["status"] == "rejected" and bad["weak_frames"] == 0
+    assert bad["secondary_vmaf"]["weak_frames"] == 1
+    assert bad["negative_second_windows"]["vmaf_v1"] == 1
+    # A single bad frame is not hidden by improvements in the rest of its block.
+    candidate = json.loads(dual_stats(loss=2.1))
+    for frame in candidate["frames"][1:]:
+        frame["metrics"]["vmaf_v1"] = 96.
+    tail = full_scout_decision(dual_stats(), json.dumps(candidate), 30, dual_model=True)
+    assert tail["mean_delta"]["vmaf_v1"] > 0 and tail["negative_second_windows"]["vmaf_v1"] == 0
+    assert tail["status"] == "rejected" and tail["secondary_vmaf"]["weak_frames"] == 1
+    assert "secondary_vmaf" not in full_scout_decision(stats(30), stats(30), 30)
+
+
+@pytest.mark.parametrize("fault", ["missing", float("nan"), float("inf"), True, -0.1, 100.01, "95"])
+def test_dual_metrics_missing_or_invalid_fail_closed(fault):
+    with pytest.raises(ValueError):
+        full_scout_decision(dual_stats(), dual_stats(fault=fault), 30, dual_model=True)

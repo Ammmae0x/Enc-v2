@@ -1,0 +1,11 @@
+{"test": "exact ranking and gate", "fps": 24, "pass": true}
+{"test": "exact ranking and gate", "fps": 25, "pass": true}
+{"test": "exact ranking and gate", "fps": 30, "pass": true}
+{"test": "exact ranking and gate", "fps": 60, "pass": true}
+{"test": "no weak frames", "pass": true}
+{"test": "distinct report target and opt-in", "pass": true}
+{"test": "malformed example", "case": 0, "pass": true}
+{"test": "malformed example", "case": 1, "pass": true}
+{"test": "malformed example", "case": 2, "pass": true}
+{"test": "malformed example", "case": 3, "pass": true}
+{"test": "malformed example", "case": 4, "pass": true}

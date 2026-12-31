@@ -30,13 +30,14 @@ async def _run(argv, timeout=30):
     return output
 
 
-async def _probe(source):
+async def probe_local_media(source, *, chapters=False):
     from bot.utils.media_profile import parse_ffprobe_payload
 
     output = await _run([
         "ffprobe", "-loglevel", "error", *_PROCESS_LIMITS,
         "-threads", "1", "-probesize", str(8 << 20), "-analyzeduration", "5000000",
-        "-show_format", "-show_streams", "-of", "json", str(source),
+        "-show_format", "-show_streams", *(["-show_chapters"] if chapters else []),
+        "-of", "json", str(Path(source).absolute()),
     ])
     return parse_ffprobe_payload(json.loads(output), str(source))
 
@@ -58,7 +59,7 @@ async def highlight_preview(src, work_root="temp", *, profile=None):
             raise RuntimeError("Highlight preview is waiting for disk headroom.")
         if not await wait_for_stage3_ram_gate("highlight_preview", max_wait_s=0):
             raise RuntimeError("Highlight preview is waiting for RAM headroom.")
-        meta = profile if profile and profile.get("has_video") else await _probe(source)
+        meta = profile if profile and profile.get("has_video") else await probe_local_media(source)
         start, duration = visual_track_seek_window(meta)
         if duration < _SLICE_SECONDS * _SLICE_COUNT:
             raise ValueError("The video must contain at least 6.4 seconds of picture.")

@@ -507,6 +507,7 @@ async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
 
 
 async def _prepare_output_metadata(ctx, cmd, profile, scratch, *, duration, output=None, allow_chapters=True):
+    from bot.utils.file_io import file_io
     from bot.utils.metadata_hygiene import apply_metadata, generated_chapters
 
     sanitize = ctx.policies.get("metadata_strip_spam_tags")
@@ -521,7 +522,7 @@ async def _prepare_output_metadata(ctx, cmd, profile, scratch, *, duration, outp
     if chapters:
         temp = scratch.enter_context(TemporaryDirectory(dir="temp", prefix="chapters_"))
         chapter_path = Path(temp, "chapters.ffmeta")
-        await tc.asyncio.to_thread(chapter_path.write_text, chapters, encoding="utf-8")
+        await file_io(chapter_path.write_text, chapters, encoding="utf-8")
     return apply_metadata(cmd, profile, name=ctx.title or ctx.name, sanitize=sanitize, chapter_path=chapter_path, output=output)
 
 
@@ -2081,7 +2082,12 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx._out)
         cmd = tc._build_ffmpeg_exec(ffmpeg_mux, ctx.o_out, ctx._out, ep_info=_mux_ep, metadata=_mux_meta)
         if ctx.policies.get("metadata_strip_spam_tags") or ctx.policies.get("auto_generate_chapters_min_duration"):
-            mux_profile = await probe_media_profile(ctx.o_out)
+            from bot.utils.highlight_preview import probe_local_media
+
+            try:
+                mux_profile = await probe_local_media(ctx.o_out, chapters=True)
+            except (ValueError, OSError, RuntimeError, TimeoutError):
+                mux_profile = None
             cmd = await _prepare_output_metadata(
                 ctx, cmd, mux_profile, scratch, output=ctx._out, duration=ctx.input_duration,
             )

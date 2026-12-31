@@ -152,7 +152,7 @@ async def test_real_highlight_is_compact_muted_mp4(tmp_path, monkeypatch):
     ])
     assert code == 0, error
     async with highlight_preview.highlight_preview(source, tmp_path) as path:
-        result = await highlight_preview._probe(path)
+        result = await highlight_preview.probe_local_media(path)
         assert 6 <= result["duration"] <= 10
         assert not result["audio_streams"] and result["height"] <= 480
         data = Path(path).read_bytes()

@@ -20,6 +20,24 @@ def profile(**changes):
             "fps": 24, "duration": 60, **changes}
 
 
+def _mock_sample_profile(path, base):
+    """Generic witnesses should model the codec/precision of the output."""
+    name = Path(path).name
+    if name not in ("reference.mkv", "candidate.mkv"):
+        return base
+    codec = "hevc" if name == "reference.mkv" else "av1"
+    result = dict(base, vcodec=codec, pix_fmt="yuv420p10le")
+    if "bit_depth" in result:
+        result["bit_depth"] = 10
+    streams = base.get("video_streams")
+    if isinstance(streams, list) and streams and isinstance(streams[0], dict):
+        stream = dict(streams[0], codec_name=codec, pix_fmt="yuv420p10le")
+        if "bits_per_raw_sample" in stream:
+            stream["bits_per_raw_sample"] = "10"
+        result["video_streams"] = [stream, *streams[1:]]
+    return result
+
+
 @pytest.mark.parametrize(("changes", "expected"), [
     ({}, 36), ({"fps": 30}, 38), ({"fps": 25}, 38), ({"fps": 60}, 42),
     ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 25}, 38),
@@ -90,7 +108,10 @@ async def test_early_rejection_cleans_workspaces(monkeypatch, tmp_path, size, st
 
     point = (0, 1, 2)
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), point)))
+    monkeypatch.setattr(
+        preview, "_sample_witness",
+        AsyncMock(side_effect=lambda path, *_a, **_kw: (_mock_sample_profile(path, profile()), point)),
+    )
     scout = AsyncMock(return_value={"status": "rejected"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
     report = await preview.run_av1_adaptive_preview(
@@ -101,6 +122,55 @@ async def test_early_rejection_cleans_workspaces(monkeypatch, tmp_path, size, st
     assert list(workspace.iterdir()) == []
     assert scout.await_count == (0 if size > 10 else 1)
     assert "active encoder and preset were not changed" in preview.format_av1_adaptive_preview(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["reference.mkv", "candidate.mkv"])
+@pytest.mark.parametrize("fault", ["codec", "precision", "geometry", "raw"])
+async def test_unqualified_output_never_supplies_size_or_speed_evidence(monkeypatch, tmp_path, which, fault):
+    source = tmp_path / "input.mkv"
+    source.write_bytes(b"neutral")
+    workspace = tmp_path / "work"
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+
+    async def prepare(cmd):
+        return cmd, None
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe", prepare)
+    launches = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        out = Path(argv[-1])
+        launches.append(out.name)
+        out.write_bytes(b"x" * (12 if out.name == "candidate.mkv" else 10))
+        return "", 1.0 if out.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        name = Path(path).name
+        p = _mock_sample_profile(path, profile())
+        if name == which:
+            if fault == "codec":
+                p["vcodec"] = "h264"
+            elif fault == "precision":
+                p["pix_fmt"] = "yuv420p"
+            elif fault == "geometry":
+                p["width"] = 854
+            else:
+                p["video_streams"] = [{"width": 3840}]
+        return p, (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock()
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    result = await preview.run_av1_adaptive_preview(
+        source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=profile()),
+    )
+    assert (result["status"], result["reason"]) == ("inconclusive", "sample_alignment")
+    assert not result["findings"]
+    assert launches.count("candidate.mkv") == int(which == "candidate.mkv")
+    scout.assert_not_awaited()
+    assert not list(workspace.iterdir())
 
 
 @pytest.mark.asyncio
@@ -192,7 +262,10 @@ async def test_nonpositive_projected_net_stops_remaining_preview_windows(monkeyp
         return "", 1.0 if output.name == "candidate.mkv" else 1.001
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), (0, 1, 2))))
+    monkeypatch.setattr(
+        preview, "_sample_witness",
+        AsyncMock(side_effect=lambda path, *_a, **_kw: (_mock_sample_profile(path, profile()), (0, 1, 2))),
+    )
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
     # Do not patch the global time module used by asyncio; substitute only
@@ -338,7 +411,10 @@ async def test_full_preview_gates_all_samples_without_admitting(monkeypatch, tmp
         return "", 1.0 if output.name == "candidate.mkv" else 2.0
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(profile(), (0, 1, 2))))
+    monkeypatch.setattr(
+        preview, "_sample_witness",
+        AsyncMock(side_effect=lambda path, *_a, **_kw: (_mock_sample_profile(path, profile()), (0, 1, 2))),
+    )
     monkeypatch.setattr(preview, "run_shared_psnr_scout", AsyncMock(return_value={"status": "full_evidence_required"}))
     full_run = AsyncMock(return_value={"status": fidelity, "weak_frames": int(fidelity == "rejected")})
     monkeypatch.setattr(preview, "_full_quality_window", full_run)
@@ -462,7 +538,7 @@ async def test_direct_preview_only_stages_on_failed_witness(monkeypatch, tmp_pat
     async def witness(path, *_args, **kwargs):
         if path == source and direct_fails:
             raise RuntimeError("bad witness")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
     monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock(return_value={"status": "rejected"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -501,7 +577,7 @@ async def test_full_preview_passes_same_direct_window_to_full_metrics(monkeypatc
     async def witness(path, *_args, **kwargs):
         if path == source and direct_fails:
             raise RuntimeError("bad witness")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
     monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full = AsyncMock(return_value={"status": "rejected", "weak_frames": 1})
@@ -571,7 +647,7 @@ async def test_h264_quick_direct_fallback_and_full_staging(monkeypatch, tmp_path
     async def witness(path, *_args, **kwargs):
         if path == source and direct_fails:
             raise RuntimeError("bad witness")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
     monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock(return_value={"status": "rejected"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -628,7 +704,10 @@ async def test_preview_discards_evidence_if_source_changes(monkeypatch, tmp_path
                 source.unlink()
         return "", 1.0 if out.name == "candidate.mkv" else 2.0
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    monkeypatch.setattr(preview, "_sample_witness", AsyncMock(return_value=(p, (0, 1, 2))))
+    monkeypatch.setattr(
+        preview, "_sample_witness",
+        AsyncMock(side_effect=lambda path, *_a, **_kw: (_mock_sample_profile(path, p), (0, 1, 2))),
+    )
     async def scout(*args, **kwargs):
         if phase in ("during_scout", "timeout_after_mutation"):
             change_file()
@@ -802,11 +881,11 @@ async def test_preview_aborts_stale_source_before_reference_or_fallback(monkeypa
         out.write_bytes(b"x" * 10)
         return "", 2.0
     monkeypatch.setattr(preview, "_run_bounded", bounded)
-    async def witness(*_args, **_kwargs):
+    async def witness(path, *_args, **_kwargs):
         source.write_bytes(b"neutralB")
         if mode == "direct_fallback":
             raise RuntimeError("controlled failed direct witness")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
     monkeypatch.setattr(preview, "_sample_witness", witness)
     scout = AsyncMock()
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -1265,7 +1344,7 @@ async def test_preview_headroom_denial_stops_optional_work(monkeypatch, tmp_path
     async def witness(path, *_args, **_kwargs):
         if phase == "direct" and path == source:
             raise ProbeHeadroomError("known memory denial")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
 
     async def prepare(cmd):
         if phase == "admission":
@@ -1387,7 +1466,7 @@ async def test_reference_verified_before_candidate_and_cached_only_while_stable(
                 return profile(width=854, height=480), (0, 1, 2)
             if fault == "witness_mutation":
                 ref.write_bytes(b"changed")
-        return p, (0, 1, 2)
+        return _mock_sample_profile(path, p), (0, 1, 2)
 
     async def prepare(cmd):
         if fault == "admission_mutation":

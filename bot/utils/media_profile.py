@@ -270,7 +270,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         if "rotate" in v_tags:
             try:
                 rotation = int(float(v_tags["rotate"]))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 rotation = 0
         if not rotation:
             for sd in primary_video.get("side_data_list") or []:
@@ -278,7 +278,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
                     try:
                         rotation = int(float(sd["rotation"]))
                         break
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         rotation = 0
         if width > 0 and height > 0 and (abs(rotation) % 180) == 90:
             width, height = height, width

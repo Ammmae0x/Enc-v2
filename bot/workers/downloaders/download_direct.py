@@ -60,7 +60,9 @@ class DirectHTTP:
         stall_s = max(45.0, min(60.0, float(policy.stall_timeout_s)))
         timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=stall_s)
         current_url = str(source)
-        reserve = int(float(facade.conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
+        from bot.utils.disk_governor import minimum_free_gib
+
+        reserve = int(minimum_free_gib() * (1 << 30))
         t0 = facade.time.monotonic()
 
         def available_bytes():

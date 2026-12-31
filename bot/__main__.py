@@ -192,6 +192,12 @@ def register_handlers(pyro, identity):
     async def _(e):
         await event_handler(e, del_thumb)
 
+    @on_command(command(["drain"]))
+    async def _(e):
+        from bot.workers.handlers.stuff import drain_cmd
+
+        await event_handler(e, drain_cmd)
+
     @on_command(command(["status"]))
     async def _(e):
         await event_handler(e, status)

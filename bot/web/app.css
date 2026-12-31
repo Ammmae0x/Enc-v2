@@ -693,3 +693,24 @@ tbody tr:hover{background:var(--row-hover)}
  .studio-grid input,.studio-grid select,.studio-grid textarea{min-height:44px}
  .setting-ctrl input[type="checkbox"],.studio-grid input[type="checkbox"]{min-width:44px}
 }
+
+.workspace-headroom { color: var(--ink-2); font-size: .85rem; margin-block-start: .25rem; }
+.operations-analytics > summary, .ops-analytics-windows > button, .ops-drain-toggle {
+  min-height: 44px;
+  min-width: 44px;
+}
+.operations-analytics > summary { align-content: center; cursor: pointer; font-weight: 650; }
+.ops-throughput-figure { margin: 1rem 0; }
+.ops-throughput { width: 100%; max-height: 12rem; display: block; }
+.ops-analytics-dates { justify-content: space-between; color: var(--ink-2); }
+.ops-throughput-completed { fill: var(--success); }
+.ops-throughput-failed { fill: var(--crit); }
+.ops-completed-key { color: var(--success); }
+.ops-failed-key { color: var(--crit); }
+.ops-analytics-breakdowns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .75rem;
+}
+.ops-analytics-breakdowns td:first-child { overflow-wrap: anywhere; }
+.recovery-playbooks .log-row > .pill { margin-inline-start: .5rem; }

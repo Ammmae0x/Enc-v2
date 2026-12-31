@@ -111,12 +111,14 @@ MAINTENANCE = (
     "auto_backup_enabled",
     "auto_backup_interval_hours",
     "orphan_cleanup_interval_hours",
+    "disk_min_free_mb",
 )
 LIMITS = {
     **CONTENT_LIMITS,
     "prefetch_max_ram_pct": (80, 50, 95),
     "auto_backup_interval_hours": (24, 6, 168),
     "orphan_cleanup_interval_hours": (6, 0, 72),
+    "disk_min_free_mb": (0, 0, 1048576),
     "visual_diff_frames": (3, 2, 4),
     "quality_retry_crf_step": (2, 1, 6),
     "quality_min_crf": (18, 10, 35),

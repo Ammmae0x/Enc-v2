@@ -87,6 +87,12 @@ class HostCircuitBreaker:
                     now + max(retry_after, min(600, 60 * 2 ** (row.trips - 1))),
                 )
 
+    def cooldown(self, host):
+        """Remaining open-circuit time without consuming a half-open probe."""
+        with self.lock:
+            row = self.hosts.get(normalize_host(host))
+            return max(0, row.until - self.clock()) if row else 0
+
     def reset(self, host):
         with self.lock:
             return self.hosts.pop(normalize_host(host), None) is not None

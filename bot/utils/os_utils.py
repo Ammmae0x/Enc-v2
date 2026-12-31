@@ -670,7 +670,7 @@ def _owned(path, protected):
     )
 
 
-def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
+def cleanup_safe_temp_files(max_age_s: float = 3600.0, *, max_entries=None) -> tuple[int, int]:
     """Safely clean stale files inside `temp/` and stray cwd error/thumb files."""
     import time as _time
 
@@ -688,7 +688,9 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
     if os.path.isdir("temp") and not os.path.islink("temp"):
         try:
             with os.scandir("temp") as it:
-                for entry in it:
+                for index, entry in enumerate(it):
+                    if max_entries is not None and index >= max_entries:
+                        break
                     if entry.name.startswith(("pytest-", "bot_state.sqlite3")) or entry.name == "backups":
                         continue
                     is_dir = entry.is_dir(follow_symlinks=False)
@@ -702,6 +704,10 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                         st = entry.stat(follow_symlinks=False)
                         if max_age_s > 0 and (now - st.st_mtime) < max_age_s:
                             continue
+                        if max_entries is not None and is_dir:
+                            # Pressure admission has a fixed work budget. The
+                            # scheduled janitor handles recursive directories.
+                            continue
                         if is_dir:
                             ok, sz = _remove_fs_entry(entry, stat_obj=st)
                         else:
@@ -713,6 +719,9 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                         continue
         except OSError:
             pass
+
+    if max_entries is not None:
+        return removed, reclaimed
 
     try:
         with os.scandir(".") as it:

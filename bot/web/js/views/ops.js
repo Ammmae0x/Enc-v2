@@ -91,7 +91,8 @@ function renderQuarantine(d) {
  // rows match. Keep native controls (including busy/focus state) mounted
  // only when both the projected data and the actual current view match.
  const signature = JSON.stringify([d.revision, items.map(it => [
-  it.id, it.name, it.timestamp, it.error_group, it.reason, it.count, it.error_message
+  it.id, it.name, it.timestamp, it.error_group, it.reason, it.count, it.error_message,
+  it.recovery_category, it.recovery_action
  ])]);
  const previous = QUARANTINE_RENDER_SIGNATURES.get(root.children[0]);
  if (previous?.signature === signature && root.children.length === 1 &&
@@ -122,6 +123,8 @@ function renderQuarantine(d) {
   if (it.timestamp) nm.append(el("div", "kpi-meta num", fmtTime(it.timestamp)));
   const grp = it.error_group || it.reason || "Other";
   gp.append(el("span", "pill " + (["OOM", "Corrupt", "Storage"].includes(grp) ? "crit" : "warn"), grp));
+  if (it.recovery_category) gp.append(el("div", "kpi-meta", it.recovery_category));
+  if (it.recovery_action) gp.append(el("div", "", it.recovery_action));
   bx.append(
    btn("Replay", async () => { const res = await mutate("/api/quarantine/replay", { id: it.id, revision: d.revision }); toast(res.message || "Requeued", "ok"); }, "btn xs primary"),
    btn("Clear", async () => {
@@ -458,7 +461,15 @@ function renderOps(d) {
  for (const row of (d.audit || []).slice(0, 100)) {
   audit.append(el("div", "kpi-meta mono", [fmtTime(row.timestamp),row.role,row.actor,row.action,row.target,row.status].join(" · ")));
  }
- const nodes = [kpi, ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
+ const recovery = el("section", "card recovery-playbooks");
+ recovery.append(el("h2", "", "Recovery Control Center"));
+ for (const failure of d.recent_failures || []) {
+  const row = el("div", "log-row");
+  row.append(el("strong", "", failure.name), el("span", "pill warn", failure.recovery_category),
+   el("p", "kpi-meta", failure.recovery_action));
+  recovery.append(row);
+ }
+ const nodes = [kpi, ...(d.recent_failures?.length ? [recovery] : []), ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

@@ -25,6 +25,7 @@ RBAC_KEY = web.RequestKey("rbac_key", dict)
 PUBLIC_PATHS = frozenset(
     {
         "/healthz",
+        "/readyz",
         "/login",
         "/login/request_code",
         "/login/otp",
@@ -48,6 +49,7 @@ JS_MODULES = frozenset(
         "ui.js",
         "views/history.js",
         "views/ops.js",
+        "views/operations_analytics.js",
         "views/overview.js",
         "views/queue_job.js",
         "views/queue_controls.js",
@@ -364,9 +366,6 @@ def create_app(token=""):
             for hdr, val in _security_headers().items():
                 response.headers.setdefault(hdr, val)
         return response
-
-    async def health(request):
-        return web.json_response({"status": "ok"})
 
     async def login(request):
         key = _client_rate_limit_key(request)
@@ -731,7 +730,9 @@ def create_app(token=""):
     app.router.add_get("/api/encode/compare", media.compare)
     app.router.add_post("/api/queue/upload_aux", api.intake.upload_aux)
     app.router.add_post(r"/api/queue/{qid:[0-9a-f]{24}}/reconcile", reconcile_delivery)
-    app.router.add_get("/healthz", health)
+    from .health import add_health_routes
+
+    add_health_routes(app)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
     app.router.add_post("/api/backup/restore", restore)
@@ -882,6 +883,7 @@ def create_app(token=""):
         "queue/sort",
         "queue/dedup",
         "ops/host_health/reset",
+        "ops/drain",
         "queue/bulk_remove",
         "queue/bulk",
         "queue/pause",

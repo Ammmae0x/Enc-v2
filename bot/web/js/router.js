@@ -22,7 +22,7 @@ const updateChrome = (ov, offline = false) => {
   return;
  }
  if (!ov) return;
- const lbl = ov.draining ? "Draining" : ov.paused ? "Paused" : "Running";
+ const lbl = ov.drain_state === "drained" ? "Drained" : ov.draining ? "Draining" : ov.paused ? "Paused" : "Running";
  const cls = ov.draining || ov.paused ? "warn" : "ok";
  setP($("sb-state-pill"), $("sb-state-text"), lbl, cls);
  setP($("mb-state-pill"), $("mb-state-text"), lbl, cls);
@@ -42,6 +42,16 @@ const updateChrome = (ov, offline = false) => {
  if (dsk != null) {
   $("mini-disk-bar").value = dsk;
   $("mini-disk-bar").className = "mini-bar " + tone(dsk);
+ }
+ const headroom = $("workspace-headroom");
+ if (headroom) {
+  const ramFree = ov.memory?.available_bytes ?? ov.memory?.free_bytes;
+  headroom.hidden = false;
+  const mediaFree = [dFree, ...(ov.disk?.volumes || []).map(volume => diskDisplayMetrics(volume).free)]
+   .filter(value => value != null);
+  const diskFree = mediaFree.length ? fmtBytes(Math.min(...mediaFree)) : "—";
+  const floor = ov.disk_min_free_mb > 0 ? ` (${ov.disk_min_free_mb} MiB min)` : "";
+  headroom.textContent = `Disk ${diskFree} free${floor} · RAM ${ramFree == null ? "—" : fmtBytes(ramFree)} available`;
  }
  $("sheet-meters").replaceChildren(el("span", "num", `RAM ${ramLabel}`), el("span", "num", `Disk ${dskLabel}`));
  for (const [id, n, c] of [["queue", ov.queue_length, ""], ["quarantine", ov.quarantine_count, ov.quarantine_count ? "warn" : ""], ["ops", ov.error_ring_count, ov.error_ring_count ? "crit" : ""]]) {

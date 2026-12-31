@@ -21,7 +21,7 @@ const GROUPS = [
  { id: "privacy", label: "Dashboard Privacy", keys: ["dashboard_hide_filenames", "dashboard_hide_nsfw_badges"] },
  { id: "notify", label: "Notifications & Diff", keys: ["batch_completion_digest", "auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
  { id: "media_os", label: "Media OS", keys: ["adaptive_per_title_mode", "adaptive_min_ssim_floor", "adaptive_probe_slices", "studio_hdr_tonemap_mode", "studio_denoise_preset", "studio_loudness_profile", "studio_auto_sub_mode", "studio_auto_chapters", "studio_dialogue_boost_downmix", "studio_track_hygiene", "workflow_engine_enabled", "job_timeline_enabled", "alerts_hub_enabled", "rbac_enabled", "telegram_webapp_enabled", "storyboard_enabled", "wrapped_report_enabled"] },
- { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
+ { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours", "disk_min_free_mb"] },
 ];
 const PREVIEW_SOURCE_SETTINGS = {
  screenshot_source: "Screenshots Source",
@@ -129,7 +129,11 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
   return result;
  }
  if (endpoint === "/api/ops/host_health") return hiddenHosts(data);
- if (endpoint === "/api/ops" && data.host_health) return {...data, host_health:hiddenHosts(data.host_health)};
+ if (endpoint === "/api/ops") return {...data, host_health:hiddenHosts(data.host_health),
+  recent_failures:(data.recent_failures || []).map(item => media(item))};
+ if (endpoint === "/api/analytics" && Array.isArray(data.hosts)) {
+  return {...data, hosts:[]};
+ }
  if (endpoint === "/api/queue/enqueue") return media(data);
  if (endpoint === "/api/queue/bulk_remove" && hideNames && Array.isArray(data.sample_names)) {
   return {...data, sample_names:data.sample_names.map(n => masked(n))};

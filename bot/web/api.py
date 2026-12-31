@@ -274,9 +274,14 @@ async def snapshot(path, query):
 
         return await asyncio.to_thread(webhooks_snapshot)
     if path == "/api/analytics":
-        from bot.utils.analytics_utils import analytics
+        from bot.utils.analytics_utils import analytics, operations_analytics
 
-        return await asyncio.to_thread(analytics)
+        window = query.get("window")
+        if window is None:
+            return await asyncio.to_thread(analytics)
+        if window not in ("7d", "30d", "90d"):
+            raise APIError("Analytics window must be 7d, 30d or 90d", 400)
+        return await asyncio.to_thread(operations_analytics, int(window[:-1]))
     if path == "/api/history":
         return await asyncio.to_thread(ops.history_snapshot, query, HISTORY_KEYS)
     if path == "/api/presets":
@@ -395,6 +400,14 @@ async def encode_action(action, data):
 
 
 async def change(path, data):
+    if path == "/api/ops/drain":
+        from bot.utils.drain_state import drain_message, set_drain
+
+        if type(data.get("enabled")) is not bool:
+            raise APIError("Drain enabled must be true or false", 400)
+        owners = str(conf.OWNER or "").split()
+        state = set_drain(data["enabled"], owner=int(owners[0]) if owners else None)
+        return {"ok": True, "state": state, "message": drain_message(state)}
     if _bot.shutting_down:
         raise web.HTTPServiceUnavailable()
     action = path.rsplit("/", 1)[1]

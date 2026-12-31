@@ -174,6 +174,7 @@ function renderSettings(d, focusCategory = null) {
   preferred_subtitle_languages: ["Subtitle language priority", "Enter codes in order, such as ar,en,ja."],
   preferred_keep_only: ["Keep preferred and original tracks", "Filter the track types that have a language list."],
   preferred_default_subtitle: ["Default subtitle", "Mark the first selected subtitle track as default."],
+  disk_min_free_mb: ["Disk headroom minimum (MiB)", "Use 0 to inherit DISK_MIN_FREE_GB, which defaults to 2 GiB."],
   size_guard_policy: ["Size guard policy", "Choose how to handle encodes that miss the savings target."],
   size_guard_min_savings_pct: ["Minimum space saved (%)", "Triggers the size guard below this target or when the result is no smaller."],
   workflow_preset: ["Workflow encoding preset", "Enter an existing preset name."],

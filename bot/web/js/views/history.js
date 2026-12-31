@@ -34,6 +34,8 @@ function stopHistoryStoryboards(table = $("view-root").querySelector(".history-t
 }
 const HISTORY_PAGER_STATE = new WeakMap();
 const HISTORY_EXPORT_STATE = new WeakMap();
+import { operationsAnalyticsCard } from "./operations_analytics.js";
+
 function renderHistory(d) {
  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
  const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -286,7 +288,7 @@ function renderHistory(d) {
  if (pageState.label.textContent !== pageLabel) pageState.label.textContent = pageLabel;
  pageState.prev.disabled = d.page <= 1 || pageState.prev.dataset.queueBusy === "true";
  pageState.next.disabled = d.page >= pages || pageState.next.dataset.queueBusy === "true";
- nodes.push(chartCard, bar, tbl, pager);
+ nodes.push(root.querySelector(".operations-analytics") || operationsAnalyticsCard(), chartCard, bar, tbl, pager);
  if (d.analytics) nodes.push(analyticsCard(d.analytics));
  else if (d.secondaryPending) {
   // Keep the independently loaded analytics panel readable during a poll.

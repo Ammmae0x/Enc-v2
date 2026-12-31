@@ -47,6 +47,22 @@ __all__ = (
 
 async def encode_media(ctx: tc.TranscodeJob):
     """Prepare, encode and verify a local delivery artifact."""
+    from bot.utils.disk_governor import minimum_free_gib, reclaim_if_low
+
+    floor = minimum_free_gib()
+    if floor > 0 and ctx.resume.stage not in ctx.post_encode_stages:
+        status = await reclaim_if_low("encode", floor, active_qid=ctx.queue_id)
+        if not status["ok"]:
+            if await tc.schedule_retry(ctx.queue_id, "Insufficient disk space before encoding"):
+                ctx.keep_job_map = True
+                ctx.keep_journal_ckpt = True
+                return
+            await tc.record_failure(
+                ctx.queue_id, ctx.name, "Insufficient disk space before encoding",
+                job_val=ctx.job_val, err_type="DISK_PRESSURE",
+            )
+            await tc.retire_job(ctx)
+            return
     return await run_encode(ctx, _invalid_output, _invalid_final)
 
 

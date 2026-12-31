@@ -489,3 +489,16 @@ def test_shared_scout_rejects_conflicting_or_malformed_duplicate_evidence(needle
     assert malformed != valid
     with pytest.raises(ValueError):
         shared_scout_decision(valid, malformed, 24)
+
+
+def test_direct_native720_hevc8_witness_requires_measured_metadata():
+    raw = {"width": 1280, "height": 720, "codec_name": "hevc", "pix_fmt": "yuv420p",
+           "field_order": "progressive", "sample_aspect_ratio": "1:1",
+           "color_range": "tv", "chroma_location": "left"}
+    source = dict(SOURCE, pix_fmt="yuv420p", bit_depth=8, video_streams=[raw])
+    assert direct_source_shape(source, 30)
+    assert not direct_source_shape(source, 24)
+    for fault in ({"color_transfer": "bt709"}, {"color_range": "pc"},
+                  {"chroma_location": "center"}, {"sample_aspect_ratio": "4:3"},
+                  {"field_order": "unknown"}, {"pix_fmt": "yuv420p10le"}):
+        assert not direct_source_shape(dict(source, video_streams=[dict(raw, **fault)]), 30)

@@ -122,6 +122,12 @@ def direct_source_shape(profile, fps):
     shape = _shape(profile)
     if shape is None or not _profile_stream_consistent(profile):
         return False
+    if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) == (
+            (1280, 720), "hevc", "yuv420p", 30):
+        # Exact native HEVC8 source/witness metadata from the measured
+        # integer30 direct quick and full preview comparison.
+        return measured_stage_metadata(profile, "left", dims=(1280, 720),
+                                       codec="hevc", pix_fmt="yuv420p")
     if (shape, profile.get("vcodec"), profile.get("pix_fmt"), fps) not in (
         ((1280, 720), "hevc", "yuv420p10le", 24),
         ((854, 480), "hevc", "yuv420p10le", 24),

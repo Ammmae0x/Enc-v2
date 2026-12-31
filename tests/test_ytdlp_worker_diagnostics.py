@@ -351,7 +351,7 @@ async def test_download_and_extract_drain_noisy_stderr_and_log_scrubbed(monkeypa
         assert "download worker failed" in rendered
         assert "rc=1" in rendered
         assert "code=failed" in rendered
-        assert "SYNTHETIC_WORKER_STDERR_TAIL" in rendered
+        assert "SYNTHETIC_WORKER_STDERR_TAIL" not in rendered
         for secret in (
             "LEAK_COOKIE_1",
             "LEAK_BEARER_2",
@@ -368,7 +368,7 @@ async def test_download_and_extract_drain_noisy_stderr_and_log_scrubbed(monkeypa
         rendered = log_err.call_args.args[0] % log_err.call_args.args[1:]
         assert "extract worker failed" in rendered
         assert "rc=1" in rendered
-        assert "SYNTHETIC_WORKER_STDERR_TAIL" in rendered
+        assert "SYNTHETIC_WORKER_STDERR_TAIL" not in rendered
         assert "LEAK_COOKIE_1" not in rendered
 
 
@@ -810,7 +810,7 @@ async def test_zero_byte_update_preserves_first_byte_grace(tmp_path, monkeypatch
         return 1
 
     monkeypatch.setattr(yt, "_authorize", authorize)
-    with pytest.raises(RuntimeError, match="synthetic end of test"):
+    with pytest.raises(RuntimeError, match="yt-dlp failed to fetch media"):
         await yt.download(TEST_URL, tmp_path / "out.mp4", stall_timeout=.1, on_progress=progress.append)
     assert reached_first_byte == [True]
     assert [row["downloaded_bytes"] for row in progress] == [0, 500]

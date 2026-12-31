@@ -398,7 +398,7 @@ def create_app(token=""):
         # The browser polls 24 times per minute while waiting for approval.
         budgets.check("poll", _client_rate_limit_key(request), 60)
         state.prune()
-        params = await json_body(request) if request.method == "POST" else request.query
+        params = await json_body(request)
         challenge = params.get("challenge_id", "")
         if not isinstance(challenge, str):
             raise web.HTTPBadRequest()
@@ -422,13 +422,14 @@ def create_app(token=""):
         body = await json_body(request)
         init_data = body.get("init_data")
         try:
-            verify_init_data(init_data)
+            verified = verify_init_data(init_data)
         except PermissionError as exc:
             raise web.HTTPForbidden() from exc
         except ValueError as exc:
             raise web.HTTPUnauthorized() from exc
         budgets.rows.pop(("login", key), None)
-        return await issue(request, body.get("remember") is True, False, webapp=True)
+        telegram = (digest(init_data), verified["_signature"], verified["auth_date"])
+        return await issue(request, body.get("remember") is True, False, telegram=telegram)
 
     async def list_sessions(request):
         return web.json_response(
@@ -451,12 +452,13 @@ def create_app(token=""):
             raise web.HTTPBadRequest()
         return web.json_response({"ok": True})
 
-    async def issue(request, remember, form, *, webapp: bool = False):
+    async def issue(request, remember, form, *, telegram=None):
         sid, ttl = await state.create(
             current(request),
             remember,
             _client_rate_limit_key(request),
             request.headers.get("User-Agent", ""),
+            telegram=telegram,
         )
         wants_json = "application/json" in request.headers.get("Accept", "").lower()
         response = (
@@ -469,7 +471,7 @@ def create_app(token=""):
             COOKIE,
             sid,
             httponly=True,
-            samesite="None" if (webapp and secure_req) else "Strict",
+            samesite="None" if (telegram is not None and secure_req) else "Strict",
             max_age=ttl,
             secure=secure_req,
         )
@@ -701,7 +703,6 @@ def create_app(token=""):
     app.on_startup.append(state.start)
     app.router.add_post("/login/request_code", request_code)
     app.router.add_post("/login/otp", login)
-    app.router.add_get("/login/poll", poll)
     app.router.add_post("/login/poll", poll)
     app.router.add_post("/api/auth/telegram", telegram_login)
     app.router.add_get("/api/auth/sessions", list_sessions)

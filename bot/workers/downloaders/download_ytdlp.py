@@ -1,5 +1,11 @@
 """Implementation for download ytdlp."""
 
+from pathlib import Path
+from uuid import uuid4
+from urllib.parse import urlsplit
+
+from bot.utils.os_utils import sanitize_filename
+
 from . import download as facade
 
 
@@ -37,27 +43,39 @@ class YtDlp:
                 self.path = await with_mirrors(self.uri, fetch)
                 self.un_register()
                 return self.path
-            await facade.asyncio.sleep(3)
-            is_http_uri = str(self.uri or "").lower().startswith(("http://", "https://"))
-            qmeta = (facade._bot.queue_meta or {}).get(self.id) if hasattr(facade._bot, "queue_meta") else None
-            force_direct_public = bool(
-                is_http_uri
-                and isinstance(qmeta, dict)
-                and qmeta.get("source") == "web"
-            )
-            if not self.aria2 or force_direct_public:
-                if is_http_uri:
-                    dl_res = await self._download_http_direct(dl, e)
+            uri = str(self.uri or "")
+            torrent_path = None
+            if uri.lower().startswith(("http://", "https://")):
+                if self.aria2 and urlsplit(uri).path.lower().endswith(".torrent"):
+                    folder = facade.safe_resolve_under(".", self.dl_folder or "downloads/")
+                    name = f"torrent-{uuid4().hex}.torrent"
+                    await self._download_http_direct(name, e)
+                    torrent_path = folder / name
+                else:
+                    name = dl or sanitize_filename(Path(urlsplit(uri).path).name, default="download")
+                    dl_res = await self._download_http_direct(name, e)
+                    self.file_name = dl_res.name
                     await self.wait()
                     self.un_register()
                     return dl_res
-                self.download_error = "E404: Aria2 is currently not available."
-                raise Exception(self.download_error)
+            await facade.asyncio.sleep(3)
+            if not self.aria2:
+                raise RuntimeError("E404: Aria2 is currently not available.")
             dl_base = str(facade.safe_resolve_under(".", self.dl_folder or "downloads/"))
-            downloads = await facade.sync_to_async(
-                self.aria2.add, self.uri, {"dir": dl_base}
-            )
-            self.uri_gid = downloads[0].gid
+            if torrent_path is not None:
+                try:
+                    download = await facade.sync_to_async(self.aria2.add_torrent, torrent_path, {"dir": dl_base})
+                finally:
+                    await facade.file_io(torrent_path.unlink, missing_ok=True)
+            elif uri.lower().startswith("magnet:"):
+                downloads = await facade.sync_to_async(self.aria2.add, uri, {"dir": dl_base})
+                download = downloads[0]
+            elif ":" not in uri and Path(uri).suffix.lower() == ".torrent":
+                path = facade.safe_resolve_under(".", uri)
+                download = await facade.sync_to_async(self.aria2.add_torrent, path, {"dir": dl_base})
+            else:
+                raise ValueError("Unsupported download URI")
+            self.uri_gid = download.gid
             download = await facade.sync_to_async(self.aria2.get_download, self.uri_gid)
             while True:
                 if message:

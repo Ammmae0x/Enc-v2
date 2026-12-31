@@ -12,7 +12,7 @@ from bot.utils.watermark_utils import apply_watermark_to_ffmpeg_cmd
 
 
 @pytest.mark.parametrize("video_map", ["0:v:1", "0:1"])
-def test_image_watermark_does_not_replace_an_explicitly_selected_angle(tmp_path, video_map):
+def test_image_watermark_does_not_replace_an_explicitly_selected_angle(tmp_path, monkeypatch, video_map):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg tools not installed")
     source = tmp_path / "two.mkv"
@@ -25,7 +25,9 @@ def test_image_watermark_does_not_replace_an_explicitly_selected_angle(tmp_path,
         ],
         check=True, timeout=20,
     )
-    logo = tmp_path / "logo.png"
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "logo.png"
+    logo.parent.mkdir(exist_ok=True)
     with Image.new("RGBA", (24, 24), (255, 0, 0, 255)) as image:
         image.save(logo)
     out = tmp_path / "result.mkv"
@@ -52,8 +54,10 @@ def test_image_watermark_does_not_replace_an_explicitly_selected_angle(tmp_path,
         assert green > max(red, blue)
 
 
-def test_image_watermark_leaves_multiple_explicit_video_outputs_unchanged(tmp_path):
-    logo = tmp_path / "logo.png"
+def test_image_watermark_leaves_multiple_explicit_video_outputs_unchanged(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "logo.png"
+    logo.parent.mkdir(exist_ok=True)
     with Image.new("RGBA", (12, 12), (255, 0, 0, 255)) as image:
         image.save(logo)
     command = ["ffmpeg", "-i", "two.mkv", "-map", "0:v:0",

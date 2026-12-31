@@ -299,16 +299,17 @@ def test_r1_05_atomic_writes_and_corrupt_file_resilience(tmp_path, monkeypatch):
     assert ctag1 is None
 
     # 6) Watermark image restore leaves no .tmp
+    monkeypatch.chdir(tmp_path)
     wm_img = tmp_path / "fonts" / "wm.png"
     wm_cfg = tmp_path / "watermark.json"
     import base64
     wm_cfg.write_text(
-        json.dumps({"image_path": str(wm_img), "image_b64": base64.b64encode(b"PNGDATA").decode()}),
+        json.dumps({"image_path": str(wm_img), "image_b64": base64.b64encode(b"\x89PNG\r\n\x1a\nDATA").decode()}),
         encoding="utf-8",
     )
     monkeypatch.setattr(wu, "WATERMARK_IMG_PATH", str(wm_img))
     assert wu.restore_watermark_image_if_needed(path=str(wm_cfg)) is True
-    assert wm_img.read_bytes() == b"PNGDATA"
+    assert wm_img.read_bytes() == b"\x89PNG\r\n\x1a\nDATA"
     assert [p.name for p in wm_img.parent.iterdir() if ".tmp" in p.name] == []
 
 
@@ -329,7 +330,7 @@ async def test_r2_01_downloader_and_uploader_cancelled_error_cleanup(monkeypatch
 
     # Downloader start2 CancelledError cleanup
     with patch.object(dl_mod, "get_aria2", return_value=MagicMock()):
-        d2 = dl_mod.Downloader(_id="1:2", uri="https://example.com/a.mkv")
+        d2 = dl_mod.Downloader(_id="1:2", uri="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
     d2.aria2 = SimpleNamespace(add=MagicMock(return_value=[SimpleNamespace(gid="g1")]), get_download=MagicMock())
     with (
         patch.object(d2, "log_download", AsyncMock()),

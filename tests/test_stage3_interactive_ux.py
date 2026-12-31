@@ -157,7 +157,7 @@ async def test_e16_spoiler_applies_to_photo_and_gallery_but_never_send_document(
     assert all(getattr(item, "has_spoiler", False) is True for item in captured_media)
 
 
-def test_e16_watermark_text_and_image_filter_injection(tmp_path):
+def test_e16_watermark_text_and_image_filter_injection(tmp_path, monkeypatch):
     """E-16: Watermark injects drawtext (text mode) and scale2ref+overlay (image mode) cleanly."""
     base_cmd = ["ffmpeg", "-i", "in.mkv", "-c:v", "libx265", "-map", "0:v", "-map", "0:a?", "out.mkv", "-y"]
 
@@ -170,7 +170,9 @@ def test_e16_watermark_text_and_image_filter_injection(tmp_path):
     assert "drawtext=" in vf_val and "@MyEnc" in vf_val
 
     # Image watermark
-    logo = tmp_path / "logo.png"
+    monkeypatch.chdir(tmp_path)
+    logo = tmp_path / "fonts" / "logo.png"
+    logo.parent.mkdir(exist_ok=True)
     Image.new("RGBA", (128, 64), (255, 255, 255, 200)).save(logo)
     img_cfg = {"enabled": True, "mode": "image", "image_path": str(logo), "position": "bottom-left", "opacity": 0.4, "scale_pct": 15}
     cmd_i, note_i = watermark_utils.apply_watermark_to_ffmpeg_cmd(base_cmd, img_cfg)

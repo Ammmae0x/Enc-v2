@@ -803,6 +803,8 @@ _FORBIDDEN_TEMPLATE_FLAGS = frozenset(
         "-filter_script",
         "-vstats",
         "-vstats_file",
+        "-pre",
+        "-pass",
         "-passlogfile",
         "-report",
         "-sdp_file",
@@ -819,6 +821,8 @@ _FORBIDDEN_TEMPLATE_FLAGS = frozenset(
 _FORBIDDEN_TEMPLATE_PREFIXES = (
     "-filter_complex_script:",
     "-filter_script:",
+    "-pre:",
+    "-pass:",
     "-passlogfile:",
     "-dump_attachment:",
     "-vstats_file:",
@@ -826,11 +830,19 @@ _FORBIDDEN_TEMPLATE_PREFIXES = (
     "-stats_file:",
 )
 _FORBIDDEN_MUXERS = frozenset(
-    {"tee", "segment", "ssegment", "fifo", "hls", "dash", "image2", "image2pipe", "webm_dash_manifest"}
+    {
+        "tee", "segment", "ssegment", "stream_segment", "fifo", "hls", "dash",
+        "image2", "image2pipe", "webm_dash_manifest", "smoothstreaming", "hds",
+        "webm_chunk", "singlejpeg",
+    }
 )
 _FORBIDDEN_FILTER_KEY_RE = re.compile(
-    r"(?i)(?:^|[,;\s'\":=])(?:a?movie|textfile|fontfile|subtitles|ass|stats_file|csv|sendcmd|asendcmd|psfile|filename|file|f|log_path|model_path)\s*="
+    r"(?i)(?:^|[,;\s'\":=])(?:a?movie|textfile|fontfile|subtitles|ass|stats_file|csv|sendcmd|asendcmd|psfile|filename|file|f|log_path|model_path|lut3d|removelogo|model)(?:@[A-Za-z0-9_.-]+)?\s*="
 )
+_FORBIDDEN_CODEC_PARAM_RE = re.compile(
+    r"(?i)(?:^|:)\s*(?:csv|stats|analysis-save|analysis-load|qpfile|lambda-file|dhdr10-info)\s*="
+)
+_CODEC_PARAM_FLAGS = frozenset({"-x265-params", "-x264-params", "-x264opts"})
 _DISALLOWED_PROTO_RE = re.compile(
     r"(?i)(?:[a-z][a-z0-9+.-]*://|(?:^|[\s=,'\":;])(?:concat|subfile|file|tcp|udp|http|https|rtmp|rtsp|ftp|sftp|smb|tls|data|pipe|cache|crypto|fd|mmst|mmsh|rtp|srt|gopher):)"
 )
@@ -908,6 +920,12 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
         base_flag = low.split("=", 1)[0]
         if base_flag in _FORBIDDEN_TEMPLATE_FLAGS or base_flag.startswith(_FORBIDDEN_TEMPLATE_PREFIXES):
             return f"Forbidden FFmpeg flag in template: `{tok}`."
+        if base_flag.split(":", 1)[0] in _CODEC_PARAM_FLAGS:
+            param = tok.partition("=")[2] if "=" in tok else (
+                str(ff_tokens[i + 1]) if i + 1 < n else ""
+            )
+            if _FORBIDDEN_CODEC_PARAM_RE.search(param):
+                return f"Forbidden file-accessing codec parameter in `{base_flag}`."
         if _is_filter_flag(base_flag):
             fval = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
             if "{}" in fval:

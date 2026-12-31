@@ -333,12 +333,13 @@ def test_a6_format_compare_caption_html_clamps_by_utf16_units():
 
 @pytest.mark.asyncio
 async def test_a7_watermark_clear_resets_image_path_and_deletes_old_fonts_image(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
     fonts_dir = tmp_path / "fonts"
     fonts_dir.mkdir()
     default_img = fonts_dir / "watermark.png"
     custom_img = fonts_dir / "custom_logo.png"
-    default_img.write_bytes(b"png1")
-    custom_img.write_bytes(b"png2")
+    default_img.write_bytes(b"\x89PNG\r\n\x1a\n1")
+    custom_img.write_bytes(b"\x89PNG\r\n\x1a\n2")
 
     monkeypatch.setattr(watermark_utils, "WATERMARK_IMG_PATH", str(default_img))
     watermark_utils.save_watermark_config(

@@ -1,6 +1,8 @@
-import subprocess
+import asyncio
 import time
-import uuid
+import tempfile
+
+import aiofiles
 
 from pymongo import MongoClient, timeout
 from pymongo.errors import ConnectionFailure, ExecutionTimeout, PyMongoError
@@ -83,27 +85,36 @@ def download_env_thumb_if_needed(
         return False
     parent = os.path.dirname(os.path.abspath(target)) or "."
     os.makedirs(parent, exist_ok=True)
-    tmp_target = os.path.join(parent, f".{os.path.basename(target)}.{uuid.uuid4().hex[:8]}.tmp")
+    from bot.utils.public_http import request
+
+    async def download():
+        limit = 32 * 1024 * 1024
+        size = 0
+        async with asyncio.timeout(20), request("GET", url, timeout=20) as response:
+            response.raise_for_status()
+            if response.status != 200 or (response.content_length or 0) > limit:
+                return False
+            async with aiofiles.open(tmp_target, "wb") as handle:
+                async for chunk in response.content.iter_chunked(65536):
+                    size += len(chunk)
+                    if size > limit:
+                        return False
+                    await handle.write(chunk)
+        return bool(size)
+
+    tmp_target = None
     try:
-        res = subprocess.run(
-            ["wget", url, "-O", tmp_target],
-            shell=False,
-            timeout=20,
-            check=False,
-        )
-        if res.returncode != 0 or not os.path.isfile(tmp_target) or os.path.getsize(tmp_target) <= 0:
-            LOGS.warning(f"[before] wget conf.THUMB exited with {res.returncode}")
+        with tempfile.NamedTemporaryFile(dir=parent, suffix=".tmp", delete=False) as handle:
+            tmp_target = handle.name
+        if not asyncio.run(download()):
             return False
         os.replace(tmp_target, target)
-        return file_exists(target)
-    except subprocess.TimeoutExpired:
-        LOGS.warning("[before] Timed out downloading conf.THUMB after 20s")
-        return False
+        return True
     except Exception as exc:
-        LOGS.warning(f"[before] Failed downloading conf.THUMB: {exc}")
+        LOGS.warning("[before] Failed downloading conf.THUMB (%s)", type(exc).__name__)
         return False
     finally:
-        if os.path.exists(tmp_target):
+        if tmp_target:
             try:
                 os.remove(tmp_target)
             except OSError:

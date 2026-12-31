@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import pickle
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import Mock, AsyncMock
 
 import pytest
 
 from bot.startup import before as before_mod
+from bot.utils import public_http
 from bot.utils import db_utils, local_db_utils
 from bot.workers.handlers import manage as manage_mod
 from bot.workers.handlers import rebut as rebut_mod
@@ -103,13 +104,8 @@ async def test_delthumb_removes_file_and_persists_sentinel_when_present_and_abse
 def test_local_restart_respects_thumb_deletion_sentinel_even_with_conf_thumb(monkeypatch, tmp_path):
     thumb_path = _isolate_thumb_paths(monkeypatch, tmp_path)
     thumb_path.write_bytes(b"custom-thumb")
-    wget_calls: list[list[str]] = []
-
-    def _fake_subprocess_run(cmd, **_kw):
-        wget_calls.append(list(cmd))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(before_mod.subprocess, "run", _fake_subprocess_run)
+    request = Mock()
+    monkeypatch.setattr(public_http, "request", request)
 
     # Delete locally via store helper.
     thumb_path.unlink()
@@ -126,19 +122,14 @@ def test_local_restart_respects_thumb_deletion_sentinel_even_with_conf_thumb(mon
         thumb_path=str(thumb_path),
     )
     assert downloaded is False
-    assert wget_calls == []
+    request.assert_not_called()
     assert not thumb_path.exists()
 
 
 def test_mongo_restart_respects_deleted_sentinel_with_conf_thumb_on_fresh_disk(monkeypatch, tmp_path):
     thumb_path = _isolate_thumb_paths(monkeypatch, tmp_path)
-    wget_calls: list[list[str]] = []
-
-    def _fake_subprocess_run(cmd, **_kw):
-        wget_calls.append(list(cmd))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(before_mod.subprocess, "run", _fake_subprocess_run)
+    request = Mock()
+    monkeypatch.setattr(public_http, "request", request)
 
     # Fresh container disk: local sentinel file does not exist yet, only Mongo has DELETED_OVERRIDE_SENTINEL.
     assert not local_db_utils.is_local_thumb_deleted()
@@ -155,7 +146,7 @@ def test_mongo_restart_respects_deleted_sentinel_with_conf_thumb_on_fresh_disk(m
         thumb_path=str(thumb_path),
     )
     assert downloaded is False
-    assert wget_calls == []
+    request.assert_not_called()
 
 
 def test_large_custom_thumb_clears_local_deletion_sentinel_and_preserves_across_env_boot(monkeypatch, tmp_path):
@@ -168,14 +159,14 @@ def test_large_custom_thumb_clears_local_deletion_sentinel_and_preserves_across_
     assert db_utils.save_thumb_store(str(thumb_path)) is False
     assert local_db_utils.is_local_thumb_deleted() is False
 
-    wget_calls: list[list[str]] = []
-    monkeypatch.setattr(before_mod.subprocess, "run", lambda cmd, **_kw: wget_calls.append(cmd))
+    request = Mock()
+    monkeypatch.setattr(public_http, "request", request)
     downloaded = before_mod.download_env_thumb_if_needed(
         thumb_url="https://example.com/thumb.jpg",
         thumb_path=str(thumb_path),
     )
     assert downloaded is False
-    assert wget_calls == []
+    request.assert_not_called()
     assert thumb_path.stat().st_size == 600 * 1024
 
     # Also verify Mongo custom payload clears local deletion sentinel.

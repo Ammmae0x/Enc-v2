@@ -212,43 +212,36 @@ async def _acquire_media_source(
         except Exception:
             pyro_msg = None
 
-    async def validated_url(url):
-        from bot.web.intake import resolve_and_validate_public_http_url
+    async def download_url(url, reply_target):
+        from urllib.parse import urlsplit
+
+        from bot.web.intake import APIError, resolve_and_validate_public_http_url
 
         try:
-            return await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
-        except Exception as exc:
+            clean_url = await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+        except (APIError, ValueError):
             if status_msg:
-                await edit_message(status_msg, f"Media URL rejected: {exc}", force=True, min_interval=0.0)
-            return None
+                await edit_message(status_msg, "Media URL rejected.", force=True, min_interval=0.0)
+            return None, None, None, reply_target
+        name = sanitize_filename(os.path.basename(urlsplit(clean_url).path), default="remote_video.mp4")
+        dl_obj = downloader(
+            sender=sender_id or 0,
+            _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}",
+            uri=clean_url,
+            folder=work_dir.rstrip("/") + "/",
+        )
+        downloaded = await dl_obj.start(name, 0, pyro_msg or event, status_msg)
+        if dl_obj.is_cancelled or dl_obj.download_error or not downloaded:
+            await report_failed_download(dl_obj, status_msg, dl_obj.file_name or name, sender_id)
+            return None, None, dl_obj, reply_target
+        return dl_obj.path, dl_obj.file_name or name, dl_obj, reply_target
 
     # 1. Explicit positional URL or owner-accessible workspace file path
     if positional_tokens:
         candidate = positional_tokens[0].strip()
         if is_http_url(candidate):
-            candidate = await validated_url(candidate)
-            if not candidate:
-                return None, None, None, await _get_pyro_reply_target(event, pyro_client, rep_event)
-            try:
-                meta = await probe_media_details(candidate, timeout=25.0)
-                if meta["duration"] > 0:
-                    disp = os.path.basename(candidate.split("?")[0]) or "remote_video.mp4"
-                    reply_target = await _get_pyro_reply_target(event, pyro_client, rep_event)
-                    return candidate, disp, None, reply_target
-            except Exception:
-                pass
-            dl_obj = downloader(
-                sender=sender_id or 0,
-                _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}",
-                uri=candidate,
-                folder=work_dir.rstrip("/") + "/",
-            )
-            downloaded = await dl_obj.start(None, 0, pyro_msg or event, status_msg)
-            if dl_obj.is_cancelled or dl_obj.download_error or not downloaded:
-                await report_failed_download(dl_obj, status_msg, dl_obj.file_name or candidate, sender_id)
-                return None, None, dl_obj, pyro_msg
             reply_target = await _get_pyro_reply_target(event, pyro_client, rep_event)
-            return dl_obj.path, dl_obj.file_name or os.path.basename(dl_obj.path), dl_obj, reply_target
+            return await download_url(candidate, reply_target)
 
         if user_is_owner(sender_id):
             try:
@@ -271,30 +264,9 @@ async def _acquire_media_source(
         return None, None, None, None
 
     if getattr(pyro_msg, "text", None):
-        link_txt = pyro_msg.text.strip().split()[0]
-        if is_http_url(link_txt):
-            link_txt = await validated_url(link_txt)
-            if not link_txt:
-                return None, None, None, pyro_msg
-            try:
-                meta = await probe_media_details(link_txt, timeout=25.0)
-                if meta["duration"] > 0:
-                    disp = os.path.basename(link_txt.split("?")[0]) or "remote_video.mp4"
-                    return link_txt, disp, None, pyro_msg
-            except Exception:
-                pass
-        if is_url(link_txt):
-            dl_obj = downloader(
-                sender=sender_id or 0,
-                _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}",
-                uri=link_txt,
-                folder=work_dir.rstrip("/") + "/",
-            )
-            downloaded = await dl_obj.start(None, 0, pyro_msg, status_msg)
-            if dl_obj.is_cancelled or dl_obj.download_error or not downloaded:
-                await report_failed_download(dl_obj, status_msg, dl_obj.file_name or link_txt, sender_id)
-                return None, None, dl_obj, pyro_msg
-            return dl_obj.path, dl_obj.file_name or os.path.basename(dl_obj.path), dl_obj, pyro_msg
+        parts = pyro_msg.text.strip().split(maxsplit=1)
+        if parts and is_http_url(parts[0]):
+            return await download_url(parts[0], pyro_msg)
         await edit_message(status_msg, "`Replied text is not a valid video URL.`", force=True, min_interval=0.0)
         return None, None, None, pyro_msg
 

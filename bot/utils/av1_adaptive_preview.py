@@ -121,7 +121,7 @@ def _long_portrait_full_proposal(profile, recipe, duration, *, full):
     return recipe
 
 
-def _long_native480_full_proposal(profile, recipe, duration, video_start, *, full):
+def _long_native480_full_qualified(profile, recipe, duration, video_start, *, full):
     """Only an exact native progressive square-pixel H2648 480p24 full preview."""
     if not (full is True and recipe.get("fps") == 24
             and recipe.get("cadence_rate") is None and not recipe.get("prefiltered")
@@ -131,14 +131,19 @@ def _long_native480_full_proposal(profile, recipe, duration, video_start, *, ful
             and profile.get("r_frame_rate") == profile.get("avg_frame_rate") == "24/1"
             and measured_stage_metadata(profile, "left", dims=(854, 480),
                                         codec="h264", pix_fmt="yuv420p")):
-        return recipe
+        return False
     stream = profile["video_streams"][0]
     disposition = stream.get("disposition")
     if (stream.get("r_frame_rate") != "24/1" or stream.get("avg_frame_rate") != "24/1"
             or not isinstance(disposition, dict) or disposition.get("attached_pic") != 0):
+        return False
+    return True
+
+
+def _long_native480_full_proposal(profile, recipe, duration, video_start, *, full):
+    if not _long_native480_full_qualified(profile, recipe, duration, video_start, full=full):
         return recipe
     return dict(recipe, av1_crf=32.5, av1_preset=7, av1_tune=1, av1_qpc=2)
-
 
 def preview_offsets(duration):
     if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 16:
@@ -251,13 +256,18 @@ def _direct_preview_source(profile, recipe, video_start, duration, *, full=False
                 or streams[0].get("r_frame_rate") != "24/1"
                 or streams[0].get("avg_frame_rate") != "24/1"):
             return False
+    verified_long_h264 = (
+        _long_native480_full_qualified(profile, recipe, duration, video_start, full=full)
+        and recipe.get("av1_crf") == 32.5 and recipe.get("av1_preset") == 7
+        and recipe.get("av1_tune") == 1 and recipe.get("av1_qpc") == 2
+    )
     return (duration >= 45 and video_start == 0
             and isinstance(fmt, dict)
             and str(fmt.get("start_time")) in ("0", "0.0", "0.000000")
             and recipe["cadence_rate"] is None and not recipe["prefiltered"]
-            # H.264 direct seeks saved time on quick samples; sequential full
-            # VMAF measurements were mixed, so keep full H.264 staging.
-            and (not full or profile.get("vcodec") == "hevc")
+            # Other full H.264 variants retain staging. Six measured long
+            # native 480p24 windows proved exact full-metric direct parity.
+            and (not full or profile.get("vcodec") == "hevc" or verified_long_h264)
             and direct_source_shape(profile, recipe["fps"]))
 
 

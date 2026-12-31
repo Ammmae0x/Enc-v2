@@ -36,8 +36,10 @@
 | AV1-P5-Q34-T1-QPC3-off | +44.17% | -38.08% | +3.4345 | +3.1480 | 0 | 0/0/0/0/0 | REJECT |
 | AOM-CPU6-Q30-standard | -40.10% | -397.71% | +1.4468 | +0.9750 | 0 | 0/0/0/0/0 | PASS |
 
-All objective values are computed on unedited decoded frames, not the screenshots. Actual reference Q26 LA14 FT2, Q28 LA12 FT1, fast, pools2 and GOP120. AV1 bounded SVT P5 T1 QPC3, LP1 LA8 H4 with standard/mild/no denoise; libaom CPU6 Q30 good usage/2 threads/lag8, SSIM tune. Raw rows include exact settings and source hash. Maintain current production fallback; separate independent holdouts and headroom checks required for any candidate.
+All objective values are computed on unedited decoded frames, not the screenshots. Actual reference Q26 LA14 FT2, Q28 LA12 FT1, fast, pools2 and GOP120. AV1 bounded SVT P5 T1 QPC3, LP1 LA8 H4 with standard/mild/no denoise; libaom CPU6 Q30 good usage/2 threads/lag8/row-mt=1, SSIM tune. Raw rows include exact settings and source hash. Maintain current production fallback; separate independent holdouts and headroom checks required for any candidate.
 
 [Measured rows](av1-quality-first-detail-filter.jsonl).
 
 **Key result:** libaom CPU6 Q30 vs effective Q28: −40.10% bytes, +1.4468 mean VMAF, +1.3276 dB Y-PSNR, zero negative 1-second windows and zero weak frames, exact 720 PTS; peak process 283,468 KiB vs 369,768 KiB (−23.34%). Encode 176.488s vs 35.460s (4.98× slower). Against Q26 it was 57.09% smaller but had 3 weak frames and 31 negative metric windows, so it is **rejected** for Q26. SVT P5Q34 off/mild/standard all had positive quality deltas but exceeded Q26 size. No runtime or production change.
+
+**Railway applicability guard:** current main’s <1 GiB governor in `bot/workers/encoders/encode_cmd.py` forces `row-mt=0` for libaom and caps lag at 8. This offline candidate used explicit `row-mt=1`; production-equivalent row-mt=0 must be separately encoded and checked for size, all paired metrics, PTS and memory before even considering a runtime preview or preset. The results above are valid only for the tested command.

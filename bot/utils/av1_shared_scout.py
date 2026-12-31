@@ -29,6 +29,29 @@ def read_bounded_scout_stats(path, *, limit):
     return data.decode("utf-8")
 
 
+def _display_color_compatible(*profiles):
+    """Known display-color contradictions invalidate raw-domain fidelity evidence."""
+    for key in ("color_range", "color_space", "color_transfer", "color_primaries"):
+        explicit = set()
+        for profile in profiles:
+            streams = profile.get("video_streams")
+            primary = (streams[0] if isinstance(streams, list) and streams
+                       and isinstance(streams[0], dict) else {})
+            for value in (profile.get(key), primary.get(key)):
+                if value is None:
+                    continue
+                if not isinstance(value, str) or len(value) > 32:
+                    return False
+                value = value.strip().lower()
+                if value not in ("", "unknown", "unspecified", "n/a", "reserved"):
+                    explicit.add(value)
+            if len(explicit) > 1:
+                return False
+    # Missing metadata remains unknown, not proof of equal display color.
+    # Chroma-location differences retain their existing source-specific policy.
+    return True
+
+
 def _profile_stream_consistent(profile):
     """Reject known contradictions before measuring a selected visual stream.
 
@@ -221,6 +244,8 @@ def shared_scout_qualified(source_profile, reference_profile, candidate_profile,
     samples, never raw URL inputs or guessed cadence.
     """
     if not all(_profile_stream_consistent(p) for p in (source_profile, reference_profile, candidate_profile)):
+        return False
+    if not _display_color_compatible(source_profile, reference_profile, candidate_profile):
         return False
     shape = _shape(source_profile)
     if shape is None or _shape(reference_profile) != shape or _shape(candidate_profile) != shape:

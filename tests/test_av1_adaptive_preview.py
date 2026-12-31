@@ -1872,3 +1872,97 @@ async def test_candidate_identity_binds_size_and_fidelity(monkeypatch, tmp_path,
     assert scout_mock.await_count == int(phase not in ("witness", "witness_error"))
     assert quality_mock.await_count == int(phase in ("full", "full_error", "full_remove", "stable"))
     assert not list(workspace.iterdir())
+
+
+def _native720_hevc8_integer30():
+    source = verified_hd_source()
+    source.update(width=1280, height=720, vcodec="hevc")
+    source["video_streams"][0].update(width=1280, height=720, codec_name="hevc")
+    return source
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("fault", [
+    None, "top_rate", "raw_rate", "aspect", "color", "depth", "attached",
+    "multiple", "origin", "late", "short", "crf", "preset", "tune", "qpc",
+])
+def test_native720_hevc8_direct_path_is_exact_recipe_and_source(full, fault):
+    source = _native720_hevc8_integer30()
+    recipe = preview.preview_recipe(source)
+    assert recipe["av1_crf"] == 38 and recipe.get("av1_preset", 9) == 9
+    raw = source["video_streams"][0]
+    start, duration = 0, 60
+    if fault == "top_rate":
+        source["avg_frame_rate"] = "30000/1001"
+    elif fault == "raw_rate":
+        raw["avg_frame_rate"] = "30000/1001"
+    elif fault == "aspect":
+        raw["sample_aspect_ratio"] = "4:3"
+    elif fault == "color":
+        raw["color_primaries"] = "bt709"
+    elif fault == "depth":
+        raw["pix_fmt"] = "yuv420p10le"
+    elif fault == "attached":
+        raw["disposition"]["attached_pic"] = 1
+    elif fault == "multiple":
+        source["video_streams"].append(dict(raw))
+    elif fault == "origin":
+        source["format"]["start_time"] = "1"
+    elif fault == "late":
+        start = 1
+    elif fault == "short":
+        duration = 44
+    elif fault == "crf":
+        recipe["av1_crf"] = 42
+    elif fault == "preset":
+        recipe["av1_preset"] = 8
+    elif fault == "tune":
+        recipe["av1_tune"] = 5
+    elif fault == "qpc":
+        recipe["av1_qpc"] = 0
+    assert preview._direct_preview_source(source, recipe, start, duration, full=full) is (fault is None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("direct_fails", [False, True])
+async def test_native720_hevc8_direct_or_lossless_fallback(monkeypatch, tmp_path, full, direct_fails):
+    source_path = tmp_path / "input.mkv"
+    source_path.write_bytes(b"neutral")
+    work = tmp_path / "work"
+    source = _native720_hevc8_integer30()
+    monkeypatch.setattr(media_timing, "visual_track_seek_window", lambda _: (0, 60))
+    monkeypatch.setattr(preview, "_order_preview_offsets", AsyncMock(return_value=[9, 30, 51]))
+    monkeypatch.setattr(av1_probe_admission, "prepare_av1_optional_probe",
+                        AsyncMock(side_effect=lambda cmd: (cmd, None)))
+    launches = []
+
+    async def bounded(argv, *_args, **_kwargs):
+        path = Path(argv[-1])
+        launches.append((path.name, argv))
+        path.write_bytes(b"x" * (9 if path.name == "candidate.mkv" else 10))
+        return "", 1.0 if path.name == "candidate.mkv" else 2.0
+
+    async def witness(path, *_args, **_kwargs):
+        if Path(path) == source_path and direct_fails:
+            raise RuntimeError("controlled unverified seek")
+        return _mock_sample_profile(path, source), (0, 1, 2)
+
+    monkeypatch.setattr(preview, "_run_bounded", bounded)
+    monkeypatch.setattr(preview, "_sample_witness", witness)
+    scout = AsyncMock(return_value={"status": "full_evidence_required" if full else "rejected"})
+    full_scout = AsyncMock(return_value={"status": "rejected"})
+    monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
+    monkeypatch.setattr(preview, "_full_quality_window", full_scout)
+    result = await preview.run_av1_adaptive_preview(
+        source_path, work, runner=AsyncMock(), probe_profile=AsyncMock(return_value=source), full=full,
+    )
+    assert result["reason"] == ("local_full_quality" if full else "local_psnr")
+    assert result["recipe"]["av1_crf"] == 38
+    assert result["findings"][0]["direct_source"] is (not direct_fails)
+    assert any(name == "source.mkv" for name, _ in launches) is direct_fails
+    assert scout.await_args.kwargs["source_window_offset"] == (None if direct_fails else 9)
+    assert full_scout.await_count == int(full)
+    if full:
+        assert full_scout.await_args.kwargs["window_offset"] == (None if direct_fails else 9)
+    assert not list(work.iterdir())

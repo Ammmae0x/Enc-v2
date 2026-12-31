@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" role="img" aria-labelledby="title desc">
+<title id="title">AV1 trial source geometry guard</title><desc id="desc">Same coded dimensions, differing sample aspect ratio. Explicit unsupported SAR was accepted before; now it falls back.</desc>
+<rect width="1120" height="620" rx="20" fill="#0b1322"/>
+<g font-family="system-ui,sans-serif" fill="#e4eefb">
+<text x="40" y="53" font-size="29" font-weight="700">AV1 trial · coded size ≠ display shape</text>
+<text x="40" y="83" font-size="17" fill="#abc0d8">Measured source: 1920×1080 progressive H.264 8-bit · square pixels</text>
+<rect x="40" y="110" width="503" height="238" rx="14" fill="#15243a"/>
+<rect x="557" y="110" width="523" height="238" rx="14" fill="#15243a"/>
+<text x="60" y="143" font-size="21" font-weight="650">Square / measured</text>
+<text x="577" y="143" font-size="21" font-weight="650">Anamorphic / unmeasured</text>
+<rect x="122" y="157" width="256" height="144" rx="4" fill="#23476b" stroke="#5aade8" stroke-width="2"/>
+<rect x="636.33" y="157" width="341.33" height="144" rx="4" fill="#63402f" stroke="#f4ae65" stroke-width="2"/>
+<text x="250" y="218" font-size="21" text-anchor="middle" font-weight="650">1920 × 1080</text>
+<text x="250" y="248" font-size="17" text-anchor="middle">SAR 1:1 · DAR 16:9</text>
+<text x="807" y="218" font-size="21" text-anchor="middle" font-weight="650">1920 × 1080</text>
+<text x="807" y="248" font-size="17" text-anchor="middle">SAR 4:3 · DAR 64:27</text>
+<text x="60" y="328" font-size="16" fill="#73e4c0">Measured geometry retained</text>
+<text x="577" y="328" font-size="16" fill="#f4ae65">Same coded dimensions, wider display aspect</text>
+<rect x="40" y="367" width="1040" height="190" rx="14" fill="#15243a"/>
+<text x="61" y="400" font-size="20" font-weight="650">Controlled exact-recognizer cases · all three trial templates</text>
+<text x="60" y="437" font-size="16" fill="#a9bfd9">Case</text><text x="620" y="437" font-size="16" fill="#a9bfd9">Before</text><text x="835" y="437" font-size="16" fill="#a9bfd9">After</text>
+<path d="M60 447H1060 M60 485H1060 M60 523H1060" stroke="#354a61"/>
+<text x="60" y="475" font-size="17">Explicit non-square SAR / flat conflict (3 cases)</text><text x="620" y="475" font-size="17" fill="#f4ae65">3 / 3 admitted</text><text x="835" y="475" font-size="17" fill="#73e4c0">3 / 3 fallback</text>
+<text x="60" y="513" font-size="17">Square, unknown, absent SAR (3 controls)</text><text x="620" y="513" font-size="17" fill="#73e4c0">3 / 3 admitted</text><text x="835" y="513" font-size="17" fill="#73e4c0">3 / 3 admitted</text>
+<text x="60" y="546" font-size="14" fill="#a9bfd9">Fixture evidence, not a visual-quality or memory measurement.</text>
+<text x="40" y="592" font-size="15" fill="#a9bfd9">Decision: do not broaden a measured AV1 profile to an explicitly unsupported display geometry.</text>
+</g></svg>

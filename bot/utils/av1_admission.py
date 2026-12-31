@@ -315,10 +315,18 @@ def _trial_source_has_unmeasured_field_order(profile):
 
 def _trial_raw_source_rejection(profile):
     """Reject explicit selected-stream contradictions of the measured H2648 SDR geometry."""
+    # The measured VMAF trial used square pixels. Keep missing/unknown
+    # FFprobe aspect metadata compatible, but do not admit a known
+    # anamorphic source just because coded width/height happen to match.
+    square_or_unknown = (None, "", "N/A", "0:1", "1:1")
+    if profile.get("sample_aspect_ratio") not in square_or_unknown:
+        return "aspect_ratio"
     streams = profile.get("video_streams")
     if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
         return None  # retain the existing optional-metadata compatibility
     primary = streams[0]
+    if primary.get("sample_aspect_ratio") not in square_or_unknown:
+        return "aspect_ratio"
     for field, expected in (("width", 1920), ("height", 1080)):
         value = primary.get(field)
         if value is not None and (type(value) is not int or value != expected):

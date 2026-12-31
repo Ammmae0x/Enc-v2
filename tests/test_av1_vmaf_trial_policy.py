@@ -118,6 +118,24 @@ class TestTrialPolicy(unittest.TestCase):
             for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE, TRIAL_CADENCE_TEMPLATE):
                 self.assertTrue(source_qualifies(source, template))
 
+    def test_known_anamorphic_pixels_do_not_admit_square_pixel_trial(self):
+        base = dict(HD, r_frame_rate="30/1", avg_frame_rate="30/1",
+                    format={"format_name": "matroska,webm"})
+        for flat, raw, qualifies in (
+            (None, "4:3", False), (None, "2:1", False),
+            ("3:4", "1:1", False), ("1:1", "3:4", False),
+            (None, "1:1", True), ("1:1", "N/A", True),
+            (None, "0:1", True), (None, None, True),
+        ):
+            with self.subTest(flat=flat, raw=raw):
+                stream = {"time_base": "1/1000", "field_order": "progressive",
+                          "sample_aspect_ratio": raw}
+                source = dict(base, sample_aspect_ratio=flat, video_streams=[stream])
+                for template in (TRIAL_TEMPLATE, TRIAL_LOW_WORKERS_TEMPLATE, TRIAL_CADENCE_TEMPLATE):
+                    self.assertEqual(source_qualifies(source, template), qualifies)
+                    if not qualifies:
+                        self.assertEqual(trial_source_rejection_detail(source, template), "aspect_ratio")
+
     def test_rejected_geometry_classes_are_fixed_and_bounded(self):
         cases = [
             (1280, 720, "landscape_720_or_less"),

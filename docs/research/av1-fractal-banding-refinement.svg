@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="585" viewBox="0 0 1320 585">
+<rect width="100%" height="100%" fill="#f5f7fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#17263d}.title{font-size:30px;font-weight:700}.subtitle{font-size:16px;fill:#536582}.header{font-size:17px;font-weight:700}.label{font-size:16px;font-weight:600}.value{font-size:15px;font-weight:600}.small{font-size:13px;fill:#536582}</style>
+<text x="36" y="48" class="title">AV1: detail gain alone is not a quality pass</text>
+<text x="36" y="76" class="subtitle">Controlled 720p60 H.264 fractal zoom · 40–44 s · x265 fast CRF 28, 1,309,425 B · exact 240-frame cadence</text>
+<rect x="24" y="99" width="1272" height="432" rx="14" fill="#ffffff" stroke="#d8e0ec"/>
+<text x="44" y="136" class="header">Candidate</text>
+<text x="436" y="136" class="header">Size change (%)</text>
+<text x="725" y="136" class="header">Original VMAF Δ (V0 / V1)</text>
+<text x="1000" y="136" class="header">Worst 1s FR CAMBI Δ</text>
+<rect x="35" y="157" width="1250" height="60" fill="#f9fafc" rx="8"/>
+<text x="48" y="181" class="label">P4 Q41 (actual preview)</text>
+<text x="48" y="202" class="small">REJECT · 0 weak · 0 negative metric windows</text>
+<text x="438" y="181" class="value">-3.318%</text>
+<text x="438" y="201" class="small">1,265,976 bytes</text>
+<text x="725" y="184" class="value">+4.220 / +2.818</text>
+<text x="1002" y="184" class="value" style="fill:#b42318">+0.162578</text>
+<text x="1002" y="203" class="small">Banding guard rejects</text>
+<rect x="35" y="231" width="1250" height="60" fill="#f9fafc" rx="8"/>
+<text x="48" y="255" class="label">P4-Q40.5-T1-QPC3-TF0-H2</text>
+<text x="48" y="276" class="small">REJECT · 0 weak · 0 negative metric windows</text>
+<text x="438" y="255" class="value">+0.375%</text>
+<text x="438" y="275" class="small">1,314,338 bytes</text>
+<text x="725" y="258" class="value">+4.456 / +2.995</text>
+<text x="1002" y="258" class="value" style="fill:#b42318">+0.134004</text>
+<text x="1002" y="277" class="small">Banding guard rejects</text>
+<rect x="35" y="305" width="1250" height="60" fill="#f9fafc" rx="8"/>
+<text x="48" y="329" class="label">P3-Q40.5-T1-QPC3-TF0-H2</text>
+<text x="48" y="350" class="small">REJECT · 0 weak · 0 negative metric windows</text>
+<text x="438" y="329" class="value">-1.120%</text>
+<text x="438" y="349" class="small">1,294,760 bytes</text>
+<text x="725" y="332" class="value">+5.058 / +3.304</text>
+<text x="1002" y="332" class="value" style="fill:#b42318">+0.049851</text>
+<text x="1002" y="351" class="small">Banding guard rejects</text>
+<rect x="35" y="379" width="1250" height="60" fill="#f9fafc" rx="8"/>
+<text x="48" y="403" class="label">P3-Q41-T1-QPC3-TF0-H2-G2</text>
+<text x="48" y="424" class="small">REJECT · 0 weak · 0 negative metric windows</text>
+<text x="438" y="403" class="value">-2.700%</text>
+<text x="438" y="423" class="small">1,274,069 bytes</text>
+<text x="725" y="406" class="value">+4.817 / +3.117</text>
+<text x="1002" y="406" class="value" style="fill:#b42318">+0.055460</text>
+<text x="1002" y="425" class="small">Banding guard rejects</text>
+<rect x="35" y="453" width="1250" height="60" fill="#f0fdf4" rx="8"/>
+<text x="48" y="477" class="label">P3-Q41-T1-QPC3-TF0-H2-G4</text>
+<text x="48" y="498" class="small">STRICT PASS · 0 weak · 0 negative metric windows</text>
+<text x="438" y="477" class="value">-2.693%</text>
+<text x="438" y="497" class="small">1,274,165 bytes</text>
+<text x="725" y="480" class="value">+4.814 / +3.122</text>
+<text x="1002" y="480" class="value" style="fill:#087a4e">+0.000000</text>
+<text x="1002" y="499" class="small">No increase</text>
+<text x="36" y="564" class="small">Strict gate: size ≤ reference, both models and local fidelity nonnegative, no weak frames, no FR CAMBI increase. Synthetic samples only.</text></svg>

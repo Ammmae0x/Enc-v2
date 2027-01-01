@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img" aria-labelledby="title desc">
+  <title id="title">Exact Telegram output identity is now shared by queue cleanup and intake</title>
+  <desc id="desc">Illustrative offline regression: before, history cleanup ignored a successful output UID. After, the same exact UID is recognized while forced, active, receipt-bearing and unsuccessful entries remain safe.</desc>
+  <rect width="1000" height="460" rx="20" fill="#101b2b"/>
+  <g font-family="system-ui, sans-serif" fill="#e6edf8">
+    <text x="40" y="50" font-size="27" font-weight="700">Preventing accidental repeat encodes</text>
+    <text x="40" y="78" font-size="15" fill="#a9b9ce">Controlled offline regression · no live queue mutation · no new persistent state</text>
+    <rect x="40" y="105" width="285" height="245" rx="14" fill="#17263b" stroke="#344a67"/>
+    <text x="60" y="139" font-size="20" font-weight="700">Successful delivery</text>
+    <text x="60" y="177" font-size="15" fill="#a9b9ce">Original Telegram identity</text>
+    <text x="60" y="199" font-size="16" font-family="monospace" fill="#c4d8ff">input-uid</text>
+    <text x="60" y="238" font-size="15" fill="#a9b9ce">Uploaded Telegram identity</text>
+    <text x="60" y="260" font-size="16" font-family="monospace" fill="#8ce6c3">output-uid</text>
+    <text x="60" y="307" font-size="15">Same result, different UID</text>
+    <path d="M325 227 H370" stroke="#6f88ae" stroke-width="3"/><path d="M366 220 l12 7 -12 7" fill="#6f88ae"/>
+    <rect x="382" y="105" width="578" height="108" rx="14" fill="#382331" stroke="#a95563"/>
+    <text x="404" y="137" font-size="19" font-weight="700" fill="#ffbcc4">BEFORE · queue cleanup</text>
+    <text x="404" y="164" font-size="16">Input UID checked; output UID ignored</text>
+    <text x="404" y="189" font-size="15" fill="#ffbcc4">Exact duplicate can remain in the queue.</text>
+    <rect x="382" y="232" width="578" height="118" rx="14" fill="#18372e" stroke="#45a582"/>
+    <text x="404" y="264" font-size="19" font-weight="700" fill="#8ce6c3">AFTER · shared exact identity</text>
+    <text x="404" y="293" font-size="16">Successful, well-formed output UID is checked too.</text>
+    <text x="404" y="320" font-size="15" fill="#8ce6c3">Only eligible duplicate candidates are selected.</text>
+    <rect x="40" y="370" width="920" height="60" rx="12" fill="#202e43"/>
+    <text x="60" y="396" font-size="15" font-weight="700">Protection unchanged:</text>
+    <text x="60" y="417" font-size="14" fill="#c8d7e9">Force enqueue · active tasks · unsettled delivery receipts · queue-only scope · failed/invalid history</text>
+  </g>
+</svg>

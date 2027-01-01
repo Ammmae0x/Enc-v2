@@ -80,3 +80,52 @@ async def test_record_encode_history_retains_exact_output_uid(monkeypatch):
     assert history_utils.lookup_seen_unique_id("input-uid")["name"] == "neutral.mkv"
     assert history_utils.lookup_seen_unique_id("output-uid")["size"] == 50
     assert snapshots[-1]["records"][-1]["output_file_unique_id"] == "output-uid"
+
+
+@pytest.mark.parametrize("scope,expected", [
+    ("history_only", [(1, "exact")]),
+    ("both", [(1, "exact")]),
+    ("queue_only", []),
+])
+def test_queue_cleanup_recognizes_delivered_output_without_pruning_protected_rows(scope, expected):
+    from bot.utils.ytdlp_utils import find_duplicate_queue_qids
+
+    qids = [(1, name) for name in ("exact", "forced", "active", "receipt", "failed", "similar")]
+    exact, forced, active, receipt, failed, similar = qids
+    queue = dict.fromkeys(qids)
+    # Distinct output IDs isolate history dedup from intra-queue dedup.
+    meta = {
+        exact: {"file_unique_id": "done-output"},
+        forced: {"file_unique_id": "forced-output", "force_dup": True},
+        active: {"file_unique_id": "active-output"},
+        receipt: {"file_unique_id": "receipt-output", "delivery_receipts_v1": {"r": {"pending": True}}},
+        failed: {"file_unique_id": "failed-output"},
+        similar: {"file_unique_id": "other-output"},
+    }
+    records = [
+        {"output_file_unique_id": meta[qid]["file_unique_id"], "name": "same.mkv", "output_bytes": 40}
+        for qid in (exact, forced, active, receipt)
+    ] + [{"output_file_unique_id": "failed-output", "status": "failed", "name": "same.mkv"}]
+    assert find_duplicate_queue_qids(
+        queue, meta, history_records=records, protected_qids={active}, scope=scope,
+    ) == expected
+    assert list(queue) == qids
+    assert list(meta) == qids
+
+
+@pytest.mark.parametrize("row", [
+    {"output_file_unique_id": "x", "status": "failed"},
+    {"output_file_unique_id": "x", "success": False},
+    {"output_file_unique_id": "x", "quarantined": True},
+    {"output_file_unique_id": " x "},
+    {"output_file_unique_id": "x" * 257},
+    {"output_file_unique_id": 42},
+    {"output_file_unique_id": False},
+    {"output_file_unique_id": ""},
+])
+def test_malformed_or_unsuccessful_output_is_not_dedup_evidence(monkeypatch, row):
+    from bot.utils.ytdlp_utils import collect_existing_dedup_keys
+
+    monkeypatch.setattr(history_utils._bot, "encode_history", {"records": [row]})
+    assert history_utils.lookup_seen_unique_id(str(row["output_file_unique_id"])) is None
+    assert collect_existing_dedup_keys(history_records=[row], scope="history_only") == set()

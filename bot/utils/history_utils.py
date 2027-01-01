@@ -856,7 +856,7 @@ def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
     # Search only retained successful output records on an input-ledger miss.
     # No extra persistent map, no changes to the existing recipe receipts.
     for row in reversed(retained_history_records_snapshot()):
-        if is_completed_history_record(row) and row.get("output_file_unique_id") == uid:
+        if completed_telegram_output_uid(row) == uid:
             return {
                 "name": row.get("name") or "output",
                 "ts": row.get("timestamp", 0.0),
@@ -1186,6 +1186,16 @@ def is_completed_history_record(record: Any) -> bool:
         and record.get("success") is not False
         and not record.get("quarantined")
     )
+
+
+def completed_telegram_output_uid(record: Any) -> str:
+    """Return only an exact, well-formed UID from a completed delivery record."""
+    if not is_completed_history_record(record):
+        return ""
+    uid = record.get("output_file_unique_id")
+    if isinstance(uid, str) and 0 < len(uid) <= 256 and uid == uid.strip():
+        return uid
+    return ""
 
 
 def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:

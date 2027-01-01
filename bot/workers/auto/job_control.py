@@ -1,6 +1,7 @@
 """Control the current worker stage without cancelling the long-lived queue consumer."""
 
 import asyncio
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 
@@ -159,6 +160,17 @@ async def run(job, name, operation):
         from . import transcode as tc
 
         committed = await _finish_cancel(job, current.requeue)
+        # Durable mutation, not merely a cancelled subprocess: an opaque
+        # fingerprint allows reconciliation with a private queue backup
+        # without logging a filename, URL, or raw queue identifier.
+        fingerprint = hashlib.sha256(repr(job.queue_id).encode("utf-8")).hexdigest()[:16]
+        disposition = "requeue" if current.requeue else "remove"
+        if committed:
+            tc.LOGS.info("[job_control] Cancellation committed | stage=%s | disposition=%s | queue_fp=%s",
+                         current.stage, disposition, fingerprint)
+        else:
+            tc.LOGS.warning("[job_control] Cancellation not committed | stage=%s | requested_disposition=%s | queue_fp=%s",
+                            current.stage, disposition, fingerprint)
         if committed:
             await _delete_cancelled_progress(job)
             dl_abs = tc.os.path.abspath(job.dl) if getattr(job, "dl", None) else None

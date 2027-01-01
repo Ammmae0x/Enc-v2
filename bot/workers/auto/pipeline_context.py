@@ -25,8 +25,18 @@ def build_encode_stats_html(
     phase_lines: list[str],
     *,
     max_utf16: int = 4096,
+    source_url: str | None = None,
 ) -> str:
-    """Build `✅ Encode Complete` HTML report, trimming `phase_lines` so UTF-16 length <= 4096."""
+    """Build the completion card, optionally reserving room for a safe clickable source link."""
+    from bot.utils.result_source_link import safe_public_result_url
+
+    if (safe_url := safe_public_result_url(source_url)) is not None:
+        link = f'\n\n🔗 <a href="{html_escape(safe_url, quote=True)}">Source Link</a>'
+        remaining = max_utf16 - _utf16_len(link)
+        if remaining >= 256:
+            body = build_encode_stats_html(display_name, org_s, out_s, per, phase_lines, max_utf16=remaining)
+            if body and _utf16_len(body + link) <= max_utf16:
+                return body + link
     safe_name = str(display_name or "output")
     header = (
         f"<b>✅ Encode Complete</b>\n"

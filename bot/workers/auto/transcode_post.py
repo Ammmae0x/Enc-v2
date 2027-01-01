@@ -883,6 +883,7 @@ async def deliver(ctx: tc.TranscodeJob):
     except Exception as _diff_exc:
         tc.LOGS.debug(f"[diff] Diff card generation skipped: {_diff_exc}")
 
+    from bot.utils.result_source_link import result_source_url
     from bot.workers.auto.pipeline import build_encode_stats_html
 
     stats_html = build_encode_stats_html(
@@ -891,6 +892,7 @@ async def deliver(ctx: tc.TranscodeJob):
         out_s,
         per,
         phase_lines,
+        source_url=result_source_url(ctx.job_val, ctx._qmeta_job),
     )
 
     _mi_parts = []

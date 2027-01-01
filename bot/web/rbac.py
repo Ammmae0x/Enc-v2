@@ -283,7 +283,7 @@ def required_permission(method: str, path: str) -> str:
         return _DENY_PERMISSION
     if m in ("GET", "HEAD") and p == "/api/ops/host_health":
         return "read"
-    if p in ("/api/settings/backup", "/api/settings/restore"):
+    if p in ("/api/settings/backup", "/api/settings/restore", "/api/settings/source-access"):
         return "owner"
     if m == "POST" and p == "/api/ops/drain":
         return "owner"

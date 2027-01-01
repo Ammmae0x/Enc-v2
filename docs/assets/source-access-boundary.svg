@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="330" viewBox="0 0 880 330" role="img" aria-labelledby="title desc">
+<title id="title">Source access diagnostic boundary</title>
+<desc id="desc">Owner dashboard reads only a legacy configuration status; it cannot collect credentials or send them to source websites. Queue and public intake remain unchanged.</desc>
+<rect width="880" height="330" fill="#101927" rx="14"/>
+<g fill="#eaf2ff" font-family="system-ui,sans-serif">
+<text x="30" y="42" font-weight="700" font-size="22">Source Access • Owner-only diagnostic</text>
+<text x="30" y="65" font-size="13" fill="#9fb2d0">Read-only metadata; no website sign-in and no media requests</text>
+<g font-size="16">
+<rect x="30" y="92" width="235" height="100" rx="10" fill="#24364c" stroke="#6099d5"/>
+<text x="47" y="119" font-weight="700">01 · Owner dashboard</text><text x="47" y="145" font-size="14">Existing session / scoped RBAC</text><text x="47" y="168" fill="#a8d5fc" font-size="13">Settings → Source Access</text>
+<rect x="322" y="92" width="235" height="100" rx="10" fill="#24364c" stroke="#6099d5"/>
+<text x="339" y="119" font-weight="700">02 · Status only</text><text x="339" y="145" font-size="14">Not configured / unavailable</text><text x="339" y="168" font-size="14">/ readable</text>
+<rect x="614" y="92" width="236" height="100" rx="10" fill="#14362e" stroke="#58bba0"/>
+<text x="631" y="119" font-weight="700">03 · No changes</text><text x="631" y="145" font-size="14">Queue and media unaffected</text><text x="631" y="168" font-size="14">Public-policy boundary intact</text>
+</g>
+<path d="M266 142h52m-9-7 9 7-9 7M558 142h52m-9-7 9 7-9 7" fill="none" stroke="#8cb8e1" stroke-width="2" stroke-linecap="round"/>
+<rect x="30" y="215" width="820" height="82" rx="10" fill="#302a35" stroke="#d58b90"/>
+<text x="47" y="241" font-size="16" font-weight="700" fill="#ffb5b5">Not exposed</text>
+<text x="47" y="264" font-size="14">Passwords • Cookie values • Deployment paths • Token headers • Automatic retries</text>
+<text x="47" y="283" font-size="13" fill="#d9b8bc">No authenticated-source access was tested or introduced.</text>
+</g>
+</svg>

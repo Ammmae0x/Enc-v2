@@ -426,20 +426,43 @@ def effective_range_threshold_bytes() -> int:
     return max(1 << 20, min(256 << 20, val))
 
 
-def _resolve_cookies_and_headers() -> tuple[str | None, dict[str, str]]:
-    cookies_file: str | None = None
-    raw_cookies = (
+def _configured_cookie_path() -> str:
+    return (
         os.environ.get("YTDLP_COOKIES_FILE")
         or getattr(conf, "YTDLP_COOKIES_FILE", "")
         or ""
     ).strip()
+
+
+def _resolve_cookie_file(raw_cookies: str) -> str | None:
     if raw_cookies:
         p = Path(raw_cookies)
         try:
             if p.is_file() and os.access(p, os.R_OK):
-                cookies_file = str(p.absolute())
+                return str(p.absolute())
         except OSError:
-            cookies_file = None
+            pass
+    return None
+
+
+def source_access_status() -> dict[str, Any]:
+    """Owner-only, read-only diagnostic; never return credential paths or contents."""
+    raw = _configured_cookie_path()
+    if not raw:
+        status = "not_configured"
+    elif _resolve_cookie_file(raw):
+        status = "readable"
+    else:
+        status = "unavailable"
+    return {
+        "legacy_cookie_file": status,
+        "web_login_supported": False,
+        "public_sources_only": True,
+    }
+
+
+def _resolve_cookies_and_headers() -> tuple[str | None, dict[str, str]]:
+    cookies_file = _resolve_cookie_file(_configured_cookie_path())
 
     headers: dict[str, str] = {}
     raw_ua = (

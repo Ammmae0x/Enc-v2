@@ -1190,6 +1190,34 @@ paths:
           description: OK
         '401':
           description: Unauthorized
+  /api/settings/source-access:
+    get:
+      tags: [settings]
+      summary: Read legacy source-cookie availability as the owner
+      description: Returns read-only deployment metadata. Never exposes credential contents, file paths or headers and does not authenticate to source websites.
+      responses:
+        "200":
+          description: Diagnostic status
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [legacy_cookie_file, web_login_supported, public_sources_only]
+                properties:
+                  legacy_cookie_file:
+                    type: string
+                    enum: [not_configured, unavailable, readable]
+                  web_login_supported:
+                    type: boolean
+                    const: false
+                  public_sources_only:
+                    type: boolean
+                    const: true
+        "401":
+          description: Authentication required
+        "403":
+          description: Owner access required
   /api/settings/backup:
     get:
       summary: Download a portable configuration snapshot as the owner

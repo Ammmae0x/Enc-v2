@@ -177,6 +177,24 @@ function openConfigBackup() {
  dialog.append(exportButton, field("Configuration JSON", upload), preview, diff);
 }
 
+async function sourceAccessPanel() {
+ const card = el("section", "card");
+ const snap = await req("/api/settings/source-access");
+ const statuses = {
+  readable: "Legacy deployment cookie file: readable (validity and site access not verified).",
+  unavailable: "Legacy deployment cookie file: configured but unavailable.",
+  not_configured: "Legacy deployment cookie file: not configured."
+ };
+ card.append(
+  el("h2", "", "Source access"),
+  el("p", "kpi-meta", statuses[snap.legacy_cookie_file] || "Legacy configuration status unavailable."),
+  el("p", "", "The bot currently supports public, non-paywalled media. Signing in to this dashboard is separate from signing in to a source website."),
+  el("p", "", "Website login is not supported here. Do not paste passwords, session cookies, or account tokens into queue links, settings, logs, or backups."),
+  el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly. This diagnostic leaves failed jobs and the queue unchanged.")
+ );
+ return card;
+}
+
 function renderSettings(d, focusCategory = null) {
  latestSettingsData = d;
  $("view-actions").replaceChildren(
@@ -189,6 +207,12 @@ function renderSettings(d, focusCategory = null) {
    dlg.append(await apiKeysPanel());
   }, "btn sm ghost")
  );
+ if (d.config_backup === true) {
+  $("view-actions").append(btn("Source Access", async () => {
+   const dlg = studio("Source Access");
+   dlg.append(await sourceAccessPanel());
+  }, "btn sm ghost"));
+ }
  const saveSettings = async (path, payload, message) => {
   if (S.settingsBusy) return;
   S.settingsBusy = true;

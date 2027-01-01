@@ -1,5 +1,5 @@
 {
-  "study": "same-run synthetic dark scene cut prefilter holdout",
+  "study": "same decoded-source synthetic dark scene cut: prefilter and requested keyframe holdouts",
   "source_recipe": "See av1-dark-transition-holdout.json; same generator recipe. Two current trials share decoded witness.",
   "filters": {
     "q39-mild-filter": "hqdn3d=0.6:0.6:2:2",
@@ -318,6 +318,322 @@
         }
       ],
       "cleanup": true
+    },
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": -0.1549177,
+        "float_ssim": 0.000060133333333333336,
+        "psnr_y": 0.180094,
+        "psnr_cb": 0.27371603333333333,
+        "psnr_cr": 0.2123257,
+        "vmaf_v1": -0.31495246666666665
+      },
+      "mean_delta": {
+        "vmaf": 11.122364966666666,
+        "float_ssim": 0.0014422,
+        "psnr_y": 1.8825190083333334,
+        "psnr_cb": 0.5632762416666667,
+        "psnr_cr": 0.8128665666666667,
+        "vmaf_v1": 11.477562691666666
+      },
+      "negative_second_windows": {
+        "vmaf": 2,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 1
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [
+          2,
+          3
+        ],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": [
+          3
+        ]
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 0,
+        "weak_frame_examples": []
+      },
+      "five_metric_status": "rejected",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.29988784166666665,
+        "worst_second_delta": 0.6926153666666667,
+        "positive_window_indices": [
+          2,
+          3
+        ],
+        "no_reference_mean_delta": -0.43819100833333335
+      },
+      "display_shape": [
+        1920,
+        1080
+      ],
+      "reference_shape": [
+        1280,
+        720
+      ],
+      "candidate_shape": [
+        1600,
+        900
+      ],
+      "size_status": "passed",
+      "quality_status": "rejected",
+      "sample_offset": 4,
+      "sample_seconds": 4,
+      "reference_bytes": 25355,
+      "candidate_bytes": 21769,
+      "reference_encode_seconds": 9.12815441299972,
+      "candidate_encode_seconds": 15.43679519699981,
+      "stage_bytes": 83511944,
+      "report_only": true,
+      "source_sha256": "52fa19bbff5336eaf7fc2bdbbf293918270a80442fd3870cf626a7b23d9933f8",
+      "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+      "decoded_frames": 360,
+      "trial": "q39-force-cut-keyframe",
+      "q": 39,
+      "tf_strength": null,
+      "requests": [
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 4.212
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 5.451
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 8.091
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 3.429
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 5.901
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 9.128
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 0.574
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 15.437
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 0.886
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 19.833
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 11.182
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 19.244
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 13.214
+        }
+      ],
+      "cleanup": true
+    },
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": -0.17603966666666668,
+        "float_ssim": 0.00006216666666666667,
+        "psnr_y": 0.18188363333333332,
+        "psnr_cb": 0.2753802,
+        "psnr_cr": 0.21861496666666666,
+        "vmaf_v1": -0.3981482
+      },
+      "mean_delta": {
+        "vmaf": 11.092650166666667,
+        "float_ssim": 0.0014348083333333332,
+        "psnr_y": 1.9033649333333333,
+        "psnr_cb": 0.5711101416666666,
+        "psnr_cr": 0.811621825,
+        "vmaf_v1": 11.17398035
+      },
+      "negative_second_windows": {
+        "vmaf": 2,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 1
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [
+          2,
+          3
+        ],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": [
+          3
+        ]
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 0,
+        "weak_frame_examples": []
+      },
+      "five_metric_status": "rejected",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.28511576666666666,
+        "worst_second_delta": 0.6807399,
+        "positive_window_indices": [
+          2,
+          3
+        ],
+        "no_reference_mean_delta": -0.2620701166666667
+      },
+      "display_shape": [
+        1920,
+        1080
+      ],
+      "reference_shape": [
+        1280,
+        720
+      ],
+      "candidate_shape": [
+        1600,
+        900
+      ],
+      "size_status": "passed",
+      "quality_status": "rejected",
+      "sample_offset": 4,
+      "sample_seconds": 4,
+      "reference_bytes": 25355,
+      "candidate_bytes": 22659,
+      "reference_encode_seconds": 10.842176406000362,
+      "candidate_encode_seconds": 17.968009236999933,
+      "stage_bytes": 83511944,
+      "report_only": true,
+      "source_sha256": "52fa19bbff5336eaf7fc2bdbbf293918270a80442fd3870cf626a7b23d9933f8",
+      "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+      "decoded_frames": 360,
+      "trial": "q38.5-force-cut-keyframe",
+      "q": 38.5,
+      "tf_strength": null,
+      "requests": [
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 4.821
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 6.419
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 9.847
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 4.586
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 6.416
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 10.842
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 0.498
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 17.968
+        },
+        {
+          "tool": "ffprobe",
+          "floor_mib_requested": 320,
+          "seconds": 0.569
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 21.818
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 12.785
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 20.314
+        },
+        {
+          "tool": "ffmpeg",
+          "floor_mib_requested": 768,
+          "seconds": 13.877
+        }
+      ],
+      "cleanup": true
     }
-  ]
+  ],
+  "keyframe_request": {
+    "trials": [
+      "q39-force-cut-keyframe",
+      "q38.5-force-cut-keyframe"
+    ],
+    "flag": "-force_key_frames 2.000",
+    "actual_packet_keyframe_witness": false
+  }
 }

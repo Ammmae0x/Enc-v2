@@ -644,14 +644,18 @@ async def test_failed_jobs_classification_persistence_and_smart_actions(tmp_path
 
             # Retry Transient requeues ONLY (55,1) & (55,3), leaving (55,2) permanent
             with patch("bot.workers.handlers.media_tools.save2db", new=AsyncMock()), \
-                 patch("bot.workers.handlers.media_tools.edit_message", new=AsyncMock()):
+                 patch("bot.workers.handlers.media_tools.edit_message", new=AsyncMock()) as edit:
                 await failed_callback(MagicMock(), _make_query("fail_retry_trans"))
                 assert (55, 1) in _bot.queue and (55, 3) in _bot.queue
                 assert (55, 2) not in _bot.queue
                 assert [j["queue_id"] for j in _bot.failed_jobs] == [(55, 2)]
 
-                # Clear Permanent removes (55,2)
+                # Clear Permanent requires review, then removes only (55,2).
                 await failed_callback(MagicMock(), _make_query("fail_clr_perm"))
+                assert [j["queue_id"] for j in _bot.failed_jobs] == [(55, 2)]
+                confirm = _btn_data(edit.call_args.kwargs["buttons"][0][0])
+                assert confirm.startswith("fail_confirm_clear_")
+                await failed_callback(MagicMock(), _make_query(confirm))
                 assert len(_bot.failed_jobs) == 0
     finally:
         _bot.failed_jobs[:] = orig_failed
@@ -740,3 +744,55 @@ def test_failed_view_separates_transient_record_count_from_retryable_snapshots(m
     assert len(retry) == 1
     assert "Retry Transient (1)" in retry[0].text
     assert records == before
+
+
+@pytest.mark.asyncio
+async def test_failed_clear_confirmation_bound_one_shot_and_stale_records(monkeypatch):
+    from bot.workers.handlers import media_tools
+
+    original = {"queue_id": (55, 701), "name": "a.mkv", "reason": "HTTP 503",
+                "err_type": "DOWNLOAD", "job_entry": _make_queue_entry("a.mkv")}
+    replacement = {"queue_id": (55, 702), "name": "b.mkv", "reason": "HTTP 503",
+                   "err_type": "DOWNLOAD", "job_entry": _make_queue_entry("b.mkv")}
+    records = [original]
+    monkeypatch.setattr(_bot, "failed_jobs", records)
+    monkeypatch.setattr(media_tools, "_FAILED_CLEAR_CONFIRMATIONS", {})
+    edit = AsyncMock()
+    answer = AsyncMock()
+    monkeypatch.setattr(media_tools, "edit_message", edit)
+    monkeypatch.setattr(media_tools, "safe_callback_answer", answer)
+    client = MagicMock()
+
+    async def issue():
+        await media_tools.failed_callback(client, _make_query("fail_clr"))
+        return _btn_data(edit.call_args.kwargs["buttons"][0][0])
+
+    confirm = await issue()
+    assert records == [original]
+    assert confirm.startswith("fail_confirm_clear_")
+    # Different message identity cannot consume a confirmation.
+    await media_tools.failed_callback(client, _make_query(confirm, msg_id=100))
+    assert records == [original]
+    records.append(replacement)
+    # The exact reviewed set is stale, so even the correct owner/message
+    # cannot clear the newly arrived record or the old record.
+    await media_tools.failed_callback(client, _make_query(confirm))
+    assert records == [original, replacement]
+    assert any("Nothing was cleared" in str(call) for call in answer.call_args_list)
+    assert not media_tools._FAILED_CLEAR_CONFIRMATIONS
+    await media_tools.failed_callback(client, _make_query(confirm))
+    assert records == [original, replacement]
+
+    confirm = await issue()
+    cancel = confirm.replace("fail_confirm_clear_", "fail_cancel_clear_")
+    await media_tools.failed_callback(client, _make_query(cancel))
+    assert records == [original, replacement]
+    assert not media_tools._FAILED_CLEAR_CONFIRMATIONS
+
+    confirm = await issue()
+    token = confirm.removeprefix("fail_confirm_clear_")
+    identity, scope, snapshot, deadline = media_tools._FAILED_CLEAR_CONFIRMATIONS[token]
+    media_tools._FAILED_CLEAR_CONFIRMATIONS[token] = (identity, scope, snapshot, deadline - 1000)
+    await media_tools.failed_callback(client, _make_query(confirm))
+    assert records == [original, replacement]
+    assert not media_tools._FAILED_CLEAR_CONFIRMATIONS

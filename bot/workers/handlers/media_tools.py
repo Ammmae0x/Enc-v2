@@ -5,7 +5,10 @@ from __future__ import annotations
 from bot.utils.file_io import file_io
 import asyncio
 import copy
+import hashlib
 import os
+import secrets
+import time
 import uuid
 from collections import OrderedDict
 from datetime import datetime
@@ -889,11 +892,69 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
     return requeued, already, unretryable
 
 
-async def _clear_failed_jobs(*, only_permanent: bool = False) -> int:
+class FailedClearConflict(RuntimeError):
+    """The reviewed failure records have changed, so nothing may be cleared."""
+
+
+_FAILED_CLEAR_CONFIRMATIONS = {}
+_FAILED_CLEAR_TTL = 90.0
+_FAILED_CLEAR_MAX = 16
+
+
+def _failed_clear_snapshot(only_permanent):
+    """Compact, process-local identity of the exact selected failure records."""
+    jobs = getattr(_bot, "failed_jobs", None)
+    digest = hashlib.sha256(str(id(jobs)).encode("ascii"))
+    count = 0
+    for item in jobs or ():
+        if only_permanent and _failed_item_category(item)[1]:
+            continue
+        count += 1
+        # Object identity detects replacement; the bounded scalar witness also
+        # distinguishes a newly recorded failure if an allocator reuses an ID.
+        witness = [id(item)]
+        if isinstance(item, dict):
+            witness.extend([
+                id(item.get("job_entry")), item.get("queue_id"),
+                item.get("timestamp"), item.get("err_type"), item.get("reason"),
+            ])
+        digest.update(repr(witness).encode("utf-8", "backslashreplace"))
+        digest.update(b"\0")
+    return count, digest.hexdigest()
+
+
+def _issue_failed_clear_confirmation(identity, only_permanent):
+    now = time.monotonic()
+    for key, row in list(_FAILED_CLEAR_CONFIRMATIONS.items()):
+        if row[0] == identity or row[3] <= now:
+            _FAILED_CLEAR_CONFIRMATIONS.pop(key, None)
+    snapshot = _failed_clear_snapshot(only_permanent)
+    if not snapshot[0]:
+        return None, 0
+    while len(_FAILED_CLEAR_CONFIRMATIONS) >= _FAILED_CLEAR_MAX:
+        _FAILED_CLEAR_CONFIRMATIONS.pop(next(iter(_FAILED_CLEAR_CONFIRMATIONS)))
+    token = secrets.token_hex(8)
+    _FAILED_CLEAR_CONFIRMATIONS[token] = (identity, only_permanent, snapshot, now + _FAILED_CLEAR_TTL)
+    return token, snapshot[0]
+
+
+def _take_failed_clear_confirmation(identity, token):
+    row = _FAILED_CLEAR_CONFIRMATIONS.get(token)
+    if row is None or row[0] != identity:
+        return None
+    _FAILED_CLEAR_CONFIRMATIONS.pop(token, None)
+    if row[3] <= time.monotonic():
+        return None
+    return row[1], row[2]
+
+
+async def _clear_failed_jobs(*, only_permanent: bool = False, expected_snapshot=None) -> int:
     from bot import config_lock
     from bot.utils.backup_utils import change_config_locked
 
     async with config_lock:
+        if expected_snapshot is not None and _failed_clear_snapshot(only_permanent) != expected_snapshot:
+            raise FailedClearConflict("Failure records changed. Nothing was cleared.")
         jobs = _bot.failed_jobs
         previous = list(jobs or [])
         try:
@@ -1135,7 +1196,7 @@ async def failed_cmd(event, args, client):
 
 async def failed_callback(client, query):
     """Handle `fail_*` callbacks for failed-job listing, retry, and clearing."""
-    user_id, _, _, data = extract_callback_identity(query)
+    user_id, chat_id, message_id, data = extract_callback_identity(query)
     if not user_is_allowed(user_id):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
@@ -1178,11 +1239,47 @@ async def failed_callback(client, query):
             return await safe_callback_answer(
                 query, "Only the owner can clear failed jobs!", show_alert=True
             )
+        if chat_id is None or message_id is None:
+            return await safe_callback_answer(query, "Open /failed to review the records.", show_alert=True)
         only_perm = data == "fail_clr_perm"
-        cleared = await _clear_failed_jobs(only_permanent=only_perm)
-        scope_lbl = "permanent " if only_perm else ""
-        note = f"🧹 Cleared <code>{cleared}</code> {scope_lbl}failed job record(s)."
-        await safe_callback_answer(query, f"Cleared {cleared} {scope_lbl}record(s).")
+        token, count = _issue_failed_clear_confirmation((user_id, chat_id, message_id), only_perm)
+        if token is None:
+            return await safe_callback_answer(query, "No matching records to clear.", show_alert=True)
+        scope = "permanent " if only_perm else ""
+        text = (
+            f"<b>Clear {count} {scope}failed job record(s)?</b>\n"
+            "These records may be needed for recovery. Confirm only if they are no longer needed.\n"
+            "This confirmation expires in 90 seconds and applies to the reviewed records only."
+        )
+        buttons = [[
+            ui_button("Confirm Clear", data=f"fail_confirm_clear_{token}", style="danger"),
+            ui_button("Cancel", data=f"fail_cancel_clear_{token}", style="default"),
+        ]]
+        await safe_callback_answer(query, "Review confirmation.")
+        await edit_message(query, text, buttons=buttons, force=True, min_interval=0.0, parse_mode="html")
+        return
+    elif data.startswith(("fail_confirm_clear_", "fail_cancel_clear_")):
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "Only the owner can clear failed jobs!", show_alert=True)
+        cancel = data.startswith("fail_cancel_clear_")
+        prefix = "fail_cancel_clear_" if cancel else "fail_confirm_clear_"
+        reviewed = _take_failed_clear_confirmation((user_id, chat_id, message_id), data.removeprefix(prefix))
+        if reviewed is None:
+            return await safe_callback_answer(query, "Confirmation expired or belongs to another message. Open /failed.", show_alert=True)
+        only_perm, snapshot = reviewed
+        if cancel:
+            note = "Clear cancelled. Records retained."
+            await safe_callback_answer(query, note)
+        else:
+            try:
+                cleared = await _clear_failed_jobs(only_permanent=only_perm, expected_snapshot=snapshot)
+            except FailedClearConflict:
+                note = "Failure records changed. Nothing was cleared."
+                await safe_callback_answer(query, note, show_alert=True)
+            else:
+                scope_lbl = "permanent " if only_perm else ""
+                note = f"🧹 Cleared <code>{cleared}</code> {scope_lbl}failed job record(s)."
+                await safe_callback_answer(query, f"Cleared {cleared} {scope_lbl}record(s).")
     elif data == "fail_list":
         await safe_callback_answer(query, "Failed jobs refreshed.")
     else:

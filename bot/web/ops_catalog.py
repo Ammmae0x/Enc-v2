@@ -154,7 +154,10 @@ def autorule_action(action: str, data: dict[str, facade.Any]) -> dict[str, facad
 
 
 def quarantine_snapshot() -> dict[str, facade.Any]:
-    from bot.workers.auto.transcode_retry import failure_playbook, is_source_access_blocked
+    from bot.workers.auto.transcode_retry import (
+        failure_playbook,
+        is_source_access_blocked,
+    )
 
     held = facade.quarantine_utils.held_rows()
     items = []

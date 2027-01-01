@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="350" viewBox="0 0 1050 350" role="img" aria-labelledby="t d">
+<title id="t">Drain feedback: success no longer appears as a failure</title>
+<desc id="d">Illustration of a reproduced dashboard bug: the server successfully enables drain, but an undefined toast identifier shows an erroneous failure. The corrected interface shows the server acknowledgement. The current encode continues in both states.</desc>
+<rect width="1050" height="350" rx="18" fill="#101828"/>
+<g font-family="system-ui,sans-serif" fill="#edf2fa"><text x="32" y="43" font-size="25" font-weight="650">Overview · Drain after current</text><text x="32" y="72" font-size="15" fill="#a9b8cd">Actual live behavior reproduced; schematic with private media details omitted.</text></g>
+<g font-family="system-ui,sans-serif"><rect x="32" y="94" width="480" height="207" rx="13" fill="#1b293d"/><rect x="538" y="94" width="480" height="207" rx="13" fill="#1b293d"/>
+<text x="53" y="127" font-size="16" font-weight="700" fill="#ffaeaa">BEFORE · MISLEADING FEEDBACK</text><text x="559" y="127" font-size="16" font-weight="700" fill="#a0efcc">AFTER · SERVER ACKNOWLEDGED</text>
+<g fill="#c4d6ee" font-size="15"><text x="53" y="158">Queue state: Draining</text><text x="559" y="158">Queue state: Draining</text><text x="53" y="188">Current encode keeps running</text><text x="559" y="188">Current encode keeps running</text></g>
+<rect x="53" y="201" width="437" height="12" rx="6" fill="#344660"/><rect x="53" y="201" width="378" height="12" rx="6" fill="#6caaf9"/><rect x="559" y="201" width="437" height="12" rx="6" fill="#344660"/><rect x="559" y="201" width="378" height="12" rx="6" fill="#6caaf9"/>
+<rect x="53" y="232" width="437" height="45" rx="8" fill="#512f3d"/><text x="68" y="260" font-size="16" fill="#ffc2be">✕  toast is not defined</text>
+<rect x="559" y="232" width="437" height="45" rx="8" fill="#21483f"/><text x="574" y="260" font-size="16" fill="#b5f4da">✓  Server drain acknowledgement</text>
+<text x="32" y="328" font-size="14" fill="#a9b8cd">Fix: import the existing toast helper in the Overview ES module; no queue behavior was changed.</text></g>
+</svg>

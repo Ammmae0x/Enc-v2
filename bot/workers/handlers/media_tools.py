@@ -823,6 +823,9 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                 if uid:
                     seen_uids.add(uid)
 
+        from bot.utils.queue_utils import get_protected_qids
+
+        protected_qids = get_protected_qids()
         before = QueueSnapshot(batches=batch_plan is not None)
         restored_batch = False
         retried_ids = set()
@@ -842,7 +845,7 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                 qmeta = item.get("queue_meta")
                 uid = str(qmeta.get("file_unique_id") or "").strip() if isinstance(qmeta, dict) else ""
                 is_force_dup = isinstance(qmeta, dict) and qmeta.get("force_dup") is True
-                if qid in queue or (uid and uid in seen_uids and not is_force_dup):
+                if qid in queue or qid in protected_qids or (uid and uid in seen_uids and not is_force_dup):
                     already += 1
                 elif retry_needs_batch_selection(qid, entry) and not (batch_plan and batch_plan[0] == qid):
                     unretryable += 1
@@ -860,7 +863,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                             if meta_copy.get("web_subtitle")
                             else retry_metadata(meta_copy)
                         )
-                        meta.pop("retry", None)
+                        for stale_key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
+                            meta.pop(stale_key, None)
                         if meta:
                             _bot.queue_meta[qid] = meta
                             pri_val = _get_item_priority(_bot.queue_meta, qid)

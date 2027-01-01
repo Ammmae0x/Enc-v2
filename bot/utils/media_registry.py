@@ -3384,13 +3384,23 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
     """Map raw extractor/HTTP errors to clean actionable categories for Dashboard & Telegram."""
     raw_low = f"{code} {message} {detail}".lower()
     low = re.sub(r"https?://\S+", " ", raw_low)
+    status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
 
     if code == "auth" or "ssrf" in low or "destination blocked" in low or "private, loopback" in low:
         return {
             "category": "ssrf_blocked",
             "summary": "Blocked by SSRF safety guard (private or invalid destination).",
         }
-    if code == "disk" or "disk space" in low or "disk headroom" in low or "no space left" in low:
+    if (
+        code == "disk"
+        or "disk space" in low
+        or "disk headroom" in low
+        or "no space left" in low
+        or "disk quota" in low
+        or "filesystem quota" in low
+        or "storage quota" in low
+        or "edquot" in low
+    ):
         return {
             "category": "disk_space",
             "summary": "Insufficient disk space available for this download.",
@@ -3405,47 +3415,152 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "category": "height_cap",
             "summary": "Video resolution exceeds the requested quality cap.",
         }
-    geo = re.search(r"\b(?:geo[- ]?(?:blocked|restricted|restriction)|"
-                    r"(?:unavailable|not available|blocked) in (?:your|this) (?:country|region)|"
-                    r"country block(?:ed|ing)?)\b", low)
+    if any(
+        k in low
+        for k in (
+            "invalid url",
+            "malformed url",
+            "missing scheme",
+            "url has no host",
+            "not a valid url",
+        )
+    ):
+        return {
+            "category": "malformed_url",
+            "summary": "Malformed or invalid URL — check the link syntax.",
+        }
+    if any(
+        k in low
+        for k in (
+            "drm protected",
+            "drm-protected",
+            "widevine",
+            "playready",
+            "fairplay",
+            "this video is drm",
+            "content is drm",
+        )
+    ) or re.search(r"\bdrm\b", low):
+        return {
+            "category": "drm_protected",
+            "summary": "DRM-protected media cannot be downloaded or bypassed.",
+        }
+    if any(
+        k in low
+        for k in (
+            "failed to load cookies",
+            "invalid cookies file",
+            "cookies file unreadable",
+            "cookies database",
+            "cookie file error",
+            "netscape http cookie file",
+            "could not find chrome cookies",
+            "could not copy chrome cookie",
+        )
+    ):
+        return {
+            "category": "cookie_config_error",
+            "summary": "Local cookie configuration is unreadable or invalid (not a website login prompt).",
+        }
+    geo = re.search(
+        r"\b(?:geo[- ]?(?:blocked|restricted|restriction)|"
+        r"(?:unavailable|not available|blocked) in (?:your|this) (?:country|region)|"
+        r"country block(?:ed|ing)?)\b",
+        low,
+    )
     if geo:
         return {
             "category": "geo_blocked",
             "summary": "Geo-blocked — this video is unavailable from the server's region.",
         }
-    if any(k in low for k in ("just a moment", "cf-mitigated", "cloudflare", "js challenge", "turnstile", "captcha", "ddos-guard", "ddg-challenge", "verify you are human", "cdn-challenge", "bunnyshield", "shield-challenge", "establishing a secure connection")):
+    if any(k in low for k in ("certificate verify", "sslerror", "tls handshake", "x509", "certificate has expired", "self signed certificate")):
         return {
-            "category": "js_wall",
-            "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+            "category": "tls_error",
+            "summary": "TLS/SSL certificate verification failed for this host.",
         }
-    if any(k in low for k in ("sign in", "login", "log in", "cookies", "cookie required", "private video", "password-protected", "account required", "members only", "members-only", "paywall", "age-restricted", "confirm your age")):
-        return {
-            "category": "cookie_required",
-            "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
-        }
-    status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
-    if status == 401 or (status is None and (re.search(r"\b401\b", low) or "unauthorized" in low)):
-        return {
-            "category": "auth_required",
-            "summary": "Authentication required (HTTP 401) — valid credentials or a public link are required.",
-        }
-    if status in (429, 503) or (status is None and (
-        re.search(r"\b(?:429|503)\b", low) or any(k in low for k in (
-            "too many requests", "rate limit", "quota", "bandwidth limit", "service unavailable",
-        ))
-    )):
+    # Check HTTP rate limits / transient upstream status and explicit 403/404 qualifiers BEFORE
+    # generic substring heuristics (e.g., Cloudflare 502/429 error pages or S3 403 expired/NoSuchKey).
+    if status in (429, 503) or (
+        status in (None, 403)
+        and any(k in low for k in ("too many requests", "rate limit", "rate-limited", "quota exceeded", "bandwidth limit", "service unavailable"))
+    ) or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*|error\s*)(?:429|503)\b", low)):
         return {
             "category": "rate_limited",
             "summary": "Rate-limited or quota exceeded by host — retry shortly.",
         }
-    if status in (404, 410) or (status is None and (
-        re.search(r"\b(?:404|410)\b", low) or any(k in low for k in (
-            "not found", "expired", "removed", "deleted", "gone", "does not exist",
-        ))
-    )):
+    if (
+        status in (404, 410)
+        or (
+            status == 403
+            and any(k in low for k in ("signature expired", "token expired", "url expired", "request has expired", "nosuchkey", "access denied: not found", "does not exist"))
+        )
+        or (
+            status is None
+            and "filenotfounderror" not in low
+            and "hostname not found" not in low
+            and "name or service not known" not in low
+            and (
+                re.search(r"\b(?:404|410)\b", low)
+                or any(k in low for k in ("not found", "expired", "removed", "deleted", "gone", "does not exist", "nosuchkey"))
+            )
+        )
+    ):
         return {
             "category": "expired_or_404",
             "summary": "Link expired, deleted, or not found (404/410).",
+        }
+    if any(
+        k in low
+        for k in (
+            "just a moment",
+            "cf-mitigated",
+            "cloudflare",
+            "js challenge",
+            "javascript challenge",
+            "turnstile",
+            "captcha",
+            "ddos-guard",
+            "ddg-challenge",
+            "verify you are human",
+            "cdn-challenge",
+            "bunnyshield",
+            "shield-challenge",
+            "establishing a secure connection",
+        )
+    ):
+        return {
+            "category": "js_wall",
+            "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+        }
+    if any(
+        k in low
+        for k in (
+            "sign in",
+            "login",
+            "log in",
+            "cookie required",
+            "cookies required",
+            "cookies are needed",
+            "use --cookies",
+            "private video",
+            "password-protected",
+            "password required",
+            "account required",
+            "members only",
+            "members-only",
+            "paywall",
+            "age-restricted",
+            "confirm your age",
+        )
+    ):
+        return {
+            "category": "cookie_required",
+            "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
+        }
+    if status == 401 or (status is None and (re.search(r"\b401\b", low) or "unauthorized" in low)):
+        return {
+            "category": "auth_required",
+            "summary": "Authentication required (HTTP 401) — valid credentials or a public link are required.",
         }
     if status == 403 or (status is None and (re.search(r"\b403\b", low) or "forbidden" in low)):
         return {
@@ -3462,7 +3577,25 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "category": "extractor_no_formats",
             "summary": "No playable video formats were found on this page (removed media or site layout change).",
         }
-    if any(k in low for k in ("not a video", "does not contain a video", "html", "challenge page", "no video files found", "no playable", "non-video", "preview/trailer", "teaser-only")):
+    if (
+        any(
+            k in low
+            for k in (
+                "not a video",
+                "does not contain a video",
+                "html/challenge page",
+                "html page",
+                "text/html",
+                "challenge page",
+                "no video files found",
+                "no playable",
+                "non-video",
+                "preview/trailer",
+                "teaser-only",
+            )
+        )
+        or re.search(r"\bhtml\b", low)
+    ):
         return {
             "category": "non_video",
             "summary": "URL did not return a playable public video file.",
@@ -3472,7 +3605,7 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "category": "timeout",
             "summary": "Download timed out or connection stalled.",
         }
-    if code == "unsupported" or "unsupported url" in low:
+    if code == "unsupported" or "unsupported url" in low or "player unsupported" in low:
         return {
             "category": "unsupported",
             "summary": "Unsupported URL or no playable extractor matched.",

@@ -172,7 +172,7 @@ async def record_success(qid):
 
 def error_group(record):
     text = " ".join(
-        str(record.get(k, "")) for k in ("reason", "category", "err_type")
+        str(record.get(k, "")) for k in ("reason", "category", "err_type", "recovery_category", "error_category")
     ).lower()
     for label, markers in (
         ("OOM", ("oom", "out of memory", "sigkill")),
@@ -186,11 +186,23 @@ def error_group(record):
             ),
         ),
         (
+            "Auth / Access",
+            ("auth_or_policy", "cookie, login", "http 401", "authentication required", "authorization_required"),
+        ),
+        (
+            "DRM / Geo / Challenge",
+            ("drm-protected", "geo-blocked", "javascript/anti-bot challenge", "turnstile", "captcha"),
+        ),
+        ("Rate Limit", ("rate_limited", "cdn_rate_limit", "too many requests", "http 429", "cooling down")),
+        ("TLS / Cert", ("tls_error", "certificate verify", "sslerror")),
+        ("Missing / 404", ("permanent_source_gone", "expired_or_404", "404", "410", "deleted", "not found")),
+        ("Network / Timeout", ("transient_network", "timed out", "timeout", "stalled", "connection reset")),
+        (
             "Incompatible Stream",
             ("unsupported", "codec_config", "incompatible", "could not find tag"),
         ),
         ("Corrupt", ("corrupt", "invalid data", "moov atom")),
-        ("Storage", ("enospc", "disk full")),
+        ("Storage", ("enospc", "disk full", "disk_pressure")),
     ):
         if any(marker in text for marker in markers):
             return label
@@ -346,12 +358,15 @@ async def _command_locked(tokens):
             return "Confirm with /failed quarantine clear all confirm"
         # Keep the hold in place until any stranded queue entry is durably removed.
         stranded_qids = []
+        from bot.utils.queue_utils import get_protected_qids
+
+        protected_qids = get_protected_qids()
         for row in selected.values():
             rec = row.get("record") or {}
             valid, qid = _decode_and_validate_qid(
                 rec.get("queue_id"), rec.get("queue_id_is_tuple", False)
             )
-            if valid and qid in _bot.queue:
+            if valid and qid in _bot.queue and qid not in protected_qids:
                 stranded_qids.append(qid)
 
         before = QueueSnapshot(batches=True) if stranded_qids else None
@@ -378,6 +393,14 @@ async def _command_locked(tokens):
             sync_active_queue_uids()
             await before.publish_removals()
         return f"Cleared {len(selected)} quarantined jobs."
+    from bot.utils.queue_utils import get_protected_qids
+
+    protected_qids = get_protected_qids()
+    seen_uids = {
+        str(m.get("file_unique_id") or "").strip()
+        for m in (_bot.queue_meta or {}).values()
+        if isinstance(m, dict) and str(m.get("file_unique_id") or "").strip()
+    }
     queued = []
     skipped_batch = 0
     skipped_access = 0
@@ -399,6 +422,11 @@ async def _command_locked(tokens):
             if _bot.queue[qid][0] == job_entry[0]:
                 queued.append(token)
             continue
+        qmeta = item.get("queue_meta")
+        uid = str(qmeta.get("file_unique_id") or "").strip() if isinstance(qmeta, dict) else ""
+        is_force_dup = isinstance(qmeta, dict) and qmeta.get("force_dup") is True
+        if qid in protected_qids or (uid and uid in seen_uids and not is_force_dup):
+            continue
         from bot.utils.web_subs import retry_metadata
         meta = await asyncio.to_thread(retry_metadata, item["queue_meta"])
         for stale_key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
@@ -411,6 +439,8 @@ async def _command_locked(tokens):
             meta.get("priority", 1),
             _bot.queue_meta,
         )
+        if uid:
+            seen_uids.add(uid)
         queued.append(token)
     if queued:
         if not await before.persist(save2db):

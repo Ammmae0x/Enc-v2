@@ -1601,11 +1601,16 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
             file = Path(path)
             files[file] = file.read_text(encoding="utf8") if file.exists() else None
     previous = settings.snapshot_runtime_settings() if bundle.get("settings") else {}
-    quarantine = _bot.quarantine
+    quarantine = dict(_bot.quarantine) if isinstance(getattr(_bot, "quarantine", None), dict) else {}
+    q_rev = quarantine_utils.queue_revision()
+    q_existed = quarantine_utils.STORE.exists()
+    failed_jobs = list(_bot.failed_jobs) if isinstance(getattr(_bot, "failed_jobs", None), list) else []
 
     def undo():
         if bundle.get("quarantine") is not None:
-            _bot.quarantine = quarantine
+            quarantine_utils.restore_snapshot(quarantine, q_rev, store_existed=q_existed)
+        if bundle.get("failed_jobs") is not None and isinstance(getattr(_bot, "failed_jobs", None), list):
+            _bot.failed_jobs[:] = failed_jobs
         if previous:
             current = settings.snapshot_runtime_settings()
             settings.apply_settings_dict({k: v for k, v in previous.items() if current.get(k) != v})
@@ -1630,6 +1635,7 @@ async def change_config_locked(section, operation, *args, **kwargs):
     from bot.utils import db_utils
 
     mirrors = []
+    scheduled_gens: dict[str, int] = {}
     writer = asyncio.create_task(asyncio.to_thread(db_utils.buffered_config_write, mirrors, operation, *args, **kwargs))
     try:
         result = await asyncio.shield(writer)
@@ -1638,6 +1644,8 @@ async def change_config_locked(section, operation, *args, **kwargs):
         pending_acks: dict[str, int] = {}
         for payload, store in mirrors:
             gen = db_utils.schedule_mongo_mirror(payload, store)
+            if type(gen) is int and gen > 0:
+                scheduled_gens[store] = gen
             if db_utils.database and store in ("failed_jobs", "quarantine"):
                 if type(gen) is int and gen > 0:
                     pending_acks[store] = gen
@@ -1652,6 +1660,8 @@ async def change_config_locked(section, operation, *args, **kwargs):
         return result
     except BaseException:
         await asyncio.gather(writer, return_exceptions=True)
+        for store, gen in scheduled_gens.items():
+            db_utils.rollback_mongo_mirror(store, gen)
         await asyncio.to_thread(undo)
         raise
 

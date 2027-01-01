@@ -221,6 +221,23 @@ for(const [input,estimate,label] of [
 }
 env.draw({...overview,active_job:{...active,input_mb:-1,est_output_mb:-2}});
 assert.ok(!walk(activeCard).some(n=>n.text.includes("MiB input")||n.text.includes("estimated output")));
+// Invalid percentage telemetry must stay indeterminate on both Overview cards.
+const pipeline=vm.runInContext("(()=>{"+app.slice(app.indexOf(" function renderPipelineStage("),app.indexOf(" function queueViewport("))+";return renderPipelineStage;})()",env);
+for(const invalid of ["", " ", false, true, [], [25], -5, 105, null, NaN, Infinity]){
+ env.draw({...overview,active_job:{...active,progress_pct:invalid}});
+ assert.ok(walk(activeCard).some(n=>n.tag==="progress"),String(invalid));
+ assert.ok(walk(activeCard).some(n=>n.text==="Active"),String(invalid));
+ const stage=pipeline("encode","02","Encode",{progress:invalid});
+ assert.ok(walk(stage).some(n=>n.tag==="progress"),String(invalid));
+ assert.ok(walk(stage).some(n=>n.text==="Active"),String(invalid));
+}
+for(const [value,label] of [[0,"0.0%"],[100,"100.0%"],["23.5","23.5%"]]){
+ env.draw({...overview,active_job:{...active,progress_pct:value}});
+ assert.ok(walk(activeCard).some(n=>n.text===label),label);
+ assert.ok(!walk(activeCard).some(n=>n.tag==="progress"));
+ const stage=pipeline("encode","02","Encode",{progress:value});
+ assert.ok(walk(stage).some(n=>n.text===label),label);
+}
 env.fmtNum=oldFmtNum;
 env.draw({...overview,active_job:active});
 const action=walk(activeCard).find(n=>n.text==="pause encode");

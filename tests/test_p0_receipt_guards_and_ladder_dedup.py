@@ -186,6 +186,7 @@ async def test_ladder_cmd_deduplicates_url_and_tg_and_preserves_unknown_or_commi
     replies = []
 
     async def fake_reply(_ev, text, **_kw):
+        assert not queue_facade.queue_lock.locked(), "Telegram reply must run outside queue_lock"
         replies.append(str(text))
 
     monkeypatch.setattr(queue_facade, "reply_message", fake_reply)
@@ -274,3 +275,18 @@ def test_restore_subtitles_claims_receipt_rows_first_to_avoid_renaming_key(tmp_p
     backup_utils._restore_subtitles(jobs, embedded, created, warnings, reserved)
     assert jobs["has_rcpt"]["web_subtitle"] == shared
     assert jobs["no_rcpt"]["web_subtitle"] != shared
+
+def test_restore_subtitles_refuses_to_rename_receipt_bound_collision(tmp_path, monkeypatch):
+    from bot.utils import web_subs
+
+    path = str(tmp_path / "same.srt")
+    monkeypatch.setattr(web_subs, "checked", lambda p: p)
+    row = {"web_subtitle": path, "subtitle_mode": "softsub",
+           receipts._FIELD: {"x": {"pending": True}}}
+    data = {path: b"subtitle"}
+    with pytest.raises(ValueError, match="delivery receipts"):
+        backup_utils._restore_subtitles({"pending": row}, data, [], [], {path})
+    assert row["web_subtitle"] == path and row["subtitle_mode"] == "softsub"
+    with pytest.raises(ValueError, match="delivery receipts"):
+        backup_utils._restore_subtitles({"pending": row}, {}, [], [], set())
+    assert row["web_subtitle"] == path and row["subtitle_mode"] == "softsub"

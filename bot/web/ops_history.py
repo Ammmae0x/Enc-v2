@@ -443,6 +443,7 @@ def today_summary(
 
 def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, facade.Any]:
     from bot.utils.autosub_receipt import history_autosub_projection
+
     from .media import history_has_original, history_id
 
     history = facade.history_utils.dashboard_history_snapshot()

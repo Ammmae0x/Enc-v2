@@ -6,6 +6,8 @@ The bot registers its Telegram command menu on startup. Use a command’s help o
 
 ## Queue & Encode
 
+Successful URL-sourced encodes include a clickable **Source Link** in the completion card when the original selected public media URL can be shown safely. [How source links work](source-links.md).
+
 | Command | Aliases & Prefixes | Description |
 |---------|--------------------|-------------|
 | `/add` | `/releech` | Re-add replied media or replied leech command to queue (supports `-pre`, `-target`, `-pri`, `-tonemap`, `-autocrop`, `-norm`, `-hardsub`, `-spoiler`, `-wm`) |

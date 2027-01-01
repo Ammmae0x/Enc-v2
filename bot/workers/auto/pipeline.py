@@ -1268,12 +1268,15 @@ class UploadPipelineManager:
             except Exception as diff_exc:
                 LOGS.debug(f"[pipeline] Diff card generation skipped: {diff_exc}")
 
+            from bot.utils.result_source_link import result_source_url
+
             stats_html = build_encode_stats_html(
                 path_split(ctx.out)[1] if ctx.out else ctx.name,
                 org_s,
                 out_s,
                 per,
                 phase_lines,
+                source_url=result_source_url(ctx.job_val, ctx.meta),
             )
 
             mi_parts = []

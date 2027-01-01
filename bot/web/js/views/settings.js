@@ -177,6 +177,29 @@ function openConfigBackup() {
  dialog.append(exportButton, field("Configuration JSON", upload), preview, diff);
 }
 
+function sourceAccessSummary(blockedJobs, enabled) {
+ const summary = el("section", "card spacer-top");
+ const groups = new Map();
+ for (const job of blockedJobs) {
+  const origin = job.origin || "Unsupported or missing HTTPS origin";
+  const prior = groups.get(origin) || {total: 0, allowed: 0};
+  prior.total += 1;
+  if (enabled && job.allowlisted === true) prior.allowed += 1;
+  groups.set(origin, prior);
+ }
+ summary.append(el("h3", "", "Source access review"), el("p", "kpi-meta", `${blockedJobs.length} blocked job(s) across ${groups.size} origin group(s). Nothing is automatically retried.`));
+ for (const [origin, counts] of [...groups].sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]))) {
+  const row = el("div", "cell-actions");
+  row.append(
+   el("span", "mono", origin),
+   el("span", "pill", `${counts.total} blocked`),
+   el("span", counts.allowed ? "pill warn" : "pill crit", counts.allowed ? `${counts.allowed} eligible for owner review` : "Not allowlisted")
+  );
+  summary.append(row);
+ }
+ return summary;
+}
+
 async function sourceAccessPanel() {
  const card = el("section", "card");
  const snap = await req("/api/settings/source-access");
@@ -204,12 +227,15 @@ async function sourceAccessPanel() {
   unauthorized_source: "pill crit"
  }[sessSnap.status] || "pill";
  const statusRow = el("div", "cell-actions");
- statusRow.append(el("span", badgeClass, sessSnap.status_label || "unauthorized source"));
- if (!sessSnap.enabled) {
+ const enabled = sessSnap.enabled === true;
+ const blockedJobs = Array.isArray(sessSnap.blocked_jobs) ? sessSnap.blocked_jobs.filter(job => job && typeof job === "object") : [];
+ statusRow.append(el("span", enabled ? badgeClass : "pill warn", enabled ? (sessSnap.status_label || "unauthorized source") : "Not configured"));
+ if (!enabled) {
   card.append(
    statusRow,
    el("p", "kpi-meta", "No allowlisted supported source method is configured. Authorized session execution is disabled by default; do not paste cookies, tokens, or passwords into queue links, settings, logs, or backups."),
-   el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly.")
+   el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly."),
+   sourceAccessSummary(blockedJobs, false)
   );
   return card;
  }
@@ -237,7 +263,7 @@ async function sourceAccessPanel() {
   }
   card.append(list);
  }
- const blockedJobs = Array.isArray(sessSnap.blocked_jobs) ? sessSnap.blocked_jobs : [];
+ card.append(sourceAccessSummary(blockedJobs, enabled));
  if (!blockedJobs.length) {
   card.append(el("p", "kpi-meta", "No source-access blocked jobs awaiting selective replay."));
   return card;
@@ -246,8 +272,9 @@ async function sourceAccessPanel() {
   const box = el("section", "card spacer-top");
   const liveMatch = activeSessions.find((s) => s.status === "authorized_supported_session" && s.job_id === job.id && s.origin === job.origin);
   const storeLabel = job.store === "failed_jobs" ? "Failed Jobs" : "Quarantine";
+  const jobLabel = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "File name hidden" : (job.name || job.id);
   box.append(
-   el("strong", "", job.name || job.id),
+   el("strong", "", jobLabel),
    el("p", "kpi-meta mono", `${storeLabel} · ${job.origin || "unsupported origin"} · ${job.status_label || job.status}`)
   );
   if (!job.allowlisted) {
@@ -256,7 +283,7 @@ async function sourceAccessPanel() {
    box.append(
     el("span", "pill ok", "authorized supported session"),
     btn("Replay selected job", async () => {
-     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${job.name || job.id}" from ${storeLabel} using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
+     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${jobLabel}" from ${storeLabel} using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
      await req("/api/settings/source-sessions/replay", { id: job.id, store: job.store || "quarantine", session_id: liveMatch.session_id, revision: job.revision });
      toast("Selected job requeued with ephemeral session", "ok");
      card.replaceWith(await sourceAccessPanel());

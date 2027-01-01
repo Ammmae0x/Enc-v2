@@ -15,9 +15,16 @@ import re
 MAX_RETENTION_STAGE_BYTES = 160 * 1024**2
 MAX_RETENTION_HASH_BYTES = 32 * 1024
 _FRAME_BYTES = 1920 * 1080 * 3 // 2
-_FRAMES = 120
+DEFAULT_RETENTION_FPS = 30
 _SHA256 = re.compile(r"[a-f0-9]{64}", re.ASCII)
 _NUMBER = re.compile(r"-?[0-9]{1,12}", re.ASCII)
+
+
+def retention_fps(fps):
+    """Only explicitly qualified integer report cadences; no auto selection."""
+    if type(fps) is not int or fps not in (25, 30):
+        raise ValueError("Unknown retention frame rate")
+    return fps
 
 
 def _local_pair(source, output):
@@ -30,7 +37,8 @@ def _local_pair(source, output):
     return src, dst
 
 
-def _input(source, output, start):
+def _input(source, output, start, *, fps=DEFAULT_RETENTION_FPS):
+    frames = 4 * retention_fps(fps)
     src, dst = _local_pair(source, output)
     argv = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-n",
             "-threads", "2", "-protocol_whitelist", "file", "-noautorotate"]
@@ -39,24 +47,24 @@ def _input(source, output, start):
             raise ValueError("Unqualified retention sample offset")
         argv += ["-ss", str(start)]
     argv += ["-i", src, "-map", "0:V:0", "-an", "-sn", "-dn",
-             "-frames:v", str(_FRAMES), "-fps_mode", "passthrough",
+             "-frames:v", str(frames), "-fps_mode", "passthrough",
              "-enc_time_base", "demux", "-pix_fmt", "yuv420p"]
     return argv, dst
 
 
-def retention_stage_argv(source, output, start):
-    """Stage exactly one measured 1080p30 window without filtering pixels."""
+def retention_stage_argv(source, output, start, *, fps=DEFAULT_RETENTION_FPS):
+    """Stage exactly one measured integer-cadence window without filtering pixels."""
     if start is None:
         raise ValueError("Explicit original window offset required")
-    argv, dst = _input(source, output, start)
+    argv, dst = _input(source, output, start, fps=fps)
     return argv + ["-t", "4", "-c:v", "ffv1", "-threads", "2",
                    "-fs", str(MAX_RETENTION_STAGE_BYTES), "-f", "matroska", dst]
 
 
-def retention_framehash_argv(source, output, *, start=None):
+def retention_framehash_argv(source, output, *, start=None, fps=DEFAULT_RETENTION_FPS):
     """Independently decode native 8-bit pixels to a bounded SHA-256 witness."""
-    argv, dst = _input(source, output, start)
-    # Never truncate a witness to the expected count: detect a 121st
+    argv, dst = _input(source, output, start, fps=fps)
+    # Never truncate a witness to the expected count: detect an extra
     # source frame in the four-second window or appended stage frames.
     idx = argv.index("-frames:v")
     del argv[idx:idx + 2]
@@ -66,8 +74,9 @@ def retention_framehash_argv(source, output, *, start=None):
                    "-hash", "sha256", "-fs", str(MAX_RETENTION_HASH_BYTES), dst]
 
 
-def parse_retention_framehash(text):
-    """Read exactly 120 ordered raw 1080p 8-bit 4:2:0 frame hashes + PTS."""
+def parse_retention_framehash(text, *, fps=DEFAULT_RETENTION_FPS):
+    """Read exactly four seconds of ordered 1080p 8-bit 4:2:0 hashes + PTS."""
+    frames = 4 * retention_fps(fps)
     if not isinstance(text, str) or len(text) > MAX_RETENTION_HASH_BYTES:
         raise ValueError("Oversized retention hash witness")
     lines = text.splitlines()
@@ -98,21 +107,21 @@ def parse_retention_framehash(text):
                 or int(duration) <= 0 or size != str(_FRAME_BYTES) or not _SHA256.fullmatch(digest)):
             raise ValueError("Unqualified retention frame hash")
         rows.append((int(pts) * rate, digest))
-    if len(rows) != _FRAMES:
+    if len(rows) != frames:
         raise ValueError("Incomplete retention hash witness")
     origin = rows[0][0]
     normalized = tuple((pts - origin, digest) for pts, digest in rows)
     if (any(a[0] >= b[0] for a, b in zip(normalized, normalized[1:]))
-            or any(abs(pts - Fraction(i, 30)) > Fraction(1, 1000)
+            or any(abs(pts - Fraction(i, fps)) > Fraction(1, 1000)
                    for i, (pts, _) in enumerate(normalized))):
         raise ValueError("Unqualified retention hash cadence")
     return normalized
 
 
-def verify_retention_stage_hashes(source_text, stage_text):
+def verify_retention_stage_hashes(source_text, stage_text, *, fps=DEFAULT_RETENTION_FPS):
     """Require equal original/stage pixels and clocks at every frame."""
-    source = parse_retention_framehash(source_text)
-    stage = parse_retention_framehash(stage_text)
+    source = parse_retention_framehash(source_text, fps=fps)
+    stage = parse_retention_framehash(stage_text, fps=fps)
     if source != stage:
         raise ValueError("Original and retention stage differ")
     return source
@@ -127,7 +136,7 @@ def read_retention_hash(path):
     return data.decode("ascii")
 
 
-async def _verify_stage(source_path, scratch, start, runner):
+async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETENTION_FPS):
     """Collect proof from independent decoders under the existing probe watcher."""
     from bot.utils.av1_adaptive_preview import _run_bounded, _sample_witness, _source_identity
     from bot.utils.av1_resolution_scout import _exact_profile
@@ -146,34 +155,35 @@ async def _verify_stage(source_path, scratch, start, runner):
         if stage_identity is not None and await file_io(_source_identity, stage) != stage_identity:
             raise ValueError("Retention stage changed")
 
-    original_profile, original_pts = await _sample_witness(source_path, runner, 30, window_offset=start)
+    original_profile, original_pts = await _sample_witness(
+        source_path, runner, fps, window_offset=start, **({"allow_retention_25": True} if fps == 25 else {}))
     if not _exact_profile(original_profile, (1920, 1080), "h264", "yuv420p"):
         raise ValueError("Unqualified original retention profile")
     await unchanged()
     # This is an optional >720p full-resolution stage. Retain the existing
     # conservative high-resolution AV1 floor for every FFmpeg allocation.
-    await _run_bounded(retention_stage_argv(source_path, stage, start), runner,
+    await _run_bounded(retention_stage_argv(source_path, stage, start, fps=fps), runner,
                        floor=768, timeout=30, strict_stderr=True)
     stage_identity = await file_io(_source_identity, stage)
     stage_size = stage_identity[2]
     if not 0 < stage_size <= MAX_RETENTION_STAGE_BYTES:
         raise ValueError("Retention stage exceeds byte budget")
     await unchanged()
-    stage_profile, stage_pts = await _sample_witness(stage, runner, 30)
+    stage_profile, stage_pts = await _sample_witness(stage, runner, fps)
     if (not _exact_profile(stage_profile, (1920, 1080), "ffv1", "yuv420p")
             or not quality_first_display_color_qualified(
                 original_profile, stage_profile, stage_profile, stage_profile)):
         raise ValueError("Unqualified retention stage profile or color")
     await unchanged()
-    await _run_bounded(retention_framehash_argv(source_path, original_hash, start=start), runner,
+    await _run_bounded(retention_framehash_argv(source_path, original_hash, start=start, fps=fps), runner,
                        floor=768, timeout=15, strict_stderr=True)
     await unchanged()
-    await _run_bounded(retention_framehash_argv(stage, stage_hash), runner,
+    await _run_bounded(retention_framehash_argv(stage, stage_hash, fps=fps), runner,
                        floor=768, timeout=15, strict_stderr=True)
     await unchanged()
     src_text = await file_io(read_retention_hash, original_hash)
     stg_text = await file_io(read_retention_hash, stage_hash)
-    rows = verify_retention_stage_hashes(src_text, stg_text)
+    rows = verify_retention_stage_hashes(src_text, stg_text, fps=fps)
     pts, hashes = zip(*rows)
     if (tuple(Fraction(p) for p in original_pts) != pts
             or tuple(Fraction(p) for p in stage_pts) != pts):
@@ -189,7 +199,7 @@ async def _verify_stage(source_path, scratch, start, runner):
 
 
 @asynccontextmanager
-async def verified_retention_stage(source, work_dir, start, *, runner=None):
+async def verified_retention_stage(source, work_dir, start, *, runner=None, fps=DEFAULT_RETENTION_FPS):
     """Own one disposable verified source stage and its optional-tool slot.
 
     This internal report-only context may feed the retention fidelity helper.
@@ -199,6 +209,7 @@ async def verified_retention_stage(source, work_dir, start, *, runner=None):
     from bot.utils.file_io import file_io, temporary_directory
     from bot.utils.sample_utils import get_media_tool_semaphore, run_subprocess_exec
 
+    retention_fps(fps)
     if type(start) is not int or not 0 <= start <= 7 * 24 * 3600:
         raise ValueError("Unqualified retention sample offset")
     if runner is None:
@@ -210,6 +221,6 @@ async def verified_retention_stage(source, work_dir, start, *, runner=None):
         async with get_media_tool_semaphore():
             async with temporary_directory(dir=work_dir, prefix="av1-retention-") as directory:
                 async with asyncio.timeout(60):
-                    proof, unchanged = await _verify_stage(path, Path(directory), start, runner)
+                    proof, unchanged = await _verify_stage(path, Path(directory), start, runner, fps=fps)
                 yield proof
                 await unchanged()

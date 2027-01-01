@@ -17,7 +17,7 @@ def safe_boundary(monkeypatch):
     monkeypatch.setattr(_bot, "paused", [])
     monkeypatch.setattr(_bot, "draining", False)
     monkeypatch.setattr(_bot, "pause_after_current", False)
-    monkeypatch.setattr(_bot, "abtest_active", False)
+    monkeypatch.setattr(_bot, "abtest_active", False, raising=False)
     monkeypatch.setattr(after, "_queue_worker_task", None)
     monkeypatch.setattr(after, "_find_queue_worker_tasks", lambda: [])
     monkeypatch.setattr(job_control, "active", None)

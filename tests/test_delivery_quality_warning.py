@@ -84,8 +84,10 @@ def test_warning_integration_precedes_checkpoint_and_both_substitution_paths_cle
     # final evidence is stored after retry, and replacement bytes get clean decisions.
     root = Path(__file__).resolve().parents[1]
     code = (root / "bot/workers/auto/transcode_encode_exec.py").read_text()
-    final = code.index("finalize_quality_warning(ctx.decisions, ctx.policies)")
-    assert code.index("await quality_utils.measure_and_retry(", 0, final) < final
+    measurement = code.index("await quality_utils.measure_and_retry(")
+    final = code.index("finalize_quality_warning(ctx.decisions, ctx.policies)", measurement)
+    assert measurement < final
+    assert 'elif "ssim_windows" in ctx.decisions:' in code[:measurement]
     assert code.index('record_checkpoint,\n                    ctx.queue_id,\n                    "ENCODED"', final) > final
     for start, end in [('ctx.decisions["size_guard_remuxed"] = True', '        if ctx.size_guard_note:'),
                        ('if _sg_res.get("use_original")', '    if (ctx.policies.get("auto_compare_sheet")')]:

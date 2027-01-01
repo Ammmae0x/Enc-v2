@@ -17,10 +17,19 @@ from bot.utils.file_io import file_io
 
 _MIB = 1024**2
 _MAX_ENCODE_BYTES = 32 * _MIB
+DEFAULT_RETENTION_PROFILE = "q43.75"
+_RETENTION_CRFS = {"q43.75": "43.75", "q40": "40"}
 
 
-def retention_encode_argv(source, output, *, candidate=False):
-    """Fixed Q28/LA12 reference vs measured 900p P4 Q43.75 candidate."""
+def retention_candidate_crf(profile: str) -> str:
+    if not isinstance(profile, str) or profile not in _RETENTION_CRFS:
+        raise ValueError("Unknown retention candidate profile")
+    return _RETENTION_CRFS[profile]
+
+
+def retention_encode_argv(source, output, *, candidate=False, candidate_profile=DEFAULT_RETENTION_PROFILE):
+    """Fixed reference and explicitly selected, bounded report-only candidate."""
+    crf = retention_candidate_crf(candidate_profile)
     if type(candidate) is not bool:
         raise ValueError("Unknown retention encode role")
     src, dst = str(source), str(output)
@@ -35,7 +44,7 @@ def retention_encode_argv(source, output, *, candidate=False):
     ]
     if candidate:
         argv += ["-c:v", "libsvtav1", "-preset", "4", "-svtav1-params",
-                 "crf=43.75:lp=1:lookahead=8:hierarchical-levels=4:tune=1:"
+                 f"crf={crf}:lp=1:lookahead=8:hierarchical-levels=4:tune=1:"
                  "qp-scale-compress-strength=3:luminance-qp-bias=10"]
     else:
         argv += ["-c:v", "libx265", "-preset", "fast", "-crf", "28", "-x265-params",
@@ -45,7 +54,8 @@ def retention_encode_argv(source, output, *, candidate=False):
                    "-threads", "2", "-fs", str(_MAX_ENCODE_BYTES), "-f", "matroska", dst]
 
 
-async def run_av1_resolution_window(source, work_dir, start, *, runner=None):
+async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
+                                    candidate_profile=DEFAULT_RETENTION_PROFILE, metric_workers=2):
     """Evaluate a single exact-quality/size sample, never activate a codec.
 
     Source-stage context owns the exclusive media slot and 210s total
@@ -53,6 +63,9 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None):
     before the quality decision. Inconclusive/deferred probes raise, allowing
     opt-in command integration to report them rather than promote the result.
     """
+    crf = retention_candidate_crf(candidate_profile)
+    if type(metric_workers) is not int or metric_workers not in (1, 2):
+        raise ValueError("Unknown retention metric worker count")
     from bot.utils.av1_adaptive_preview import _run_bounded, _sample_witness, _source_identity
     from bot.utils.av1_probe_admission import prepare_av1_optional_probe
     from bot.utils.sample_utils import run_subprocess_exec
@@ -75,7 +88,7 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None):
                     raise ValueError("Retention encode changed")
 
         for is_candidate, path in ((False, reference), (True, candidate)):
-            argv = retention_encode_argv(stage, path, candidate=is_candidate)
+            argv = retention_encode_argv(stage, path, candidate=is_candidate, candidate_profile=candidate_profile)
             floor = 768
             if is_candidate:
                 argv, required = await prepare_av1_optional_probe(argv)
@@ -105,7 +118,8 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None):
         for is_candidate, path in ((False, reference), (True, candidate)):
             for secondary in (False, True):
                 await unchanged()
-                argv = retention_vmaf_argv(stage, path, candidate=is_candidate, secondary=secondary)
+                argv = retention_vmaf_argv(stage, path, candidate=is_candidate, secondary=secondary,
+                                           metric_workers=metric_workers)
                 await _run_bounded(argv, runner, floor=768, timeout=35, cwd=scratch, strict_stderr=True)
                 stats = scratch / retention_stats_name(candidate=is_candidate, secondary=secondary)
                 texts.append(await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES))
@@ -124,4 +138,5 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None):
         return dict(report, sample_offset=start, sample_seconds=4,
                     reference_bytes=identities[reference][2], candidate_bytes=identities[candidate][2],
                     reference_encode_seconds=elapsed[False], candidate_encode_seconds=elapsed[True],
-                    stage_bytes=proof["stage_bytes"], report_only=True)
+                    stage_bytes=proof["stage_bytes"], report_only=True, candidate_profile=candidate_profile,
+                    candidate_crf=crf, metric_workers=metric_workers)

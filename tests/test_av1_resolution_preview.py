@@ -122,6 +122,8 @@ def test_runner_decision_never_selects_codec(monkeypatch, tmp_path, failure, sta
     result = asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16))
     assert result["status"] == status and result["report_only"] is True
     assert result["sample_seconds"] == 4
+    assert result["candidate_profile"] == "q43.75" and result["candidate_crf"] == "43.75"
+    assert result["metric_workers"] == 2
     assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
     assert len(prepared) == 1
     assert not any(kw.get("strict_stderr", False) for _, kw in calls[:2])
@@ -139,3 +141,32 @@ def test_runner_fails_closed_and_cleans_up(monkeypatch, tmp_path, failure):
     if failure in ("profile", "cadence", "color"):
         assert len(calls) == 2
     assert not list(tmp_path.iterdir())
+
+
+def test_fixed_q40_and_one_metric_worker_preserve_the_stage_gates(monkeypatch, tmp_path):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path)
+    result = asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16,
+                                                          candidate_profile="q40", metric_workers=1))
+    assert result["status"] == "full_sample_passed" and result["report_only"] is True
+    assert result["candidate_profile"] == "q40" and result["candidate_crf"] == "40"
+    assert result["metric_workers"] == 1
+    reference, reference_kw = calls[0]
+    candidate, candidate_kw = calls[1]
+    assert reference[reference.index("-crf") + 1] == "28"
+    assert candidate[candidate.index("-svtav1-params") + 1].startswith("crf=40:")
+    assert candidate_kw["floor"] == 800 and candidate_kw["timeout"] == 80
+    assert reference_kw["floor"] == 768 and reference_kw["timeout"] == 40
+    assert len(prepared) == 1
+    for argv, kw in calls[2:]:
+        graph = argv[argv.index("-filter_complex") + 1]
+        assert "n_threads=1:" in graph and ":n_subsample=1:" in graph
+        assert kw["floor"] == 768 and kw["timeout"] == 35
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("options", [{"candidate_profile": "q39"}, {"metric_workers": True}, {"metric_workers": 3}])
+def test_unknown_retention_recipe_refused_before_acquisition(monkeypatch, tmp_path, options):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path)
+    with pytest.raises(ValueError):
+        asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, **options))
+    assert not calls and not prepared

@@ -80,6 +80,25 @@ def commit(rows, mirror=True):
         schedule_mongo_mirror(payload, "quarantine")
 
 
+def restore_snapshot(rows, revision, *, store_existed=True):
+    """Best-effort rollback of a quarantine commit when a paired failure write aborts."""
+    global _queue_revision
+    try:
+        if store_existed:
+            payload = json.dumps(rows, ensure_ascii=False)
+            if atomic_write_text(str(STORE), payload + "\n") is False:
+                LOG.error("Quarantine rollback write failed; on-disk state retained")
+                return False
+        else:
+            STORE.unlink(missing_ok=True)
+    except OSError:
+        LOG.exception("Quarantine rollback write failed; on-disk state retained")
+        return False
+    _bot.quarantine = rows
+    _queue_revision = revision
+    return True
+
+
 def record(item):
     from bot.workers.auto.transcode import _serialize_failed_job_record
 

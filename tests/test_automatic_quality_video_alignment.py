@@ -162,3 +162,46 @@ async def test_psnr_with_perfect_and_imperfect_windows_is_finite(monkeypatch):
 def test_equivalent_psnr_all_perfect_or_very_high_finite():
     assert quality_utils._equivalent_psnr([(1, float("inf"))] * 3) == float("inf")
     assert quality_utils._equivalent_psnr([(1, 1000), (1, float("inf"))]) == pytest.approx(1003.0102999566)
+
+
+@pytest.mark.parametrize(
+    "duration,completed,planned",
+    [(20, 0, 3), (20, 1, 3), (20, 2, 3), (6, 1, 2), (4, 0, 1)],
+)
+async def test_quality_timeout_reports_distinct_completed_windows(monkeypatch, duration, completed, planned):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(quality_utils, "probe_media_profile", AsyncMock(return_value={"duration": duration}))
+    comparison = AsyncMock(
+        side_effect=["SSIM All:0.90 PSNR average:30"] * completed
+        + [TimeoutError("untrusted source path")]
+    )
+    monkeypatch.setattr(quality_utils, "run", comparison)
+    with pytest.raises(quality_utils.QualityComparisonTimeout) as exc:
+        await quality_utils.metrics("source", "output", duration, include_windows=True)
+    assert f"{completed}/{planned} distinct windows completed; window deadline" in str(exc.value)
+    assert "20s/window, 60s total budget" in str(exc.value)
+    assert "untrusted" not in str(exc.value)
+    assert comparison.await_count == completed + 1
+
+
+async def test_quality_total_deadline_and_external_cancellation_are_distinct(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(quality_utils, "probe_media_profile", AsyncMock(return_value={"duration": 20}))
+    monkeypatch.setattr(quality_utils, "run", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await quality_utils.metrics("source", "output", 20)
+
+    async def delayed(*args, **kwargs):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(quality_utils, "run", delayed)
+    monkeypatch.setattr(
+        quality_utils, "asyncio",
+        SimpleNamespace(gather=asyncio.gather, timeout=lambda _: asyncio.timeout(0)),
+    )
+    with pytest.raises(quality_utils.QualityComparisonTimeout, match="0/3 distinct windows completed; total deadline"):
+        await quality_utils.metrics("source", "output", 20)

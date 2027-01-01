@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img" aria-labelledby="title desc">
+<title id="title">Auto-Sub policy and delivery evidence are distinct</title><desc id="desc">Off mode is a policy, an attempted plan is not output proof, and a matching subtitle tag is metadata only. A local neutral mux fixture verified MKV and MP4 cues and unchanged video frames.</desc>
+<rect width="1000" height="460" fill="#101a2b"/><style>text{font-family:Arial,sans-serif;fill:#dde8f4}.title{font-weight:bold;fill:#f5f9ff}.muted{fill:#a1b0c4}.tag{fill:#55dcb1}.warn{fill:#ffce84}</style>
+<text x="35" y="43" class="title" font-size="26">Auto-Sub evidence in History</text><text x="35" y="71" class="muted" font-size="15">Policy ≠ attempted plan ≠ output metadata ≠ recognition accuracy</text>
+<rect x="35" y="99" width="286" height="158" rx="12" fill="#1b2a40" stroke="#3b506d"/><text x="55" y="132" class="title" font-size="18">1 · Effective policy</text><text x="55" y="166" font-size="16">Auto-Sub off (global)</text><text x="55" y="193" class="muted" font-size="14">No model or probe started.</text><text x="55" y="218" class="muted" font-size="14">Job override can win.</text>
+<text x="334" y="185" font-size="26" class="muted">→</text>
+<rect x="367" y="99" width="266" height="158" rx="12" fill="#1b2a40" stroke="#3b506d"/><text x="387" y="132" class="title" font-size="18">2 · Attempt evidence</text><text x="387" y="166" class="warn" font-size="16">SoftSub: no generated SRT</text><text x="387" y="193" class="muted" font-size="14">Not proof of silence or failure.</text><text x="387" y="218" class="muted" font-size="14">Planned is not delivered.</text>
+<text x="646" y="185" font-size="26" class="muted">→</text>
+<rect x="681" y="99" width="284" height="158" rx="12" fill="#1b2a40" stroke="#3b506d"/><text x="701" y="132" class="title" font-size="18">3 · Output tag</text><text x="701" y="166" class="tag" font-size="16">EN subtitle tag present</text><text x="701" y="193" class="muted" font-size="14">Known codec and language.</text><text x="701" y="218" class="muted" font-size="14">Not cue accuracy or provenance.</text>
+<rect x="35" y="277" width="930" height="135" rx="12" fill="#1b2a40" stroke="#3b506d"/>
+<text x="55" y="309" font-size="18" class="title">Actual local neutral mux fixture (not speech recognition)</text>
+<text x="55" y="340" font-size="16">MKV · SubRip · eng</text><text x="391" y="340" font-size="16">MP4 · mov_text · eng</text><text x="707" y="340" font-size="16" class="tag">Both verified</text>
+<text x="55" y="369" class="muted" font-size="14">1 selectable SRT cue; exact 00:00:00.500–00:00:02.000</text><text x="707" y="369" class="muted" font-size="14">72 unchanged decoded frames each</text>
+<text x="35" y="440" class="muted" font-size="14">Legacy jobs without evidence remain unlabelled. Global mode, model profiles, memory floors and delivery logic are unchanged.</text>
+</svg>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal, localcontext
 
 from bot.utils.av1_shared_scout import _FILTER, sample_cadence
 
@@ -124,6 +125,16 @@ def parse_full_scout_stats(text, fps, *, banding=False, dual_model=False):
     return result
 
 
+def _metric_deltas(reference, candidate, key):
+    # libvmaf reports decimal numbers. The validated JSON numbers round-trip
+    # through str(float) without binary subtraction noise for its decimal
+    # precision. Keep their exact decimal differences for the decision:
+    # exact -2 is not a weak frame and an exact zero block cannot be negative.
+    # Convert only the finished report to its existing JSON-friendly floats.
+    return [Decimal(str(b[key])) - Decimal(str(a[key]))
+            for a, b in zip(reference, candidate)]
+
+
 def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, dual_model=False):
     """Same strict five-metric/paired weak-frame criteria as offline research.
 
@@ -132,6 +143,16 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, d
     """
     reference = parse_full_scout_stats(reference_text, fps, banding=banding, dual_model=dual_model)
     candidate = parse_full_scout_stats(candidate_text, fps, banding=banding, dual_model=dual_model)
+    # Validated finite floats are at most 1e6 and round-trip decimal strings
+    # extend no lower than the binary64 subnormal range. 400 digits covers
+    # the full range, including summing 240 frames, without gate rounding.
+    with localcontext() as ctx:
+        ctx.prec = 400
+        return _decimal_scout_decision(reference, candidate, fps, banding=banding,
+                                       dual_model=dual_model)
+
+
+def _decimal_scout_decision(reference, candidate, fps, *, banding, dual_model):
     worst = {}
     mean = {}
     negative = {}
@@ -141,25 +162,25 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, d
     secondary_weak = 0
     secondary_examples = []
     for key in FULL_METRICS + (("vmaf_v1",) if dual_model else ()):
-        deltas = [b[key] - a[key] for a, b in zip(reference, candidate)]
+        deltas = _metric_deltas(reference, candidate, key)
         if not all(math.isfinite(d) for d in deltas):
             raise ValueError("Unqualified full fidelity delta")
-        windows = [sum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps)]
-        worst[key] = min(windows)
-        mean[key] = sum(deltas) / len(deltas)
+        windows = [sum(deltas[i:i + fps]) for i in range(0, len(deltas), fps)]
+        worst[key] = float(min(windows) / fps)
+        mean[key] = float(sum(deltas) / len(deltas))
         negative_indices[key] = [i for i, value in enumerate(windows) if value < 0]
         negative[key] = len(negative_indices[key])
         if key in ("vmaf", "vmaf_v1"):
             # Preserve the exact rejection count. Report only the three
             # worst paired frames, ordered by loss then decoded frame index.
-            losses = [(d, i) for i, d in enumerate(deltas) if d < -2.0]
-            examples = [{"frame": i, "delta": d}
+            losses = [(d, i) for i, d in enumerate(deltas) if d < -2]
+            examples = [{"frame": i, "delta": float(d)}
                         for d, i in sorted(losses)[:MAX_WEAK_FRAME_EXAMPLES]]
             if key == "vmaf":
                 weak, weak_examples = len(losses), examples
             else:
                 secondary_weak, secondary_examples = len(losses), examples
-    ok = weak == secondary_weak == 0 and all(v >= 0 for v in worst.values())
+    ok = weak == secondary_weak == 0 and not any(negative.values())
     report = {"status": "full_sample_passed" if ok else "rejected",
               "weak_frames": weak, "worst_second_delta": worst,
               "mean_delta": mean, "negative_second_windows": negative,
@@ -172,20 +193,19 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, d
         # native original target; do not compare unrelated source banding.
         if any(a["cambi_source"] != b["cambi_source"] for a, b in zip(reference, candidate)):
             raise ValueError("Mismatched original-source banding evidence")
-        deltas = [b["cambi_full_reference"] - a["cambi_full_reference"]
-                  for a, b in zip(reference, candidate)]
-        windows = [math.fsum(deltas[i:i + fps]) / fps for i in range(0, len(deltas), fps)]
-        mean_delta = math.fsum(deltas) / len(deltas)
-        worst_delta = max(windows)
-        no_ref_delta = math.fsum(b["cambi"] - a["cambi"] for a, b in zip(reference, candidate)) / len(deltas)
-        band_ok = mean_delta <= 0 and worst_delta <= 0
+        deltas = _metric_deltas(reference, candidate, "cambi_full_reference")
+        windows = [sum(deltas[i:i + fps]) for i in range(0, len(deltas), fps)]
+        total_delta = sum(deltas)
+        max_window_delta = max(windows)
+        no_ref_delta = sum(_metric_deltas(reference, candidate, "cambi")) / len(deltas)
+        band_ok = total_delta <= 0 and max_window_delta <= 0
         # Keep the legacy key as the combined non-banding fidelity status.
         report["five_metric_status"] = report["status"]
         report["banding"] = {
             "status": "passed" if band_ok else "rejected",
-            "mean_delta": mean_delta, "worst_second_delta": worst_delta,
+            "mean_delta": float(total_delta / len(deltas)), "worst_second_delta": float(max_window_delta / fps),
             "positive_window_indices": [i for i, value in enumerate(windows) if value > 0],
-            "no_reference_mean_delta": no_ref_delta,
+            "no_reference_mean_delta": float(no_ref_delta),
         }
         if not band_ok:
             report["status"] = "rejected"

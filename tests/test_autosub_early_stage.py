@@ -226,6 +226,10 @@ async def test_autosub_plan_status_does_not_claim_success_for_unchanged_command(
     ), patch.object(enc.tc, "_stream_copy", return_value="-c:v" in cmd_opts):
         result = await enc._apply_media_os_encode_hooks(ctx, cmd, False, False)
     assert worker.await_count == worker_calls
+    effective = {"mode": mode, "origin": "job"}
+    if mode != "off":
+        effective["profile"] = "low_ram"
+    assert ctx.decisions["auto_sub_effective"] == effective
     if expected is None:
         assert "auto_sub_attempt" not in ctx.decisions
     else:
@@ -255,3 +259,33 @@ async def test_autosub_plan_status_records_worker_exception_without_changing_enc
     assert result == cmd
     assert ctx.decisions["auto_sub_attempt"]["status"] == "error"
     assert "auto_sub_mode" not in ctx.decisions
+
+@pytest.mark.parametrize("policies,meta,expected", [
+    ({"studio_auto_sub_mode": "off"}, {}, {"mode": "off", "origin": "global"}),
+    ({}, None, {"mode": "off", "origin": "default"}),
+    ({"studio_auto_sub_mode": "soft"}, {}, {"mode": "soft", "origin": "global", "profile": "standard"}),
+    ({"studio_auto_sub_mode": "soft"}, {"auto_sub_mode": "off"}, {"mode": "off", "origin": "job"}),
+    ({"studio_auto_sub_mode": "off"}, {"auto_sub_mode": "soft", "auto_sub_profile": "ultra_low_ram"},
+     {"mode": "soft", "origin": "job", "profile": "ultra_low_ram"}),
+    ({"studio_auto_sub_mode": "/private/error"}, {}, {"mode": "off", "origin": "global"}),
+])
+def test_effective_auto_sub_policy_has_normalized_origin_and_never_leaks_values(policies, meta, expected):
+    assert autosub_utils.describe_auto_sub_effective(policies, meta) == expected
+
+
+async def test_global_disabled_mode_records_evidence_without_loading_model(tmp_path):
+    ctx = context(tmp_path)
+    ctx.policies = {"studio_auto_sub_mode": "off"}
+    ctx._qmeta_job = {}
+    cmd = ["ffmpeg", "-i", ctx.dl, "-c:v", "libx265", ctx.out]
+    worker = AsyncMock()
+    with patch.object(adaptive_brain, "is_enabled", return_value=False), patch.object(
+        job_timeline, "is_enabled", return_value=False
+    ), patch.object(preprocess_studio, "is_enabled", return_value=False), patch.object(
+        autosub_utils, "generate_auto_sub_srt", worker
+    ):
+        result = await enc._apply_media_os_encode_hooks(ctx, cmd, False, False)
+    assert result == cmd
+    worker.assert_not_awaited()
+    assert ctx.decisions["auto_sub_effective"] == {"mode": "off", "origin": "global"}
+    assert "auto_sub_attempt" not in ctx.decisions

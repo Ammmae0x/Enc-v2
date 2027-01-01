@@ -421,9 +421,15 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
         from bot.utils import autosub_utils
 
         _qmeta_as = getattr(ctx, "_qmeta_job", None)
-        _as_mode = autosub_utils.resolve_effective_auto_sub_mode(ctx.policies, _qmeta_as)
+        effective = autosub_utils.describe_auto_sub_effective(ctx.policies, _qmeta_as)
+        ctx.decisions["auto_sub_effective"] = effective
+        _as_mode = effective["mode"]
+        if _as_mode == "off":
+            # No model, probe or additional media work. Preserve a sanitized
+            # reason so a successful video delivery is not mistaken for STT.
+            tc.LOGS.info("[autosub] Effective mode=off origin=%s", effective["origin"])
         if _as_mode in ("soft", "hard"):
-            model_profile = autosub_utils.resolve_auto_sub_profile(_qmeta_as)
+            model_profile = effective["profile"]
             attempt = {
                 "mode": _as_mode,
                 "profile": model_profile,

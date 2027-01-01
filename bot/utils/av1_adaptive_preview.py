@@ -592,7 +592,13 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     return stdout, max(.001, time.monotonic() - start)
 
 
-async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset=None, allow_retention_25=False):
+async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset=None, allow_retention_25=False,
+                          retention_ffv1_10bit_stage=False):
+    # Only the private, freshly generated native 10-bit FFV1 retention stage
+    # may use two decoder threads. Keep every other input on the old bound.
+    if type(retention_ffv1_10bit_stage) is not bool or (retention_ffv1_10bit_stage and (
+            fps != 24 or window_offset is not None or cadence_rate is not None or allow_retention_25)):
+        raise RuntimeError("Unqualified native retention stage witness")
     if type(allow_retention_25) is not bool or (allow_retention_25 and (fps != 25 or window_offset is None or cadence_rate is not None)):
         raise RuntimeError("Unqualified direct retention witness")
     rate = sample_cadence(fps, cadence_rate)
@@ -600,7 +606,7 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         raise RuntimeError("Adaptive AV1 preview sample cadence is unsupported")
     numerator, denominator = rate
     argv = [
-        "ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+        "ffprobe", "-v", "error", "-threads", "2" if retention_ffv1_10bit_stage else "1", "-protocol_whitelist", "file",
         "-select_streams", "V:0",
     ]
     if window_offset is not None:
@@ -619,6 +625,10 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         if len(streams) != 1:
             raise ValueError("Missing primary video")
         stream = streams[0]
+        if retention_ffv1_10bit_stage and (not isinstance(stream, dict) or stream.get("codec_name") != "ffv1"
+                or stream.get("pix_fmt") != "yuv420p10le"
+                or (stream.get("width"), stream.get("height")) != (1920, 1080)):
+            raise ValueError("Unqualified native retention stage")
         points = [Decimal(f["best_effort_timestamp_time"]) for f in payload["frames"]]
         if any(not point.is_finite() for point in points):
             raise ValueError("Nonfinite decoded timestamp")

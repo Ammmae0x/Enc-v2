@@ -82,7 +82,12 @@ async def _finish_cancel(job, requeue):
             )
         else:
             tc.skip(qid, touch_ejob=False, defer_completion=True)
-        if not await before.persist(tc.save2db_queue_and_batches, finalize_removals=False):
+        try:
+            saved = await before.persist(tc.save2db_queue_and_batches, finalize_removals=False)
+        except BaseException:
+            job.keep_job_map = True
+            raise
+        if not saved:
             job.keep_job_map = True
             return False
         removed = before.record_removals()

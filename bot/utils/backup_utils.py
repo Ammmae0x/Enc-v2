@@ -432,9 +432,14 @@ def _decode_subtitles(raw):
 
 
 def _restore_subtitles(jobs, embedded, created, warnings, reserved):
+    from bot.workers.uploaders.receipts import has_receipt_state
+
     # Enforce aggregate post-expansion byte quota (25 MiB) across all restored job copies.
+    # Claim receipt-bearing rows first so collisions rename non-receipt rows instead of
+    # invalidating an existing delivery receipt key.
     remaining_disk = _SUB_EXPANDED_LIMIT
-    for qid, meta in jobs.items():
+    ordered_jobs = sorted(jobs.items(), key=lambda kv: 0 if has_receipt_state(kv[1]) else 1)
+    for qid, meta in ordered_jobs:
         path = meta["web_subtitle"]
         meta.pop("subtitle_missing", None)
         try:

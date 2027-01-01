@@ -2032,7 +2032,13 @@ async def ladder_cmd(event, args, client):
         return await facade.reply_message(event, f"`{exc}`", quote=True)
 
     queue = facade.get_queue()
+    url_uid = ""
+    file_uid = ""
+    seen_ids: dict[str, object] = {}
+    hist_records = ()
     if url_token:
+        from bot.utils.history_utils import history_records_for_dedup
+        from bot.utils.ytdlp_utils import dedup_url_key
         from bot.web.intake import resolve_and_validate_public_http_url
 
         try:
@@ -2056,6 +2062,14 @@ async def ladder_cmd(event, args, client):
             ),
         ]
         size_bytes = 0
+        url_uid = dedup_url_key(clean_url)
+        hist = getattr(facade._bot, "encode_history", None)
+        seen_ids = (
+            hist.get("seen_unique_ids")
+            if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict)
+            else {}
+        )
+        hist_records = history_records_for_dedup()
     else:
         if not event.is_reply:
             return await facade.reply_message(
@@ -2088,46 +2102,101 @@ async def ladder_cmd(event, args, client):
         ]
         m_obj = getattr(media, "video", None) or getattr(media, "document", None)
         size_bytes = int(getattr(m_obj, "file_size", 0) or 0)
+        file_uid = str(getattr(m_obj, "file_unique_id", "") or "")
 
-    async with facade.queue_lock:
+    from bot.utils.queue_utils import QueueSnapshot, report_cancelled_queue_save
+
+    async with (
+        report_cancelled_queue_save(
+            lambda: facade.reply_message(
+                event, "`Failed to persist ladder job. Queue unchanged.`", quote=True
+            )
+        ),
+        facade.queue_lock,
+    ):
+        if url_token and url_uid:
+            from bot.utils.ytdlp_utils import (
+                collect_existing_dedup_keys,
+                configured_url_dedup_scope,
+                entry_dedup_keys,
+            )
+
+            existing_keys = collect_existing_dedup_keys(
+                queue=queue,
+                queue_meta=facade._bot.queue_meta,
+                history_seen=seen_ids,
+                history_records=hist_records,
+                scope=configured_url_dedup_scope(),
+            )
+            cand_keys = entry_dedup_keys(
+                {"url": clean_url, "webpage_url": clean_url, "file_unique_id": url_uid}
+            )
+            if cand_keys & existing_keys:
+                return await facade.reply_message(
+                    event, "`Duplicate URL: this media is already queued or encoded.`", quote=True
+                )
+        elif not url_token:
+            if qid in queue:
+                return await facade.reply_message(
+                    event, "`This message is already queued.`", quote=True
+                )
+            if file_uid:
+                from bot.utils.history_utils import lookup_seen_unique_id
+                from bot.workers.handlers.queue_enqueue_admission import lookup_active_queue_uid
+
+                existing_qid = lookup_active_queue_uid(
+                    file_uid, queue, facade._bot.queue_meta, facade._active_queue_uids
+                )
+                if existing_qid is not None:
+                    return await facade.reply_message(
+                        event, "`Duplicate media: already in queue.`", quote=True
+                    )
+                if (
+                    getattr(facade._bot, "queue_dedup_scope", "both") != "queue_only"
+                    and lookup_seen_unique_id(file_uid)
+                ):
+                    return await facade.reply_message(
+                        event, "`Duplicate media: already encoded.`", quote=True
+                    )
         if qid in queue:
-            qid = (chat_id, f"{qid[1]}_lad_{facade.secrets.token_hex(2)}")
-        prev_meta = facade.copy.deepcopy(facade._bot.queue_meta.get(qid)) if qid in facade._bot.queue_meta else None
+            return await facade.reply_message(
+                event, "`This job is already queued.`", quote=True
+            )
+
+        before = QueueSnapshot()
         facade._insert_queue_item_with_priority(queue, qid, entry, 1, facade._bot.queue_meta)
         meta = dict(facade._bot.queue_meta.get(qid) or {})
         meta["ladder"] = list(rungs)
         meta["source_chat_id"] = chat_id
         if size_bytes > 0:
             meta["size_bytes"] = size_bytes
+        uid_val = url_uid or file_uid
+        if uid_val:
+            meta["file_unique_id"] = uid_val
         if preset_name:
             meta["preset"] = preset_name
             meta["explicit_fields"] = sorted(set(meta.get("explicit_fields") or ()) | {"preset"})
         facade._bot.queue_meta[qid] = meta
         facade.bump_queue_version()
 
-        def _rollback_ladder() -> None:
-            queue.pop(qid, None)
-            if prev_meta is None:
-                facade._bot.queue_meta.pop(qid, None)
-            else:
-                facade._bot.queue_meta[qid] = prev_meta
-            facade.bump_queue_version()
-
         try:
-            saved = await facade.save2db()
-        except asyncio.CancelledError:
-            _rollback_ladder()
-            raise
+            saved = await before.persist(facade.save2db)
         except Exception as exc:
-            _rollback_ladder()
+            if getattr(exc, "outcome", None) == "unknown":
+                return await facade.reply_message(
+                    event,
+                    "`Ladder job persistence outcome is uncertain; check queue reconciliation before retrying.`",
+                    quote=True,
+                )
             return await facade.reply_message(
                 event, f"`Failed to persist ladder job: {exc}`", quote=True
             )
-        if saved is False:
-            _rollback_ladder()
+        if not saved:
             return await facade.reply_message(
                 event, "`Failed to persist ladder job. Queue unchanged.`", quote=True
             )
+        if uid_val:
+            facade._active_queue_uids[uid_val] = qid
 
     rungs_lbl = ", ".join(f"{h}p" for h in rungs)
     pre_lbl = f" · preset <code>{facade.html_escape(preset_name)}</code>" if preset_name else ""

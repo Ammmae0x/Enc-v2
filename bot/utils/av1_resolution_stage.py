@@ -24,6 +24,33 @@ _SHA256 = re.compile(r"[a-f0-9]{64}", re.ASCII)
 _NUMBER = re.compile(r"-?[0-9]{1,12}", re.ASCII)
 
 
+class RetentionSourceProfileError(ValueError):
+    """An already-rejected original profile, carrying a fixed report label."""
+
+    def __init__(self, reason):
+        self.reason = reason if isinstance(reason, str) and reason in ("aspect_missing", "aspect_not_square") else "profile"
+        super().__init__("Unqualified original retention profile")
+
+
+def _source_profile_rejection(profile, codec, fmt):
+    """Classify only a verified selected-stream geometry's missing aspect proof."""
+    if not isinstance(profile, dict):
+        return "profile"
+    streams = profile.get("video_streams")
+    if not isinstance(streams, list) or len(streams) != 1 or not isinstance(streams[0], dict):
+        return "profile"
+    stream = streams[0]
+    if ((profile.get("width"), profile.get("height"), profile.get("vcodec"), profile.get("pix_fmt"))
+            != (1920, 1080, codec, fmt)
+            or (stream.get("width"), stream.get("height"), stream.get("codec_name"), stream.get("pix_fmt"))
+            != (1920, 1080, codec, fmt)):
+        return "profile"
+    sar = stream.get("sample_aspect_ratio")
+    if sar in (None, "", "N/A", "0:1"):
+        return "aspect_missing"
+    return "aspect_not_square" if sar != "1:1" else "profile"
+
+
 def retention_fps(fps):
     """Only explicitly qualified integer report cadences; no auto selection."""
     if type(fps) is not int or fps not in (24, 25, 30):
@@ -176,7 +203,7 @@ async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETE
     original_profile, original_pts = await _sample_witness(
         source_path, runner, fps, window_offset=start, **({"allow_retention_25": True} if fps == 25 else {}))
     if not _exact_profile(original_profile, (1920, 1080), source_codec, source_fmt):
-        raise ValueError("Unqualified original retention profile")
+        raise RetentionSourceProfileError(_source_profile_rejection(original_profile, source_codec, source_fmt))
     await unchanged()
     # This is an optional >720p full-resolution stage. Retain the existing
     # conservative high-resolution AV1 floor for every FFmpeg allocation.

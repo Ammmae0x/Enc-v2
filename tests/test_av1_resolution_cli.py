@@ -358,3 +358,23 @@ def test_formatter_allows_negative_window_delta_rounded_to_signed_zero():
     r["negative_window_indices"]["vmaf"] = [0]
     r["worst_second_delta"]["vmaf"] = -0.0
     assert "REJECT:" in cli.format_retention_report(r)
+
+
+@pytest.mark.parametrize("reason,detail", [
+    ("aspect_missing", "does not explicitly declare its sample aspect ratio"),
+    ("aspect_not_square", "does not declare square pixels"),
+    ("<private>https://example.com", "Original source profile was not qualified"),
+])
+def test_retention_original_aspect_explanation_is_fixed_and_cleans_up(monkeypatch, reason, detail):
+    from bot.utils.av1_resolution_stage import RetentionSourceProfileError
+
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock())
+    monkeypatch.setattr(preview, "run_av1_resolution_window",
+                        AsyncMock(side_effect=RetentionSourceProfileError(reason)))
+    asyncio.run(cli.run_retention_command(object(), "--offset 16", None, fac))
+    text = fac.edit_message.await_args.args[1]
+    assert detail in text and "Active encoder unchanged" in text
+    assert "PASS:" not in text and "private" not in text and "example.com" not in text
+    dl.clean_download.assert_awaited_once()
+    fac.async_rmtree.assert_awaited_once()

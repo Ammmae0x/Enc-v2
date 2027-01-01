@@ -139,6 +139,10 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
         assert retention_ffv1_10bit_stage is (not actual and source_profile == "hevc10")
         stream = {"width": 1920, "height": 1080, "codec_name": codec if actual else "ffv1",
                   "pix_fmt": fmt, "sample_aspect_ratio": "1:1", "color_space": "bt709"}
+        if actual and fail == "missing_sar":
+            stream.pop("sample_aspect_ratio")
+        if actual and fail == "non_square_sar":
+            stream["sample_aspect_ratio"] = "4:3"
         if fail == "color" and not actual:
             stream["color_space"] = "smpte170m"
         profile = dict(width=1920, height=1080, vcodec=stream["codec_name"],
@@ -407,3 +411,21 @@ def test_native_stage_two_threads_preserve_exact_witness_and_limits(monkeypatch)
     with pytest.raises(RuntimeError, match="witness failed"):
         asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24,
                                             retention_ffv1_10bit_stage=True))
+
+@pytest.mark.parametrize("failure,reason", [
+    ("missing_sar", "aspect_missing"), ("non_square_sar", "aspect_not_square"),
+])
+def test_original_aspect_rejection_never_allocates_stage(monkeypatch, tmp_path, failure, reason):
+    import asyncio
+    from bot.utils.av1_resolution_stage import RetentionSourceProfileError, verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fail=failure)
+
+    async def check():
+        with pytest.raises(RetentionSourceProfileError) as exc:
+            async with verified_retention_stage(source, tmp_path, 16):
+                pytest.fail("unverified aspect yielded")
+        assert exc.value.reason == reason
+    asyncio.run(check())
+    assert calls == [] and not sem.locked()
+    assert list(tmp_path.iterdir()) == [source]

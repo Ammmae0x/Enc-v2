@@ -65,7 +65,7 @@ from bot.utils.os_utils import (
     summarize_log_file,
 )
 from bot.utils.tg_gate import tg_gate
-from bot.utils.ui_utils import expandable_quote, html_escape
+from bot.utils.ui_utils import clamp_html_utf16, expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import (
     get_leech_name,
     get_torrent,
@@ -139,9 +139,29 @@ def _parse_logs_command(args: str) -> tuple[str, int, str]:
     return "help", 0, ""
 
 
+def _log_html_chunks(raw: str) -> list[str]:
+    """Escape whole source characters, never split a Telegram HTML entity."""
+    limit = 3400
+    chunks = []
+    start = used = 0
+    for i, char in enumerate(raw):
+        # html_escape uses quote=False; these are its only substitutions.
+        units = 5 if char == "&" else 4 if char in "<>" else 2 if ord(char) > 0xFFFF else 1
+        if used + units > limit:
+            chunks.append(html_escape(raw[start:i]))
+            start, used = i, 0
+        used += units
+    if start < len(raw):
+        chunks.append(html_escape(raw[start:]))
+    return chunks
+
+
 async def _send_log_chunks(event, title_html: str, body: str) -> None:
     """Send log slices safely split inside `<pre><code>` blocks."""
     raw = (body or "").strip()
+    # Search phrases can be long and expand when escaped. Leave room for
+    # the page counter and the code block within Telegram's message limit.
+    title_html = clamp_html_utf16(title_html, 500)
     if not raw:
         await reply_message(
             event,
@@ -151,28 +171,7 @@ async def _send_log_chunks(event, title_html: str, body: str) -> None:
         )
         return
 
-    chunks: list[str] = []
-    cur: list[str] = []
-    cur_len = 0
-    for line in raw.splitlines():
-        escaped = html_escape(line)
-        segments = (
-            [escaped[i : i + 3400] for i in range(0, len(escaped), 3400)]
-            if len(escaped) > 3400
-            else [escaped]
-        )
-        for seg in segments:
-            step = len(seg) + 1
-            if cur and cur_len + step > 3400:
-                chunks.append("\n".join(cur))
-                cur = [seg]
-                cur_len = step
-            else:
-                cur.append(seg)
-                cur_len += step
-    if cur:
-        chunks.append("\n".join(cur))
-
+    chunks = _log_html_chunks(raw)
     pre_event = event
     total = len(chunks)
     for idx, chunk in enumerate(chunks, 1):

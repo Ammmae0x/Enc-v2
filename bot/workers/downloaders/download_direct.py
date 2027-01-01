@@ -28,7 +28,24 @@ def _valid_content_range(value, start, end, total):
 
 
 class DirectHTTP:
+    def _ensure_not_auth_restricted(self):
+        from bot.utils.source_session_manager import (
+            is_queue_meta_auth_required,
+            source_sessions,
+        )
+
+        job_qid = getattr(self, "queue_id", None)
+        qmeta = facade._bot.queue_meta.get(job_qid) if job_qid is not None else None
+        if (
+            getattr(self, "auth_required_meta", None)
+            or is_queue_meta_auth_required(qmeta)
+            or source_sessions.is_queue_job_restricted(job_qid)
+        ):
+            self.download_error = "authorization_required"
+            raise PermissionError("authorization_required")
+
     async def _download_http_direct(self, dl, e):
+        DirectHTTP._ensure_not_auth_restricted(self)
         from bot.utils.host_circuit_breaker import with_mirrors
         from bot.utils.transfer_watchdog import watch
 
@@ -45,6 +62,7 @@ class DirectHTTP:
 
     async def _fetch_http(self, source, dl, e):
         """SSRF-safe high-speed streaming/ranged HTTP(S) downloader (with keep-alive pool)."""
+        DirectHTTP._ensure_not_auth_restricted(self)
         from types import SimpleNamespace
         from urllib.parse import urljoin, urlsplit
 

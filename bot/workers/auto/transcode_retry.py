@@ -189,11 +189,17 @@ def is_source_access_blocked(record):
     """Block unchanged source replays; never infer site auth from generic Telegram 403."""
     if not isinstance(record, dict):
         return False
+    from bot.utils.source_session_manager import AUTH_FAILURE_CODES, is_queue_meta_auth_required
+
+    if is_queue_meta_auth_required(record.get("queue_meta")):
+        return True
     reason = record.get("reason")
     if _canonical_source_access_reason(reason):
         return True
     if str(record.get("err_type") or "").upper() != "DOWNLOAD":
         return False
+    if str(reason or "").strip().lower() in AUTH_FAILURE_CODES:
+        return True
     try:
         variant = record["job_entry"][2]
         source, backend = variant[4], variant[2][0]
@@ -252,8 +258,14 @@ def _failed_record_is_transient(record, fallback):
     return bool(fallback)
 
 
-def download_retry_scope(reason, dc_id=None, host=None):
+def download_retry_scope(reason, dc_id=None, host=None, *, queue_meta=None):
     """Return the scope for a bounded source retry, or None to park the job."""
+    from bot.utils.source_session_manager import AUTH_FAILURE_CODES, is_queue_meta_auth_required
+
+    if is_queue_meta_auth_required(queue_meta):
+        return None
+    if str(reason or "").strip().lower() in AUTH_FAILURE_CODES:
+        return None
     category = recovery_category(reason)
     if category not in ("transient_network", "cdn_rate_limit", "disk_pressure"):
         return None

@@ -85,6 +85,9 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
     retention_source_settings(source_profile, fps)
     if type(metric_workers) is not int or metric_workers not in (1, 2):
         raise ValueError("Unknown retention metric worker count")
+    # One metric worker deliberately trades throughput for lower memory.
+    # Keep the enclosing 210-second stage deadline and the two-worker limit.
+    metric_timeout = 55 if metric_workers == 1 else 35
     from bot.utils.av1_adaptive_preview import _run_bounded, _sample_witness, _source_identity
     from bot.utils.av1_probe_admission import prepare_av1_optional_probe
     from bot.utils.sample_utils import run_subprocess_exec
@@ -140,7 +143,7 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                 await unchanged()
                 argv = retention_vmaf_argv(stage, path, candidate=is_candidate, secondary=secondary,
                                            metric_workers=metric_workers)
-                await _run_bounded(argv, runner, floor=768, timeout=35, cwd=scratch, strict_stderr=True)
+                await _run_bounded(argv, runner, floor=768, timeout=metric_timeout, cwd=scratch, strict_stderr=True)
                 stats = scratch / retention_stats_name(candidate=is_candidate, secondary=secondary)
                 texts.append(await file_io(read_bounded_scout_stats, stats, limit=MAX_FULL_STATS_BYTES))
                 await unchanged()

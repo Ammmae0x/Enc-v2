@@ -132,6 +132,46 @@ async def update2(client, message):
         )
         if not facade.user_is_owner(sender_id):
             return await facade.try_delete(message)
+        from bot.config import is_railway_environment
+
+        command = getattr(message, "command", None)
+        if isinstance(command, (list, tuple)) and command:
+            args = " ".join(str(part) for part in command[1:]).strip().casefold()
+        else:
+            text = str(getattr(message, "text", "") or "").split(maxsplit=1)
+            args = text[1].strip().casefold() if len(text) == 2 else ""
+        if is_railway_environment():
+            from bot.utils.deployment_revision import runtime_revision
+            from bot.utils.drain_state import drain_message, drain_status, set_drain
+
+            # Railway deploys immutable GitHub builds. Never drain destructively,
+            # clean download files or restart a container to run a no-op updater.
+            if args in ("", "status"):
+                revision = runtime_revision(getattr(facade._bot, "repo_branch", None))
+                status = drain_status()
+                return await message.reply(
+                    f"Railway deployment · Revision: {revision.label or 'Unknown'}\n"
+                    f"Maintenance: {drain_message(status)}\n\n"
+                    "Updates are deployed by Railway, not in-container Git.\n"
+                    "/update prepare — wait for active work and durable queue writes.\n"
+                    "/update cancel — release maintenance only.\n"
+                    "Deploy from Railway only after the bot reports Drained."
+                )
+            if args == "prepare":
+                status = set_drain(True, owner=sender_id)
+                return await message.reply(
+                    f"{drain_message(status)}\n"
+                    "Wait for Drained before deploying from Railway. "
+                    "No restart or deployment has been triggered."
+                )
+            if args == "cancel":
+                status = set_drain(False, owner=sender_id)
+                return await message.reply(
+                    f"{drain_message(status)} Other pause reasons are unchanged."
+                )
+            return await message.reply("Usage: /update [status|prepare|cancel]")
+        if args:
+            return await message.reply("Usage on a local installation: /update")
         upt_mess = "Updating…"
         reply = await message.reply(f"`{upt_mess}`")
         await facade.enquoter(upt_mess, reply)

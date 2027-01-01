@@ -29,6 +29,8 @@ With Docker, restarting the same container is not the same as replacing it. Befo
 4. Choose [upload destinations](configuration.md#upload-destinations). Telegram is the default. Add `TURBO_API_KEY` when you select `turbo`.
 5. Decide where persistent state lives before deploying. An ephemeral working directory can lose SQLite, remembered browser sessions, settings, and queued work on redeploy.
 
+**Safe Telegram update workflow:** `/update` or `/update status` is read-only and shows the deployed revision and maintenance state. `/update prepare` arms the existing maintenance drain; the worker waits for active stages and pending durable state writes before reporting `Drained`. Only then deploy the desired GitHub revision through Railway. `/update cancel` releases maintenance without removing unrelated pause reasons. These commands never restart or redeploy the container themselves.
+
 MongoDB persists the queue when `DATABASE_URL` is configured. It does not make the container’s media workspace or local settings files persistent. Keep those on a writable volume when they need to survive; see [backup and recovery](configuration.md#recovery).
 
 With the dashboard enabled, use `/healthz` for the service health check. If the dashboard is disabled, do not configure a health check against that port.

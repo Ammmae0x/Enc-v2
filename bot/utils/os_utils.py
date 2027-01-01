@@ -335,6 +335,11 @@ def _exec_bot_process(*extra_args: str) -> None:
 
 
 async def updater(msg=None):
+    from bot.config import is_railway_environment
+
+    if is_railway_environment():
+        LOGS.info("[update] Runtime self-update skipped on Railway; process unchanged.")
+        return False
     args = ()
     try:
         from bot.utils.bot_utils import safe_read_text

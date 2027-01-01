@@ -61,6 +61,75 @@ def _find_queue_worker_tasks() -> list[asyncio.Task]:
     return tasks
 
 
+_QUEUE_HEALTH_INTERVAL = 10.0
+_QUEUE_RESTART_COOLDOWN = 300.0
+
+
+def _queue_worker_health_tick(state: dict, now: float) -> str:
+    """Re-arm an unexpectedly stopped scheduler only at an idle, durable boundary."""
+    global _queue_worker_task
+    if _terminating or getattr(_bot, "shutting_down", False) or not _bot.started:
+        return "inactive"
+    if _find_queue_worker_tasks():
+        state["missing_since"] = None
+        return "healthy"
+
+    # Require two observations; a cancelled worker may still be unwinding.
+    if state.get("missing_since") is None:
+        state["missing_since"] = now
+        LOGS.warning("[queue_health] Queue worker missing; checking a safe recovery boundary.")
+        return "observing"
+    if now - state["missing_since"] < _QUEUE_HEALTH_INTERVAL:
+        return "observing"
+    if now < state.get("next_restart", 0.0):
+        return "cooldown"
+
+    from bot import batch_lock, config_lock
+    from bot.utils.db_utils import queue_write_pending, unhydrated_queue_stores
+    from bot.workers.auto import job_control
+    from bot.workers.auto.pipeline import upload_pipeline
+
+    # An explicit pause/drain or an unresolved database write is not a dead
+    # queue. Never start a second worker while another stage owns media.
+    if (
+        getattr(_bot, "paused", ())
+        or getattr(_bot, "draining", False)
+        or getattr(_bot, "pause_after_current", False)
+        or getattr(_bot, "abtest_active", False)
+        or job_control.active is not None
+        or job_control.delivery_qids()
+        or upload_pipeline.is_active
+        or queue_lock.locked()
+        or batch_lock.locked()
+        or config_lock.locked()
+        or queue_write_pending()
+        or unhydrated_queue_stores()
+    ):
+        return "blocked"
+
+    # All checks and task creation are synchronous on the same event loop.
+    # The supervisor never writes queue data or restarts the container.
+    state["next_restart"] = now + _QUEUE_RESTART_COOLDOWN
+    state["missing_since"] = None
+    _queue_worker_task = track_background_task(something(), name="queue_worker")
+    LOGS.warning("[queue_health] Re-armed idle queue worker; existing queue and checkpoints retained.")
+    return "rearmed"
+
+
+async def supervise_queue_worker():
+    """Lightweight in-process liveness check, independent of job duration."""
+    state = {"missing_since": None, "next_restart": 0.0}
+    loop = asyncio.get_running_loop()
+    while not _terminating and not getattr(_bot, "shutting_down", False):
+        await asyncio.sleep(_QUEUE_HEALTH_INTERVAL)
+        try:
+            _queue_worker_health_tick(state, loop.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGS.warning("[queue_health] Liveness check failed (%s)", type(exc).__name__)
+
+
 async def onrestart():
     try:
         if sys.argv[1] == "restart":
@@ -806,3 +875,4 @@ async def on_startup():
         raise RuntimeError("Queue worker stopped during startup")
     if not _bot.shutting_down:
         _bot.started = True
+        track_background_task(supervise_queue_worker(), name="queue_worker_health")

@@ -4,7 +4,7 @@ import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar } 
 import { closeSSE, go, updateChrome } from "../router.js";
 import { LIVE, S } from "../store.js";
 import { $, btn, el, fmtDur, fmtNum, studio } from "../ui.js";
-import { nsfwScanLabel, updatePreflightIdle } from "./overview.js";
+import { nsfwScanLabel, updatePreflightIdle, measuredProgress, activeJobSizeLabel } from "./overview.js";
 import { compareFrames } from "./studio_compare.js";
 
 const clearLiveTimer = () => {
@@ -491,16 +491,15 @@ function updateLive(ov) {
   e.scanBadge.textContent = scan.text;
   e.scanBadge.className = "pill " + scan.style;
  }
- const pctNum = job.progress_pct != null && Number.isFinite(Number(job.progress_pct))
-  ? Math.max(0, Math.min(100, Number(job.progress_pct)))
-  : null;
- e.pctVal.textContent = pctNum != null ? `${pctNum.toFixed(1)}%` : "—";
+ const pctNum = measuredProgress(job.progress_pct);
+ const estimated = Boolean(job.progress_estimated);
+ e.pctVal.textContent = pctNum != null ? `${estimated ? "≈" : ""}${pctNum.toFixed(1)}%` : "—";
  const procStr = job.processed_seconds != null ? fmtDur(job.processed_seconds) : "—";
  const durStr = job.duration_seconds != null ? fmtDur(job.duration_seconds) : "—";
  e.videoTs.textContent = `${procStr} / ${durStr}`;
  e.pbar.setAttribute("aria-valuenow", String(pctNum ?? 0));
  e.pbarFill.setAttribute("width", (pctNum ?? 0).toFixed(1));
- e.pbarFill.setAttribute("class", !LIVE.paused ? "pbar-fill active" : "pbar-fill");
+ e.pbarFill.setAttribute("class", pctNum !== null && !LIVE.paused ? "pbar-fill active" : "pbar-fill");
 
  e.fps.textContent = job.fps != null ? fmtNum(job.fps, "", 1) : "—";
  e.speed.textContent = job.speed || "—";
@@ -512,15 +511,15 @@ function updateLive(ov) {
   e.quickEta.textContent = e.eta.textContent;
  }
  paintConfirmedProgress("live:encode", progressIdentity(job), pctNum, !LIVE.paused,
-  e.pbar, [e.pctVal, e.quickPct], e.pbarFill);
- if (pctNum == null) e.pbar.removeAttribute("aria-valuenow");
- e.elapsedVal.textContent = fmtDur(job.elapsed_seconds);
- if (job.input_mb) {
-  e.sizeVal.textContent = `${fmtNum(job.input_mb, " MiB", 1)} → ${fmtNum(job.est_output_mb, " MiB est.", 1)}`;
-  e.sizeRow.hidden = false;
- } else {
-  e.sizeRow.hidden = true;
+  e.pbar, [e.pctVal, e.quickPct], e.pbarFill, estimated);
+ if (pctNum == null) {
+  e.pbar.removeAttribute("aria-valuenow");
+  e.pbar.removeAttribute("aria-valuetext");
  }
+ e.elapsedVal.textContent = fmtDur(job.elapsed_seconds);
+ const sizeLabel = activeJobSizeLabel(job);
+ e.sizeVal.textContent = sizeLabel || "";
+ e.sizeRow.hidden = sizeLabel === null;
 
  const jobChanged = !wasActive || prevJobId !== LIVE.jobId || prevPreviewId !== LIVE.previewId;
  if (jobChanged) {

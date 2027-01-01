@@ -944,5 +944,334 @@
       "cleanup": true
     }
   ],
-  "cadence_scope": "25fps third trial used offline explicit cadence adaptation (100-frame windows, 300 total) preserving all strict checks; no production eligibility change."
+  "cadence_scope": "25fps third trial used offline explicit cadence adaptation (100-frame windows, 300 total) preserving all strict checks; no production eligibility change.",
+  "offset_witness": {
+    "source_witness": "49e5cf0433e0e1ae30ecf6c397cdaea58db2e66d5e0c0009d4934ba0931ed4b4",
+    "results": [
+      {
+        "offset": 0,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54656,
+            "seconds": 0.728
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 153336,
+            "seconds": 2.5
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 38036,
+            "seconds": 2.333
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 110620,
+            "seconds": 1.905
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 87228,
+            "seconds": 2.231
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 1,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54196,
+            "seconds": 0.578
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 153396,
+            "seconds": 2.7
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 37736,
+            "seconds": 2.229
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 110368,
+            "seconds": 2.47
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 75812,
+            "seconds": 2.675
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 3,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54424,
+            "seconds": 1.009
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 153956,
+            "seconds": 2.977
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 37840,
+            "seconds": 3.284
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 109812,
+            "seconds": 2.29
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 86720,
+            "seconds": 3.809
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 4,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54476,
+            "seconds": 0.483
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 154788,
+            "seconds": 3.224
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 37952,
+            "seconds": 2.285
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 110120,
+            "seconds": 2.999
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 78308,
+            "seconds": 3.211
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 5,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54380,
+            "seconds": 0.725
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 153704,
+            "seconds": 2.26
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 37788,
+            "seconds": 2.432
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 110012,
+            "seconds": 2.059
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 78276,
+            "seconds": 2.626
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 7,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54572,
+            "seconds": 0.838
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 153452,
+            "seconds": 3.016
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 37736,
+            "seconds": 2.184
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 109996,
+            "seconds": 3.294
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 92928,
+            "seconds": 2.839
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 8,
+        "status": "passed",
+        "frames": 100,
+        "exact_full_source_slice": true,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54316,
+            "seconds": 0.775
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 155100,
+            "seconds": 2.507
+          },
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 38184,
+            "seconds": 2.02
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 110184,
+            "seconds": 2.663
+          },
+          {
+            "tool": "ffmpeg",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 768,
+            "max_rss_kib": 80968,
+            "seconds": 2.529
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "offset": 9,
+        "status": "expected_reject",
+        "error": "RuntimeError: Adaptive AV1 preview sample witness failed",
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "role": "stage_or_probe",
+            "floor_mib_requested": 320,
+            "max_rss_kib": 54312,
+            "seconds": 0.515
+          }
+        ],
+        "cleanup": true
+      }
+    ],
+    "scope": "lab-only 25fps exact integer cadence, direct ffprobe seek + stage/hash equality; no encode quality or production eligibility claim"
+  }
 }

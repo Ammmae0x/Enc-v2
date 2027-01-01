@@ -113,9 +113,9 @@ def is_queue_meta_auth_required(meta: Any) -> bool:
     """Return True if queue metadata carries any non-secret source-auth marker."""
     if not isinstance(meta, dict):
         return False
-    if meta.get(AUTH_REQUIRED_META_KEY) is True:
-        return True
-    return any(key in meta and meta[key] not in (None, False, "") for key in AUTH_META_KEYS)
+    # The marker namespace is written only for an authorized replay. A partial
+    # or malformed marker after restore must not silently select public mode.
+    return any(key in meta for key in AUTH_META_KEYS)
 
 
 def strip_forbidden_auth_meta_keys(meta: dict[str, Any]) -> dict[str, Any]:

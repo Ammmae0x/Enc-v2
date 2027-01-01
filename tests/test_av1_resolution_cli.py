@@ -65,7 +65,9 @@ def _report(status="full_sample_passed", profile="q43.75", workers=2, fps=30, re
                 reference_profile=reference, reference_crf=crf, reference_lookahead=lookahead,
                 reference_filter_threads=filters,
                 reference_bytes=485559, candidate_bytes=366577,
-                sample_offset=16, mean_delta={"vmaf": 5.59374725, "vmaf_v1": 4.15478629},
+                sample_offset=16,
+                mean_delta={**dict.fromkeys(metrics, 0.0), "vmaf": 5.59374725, "vmaf_v1": 4.15478629},
+                worst_second_delta=dict.fromkeys(metrics, 0.0),
                 weak_frames=1 if rejected else 0,
                 secondary_vmaf={"model": "vmaf_v1.0.16_3d0h", "weak_frames": 0},
                 negative_second_windows={k: 0 for k in metrics},
@@ -337,3 +339,22 @@ def test_formatter_reject_status_must_also_match_evidence():
 def test_formatter_clean_pass_has_no_rejected_gate_line():
     text = cli.format_retention_report(_report())
     assert "PASS:" in text and "Rejected gates:" not in text
+
+
+@pytest.mark.parametrize("field,metric,value", [
+    ("mean_delta", "float_ssim", -0.001), ("worst_second_delta", "vmaf", -0.001),
+    ("mean_delta", "psnr_y", float("nan")), ("worst_second_delta", "psnr_cb", float("inf")),
+])
+def test_formatter_rejects_invalid_or_contradictory_metric_signs(field, metric, value):
+    r = _report()
+    r[field][metric] = value
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+def test_formatter_allows_negative_window_delta_rounded_to_signed_zero():
+    r = _report(status="rejected")
+    r["negative_second_windows"]["vmaf"] = 1
+    r["negative_window_indices"]["vmaf"] = [0]
+    r["worst_second_delta"]["vmaf"] = -0.0
+    assert "REJECT:" in cli.format_retention_report(r)

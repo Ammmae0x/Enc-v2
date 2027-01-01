@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlsplit
 
+from bot.utils.download_errors import ReportedSourceAccessFailure
 from bot.utils.os_utils import sanitize_filename
 
 from . import download as facade
@@ -208,5 +209,9 @@ class YtDlp:
             self.download_error = self.download_error or str(err) or "Download error"
             await self.clean_download()
             self.un_register()
-            await facade.logger(err)
+            # The worker already emitted an actionable, redacted error for
+            # this exact typed access denial. Retain failure/cleanup semantics
+            # without duplicating it as a traceback. Unrecognized errors log.
+            if not isinstance(err, ReportedSourceAccessFailure):
+                await facade.logger(err)
             return None

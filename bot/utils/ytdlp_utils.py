@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 from bot import LOGS
 from bot.config import _bot, conf
 from bot.utils import media_registry
+from bot.utils.download_errors import REPORTED_SOURCE_ACCESS_CATEGORIES, ReportedSourceAccessFailure
 from bot.utils.file_io import temporary_directory
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
@@ -588,6 +589,24 @@ def _log_worker_failure(
         code = "unknown"
     LOGS.error("[ytdlp] %s worker failed rc=%s code=%s category=%s", operation, rc, code, classified["category"])
     return classified
+
+
+def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) -> RuntimeError:
+    """Carry a logged source-access denial without losing status/retry headers."""
+    error_type = (
+        ReportedSourceAccessFailure
+        if classified["category"] in REPORTED_SOURCE_ACCESS_CATEGORIES
+        else RuntimeError
+    )
+    error = error_type(
+        classified["summary"] if classified["category"] != "failed"
+        else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
+    )
+    error.status = error_box.get("http_status")
+    ra_hdr = error_box.get("retry_after")
+    if ra_hdr not in (None, ""):
+        error.headers = {"Retry-After": str(ra_hdr)}
+    return error
 
 
 async def _authorize(
@@ -1367,15 +1386,7 @@ async def download(
                         )
                         if auth_mode:
                             raise RuntimeError(classified["category"])
-                        error = RuntimeError(
-                            classified["summary"] if classified["category"] != "failed"
-                            else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
-                        )
-                        error.status = error_box.get("http_status")
-                        ra_hdr = error_box.get("retry_after")
-                        if ra_hdr not in (None, ""):
-                            error.headers = {"Retry-After": str(ra_hdr)}
-                        raise error
+                        raise _public_worker_error(classified, error_box)
                 await _guard(folder, reserve)
                 folder_path = Path(folder)
                 files = list(result_box.get("files") or ())

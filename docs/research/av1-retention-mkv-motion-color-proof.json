@@ -1,0 +1,165 @@
+{
+  "q40": {
+    "status": "rejected",
+    "weak_frames": 0,
+    "worst_second_delta": {
+      "vmaf": 4.774176066666667,
+      "float_ssim": 0.0004873333333333333,
+      "psnr_y": 1.8535919333333333,
+      "psnr_cb": 1.8325333333333333,
+      "psnr_cr": 1.9154545666666667,
+      "vmaf_v1": 3.2311816
+    },
+    "mean_delta": {
+      "vmaf": 5.129053908333334,
+      "float_ssim": 0.0005216833333333334,
+      "psnr_y": 1.88562735,
+      "psnr_cb": 1.8926901833333334,
+      "psnr_cr": 1.9788771916666668,
+      "vmaf_v1": 3.507055333333333
+    },
+    "negative_second_windows": {
+      "vmaf": 0,
+      "float_ssim": 0,
+      "psnr_y": 0,
+      "psnr_cb": 0,
+      "psnr_cr": 0,
+      "vmaf_v1": 0
+    },
+    "weak_frame_examples": [],
+    "negative_window_indices": {
+      "vmaf": [],
+      "float_ssim": [],
+      "psnr_y": [],
+      "psnr_cb": [],
+      "psnr_cr": [],
+      "vmaf_v1": []
+    },
+    "secondary_vmaf": {
+      "model": "vmaf_v1.0.16_3d0h",
+      "weak_frames": 0,
+      "weak_frame_examples": []
+    },
+    "five_metric_status": "full_sample_passed",
+    "banding": {
+      "status": "rejected",
+      "mean_delta": -0.132572325,
+      "worst_second_delta": 0.0080829,
+      "positive_window_indices": [
+        3
+      ],
+      "no_reference_mean_delta": -0.159921475
+    },
+    "display_shape": [
+      1920,
+      1080
+    ],
+    "reference_shape": [
+      1280,
+      720
+    ],
+    "candidate_shape": [
+      1600,
+      900
+    ],
+    "size_status": "rejected",
+    "quality_status": "rejected",
+    "candidate": "q40",
+    "reference_bytes": 756890,
+    "candidate_bytes": 818264,
+    "reference_packet_bytes": 752954,
+    "candidate_packet_bytes": 816855,
+    "packets_pass": false,
+    "source_sha": "e01f1603cfff724fee5f867dff4dea17abcdd4bde391913b28f4438b8a497240",
+    "stage_sha": "4f0348d9734dd30873889f46a6280cb2899362e7ebaed75274b3a24dd14b5ee7",
+    "source_witness_sha": "88183b7047ac42856b82e972a909b4f195f03915018183bb4a7552745e06fd4b",
+    "source_profile": "controlled silent testsrc2 H264 1080p30 exact BT709; same output MKV recipe; offline guard not production"
+  },
+  "q43.75": {
+    "status": "rejected",
+    "weak_frames": 0,
+    "worst_second_delta": {
+      "vmaf": 2.5656928333333333,
+      "float_ssim": -0.00009296666666666667,
+      "psnr_y": 1.0330899333333334,
+      "psnr_cb": 1.4041973333333333,
+      "psnr_cr": 1.3096157666666666,
+      "vmaf_v1": 1.4450413
+    },
+    "mean_delta": {
+      "vmaf": 2.881707216666667,
+      "float_ssim": -0.00006335833333333333,
+      "psnr_y": 1.0883647416666666,
+      "psnr_cb": 1.5025575833333333,
+      "psnr_cr": 1.3767246916666667,
+      "vmaf_v1": 1.7286570833333332
+    },
+    "negative_second_windows": {
+      "vmaf": 0,
+      "float_ssim": 4,
+      "psnr_y": 0,
+      "psnr_cb": 0,
+      "psnr_cr": 0,
+      "vmaf_v1": 0
+    },
+    "weak_frame_examples": [],
+    "negative_window_indices": {
+      "vmaf": [],
+      "float_ssim": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "psnr_y": [],
+      "psnr_cb": [],
+      "psnr_cr": [],
+      "vmaf_v1": []
+    },
+    "secondary_vmaf": {
+      "model": "vmaf_v1.0.16_3d0h",
+      "weak_frames": 1,
+      "weak_frame_examples": [
+        {
+          "frame": 0,
+          "delta": -2.044109
+        }
+      ]
+    },
+    "five_metric_status": "rejected",
+    "banding": {
+      "status": "rejected",
+      "mean_delta": -0.015345241666666667,
+      "worst_second_delta": 0.1327348,
+      "positive_window_indices": [
+        0,
+        3
+      ],
+      "no_reference_mean_delta": -0.015509975
+    },
+    "display_shape": [
+      1920,
+      1080
+    ],
+    "reference_shape": [
+      1280,
+      720
+    ],
+    "candidate_shape": [
+      1600,
+      900
+    ],
+    "size_status": "passed",
+    "quality_status": "rejected",
+    "candidate": "q43.75",
+    "reference_bytes": 756890,
+    "candidate_bytes": 401288,
+    "reference_packet_bytes": 752954,
+    "candidate_packet_bytes": 399887,
+    "packets_pass": true,
+    "source_sha": "e01f1603cfff724fee5f867dff4dea17abcdd4bde391913b28f4438b8a497240",
+    "stage_sha": "4f0348d9734dd30873889f46a6280cb2899362e7ebaed75274b3a24dd14b5ee7",
+    "source_witness_sha": "88183b7047ac42856b82e972a909b4f195f03915018183bb4a7552745e06fd4b",
+    "source_profile": "controlled silent testsrc2 H264 1080p30 exact BT709; same output MKV recipe; offline guard not production"
+  }
+}

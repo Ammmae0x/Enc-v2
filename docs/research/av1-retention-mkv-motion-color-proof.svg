@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="550" viewBox="0 0 1020 550" role="img" aria-labelledby="t d">
+<title id="t">Measured AV1 900p controlled motion holdout</title>
+<desc id="d">Q40 is larger than x265 and has a positive local banding window. Q43.75 is 46.98 percent smaller but loses SSIM in four windows, has one weak VMAF v1 frame, and two positive banding windows. Both rejected.</desc>
+<rect width="1020" height="550" rx="18" fill="#101a2b"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#eaf0fc">
+<text x="35" y="46" font-size="28" font-weight="700">Resolution retention: controlled motion holdout</text>
+<text x="35" y="73" font-size="15" fill="#acbdd6">Synthetic silent testsrc2 · 4 s / 120 frames · native 1080p30 BT.709 · offline</text>
+<rect x="35" y="98" width="950" height="158" rx="12" fill="#1b2940"/>
+<text x="55" y="126" font-size="16" font-weight="700">Actual MKV file bytes</text>
+<text x="55" y="157" font-size="14">x265 Q26 · 720p</text><rect x="235" y="145" width="525" height="16" rx="5" fill="#8b9fb8"/><text x="774" y="157" font-size="14">756,890</text>
+<text x="55" y="188" font-size="14">AV1 Q40 · 900p</text><rect x="235" y="176" width="568" height="16" rx="5" fill="#ed8d75"/><text x="814" y="188" font-size="14">818,264 (+8.1%)</text>
+<text x="55" y="219" font-size="14">AV1 Q43.75 · 900p</text><rect x="235" y="207" width="278" height="16" rx="5" fill="#69d1b0"/><text x="526" y="219" font-size="14">401,288 (−47.0%)</text>
+<rect x="35" y="275" width="465" height="210" rx="12" fill="#1b2940" stroke="#e38a78"/>
+<rect x="520" y="275" width="465" height="210" rx="12" fill="#1b2940" stroke="#e38a78"/>
+<text x="55" y="308" font-size="18" font-weight="700">Q40</text><text x="398" y="308" font-size="15" font-weight="700" fill="#ffb19f">REJECT</text>
+<text x="540" y="308" font-size="18" font-weight="700">Q43.75</text><text x="883" y="308" font-size="15" font-weight="700" fill="#ffb19f">REJECT</text>
+<text x="55" y="338" font-size="15" fill="#96e4be">Mean VMAF v0 / v1: +5.129 / +3.507</text>
+<text x="540" y="338" font-size="15" fill="#96e4be">Mean VMAF v0 / v1: +2.882 / +1.729</text>
+<text x="55" y="366" font-size="14">Video payload +8.487% · size failed</text>
+<text x="540" y="366" font-size="14">Video payload −46.891% · size passed</text>
+<text x="55" y="394" font-size="14">0 weak frames · 0 negative spatial windows</text>
+<text x="540" y="394" font-size="14" fill="#ffb19f">1 weak v1 frame · negative SSIM all 4 windows</text>
+<text x="55" y="422" font-size="14" fill="#ffb19f">FR CAMBI worst window +0.0080829</text>
+<text x="540" y="422" font-size="14" fill="#ffb19f">FR CAMBI worst window +0.1327348</text>
+<text x="55" y="454" font-size="13" fill="#acbdd6">Fail despite better mean VMAF and CAMBI</text>
+<text x="540" y="454" font-size="13" fill="#acbdd6">Fail despite strong compression and mean VMAF</text>
+<text x="35" y="518" font-size="15" fill="#acbdd6">Strict local evidence overrides global means. No whole-video claim, production preset change or Railway memory claim.</text>
+</g></svg>

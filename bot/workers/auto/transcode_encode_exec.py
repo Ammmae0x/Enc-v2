@@ -37,28 +37,60 @@ def _preserve_generated_or_uploaded_subtitle(ctx):
     )
 
 
-def _size_guard_preserves_transformations(ctx):
+def _size_guard_preserves_transformations(ctx, cmd=None):
+    """Do not replace output when source substitution would undo requested edits."""
     from bot.workers.encoders.encode import _cmd_tokens
 
     decisions = ctx.decisions or {}
-    return bool(
-        decisions.get("command_trim")
-        or {"-ss", "-t", "-to"}.intersection(_cmd_tokens(getattr(ctx, "nani", "") or ""))
-        or
-        _preserve_generated_or_uploaded_subtitle(ctx)
-        or ctx.decisions.get("container_fastpath")
-        or ctx.policies.get("metadata_strip_spam_tags")
-        or ctx.policies.get("auto_generate_chapters_min_duration")
-        or studio_output_policy(ctx.policies)
-        or decisions.get("trim") or decisions.get("source_offset")
-        or any(getattr(ctx, key, None) for key in ("hardsub_note", "loudnorm_note", "mux_args"))
-        or any((ctx._qmeta_job or {}).get(key) for key in ("hardsub", "norm"))
-        or ((decisions.get("studio_plan") or {}).get("audio_filters"))
-        # Trim details are not always serialized with a resumed artifact.
-        or ctx.policies.get("auto_edge_trim")
-        or ctx.policies.get("studio_dialogue_boost_downmix")
-        or ctx.policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+    policies = ctx.policies
+    job = ctx._qmeta_job or {}
+    tokens = _cmd_tokens(cmd if cmd is not None else (getattr(ctx, "nani", "") or ""))
+    edit_flags = {"-ss", "-t", "-to", "-an", "-sn", "-vn", "-dn", "-af", "-filter", "-filter_complex"}
+    command_edits = any(
+        token.partition("=")[0].partition(":")[0].lower() in edit_flags
+        for token in tokens
     )
+    return bool(
+        getattr(getattr(ctx, "resume", None), "delivered", None)
+        or decisions.get("command_trim")
+        or command_edits
+        or _preserve_generated_or_uploaded_subtitle(ctx)
+        or decisions.get("container_fastpath")
+        or decisions.get("source_substitution_blocked")
+        or any(decisions.get(key) for key in ("trim", "source_offset", "strip_audio", "audio_selected"))
+        or any(getattr(ctx, key, None) for key in (
+            "hardsub_note", "loudnorm_note", "mux_args", "watermark_note", "hdr_note",
+            "autocrop_note", "track_policy_note", "visual_restore_note", "smart_audio_note",
+        ))
+        or any(job.get(key) for key in ("hardsub", "norm", "watermark", "map_args", "autocrop"))
+        or any(key in job and job[key] is not None for key in ("audio_map", "sub_map"))
+        or any((decisions.get("studio_plan") or {}).get(key) for key in ("audio_filters", "video_filters"))
+        or studio_output_policy(policies)
+        or any(policies.get(key) for key in (
+            "metadata_strip_spam_tags", "auto_generate_chapters_min_duration", "auto_edge_trim",
+            "studio_auto_chapters", "studio_track_hygiene", "studio_dialogue_boost_downmix",
+            "preferred_audio_languages", "preferred_subtitle_languages", "preferred_default_subtitle",
+            "audio_lang_filter", "subtitle_lang_filter", "workflow_engine_enabled",
+        ))
+        or policies.get("studio_loudness_profile", "passthrough") != "passthrough"
+        or policies.get("studio_auto_sub_mode", "off") in ("soft", "hard")
+        or policies.get("studio_hdr_tonemap_mode", "off") in ("auto", "hable", "mobius")
+        or policies.get("studio_denoise_preset", "off") in ("light", "medium")
+    )
+
+
+def _configured_size_guard_policy(policies):
+    policy = policies.get("size_guard_policy", "legacy")
+    if policy == "legacy":
+        return getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
+    return policy
+
+
+def _size_guard_policy(ctx, cmd=None):
+    policy = _configured_size_guard_policy(ctx.policies)
+    if policy in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx, cmd):
+        return "warn"
+    return policy
 
 
 async def execute_attempts(ctx, cmd):
@@ -1470,9 +1502,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     _acrf_max_ratio = float(
                         getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
                     )
-                    _acrf_lop = getattr(
-                        tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn")
-                    )
+                    _acrf_lop = _size_guard_policy(ctx, cmd)
+                    if uploaded or _is_ladder_job:
+                        _acrf_lop = "warn" if _acrf_lop == "upload_original" else _acrf_lop
                     tc.LOGS.info("[preflight] Adaptive CRF analysis started")
                     _acrf_res = await evaluate_adaptive_crf(
                         ctx.dl,
@@ -1486,7 +1518,11 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         meta=ctx._src_meta,
                         target_bytes=_target_sz,
                     )
-                    if not _is_ladder_job and not uploaded and _acrf_res.get("action") == "skip_original" and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                    if (
+                        _acrf_lop == "upload_original" and not _is_ladder_job and not uploaded
+                        and _acrf_res.get("action") == "skip_original" and ctx.dl
+                        and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)
+                    ):
                         _skip_encode = True
                         ctx.out = ctx.dl
                         ctx.file_name = tc.path_split(ctx.out)[1]
@@ -1875,6 +1911,10 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     if admitted_cmd is None:
                         return
                     cmd, stdout, stderr = await execute_attempts(ctx, admitted_cmd)
+            # Bind a conservative negative substitution decision to the actual
+            # executed command, including hardware/container fallback.
+            if _size_guard_preserves_transformations(ctx, cmd):
+                ctx.decisions["source_substitution_blocked"] = True
             from bot.utils.target_size import _extract_numeric_crf
 
             if getattr(ctx.encode, "oom_codec_changed", False) is True:
@@ -2359,11 +2399,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         if not ctx.size_guard_note:
             ctx.size_guard_note = "♻️ Kept original (resumed)"
     else:
-        _sg_pol = ctx.policies.get("size_guard_policy", "legacy")
-        if _sg_pol == "legacy":
-            _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
-        if _sg_pol in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx):
-            _sg_pol = "warn"
+        _sg_pol = _size_guard_policy(ctx)
         _sg_res = await tc.asyncio.to_thread(
             tc.evaluate_larger_output_policy,
             _sg_in_b,

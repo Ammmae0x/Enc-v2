@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 495" width="920" height="495">
+ <rect width="920" height="495" rx="18" fill="#0f172a"/>
+ <g font-family="system-ui, sans-serif" fill="#f1f5f9">
+  <text x="38" y="45" font-size="25" font-weight="700">Original-pixel stage: bounded and independently checked</text>
+  <text x="38" y="72" font-size="14" fill="#a9bad1">Measured neutral 1080p30 • four seconds • local FFmpeg 8.1.3, not Railway</text>
+  <g fill="#1e293b">
+   <rect x="38" y="97" width="261" height="105" rx="12"/>
+   <rect x="330" y="97" width="261" height="105" rx="12"/>
+   <rect x="621" y="97" width="261" height="105" rx="12"/>
+  </g>
+  <text x="57" y="123" font-size="15" fill="#b8c7d9">Original 1080p H.264</text>
+  <text x="57" y="152" font-size="21" font-weight="700">120 frames</text>
+  <text x="57" y="177" font-size="14" fill="#86efac">SHA-256 and decoded PTS</text>
+  <path d="M304 149h18m-8-8 8 8-8 8" fill="none" stroke="#8fa5c0" stroke-width="2"/>
+  <text x="350" y="123" font-size="15" fill="#b8c7d9">Lossless FFV1 stage</text>
+  <text x="350" y="152" font-size="21" font-weight="700">34.70 MiB</text>
+  <text x="350" y="177" font-size="14" fill="#86efac">No resize or filter • cap 160 MiB</text>
+  <path d="M595 149h18m-8-8 8 8-8 8" fill="none" stroke="#8fa5c0" stroke-width="2"/>
+  <text x="640" y="123" font-size="15" fill="#b8c7d9">Independent stage decode</text>
+  <text x="640" y="152" font-size="21" font-weight="700">120 / 120</text>
+  <text x="640" y="177" font-size="14" fill="#86efac">Exact pixels and PTS matched</text>
+  <text x="38" y="241" font-size="17" font-weight="650">Measured subprocess footprint</text>
+  <text x="38" y="273" font-size="14" fill="#b8c7d9">Stage size</text>
+  <rect x="195" y="258" width="491" height="19" rx="5" fill="#334155"/>
+  <rect x="195" y="258" width="106.5" height="19" rx="5" fill="#34d399"/>
+  <text x="700" y="273" font-size="14">34.70 / 160 MiB</text>
+  <text x="38" y="309" font-size="14" fill="#b8c7d9">Hash file, each</text>
+  <rect x="195" y="294" width="491" height="19" rx="5" fill="#334155"/>
+  <rect x="195" y="294" width="204.7" height="19" rx="5" fill="#60a5fa"/>
+  <text x="700" y="309" font-size="14">13.34 / 32 KiB</text>
+  <rect x="38" y="336" width="844" height="70" rx="11" fill="#332b21" stroke="#fbbf24" stroke-width="1"/>
+  <text x="58" y="362" font-size="16" font-weight="650" fill="#fbbf24">Negative control verified: extra frame cannot be hidden</text>
+  <text x="58" y="388" font-size="14">121 actual decoded hash rows → rejected (exact 120 required)</text>
+  <text x="38" y="443" font-size="14" fill="#a9bad1">36 strict tests • 768 MiB FFmpeg floor requested • real context cleaned scratch and released slot</text>
+  <text x="38" y="470" font-size="13" fill="#a9bad1">Report-only primitive. Not production activation or a Railway memory measurement.</text>
+ </g>
+</svg>

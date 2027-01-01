@@ -1,7 +1,10 @@
 """Source result links are tied to the immutable queue job and never expose access data."""
+from types import MappingProxyType
+
 import pytest
 
 from bot.utils.result_source_link import result_source_url, safe_public_result_url
+from bot.utils.source_session_manager import AUTH_META_KEYS, is_queue_meta_auth_required
 from bot.workers.auto.pipeline_context import UploadJobContext, _utf16_len, build_encode_stats_html
 
 
@@ -71,3 +74,28 @@ def test_overlap_snapshot_uses_its_own_intake_even_after_original_queue_changes(
     row[2] = ("", "", ("yt-dlp", "None"), None, (True, "https://example.com/two"))
     metadata["yt_url"] = "https://example.com/watch?v=two"
     assert result_source_url(ctx.job_val, ctx.meta) == "https://example.com/watch?v=one"
+
+
+@pytest.mark.parametrize("marker", AUTH_META_KEYS)
+@pytest.mark.parametrize("value", [True, False, None, ""])
+@pytest.mark.parametrize("readonly", [False, True])
+def test_authorized_source_page_never_appears_in_delivery_result(marker, value, readonly):
+    row = _entry("https://example.com/media/private-page")
+    metadata = {marker: value, "yt_url": "https://example.com/watch?v=private-fixture"}
+    meta = MappingProxyType(metadata) if readonly else metadata
+    assert is_queue_meta_auth_required(meta)
+    assert result_source_url(row, meta) is None
+    result = build_encode_stats_html("neutral.mkv", 100, 50, "50%", ["Uploaded"],
+                                    source_url=result_source_url(row, meta))
+    assert "Source Link" not in result and "private-fixture" not in result
+
+
+def test_authorized_overlap_snapshot_never_falls_back_to_public_link():
+    row = _entry("https://example.com/media/private-page")
+    metadata = {"source_auth_origin": None, "yt_url": "https://example.com/watch?v=private-fixture"}
+    ctx = UploadJobContext(queue_id=(123, 456), chat_id=123, target_chat_id=123,
+                           target_c_id=123, enc_id="x", name="neutral.mkv",
+                           fname="neutral.mkv", out="output.mkv", job_val=row, meta=metadata)
+    metadata.clear()
+    assert is_queue_meta_auth_required(ctx.meta)
+    assert result_source_url(ctx.job_val, ctx.meta) is None

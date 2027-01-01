@@ -231,6 +231,7 @@ async def crftest_cmd(event, args, client):
       [24,27,30] or -c 24,27,30   CRFs (SVT defaults around current CRF)
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
       adaptive [--full|--quality-first] [--reference 26|28] [--grain-trial] [local path]  Report-only scout. Grain trial requires --quality-first and CRF26 native H.264 BT.709 720p60.
+      retention --offset <seconds> [local path]  Report-only 1080p30 original-display 900p trial.
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder speed temporarily
@@ -245,6 +246,11 @@ async def crftest_cmd(event, args, client):
         return await facade.try_delete(event)
 
     preview_tokens = str(args or "").strip().split(None, 1)
+    if preview_tokens and preview_tokens[0].lower() == "retention":
+        from bot.utils.av1_resolution_cli import run_retention_command
+
+        return await run_retention_command(event, preview_tokens[1] if len(preview_tokens) > 1 else "", client, facade)
+
     if preview_tokens and preview_tokens[0].lower() == "adaptive":
         import shlex
 

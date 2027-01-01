@@ -634,6 +634,66 @@
       "q38.5-force-cut-keyframe"
     ],
     "flag": "-force_key_frames 2.000",
-    "actual_packet_keyframe_witness": false
+    "actual_packet_keyframe_witness": false,
+    "packet_witness_replay": {
+      "status": "verified_q39_replay_only",
+      "records": [
+        {
+          "trial": "q39-control",
+          "source_sha256": "e48b2e6ac8c54ff8a5b7657078098d0a725ddcc4519e5a4812d43b6b2f32025f",
+          "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+          "source_frames": 360,
+          "stage_bytes": 83511944,
+          "output_bytes": 21392,
+          "output_sha256": "00b5ecdd47f13a495d587a9ff607eab7ad3124d77e1d5cb8ee7ad7f83e76f4a5",
+          "seconds": 17.998697492000247,
+          "keyframe_witness": [
+            {
+              "packets": 120,
+              "key_pts": [
+                "0.000000"
+              ]
+            },
+            {
+              "decoded_frames": 120,
+              "key_pts": [
+                "0.000000"
+              ]
+            }
+          ],
+          "force_argument_present": false,
+          "report_only": true
+        },
+        {
+          "trial": "q39-cut-request",
+          "source_sha256": "e48b2e6ac8c54ff8a5b7657078098d0a725ddcc4519e5a4812d43b6b2f32025f",
+          "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+          "source_frames": 360,
+          "stage_bytes": 83511944,
+          "output_bytes": 21769,
+          "output_sha256": "8ec887cabe76b37bff5bb3d3ef8c781662ea1b0278de4a8bfc167169844d72d9",
+          "seconds": 16.852798406000147,
+          "keyframe_witness": [
+            {
+              "packets": 120,
+              "key_pts": [
+                "0.000000",
+                "2.000000"
+              ]
+            },
+            {
+              "decoded_frames": 120,
+              "key_pts": [
+                "0.000000",
+                "2.000000"
+              ]
+            }
+          ],
+          "force_argument_present": true,
+          "report_only": true
+        }
+      ],
+      "cleanup": true
+    }
   }
 }

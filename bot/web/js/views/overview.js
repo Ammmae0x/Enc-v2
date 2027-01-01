@@ -3,7 +3,7 @@ import { mutate } from "../api.js";
 import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
 import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
 import { S } from "../store.js";
-import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, ramUsagePct, titleCase } from "../ui.js";
+import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, ramUsagePct, titleCase, toast } from "../ui.js";
 import { compareFrames } from "./studio.js";
 
 function nsfwScanLabel(scan) {

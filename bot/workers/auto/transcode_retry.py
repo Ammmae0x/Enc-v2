@@ -233,6 +233,11 @@ def can_quick_codec_retry(record):
     return failure_playbook(record)["recovery_category"] not in _NON_RETRYABLE_RECOVERY
 
 
+def _failed_record_category(record, fallback):
+    """Normalize only proven source-access rows, not generic Telegram HTTP errors."""
+    return "AUTH_OR_POLICY" if is_source_access_blocked(record) else fallback
+
+
 def _failed_record_is_transient(record, fallback):
     if is_source_access_blocked(record):
         return False
@@ -289,7 +294,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "name": str(item.get("name") or "unknown"),
         "reason": str(item.get("reason") or "Unknown failure")[:240],
         "err_type": str(item.get("err_type") or "ERROR"),
-        "category": str(item.get("category") or "CODEC_CONFIG"),
+        "category": _failed_record_category(item, str(item.get("category") or "CODEC_CONFIG")),
         "is_transient": _failed_record_is_transient(item, item.get("is_transient", False)),
         **failure_playbook(item),
         "timestamp": float(item.get("timestamp") or facade.time.time()),
@@ -328,7 +333,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         "name": str(raw.get("name") or "unknown"),
         "reason": reason,
         "err_type": err_type,
-        "category": cat,
+        "category": _failed_record_category(raw, cat),
         "is_transient": _failed_record_is_transient(raw, is_trans),
         **failure_playbook(raw),
         "timestamp": float(raw.get("timestamp") or facade.time.time()),
@@ -698,21 +703,27 @@ def _record_failed_job(
     recovery = recovery_category(reason, err_type)
     if recovery in ("permanent_source_gone", "auth_or_policy"):
         is_trans = False
-    failed_list.append(
-        {
-            "queue_id": queue_id,
-            "name": str(name or "unknown"),
-            "reason": str(reason or "Unknown failure")[:240],
-            "err_type": str(err_type or "ERROR"),
-            "category": cat,
-            "is_transient": is_trans,
-            "recovery_category": recovery,
-            "recovery_action": RECOVERY_ACTIONS[recovery],
-            "timestamp": facade.time.time(),
-            "job_entry": snapshot,
-            "queue_meta": meta_snap,
-        }
-    )
+    failure = {
+        "queue_id": queue_id,
+        "name": str(name or "unknown"),
+        "reason": str(reason or "Unknown failure")[:240],
+        "err_type": str(err_type or "ERROR"),
+        "category": cat,
+        "is_transient": is_trans,
+        "recovery_category": recovery,
+        "recovery_action": RECOVERY_ACTIONS[recovery],
+        "timestamp": facade.time.time(),
+        "job_entry": snapshot,
+        "queue_meta": meta_snap,
+    }
+    # Persist and emit the same proven source-access category as the UI.
+    # Do not infer site authentication from generic Telegram errors.
+    if is_source_access_blocked(failure):
+        cat = failure["category"] = "AUTH_OR_POLICY"
+        is_trans = failure["is_transient"] = False
+        failure["recovery_category"] = "auth_or_policy"
+        failure["recovery_action"] = RECOVERY_ACTIONS["auth_or_policy"]
+    failed_list.append(failure)
     from bot.utils.quarantine_utils import record
     from bot.utils.smart_ops import outcome
 

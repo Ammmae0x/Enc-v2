@@ -212,6 +212,7 @@ async def test_auth_or_policy_source_excluded_from_automatic_replay(
     await retry.record_failure(qid, "private.mp4", summary, job_val=entry, err_type="DOWNLOAD")
     assert len(_bot.failed_jobs) == 1
     assert _bot.failed_jobs[0]["recovery_category"] == "auth_or_policy"
+    assert _bot.failed_jobs[0]["category"] == "AUTH_OR_POLICY"
     assert _bot.failed_jobs[0]["is_transient"] is False
 
     monkeypatch.setattr(media_tools, "save2db", AsyncMock(return_value=True))
@@ -1330,9 +1331,39 @@ def test_canonical_source_access_legacy_row_is_permanent_and_not_codec_retryable
     assert retry._failed_record_is_transient(item, True) is False
     assert media_tools._failed_item_category(item) == ("AUTH_OR_POLICY", False)
     assert not retry.can_quick_codec_retry(item)
-    restored = retry._deserialize_failed_job_record(retry._serialize_failed_job_record(item))
+    serialized = retry._serialize_failed_job_record(item)
+    assert serialized["category"] == "AUTH_OR_POLICY"
+    assert item["category"] == "TRANSIENT_NET"  # No in-place mutation of the live snapshot.
+    restored = retry._deserialize_failed_job_record(serialized)
     assert restored["is_transient"] is False
+    assert restored["category"] == "AUTH_OR_POLICY"
+    legacy_restored = retry._deserialize_failed_job_record(dict(serialized, category="TRANSIENT_NET"))
+    assert legacy_restored["category"] == "AUTH_OR_POLICY"
     assert retry.is_source_access_blocked(restored)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("err_type", ["DOWNLOAD", "ERROR", "TRANSIENT_NET"])
+async def test_new_canonical_source_failure_stores_proven_category(
+    isolated_durability_state, monkeypatch, err_type
+):
+    reason = "Cookie, login, or password required — only public non-paywalled videos are supported."
+    qid = (-100, 1710)
+    entry = _make_job_entry("source.mkv", uri="https://example.test/source", backend="yt-dlp")
+    monkeypatch.setattr(db_utils, "database", None)
+    from bot.utils import webhook_utils
+
+    emit = Mock()
+    monkeypatch.setattr(webhook_utils, "emit", emit)
+    await retry.record_failure(qid, "source.mkv", reason, job_val=entry, err_type=err_type)
+    assert len(_bot.failed_jobs) == 1
+    item = _bot.failed_jobs[0]
+    assert item["queue_id"] == qid and item["job_entry"] is not None
+    assert item["category"] == "AUTH_OR_POLICY"
+    assert item["recovery_category"] == "auth_or_policy" and item["is_transient"] is False
+    assert retry._serialize_failed_job_record(item)["category"] == "AUTH_OR_POLICY"
+    assert any(call.args and call.args[0] == "encode_failed"
+               and call.kwargs.get("category") == "AUTH_OR_POLICY" for call in emit.call_args_list)
 
 
 @pytest.mark.parametrize("err_type,backend,uri,reason,blocked", [
@@ -1347,6 +1378,10 @@ def test_generic_http_status_requires_nontelegram_download_source_proof(err_type
     item = _make_failed_snapshot((-100, 1702), "source.mkv", reason=reason, err_type=err_type,
                                  backend=backend, uri=uri)
     assert retry.is_source_access_blocked(item) is blocked
+    stored = retry._serialize_failed_job_record(item)
+    expected = "AUTH_OR_POLICY" if blocked else "TRANSIENT_NET"
+    assert stored["category"] == expected
+    assert retry._deserialize_failed_job_record(stored)["category"] == expected
 
 
 @pytest.mark.asyncio

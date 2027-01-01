@@ -731,7 +731,11 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0, *, max_entries=None) -> t
                         continue
                     is_dir = entry.is_dir(follow_symlinks=False)
                     if is_dir and not entry.name.startswith(
-                        ("tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_", "hs_job_", "cmp_", "owner_backup_", ".reclaim-")
+                        (
+                            "tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_",
+                            "hs_job_", "cmp_", "compare_", "hardsub_", "chapters_", "tsize_",
+                            "acrf_", "owner_backup_", ".reclaim-",
+                        )
                     ):
                         continue
                     if _owned(entry.path, protected):

@@ -494,6 +494,7 @@ class PrefetchManager:
                     acted = True
             self.in_flight.clear()
             self.stage_paths.clear()
+            self.progress_by_qid.clear()
             return acted
 
         with self._ready_lock:

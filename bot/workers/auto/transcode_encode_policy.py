@@ -458,9 +458,16 @@ async def _apply_media_os_encode_hooks(ctx, cmd, uploaded, _is_ladder_job):
                         await tc.asyncio.to_thread(autosub_utils.cleanup_autosub_dir, ctx._autosub_tmp_dir)
                         ctx._autosub_tmp_dir = None
                         ctx._autosub_srt_path = None
-                    _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
-                        ctx.dl, profile=ctx._src_meta, model_profile=model_profile,
-                    )
+                    from bot.workers.auto.pipeline import upload_pipeline
+                    from bot.workers.downloaders.dl_helpers import hold_background_prefetch
+
+                    async with hold_background_prefetch(ctx.queue_id):
+                        if upload_pipeline.is_active:
+                            tc.LOGS.info("[autosub] Waiting for prior delivery to release its stage resources.")
+                            await upload_pipeline.wait_until_idle()
+                        _srt_p, _tmp_d = await autosub_utils.generate_auto_sub_srt(
+                            ctx.dl, profile=ctx._src_meta, model_profile=model_profile,
+                        )
                 if not _srt_p:
                     # The worker may have skipped for resource limits, found no
                     # speech, or failed. Its two-value contract cannot distinguish

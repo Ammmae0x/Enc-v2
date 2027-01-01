@@ -125,13 +125,23 @@ async def hold_background_prefetch(active_qid):
     """
     facade._prefetch_memory_holds += 1
     try:
+        tasks_to_drain = set()
         task, qid = facade._cache_task, facade._cache_target_qid
         if task is not None and not task.done():
             if qid is None or qid == active_qid:
                 raise RuntimeError("Background transfer ownership is not safely separable")
             facade.cancel_prefetch(target_qid=qid, preserve_ready=True)
-            done, _ = await facade.asyncio.wait({task}, timeout=5.0)
-            if not done:
+            tasks_to_drain.add(task)
+        for flight_qid, flight_task in list(facade.prefetch_manager.in_flight.items()):
+            if flight_task is None or flight_task.done():
+                continue
+            if flight_qid is None or flight_qid == active_qid:
+                raise RuntimeError("Background transfer ownership is not safely separable")
+            flight_task.cancel()
+            tasks_to_drain.add(flight_task)
+        if tasks_to_drain:
+            done, _ = await facade.asyncio.wait(tasks_to_drain, timeout=5.0)
+            if len(done) != len(tasks_to_drain):
                 raise RuntimeError("Background prefetch cleanup still in progress")
             facade.LOGS.info("[autosub] Background prefetch drained before transcription.")
         yield

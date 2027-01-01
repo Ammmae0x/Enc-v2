@@ -87,20 +87,26 @@ const QUARANTINE_RENDER_SIGNATURES = new WeakMap();
 function renderQuarantine(d) {
  const root = $("view-root"), actions = $("view-actions");
  const items = d.items || [];
+ const eligibleCount = items.filter(it => it.source_access_blocked !== true).length;
+ const blockedCount = items.length - eligibleCount;
  // Include the revision used by every mutation handler even if the visible
  // rows match. Keep native controls (including busy/focus state) mounted
  // only when both the projected data and the actual current view match.
  const signature = JSON.stringify([d.revision, items.map(it => [
   it.id, it.name, it.timestamp, it.error_group, it.reason, it.count, it.error_message,
-  it.recovery_category, it.recovery_action
+  it.recovery_category, it.recovery_action, it.source_access_blocked
  ])]);
  const previous = QUARANTINE_RENDER_SIGNATURES.get(root.children[0]);
  if (previous?.signature === signature && root.children.length === 1 &&
      actions.children.length === 2 && actions.children[0] === previous.replay &&
      actions.children[1] === previous.clear) return;
  const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
- const rAll = btn(`Replay All (${items.length})`, async () => {
-  if (!(await confirmDialog({ title: "Replay all quarantined jobs?", body: `Requeue all ${items.length} held job(s)?`, confirmText: "Replay All" }))) return;
+ const rAll = btn(`${blockedCount ? "Replay Eligible" : "Replay All"} (${eligibleCount})`, async () => {
+  if (!eligibleCount) return;
+  const body = blockedCount
+   ? `Requeue up to ${eligibleCount} eligible job(s)? ${blockedCount} source-access blocked job(s) will remain held.`
+   : `Requeue all ${items.length} held job(s)?`;
+  if (!(await confirmDialog({ title: blockedCount ? "Replay eligible quarantined jobs?" : "Replay all quarantined jobs?", body, confirmText: blockedCount ? "Replay Eligible" : "Replay All" }))) return;
   const res = await mutate("/api/quarantine/replay_all", { revision: d.revision, confirm: true });
   toast(res.message || "Replayed quarantined jobs", "ok");
  }, "btn sm primary");
@@ -109,7 +115,7 @@ function renderQuarantine(d) {
   const res = await mutate("/api/quarantine/clear_all", { revision: d.revision, confirm: true });
   toast(res.message || "Cleared quarantine", "ok");
  }, "btn sm danger");
- rAll.disabled = !items.length; cAll.disabled = !items.length;
+ rAll.disabled = !eligibleCount; cAll.disabled = !items.length;
  actions.replaceChildren(rAll, cAll);
  if (!items.length) {
   const empty = el("div", "empty-state", "Quarantine is empty — no permanently held jobs.");
@@ -125,8 +131,16 @@ function renderQuarantine(d) {
   gp.append(el("span", "pill " + (["OOM", "Corrupt", "Storage"].includes(grp) ? "crit" : "warn"), grp));
   if (it.recovery_category) gp.append(el("div", "kpi-meta", it.recovery_category));
   if (it.recovery_action) gp.append(el("div", "", it.recovery_action));
+  const blocked = it.source_access_blocked === true;
+  const replay = btn(blocked ? "Source blocked" : "Replay", async () => {
+   if (blocked) return;
+   const res = await mutate("/api/quarantine/replay", { id: it.id, revision: d.revision });
+   toast(res.message || "Requeued", "ok");
+  }, "btn xs primary");
+  replay.disabled = blocked;
+  if (blocked) replay.setAttribute("title", "Source access required; record retained. Add an authorized public replacement or local file.");
   bx.append(
-   btn("Replay", async () => { const res = await mutate("/api/quarantine/replay", { id: it.id, revision: d.revision }); toast(res.message || "Requeued", "ok"); }, "btn xs primary"),
+   replay,
    btn("Clear", async () => {
     if (await confirmDialog({ title: "Clear quarantined job?", body: `Drop "${it.name}" from quarantine?`, confirmText: "Clear", danger: true })) {
      const res = await mutate("/api/quarantine/clear", { id: it.id, revision: d.revision, confirm: true });

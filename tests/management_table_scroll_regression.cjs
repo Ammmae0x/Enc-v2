@@ -29,11 +29,11 @@ class Node {
 }
 const root=new Node("div"), actions=new Node("div");
 let buttonBuilds=0, rowBuilds=0;
-const mutations=[];
+const mutations=[], confirmations=[];
 const ctx=vm.createContext({
  S:{rssAddOpen:false,view:"rss"}, $:id=>id==="view-root"?root:actions,
  el:(...args)=>{if(args[0]==="tr")rowBuilds++;return new Node(...args);}, btn:(label,click)=>{buttonBuilds++;return Object.assign(new Node("button","",label),{click});},
- mutate:async(path,body)=>{mutations.push({path,body});return {};},toast:()=>{},confirmDialog:async()=>true,
+ mutate:async(path,body)=>{mutations.push({path,body});return {};},toast:()=>{},confirmDialog:async opts=>{confirmations.push(opts);return true;},
  refresh:async()=>{},fmtTime:x=>String(x),makeTable:(_headers,rows)=>Object.assign(new Node("div","panel table-wrap"),{children:rows}),
 });
 const slice=(start,end,tail)=>vm.runInContext(app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)))+tail,ctx);
@@ -163,6 +163,33 @@ for(const view of cases) {
  ctx.quarantine(changed);
  assert.notEqual(root.children[0],previous);
  assert.equal(root.children[0].scrollLeft,0);
+ // The projection's explicit replay guard is authoritative, not the display category.
+ const blocked={...snapshot.items[0],source_access_blocked:true,recovery_category:"auth_or_policy"};
+ const eligible={...snapshot.items[1],source_access_blocked:false,recovery_category:"auth_or_policy"};
+ const mixed={revision:"mixed",items:[blocked,eligible]};
+ ctx.quarantine(mixed);
+ assert.equal(actions.children[0].text,"Replay Eligible (1)");
+ assert.equal(actions.children[0].disabled,false);
+ const blockedButton=root.children[0].children[0].children[4].children[0].children[0];
+ const eligibleButton=root.children[0].children[1].children[4].children[0].children[0];
+ assert.equal(blockedButton.text,"Source blocked");
+ assert.equal(blockedButton.disabled,true);
+ assert.equal(eligibleButton.disabled,false);
+ const beforeBlocked=mutations.length;
+ await blockedButton.click();
+ assert.equal(mutations.length,beforeBlocked,"blocked replay must not send mutation");
+ await actions.children[0].click();
+ assert.match(confirmations.at(-1).body,/1 source-access blocked job\(s\) will remain held/);
+ assert.equal(mutations.at(-1).path,"/api/quarantine/replay_all");
+ const mixedTable=root.children[0];
+ ctx.quarantine({...mixed,items:[blocked,{...eligible,source_access_blocked:true}]});
+ assert.notEqual(root.children[0],mixedTable,"changed access guard must invalidate unchanged-revision rendering");
+ assert.equal(actions.children[0].text,"Replay Eligible (0)");
+ assert.equal(actions.children[0].disabled,true);
+ assert.equal(actions.children[1].disabled,false,"clear remains explicit and independent");
+ const beforeBulk=mutations.length;
+ await actions.children[0].click();
+ assert.equal(mutations.length,beforeBulk,"all blocked bulk replay must not send mutation");
  ctx.quarantine({revision:"empty",items:[]});
  const empty=root.children[0], emptyActions=actions.children.slice();
  ctx.quarantine({revision:"empty",items:[]});

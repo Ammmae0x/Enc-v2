@@ -714,3 +714,29 @@ def test_failed_view_labels_source_policy_and_retains_manual_recovery(monkeypatc
     callbacks = [_btn_data(button) for row in buttons for button in row]
     assert "fail_retry_trans" in callbacks and "fail_all" in callbacks
     assert failures == before
+
+
+def test_failed_view_separates_transient_record_count_from_retryable_snapshots(monkeypatch):
+    from bot.workers.handlers.media_tools import _build_failed_view
+
+    records = [
+        {"queue_id": (55, 101), "name": "ready.mkv", "reason": "HTTP 503",
+         "err_type": "DOWNLOAD", "category": "TRANSIENT_NET", "is_transient": True,
+         "recovery_category": "transient_network", "job_entry": _make_queue_entry("ready.mkv")},
+        {"queue_id": (55, 102), "name": "missing-snapshot.mkv", "reason": "HTTP 503",
+         "err_type": "DOWNLOAD", "category": "TRANSIENT_NET", "is_transient": True,
+         "recovery_category": "transient_network", "job_entry": None},
+        {"queue_id": (55, 103), "name": "auth.mkv", "reason": "Cookie, login, or password required",
+         "err_type": "DOWNLOAD", "category": "TRANSIENT_NET", "is_transient": True,
+         "recovery_category": "transient_network", "job_entry": None},
+    ]
+    before = [dict(row) for row in records]
+    monkeypatch.setattr(_bot, "failed_jobs", records)
+    html, buttons = _build_failed_view()
+    assert "<code>3</code> recorded · transient: <code>2</code> · permanent: <code>1</code>" in html
+    assert "Transient eligible to retry: 1 of 2. Other transient records remain stored." in html
+    assert "No snapshot" in html
+    retry = [button for row in buttons for button in row if _btn_data(button) == "fail_retry_trans"]
+    assert len(retry) == 1
+    assert "Retry Transient (1)" in retry[0].text
+    assert records == before

@@ -938,6 +938,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     total = len(jobs)
     retryable_all = 0
     retryable_trans = 0
+    transient_cnt = 0
     permanent_cnt = 0
     blocked_source_cnt = 0
     missing_source_cnt = 0
@@ -959,13 +960,22 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             retryable_all += 1
             if is_trans:
                 retryable_trans += 1
-        if not is_trans:
+        if is_trans:
+            transient_cnt += 1
+        else:
             permanent_cnt += 1
 
     lines = [
         f"<b>🚨 Failed Jobs</b> (<code>{total}</code> recorded · "
-        f"transient: <code>{retryable_trans}</code> · permanent: <code>{permanent_cnt}</code>)"
+        f"transient: <code>{transient_cnt}</code> · permanent: <code>{permanent_cnt}</code>)"
     ]
+    retry_status = ""
+    if retryable_trans != transient_cnt:
+        retry_status = (
+            f"Transient eligible to retry: {retryable_trans} of {transient_cnt}. "
+            "Other transient records remain stored."
+        )
+        lines.append(f"<i>{retry_status}</i>")
     if blocked_source_cnt:
         lines.append(
             f"<i>Source access/policy blocked: {blocked_source_cnt}. "
@@ -978,7 +988,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     else:
         shown = list(reversed(jobs[-10:]))
         budget = 3500 - (len(note) + 8 if note else 0)
-        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96 + (128 if blocked_source_cnt else 0) + (104 if missing_source_cnt else 0)
+        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96 + (128 if blocked_source_cnt else 0) + (104 if missing_source_cnt else 0) + (len(retry_status) + 1 if retry_status else 0)
         entry_blocks: list[list[str]] = []
         for idx, item in enumerate(shown, 1):
             raw_name = str(item.get("name") or "unknown").strip() or "unknown"

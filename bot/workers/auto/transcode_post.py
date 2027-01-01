@@ -1,6 +1,8 @@
 """Route ready artifacts to overlapped or inline delivery and record outcomes."""
 from __future__ import annotations
 
+from bot.utils.quality_outcome import low_ssim_warning
+
 from . import transcode as tc
 
 
@@ -98,14 +100,7 @@ async def deliver(ctx: tc.TranscodeJob):
             else f"\n{ctx.size_guard_note}"
         )
         pcap = tc.clamp_telegram_caption(f"{pcap}{_sg_line}", 1024, parse_mode=_cap_parse_mode)
-    if ctx.decisions.get("quality_below_threshold") and pcap is not None:
-        _q_ssim = ctx.decisions.get("ssim")
-        _q_min = float(ctx.policies.get("min_ssim_threshold", 0.93))
-        _q_badge = (
-            f"⚠️ Low SSIM ({float(_q_ssim):.3f} < {_q_min:.2f})"
-            if _q_ssim is not None
-            else f"⚠️ Low SSIM (< {_q_min:.2f})"
-        )
+    if pcap is not None and (_q_badge := low_ssim_warning(ctx.decisions, ctx.policies)):
         _q_line = (
             f"\n<i>{tc.html_escape(_q_badge)}</i>"
             if _cap_parse_mode == "html"
@@ -617,14 +612,8 @@ async def deliver(ctx: tc.TranscodeJob):
         detail_notes.append(f"🌈 Tonemap: {ctx.hdr_note}")
     if ctx.visual_restore_note:
         detail_notes.append(f"✨ Visual Restore: {ctx.visual_restore_note}")
-    if ctx.decisions.get("quality_below_threshold"):
-        _q_ssim_n = ctx.decisions.get("ssim")
-        _q_min_n = float(ctx.policies.get("min_ssim_threshold", 0.93))
-        detail_notes.append(
-            f"⚠️ Low SSIM: {float(_q_ssim_n):.3f} < {_q_min_n:.2f}"
-            if _q_ssim_n is not None
-            else f"⚠️ Low SSIM (< {_q_min_n:.2f})"
-        )
+    if _q_note := low_ssim_warning(ctx.decisions, ctx.policies):
+        detail_notes.append(_q_note)
     if ctx.vfr_guard_note:
         detail_notes.append(f"🎞 VFR Guard: {ctx.vfr_guard_note}")
     if ctx.container_guard_note:

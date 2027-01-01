@@ -28,6 +28,12 @@ const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", histor
 const descendants = node => [node, ...node.children.flatMap(descendants)];
 const texts = node => descendants(node).map(n=>n.text).join("\n");
 (async () => {
+ assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.9239,quality_warning_threshold:.93}), "Low SSIM · 0.9239 < 0.93");
+ assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.93,quality_warning_threshold:.93}), null);
+ assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.95,quality_warning_threshold:.93}), null);
+ assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.9,quality_warning_threshold:"https://private.example"}), "Low SSIM");
+ assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.9}), "Low SSIM");
+ assert.equal(env.historyQualityWarning({quality_below_threshold:false,ssim:.8,quality_warning_threshold:.93}), null);
  assert.equal(env.historyAutosubBadge(null), null);
  assert.equal(env.historyAutosubBadge({mode:"off",status:"off",origin:"global"})[1], "Auto-Sub off (global)");
  assert.equal(env.historyAutosubBadge({mode:"soft",status:"planned",output_tag_status:"matching_track_present"})[1],

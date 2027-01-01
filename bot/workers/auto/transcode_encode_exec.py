@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from bot.utils.intel_settings import JOB_PRESENTATION_KEYS, studio_output_policy
+from bot.utils.quality_outcome import clear_discarded_quality, finalize_quality_warning
 
 from . import transcode as tc
 from .transcode_encode_calibration import (
@@ -949,6 +950,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         tc.einfo.current = ctx.file_name
         if ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl):
             ctx.kept_original_path = True
+            clear_discarded_quality(ctx.decisions)
+        elif ctx.decisions.get("size_guard_remuxed"):
+            clear_discarded_quality(ctx.decisions)
         ctx.eet = ctx._set
         ctx.etime = "0s (Resumed)"
         tc.LOGS.info(f"[journal] Skipping encode; using checkpointed output: {ctx.out}")
@@ -959,6 +963,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         ctx.file_name = tc.path_split(ctx.out)[1]
         tc.einfo.current = ctx.file_name
         ctx.kept_original_path = True
+        clear_discarded_quality(ctx.decisions)
         ctx.eet = ctx._set
         ctx.etime = "0s (Skipped)"
         ctx.size_guard_note = f"⚡ Skipped encode (autorule skip={_ar_skip_mode}); kept original"
@@ -973,6 +978,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 template_hash=ctx._tpl_hash,
                 batch_select=tc.einfo.select,
                 source_name=ctx.name,
+                extra={"decisions": ctx.decisions},
             )
         except Exception:
             pass
@@ -1483,6 +1489,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         ctx.file_name = tc.path_split(ctx.out)[1]
                         tc.einfo.current = ctx.file_name
                         ctx.kept_original_path = True
+                        clear_discarded_quality(ctx.decisions)
                         ctx.eet = ctx._set
                         ctx.etime = "0s (Pre-Check Skip)"
                         ctx.acrf_note = _acrf_res.get("note")
@@ -1497,6 +1504,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                                 template_hash=ctx._tpl_hash,
                                 batch_select=tc.einfo.select,
                                 source_name=ctx.name,
+                                extra={"decisions": ctx.decisions},
                             )
                         except Exception:
                             pass
@@ -2026,6 +2034,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         ctx.etime = tc.tf(ctx.eet - ctx._set)
                 except Exception as quality_err:  # noqa: BLE001 - isolate optional analysis from primary upload
                     tc.LOGS.exception("Optional quality analysis skipped: %s", quality_err)
+                finalize_quality_warning(ctx.decisions, ctx.policies)
                 if ctx.decisions.pop("retry_cancelled", False):
                     await tc.retire_job(ctx)
                     if (
@@ -2382,14 +2391,14 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 ctx.smart_remuxed = True
                 qa_output = None
                 ctx.decisions["size_guard_remuxed"] = True
-                for measurement in ("ssim", "psnr", "quality_below_threshold", "quality_retry"):
-                    ctx.decisions.pop(measurement, None)
+                clear_discarded_quality(ctx.decisions)
                 ctx.size_guard_note = "♻️ Delivered a smaller stream copy"
                 try:
                     await tc.asyncio.to_thread(
                         record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx,
                         dl_path=ctx.dl, out_path=ctx.out, template_hash=ctx._tpl_hash,
                         batch_select=tc.einfo.select, source_name=ctx.name,
+                        extra={"decisions": ctx.decisions},
                     )
                 except (OSError, RuntimeError, ValueError):
                     pass
@@ -2401,6 +2410,8 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             ctx.out = ctx.dl
             ctx.file_name = tc.path_split(ctx.out)[1]
             ctx.kept_original_path = True
+            clear_discarded_quality(ctx.decisions)
+            qa_output = None
             _kept_stage = (
                 ctx.resume.stage
                 if ctx.resume.stage in _POST_MUX_STAGES
@@ -2416,6 +2427,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     template_hash=ctx._tpl_hash,
                     batch_select=tc.einfo.select,
                     source_name=ctx.name,
+                    extra={"decisions": ctx.decisions},
                 )
             except Exception:
                 pass

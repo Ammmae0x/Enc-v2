@@ -41,6 +41,9 @@ def _history_display_value(rec: dict[str, facade.Any], key: str) -> facade.Any:
             return int(val)
         except (TypeError, ValueError, OverflowError):
             return None
+    if key == "quality_warning_threshold":
+        num = facade._finite_float(val)
+        return num if num is not None and 0.0 <= num <= 1.0 else None
     if key in ("ssim", "psnr", "crf", "media_seconds", "encode_seconds"):
         num = facade._finite_float(val)
         if key in ("media_seconds", "encode_seconds") and num is not None and num < 0:

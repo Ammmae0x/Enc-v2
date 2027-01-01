@@ -1025,6 +1025,10 @@ class UploadPipelineManager:
                 detail_notes.append(f"📦 Container Guard: {ctx.container_guard_note}")
             if ctx.size_guard_note:
                 detail_notes.append(ctx.size_guard_note)
+            from bot.utils.quality_outcome import low_ssim_warning
+
+            if _q_note := low_ssim_warning(ctx.lineage or {}):
+                detail_notes.append(_q_note)
             if ctx.autocrop_note:
                 detail_notes.append(f"✂️ Auto-Crop: {ctx.autocrop_note}")
             if ctx.hardsub_note:

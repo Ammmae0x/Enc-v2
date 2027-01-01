@@ -67,6 +67,15 @@ function historyAutosubBadge(receipt) {
 }
 
 
+function historyQualityWarning(row) {
+ if (row?.quality_below_threshold !== true) return null;
+ const score = row.ssim, threshold = row.quality_warning_threshold;
+ const bounded = typeof score === "number" && Number.isFinite(score) && score >= -1 && score <= 1
+  && typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1;
+ if (!bounded) return "Low SSIM";
+ return score < threshold ? `Low SSIM · ${score} < ${threshold}` : null;
+}
+
 function renderHistory(d) {
  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
  const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -245,7 +254,8 @@ function renderHistory(d) {
   if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
   if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
   if (r.size_guard_note) tags.append(el("span", "pill warn", r.size_guard_note));
-  if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
+  const qualityWarning = historyQualityWarning(r);
+  if (qualityWarning) tags.append(el("span", "pill crit", qualityWarning));
   const autoSubBadge = historyAutosubBadge(r.auto_sub);
   if (autoSubBadge) tags.append(el("span", "pill " + autoSubBadge[0], autoSubBadge[1]));
   if (tags.childElementCount) nm.append(tags);

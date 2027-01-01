@@ -48,8 +48,12 @@ class PublicResolver(aiohttp.ThreadedResolver):
 async def _get_public_session() -> aiohttp.ClientSession:
     global _session, _session_key
     loop = asyncio.get_running_loop()
-    key = (loop, PublicResolver)
-    if _session is not None and not _session.closed and _session_key == key:
+    key = (loop, PublicResolver, aiohttp.ClientSession)
+    if (
+        _session is not None
+        and not getattr(_session, "closed", True)
+        and _session_key == key
+    ):
         return _session
     old_sess, old_key = _session, _session_key
     connector = aiohttp.TCPConnector(
@@ -66,7 +70,13 @@ async def _get_public_session() -> aiohttp.ClientSession:
     )
     _session = new_sess
     _session_key = key
-    if old_sess is not None and not old_sess.closed and old_key and old_key[0] is loop:
+    if (
+        old_sess is not None
+        and not getattr(old_sess, "closed", True)
+        and callable(getattr(old_sess, "close", None))
+        and old_key
+        and old_key[0] is loop
+    ):
         try:
             await old_sess.close()
         except Exception:
@@ -80,7 +90,11 @@ async def close_public_http_session() -> None:
     sess = _session
     _session = None
     _session_key = None
-    if sess is not None and not sess.closed:
+    if (
+        sess is not None
+        and not getattr(sess, "closed", True)
+        and callable(getattr(sess, "close", None))
+    ):
         try:
             await sess.close()
         except Exception:

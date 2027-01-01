@@ -1,0 +1,92 @@
+{
+  "ffmpeg": "7.1.6",
+  "fixture": "synthetic testsrc2 3840x2160 60fps H.264",
+  "source_duration_s": 6,
+  "metric_window_s": 5,
+  "metric_fps": 12,
+  "affinity_cpus": 2,
+  "production_defaults_changed": false,
+  "timing_runs": [
+    {
+      "mode": "one",
+      "seconds": 5.1229,
+      "peak_kib": 121640,
+      "ssim": 0.996643,
+      "psnr": 49.336672
+    },
+    {
+      "mode": "two_default",
+      "seconds": 4.1161,
+      "peak_kib": 160556,
+      "ssim": 0.996643,
+      "psnr": 49.336672
+    },
+    {
+      "mode": "two_slice",
+      "seconds": 3.6396,
+      "peak_kib": 123688,
+      "ssim": 0.996643,
+      "psnr": 49.336672
+    },
+    {
+      "mode": "one",
+      "seconds": 6.0342,
+      "peak_kib": 121900,
+      "ssim": 0.996643,
+      "psnr": 49.336672
+    },
+    {
+      "mode": "two_slice",
+      "seconds": 4.476,
+      "peak_kib": 121892,
+      "ssim": 0.996643,
+      "psnr": 49.336672
+    }
+  ],
+  "stats_replay": [
+    {
+      "slices": 1,
+      "mode": "one",
+      "seconds": 5.8605,
+      "peak_kib": 123296,
+      "ssim": 0.996681,
+      "psnr": 49.287934,
+      "rows": 60,
+      "ssim_hash": "04f8df917463f1d6fde8f38404b403ca7eeb2a3bea5e055ee3dbc0f62b29fc0b",
+      "psnr_hash": "d98e142e17496717bb246eda21d8428efb34ab89721357dae90da50878a40210"
+    },
+    {
+      "slices": 1,
+      "mode": "two_slice",
+      "seconds": 5.8288,
+      "peak_kib": 121908,
+      "ssim": 0.996681,
+      "psnr": 49.287934,
+      "rows": 60,
+      "ssim_hash": "04f8df917463f1d6fde8f38404b403ca7eeb2a3bea5e055ee3dbc0f62b29fc0b",
+      "psnr_hash": "d98e142e17496717bb246eda21d8428efb34ab89721357dae90da50878a40210"
+    },
+    {
+      "slices": 4,
+      "mode": "one",
+      "seconds": 5.666,
+      "peak_kib": 122048,
+      "ssim": 0.996643,
+      "psnr": 49.336672,
+      "rows": 60,
+      "ssim_hash": "450d3510f2aabd5b925d941c6ade6fc8c596d4a4ae41e3c09d041fee82e2306a",
+      "psnr_hash": "f68624bd31159987e61f6c0674aa48989710604191a8b73e93461bd8b3b0c87b"
+    },
+    {
+      "slices": 4,
+      "mode": "two_slice",
+      "seconds": 4.6097,
+      "peak_kib": 121000,
+      "ssim": 0.996643,
+      "psnr": 49.336672,
+      "rows": 60,
+      "ssim_hash": "450d3510f2aabd5b925d941c6ade6fc8c596d4a4ae41e3c09d041fee82e2306a",
+      "psnr_hash": "f68624bd31159987e61f6c0674aa48989710604191a8b73e93461bd8b3b0c87b"
+    }
+  ]
+}

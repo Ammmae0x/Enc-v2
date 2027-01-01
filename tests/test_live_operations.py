@@ -587,3 +587,44 @@ async def test_ops_failure_store_visible_on_api(client, monkeypatch):
     body = await response.json()
     assert body["failure_store"]["total"] == 1
     assert body["failure_store"]["by_recovery_category"] == {"auth_or_policy": 1}
+
+
+async def test_quarantine_projection_and_replay_agree_on_source_access(monkeypatch):
+    held = {
+        "blocked": {
+            "count": 1, "record": {
+                "name": "blocked", "err_type": "DOWNLOAD",
+                "reason": "Cookie, login, or password required",
+                "recovery_category": "transient_network",
+            },
+        },
+        "telegram": {
+            "count": 1, "record": {
+                "name": "telegram", "err_type": "DOWNLOAD",
+                "reason": "HTTP 403",
+                "job_entry": [None, None, [0, 0, ["tg"], 0, [False, None]]],
+            },
+        },
+        "transient": {
+            "count": 1, "record": {
+                "name": "transient", "err_type": "DOWNLOAD", "reason": "HTTP 503",
+            },
+        },
+    }
+    monkeypatch.setattr(ops.quarantine_utils, "held_rows", lambda: held)
+    command = AsyncMock()
+    monkeypatch.setattr(ops.quarantine_utils, "command", command)
+    snapshot = ops.quarantine_snapshot()
+    by_id = {row["id"]: row for row in snapshot["items"]}
+    assert by_id["blocked"]["source_access_blocked"] is True
+    assert by_id["blocked"]["recovery_category"] == "auth_or_policy"
+    # A generic Telegram 403 is not evidence of website authorization.
+    assert by_id["telegram"]["source_access_blocked"] is False
+    assert by_id["transient"]["source_access_blocked"] is False
+    with pytest.raises(ops.APIError, match="record retained") as error:
+        await ops.quarantine_action("replay", {
+            "id": "blocked", "revision": snapshot["revision"],
+        })
+    assert error.value.status == 409
+    command.assert_not_awaited()
+    assert len(held) == 3

@@ -154,7 +154,10 @@ def autorule_action(action: str, data: dict[str, facade.Any]) -> dict[str, facad
 
 
 def quarantine_snapshot() -> dict[str, facade.Any]:
-    from bot.workers.auto.transcode_retry import failure_playbook
+    from bot.workers.auto.transcode_retry import (
+        failure_playbook,
+        is_source_access_blocked,
+    )
 
     held = facade.quarantine_utils.held_rows()
     items = []
@@ -169,6 +172,7 @@ def quarantine_snapshot() -> dict[str, facade.Any]:
                 "reason": grp,
                 "error_group": grp,
                 **failure_playbook(rec),
+                "source_access_blocked": is_source_access_blocked(rec),
                 "error_message": str(rec.get("reason") or "")[:300],
                 "err_type": rec.get("err_type"),
                 "timestamp": rec.get("timestamp") or rec.get("failed_at"),
@@ -203,6 +207,14 @@ async def quarantine_action(action: str, data: dict[str, facade.Any]) -> dict[st
         raise facade.web.HTTPConflict()
     if action == "clear" and data.get("confirm") is not True:
         raise facade.web.HTTPBadRequest()
+    if action == "replay":
+        from bot.workers.auto.transcode_retry import is_source_access_blocked
+
+        if is_source_access_blocked(held[target]["record"]):
+            raise facade.APIError(
+                "Source access required; record retained. Add an authorized public replacement or local file.",
+                409,
+            )
     args = (
         ["replay", target]
         if action == "replay"

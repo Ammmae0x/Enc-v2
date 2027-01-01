@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from bot.utils.source_session_profile import (
@@ -111,7 +111,7 @@ AUTH_FAILURE_CODES = frozenset(
 
 def is_queue_meta_auth_required(meta: Any) -> bool:
     """Return True if queue metadata carries any non-secret source-auth marker."""
-    if not isinstance(meta, dict):
+    if not isinstance(meta, Mapping):
         return False
     # The marker namespace is written only for an authorized replay. A partial
     # or malformed marker after restore must not silently select public mode.

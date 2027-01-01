@@ -39,6 +39,10 @@ class ModelUnavailable(RuntimeError):
         self.stage = stage
         self.error_kind = error_kind
 
+class _DecodedNoScores(list):
+    """An empty, source-specific result with decoded frames but no inference."""
+
+
 class WorkerMemoryPressure(RuntimeError):
     """A running model worker was stopped by the container RAM guard."""
 
@@ -266,9 +270,15 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         def numeric(key):
             value = payload.get(key)
             return value if type(value) in (int, float) and 0 <= value <= 4096 else None
-        LOG.info("Visual NSFW %s worker completed: scored=%d/%d decoded=%s inference_errors=%s worker_peak_mib=%s decoder_peak_mib=%s",
+        LOG.info("Visual NSFW %s worker completed: scored=%d/%d decoded=%s inference_errors=%s "
+                 "worker_peak_mib=%s decoder_peak_mib=%s extract_s=%s runtime_inference_s=%s deadline_exhausted=%s",
                  mode, len(scores), len(stamps), numeric("decoded"), numeric("inference_errors"),
-                 numeric("peak_rss_mib"), numeric("decoder_peak_rss_mib"))
+                 numeric("peak_rss_mib"), numeric("decoder_peak_rss_mib"),
+                 numeric("extract_seconds"), numeric("runtime_inference_seconds"),
+                 payload.get("deadline_exhausted") is True)
+        decoded = payload.get("decoded")
+        if not scores and type(decoded) is int and 0 < decoded <= len(stamps):
+            return _DecodedNoScores()
         return scores
     except TimeoutError:
         LOG.info("Visual NSFW %s worker exceeded its time budget", mode)
@@ -612,9 +622,13 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 record("unavailable", reason)
                 return None
             if not isinstance(scores, list) or not scores:
-                # An unreadable/too-short video cannot suppress scans for other files.
-                LOG.info("Visual NSFW scan had no usable frames; using metadata")
-                record("unavailable", "no_frames")
+                # A source-specific empty result cannot suppress scans for other files.
+                if isinstance(scores, _DecodedNoScores):
+                    LOG.info("Visual NSFW scan decoded frames but did not score any; using metadata")
+                    record("unavailable", "incomplete", samples=0, planned=planned)
+                else:
+                    LOG.info("Visual NSFW scan had no usable frames; using metadata")
+                    record("unavailable", "no_frames")
                 return None
             if not _valid_scores(scores) or len(scores) > planned:
                 LOG.warning("Visual NSFW scan returned invalid scores or coverage; using metadata")

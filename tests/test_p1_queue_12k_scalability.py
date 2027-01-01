@@ -18,12 +18,29 @@ def test_job_host_fast_path_matches_urlsplit_semantics():
         ("https://münchen.example/clip.mkv", "xn--mnchen-3ya.example"),
         ("ftp://example.org/clip.mkv", ""),
         ("https://[::1]:8080/x", "::1"),
+        ("https://exa\tmple.org/x", "example.org"),
+        ("https://exa\nmple.org/x", "example.org"),
+        ("https://exa\rmple.org/x", "example.org"),
+        ("https://a..b/x", ""),
+        ("https://" + "a" * 64 + ".example/x", ""),
+        ("https://example.org./x", "example.org"),
         ("", ""),
     ]
     for url, expected in cases:
         entry = ["x.mkv", (1, None), ("", None, ("aria2", "None"), None, (True, url))]
         assert queue_scheduler.job_host(entry, {}) == expected, url
         assert queue_scheduler.job_host(entry, {"yt_url": url}) == expected, url
+
+
+def test_job_host_does_not_cache_sensitive_url_fallbacks():
+    queue_scheduler._normalize_authority.cache_clear()
+    assert queue_scheduler.job_host(None, {"yt_url": "https://user:secret@example.org:8443/x?token=test"}) == "example.org"
+    assert queue_scheduler._normalize_authority.cache_info().currsize == 0
+    assert not hasattr(queue_scheduler._normalize_host, "cache_info")
+    for i in range(10):
+        assert queue_scheduler.job_host(None, {"yt_url": f"https://example.org/x?token={i}"}) == "example.org"
+    info = queue_scheduler._normalize_authority.cache_info()
+    assert info.currsize == 1 and info.hits == 9
 
 
 def test_identity_cache_distinguishes_bool_and_int():

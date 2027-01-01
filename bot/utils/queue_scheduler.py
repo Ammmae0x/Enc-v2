@@ -39,8 +39,8 @@ def priority(meta):
         return 1
 
 
-@lru_cache(maxsize=1024)
 def _normalize_host(raw: str) -> str:
+    # Do not retain full URLs, which may carry signed query strings or credentials.
     try:
         parsed = urlsplit(raw)
         if parsed.scheme not in ("https", "http") or not parsed.hostname:
@@ -58,15 +58,8 @@ def _normalize_host(raw: str) -> str:
 
 @lru_cache(maxsize=1024)
 def _normalize_authority(authority: str) -> str:
-    host = authority.rstrip(".").lower()
-    if not host:
-        return ""
-    if host.isascii() and all(ch.isalnum() or ch in "-." for ch in host):
-        return host.removeprefix("www.")
-    try:
-        return host.encode("idna").decode("ascii").lower().removeprefix("www.")
-    except UnicodeError:
-        return ""
+    # Only cache host authorities, preserving urllib/IDNA validation even for ASCII.
+    return _normalize_host("https://" + authority)
 
 
 def job_host(entry, meta):
@@ -88,6 +81,8 @@ def job_host(entry, meta):
         authority = rest[:end]
         if (
             not authority
+            or len(authority) > 253
+            or any(ch in authority for ch in "\t\r\n")
             or any(ch in authority for ch in (":", "@", "[", "]", "%", "\\"))
             or not authority.isascii()
         ):

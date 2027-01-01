@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [--container mp4] [local path]` (or reply to a video). MP4 requires native H.264 8-bit 1080p25/30 or HEVC 10-bit 1080p24."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40|q38.5] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [--container mp4] [local path]` (or reply to a video). MP4 requires native H.264 8-bit 1080p25/30 or HEVC 10-bit 1080p24. Q38.5 requires H.264 25fps MP4 with Q26/LA14."
 
 
 def parse_retention_options(args):
@@ -22,7 +22,7 @@ def parse_retention_options(args):
     if not 0 <= offset <= 604800:
         raise ValueError("Invalid retention offset")
     from bot.utils.av1_resolution_preview import (
-        DEFAULT_RETENTION_PROFILE, DEFAULT_RETENTION_REFERENCE, retention_candidate_crf,
+        DEFAULT_RETENTION_PROFILE, DEFAULT_RETENTION_REFERENCE, retention_candidate_crf, retention_candidate_settings,
         retention_reference_settings,
     )
     from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER, retention_container
@@ -69,6 +69,8 @@ def parse_retention_options(args):
         raise ValueError("Invalid retention source")
     retention_source_settings(source_profile, fps)
     retention_container(container, fps, source_profile)
+    retention_candidate_settings(candidate_profile, fps=fps, source_profile=source_profile,
+                                 reference_profile=reference_profile, container=container)
     return offset, remaining, candidate_profile, metric_workers, fps, reference_profile, source_profile, container
 
 
@@ -193,13 +195,10 @@ def format_retention_report(report):
         raise ValueError("Unqualified retention report")
     if report["status"] not in ("full_sample_passed", "rejected"):
         raise ValueError("Unknown retention proof status")
-    from bot.utils.av1_resolution_preview import retention_candidate_crf, retention_reference_settings
+    from bot.utils.av1_resolution_preview import retention_candidate_settings, retention_reference_settings
     from bot.utils.av1_resolution_stage import retention_fps, retention_source_settings
     from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER, retention_container
 
-    crf = retention_candidate_crf(report.get("candidate_profile"))
-    if report.get("candidate_crf") != crf:
-        raise ValueError("Mismatched retention candidate identity")
     metric_workers = report.get("metric_workers")
     if type(metric_workers) is not int or metric_workers not in (1, 2):
         raise ValueError("Invalid retention metric workers")
@@ -208,6 +207,10 @@ def format_retention_report(report):
     codec, fmt, _ = retention_source_settings(source_profile, fps)
     container = retention_container(report.get("container", DEFAULT_RETENTION_CONTAINER), fps, source_profile)
     ref_crf, lookahead, ref_filters = retention_reference_settings(report.get("reference_profile"))
+    crf = retention_candidate_settings(report.get("candidate_profile"), fps=fps, source_profile=source_profile,
+                                       reference_profile=report.get("reference_profile"), container=container)
+    if report.get("candidate_crf") != crf:
+        raise ValueError("Mismatched retention candidate identity")
     if (report.get("sample_seconds") != 4 or type(report.get("sample_frames")) is not int
             or report["sample_frames"] != 4 * fps or report.get("reference_crf") != ref_crf
             or type(report.get("reference_lookahead")) is not int or report["reference_lookahead"] != lookahead

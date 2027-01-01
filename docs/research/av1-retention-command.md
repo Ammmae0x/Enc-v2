@@ -59,3 +59,6 @@ When a qualified original has native rational timestamps that are not representa
 For a native 1080p24 HEVC 10-bit source, the separately measured exact MP4-clock path is available explicitly with `--container mp4 --fps 24 --source-profile hevc10`. Native 10-bit pixels and all rational 24fps timestamps must be independently witnessed; no automatic source/profile selection. [HEVC10/24fps measured compatibility and strict result](av1-retention-native-mp4-hevc10-24fps.md).
 
 Native 1080p25 H.264 8-bit can explicitly request `--container mp4 --fps 25`. Unlike 30fps, its clock is already exact in MKV; the benefit is the additional paired complete packet-size gate in the selected MP4 report. The controlled Q40 comparison passed one flat-art window, rejected a different flat-art holdout for local banding, and safely timed out on a textured window. [Measured 25fps results](av1-retention-native-mp4-h264-25fps.md).
+
+
+For the native H.264 8-bit 1080p25 MP4 route only, explicitly selecting `--candidate q38.5 --container mp4 --fps 25 --reference q26-la14` is supported. The complete identity is required; Q38.5 with different frame rate, container, source or reference is refused before acquisition. See [measured quality-margin report](av1-retention-native-mp4-h264-25fps-q385.md). No automatic activation.

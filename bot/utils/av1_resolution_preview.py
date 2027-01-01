@@ -24,7 +24,7 @@ from bot.utils.file_io import file_io
 _MIB = 1024**2
 _MAX_ENCODE_BYTES = 32 * _MIB
 DEFAULT_RETENTION_PROFILE = "q43.75"
-_RETENTION_CRFS = {"q43.75": "43.75", "q40": "40"}
+_RETENTION_CRFS = {"q43.75": "43.75", "q40": "40", "q38.5": "38.5"}
 DEFAULT_RETENTION_REFERENCE = "q28-la12"
 _RETENTION_REFERENCES = {"q28-la12": ("28", 12, 1), "q26-la14": ("26", 14, 2)}
 
@@ -41,11 +41,21 @@ def retention_candidate_crf(profile: str) -> str:
     return _RETENTION_CRFS[profile]
 
 
+def retention_candidate_settings(profile, *, fps, source_profile, reference_profile, container):
+    """Validate the complete explicit candidate identity before acquiring media."""
+    crf = retention_candidate_crf(profile)
+    if profile == "q38.5" and (type(fps) is not int or
+            (fps, source_profile, reference_profile, container) != (25, "h264-8bit", "q26-la14", "mp4")):
+        raise ValueError("Q38.5 retention requires native H.264 25fps MP4 and Q26/LA14 reference")
+    return crf
+
+
 def retention_encode_argv(source, output, *, candidate=False, candidate_profile=DEFAULT_RETENTION_PROFILE,
                          fps=DEFAULT_RETENTION_FPS, reference_profile=DEFAULT_RETENTION_REFERENCE,
                          container=DEFAULT_RETENTION_CONTAINER, source_profile=DEFAULT_RETENTION_SOURCE):
     """Fixed reference and explicitly selected, bounded report-only candidate."""
-    crf = retention_candidate_crf(candidate_profile)
+    crf = retention_candidate_settings(candidate_profile, fps=fps, source_profile=source_profile,
+                                        reference_profile=reference_profile, container=container)
     fps = retention_fps(fps)
     retention_container(container, fps, source_profile)
     ref_crf, lookahead, ref_filters = retention_reference_settings(reference_profile)
@@ -84,7 +94,8 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
     before the quality decision. Inconclusive/deferred probes raise, allowing
     opt-in command integration to report them rather than promote the result.
     """
-    crf = retention_candidate_crf(candidate_profile)
+    crf = retention_candidate_settings(candidate_profile, fps=fps, source_profile=source_profile,
+                                        reference_profile=reference_profile, container=container)
     fps = retention_fps(fps)
     ref_crf, lookahead, ref_filters = retention_reference_settings(reference_profile)
     retention_source_settings(source_profile, fps)
@@ -186,3 +197,4 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                     reference_profile=reference_profile, reference_crf=ref_crf,
                     reference_lookahead=lookahead, reference_filter_threads=ref_filters,
                     source_profile=source_profile, container=container)
+

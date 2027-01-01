@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="435" viewBox="0 0 1000 435" role="img" aria-labelledby="head desc">
+<title id="head">Cancellation diagnostics: measured isolated regression</title><desc id="desc">Eight cases exercised two stages, two dispositions and two persistence outcomes. Before: zero outcome diagnostics. After: eight. Existing cancellation result and cleanup remained unchanged.</desc>
+<rect width="1000" height="435" rx="20" fill="#101b2c"/><g font-family="system-ui, sans-serif" fill="#eef4ff">
+<text x="42" y="53" font-size="28" font-weight="700">Cancellation outcome visibility</text>
+<text x="42" y="84" font-size="17" fill="#a6b9d0">Isolated execution of the actual run/cancel functions · 8 controlled cases</text>
+<rect x="42" y="115" width="437" height="166" rx="12" fill="#1b2a40"/><text x="64" y="151" font-size="20" font-weight="650">Before</text><text x="64" y="219" font-size="55" font-weight="700" fill="#e0ad76">0 / 8</text><text x="64" y="251" font-size="17" fill="#a6b9d0">durable outcome diagnostics</text>
+<rect x="497" y="115" width="461" height="166" rx="12" fill="#1b2a40"/><text x="520" y="151" font-size="20" font-weight="650">After</text><text x="520" y="219" font-size="55" font-weight="700" fill="#5adeb6">8 / 8</text><text x="520" y="251" font-size="17" fill="#a6b9d0">durable outcome diagnostics</text>
+<rect x="42" y="302" width="916" height="92" rx="12" fill="#18283a"/><text x="64" y="332" font-size="18" font-weight="650" fill="#5adeb6">Unchanged behavior</text><text x="64" y="358" font-size="17">Download / encode × remove / requeue × persisted / refused</text><text x="64" y="382" font-size="15" fill="#a6b9d0">8/8 cancellation receipts and cleanup outcomes unchanged; no raw queue ID, filename or URL logged.</text>
+</g></svg>

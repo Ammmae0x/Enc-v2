@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="558" viewBox="0 0 1290 558" role="img">
+<rect width="1290" height="558" fill="#eff5f8"/>
+<g font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+<text x="28" y="38" font-size="24" font-weight="750" fill="#132b3d">AV1 Independent Holdout Matrix (SDR — Never Tuned On)</text>
+<text x="28" y="62" font-size="13.5" fill="#496477">13 holdout evaluations across 5 unseen clips · 0 PASS confirms no universal preset</text>
+<rect x="24" y="78" width="1242" height="406" rx="12" fill="#ffffff" stroke="#c9dae6"/>
+<text x="40" y="106" font-size="12" font-weight="700" fill="#132b3d">Source (split) / Candidate</text>
+<text x="605" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="#132b3d">File Δ vs x265 ref (±107% scale)</text>
+<text x="845" y="106" font-size="12" font-weight="700" fill="#132b3d">VMAF Δ (V0 / V1) or XPSNR</text>
+<text x="1045" y="106" font-size="12" font-weight="700" fill="#132b3d">CAMBI Δ</text>
+<text x="1125" y="106" font-size="12" font-weight="700" fill="#132b3d">Speed</text>
+<text x="1190" y="106" font-size="12" font-weight="700" fill="#132b3d">Verdict</text>
+<line x1="36" y1="116" x2="1254" y2="116" stroke="#dde7ee"/>
+<line x1="605" y1="118" x2="605" y2="466" stroke="#9ab0bf" stroke-dasharray="3,3"/>
+<text x="40" y="128" font-size="11.0" fill="#132b3d">bbb_holdout_60 [holdout] · p4_900_q38.5_base</text>
+<rect x="605.0" y="118" width="41.1" height="12" rx="3" fill="#b64839"/>
+<text x="651.1" y="128" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+26.65%</text>
+<text x="845" y="128" font-size="10.8" fill="#1f3b4d">+5.21 / +4.68 (w:11/2)</text>
+<text x="1045" y="128" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="128" font-size="10.8" fill="#496477">3.60×</text>
+<text x="1190" y="128" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="138" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="154" font-size="11.0" fill="#132b3d">bbb_holdout_60 [holdout] · p4_900_q41_vb2</text>
+<rect x="605.0" y="144" width="165.0" height="12" rx="3" fill="#b64839"/>
+<text x="775.0" y="154" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+107.04%</text>
+<text x="845" y="154" font-size="10.8" fill="#1f3b4d">+7.35 / +6.47 (w:4/0)</text>
+<text x="1045" y="154" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="154" font-size="10.8" fill="#496477">4.27×</text>
+<text x="1190" y="154" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="180" font-size="11.0" fill="#132b3d">park_joy_holdout_50 [holdout] · p4_900_q38.5_base</text>
+<rect x="605.0" y="170" width="115.2" height="12" rx="3" fill="#b64839"/>
+<text x="725.2" y="180" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+74.75%</text>
+<text x="845" y="180" font-size="10.8" fill="#1f3b4d">+15.87 / +9.56 (w:0/0)</text>
+<text x="1045" y="180" font-size="10.8" fill="#b64839">+0.0004</text>
+<text x="1125" y="180" font-size="10.8" fill="#496477">3.54×</text>
+<text x="1190" y="180" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="190" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="206" font-size="11.0" fill="#132b3d">park_joy_holdout_50 [holdout] · p4_900_q41_vb2</text>
+<rect x="605.0" y="196" width="105.4" height="12" rx="3" fill="#b64839"/>
+<text x="715.4" y="206" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+68.36%</text>
+<text x="845" y="206" font-size="10.8" fill="#1f3b4d">+14.50 / +9.46 (w:0/0)</text>
+<text x="1045" y="206" font-size="10.8" fill="#b64839">+0.0003</text>
+<text x="1125" y="206" font-size="10.8" fill="#496477">4.58×</text>
+<text x="1190" y="206" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="232" font-size="11.0" fill="#132b3d">pedestrian_lowbitrate_25 [holdout] · p4_900_q38.5_base</text>
+<rect x="594.2" y="222" width="10.8" height="12" rx="3" fill="#b64839"/>
+<text x="589.2" y="232" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-6.99%</text>
+<text x="845" y="232" font-size="10.8" fill="#1f3b4d">+5.34 / +4.05 (w:1/1)</text>
+<text x="1045" y="232" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="232" font-size="10.8" fill="#496477">3.28×</text>
+<text x="1190" y="232" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="242" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="258" font-size="11.0" fill="#132b3d">pedestrian_lowbitrate_25 [holdout] · p4_900_q41_vb2</text>
+<rect x="605.0" y="248" width="79.3" height="12" rx="3" fill="#b64839"/>
+<text x="689.3" y="258" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+51.45%</text>
+<text x="845" y="258" font-size="10.8" fill="#1f3b4d">+10.31 / +8.79 (w:0/0)</text>
+<text x="1045" y="258" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="258" font-size="10.8" fill="#496477">4.54×</text>
+<text x="1190" y="258" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="284" font-size="11.0" fill="#132b3d">pedestrian_lowbitrate_25 [holdout] · p4_900_q38.5_tf0</text>
+<rect x="597.5" y="274" width="7.5" height="12" rx="3" fill="#b64839"/>
+<text x="592.5" y="284" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-4.89%</text>
+<text x="845" y="284" font-size="10.8" fill="#1f3b4d">+6.11 / +5.19 (w:1/1)</text>
+<text x="1045" y="284" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="284" font-size="10.8" fill="#496477">3.15×</text>
+<text x="1190" y="284" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="294" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="310" font-size="11.0" fill="#132b3d">sunflower_holdout_25 [holdout] · p4_900_q38.5_base</text>
+<rect x="588.2" y="300" width="16.8" height="12" rx="3" fill="#b64839"/>
+<text x="583.2" y="310" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-10.90%</text>
+<text x="845" y="310" font-size="10.8" fill="#1f3b4d">+2.78 / +2.13 (w:3/1)</text>
+<text x="1045" y="310" font-size="10.8" fill="#b64839">+0.0315</text>
+<text x="1125" y="310" font-size="10.8" fill="#496477">2.06×</text>
+<text x="1190" y="310" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="336" font-size="11.0" fill="#132b3d">sunflower_holdout_25 [holdout] · p4_900_q41_vb2</text>
+<rect x="605.0" y="326" width="50.1" height="12" rx="3" fill="#b64839"/>
+<text x="660.1" y="336" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+32.48%</text>
+<text x="845" y="336" font-size="10.8" fill="#1f3b4d">+5.04 / +3.69 (w:0/0)</text>
+<text x="1045" y="336" font-size="10.8" fill="#b64839">+0.0333</text>
+<text x="1125" y="336" font-size="10.8" fill="#496477">2.52×</text>
+<text x="1190" y="336" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="346" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="362" font-size="11.0" fill="#132b3d">sunflower_holdout_25 [holdout] · p4_900_q38.5_tf0</text>
+<rect x="593.9" y="352" width="11.1" height="12" rx="3" fill="#b64839"/>
+<text x="588.9" y="362" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-7.18%</text>
+<text x="845" y="362" font-size="10.8" fill="#1f3b4d">+2.54 / +1.97 (w:5/2)</text>
+<text x="1045" y="362" font-size="10.8" fill="#b64839">+0.0311</text>
+<text x="1125" y="362" font-size="10.8" fill="#496477">1.84×</text>
+<text x="1190" y="362" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="388" font-size="11.0" fill="#132b3d">tos_vfx_holdout_24 [holdout] · p4_900_q38.5_base</text>
+<rect x="555.6" y="378" width="49.4" height="12" rx="3" fill="#b64839"/>
+<text x="550.6" y="388" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-32.02%</text>
+<text x="845" y="388" font-size="10.8" fill="#1f3b4d">-0.69 / -0.93 (w:19/14)</text>
+<text x="1045" y="388" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="388" font-size="10.8" fill="#496477">2.07×</text>
+<text x="1190" y="388" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="398" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="414" font-size="11.0" fill="#132b3d">tos_vfx_holdout_24 [holdout] · p4_900_q41_vb2</text>
+<rect x="564.4" y="404" width="40.6" height="12" rx="3" fill="#b64839"/>
+<text x="559.4" y="414" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-26.34%</text>
+<text x="845" y="414" font-size="10.8" fill="#1f3b4d">-0.43 / -0.20 (w:17/3)</text>
+<text x="1045" y="414" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="414" font-size="10.8" fill="#496477">2.50×</text>
+<text x="1190" y="414" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="440" font-size="11.0" fill="#132b3d">tos_vfx_holdout_24 [holdout] · p4_900_q38.5_tf0</text>
+<rect x="559.8" y="430" width="45.2" height="12" rx="3" fill="#b64839"/>
+<text x="554.8" y="440" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-29.35%</text>
+<text x="845" y="440" font-size="10.8" fill="#1f3b4d">-0.76 / -0.84 (w:20/13)</text>
+<text x="1045" y="440" font-size="10.8" fill="#147744">+0.0000</text>
+<text x="1125" y="440" font-size="10.8" fill="#496477">1.96×</text>
+<text x="1190" y="440" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="24" y="494" width="1242" height="46" rx="10" fill="#fff4dc" stroke="#e0c47c"/>
+<text x="42" y="515" font-size="12.5" font-weight="700" fill="#875a08">Measured summary: 0 PASS / 13 REJECT across 13 real-footage evaluations · Production defaults unchanged.</text>
+<text x="42" y="532" font-size="11.2" fill="#875a08">Strict gate: file &amp; video-pkt bytes ≤ ref, exact PTS/color, dual VMAF + SSIM + Y/Cb/Cr PSNR, 0 weak frames, 0 neg 1s windows, FR CAMBI ≤ 0. HDR excludes SDR VMAF as perceptual proof.</text>
+</g></svg>

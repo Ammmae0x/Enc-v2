@@ -35,22 +35,24 @@ def _stats(candidate, secondary, fps=30):
     return {"frames": frames}
 
 
-def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30):
+def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="h264-8bit"):
     from bot.utils import av1_adaptive_preview as adaptive
     calls = []
     prepared = []
     pts = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
     hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(4 * fps))
     expected_fps = fps
+    expected_source = source_profile
+    codec, fmt, _ = preview.retention_source_settings(source_profile, fps)
 
     @asynccontextmanager
-    async def context(source, work_dir, start, *, runner, fps=30):
-        assert start == 16 and fps == expected_fps
+    async def context(source, work_dir, start, *, runner, fps=30, source_profile="h264-8bit"):
+        assert start == 16 and fps == expected_fps and source_profile == expected_source
         with tempfile.TemporaryDirectory(dir=tmp_path) as td:
             stage = Path(td) / "stage.mkv"
             stage.write_bytes(b"stage")
-            yield dict(stage=stage, stage_bytes=5, original_profile=_profile((1920, 1080), "h264", "yuv420p"),
-                       stage_profile=_profile((1920, 1080), "ffv1", "yuv420p"),
+            yield dict(stage=stage, stage_bytes=5, original_profile=_profile((1920, 1080), codec, fmt),
+                       stage_profile=_profile((1920, 1080), "ffv1", fmt),
                        source_pts=pts, stage_pts=pts, source_frame_hashes=hashes, stage_frame_hashes=hashes)
 
     async def prepare(argv):
@@ -200,3 +202,15 @@ def test_invalid_cadence_or_reference_refused_before_acquisition(monkeypatch, tm
     with pytest.raises(ValueError):
         asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, **options))
     assert not calls and not prepared
+
+
+def test_opt_in_hevc10_24fps_runner_keeps_all_gates(monkeypatch, tmp_path):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path, fps=24, source_profile="hevc10")
+    report = asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16,
+                         fps=24, source_profile="hevc10", reference_profile="q26-la14",
+                         metric_workers=1))
+    assert report["status"] == "full_sample_passed" and report["report_only"]
+    assert report["sample_frames"] == 96 and report["source_profile"] == "hevc10"
+    assert all(argv[argv.index("-g") + 1] == "96" for argv, _ in calls[:2])
+    assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
+    assert len(prepared) == 1 and not list(tmp_path.iterdir())

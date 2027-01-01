@@ -178,3 +178,14 @@ def test_25fps_strict_quality_size_and_cadence():
     wrong = dict(proof(25), fps=30)
     with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
         decide(rows=reports(25), kwargs=wrong)
+
+
+def test_hevc10_report_proof_requires_native_10bit_source_and_stage():
+    q = proof(fps=24)
+    q.update(fps=24, source_profile="hevc10",
+             original_profile=_profile(1920, 1080, "hevc", "yuv420p10le"),
+             stage_profile=_profile(1920, 1080, "ffv1", "yuv420p10le"))
+    assert decide(reports(fps=24), q)["status"] == "full_sample_passed"
+    q["stage_profile"] = _profile(1920, 1080, "ffv1", "yuv420p")
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(reports(fps=24), q)

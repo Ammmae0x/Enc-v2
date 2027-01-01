@@ -15,7 +15,7 @@ from bot.utils.av1_resolution_stage import (
 )
 
 
-def _witness(*, frames=120, origin=0, changed=None, fps=30):
+def _witness(*, frames=120, origin=0, changed=None, fps=30, frame_bytes=3110400):
     headers = ["#format: frame checksums", "#version: 2", "#hash: SHA256",
                "#tb 0: 1/1000", "#media_type 0: video", "#codec_id 0: rawvideo",
                "#dimensions 0: 1920x1080", "#sar 0: 1/1"]
@@ -25,7 +25,7 @@ def _witness(*, frames=120, origin=0, changed=None, fps=30):
         h = hashlib.sha256(str(i).encode()).hexdigest()
         if i == changed:
             h = "a" * 64
-        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, 3110400, {h}")
+        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, {frame_bytes}, {h}")
     return "\n".join(headers + rows) + "\n"
 
 
@@ -114,7 +114,7 @@ def test_bounded_reader(tmp_path):
         read_retention_hash(path)
 
 
-def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30):
+def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profile="h264-8bit"):
     import asyncio
     from decimal import Decimal
     from pathlib import Path
@@ -122,6 +122,8 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30):
     from types import SimpleNamespace
 
     from bot.utils import av1_adaptive_preview as adaptive
+    from bot.utils.av1_resolution_stage import retention_source_settings
+    codec, fmt, frame_bytes = retention_source_settings(source_profile, fps)
 
     source = tmp_path / "source.mkv"
     source.write_bytes(b"neutral")
@@ -133,12 +135,12 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30):
         actual = path == source
         assert witness_fps == fps
         assert allow_retention_25 is (actual and fps == 25)
-        stream = {"width": 1920, "height": 1080, "codec_name": "h264" if actual else "ffv1",
-                  "pix_fmt": "yuv420p", "sample_aspect_ratio": "1:1", "color_space": "bt709"}
+        stream = {"width": 1920, "height": 1080, "codec_name": codec if actual else "ffv1",
+                  "pix_fmt": fmt, "sample_aspect_ratio": "1:1", "color_space": "bt709"}
         if fail == "color" and not actual:
             stream["color_space"] = "smpte170m"
         profile = dict(width=1920, height=1080, vcodec=stream["codec_name"],
-                       pix_fmt="yuv420p", video_streams=[stream])
+                       pix_fmt=fmt, video_streams=[stream])
         return profile, tuple(cursor) if fail != "pts" or actual else (*cursor[:1], Decimal(".034"), *cursor[2:])
 
     async def bounded(argv, runner, **kw):
@@ -156,7 +158,7 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30):
             if fail == "source_changed":
                 source.write_bytes(b"changed")
         elif "framehash" in argv:
-            out.write_text(_witness(frames=4 * fps, fps=fps,
+            out.write_text(_witness(frames=4 * fps, fps=fps, frame_bytes=frame_bytes,
                                     changed=3 if fail == "pixels" and out.name == "stage.sha" else None))
         return "", .01
 
@@ -320,3 +322,33 @@ def test_25fps_direct_probe_opt_in_only_and_exact_nonzero_origin(monkeypatch):
     with pytest.raises(RuntimeError, match="witness failed"):
         asyncio.run(adaptive._sample_witness("source.mkv", None, 25, window_offset=1,
                                             allow_retention_25=True))
+
+
+def test_native_hevc10_stage_witness_never_quantizes_to_8bit(monkeypatch, tmp_path):
+    import asyncio
+    from bot.utils.av1_resolution_stage import verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fps=24, source_profile="hevc10")
+
+    async def check():
+        async with verified_retention_stage(source, tmp_path, 4, fps=24, source_profile="hevc10") as proof:
+            assert len(proof["source_frame_hashes"]) == 96
+            assert proof["stage_profile"]["pix_fmt"] == "yuv420p10le"
+            assert sem.locked()
+        assert not sem.locked()
+
+    asyncio.run(check())
+    assert len(calls) == 3 and all(kw["floor"] == 768 for _, kw in calls)
+    for argv, _ in calls:
+        assert argv[argv.index("-pix_fmt") + 1] == "yuv420p10le"
+    assert calls[0][0][calls[0][0].index("-frames:v") + 1] == "96"
+
+
+def test_hevc10_exact_hash_byte_width_is_required():
+    args = dict(fps=24, source_profile="hevc10")
+    witness = _witness(frames=96, fps=24, frame_bytes=6220800)
+    assert len(verify_retention_stage_hashes(witness, witness, **args)) == 96
+    with pytest.raises(ValueError):
+        parse_retention_framehash(witness.replace("6220800", "3110400"), **args)
+    with pytest.raises(ValueError):
+        parse_retention_framehash(witness, fps=24)

@@ -18,7 +18,9 @@ from bot.utils.av1_shared_scout import (
     _profile_stream_consistent, quality_first_display_color_qualified,
 )
 
-from bot.utils.av1_resolution_stage import DEFAULT_RETENTION_FPS, retention_fps
+from bot.utils.av1_resolution_stage import (
+    DEFAULT_RETENTION_FPS, DEFAULT_RETENTION_SOURCE, retention_fps, retention_source_settings,
+)
 
 _DISPLAY = (1920, 1080)
 _REFERENCE = (1280, 720)
@@ -159,11 +161,12 @@ def retention_decision(reference_primary, reference_secondary,
                        original_profile, stage_profile, reference_profile, candidate_profile,
                        source_pts, stage_pts, reference_pts, candidate_pts,
                        source_frame_hashes, stage_frame_hashes, reference_bytes, candidate_bytes,
-                       fps=DEFAULT_RETENTION_FPS):
+                       fps=DEFAULT_RETENTION_FPS, source_profile=DEFAULT_RETENTION_SOURCE):
     """Report strict quality/size for this alignment only; never select a codec."""
+    codec, fmt, _ = retention_source_settings(source_profile, fps)
     witnessed = (
-        _exact_profile(original_profile, _DISPLAY, "h264", "yuv420p")
-        and _exact_profile(stage_profile, _DISPLAY, "ffv1", "yuv420p")
+        _exact_profile(original_profile, _DISPLAY, codec, fmt)
+        and _exact_profile(stage_profile, _DISPLAY, "ffv1", fmt)
         and _exact_profile(reference_profile, _REFERENCE, "hevc", "yuv420p10le")
         and _exact_profile(candidate_profile, _CANDIDATE, "av1", "yuv420p10le")
         and quality_first_display_color_qualified(

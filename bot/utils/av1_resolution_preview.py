@@ -11,7 +11,10 @@ from bot.utils.av1_full_scout import MAX_FULL_STATS_BYTES
 from bot.utils.av1_resolution_scout import (
     _exact_profile, retention_decision, retention_stats_name, retention_vmaf_argv,
 )
-from bot.utils.av1_resolution_stage import DEFAULT_RETENTION_FPS, retention_fps, verified_retention_stage
+from bot.utils.av1_resolution_stage import (
+    DEFAULT_RETENTION_FPS, DEFAULT_RETENTION_SOURCE, retention_fps,
+    retention_source_settings, verified_retention_stage,
+)
 from bot.utils.av1_shared_scout import _FILTER, quality_first_display_color_qualified, read_bounded_scout_stats
 from bot.utils.file_io import file_io
 
@@ -67,7 +70,8 @@ def retention_encode_argv(source, output, *, candidate=False, candidate_profile=
 
 async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                                     candidate_profile=DEFAULT_RETENTION_PROFILE, metric_workers=2,
-                                    fps=DEFAULT_RETENTION_FPS, reference_profile=DEFAULT_RETENTION_REFERENCE):
+                                    fps=DEFAULT_RETENTION_FPS, reference_profile=DEFAULT_RETENTION_REFERENCE,
+                                    source_profile=DEFAULT_RETENTION_SOURCE):
     """Evaluate a single exact-quality/size sample, never activate a codec.
 
     Source-stage context owns the exclusive media slot and 210s total
@@ -78,6 +82,7 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
     crf = retention_candidate_crf(candidate_profile)
     fps = retention_fps(fps)
     ref_crf, lookahead, ref_filters = retention_reference_settings(reference_profile)
+    retention_source_settings(source_profile, fps)
     if type(metric_workers) is not int or metric_workers not in (1, 2):
         raise ValueError("Unknown retention metric worker count")
     from bot.utils.av1_adaptive_preview import _run_bounded, _sample_witness, _source_identity
@@ -87,7 +92,7 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
     if runner is None:
         runner = run_subprocess_exec
 
-    async with verified_retention_stage(source, work_dir, start, runner=runner, fps=fps) as proof:
+    async with verified_retention_stage(source, work_dir, start, runner=runner, fps=fps, source_profile=source_profile) as proof:
         stage = proof["stage"]
         scratch = stage.parent
         reference, candidate = scratch / "reference.mkv", scratch / "candidate.mkv"
@@ -147,7 +152,7 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
             source_pts=proof["source_pts"], stage_pts=proof["stage_pts"],
             reference_pts=points[False], candidate_pts=points[True],
             source_frame_hashes=proof["source_frame_hashes"], stage_frame_hashes=proof["stage_frame_hashes"],
-            reference_bytes=identities[reference][2], candidate_bytes=identities[candidate][2], fps=fps,
+            reference_bytes=identities[reference][2], candidate_bytes=identities[candidate][2], fps=fps, source_profile=source_profile,
         )
         await unchanged()
         return dict(report, sample_offset=start, sample_seconds=4,
@@ -156,4 +161,5 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                     stage_bytes=proof["stage_bytes"], report_only=True, candidate_profile=candidate_profile,
                     candidate_crf=crf, metric_workers=metric_workers, fps=fps, sample_frames=4 * fps,
                     reference_profile=reference_profile, reference_crf=ref_crf,
-                    reference_lookahead=lookahead, reference_filter_threads=ref_filters)
+                    reference_lookahead=lookahead, reference_filter_threads=ref_filters,
+                    source_profile=source_profile)

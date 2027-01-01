@@ -182,6 +182,11 @@ def failure_playbook(record):
     return {"recovery_category": category, "recovery_action": RECOVERY_ACTIONS[category]}
 
 
+def can_quick_codec_retry(record):
+    """Codec-only retry controls cannot repair blocked or missing sources."""
+    return failure_playbook(record)["recovery_category"] not in _NON_RETRYABLE_RECOVERY
+
+
 def _failed_record_is_transient(record, fallback):
     if str(record.get("err_type") or "").upper() != "DOWNLOAD":
         return bool(fallback)

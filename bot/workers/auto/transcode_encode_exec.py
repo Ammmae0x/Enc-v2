@@ -235,7 +235,7 @@ def _refresh_resume_checkpoint(ctx, checkpoint):
     }
 
 
-def _bind_runtime_hooks(ctx, *, out_path=None):
+def _bind_runtime_hooks(ctx, *, out_path=None, source_path=None):
     """Attach RAM governor hold/resume/blackbox hooks around any Encoder launch."""
     from contextlib import contextmanager
 
@@ -286,7 +286,8 @@ def _bind_runtime_hooks(ctx, *, out_path=None):
     def _ctx():
         hooks = RuntimeHooks(
             ctx.decisions, lambda: hold_background_prefetch(getattr(ctx, "queue_id", None)), sample,
-            getattr(ctx, "dl", None), out_path if out_path is not None else getattr(ctx, "out", None),
+            source_path if source_path is not None else getattr(ctx, "dl", None),
+            out_path if out_path is not None else getattr(ctx, "out", None),
             resume_prefetch,
         )
         token = runtime_hooks.set(hooks)
@@ -2171,7 +2172,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     args = await _admit_av1_quality_candidate(ctx, args, profile)
                     if args is None:
                         return False
-                    with _bind_runtime_hooks(ctx):
+                    with _bind_runtime_hooks(ctx, out_path=candidate):
                         retried, *_ = await tc.execute_encode_with_fallback(
                             cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
                             sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
@@ -2306,7 +2307,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         if isinstance(cmd, list) and "-an" in cmd:
             ctx.decisions["strip_audio"] = True
             ctx.decisions["need_audio"] = False
-        with _bind_runtime_hooks(ctx):
+        with _bind_runtime_hooks(ctx, source_path=ctx.o_out, out_path=ctx._out):
             ctx.encode = tc.encoder(
                 ctx._id,
                 sender=ctx.sender,

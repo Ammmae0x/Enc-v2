@@ -116,8 +116,8 @@ async def test_autosub_direct_path_holds_prefetch_and_drains_stage3(monkeypatch,
     assert events == [("hold_enter", (9, 9)), ("stage3_drain",), ("generate_srt",), ("hold_exit", (9, 9))]
 
 
-def test_cleanup_safe_temp_files_includes_orphan_prefixes(monkeypatch, tmp_path):
-    """cleanup_safe_temp_files must sweep compare_, hardsub_, chapters_, tsize_, and acrf_ dirs."""
+def test_cleanup_does_not_sweep_unleased_long_running_scratch(monkeypatch, tmp_path):
+    """These scratch owners do not all hold leases yet; age alone is unsafe for long jobs."""
     monkeypatch.chdir(tmp_path)
     tdir = tmp_path / "temp"
     tdir.mkdir()
@@ -129,7 +129,7 @@ def test_cleanup_safe_temp_files_includes_orphan_prefixes(monkeypatch, tmp_path)
         created.append(d)
     os_utils.cleanup_safe_temp_files(max_age_s=0)
     for d in created:
-        assert not d.exists(), f"Orphaned temp dir not cleaned: {d.name}"
+        assert d.exists(), f"Potentially active scratch directory removed: {d.name}"
 
 
 def test_memory_forensics_runtime_counts_handles_concurrent_dict_mutation(monkeypatch):
@@ -157,4 +157,5 @@ async def test_mux_cancellation_calls_abort_unawaited():
     mux_idx = src.index('operation="Muxing"')
     segment = src[mux_idx:mux_idx + 900]
     assert "abort_unawaited" in segment, "Mux stage does not call abort_unawaited() on BaseException/CancelledError"
-    assert "_bind_runtime_hooks" in src[mux_idx - 500:mux_idx + 900], "Mux stage does not bind runtime_hooks"
+    assert "_bind_runtime_hooks(ctx, source_path=ctx.o_out, out_path=ctx._out)" in src[mux_idx - 500:mux_idx + 900]
+    assert "with _bind_runtime_hooks(ctx, out_path=candidate):" in src

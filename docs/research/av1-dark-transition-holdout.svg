@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="610" viewBox="0 0 1200 610" role="img" aria-label="All four candidates have post-cut banding regressions">
+<rect width="1200" height="610" fill="#0b1220"/><rect x="22" y="22" width="1156" height="566" rx="18" fill="#101c2c" stroke="#26384b"/>
+<g font-family="Inter,Segoe UI,Arial,sans-serif">
+<text x="50" y="66" font-size="30" font-weight="700" fill="#eff7ff">Dark 2-scene holdout: averages hide the cut</text>
+<text x="50" y="97" font-size="16" fill="#a7bacf">Measured windows at 4–8s of synthetic 1080p30 source · x265 720p vs AV1 900p · 120 frames each</text>
+<rect x="550" y="119" width="279" height="345" rx="10" fill="#19283b" stroke="#43516a"/><path d="M550 119V464" stroke="#f8b84f" stroke-width="3"/><text x="566" y="141" fill="#f8b84f" font-size="15" font-weight="700">SCENE CUT → POST-CUT</text>
+<text x="50" y="171" fill="#9fb6ca" font-size="14" font-weight="700">RECIPE / SIZE SAVED</text>
+<text x="346" y="171" fill="#9fb6ca" font-size="14">0–1s</text><text x="448" y="171" fill="#9fb6ca" font-size="14">1–2s</text><text x="570" y="171" fill="#f1c17d" font-size="14">2–3s</text><text x="681" y="171" fill="#f1c17d" font-size="14">3–4s</text><text x="854" y="171" fill="#9fb6ca" font-size="14" font-weight="700">WORST CAMBI</text><text x="1030" y="171" fill="#9fb6ca" font-size="14" font-weight="700">DECISION</text>
+<text x="50" y="205" font-size="18" fill="#edf4fc" font-weight="600">P4 Q40 · standard</text><text x="50" y="229" font-size="14" fill="#8abbd8">19.44% smaller · 0 weak</text>
+<rect x="344" y="189" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="391.5" y="218" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="446" y="189" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="493.5" y="218" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="568" y="189" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="615.5" y="218" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V0 V1 C</text>
+<rect x="680" y="189" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="727.5" y="218" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V0 V1 C</text>
+<text x="854" y="215" font-size="19" font-weight="700" fill="#fb7185">+0.722</text><text x="1030" y="215" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<text x="50" y="282" font-size="18" fill="#edf4fc" font-weight="600">P4 Q38.5 · standard</text><text x="50" y="306" font-size="14" fill="#8abbd8">10.54% smaller · 0 weak</text>
+<rect x="344" y="266" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="391.5" y="295" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="446" y="266" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="493.5" y="295" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="568" y="266" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="615.5" y="295" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V1 C</text>
+<rect x="680" y="266" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="727.5" y="295" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V0 V1 C</text>
+<text x="854" y="292" font-size="19" font-weight="700" fill="#fb7185">+0.660</text><text x="1030" y="292" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<text x="50" y="359" font-size="18" fill="#edf4fc" font-weight="600">P4 Q39 · Tune 0</text><text x="50" y="383" font-size="14" fill="#8abbd8">11.33% smaller · 3 weak</text>
+<rect x="344" y="343" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="391.5" y="372" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="446" y="343" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="493.5" y="372" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="568" y="343" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="615.5" y="372" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V1 SSIM C</text>
+<rect x="680" y="343" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="727.5" y="372" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V1 SSIM C</text>
+<text x="854" y="369" font-size="19" font-weight="700" fill="#fb7185">+0.995</text><text x="1030" y="369" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<text x="50" y="436" font-size="18" fill="#edf4fc" font-weight="600">P4 Q37.5 · Luma bias 20</text><text x="50" y="460" font-size="14" fill="#8abbd8">2.15% smaller · 2 weak</text>
+<rect x="344" y="420" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="391.5" y="449" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="446" y="420" width="95" height="49" rx="8" fill="#153a36" stroke="#38d6a3"/><text x="493.5" y="449" font-size="13" font-weight="700" text-anchor="middle" fill="#38d6a3">PASS</text>
+<rect x="568" y="420" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="615.5" y="449" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V0 V1 C</text>
+<rect x="680" y="420" width="95" height="49" rx="8" fill="#432a3b" stroke="#f87185"/><text x="727.5" y="449" font-size="13" font-weight="700" text-anchor="middle" fill="#f87185">V0 V1 C</text>
+<text x="854" y="446" font-size="19" font-weight="700" fill="#fb7185">+0.781</text><text x="1030" y="446" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<path d="M50 516H1150" stroke="#304359"/>
+<text x="50" y="544" font-size="16" fill="#d4dfec">V0 / V1 = older / newer VMAF regressions · SSIM = float SSIM · C = full-reference CAMBI increase</text>
+<text x="50" y="568" font-size="14" fill="#9bb0c7">Each candidate compared to its paired reference; synthetic research only, not a production preset.</text>
+</g></svg>

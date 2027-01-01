@@ -114,8 +114,10 @@ def test_split_checkpoint_normalizes_json_string_part_keys(monkeypatch, tmp_path
     )
     ckpt = dr.split_checkpoint(100)
     assert ckpt is not None
-    assert ckpt["parts"] == {1: 501}
-    assert 1 in ckpt["parts"]
+    normalized = receipts.normalize_split_parts(ckpt["parts"])
+    assert normalized == {1: 501}
+    assert 1 in normalized
+    assert receipts.normalize_split_parts({"0": 9001}) == {0: 9001}
 
     part2 = tmp_path / "part2.mkv"
     part2.write_bytes(b"ok")

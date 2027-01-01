@@ -52,12 +52,10 @@ def normalize_split_parts(parts):
         return {}
     normalized = {}
     for raw_idx, msg_id in parts.items():
-        if type(raw_idx) is int and raw_idx > 0:
+        if type(raw_idx) is int and raw_idx >= 0:
             normalized[raw_idx] = msg_id
         elif isinstance(raw_idx, str) and raw_idx.isascii() and raw_idx.isdigit():
-            idx = int(raw_idx)
-            if idx > 0:
-                normalized[idx] = msg_id
+            normalized[int(raw_idx)] = msg_id
     return normalized
 
 
@@ -109,10 +107,7 @@ class DeliveryReceipts:
         if not self._enabled():
             return None
         row = self._records().get(self._key("telegram", chat_id))
-        split = row.get("split") if isinstance(row, dict) else None
-        if not isinstance(split, dict):
-            return None
-        return {**split, "parts": normalize_split_parts(split.get("parts"))}
+        return row.get("split") if isinstance(row, dict) else None
 
     async def _write(self, destination, chat_id, receipt, *, start=False, preserve_split=False):
         from bot.utils.db_utils import save2db

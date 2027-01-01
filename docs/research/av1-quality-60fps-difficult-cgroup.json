@@ -1,0 +1,1805 @@
+{
+  "report_only": true,
+  "production_defaults_changed": false,
+  "coordinated_with": [
+    "#1214",
+    "#1215",
+    "#1217",
+    "#1219",
+    "#1220"
+  ],
+  "ffmpeg_version": "ffmpeg version n8.1.3-1018-g945159fc5b-20261130 Copyright (c) 2000-2026 the FFmpeg developers",
+  "ffmpeg_sha256": "3bd3f0fbc19de29dc1ab395ca8539cd4f202d6a95be6a7ff7a8e2ddb966f92da",
+  "svtav1_version": "SVT-AV1 Encoder Lib v4.3.0-152-g5fdf6b2f3",
+  "reference_profile": "x265 CRF 26 / RC lookahead 14 / fast / 720p yuv420p10le",
+  "candidate_family": "libsvtav1 preset 4 / lp=1 / lookahead=8 / hierarchical-levels=4 / tune=1 / qp-scale-compress-strength=3 / luminance-qp-bias=10 / 900p yuv420p10le",
+  "note": "All sources are lawful, deterministic synthetic clips; results never authorize natural-video or production default flips. Untagged initial hdr10_true10bit run failed closed on color_continuity_ok=false before explicit setparams tags were added in hdr10_true10bit_tagged.",
+  "sources": [
+    {
+      "name": "60fps_motion",
+      "description": "1080p60 synthetic fast motion bars and grid (H.264 8-bit TV/BT.709)",
+      "fps": 60,
+      "frames": 240,
+      "hdr": false,
+      "source_sha256": "0f0853824e4c9d6f878f174d72dba60a3a7142cb4fb982e5e123c56810f3a2ea",
+      "source_bytes": 9018372,
+      "source_stream": {
+        "codec_name": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "60/1",
+        "avg_frame_rate": "60/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "240",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "source_proof": {},
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 733101,
+        "packet_bytes": 727013,
+        "encode_s": 10.205,
+        "encode_cpu_s": 22.912,
+        "encode_peak_child_rss_kib": 379268,
+        "metric_v0_s": null,
+        "metric_v1_s": null,
+        "metric_v0_peak_child_rss_kib": null,
+        "metric_v1_peak_child_rss_kib": null
+      },
+      "candidates": [
+        {
+          "crf": "43.75",
+          "candidate_bytes": 774565,
+          "candidate_packet_bytes": 772742,
+          "file_delta_pct": 5.66,
+          "packet_delta_pct": 6.29,
+          "file_size_ok": false,
+          "packet_size_ok": false,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 60.293,
+          "encode_cpu_s": 62.237,
+          "encode_peak_child_rss_kib": 409164,
+          "metric_v0_s": null,
+          "metric_v1_s": null,
+          "metric_v0_peak_child_rss_kib": null,
+          "metric_v1_peak_child_rss_kib": null,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 4.0529854,
+              "float_ssim": 0.00025653333333333335,
+              "psnr_y": 1.460422,
+              "psnr_cb": 1.5136399666666667,
+              "psnr_cr": 1.4572883166666666,
+              "vmaf_v1": 2.9832049
+            },
+            "mean_delta": {
+              "vmaf": 4.279291558333333,
+              "float_ssim": 0.000344475,
+              "psnr_y": 1.4852920291666667,
+              "psnr_cb": 1.6426819833333333,
+              "psnr_cr": 1.5258568083333333,
+              "vmaf_v1": 3.4859722
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.05125328333333334,
+              "worst_second_delta": 0.17785721666666668,
+              "positive_window_indices": [
+                0,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.04705877083333333
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "40",
+          "candidate_bytes": 1245968,
+          "candidate_packet_bytes": 1244129,
+          "file_delta_pct": 69.96,
+          "packet_delta_pct": 71.13,
+          "file_size_ok": false,
+          "packet_size_ok": false,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 64.698,
+          "encode_cpu_s": 66.618,
+          "encode_peak_child_rss_kib": 408756,
+          "metric_v0_s": null,
+          "metric_v1_s": null,
+          "metric_v0_peak_child_rss_kib": null,
+          "metric_v1_peak_child_rss_kib": null,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 5.367545216666667,
+              "float_ssim": 0.0005081666666666666,
+              "psnr_y": 1.8104451166666666,
+              "psnr_cb": 1.9000498,
+              "psnr_cr": 2.0974584833333334,
+              "vmaf_v1": 4.193777333333333
+            },
+            "mean_delta": {
+              "vmaf": 5.601707470833333,
+              "float_ssim": 0.0005805375,
+              "psnr_y": 1.8280664416666668,
+              "psnr_cb": 1.9621886416666667,
+              "psnr_cr": 2.1447364291666666,
+              "vmaf_v1": 4.647108658333333
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.1062792875,
+              "worst_second_delta": 0.1701554,
+              "positive_window_indices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.1069053875
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 1483049,
+          "candidate_packet_bytes": 1481210,
+          "file_delta_pct": 102.3,
+          "packet_delta_pct": 103.74,
+          "file_size_ok": false,
+          "packet_size_ok": false,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 60.015,
+          "encode_cpu_s": 61.923,
+          "encode_peak_child_rss_kib": 408048,
+          "metric_v0_s": null,
+          "metric_v1_s": null,
+          "metric_v0_peak_child_rss_kib": null,
+          "metric_v1_peak_child_rss_kib": null,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 5.4953449333333335,
+              "float_ssim": 0.0005908666666666666,
+              "psnr_y": 1.91127305,
+              "psnr_cb": 2.0554954,
+              "psnr_cr": 2.28129655,
+              "vmaf_v1": 4.359671366666666
+            },
+            "mean_delta": {
+              "vmaf": 5.8252879166666665,
+              "float_ssim": 0.0006553916666666667,
+              "psnr_y": 1.9298438208333333,
+              "psnr_cb": 2.1033729041666667,
+              "psnr_cr": 2.3082886375,
+              "vmaf_v1": 4.949573366666667
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.02622045,
+              "worst_second_delta": 0.14590688333333332,
+              "positive_window_indices": [
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.023668333333333333
+            }
+          },
+          "strict_decision": "REJECT"
+        }
+      ]
+    },
+    {
+      "name": "fine_texture",
+      "description": "1080p30 synthetic high-frequency zoneplate fine texture (H.264 8-bit TV/BT.709)",
+      "fps": 30,
+      "frames": 120,
+      "hdr": false,
+      "source_sha256": "d21821b53668628e334cf18b7546decf20276ef0f7a740871641cdd3a885119e",
+      "source_bytes": 27818031,
+      "source_stream": {
+        "codec_name": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "30/1",
+        "avg_frame_rate": "30/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "120",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "source_proof": {},
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 2514043,
+        "packet_bytes": 2509290,
+        "encode_s": null,
+        "encode_cpu_s": null,
+        "encode_peak_child_rss_kib": null,
+        "metric_v0_s": null,
+        "metric_v1_s": null,
+        "metric_v0_peak_child_rss_kib": null,
+        "metric_v1_peak_child_rss_kib": null
+      },
+      "candidates": [
+        {
+          "crf": "40",
+          "candidate_bytes": 2568693,
+          "candidate_packet_bytes": 2567318,
+          "file_delta_pct": 2.17,
+          "packet_delta_pct": 2.31,
+          "file_size_ok": false,
+          "packet_size_ok": false,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 49.808,
+          "encode_cpu_s": 53.052,
+          "encode_peak_child_rss_kib": 415272,
+          "metric_v0_s": null,
+          "metric_v1_s": null,
+          "metric_v0_peak_child_rss_kib": null,
+          "metric_v1_peak_child_rss_kib": null,
+          "gate": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 0.0,
+              "float_ssim": 0.0004096,
+              "psnr_y": 2.3491878666666666,
+              "psnr_cb": 5.7262732,
+              "psnr_cr": 5.7261668,
+              "vmaf_v1": 0.0
+            },
+            "mean_delta": {
+              "vmaf": 0.17273588333333334,
+              "float_ssim": 0.0004880833333333333,
+              "psnr_y": 2.5902793,
+              "psnr_cb": 5.7860245,
+              "psnr_cr": 5.785761033333333,
+              "vmaf_v1": 0.07166141666666667
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "passed",
+              "mean_delta": 0.0,
+              "worst_second_delta": 0.0,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": 6.75e-06
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 2949498,
+          "candidate_packet_bytes": 2948123,
+          "file_delta_pct": 17.32,
+          "packet_delta_pct": 17.49,
+          "file_size_ok": false,
+          "packet_size_ok": false,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": null,
+          "encode_cpu_s": null,
+          "encode_peak_child_rss_kib": null,
+          "metric_v0_s": 13.851,
+          "metric_v1_s": 7.678,
+          "metric_v0_peak_child_rss_kib": 554440,
+          "metric_v1_peak_child_rss_kib": 500772,
+          "gate": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 0.0,
+              "float_ssim": 0.00043673333333333334,
+              "psnr_y": 2.4905877,
+              "psnr_cb": 5.749567766666667,
+              "psnr_cr": 5.749461366666667,
+              "vmaf_v1": 0.0
+            },
+            "mean_delta": {
+              "vmaf": 0.1877801,
+              "float_ssim": 0.0005104666666666666,
+              "psnr_y": 2.7005355916666667,
+              "psnr_cb": 5.79610035,
+              "psnr_cr": 5.795836883333333,
+              "vmaf_v1": 0.07118161666666667
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "passed",
+              "mean_delta": 0.0,
+              "worst_second_delta": 0.0,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": 1.49675134210825e-05
+            }
+          },
+          "strict_decision": "REJECT"
+        }
+      ]
+    },
+    {
+      "name": "dark_gradient",
+      "description": "1080p24 true 10-bit HEVC smooth dark luma ramp (TV/BT.709)",
+      "fps": 24,
+      "frames": 96,
+      "hdr": false,
+      "source_sha256": "cf21154ba2ede72361e1dc0bb3d0633c375dd1e02996587f18a7a6cd017c5c78",
+      "source_bytes": 26640,
+      "source_stream": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "24/1",
+        "avg_frame_rate": "24/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "96",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": null,
+        "color_primaries": null
+      },
+      "source_proof": {
+        "low2_hist_frame0_y": [
+          519855,
+          516939,
+          519857,
+          516949
+        ],
+        "min_y_frame0": 64,
+        "max_y_frame0": 196,
+        "decoded_low2_hist_frame0_y": [
+          526096,
+          515280,
+          519840,
+          512384
+        ],
+        "decoded_min_y_frame0": 64,
+        "decoded_max_y_frame0": 195
+      },
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 17585,
+        "packet_bytes": 13146,
+        "encode_s": 3.908,
+        "encode_cpu_s": 8.685,
+        "encode_peak_child_rss_kib": 398292,
+        "metric_v0_s": 17.655,
+        "metric_v1_s": 7.319,
+        "metric_v0_peak_child_rss_kib": 505260,
+        "metric_v1_peak_child_rss_kib": 475992
+      },
+      "candidates": [
+        {
+          "crf": "43.75",
+          "candidate_bytes": 9201,
+          "candidate_packet_bytes": 7954,
+          "file_delta_pct": -47.68,
+          "packet_delta_pct": -39.49,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": false,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": null,
+              "color_primaries": null
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 9.014,
+          "encode_cpu_s": 10.414,
+          "encode_peak_child_rss_kib": 442612,
+          "metric_v0_s": 18.807,
+          "metric_v1_s": 8.928,
+          "metric_v0_peak_child_rss_kib": 545388,
+          "metric_v1_peak_child_rss_kib": 506540,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": -0.41967175,
+              "float_ssim": -0.00011775,
+              "psnr_y": -1.991639625,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -1.241190375
+            },
+            "mean_delta": {
+              "vmaf": -0.12836311458333333,
+              "float_ssim": -0.00010215625,
+              "psnr_y": -1.5458816770833332,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -0.7765854166666667
+            },
+            "negative_second_windows": {
+              "vmaf": 2,
+              "float_ssim": 4,
+              "psnr_y": 4,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 4
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [
+                0,
+                1
+              ],
+              "float_ssim": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_y": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "passed",
+              "mean_delta": -0.170925125,
+              "worst_second_delta": -0.13726279166666666,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": -0.170925125
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "40",
+          "candidate_bytes": 10571,
+          "candidate_packet_bytes": 9324,
+          "file_delta_pct": -39.89,
+          "packet_delta_pct": -29.07,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": false,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": null,
+              "color_primaries": null
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 9.072,
+          "encode_cpu_s": 10.56,
+          "encode_peak_child_rss_kib": 442804,
+          "metric_v0_s": 19.237,
+          "metric_v1_s": 8.826,
+          "metric_v0_peak_child_rss_kib": 536596,
+          "metric_v1_peak_child_rss_kib": 511304,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": -0.38775429166666664,
+              "float_ssim": -9.445833333333333e-05,
+              "psnr_y": -0.924406125,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -1.1520661666666667
+            },
+            "mean_delta": {
+              "vmaf": 0.13075132291666666,
+              "float_ssim": -7.6875e-05,
+              "psnr_y": -0.43932058333333335,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -0.65962553125
+            },
+            "negative_second_windows": {
+              "vmaf": 2,
+              "float_ssim": 4,
+              "psnr_y": 4,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 3
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [
+                0,
+                1
+              ],
+              "float_ssim": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_y": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": [
+                0,
+                1,
+                2
+              ]
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 1,
+              "weak_frame_examples": [
+                {
+                  "frame": 57,
+                  "delta": -2.06295
+                }
+              ]
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.039478375,
+              "worst_second_delta": 0.118803,
+              "positive_window_indices": [
+                1,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.03947835416666667
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 11143,
+          "candidate_packet_bytes": 9896,
+          "file_delta_pct": -36.63,
+          "packet_delta_pct": -24.72,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": false,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": null,
+              "color_primaries": null
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 9.577,
+          "encode_cpu_s": 10.91,
+          "encode_peak_child_rss_kib": 443088,
+          "metric_v0_s": 19.503,
+          "metric_v1_s": 9.411,
+          "metric_v0_peak_child_rss_kib": 536212,
+          "metric_v1_peak_child_rss_kib": 502176,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": -0.38091970833333333,
+              "float_ssim": -9.5e-05,
+              "psnr_y": -0.89327925,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -1.317269375
+            },
+            "mean_delta": {
+              "vmaf": -0.14618088541666666,
+              "float_ssim": -8.21875e-05,
+              "psnr_y": -0.4335211145833333,
+              "psnr_cb": 0.0,
+              "psnr_cr": 0.0,
+              "vmaf_v1": -1.1060016145833333
+            },
+            "negative_second_windows": {
+              "vmaf": 3,
+              "float_ssim": 4,
+              "psnr_y": 4,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 4
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [
+                0,
+                1,
+                2
+              ],
+              "float_ssim": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_y": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 2,
+              "weak_frame_examples": [
+                {
+                  "frame": 87,
+                  "delta": -2.286585
+                },
+                {
+                  "frame": 81,
+                  "delta": -2.207493
+                }
+              ]
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.2840996041666667,
+              "worst_second_delta": 0.3601014166666667,
+              "positive_window_indices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.2840996145833333
+            }
+          },
+          "strict_decision": "REJECT"
+        }
+      ]
+    },
+    {
+      "name": "film_grain",
+      "description": "1080p24 true 10-bit HEVC synthetic Gaussian film grain over ramp (TV/BT.709)",
+      "fps": 24,
+      "frames": 96,
+      "hdr": false,
+      "source_sha256": "083cff3242251614e727e50b3b2dd30dfb8f1915500735644260a3faa07769c4",
+      "source_bytes": 25560160,
+      "source_stream": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "24/1",
+        "avg_frame_rate": "24/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "96",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": null,
+        "color_primaries": null
+      },
+      "source_proof": {
+        "low2_hist_frame0_y": [
+          554730,
+          505913,
+          505644,
+          507313
+        ],
+        "min_y_frame0": 64,
+        "max_y_frame0": 695,
+        "decoded_low2_hist_frame0_y": [
+          511673,
+          514769,
+          534045,
+          513113
+        ],
+        "decoded_min_y_frame0": 47,
+        "decoded_max_y_frame0": 692
+      },
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 21275,
+        "packet_bytes": 16820,
+        "encode_s": null,
+        "encode_cpu_s": null,
+        "encode_peak_child_rss_kib": null,
+        "metric_v0_s": null,
+        "metric_v1_s": null,
+        "metric_v0_peak_child_rss_kib": null,
+        "metric_v1_peak_child_rss_kib": null
+      },
+      "candidates": [
+        {
+          "crf": "40",
+          "candidate_bytes": 12827,
+          "candidate_packet_bytes": 11580,
+          "file_delta_pct": -39.71,
+          "packet_delta_pct": -31.15,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": false,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": null,
+              "color_primaries": null
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 18.436,
+          "encode_cpu_s": 25.307,
+          "encode_peak_child_rss_kib": 433432,
+          "metric_v0_s": 13.633,
+          "metric_v1_s": 10.967,
+          "metric_v0_peak_child_rss_kib": 540720,
+          "metric_v1_peak_child_rss_kib": 438560,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 3,
+            "worst_second_delta": {
+              "vmaf": -1.2799985416666666,
+              "float_ssim": 0.0004944166666666667,
+              "psnr_y": 0.030861541666666666,
+              "psnr_cb": 0.076729125,
+              "psnr_cr": 0.064546,
+              "vmaf_v1": -0.546593
+            },
+            "mean_delta": {
+              "vmaf": -1.0952909583333332,
+              "float_ssim": 0.0006751770833333333,
+              "psnr_y": 0.0411025,
+              "psnr_cb": 0.12527177083333332,
+              "psnr_cr": 0.14344177083333334,
+              "vmaf_v1": -0.3422161979166667
+            },
+            "negative_second_windows": {
+              "vmaf": 4,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 4
+            },
+            "weak_frame_examples": [
+              {
+                "frame": 0,
+                "delta": -2.413149
+              },
+              {
+                "frame": 12,
+                "delta": -2.05797
+              },
+              {
+                "frame": 20,
+                "delta": -2.019898
+              }
+            ],
+            "negative_window_indices": {
+              "vmaf": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.28436990625,
+              "worst_second_delta": 0.376751125,
+              "positive_window_indices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.2843699270833333
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 13585,
+          "candidate_packet_bytes": 12338,
+          "file_delta_pct": -36.15,
+          "packet_delta_pct": -26.65,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": false,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": null,
+              "color_primaries": null
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 19.715,
+          "encode_cpu_s": 26.422,
+          "encode_peak_child_rss_kib": 433792,
+          "metric_v0_s": 11.81,
+          "metric_v1_s": 9.796,
+          "metric_v0_peak_child_rss_kib": 540492,
+          "metric_v1_peak_child_rss_kib": 432480,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 1,
+            "worst_second_delta": {
+              "vmaf": -1.2967665833333333,
+              "float_ssim": 0.0005114583333333334,
+              "psnr_y": 0.036237708333333334,
+              "psnr_cb": 0.19105045833333334,
+              "psnr_cr": 0.17516104166666666,
+              "vmaf_v1": -0.6046204166666667
+            },
+            "mean_delta": {
+              "vmaf": -1.1005245,
+              "float_ssim": 0.0006911458333333333,
+              "psnr_y": 0.04446369791666667,
+              "psnr_cb": 0.1975474375,
+              "psnr_cr": 0.21692205208333334,
+              "vmaf_v1": -0.36731627083333335
+            },
+            "negative_second_windows": {
+              "vmaf": 4,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 4
+            },
+            "weak_frame_examples": [
+              {
+                "frame": 0,
+                "delta": -2.430266
+              }
+            ],
+            "negative_window_indices": {
+              "vmaf": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.33169880208333336,
+              "worst_second_delta": 0.42846629166666667,
+              "positive_window_indices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "no_reference_mean_delta": 0.33169884375
+            }
+          },
+          "strict_decision": "REJECT"
+        }
+      ]
+    },
+    {
+      "name": "low_bitrate",
+      "description": "1080p25 pre-compressed low-bitrate (~600 kbps) H.264 8-bit source (TV/BT.709)",
+      "fps": 25,
+      "frames": 100,
+      "hdr": false,
+      "source_sha256": "0b519bcb581c0485d092e35449fd0741ac7d68f248d54808a0c4314f0ddb146c",
+      "source_bytes": 352802,
+      "source_stream": {
+        "codec_name": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "25/1",
+        "avg_frame_rate": "25/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "100",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "source_proof": {},
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 463861,
+        "packet_bytes": 459368,
+        "encode_s": 4.841,
+        "encode_cpu_s": 9.837,
+        "encode_peak_child_rss_kib": 375428,
+        "metric_v0_s": 13.847,
+        "metric_v1_s": 6.069,
+        "metric_v0_peak_child_rss_kib": 527644,
+        "metric_v1_peak_child_rss_kib": 475652
+      },
+      "candidates": [
+        {
+          "crf": "40",
+          "candidate_bytes": 405457,
+          "candidate_packet_bytes": 404194,
+          "file_delta_pct": -12.59,
+          "packet_delta_pct": -12.01,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 26.872,
+          "encode_cpu_s": 26.744,
+          "encode_peak_child_rss_kib": 418412,
+          "metric_v0_s": 14.908,
+          "metric_v1_s": 7.14,
+          "metric_v0_peak_child_rss_kib": 543664,
+          "metric_v1_peak_child_rss_kib": 515452,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.17983892,
+              "float_ssim": -5.56e-05,
+              "psnr_y": 2.08865436,
+              "psnr_cb": 2.09831524,
+              "psnr_cr": 1.89045252,
+              "vmaf_v1": 1.94691636
+            },
+            "mean_delta": {
+              "vmaf": 2.497836,
+              "float_ssim": -6.22e-06,
+              "psnr_y": 2.29919955,
+              "psnr_cb": 2.23759548,
+              "psnr_cr": 1.9633736,
+              "vmaf_v1": 2.15866481
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 2,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [
+                2,
+                3
+              ],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "rejected",
+              "mean_delta": 0.02073105,
+              "worst_second_delta": 0.0829242,
+              "positive_window_indices": [
+                0
+              ],
+              "no_reference_mean_delta": 0.0932921
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 459309,
+          "candidate_packet_bytes": 458046,
+          "file_delta_pct": -0.98,
+          "packet_delta_pct": -0.29,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": false,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt709",
+              "color_transfer": "bt709",
+              "color_primaries": "bt709"
+            }
+          },
+          "encode_s": 24.741,
+          "encode_cpu_s": 25.043,
+          "encode_peak_child_rss_kib": 407468,
+          "metric_v0_s": 14.442,
+          "metric_v1_s": 7.037,
+          "metric_v0_peak_child_rss_kib": 528248,
+          "metric_v1_peak_child_rss_kib": 500148,
+          "gate": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.81847208,
+              "float_ssim": 0.00010588,
+              "psnr_y": 2.28234852,
+              "psnr_cb": 2.31691612,
+              "psnr_cr": 2.05918928,
+              "vmaf_v1": 2.56464924
+            },
+            "mean_delta": {
+              "vmaf": 3.09290337,
+              "float_ssim": 0.0001226,
+              "psnr_y": 2.52603084,
+              "psnr_cb": 2.45290513,
+              "psnr_cr": 2.13643253,
+              "vmaf_v1": 2.70755068
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "passed",
+              "mean_delta": -2.973e-05,
+              "worst_second_delta": 0.0,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": -0.04357125
+            }
+          },
+          "strict_decision": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "hdr10_true10bit_tagged",
+      "description": "1080p24 true 10-bit HDR10 PQ/BT.2020 HEVC synthetic ramp and highlights (fully tagged)",
+      "fps": 24,
+      "frames": 96,
+      "hdr": true,
+      "source_sha256": "57d17a89e60101b742e7db24290cb7172e79cf3339e30b800f9ff6d5c4bb98a3",
+      "source_bytes": 180400,
+      "source_stream": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "24/1",
+        "avg_frame_rate": "24/1",
+        "time_base": "1/90000",
+        "nb_read_frames": "96",
+        "color_range": "tv",
+        "color_space": "bt2020nc",
+        "color_transfer": "smpte2084",
+        "color_primaries": "bt2020"
+      },
+      "source_proof": {
+        "low2_hist_frame0_y": [
+          542340,
+          508836,
+          513498,
+          508926
+        ],
+        "min_y_frame0": 99,
+        "max_y_frame0": 896,
+        "decoded_low2_hist_frame0_y": [
+          537101,
+          513157,
+          511999,
+          511343
+        ],
+        "decoded_min_y_frame0": 101,
+        "decoded_max_y_frame0": 894
+      },
+      "reference": {
+        "recipe": "x265 fast / CRF 26 / RC lookahead 14 / 720p yuv420p10le",
+        "bytes": 83398,
+        "packet_bytes": 78958,
+        "encode_s": 6.074,
+        "encode_cpu_s": 12.768,
+        "encode_peak_child_rss_kib": 406632,
+        "metric_v0_s": 14.674,
+        "metric_v1_s": 6.651,
+        "metric_v0_peak_child_rss_kib": 508468,
+        "metric_v1_peak_child_rss_kib": 475188
+      },
+      "candidates": [
+        {
+          "crf": "40",
+          "candidate_bytes": 38741,
+          "candidate_packet_bytes": 37494,
+          "file_delta_pct": -53.55,
+          "packet_delta_pct": -52.51,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": true,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            }
+          },
+          "encode_s": 15.06,
+          "encode_cpu_s": 16.174,
+          "encode_peak_child_rss_kib": 433440,
+          "metric_v0_s": 15.717,
+          "metric_v1_s": 7.743,
+          "metric_v0_peak_child_rss_kib": 538936,
+          "metric_v1_peak_child_rss_kib": 513668,
+          "gate": {
+            "status": "rejected",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.1359340833333333,
+              "float_ssim": -2.6208333333333335e-05,
+              "psnr_y": 2.705477375,
+              "psnr_cb": 1.3660649166666667,
+              "psnr_cr": -0.039194458333333335,
+              "vmaf_v1": 1.8091307916666666
+            },
+            "mean_delta": {
+              "vmaf": 2.7848864375,
+              "float_ssim": 7.121875e-05,
+              "psnr_y": 2.8029286354166665,
+              "psnr_cb": 2.0198612916666665,
+              "psnr_cr": 1.9149563645833334,
+              "vmaf_v1": 2.380602
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 1,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 1,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [
+                3
+              ],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [
+                0
+              ],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "rejected",
+            "banding": {
+              "status": "passed",
+              "mean_delta": 0.0,
+              "worst_second_delta": 0.0,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": 0.6878536666666667
+            }
+          },
+          "strict_decision": "REJECT"
+        },
+        {
+          "crf": "38.5",
+          "candidate_bytes": 40823,
+          "candidate_packet_bytes": 39576,
+          "file_delta_pct": -51.05,
+          "packet_delta_pct": -49.88,
+          "file_size_ok": true,
+          "packet_size_ok": true,
+          "pts_exact_ok": true,
+          "color_geometry": {
+            "dims_and_sar_ok": true,
+            "color_continuity_ok": true,
+            "expected_hdr": true,
+            "source_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            },
+            "ref_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            },
+            "cand_color": {
+              "color_range": "tv",
+              "color_space": "bt2020nc",
+              "color_transfer": "smpte2084",
+              "color_primaries": "bt2020"
+            }
+          },
+          "encode_s": 14.296,
+          "encode_cpu_s": 15.53,
+          "encode_peak_child_rss_kib": 433408,
+          "metric_v0_s": 15.147,
+          "metric_v1_s": 7.558,
+          "metric_v0_peak_child_rss_kib": 532152,
+          "metric_v1_peak_child_rss_kib": 513308,
+          "gate": {
+            "status": "full_sample_passed",
+            "weak_frames": 0,
+            "worst_second_delta": {
+              "vmaf": 2.504981791666667,
+              "float_ssim": 3.091666666666667e-05,
+              "psnr_y": 2.7821806666666666,
+              "psnr_cb": 1.989431125,
+              "psnr_cr": 0.22455741666666668,
+              "vmaf_v1": 2.335376375
+            },
+            "mean_delta": {
+              "vmaf": 2.8807995833333333,
+              "float_ssim": 0.00011186458333333334,
+              "psnr_y": 2.83884403125,
+              "psnr_cb": 2.4831929375,
+              "psnr_cr": 2.2904464583333333,
+              "vmaf_v1": 2.521192270833333
+            },
+            "negative_second_windows": {
+              "vmaf": 0,
+              "float_ssim": 0,
+              "psnr_y": 0,
+              "psnr_cb": 0,
+              "psnr_cr": 0,
+              "vmaf_v1": 0
+            },
+            "weak_frame_examples": [],
+            "negative_window_indices": {
+              "vmaf": [],
+              "float_ssim": [],
+              "psnr_y": [],
+              "psnr_cb": [],
+              "psnr_cr": [],
+              "vmaf_v1": []
+            },
+            "secondary_vmaf": {
+              "model": "vmaf_v1.0.16_3d0h",
+              "weak_frames": 0,
+              "weak_frame_examples": []
+            },
+            "five_metric_status": "full_sample_passed",
+            "banding": {
+              "status": "passed",
+              "mean_delta": 0.0,
+              "worst_second_delta": 0.0,
+              "positive_window_indices": [],
+              "no_reference_mean_delta": 0.87403821875
+            }
+          },
+          "strict_decision": "PASS"
+        }
+      ]
+    }
+  ],
+  "endurance_1gb_cgroup": {
+    "source_bytes": 61894996,
+    "frames": 900,
+    "fps": 30,
+    "duration_s": 30,
+    "cpus_limit": 2,
+    "memory_limit_bytes": 1000000000,
+    "memory_swap_limit_bytes": 1000000000,
+    "isolation": "docker ubuntu:24.04 cgroup v2 (FFmpeg process only; Python bot/libvmaf not co-resident)",
+    "runs": [
+      {
+        "label": "x265_ref_q26_la14_720p",
+        "docker_rc": 0,
+        "ffmpeg_rc": 0,
+        "output_bytes": 5239413,
+        "delta_vs_ref_pct": 0.0,
+        "wall_s": 45.699,
+        "cpu_total_s": 90.062,
+        "cpu_user_s": 88.978,
+        "cpu_sys_s": 1.084,
+        "nr_periods": 459,
+        "nr_throttled": 301,
+        "throttled_s": 4.201,
+        "memory_peak_bytes": 356093952,
+        "memory_current_bytes": 8097792,
+        "memory_events": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "raw_result": "RESULT rc=0 ns=45699232160 peak=356093952 cur=8097792 events=\"low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 \" cpu=\"usage_usec 90061980 user_usec 88978236 system_usec 1083743 nice_usec 77012169 nr_periods 459 nr_throttled 301 throttled_usec 4200597 nr_bursts 0 burst_usec 0 \""
+      },
+      {
+        "label": "svtav1_p4_h4_q40_900p",
+        "docker_rc": 0,
+        "ffmpeg_rc": 0,
+        "output_bytes": 4806161,
+        "delta_vs_ref_pct": -8.27,
+        "wall_s": 243.46,
+        "cpu_total_s": 246.203,
+        "cpu_user_s": 242.473,
+        "cpu_sys_s": 3.73,
+        "nr_periods": 2436,
+        "nr_throttled": 18,
+        "throttled_s": 0.218,
+        "memory_peak_bytes": 442093568,
+        "memory_current_bytes": 7884800,
+        "memory_events": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "raw_result": "RESULT rc=0 ns=243460214225 peak=442093568 cur=7884800 events=\"low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 \" cpu=\"usage_usec 246202819 user_usec 242472630 system_usec 3730189 nice_usec 0 nr_periods 2436 nr_throttled 18 throttled_usec 217852 nr_bursts 0 burst_usec 0 \""
+      },
+      {
+        "label": "svtav1_p4_h4_q38_5_900p",
+        "docker_rc": 0,
+        "ffmpeg_rc": 0,
+        "output_bytes": 5578769,
+        "delta_vs_ref_pct": 6.48,
+        "wall_s": 246.176,
+        "cpu_total_s": 248.236,
+        "cpu_user_s": 246.492,
+        "cpu_sys_s": 1.744,
+        "nr_periods": 2464,
+        "nr_throttled": 14,
+        "throttled_s": 0.275,
+        "memory_peak_bytes": 442654720,
+        "memory_current_bytes": 8617984,
+        "memory_events": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "raw_result": "RESULT rc=0 ns=246176240703 peak=442654720 cur=8617984 events=\"low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 \" cpu=\"usage_usec 248235741 user_usec 246491916 system_usec 1743825 nice_usec 0 nr_periods 2464 nr_throttled 14 throttled_usec 275117 nr_bursts 0 burst_usec 0 \""
+      }
+    ]
+  }
+}

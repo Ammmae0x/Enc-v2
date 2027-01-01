@@ -47,7 +47,59 @@ for (const key of ["wrapped_report_enabled", "workflow_engine_enabled", "alerts_
 }
 assert.equal(new Set(media.keys).size, media.keys.length);
 assert.ok(env.groups.filter(g => g.id !== "media_os").every(g => g.keys.every(k => !media.keys.includes(k))));
+function descendants(node) {
+ return [node, ...node.children.flatMap(descendants)];
+}
+const jobs = [
+ { id: "fj-a", origin: "https://media.example", name: "private-title-a", store: "failed_jobs", allowlisted: true },
+ { id: "fj-b", origin: "https://media.example", name: "private-title-b", store: "failed_jobs", allowlisted: true },
+ { id: "q-c", origin: "https://other.example", name: "private-title-c", store: "quarantine", allowlisted: false },
+ { id: "q-d", origin: "", name: "private-title-d", store: "quarantine", allowlisted: false }
+];
+async function verifySourceAccessPanel(settings) {
+ const calls = [];
+ const context = vm.createContext({
+  el: fake,
+  btn: (label, click, cls) => Object.assign(fake("button", cls, label), {click}),
+  field: (label, control) => { const node = fake("label", "", label); node.append(control); return node; },
+  DASHBOARD_PRIVACY: {dashboard_hide_filenames: true},
+  req: async (route, body) => {
+   calls.push({route, body});
+   if (route === "/api/settings/source-access") return {legacy_cookie_file:"not_configured"};
+   if (route === "/api/settings/source-sessions") return context.snapshot;
+   throw Error("Unexpected mutation: " + route);
+  },
+ });
+ const start = settings.indexOf("function sourceAccessSummary(");
+ vm.runInContext(settings.slice(start >= 0 ? start : settings.indexOf("async function sourceAccessPanel("), settings.indexOf("\nfunction renderSettings(")), context);
+ const view = async (enabled, jobRows, sessions = []) => {
+  context.snapshot = {enabled, status: "unauthorized_source", blocked_jobs: jobRows, sessions,
+    max_profile_bytes:32768, max_ttl_seconds:3600, allowlisted_origins:enabled ? ["https://media.example"] : []};
+  const nodes = descendants(await context.sourceAccessPanel());
+  return {nodes, text: nodes.map(n => n.textContent).join("\n")};
+ };
+ let r = await view(false, [...jobs, null]);
+ assert.match(r.text, /Not configured/);
+ assert.match(r.text, /4 blocked job\(s\) across 3 origin group\(s\)/);
+ assert.match(r.text, /https:\/\/media\.example\n2 blocked\nNot allowlisted/);
+ assert.match(r.text, /Unsupported or missing HTTPS origin\n1 blocked/);
+ assert.ok(!r.text.includes("private-title"));
+ assert.equal(r.nodes.filter(n => n.tag === "input" || n.tag === "button").length, 0);
+ r = await view(true, jobs, [{session_id:"bounded-test-session",origin:"https://media.example",job_id:"fj-a",status:"authorized_supported_session"}]);
+ assert.match(r.text, /2 eligible for owner review/);
+ assert.ok(!r.text.includes("private-title"));
+ assert.equal(r.nodes.filter(n => n.textContent === "File name hidden").length, 4);
+ assert.equal(r.nodes.filter(n => n.textContent === "Authorize selected job").length, 1);
+ assert.equal(r.nodes.filter(n => n.textContent === "Replay selected job").length, 1);
+ assert.equal(r.nodes.filter(n => n.textContent === "Revoke").length, 1);
+ r = await view(false, []);
+ assert.match(r.text, /0 blocked job\(s\) across 0 origin group\(s\)/);
+ assert.equal(calls.length, 6);
+ assert.ok(calls.every(c => c.body === undefined));
+ console.log("Source Access: disabled read-only origin grouping, enabled controls, privacy, empty state, no mutation PASS");
+}
 (async () => {
+ await verifySourceAccessPanel(settings);
  const dialog = fake("dialog");
  const card = await env.openWorkflowSimulator(dialog);
  const [,select,button,status,results] = card.children;

@@ -1,6 +1,6 @@
-# Exact-origin cookie profile prototype (offline only)
+# Exact-origin source-session security and owner review
 
-**Not a website-login implementation.** URL intake remains public/non-paywalled only; protected, private, membership, paywall, DRM, and anti-bot flows are not introduced. The prototype is not imported by a production path and has no network, filesystem, browser, or dashboard API integration.
+**Historical offline prototype.** This initial validator was not a website-login implementation. The subsequent optional transport integration is described below; public/non-paywalled intake remains the default and no protected, private, membership, paywall, DRM, or anti-bot access flow is introduced.
 
 This validator establishes a tiny, explicit security boundary useful for evaluating a future authorized-source design. It accepts only a user-provided Netscape export with the exact HTTPS host, host-only scope, Secure flag, canonical origin, default TLS port, and a maximum 1-hour explicit lifetime. Cookies cannot be serialized using pickle/deepcopy, and errors/repr avoid values. The payload is limited to 32 KiB, 64 records, and an aggregate 8 KiB header. A profile clamps both session cookies and longer-lived cookie expiry to the explicit deadline and rejects clock rewind. It does not establish that a source is public, authorized, allowed by its terms, or technically reachable.
 
@@ -58,3 +58,11 @@ The isolated final transport accepts only bodyless GET/HEAD requests (no nonzero
 Keep the environment allowlist empty by default. Any later owner-approved configuration must identify a lawful supported exact HTTPS origin and download method and be tested with a small authorized sample during a safe maintenance window. Authentication-required failures remain preserved for review, not bulk retried.
 
 A **partial or malformed** persisted authorization marker is also restrictive: presence of any reserved `source_auth_*` marker key is sufficient to prevent public transport. False, null, empty or zero values are not proof of an unrestricted job. All 16 key/value combinations are regression-tested to deny checkout without a complete, valid binding; ordinary unmarked queue metadata keeps its existing public behavior.
+
+## Owner review when authorization is disabled
+
+![Source Access review illustration: disabled state now shows blocked origin counts but exposes no session creation or replay controls](source-access-review.svg)
+
+Settings → Source Access now displays a read-only origin-grouped summary of blocked jobs even when no authorized method is configured. A missing/unsupported HTTPS origin is counted separately. This is a review list, **not a list of supported sites** or proof that downloads are permitted. No credentials are visible, no session is created, and no job is retried by opening the panel. When a supported exact origin is explicitly approved and configured, only eligible individual jobs can use the existing session controls. The dashboard filename privacy preference also applies to job names in the panel and its replay confirmation.
+
+The accompanying figure illustrates synthetic domains and counts, not live private data. No deployment variables, source policies or runtime defaults change.

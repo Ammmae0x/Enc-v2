@@ -1,0 +1,166 @@
+"""Explicit retention command parsing, admission, reporting and dispatch."""
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+import os
+import sys
+import uuid
+
+import pytest
+
+from bot.utils import av1_resolution_cli as cli, av1_resolution_preview as preview
+from bot.utils.probe_memory import ProbeHeadroomError
+
+
+@pytest.mark.parametrize(("args", "offset", "pos"), [
+    ("--offset 16", 16, []),
+    ('--offset 24 "downloads/a b.mkv"', 24, ["downloads/a b.mkv"]),
+    ("--offset 0 -- file.mkv", 0, ["file.mkv"]),
+    ("--offset 604800", 604800, []),
+])
+def test_explicit_offset_parser(args, offset, pos):
+    assert cli.parse_retention_options(args) == (offset, pos)
+
+
+@pytest.mark.parametrize("args", ["", "16", "--offset", "--offset -1", "--offset 604801",
+                                  "--offset 1.5", "--offset １２", "--offset 16 --quality-first",
+                                  "--offset 16 a b", '--offset 16 "unclosed'])
+def test_invalid_retention_args(args):
+    with pytest.raises(ValueError):
+        cli.parse_retention_options(args)
+
+
+@pytest.mark.parametrize(("available", "complete", "allowed"), [
+    (767 * 1024**2, True, False), (768 * 1024**2, True, True),
+    (None, True, False), (900 * 1024**2, False, False),
+])
+def test_preflight_uses_fresh_raw_small_cgroup_headroom(monkeypatch, available, complete, allowed):
+    requests = []
+    def read(**kw):
+        requests.append(kw)
+        return dict(source="cgroup_v2", explicit_limit=True, effective_limit_bytes=1024**3,
+                    available_bytes=available, stat_complete=complete)
+    monkeypatch.setitem(sys.modules, "bot.utils.telemetry",
+                        SimpleNamespace(read_container_memory=read, require_encode_probe_headroom=lambda *_: None))
+    if allowed:
+        asyncio.run(cli.require_retention_preview_headroom())
+    else:
+        with pytest.raises(ProbeHeadroomError):
+            asyncio.run(cli.require_retention_preview_headroom())
+    assert requests == [{"require_explicit_limit": True, "cache_ttl_s": 0.0}]
+
+
+def _report(status="full_sample_passed"):
+    return dict(report_only=True, status=status, reference_bytes=485559, candidate_bytes=366577,
+                sample_offset=16, mean_delta={"vmaf": 5.59374725, "vmaf_v1": 4.15478629},
+                weak_frames=0, secondary_vmaf={"weak_frames": 0},
+                negative_second_windows={"vmaf": 0}, banding={"status": "passed"},
+                reference_encode_seconds=9.17, candidate_encode_seconds=27.48)
+
+
+def _facade():
+    downloader = SimpleNamespace(clean_download=AsyncMock())
+    return SimpleNamespace(
+        os=os, uuid=uuid, reply_message=AsyncMock(return_value=SimpleNamespace(id=2)),
+        edit_message=AsyncMock(), async_rmtree=AsyncMock(),
+        _acquire_media_source=AsyncMock(return_value=("input.mkv", "neutral", downloader, None)),
+        ui_button=lambda text, data, style: (text, data),
+    ), downloader
+
+
+def test_report_labels_sample_scope_and_all_core_metrics():
+    text = cli.format_retention_report(_report())
+    assert "-24.50%" in text and "+5.59 / +4.15" in text
+    assert "16–20s" in text and "120 frames" in text
+    assert "Active encoder and preset unchanged" in text and "full-video qualification" in text
+    assert "REJECT:" in cli.format_retention_report(_report("rejected"))
+    bad = _report()
+    bad["report_only"] = False
+    with pytest.raises(ValueError):
+        cli.format_retention_report(bad)
+
+
+def test_command_runs_only_the_explicit_report_with_cleanup(monkeypatch):
+    fac, dl = _facade()
+    preflight = AsyncMock()
+    runner = AsyncMock(return_value=_report())
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", preflight)
+    monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
+    event = object()
+    asyncio.run(cli.run_retention_command(event, "--offset 16 local.mkv", None, fac))
+    preflight.assert_awaited_once()
+    fac._acquire_media_source.assert_awaited_once()
+    assert fac._acquire_media_source.await_args.args[1] == ["local.mkv"]
+    runner.assert_awaited_once()
+    assert runner.await_args.args[0] == "input.mkv" and runner.await_args.args[2] == 16
+    assert "PASS:" in fac.edit_message.await_args.args[1]
+    assert fac.edit_message.await_args.kwargs["buttons"] == [[("❌ Close", "crfd")]]
+    dl.clean_download.assert_awaited_once()
+    fac.async_rmtree.assert_awaited_once()
+
+
+def test_low_headroom_skips_source_acquisition_entirely(monkeypatch):
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock(side_effect=ProbeHeadroomError("private")))
+    runner = AsyncMock()
+    monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
+    asyncio.run(cli.run_retention_command(object(), "--offset 16", None, fac))
+    fac._acquire_media_source.assert_not_awaited()
+    runner.assert_not_awaited()
+    dl.clean_download.assert_not_awaited()
+    assert "deferred" in fac.edit_message.await_args.args[1]
+    assert "private" not in fac.edit_message.await_args.args[1]
+    fac.async_rmtree.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error", [TimeoutError("private path"), ValueError("private data")])
+def test_incomplete_measurements_never_pass_and_cleanup(monkeypatch, error):
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock())
+    monkeypatch.setattr(preview, "run_av1_resolution_window", AsyncMock(side_effect=error))
+    asyncio.run(cli.run_retention_command(object(), "--offset 16", None, fac))
+    text = fac.edit_message.await_args.args[1]
+    assert "PASS:" not in text and "private" not in text and "encoder unchanged" in text
+    dl.clean_download.assert_awaited_once()
+    fac.async_rmtree.assert_awaited_once()
+
+
+def test_invalid_command_never_acquires_source(monkeypatch):
+    fac, _ = _facade()
+    preflight = AsyncMock()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", preflight)
+    asyncio.run(cli.run_retention_command(object(), "--offset 1.5", None, fac))
+    preflight.assert_not_awaited()
+    fac._acquire_media_source.assert_not_awaited()
+    fac.reply_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_actual_crftest_dispatch_only_routes_opt_in_after_auth(monkeypatch, allowed):
+    import importlib.util
+    import bot
+    from bot.workers import handlers
+
+    facade = SimpleNamespace(_get_sender_id=lambda _: 1, user_is_allowed=lambda _: allowed,
+                             try_delete=AsyncMock())
+    monkeypatch.setattr(handlers, "media_tools", facade, raising=False)
+    monkeypatch.setattr(bot, "config_lock", object(), raising=False)
+    monkeypatch.setitem(sys.modules, "bot.utils.preset_utils", SimpleNamespace(persist_override=None))
+    monkeypatch.setitem(sys.modules, "bot.utils.sample_utils", SimpleNamespace(
+        MAX_MANUAL_SPLIT_PARTS=20, SplitPartLimitError=ValueError, TrimNoVideoFramesError=ValueError,
+        crftest_profile_template=None, crftest_quality_options=None, parse_crftest_profile_args=None))
+    invoke = AsyncMock(return_value="report")
+    monkeypatch.setattr(cli, "run_retention_command", invoke)
+    path = Path(__file__).resolve().parents[1] / "bot/workers/handlers/media_trim.py"
+    spec = importlib.util.spec_from_file_location("bot.workers.handlers._retention_dispatch_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    event = object()
+    asyncio.run(module.crftest_cmd(event, "retention --offset 16", None))
+    if allowed:
+        invoke.assert_awaited_once_with(event, "--offset 16", None, facade)
+        facade.try_delete.assert_not_awaited()
+    else:
+        invoke.assert_not_awaited()
+        facade.try_delete.assert_awaited_once_with(event)

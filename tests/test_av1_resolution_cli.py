@@ -13,19 +13,24 @@ from bot.utils import av1_resolution_cli as cli, av1_resolution_preview as previ
 from bot.utils.probe_memory import ProbeHeadroomError
 
 
-@pytest.mark.parametrize(("args", "offset", "pos"), [
-    ("--offset 16", 16, []),
-    ('--offset 24 "downloads/a b.mkv"', 24, ["downloads/a b.mkv"]),
-    ("--offset 0 -- file.mkv", 0, ["file.mkv"]),
-    ("--offset 604800", 604800, []),
+@pytest.mark.parametrize(("args", "offset", "pos", "profile", "workers"), [
+    ("--offset 16", 16, [], "q43.75", 2),
+    ('--offset 24 "downloads/a b.mkv"', 24, ["downloads/a b.mkv"], "q43.75", 2),
+    ("--offset 0 -- file.mkv", 0, ["file.mkv"], "q43.75", 2),
+    ("--offset 604800", 604800, [], "q43.75", 2),
+    ("--offset 16 --candidate q40 --metric-workers 1 local.mkv", 16, ["local.mkv"], "q40", 1),
+    ("--offset 16 --metric-workers 1 --candidate q40", 16, [], "q40", 1),
 ])
-def test_explicit_offset_parser(args, offset, pos):
-    assert cli.parse_retention_options(args) == (offset, pos)
+def test_explicit_offset_parser(args, offset, pos, profile, workers):
+    assert cli.parse_retention_options(args) == (offset, pos, profile, workers)
 
 
 @pytest.mark.parametrize("args", ["", "16", "--offset", "--offset -1", "--offset 604801",
                                   "--offset 1.5", "--offset １２", "--offset 16 --quality-first",
-                                  "--offset 16 a b", '--offset 16 "unclosed'])
+                                  "--offset 16 a b", '--offset 16 "unclosed',
+                                  "--offset 16 --candidate", "--offset 16 --candidate q39",
+                                  "--offset 16 --candidate q40 --candidate q43.75",
+                                  "--offset 16 --metric-workers 3", "--offset 16 --metric-workers 1 --metric-workers 2"])
 def test_invalid_retention_args(args):
     with pytest.raises(ValueError):
         cli.parse_retention_options(args)
@@ -51,8 +56,10 @@ def test_preflight_uses_fresh_raw_small_cgroup_headroom(monkeypatch, available, 
     assert requests == [{"require_explicit_limit": True, "cache_ttl_s": 0.0}]
 
 
-def _report(status="full_sample_passed"):
-    return dict(report_only=True, status=status, reference_bytes=485559, candidate_bytes=366577,
+def _report(status="full_sample_passed", profile="q43.75", workers=2):
+    return dict(report_only=True, status=status, candidate_profile=profile,
+                candidate_crf=profile[1:], metric_workers=workers,
+                reference_bytes=485559, candidate_bytes=366577,
                 sample_offset=16, mean_delta={"vmaf": 5.59374725, "vmaf_v1": 4.15478629},
                 weak_frames=0, secondary_vmaf={"weak_frames": 0},
                 negative_second_windows={"vmaf": 0}, banding={"status": "passed"},
@@ -73,6 +80,8 @@ def test_report_labels_sample_scope_and_all_core_metrics():
     text = cli.format_retention_report(_report())
     assert "-24.50%" in text and "+5.59 / +4.15" in text
     assert "16–20s" in text and "120 frames" in text
+    assert "Q43.75" in text and "VMAF workers: 2" in text
+    assert "Q40" in cli.format_retention_report(_report(profile="q40", workers=1))
     assert "Active encoder and preset unchanged" in text and "full-video qualification" in text
     assert "REJECT:" in cli.format_retention_report(_report("rejected"))
     bad = _report()
@@ -94,6 +103,7 @@ def test_command_runs_only_the_explicit_report_with_cleanup(monkeypatch):
     assert fac._acquire_media_source.await_args.args[1] == ["local.mkv"]
     runner.assert_awaited_once()
     assert runner.await_args.args[0] == "input.mkv" and runner.await_args.args[2] == 16
+    assert runner.await_args.kwargs == {"candidate_profile": "q43.75", "metric_workers": 2}
     assert "PASS:" in fac.edit_message.await_args.args[1]
     assert fac.edit_message.await_args.kwargs["buttons"] == [[("❌ Close", "crfd")]]
     dl.clean_download.assert_awaited_once()
@@ -164,3 +174,21 @@ def test_actual_crftest_dispatch_only_routes_opt_in_after_auth(monkeypatch, allo
     else:
         invoke.assert_not_awaited()
         facade.try_delete.assert_awaited_once_with(event)
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_explicit_quality_and_low_memory_report_only(monkeypatch, matching):
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock())
+    report = _report(profile="q40" if matching else "q43.75", workers=1)
+    runner = AsyncMock(return_value=report)
+    monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
+    asyncio.run(cli.run_retention_command(object(), "--offset 16 --candidate q40 --metric-workers 1", None, fac))
+    assert runner.await_args.kwargs == {"candidate_profile": "q40", "metric_workers": 1}
+    text = fac.edit_message.await_args.args[1]
+    if matching:
+        assert "Q40" in text and "VMAF workers: 1" in text and "PASS:" in text
+    else:
+        assert "unavailable" in text and "PASS:" not in text
+    dl.clean_download.assert_awaited_once()
+    fac.async_rmtree.assert_awaited_once()

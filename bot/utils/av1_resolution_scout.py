@@ -34,12 +34,14 @@ def retention_stats_name(*, candidate=False, secondary=False):
     )
 
 
-def retention_vmaf_argv(source, encoded, *, candidate=False, secondary=False):
+def retention_vmaf_argv(source, encoded, *, candidate=False, secondary=False, metric_workers=2):
     """Use a fixed original-display canvas and measured encode geometry.
 
     Both streams are decoded to the same 1080p display; CAMBI sees the actual
     encoded dimensions and bit depth, not a guessed display resolution.
     """
+    if type(metric_workers) is not int or metric_workers not in (1, 2):
+        raise ValueError("Unknown retention metric worker count")
     stats = retention_stats_name(candidate=candidate, secondary=secondary)
     w, h = _CANDIDATE if candidate else _REFERENCE
     feature = "name=psnr|name=float_ssim"
@@ -52,7 +54,7 @@ def retention_vmaf_argv(source, encoded, *, candidate=False, secondary=False):
         "[0:V:0]setpts=PTS-STARTPTS,format=yuv420p10le[r];"
         "[1:V:0]scale=1920:1080:flags=lanczos,setpts=PTS-STARTPTS,format=yuv420p10le[d];"
         f"[d][r]libvmaf=model='{model}':log_fmt=json:log_path={stats}:"
-        f"n_threads=2:n_subsample=1:feature='{feature}'"
+        f"n_threads={metric_workers}:n_subsample=1:feature='{feature}'"
     )
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",

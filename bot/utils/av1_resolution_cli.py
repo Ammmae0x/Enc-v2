@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [local path]` (or reply to a video)."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [local path]` (or reply to a video)."
 
 
 def parse_retention_options(args):
@@ -21,12 +21,31 @@ def parse_retention_options(args):
     offset = int(raw)
     if not 0 <= offset <= 604800:
         raise ValueError("Invalid retention offset")
+    from bot.utils.av1_resolution_preview import DEFAULT_RETENTION_PROFILE, retention_candidate_crf
+
     remaining = tokens[2:]
+    candidate_profile = DEFAULT_RETENTION_PROFILE
+    metric_workers = 2
+    seen = set()
+    while remaining and remaining[0] in ("--candidate", "--metric-workers"):
+        flag = remaining[0]
+        if flag in seen or len(remaining) < 2:
+            raise ValueError("Duplicate or incomplete retention option")
+        seen.add(flag)
+        value = remaining[1]
+        remaining = remaining[2:]
+        if flag == "--candidate":
+            retention_candidate_crf(value)
+            candidate_profile = value
+        else:
+            if value not in ("1", "2"):
+                raise ValueError("Invalid retention metric worker count")
+            metric_workers = int(value)
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
     if len(remaining) > 1 or (remaining and remaining[0].startswith("--")):
         raise ValueError("Invalid retention source")
-    return offset, remaining
+    return offset, remaining, candidate_profile, metric_workers
 
 
 async def require_retention_preview_headroom():
@@ -58,6 +77,14 @@ def format_retention_report(report):
         raise ValueError("Unqualified retention report")
     if report["status"] not in ("full_sample_passed", "rejected"):
         raise ValueError("Unknown retention proof status")
+    from bot.utils.av1_resolution_preview import retention_candidate_crf
+
+    crf = retention_candidate_crf(report.get("candidate_profile"))
+    if report.get("candidate_crf") != crf:
+        raise ValueError("Mismatched retention candidate identity")
+    metric_workers = report.get("metric_workers")
+    if type(metric_workers) is not int or metric_workers not in (1, 2):
+        raise ValueError("Invalid retention metric workers")
     ref, cand = report["reference_bytes"], report["candidate_bytes"]
     if any(type(x) is not int or x <= 0 for x in (ref, cand)):
         raise ValueError("Invalid retention sample bytes")
@@ -72,7 +99,8 @@ def format_retention_report(report):
         "<b>AV1 original-display retention — report only</b>",
         f"Window: {offset}–{offset + 4}s · 120 frames",
         f"x265 Q28 720p: {ref / 1024:.1f} KiB",
-        f"AV1 P4 Q43.75 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
+        f"AV1 P4 Q{crf} 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
+        f"VMAF workers: {metric_workers}",
         f"Mean VMAF delta: {delta['vmaf']:+.2f} / {delta['vmaf_v1']:+.2f}",
         f"Weak frames (v0/v1): {int(report['weak_frames'])}/{int(report['secondary_vmaf']['weak_frames'])}",
         f"Negative metric-window cells: {sum(int(x) for x in report['negative_second_windows'].values())}",
@@ -88,7 +116,7 @@ async def run_retention_command(event, args, client, facade):
     from bot.utils.av1_resolution_preview import run_av1_resolution_window
 
     try:
-        offset, pos = parse_retention_options(args)
+        offset, pos, candidate_profile, metric_workers = parse_retention_options(args)
     except ValueError:
         return await facade.reply_message(event, "Invalid retention arguments. " + _USAGE)
     work_dir = facade.os.path.join("temp", f"av1ret_{facade.uuid.uuid4().hex[:10]}")
@@ -107,7 +135,10 @@ async def run_retention_command(event, args, client, facade):
             return
         await facade.edit_message(status_msg, "`Measuring original-display 900p retention…`",
                                   force=True, min_interval=0.0)
-        report = await run_av1_resolution_window(src, work_dir, offset)
+        report = await run_av1_resolution_window(src, work_dir, offset, candidate_profile=candidate_profile,
+                                                 metric_workers=metric_workers)
+        if report.get("candidate_profile") != candidate_profile or report.get("metric_workers") != metric_workers:
+            raise ValueError("Mismatched retention measurement options")
         await show(format_retention_report(report))
     except ProbeHeadroomError:
         await show("<b>AV1 retention deferred.</b> Insufficient verified optional-probe RAM. Active encoder unchanged.")

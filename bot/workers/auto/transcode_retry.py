@@ -167,7 +167,7 @@ _RETRYABLE_DOWNLOAD_RECOVERY = ("transient_network", "cdn_rate_limit", "disk_pre
 
 def failure_playbook(record):
     category = record.get("recovery_category")
-    if category not in RECOVERY_ACTIONS:
+    if not isinstance(category, str) or category not in RECOVERY_ACTIONS:
         category = recovery_category(record.get("reason"), record.get("err_type"))
     if str(record.get("err_type") or "").upper() == "DOWNLOAD":
         # Prior deployments persisted the old classification. Re-evaluate

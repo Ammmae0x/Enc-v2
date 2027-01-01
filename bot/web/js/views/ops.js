@@ -472,13 +472,22 @@ function renderOps(d) {
  }
  const recovery = el("section", "card recovery-playbooks");
  recovery.append(el("h2", "", "Recovery Control Center"));
+ const failedStore = d.failure_store;
+ if (failedStore && Number.isInteger(failedStore.total)) {
+  const visible = (d.recent_failures || []).length;
+  const auth = failedStore.by_recovery_category?.auth_or_policy || 0;
+  recovery.append(el("p", "kpi-meta",
+   `Stored failure records: ${failedStore.total} · Source authorization/policy: ${auth} · Showing ${visible} of ${failedStore.actionable} actionable records`));
+  if (failedStore.excluded) recovery.append(el("p", "kpi-meta",
+   `${failedStore.excluded} cancelled, shutdown or invalid record(s) are excluded from these playbooks.`));
+ }
  for (const failure of d.recent_failures || []) {
   const row = el("div", "log-row");
   row.append(el("strong", "", failure.name), el("span", "pill warn", failure.recovery_category),
    el("p", "kpi-meta", failure.recovery_action));
   recovery.append(row);
  }
- const nodes = [kpi, ...(d.recent_failures?.length ? [recovery] : []), operations, ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
+ const nodes = [kpi, ...((d.failure_store?.total || d.recent_failures?.length) ? [recovery] : []), operations, ...(d.audit?.length ? [audit] : []), ...(d.host_health?.circuits?.length ? [circuitPanel(d.host_health.circuits, true)] : []), hostHealthCard(d.host_health, root), restore, hd, insights, bar, host, errorRingPanel(d, root),
   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
  // A full REST refresh must preserve the same log viewport as an SSE redraw.
  // Do not detach the native host while replacing the surrounding KPI controls.

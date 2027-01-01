@@ -553,3 +553,37 @@ async def test_backup_capacity_counts_utf8_and_multipart(monkeypatch):
     monkeypatch.setattr(ops, "_RESTORE_MULTIPART_RESERVE", expanded, raising=False)
     with pytest.raises(ops.APIError, match="multipart"):
         await ops.build_gzip_backup_with_warnings()
+
+
+def test_recovery_snapshot_counts_full_store_and_filters_before_limit():
+    from bot.workers.auto.transcode_retry import failure_playbook
+
+    old_auth = {"name": "old", "err_type": "DOWNLOAD",
+                "reason": "Cookie, login, or password required",
+                "recovery_category": ["malformed"]}
+    assert failure_playbook(old_auth)["recovery_category"] == "auth_or_policy"
+    jobs = [old_auth] + [
+        {"name": f"job-{i}", "err_type": "DOWNLOAD", "reason": "HTTP 503"}
+        for i in range(15)
+    ] + [{"name": "cancelled", "err_type": "CANCELLED"}] * 13 + [None]
+    rows, counts = ops._failure_store_snapshot(jobs)
+    assert len(rows) == 12
+    assert [row["name"] for row in rows] == [f"job-{i}" for i in range(14, 2, -1)]
+    assert counts == {
+        "total": 30, "actionable": 16, "excluded": 14,
+        "by_recovery_category": {"transient_network": 15, "auth_or_policy": 1},
+    }
+    assert len(jobs) == 30
+    assert "reason" not in json.dumps(rows)
+    assert "Cookie" not in json.dumps(counts)
+
+
+async def test_ops_failure_store_visible_on_api(client, monkeypatch):
+    monkeypatch.setattr(_bot, "failed_jobs", [
+        {"name": "job", "err_type": "DOWNLOAD", "reason": "HTTP 403"},
+    ])
+    response = await client.get("/api/ops", headers=AUTH)
+    assert response.status == 200
+    body = await response.json()
+    assert body["failure_store"]["total"] == 1
+    assert body["failure_store"]["by_recovery_category"] == {"auth_or_policy": 1}

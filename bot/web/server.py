@@ -563,6 +563,13 @@ def create_app(token=""):
     def owner_request(request):
         return (request.get(RBAC_KEY) or {}).get("role", "owner") == "owner"
 
+    async def source_access(request):
+        if not owner_request(request):
+            raise web.HTTPForbidden()
+        from bot.utils.ytdlp_utils import source_access_status
+
+        return web.json_response(await asyncio.to_thread(source_access_status))
+
     async def config_download(request):
         from bot.utils import config_backup
 
@@ -788,6 +795,7 @@ def create_app(token=""):
     add_health_routes(app)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
+    app.router.add_get("/api/settings/source-access", source_access)
     app.router.add_get("/api/settings/backup", config_download)
     app.router.add_post("/api/settings/restore", config_restore)
     app.router.add_post("/api/backup/restore", restore)

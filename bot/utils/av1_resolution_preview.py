@@ -43,11 +43,11 @@ def retention_candidate_crf(profile: str) -> str:
 
 def retention_encode_argv(source, output, *, candidate=False, candidate_profile=DEFAULT_RETENTION_PROFILE,
                          fps=DEFAULT_RETENTION_FPS, reference_profile=DEFAULT_RETENTION_REFERENCE,
-                         container=DEFAULT_RETENTION_CONTAINER):
+                         container=DEFAULT_RETENTION_CONTAINER, source_profile=DEFAULT_RETENTION_SOURCE):
     """Fixed reference and explicitly selected, bounded report-only candidate."""
     crf = retention_candidate_crf(candidate_profile)
     fps = retention_fps(fps)
-    retention_container(container, fps, DEFAULT_RETENTION_SOURCE)
+    retention_container(container, fps, source_profile)
     ref_crf, lookahead, ref_filters = retention_reference_settings(reference_profile)
     if type(candidate) is not bool:
         raise ValueError("Unknown retention encode role")
@@ -120,7 +120,8 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
 
         for is_candidate, path in ((False, reference), (True, candidate)):
             argv = retention_encode_argv(stage, path, candidate=is_candidate, candidate_profile=candidate_profile,
-                                         fps=fps, reference_profile=reference_profile, container=container)
+                                         fps=fps, reference_profile=reference_profile, container=container,
+                                         source_profile=source_profile)
             floor = 768
             if is_candidate:
                 argv, required = await prepare_av1_optional_probe(argv)
@@ -136,7 +137,8 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                 raise ValueError("Retention output exceeds byte budget")
             identities[path] = identity
             if container == "mp4":
-                profiles[is_candidate], points[is_candidate] = await mp4_clock_witness(path, runner, fps)
+                profiles[is_candidate], points[is_candidate] = await mp4_clock_witness(
+                    path, runner, fps, source_profile=source_profile)
             else:
                 profiles[is_candidate], points[is_candidate] = await _sample_witness(path, runner, fps)
             expected_shape = (1600, 900) if is_candidate else (1280, 720)
@@ -146,7 +148,8 @@ async def run_av1_resolution_window(source, work_dir, start, *, runner=None,
                 raise ValueError("Retention output profile or cadence differs")
             await unchanged()
             if container == "mp4":
-                packet_sizes[is_candidate] = await mp4_packet_bytes(path, runner, fps=fps, file_bytes=identity[2])
+                packet_sizes[is_candidate] = await mp4_packet_bytes(
+                    path, runner, fps=fps, file_bytes=identity[2], source_profile=source_profile)
                 await unchanged()
 
         if not quality_first_display_color_qualified(

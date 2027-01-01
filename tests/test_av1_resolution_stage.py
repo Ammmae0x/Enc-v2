@@ -180,10 +180,12 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
     if container == "mp4":
         from bot.utils import av1_resolution_stage as stage_module
 
-        async def mp4_sample(path, runner, witness_fps, *, window_offset=None):
+        async def mp4_sample(path, runner, witness_fps, *, window_offset=None, source_profile="h264-8bit",
+                             retention_ffv1_10bit_stage=False):
             if fail == "clock" and path == source:
                 raise ValueError("unverified source clock")
-            return await sample(path, runner, witness_fps, window_offset=window_offset)
+            return await sample(path, runner, witness_fps, window_offset=window_offset,
+                                retention_ffv1_10bit_stage=retention_ffv1_10bit_stage)
 
         monkeypatch.setattr(stage_module, "mp4_clock_witness", mp4_sample)
     monkeypatch.setattr(adaptive, "_run_bounded", bounded)
@@ -489,3 +491,23 @@ def test_unqualified_mp4_source_clock_refused_before_stage(monkeypatch, tmp_path
         assert exc.value.reason == "mp4_clock_unqualified"
     asyncio.run(check())
     assert calls == [] and not sem.locked() and list(tmp_path.iterdir()) == [source]
+
+
+def test_mp4_hevc10_stage_uses_native_10bit_exact_clock(monkeypatch, tmp_path):
+    import asyncio
+    from bot.utils.av1_resolution_stage import verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fps=24, source_profile="hevc10", container="mp4")
+
+    async def check():
+        async with verified_retention_stage(source, tmp_path, 16, fps=24, source_profile="hevc10",
+                                            container="mp4") as proof:
+            assert proof["source_pts"][1] == Fraction(1, 24)
+            assert proof["source_pts"] == proof["stage_pts"]
+            assert len(proof["source_frame_hashes"]) == 96 and sem.locked()
+        assert not sem.locked()
+    asyncio.run(check())
+    assert calls[0][0][calls[0][0].index("-pix_fmt") + 1] == "yuv420p10le"
+    assert calls[0][0][calls[0][0].index("-frames:v") + 1] == "96"
+    assert calls[0][0][calls[0][0].index("-video_track_timescale") + 1] == "90000"
+    assert list(tmp_path.iterdir()) == [source]

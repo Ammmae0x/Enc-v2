@@ -210,7 +210,8 @@ async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETE
 
     if container == "mp4":
         try:
-            original_profile, original_pts = await mp4_clock_witness(source_path, runner, fps, window_offset=start)
+            original_profile, original_pts = await mp4_clock_witness(source_path, runner, fps, window_offset=start,
+                                                                      source_profile=source_profile)
         except ValueError:
             raise RetentionSourceProfileError("mp4_clock_unqualified") from None
     else:
@@ -232,7 +233,8 @@ async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETE
         raise ValueError("Retention stage exceeds byte budget")
     await unchanged()
     if container == "mp4":
-        stage_profile, stage_pts = await mp4_clock_witness(stage, runner, fps)
+        stage_profile, stage_pts = await mp4_clock_witness(
+            stage, runner, fps, source_profile=source_profile, retention_ffv1_10bit_stage=source_profile == "hevc10")
     else:
         stage_profile, stage_pts = await _sample_witness(
             stage, runner, fps, **({"retention_ffv1_10bit_stage": True} if source_profile == "hevc10" else {}))

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from bot.utils.av1_retention_clock import (
-    parse_mp4_clock_witness, parse_mp4_packet_bytes, retention_container,
+    _clock_decoder_threads, parse_mp4_clock_witness, parse_mp4_packet_bytes, retention_container,
 )
 
 
@@ -99,7 +99,41 @@ def test_packet_proof_fails_closed(mode):
 
 
 @pytest.mark.parametrize("value,fps,source", [("auto", 30, "h264-8bit"), ("mp4", 25, "h264-8bit"),
-                                                ("mp4", 24, "hevc10"), (True, 30, "h264-8bit")])
+                                                ("mp4", 24, "h264-8bit"), ("mp4", 30, "hevc10"), (True, 30, "h264-8bit")])
 def test_mp4_container_is_explicit_and_source_scoped(value, fps, source):
     with pytest.raises(ValueError):
         retention_container(value, fps, source)
+
+
+def test_exact_native_hevc10_24fps_clock_and_private_stage_decoder():
+    raw = _probe(frames=96)
+    raw["streams"][0].update(codec_name="ffv1", pix_fmt="yuv420p10le")
+    for i, row in enumerate(raw["frames"]):
+        row["best_effort_timestamp"] = i * 3750
+    profile, points = parse_mp4_clock_witness(json.dumps(raw), fps=24, source_profile="hevc10",
+                                               retention_ffv1_10bit_stage=True)
+    assert profile["pix_fmt"] == "yuv420p10le"
+    assert points == tuple(Fraction(i, 24) for i in range(96))
+    assert _clock_decoder_threads(24, "hevc10", None, True) == 2
+    assert _clock_decoder_threads(24, "hevc10", None, False) == 1
+    raw["streams"][0]["codec_name"] = "hevc"
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(json.dumps(raw), fps=24, source_profile="hevc10",
+                                retention_ffv1_10bit_stage=True)
+    assert parse_mp4_clock_witness(json.dumps(raw), fps=24, source_profile="hevc10", window_offset=0)[1] == points
+
+
+@pytest.mark.parametrize("fps,source,offset,flag", [
+    (30, "h264-8bit", None, True), (24, "hevc10", 0, True), (24, "hevc10", None, 1),
+])
+def test_mp4_extra_decoder_only_for_private_native10_stage(fps, source, offset, flag):
+    with pytest.raises(ValueError):
+        _clock_decoder_threads(fps, source, offset, flag)
+
+
+def test_mp4_24fps_packet_witness_requires_96_packets():
+    text = json.dumps({"packets": [{"size": 3} for _ in range(96)]})
+    assert parse_mp4_packet_bytes(text, fps=24, source_profile="hevc10", file_bytes=350) == 288
+    with pytest.raises(ValueError):
+        parse_mp4_packet_bytes(json.dumps({"packets": [{"size": 3} for _ in range(120)]}),
+                               fps=24, source_profile="hevc10", file_bytes=500)

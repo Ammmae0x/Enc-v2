@@ -36,6 +36,37 @@ const HISTORY_PAGER_STATE = new WeakMap();
 const HISTORY_EXPORT_STATE = new WeakMap();
 import { operationsAnalyticsCard } from "./operations_analytics.js";
 
+
+const HISTORY_AUTOSUB_TAGS = new Map([
+ ["matching_track_present", ["ok", "EN subtitle tag present"]],
+ ["tag_absent", ["warn", "expected EN tag absent"]],
+ ["tag_mismatch", ["warn", "EN tag mismatch"]],
+ ["ambiguous", ["warn", "EN tags ambiguous"]],
+]);
+const HISTORY_AUTOSUB_STATUSES = new Map([
+ ["not_eligible", "not eligible"], ["no_audio", "no audio"],
+ ["audio_unverified", "audio inventory unverified"],
+ ["skipped_stream_copy", "skipped (stream copy)"],
+ ["not_generated", "no generated SRT"], ["command_unchanged", "command unchanged"],
+ ["error", "attempt error"],
+]);
+
+function historyAutosubBadge(receipt) {
+ if (!receipt || typeof receipt !== "object") return null;
+ const origin = ["global", "job", "default"].includes(receipt.origin) ? " (" + receipt.origin + ")" : "";
+ const mode = receipt.mode;
+ if (mode === "off" && receipt.status === "off") return ["info", "Auto-Sub off" + origin];
+ if (mode !== "soft" && mode !== "hard") return ["warn", "Auto-Sub evidence unverified"];
+ const prefix = mode === "soft" ? "SoftSub: " : "HardSub: ";
+ if (receipt.status === "planned") {
+  if (mode === "hard") return ["info", "HardSub planned (output unverified)"];
+  const [tone, label] = HISTORY_AUTOSUB_TAGS.get(receipt.output_tag_status) || ["warn", "output tag unverified"];
+  return [tone, prefix + label];
+ }
+ return ["warn", prefix + (HISTORY_AUTOSUB_STATUSES.get(receipt.status) || "evidence unverified")];
+}
+
+
 function renderHistory(d) {
  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
  const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -215,6 +246,8 @@ function renderHistory(d) {
   if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
   if (r.size_guard_note) tags.append(el("span", "pill warn", r.size_guard_note));
   if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
+  const autoSubBadge = historyAutosubBadge(r.auto_sub);
+  if (autoSubBadge) tags.append(el("span", "pill " + autoSubBadge[0], autoSubBadge[1]));
   if (tags.childElementCount) nm.append(tags);
   tr.append(nm,
    historyCell("Preset / Codec", el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—")),
@@ -431,6 +464,8 @@ async function openTimelineModal(jobId, historyResult = null) {
      if (result) {
       const meta = [result.preset ? "Preset " + result.preset : "", result.crf != null ? "CRF " + result.crf : ""].filter(Boolean);
       if (meta.length) body.append(el("p", "kpi-meta", meta.join(" · ")));
+      const autoSubBadge = historyAutosubBadge(result.auto_sub);
+      if (autoSubBadge) body.append(el("span", "pill " + autoSubBadge[0], autoSubBadge[1]));
      }
      const delivery = ordered.filter(ev => ev.stage === "delivered" && ev.history_id === jobId);
      if (delivery.length) delivery.forEach(appendEvent);

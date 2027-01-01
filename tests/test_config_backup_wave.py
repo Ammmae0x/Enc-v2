@@ -167,3 +167,28 @@ def test_dockerfile_installs_tini_and_launches_existing_command():
     runtime = Path("Dockerfile").read_text().split("FROM fedora:42\n", 1)[1]
     assert "        tini \\\n" in runtime
     assert 'ENTRYPOINT ["/usr/bin/tini", "--"]\nCMD ["bash", "run.sh"]' in runtime
+
+
+async def test_restore_retains_excluded_rss_and_workflow_collisions(transfer_state, monkeypatch):
+    private_feed = {
+        **_bot.rss_dict["Portable"],
+        "link": "https://feeds.example.org/private?access=private-fixture",
+        "last_title": "Existing cursor",
+    }
+    _bot.rss_dict["Private"] = private_feed
+    monkeypatch.setenv("SESSION_STRING", "local-session-fixture")
+    _bot.workflow_profiles["private"] = {"filename_template": "local-session-fixture"}
+    proposal, _ = await config_backup.export_config()
+    assert "Private" not in proposal["rss_rules"] and "private" not in proposal["workflow_profiles"]
+    proposal["rss_rules"]["Private"] = proposal["rss_rules"]["Portable"].copy()
+    proposal["workflow_profiles"]["private"] = {"filename_template": "{title}"}
+    review = await config_backup.restore_config(proposal)
+    assert ["rss_rules", "Private"] in review["diff"]["unchanged"]
+    assert ["workflow_profiles", "private"] in review["diff"]["unchanged"]
+    assert not review["diff"]["added"]
+    assert "local-session-fixture" not in json.dumps(review)
+    applied = await config_backup.restore_config(proposal, review["review"])
+    assert applied["applied"]
+    assert _bot.rss_dict["Private"] == private_feed
+    assert _bot.workflow_profiles["private"] == {"filename_template": "local-session-fixture"}
+    db_utils.save2db2.assert_not_awaited()

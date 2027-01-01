@@ -24,3 +24,14 @@ The reference is x265 fast Q26, LA14, GOP240, 720p, 10-bit, Lanczos + HQDN3D; 40
 - FFmpeg 8.1.3/SVT-AV1 4.3.0; paired VMAF v0.6.1 and v1.0.16, SSIM, Y/Cb/Cr PSNR and full-reference CAMBI, all 240 frames. The existing full-scout strict decision checks four one-second windows, weak paired frames and non-increasing FR CAMBI. Both file and video packet bytes must be no greater than reference.
 - Per-frame values, file hashes, exact commands, stage timings and child RSS are recorded in [machine-readable evidence](av1-fourpeople-raw-quality.json). They are local measurements, not Railway cgroup memory or admission proof.
 - Even a favorable metric-only result cannot qualify this source for production: the raw file lacks required color and SAR metadata. No relaxed gate, runtime change, global AV1 assumption or preset change.
+
+## Variance Boost follow-up (same Q38.25, same source)
+
+The [SVT-AV1 Variance Boost documentation](https://github.com/AOMediaCodec/SVT-AV1/blob/main/Docs/Appendix-Variance-Boost.md) describes a low-contrast adaptive quantization mechanism. We tested enabling it at strength 2, octile 5, curve 0, with the Q38.25 scale-only recipe otherwise unchanged. The exact original x265 reference and VMAF file are reused by hash.
+
+| Candidate | File bytes | Video-packet bytes | Δ VMAF v0 / v1 | FR CAMBI mean / worst second | Decision |
+|---|---:|---:|---:|---:|---|
+| Q38.25 scale only, no VB | 364,485 | 362,700 | +2.882 / +2.514 | +0.277 / +0.285 | rejected |
+| Q38.25 scale only, VB strength 2 | 451,909 | 450,124 | +3.484 / +3.218 | +0.252 / +0.262 | rejected |
+
+The four exact FR CAMBI mean deltas with VB were +0.234211, +0.252660, +0.259966 and +0.262465. While the banding penalty was slightly lower than the original AV1 candidate, it still worsened every one-second block versus x265. File size grew 23.986% versus the no-VB candidate and 11.792% versus x265, so the candidate fails both the size and full-reference banding gates. All other paired metric windows remained nonnegative with zero weak frames. It is not a useful size-preserving improvement on this source. The local AV1 encode took 120.081 s, child RSS 295,448 KiB. See [exact supplemental frame data and command](av1-fourpeople-varboost2.json). Do not activate it or infer general low-contrast behavior from this raw holdout.

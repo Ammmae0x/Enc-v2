@@ -1,7 +1,7 @@
 """Adaptive CRF and post-encode fallback must retain requested media edits."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -140,3 +140,59 @@ def test_custom_video_filters_and_stream_selection_are_not_substituted(flags, pr
     )
     command = ["ffmpeg", "-i", "source.mkv", *flags, "-c:v", "libx265", "-crf", "26", "out.mkv"]
     assert worker._size_guard_policy(ctx, command) == ("warn" if expected else "upload_original")
+
+
+@pytest.mark.parametrize("flags,decisions,expected", [
+    (["-map_metadata", "-1"], {}, False),
+    (["-map_chapters=-1"], {}, False),
+    (["-metadata", "comment="], {}, False),
+    (["-vf", "yadif"], {}, False),
+    ([], {"av1_trial_choice": "av1"}, False),
+    ([], {"av1_trial_choice": "hevc"}, False),
+    (["-vf", "scale=320:180,hqdn3d=1:1:2:2"], {}, True),
+    ([], {}, True),
+])
+async def test_projected_original_requires_finalized_media_policy(tmp_path, monkeypatch, flags, decisions, expected):
+    source = tmp_path / "source.mkv"
+    encoded = tmp_path / "encoded.mkv"
+    source.write_bytes(b"source fixture")
+    encoded.write_bytes(b"larger fixture")
+    ctx = _ctx(
+        policies={"size_guard_policy": "upload_original"}, decisions=decisions,
+        dl=str(source), out=str(encoded), name="fixture", _set=1,
+        _pass_idx=0, _tpl_hash="fixture", queue_id=(1, 2), kept_original_path=False,
+    )
+    monkeypatch.setattr(worker.tc.einfo, "current", None, raising=False)
+    monkeypatch.setattr(worker.tc, "mux_file", str(tmp_path / "missing-mux"), raising=False)
+    finalized = ["ffmpeg", "-i", str(source), *flags, "-c:v", "libx265", "-crf", "26", str(encoded)]
+    recorder = Mock()
+    committed = await worker._commit_adaptive_original(ctx, finalized, "projected bloat", recorder)
+    assert committed is expected
+    assert ctx.kept_original_path is expected
+    assert ctx.out == str(source if expected else encoded)
+    assert encoded.read_bytes() == b"larger fixture"
+    if expected:
+        recorder.assert_called_once()
+        assert recorder.call_args.args == ((1, 2), "ENCODED")
+        assert recorder.call_args.kwargs["out_path"] == str(source)
+    else:
+        recorder.assert_not_called()
+
+
+async def test_no_preflight_reuse_proposal_never_commits():
+    recorder = Mock()
+    assert not await worker._commit_adaptive_original(_ctx(), [], None, recorder)
+    recorder.assert_not_called()
+
+
+async def test_pending_mux_recipe_prevents_preflight_source_reuse(tmp_path, monkeypatch):
+    source = tmp_path / "source.mkv"
+    source.write_bytes(b"source")
+    mux = tmp_path / "pending-mux"
+    mux.write_text("-c copy", encoding="utf-8")
+    ctx = _ctx(policies={"size_guard_policy": "upload_original"}, dl=str(source), out="encoded.mkv")
+    monkeypatch.setattr(worker.tc, "mux_file", str(mux), raising=False)
+    recorder = Mock()
+    assert not await worker._commit_adaptive_original(ctx, ctx.nani, "projected bloat", recorder)
+    assert ctx.out == "encoded.mkv"
+    recorder.assert_not_called()

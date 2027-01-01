@@ -43,11 +43,19 @@ def _manual_command_edits(tokens, profile):
     for index, token in enumerate(tokens):
         option, sep, inline = token.partition("=")
         flag = option.lower().partition(":")[0]
-        if flag not in ("-vf", "-map"):
+        if flag not in ("-vf", "-map", "-map_metadata", "-map_chapters", "-metadata"):
             continue
         value = inline if sep else tokens[index + 1] if index + 1 < len(tokens) else ""
         if not value:
             return True
+        if flag in ("-map_metadata", "-map_chapters"):
+            if value == "-1":
+                return True
+            continue
+        if flag == "-metadata":
+            if "=" in value and not value.partition("=")[2]:
+                return True
+            continue
         if flag == "-map":
             mappings.append(value.removesuffix("?"))
             continue
@@ -139,6 +147,7 @@ def _size_guard_preserves_transformations(ctx, cmd=None):
         or _preserve_generated_or_uploaded_subtitle(ctx)
         or decisions.get("container_fastpath")
         or decisions.get("source_substitution_blocked")
+        or decisions.get("av1_trial_choice")
         or any(decisions.get(key) for key in ("trim", "source_offset", "strip_audio", "audio_selected"))
         or any(getattr(ctx, key, None) for key in (
             "hardsub_note", "loudnorm_note", "mux_args", "watermark_note", "hdr_note",
@@ -173,6 +182,47 @@ def _size_guard_policy(ctx, cmd=None):
     if policy in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx, cmd):
         return "warn"
     return policy
+
+
+async def _commit_adaptive_original(ctx, cmd, note, record_checkpoint):
+    """A size projection may suggest reuse; only the finalized command can permit it."""
+    if not note:
+        return False
+    if _size_guard_policy(ctx, cmd) != "upload_original":
+        tc.LOGS.info("[acrf] Keeping encode because finalized media policy requires output retention")
+        return False
+    if not ctx.dl or not await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+        return False
+    mux_path = getattr(tc, "mux_file", None)
+    if mux_path and await tc.asyncio.to_thread(tc.file_exists, mux_path):
+        tc.LOGS.info("[acrf] Keeping encode because a mux recipe is pending")
+        return False
+
+    ctx.out = ctx.dl
+    ctx.file_name = tc.path_split(ctx.out)[1]
+    tc.einfo.current = ctx.file_name
+    ctx.kept_original_path = True
+    clear_discarded_quality(ctx.decisions)
+    ctx.eet = ctx._set
+    ctx.etime = "0s (Pre-Check Skip)"
+    ctx.acrf_note = note
+    ctx.size_guard_note = note
+    try:
+        await tc.asyncio.to_thread(
+            record_checkpoint,
+            ctx.queue_id,
+            "ENCODED",
+            pass_index=ctx._pass_idx,
+            dl_path=ctx.dl,
+            out_path=ctx.out,
+            template_hash=ctx._tpl_hash,
+            batch_select=tc.einfo.select,
+            source_name=ctx.name,
+            extra={"decisions": ctx.decisions},
+        )
+    except Exception:
+        pass
+    return True
 
 
 def _refresh_resume_checkpoint(ctx, checkpoint):
@@ -1568,6 +1618,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         except Exception as _cg_cnt_exc:
             tc.LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
 
+        adaptive_skip_note = None
         if not ctx.smart_remuxed and not (_target_sz and int(_target_sz) > 0):
             try:
                 from bot.utils.target_size import (
@@ -1607,33 +1658,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     )
                     if (
                         _acrf_lop == "upload_original" and not _is_ladder_job and not uploaded
-                        and _acrf_res.get("action") == "skip_original" and ctx.dl
-                        and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)
+                        and _acrf_res.get("action") == "skip_original"
                     ):
-                        _skip_encode = True
-                        ctx.out = ctx.dl
-                        ctx.file_name = tc.path_split(ctx.out)[1]
-                        tc.einfo.current = ctx.file_name
-                        ctx.kept_original_path = True
-                        clear_discarded_quality(ctx.decisions)
-                        ctx.eet = ctx._set
-                        ctx.etime = "0s (Pre-Check Skip)"
-                        ctx.acrf_note = _acrf_res.get("note")
-                        ctx.size_guard_note = ctx.acrf_note
-                        try:
-                            await tc.asyncio.to_thread(record_checkpoint,
-                                ctx.queue_id,
-                                "ENCODED",
-                                pass_index=ctx._pass_idx,
-                                dl_path=ctx.dl,
-                                out_path=ctx.out,
-                                template_hash=ctx._tpl_hash,
-                                batch_select=tc.einfo.select,
-                                source_name=ctx.name,
-                                extra={"decisions": ctx.decisions},
-                            )
-                        except Exception:
-                            pass
+                        adaptive_skip_note = _acrf_res.get("note") or "Adaptive CRF kept the original"
                     elif _acrf_res.get("action") == "nudge" and _acrf_res.get("new_crf") is not None:
                         cmd = replace_crf_in_command(cmd, _acrf_res["new_crf"])
                         ctx.nani = replace_crf_in_command(ctx.nani, _acrf_res["new_crf"])
@@ -1736,7 +1763,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 fallback_cmd = await _prepare_output_metadata(
                     ctx, fallback_cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
                 )
+            _skip_encode = await _commit_adaptive_original(ctx, cmd, adaptive_skip_note, record_checkpoint)
 
+        if not _skip_encode:
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (
                     filter_ladder_rungs,

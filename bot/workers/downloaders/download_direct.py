@@ -5,6 +5,15 @@ import re
 from . import download as facade
 
 
+_WRITE_COALESCE_BYTES = 1 << 20
+_MAGIC_SNIFF_BYTES = 512
+
+
+def _is_strong_etag(value: str) -> bool:
+    text = str(value or "").strip()
+    return len(text) >= 2 and text.startswith('"') and text.endswith('"')
+
+
 def _valid_content_range(value, start, end, total):
     """Require the exact byte interval requested from the same sized resource."""
     if not isinstance(value, str):
@@ -42,6 +51,7 @@ class DirectHTTP:
         import aiohttp
 
         from bot.utils import media_registry, transfer_watchdog
+        from bot.utils.host_circuit_breaker import breaker, parse_retry_after
         from bot.utils.http_pool import get_http_session
         from bot.utils.ytdlp_utils import effective_range_connections
         from bot.web.intake import resolve_and_validate_public_http_url
@@ -104,6 +114,7 @@ class DirectHTTP:
         ) -> tuple[bool, bool, float | None]:
             if total < (8 << 20) or max_conns <= 1:
                 return False, False, None
+            strong_validator = _is_strong_etag(validator or "")
             num_workers = min(max_conns, max(2, (total + (4 << 20) - 1) // (4 << 20)))
             slice_size = max(4 << 20, (total + num_workers - 1) // num_workers)
             slices: list[tuple[int, int]] = []
@@ -120,7 +131,8 @@ class DirectHTTP:
                 fd = facade.os.open(tmp_path, facade.os.O_RDWR | facade.os.O_CREAT | facade.os.O_TRUNC, 0o600)
 
             bytes_done = [0]
-            first_bytes = [b""]
+            head_buf = bytearray()
+            head_checked = [False]
             throttled = [False]
             retry_after: list[float | None] = [None]
             abort = facade.asyncio.Event()
@@ -161,6 +173,9 @@ class DirectHTTP:
                         hdrs = {**req_headers, "Range": f"bytes={pos}-{end_b}"}
                         if validator:
                             hdrs["If-Range"] = validator
+                        write_buf = bytearray()
+                        flushed_pos = pos
+                        buffered_pos = pos
                         try:
                             async with session.get(
                                 final_url, headers=hdrs, timeout=timeout, allow_redirects=False
@@ -168,43 +183,45 @@ class DirectHTTP:
                                 if r_resp.status in (429, 503):
                                     throttled[0] = True
                                     r_hdrs_t = getattr(r_resp, "headers", None) or {}
-                                    ra_raw = str(r_hdrs_t.get("Retry-After") or "").strip()
-                                    if ra_raw:
-                                        try:
-                                            ra_val = float(ra_raw)
-                                            retry_after[0] = (
-                                                ra_val
-                                                if retry_after[0] is None
-                                                else max(retry_after[0], ra_val)
-                                            )
-                                        except ValueError:
-                                            pass
+                                    ra_val = parse_retry_after(r_hdrs_t)
+                                    if ra_val > 0.0:
+                                        retry_after[0] = (
+                                            ra_val
+                                            if retry_after[0] is None
+                                            else max(retry_after[0], ra_val)
+                                        )
                                     abort.set()
                                     return False
                                 if r_resp.status != 206:
                                     abort.set()
                                     return False
                                 r_hdrs = getattr(r_resp, "headers", None) or {}
+                                r_etag = str(r_hdrs.get("ETag") or "").strip()
                                 if (
                                     str(r_hdrs.get("Content-Encoding") or "identity").lower() != "identity"
                                     or not _valid_content_range(r_hdrs.get("Content-Range"), pos, end_b, total)
+                                    or (strong_validator and r_etag and r_etag != validator)
                                 ):
                                     abort.set()
                                     return False
                                 _reject_non_video_ctype(str(r_hdrs.get("Content-Type") or ""))
-                                while pos <= end_b and not abort.is_set():
+                                while buffered_pos <= end_b and not abort.is_set():
                                     async for chunk in r_resp.content.iter_chunked(262_144):
                                         if self.is_cancelled:
                                             abort.set()
                                             raise facade.asyncio.CancelledError()
                                         if abort.is_set():
                                             return False
-                                        if pos == 0 and not first_bytes[0]:
-                                            first_bytes[0] = chunk[:512]
-                                            _reject_non_video_magic(first_bytes[0])
-                                        take = chunk[: end_b - pos + 1]
+                                        take = chunk[: end_b - buffered_pos + 1]
                                         if not take:
                                             continue
+                                        if start_b == 0 and not head_checked[0]:
+                                            need = _MAGIC_SNIFF_BYTES - len(head_buf)
+                                            if need > 0:
+                                                head_buf.extend(take[:need])
+                                            _reject_non_video_magic(bytes(head_buf))
+                                            if len(head_buf) >= _MAGIC_SNIFF_BYTES:
+                                                head_checked[0] = True
                                         if since_disk_check[0] >= disk_check_interval or len(take) > rem_bytes[0]:
                                             rem_bytes[0] = await facade.file_io(available_bytes)
                                             since_disk_check[0] = 0
@@ -215,25 +232,55 @@ class DirectHTTP:
                                             raise RuntimeError("Insufficient disk space during HTTP download")
                                         rem_bytes[0] -= len(take)
                                         since_disk_check[0] += len(take)
-                                        if abort.is_set():
-                                            return False
-                                        written = await facade.file_io(_pwrite_all, pos, take)
-                                        if abort.is_set() and written < len(take):
-                                            return False
-                                        pos += written
-                                        bytes_done[0] += written
+                                        write_buf.extend(take)
+                                        buffered_pos += len(take)
+                                        bytes_done[0] += len(take)
                                         transfer_watchdog.advance(bytes_done[0])
-                                        if pos > end_b:
+                                        if len(write_buf) >= _WRITE_COALESCE_BYTES or buffered_pos > end_b:
+                                            if abort.is_set():
+                                                return False
+                                            payload = bytes(write_buf)
+                                            write_buf.clear()
+                                            written = await facade.file_io(_pwrite_all, flushed_pos, payload)
+                                            flushed_pos += written
+                                            pos = flushed_pos
+                                            if abort.is_set() and written < len(payload):
+                                                return False
+                                        if buffered_pos > end_b:
                                             break
+                                    if write_buf and not abort.is_set():
+                                        payload = bytes(write_buf)
+                                        write_buf.clear()
+                                        written = await facade.file_io(_pwrite_all, flushed_pos, payload)
+                                        flushed_pos += written
+                                        pos = flushed_pos
+                                        if abort.is_set() and written < len(payload):
+                                            return False
                                     break
                                 if pos > end_b:
                                     break
+                                # Rewind bytes_done to exact flushed offset if retrying a truncated 206
+                                delta_lost = buffered_pos - flushed_pos
+                                if delta_lost > 0:
+                                    bytes_done[0] = max(0, bytes_done[0] - delta_lost)
                         except facade.asyncio.CancelledError:
                             raise
                         except RuntimeError:
                             abort.set()
                             raise
                         except (aiohttp.ClientError, TimeoutError, OSError):
+                            if write_buf and not abort.is_set():
+                                payload = bytes(write_buf)
+                                write_buf.clear()
+                                try:
+                                    written = await facade.file_io(_pwrite_all, flushed_pos, payload)
+                                    flushed_pos += written
+                                    pos = flushed_pos
+                                except OSError:
+                                    pass
+                            delta_lost = buffered_pos - flushed_pos
+                            if delta_lost > 0:
+                                bytes_done[0] = max(0, bytes_done[0] - delta_lost)
                             if attempt >= 2:
                                 abort.set()
                                 return False
@@ -249,6 +296,8 @@ class DirectHTTP:
                     for idx in range(num_workers)
                 ]
                 results = await facade.asyncio.gather(*tasks)
+                if head_buf and not head_checked[0]:
+                    _reject_non_video_magic(bytes(head_buf))
                 if all(results) and bytes_done[0] == total:
                     return True, False, None
                 return False, throttled[0], retry_after[0]
@@ -272,23 +321,57 @@ class DirectHTTP:
                 if fd is not None:
                     await facade.file_io(facade.os.close, fd)
 
-        async def _stream_response_to_tmp(stream_resp, initial_remaining: int) -> int:
-            stream_done = since_check = 0
+        async def _stream_response_to_tmp(
+            stream_resp,
+            initial_remaining: int,
+            *,
+            resume_from: int = 0,
+        ) -> int:
+            stream_done = resume_from
+            since_check = 0
             rem = initial_remaining
             out_fh = None
+            write_buf = bytearray()
+            head_buf = bytearray()
+            head_checked = resume_from > 0
 
             def open_part():
                 nonlocal out_fh
-                out_fh = open(tmp_path, "wb")
+                out_fh = open(tmp_path, "wb", buffering=0)
+
+            def open_resume():
+                nonlocal out_fh
+                fh = open(tmp_path, "r+b", buffering=0)
+                fh.seek(resume_from)
+                fh.truncate(resume_from)
+                out_fh = fh
+
+            def _write_all(payload: bytes) -> int:
+                mv = memoryview(payload)
+                w_off = 0
+                while w_off < len(mv):
+                    n = out_fh.write(mv[w_off:])
+                    if n is None or n <= 0:
+                        raise OSError("Short write to download file")
+                    w_off += n
+                return w_off
 
             try:
-                await facade.file_io(open_part)
-                transfer_watchdog.restart_download_progress()
+                await facade.file_io(open_resume if resume_from > 0 else open_part)
+                if resume_from == 0:
+                    transfer_watchdog.restart_download_progress()
                 async for chunk in stream_resp.content.iter_chunked(262_144):
                     if self.is_cancelled:
                         raise facade.asyncio.CancelledError()
-                    if stream_done == 0:
-                        _reject_non_video_magic(chunk[:512])
+                    if not chunk:
+                        continue
+                    if not head_checked:
+                        need = _MAGIC_SNIFF_BYTES - len(head_buf)
+                        if need > 0:
+                            head_buf.extend(chunk[:need])
+                        _reject_non_video_magic(bytes(head_buf))
+                        if len(head_buf) >= _MAGIC_SNIFF_BYTES:
+                            head_checked = True
                     if since_check >= 8 << 20:
                         rem = await facade.file_io(available_bytes)
                         since_check = 0
@@ -296,16 +379,88 @@ class DirectHTTP:
                         raise RuntimeError("Insufficient disk space during HTTP download")
                     rem -= len(chunk)
                     since_check += len(chunk)
-                    stream_done += await facade.file_io(out_fh.write, chunk)
-                    transfer_watchdog.advance(stream_done)
+                    write_buf.extend(chunk)
+                    transfer_watchdog.advance(stream_done + len(write_buf))
+                    if len(write_buf) >= _WRITE_COALESCE_BYTES:
+                        payload = bytes(write_buf)
+                        write_buf.clear()
+                        stream_done += await facade.file_io(_write_all, payload)
+                if not head_checked and head_buf:
+                    _reject_non_video_magic(bytes(head_buf))
+                if write_buf:
+                    payload = bytes(write_buf)
+                    write_buf.clear()
+                    stream_done += await facade.file_io(_write_all, payload)
+            except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+                if not head_checked and head_buf:
+                    _reject_non_video_magic(bytes(head_buf))
+                if write_buf:
+                    payload = bytes(write_buf)
+                    write_buf.clear()
+                    try:
+                        stream_done += await facade.file_io(_write_all, payload)
+                    except OSError:
+                        pass
+                raise
             finally:
                 if out_fh is not None:
                     await facade.file_io(out_fh.close)
             return stream_done
 
+        async def _resume_stream_with_range(
+            resume_url: str,
+            start_at: int,
+            total: int,
+            validator: str,
+        ) -> int | None:
+            pos = start_at
+            for _ in range(2):
+                if self.is_cancelled:
+                    raise facade.asyncio.CancelledError()
+                resume_url = await resolve_and_validate_public_http_url(
+                    resume_url, fail_closed_on_dns_error=True
+                )
+                r_hdrs_req = {
+                    **req_headers,
+                    "Range": f"bytes={pos}-{total - 1}",
+                    "If-Range": validator,
+                }
+                try:
+                    async with session.get(
+                        resume_url, headers=r_hdrs_req, timeout=timeout, allow_redirects=False
+                    ) as r_resp:
+                        if r_resp.status != 206:
+                            return None
+                        r_hdrs = getattr(r_resp, "headers", None) or {}
+                        r_etag = str(r_hdrs.get("ETag") or "").strip()
+                        if (
+                            str(r_hdrs.get("Content-Encoding") or "identity").lower() != "identity"
+                            or r_etag != validator
+                            or not _valid_content_range(r_hdrs.get("Content-Range"), pos, total - 1, total)
+                        ):
+                            return None
+                        _reject_non_video_ctype(str(r_hdrs.get("Content-Type") or ""))
+                        r_remaining = await facade.file_io(available_bytes)
+                        pos = await _stream_response_to_tmp(r_resp, r_remaining, resume_from=pos)
+                        if pos == total:
+                            return pos
+                        if pos <= start_at:
+                            return None
+                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+                    try:
+                        disk_size = await facade.file_io(facade.os.path.getsize, tmp_path)
+                    except OSError:
+                        return None
+                    if disk_size <= pos or disk_size > total:
+                        return None
+                    pos = disk_size
+            return pos if pos == total else None
+
         try:
             for hop in range(6):
                 redirected = False
+                done = 0
+                total = 0
                 for disc_attempt in range(2):
                     if self.is_cancelled:
                         raise facade.asyncio.CancelledError()
@@ -338,18 +493,26 @@ class DirectHTTP:
                                 raise RuntimeError("Insufficient disk space for HTTP download")
 
                             accept_ranges = str(headers.get("Accept-Ranges") or "").lower()
+                            content_enc = str(headers.get("Content-Encoding") or "identity").lower()
+                            etag = str(headers.get("ETag") or "").strip()
+                            validator = (
+                                etag
+                                if etag and not etag.startswith("W/")
+                                else str(headers.get("Last-Modified") or "").strip()
+                            )
                             dl_mode = "direct-stream"
                             used_ranged = False
                             eff_range_conns = effective_range_connections(
                                 policy.range_connections, url=current_url
                             )
                             eff_range_conns = transfer_watchdog.transfer_limit(eff_range_conns)
+                            host_cap = breaker.range_concurrency_cap(current_url)
+                            if host_cap is not None:
+                                eff_range_conns = min(eff_range_conns, host_cap)
                             if (
                                 "bytes" in accept_ranges and total >= (8 << 20) and eff_range_conns > 1
-                                and str(headers.get("Content-Encoding") or "identity").lower() == "identity"
+                                and content_enc == "identity"
                             ):
-                                etag = str(headers.get("ETag") or "").strip()
-                                validator = etag if etag and not etag.startswith("W/") else str(headers.get("Last-Modified") or "").strip()
                                 resp.close()
                                 step_conns = [eff_range_conns]
                                 cur_c = eff_range_conns
@@ -419,6 +582,7 @@ class DirectHTTP:
                                                 if fb_cd and not self.content_disposition:
                                                     self.content_disposition = fb_cd
                                                     self.resolved_meta["content_disposition"] = fb_cd
+                                                total = int(retry_resp.content_length or 0)
                                                 fb_remaining = await facade.file_io(available_bytes)
                                                 done = await _stream_response_to_tmp(retry_resp, fb_remaining)
                                                 break
@@ -430,7 +594,29 @@ class DirectHTTP:
                                                 (urlsplit(current_url).hostname or "").lower(),
                                             )
                             else:
-                                done = await _stream_response_to_tmp(resp, remaining)
+                                try:
+                                    done = await _stream_response_to_tmp(resp, remaining)
+                                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+                                    resumed_done = None
+                                    if (
+                                        "bytes" in accept_ranges
+                                        and content_enc == "identity"
+                                        and _is_strong_etag(etag)
+                                        and total > 0
+                                    ):
+                                        try:
+                                            partial = await facade.file_io(facade.os.path.getsize, tmp_path)
+                                        except OSError:
+                                            partial = 0
+                                        if 0 < partial < total:
+                                            resumed_done = await _resume_stream_with_range(
+                                                current_url, partial, total, etag
+                                            )
+                                    if resumed_done is not None:
+                                        done = resumed_done
+                                        dl_mode = "direct-resumed"
+                                    else:
+                                        raise
                             break
                     except aiohttp.ServerDisconnectedError:
                         if disc_attempt >= 1 or self.is_cancelled:
@@ -445,6 +631,8 @@ class DirectHTTP:
                     continue
                 if done <= 0:
                     raise RuntimeError("HTTP download returned empty body")
+                if total > 0 and done != total:
+                    raise RuntimeError(f"HTTP download truncated ({done}/{total} bytes)")
                 await facade.file_io(facade.os.replace, tmp_path, target_path)
                 self.path = target_path
                 elapsed = max(0.001, facade.time.monotonic() - t0)

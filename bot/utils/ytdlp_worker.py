@@ -507,6 +507,8 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
         def read(self, amt=None):
             if self._closed:
                 return b""
+            if amt == 0:
+                return b""
             data = self._resp.read(amt)
             if not data or self._resp.isclosed():
                 self._eof = True
@@ -636,12 +638,12 @@ def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, 
 
 
 def _parse_content_range_total(header_val):
-    """Extract total byte length from `Content-Range: bytes 0-0/<total>`."""
-    m = re.match(r"^bytes\s+(\d+)-(\d+)/(\d+)$", str(header_val or "").strip(), re.IGNORECASE)
+    """Extract total byte length from `Content-Range: bytes <start>-<end>/<total>`."""
+    m = re.match(r"^bytes\s+(\d{1,18})-(\d{1,18})/(\d{1,18})$", str(header_val or "").strip(), re.IGNORECASE)
     if not m:
         return None
     start, end, total = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    if total <= 0 or end < start:
+    if total <= 0 or end < start or end >= total:
         return None
     return start, end, total
 
@@ -862,6 +864,19 @@ def _download_ranged_http(
         raise
     except YdlHTTPError as err:
         resp = getattr(err, "response", None)
+        if getattr(err, "status", None) in (429, 503):
+            ra_s = 1.5
+            if resp is not None and hasattr(resp, "headers"):
+                ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+                if ra_raw is not None:
+                    try:
+                        parsed_ra = float(str(ra_raw).strip())
+                        if parsed_ra > 0 and parsed_ra == parsed_ra and parsed_ra != float("inf"):
+                            ra_s = parsed_ra
+                    except ValueError:
+                        pass
+            ydl._last_ranged_throttled = True
+            time.sleep(min(5.0, max(0.0, ra_s)))
         if resp is not None:
             with contextlib.suppress(OSError, ValueError):
                 resp.close()
@@ -1050,7 +1065,7 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                        time.sleep(_exp_sleep(attempt + 1))
+                        abort_event.wait(_exp_sleep(attempt + 1))
                     except OSError as exc:
                         if "Insufficient disk headroom" in str(exc):
                             _record_fatal(exc)
@@ -1059,7 +1074,7 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                        time.sleep(_exp_sleep(attempt + 1))
+                        abort_event.wait(_exp_sleep(attempt + 1))
                     except (http.client.HTTPException, IncompleteRead, TransportError) as exc:
                         perm = _unwrap_permission_error(exc)
                         if perm is not None:
@@ -1069,7 +1084,7 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                        time.sleep(_exp_sleep(attempt + 1))
+                        abort_event.wait(_exp_sleep(attempt + 1))
                     finally:
                         if resp is not None:
                             with contextlib.suppress(OSError, ValueError):
@@ -2015,6 +2030,14 @@ def main():
             status = getattr(cause, "status", None) or getattr(cause, "code", None)
             if type(status) is int and 100 <= status <= 599:
                 payload["http_status"] = status
+            resp_obj = getattr(cause, "response", None)
+            resp_hdrs = getattr(resp_obj, "headers", None) if resp_obj is not None else getattr(cause, "headers", None)
+            if resp_hdrs is not None and hasattr(resp_hdrs, "get"):
+                ra_raw = resp_hdrs.get("Retry-After") or resp_hdrs.get("retry-after")
+                if ra_raw is not None:
+                    ra_txt = str(ra_raw).strip()
+                    if ra_txt and len(ra_txt) <= 64 and "\r" not in ra_txt and "\n" not in ra_txt:
+                        payload["retry_after"] = ra_txt
             detail = _sanitize_detail(msg, max_len=300)
             if detail:
                 payload["detail"] = detail
@@ -2037,11 +2060,21 @@ def main():
                 payload["detail"] = text
             emit_event("error", payload)
             sys.exit(1)
-        except OSError:
-            emit_event(
-                "error",
-                {"code": "disk", "message": "Insufficient disk headroom"},
-            )
+        except OSError as exc:
+            import errno as _errno
+
+            is_disk = exc.errno in (_errno.ENOSPC, _errno.EDQUOT) or "disk headroom" in str(exc).lower()
+            if is_disk:
+                emit_event(
+                    "error",
+                    {"code": "disk", "message": "Insufficient disk headroom"},
+                )
+            else:
+                detail = _sanitize_detail(f"{type(exc).__name__}: {exc}", max_len=300)
+                emit_event(
+                    "error",
+                    {"code": "failed", "message": "yt-dlp network or I/O error", "detail": detail},
+                )
             sys.exit(1)
     except Exception as exc:  # noqa: BLE001
         detail = _sanitize_detail(f"{type(exc).__name__}: {exc}", max_len=300)

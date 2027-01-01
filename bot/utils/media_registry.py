@@ -3382,7 +3382,8 @@ def looks_like_image_magic(head: bytes) -> bool:
 
 def classify_media_error(message: str = "", detail: str = "", code: str = "", *, http_status: int | None = None) -> dict[str, str]:
     """Map raw extractor/HTTP errors to clean actionable categories for Dashboard & Telegram."""
-    low = f"{code} {message} {detail}".lower()
+    raw_low = f"{code} {message} {detail}".lower()
+    low = re.sub(r"https?://\S+", " ", raw_low)
 
     if code == "auth" or "ssrf" in low or "destination blocked" in low or "private, loopback" in low:
         return {
@@ -3423,6 +3424,11 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
         }
     status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
+    if status == 401 or (status is None and (re.search(r"\b401\b", low) or "unauthorized" in low)):
+        return {
+            "category": "auth_required",
+            "summary": "Authentication required (HTTP 401) — valid credentials or a public link are required.",
+        }
     if status in (429, 503) or (status is None and (
         re.search(r"\b(?:429|503)\b", low) or any(k in low for k in (
             "too many requests", "rate limit", "quota", "bandwidth limit", "service unavailable",
@@ -3445,6 +3451,11 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
         return {
             "category": "forbidden",
             "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
+        }
+    if "certificate" in low or "sslerror" in low or re.search(r"\b(?:tls|ssl)\b", low):
+        return {
+            "category": "tls_error",
+            "summary": "TLS/SSL certificate verification failed for this host.",
         }
     if "no video formats found" in low or "no formats found" in low:
         return {

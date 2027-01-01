@@ -135,9 +135,12 @@ def get_host_health_snapshot() -> dict[str, Any]:
         attempts = row["attempts"]
         success_count = row["success_count"]
         speed_count = row["speed_count"]
+        error_counts: dict[str, int] = {}
         top_err = ""
         if row["errors"]:
-            top_err = sorted(row["errors"].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+            ordered_errs = sorted(row["errors"].items(), key=lambda kv: (-kv[1], kv[0]))
+            top_err = ordered_errs[0][0]
+            error_counts = dict(ordered_errs[:5])
         hosts.append(
             {
                 "host": row["host"],
@@ -148,16 +151,25 @@ def get_host_health_snapshot() -> dict[str, Any]:
                 "max_speed_mbs": round(row["max_speed_mbs"], 2),
                 "last_mode": row["last_mode"],
                 "top_error_category": top_err,
+                "error_counts": error_counts,
                 "last_seen_ts": round(row["last_seen_ts"], 1),
             }
         )
 
     from bot.utils.host_circuit_breaker import breaker
 
+    circuits = breaker.snapshot()
     hosts.sort(key=lambda item: (-item["attempts"], item["host"]))
     return {
-        "circuits": breaker.snapshot(),
+        "circuits": circuits,
         "max_events": MAX_EVENTS,
         "event_count": len(snapshot),
+        "summary": {
+            "total_hosts": len(hosts),
+            "open_circuits": sum(1 for c in circuits if c.get("state") == "OPEN"),
+            "half_open_circuits": sum(1 for c in circuits if c.get("state") == "HALF_OPEN"),
+            "recovering_circuits": sum(1 for c in circuits if c.get("state") == "RECOVERING"),
+            "active_transfers": sum(int(c.get("in_flight") or 0) for c in circuits),
+        },
         "hosts": hosts,
     }

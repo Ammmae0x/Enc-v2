@@ -33,6 +33,62 @@ _GOFILE_MAX_ITEMS = 1000
 _BUNKR_MAX_PAGES = 50000
 _BUNKR_MAX_ITEMS = 1000
 _BUNKR_ALBUM_MAX_ITEMS = 50001
+_MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
+
+
+class _BoundedResponseReader:
+    """Wrap a yt-dlp HTTP response handle so .read() cannot buffer more than limit bytes."""
+
+    def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
+        self._inner = inner
+        self._limit = int(limit)
+
+    def read(self, amt: int | None = None) -> bytes:
+        hdrs = getattr(self._inner, "headers", None)
+        if hdrs is not None and hasattr(hdrs, "get"):
+            cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
+            if cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self._close_inner()
+                raise ExtractorError(
+                    f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                    expected=True,
+                )
+        cap = self._limit if amt is None or amt < 0 else min(int(amt), self._limit)
+        buf = bytearray()
+        while len(buf) <= cap:
+            chunk = self._inner.read(min(65536, cap + 1 - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        if len(buf) > self._limit:
+            self._close_inner()
+            raise ExtractorError(
+                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                expected=True,
+            )
+        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+
+    def _close_inner(self) -> None:
+        close_fn = getattr(self._inner, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except (OSError, ValueError):
+                pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _BoundedResponseMixin:
+    """Bound all InfoExtractor webpage/JSON reads under `python3 -I` for 1 GiB RAM safety."""
+
+    _max_response_bytes = _MAX_EXTRACTOR_BODY_BYTES
+
+    def _webpage_read_content(self, urlh, url_or_request, video_id, *args, **kwargs):
+        if urlh is not None and callable(getattr(urlh, "read", None)):
+            urlh = _BoundedResponseReader(urlh, self._max_response_bytes)
+        return super()._webpage_read_content(urlh, url_or_request, video_id, *args, **kwargs)
 
 BUNKR_DOMAINS = (
     "bunkr.cr",
@@ -444,7 +500,7 @@ def parse_bunkr_album_html(page_html: str, host: str) -> tuple[str, list[dict[st
     return title, videos, max_page
 
 
-class GofileIE(InfoExtractor):
+class GofileIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "gofile"
     _VALID_URL = r"https?://(?:www\.)?gofile\.io/d/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -762,7 +818,7 @@ class GofileIE(InfoExtractor):
         return self.playlist_result(entries, playlist_id=content_id, playlist_title=str(data.get("name") or content_id))
 
 
-class FilesterIE(InfoExtractor):
+class FilesterIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "filester"
     _VALID_URL = r"https?://(?:www\.)?(?P<host>filester\.(?:si|me|gg|sh))/d/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -851,7 +907,7 @@ class FilesterIE(InfoExtractor):
         return info
 
 
-class BunkrAlbumIE(InfoExtractor):
+class BunkrAlbumIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "bunkr:album"
     _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BUNKR_DOMAINS_RE})/a/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -933,7 +989,7 @@ class BunkrAlbumIE(InfoExtractor):
         return self.playlist_result(entries, playlist_id=slug, playlist_title=album_title)
 
 
-class BunkrIE(InfoExtractor):
+class BunkrIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "bunkr"
     _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BUNKR_DOMAINS_RE})/(?P<kind>f|v)/(?P<id>{_BUNKR_SLUG_RE_PART})"
 
@@ -1204,7 +1260,7 @@ def parse_balbums_listing_html(
     return title, entries, max_page, tuple(raw_ids)
 
 
-class BalbumsIE(InfoExtractor):
+class BalbumsIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "balbums"
     _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_BALBUMS_DOMAINS_RE})(?P<path>/[^?#]*)?(?:\?(?P<query>[^#]*))?"
 

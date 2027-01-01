@@ -1,5 +1,6 @@
 """Guard redirects and the addresses actually returned to the HTTP connector."""
 
+import asyncio
 import ipaddress
 from contextlib import asynccontextmanager
 from urllib.parse import urljoin, urlsplit
@@ -11,6 +12,8 @@ from bot.web.intake import _is_forbidden_ip, resolve_and_validate_public_http_ur
 _SENSITIVE_REDIRECT_HEADERS = frozenset(
     {"authorization", "cookie", "x-api-key", "proxy-authorization"}
 )
+_session: aiohttp.ClientSession | None = None
+_session_key: tuple[asyncio.AbstractEventLoop, object] | None = None
 
 
 def _origin_tuple(url: str) -> tuple[str, str, int]:
@@ -42,37 +45,75 @@ class PublicResolver(aiohttp.ThreadedResolver):
         return records
 
 
-@asynccontextmanager
-async def request(method, url, *, timeout=10, **kwargs):
-    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
-    req_kwargs = dict(kwargs)
-    async with aiohttp.ClientSession(
+async def _get_public_session() -> aiohttp.ClientSession:
+    global _session, _session_key
+    loop = asyncio.get_running_loop()
+    key = (loop, PublicResolver)
+    if _session is not None and not _session.closed and _session_key == key:
+        return _session
+    old_sess, old_key = _session, _session_key
+    connector = aiohttp.TCPConnector(
+        resolver=PublicResolver(),
+        use_dns_cache=False,
+        limit=16,
+        limit_per_host=4,
+        keepalive_timeout=30,
+    )
+    new_sess = aiohttp.ClientSession(
         connector=connector,
-        timeout=aiohttp.ClientTimeout(total=timeout),
         cookie_jar=aiohttp.DummyCookieJar(),
         auto_decompress=False,
-    ) as session:
-        for _ in range(5):
-            url = await resolve_and_validate_public_http_url(
-                url, fail_closed_on_dns_error=True
-            )
-            async with session.request(
-                method, url, allow_redirects=False, **req_kwargs
-            ) as response:
-                if response.status not in (301, 302, 303, 307, 308):
-                    yield response
-                    return
-                location = response.headers.get("Location")
-                if not location:
-                    raise ValueError("Missing redirect target")
-                next_url = urljoin(url, location)
-                if method.upper() not in ("GET", "HEAD"):
-                    await resolve_and_validate_public_http_url(
-                        next_url, fail_closed_on_dns_error=True
-                    )
-                    yield response
-                    return
-                if _origin_tuple(next_url) != _origin_tuple(url):
-                    req_kwargs = _strip_sensitive_headers(req_kwargs)
-                url = next_url
-        raise ValueError("Too many redirects")
+    )
+    _session = new_sess
+    _session_key = key
+    if old_sess is not None and not old_sess.closed and old_key and old_key[0] is loop:
+        try:
+            await old_sess.close()
+        except Exception:
+            pass
+    return new_sess
+
+
+async def close_public_http_session() -> None:
+    """Cleanly close the shared SSRF-guarded keep-alive session on shutdown or loop teardown."""
+    global _session, _session_key
+    sess = _session
+    _session = None
+    _session_key = None
+    if sess is not None and not sess.closed:
+        try:
+            await sess.close()
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def request(method, url, *, timeout=10, **kwargs):
+    session = await _get_public_session()
+    req_kwargs = dict(kwargs)
+    if "timeout" not in req_kwargs:
+        req_kwargs["timeout"] = aiohttp.ClientTimeout(total=timeout)
+    for _ in range(5):
+        url = await resolve_and_validate_public_http_url(
+            url, fail_closed_on_dns_error=True
+        )
+        async with session.request(
+            method, url, allow_redirects=False, **req_kwargs
+        ) as response:
+            if response.status not in (301, 302, 303, 307, 308):
+                yield response
+                return
+            location = response.headers.get("Location")
+            if not location:
+                raise ValueError("Missing redirect target")
+            next_url = urljoin(url, location)
+            if method.upper() not in ("GET", "HEAD"):
+                await resolve_and_validate_public_http_url(
+                    next_url, fail_closed_on_dns_error=True
+                )
+                yield response
+                return
+            if _origin_tuple(next_url) != _origin_tuple(url):
+                req_kwargs = _strip_sensitive_headers(req_kwargs)
+            url = next_url
+    raise ValueError("Too many redirects")

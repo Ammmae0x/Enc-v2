@@ -168,6 +168,10 @@ def _http_error_status(exc: BaseException) -> int | None:
 
 
 def _http_retry_after(exc: BaseException) -> float | None:
+    import email.utils
+    import math
+    from datetime import UTC
+
     cur: BaseException | None = exc
     seen: set[int] = set()
     for _ in range(6):
@@ -176,10 +180,31 @@ def _http_retry_after(exc: BaseException) -> float | None:
         seen.add(id(cur))
         resp = getattr(cur, "response", None)
         headers = getattr(resp, "headers", None) if resp is not None else getattr(cur, "headers", None)
+        raw = None
         if headers is not None and hasattr(headers, "get"):
-            ra = headers.get("Retry-After")
-            if ra and str(ra).strip().isdigit():
-                return float(str(ra).strip())
+            raw = headers.get("Retry-After")
+            if raw is None:
+                raw = headers.get("retry-after")
+        if raw is None and headers is not None and hasattr(headers, "items"):
+            for k, v in headers.items():
+                if str(k).lower() == "retry-after":
+                    raw = v
+                    break
+        if raw is not None:
+            text = str(raw).strip()
+            if text:
+                try:
+                    secs = float(text)
+                except ValueError:
+                    try:
+                        dt = email.utils.parsedate_to_datetime(text)
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=UTC)
+                        secs = dt.timestamp() - time.time()
+                    except (TypeError, ValueError, OverflowError):
+                        secs = -1.0
+                if math.isfinite(secs) and secs >= 0.0:
+                    return min(3600.0, secs)
         nxt = getattr(cur, "cause", None) or cur.__cause__ or cur.__context__
         cur = nxt if isinstance(nxt, BaseException) else None
     return None
@@ -266,6 +291,8 @@ class _PornHubListingParser(HTMLParser):
         classes = {c.lower() for c in ad.get("class", "").split() if c}
 
         if tag_l == "link":
+            if self._ignore_depth:
+                return
             rel = ad.get("rel", "").lower().split()
             href = ad.get("href", "").strip()
             if "next" in rel and href:
@@ -293,11 +320,6 @@ class _PornHubListingParser(HTMLParser):
             elif self._h1_skip_depth and tag_l not in _VOID_TAGS:
                 self._h1_skip_depth += 1
 
-        if tag_l == "button" and elem_id == "moredatabtn":
-            data_url = ad.get("data-url", "").strip()
-            if data_url:
-                self.more_data_url = data_url
-
         parent_p, parent_f, parent_e, parent_pg = self._ctx()
         is_primary = parent_p or (elem_id in _PRIMARY_SECTION_IDS)
         is_fallback = parent_f or (elem_id in _FALLBACK_SECTION_IDS) or (
@@ -305,6 +327,11 @@ class _PornHubListingParser(HTMLParser):
         )
         is_excluded = parent_e or _is_excluded_attrs(elem_id, classes)
         is_pagination = parent_pg or any("pagination" in c for c in classes)
+
+        if tag_l == "button" and elem_id == "moredatabtn" and not is_excluded:
+            data_url = ad.get("data-url", "").strip()
+            if data_url:
+                self.more_data_url = data_url
 
         if tag_l == "li" and "page_next" in classes and "disabled" not in classes:
             self._in_page_next = True
@@ -457,11 +484,64 @@ def parse_pornhub_listing_html(page_html: str, host: str, fallback_title: str = 
     }
 
 
+_MAX_PORNHUB_HTML_BYTES = 4 * 1024 * 1024
+
+
+class _BoundedWebpageReader:
+    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
+
+    def __init__(self, inner: Any, limit: int = _MAX_PORNHUB_HTML_BYTES) -> None:
+        self._inner = inner
+        self._limit = int(limit)
+        self._bytes_read = 0
+
+    def read(self, amt: int | None = None) -> bytes:
+        hdrs = getattr(self._inner, "headers", None)
+        if hdrs is not None and hasattr(hdrs, "get"):
+            cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
+            if cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self.close()
+                raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+        remaining = self._limit - self._bytes_read
+        if remaining < 0:
+            self.close()
+            raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+        cap = remaining if amt is None or amt < 0 else min(int(amt), remaining)
+        buf = bytearray()
+        while len(buf) <= cap:
+            want = min(65536, cap + 1 - len(buf))
+            if want <= 0:
+                break
+            chunk = self._inner.read(want)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        self._bytes_read += len(buf)
+        if self._bytes_read > self._limit:
+            self.close()
+            raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+
+    def close(self) -> None:
+        close_fn = getattr(self._inner, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 class PornHubProfileIE(InfoExtractor):
     """Paginated PornHub model/pornstar/channel/user extractor with strict scoping and dedup."""
 
     IE_NAME = "pornhub:profile"
     _VALID_URL = _PORNHUB_PROFILE_URL_RE
+
+    def _request_webpage(self, *args: Any, **kwargs: Any) -> Any:
+        resp = super()._request_webpage(*args, **kwargs)
+        if resp is None:
+            return resp
+        return _BoundedWebpageReader(resp, limit=_MAX_PORNHUB_HTML_BYTES)
 
     def _effective_ua(self) -> str:
         hdrs = self.get_param("http_headers") or {}
@@ -473,6 +553,8 @@ class PornHubProfileIE(InfoExtractor):
 
     def _set_age_cookies(self, host: str) -> None:
         base_host = host.lower().removeprefix("www.")
+        if base_host.startswith("pornhubpremium."):
+            return
         cookie_domain = f".{base_host}"
         for name, val in (
             ("accessAgeDisclaimerPH", "1"),
@@ -499,11 +581,29 @@ class PornHubProfileIE(InfoExtractor):
                 status = _http_error_status(exc)
                 if status == 429 and attempt < 3:
                     ra = _http_retry_after(exc)
-                    wait_s = min(8.0, ra if ra is not None else float(1 << attempt))
+                    if ra is not None and ra > 15.0:
+                        # Surface long Retry-After to the caller/circuit breaker instead of busy-retrying.
+                        raise
+                    wait_s = min(15.0, ra if ra is not None else float(1 << attempt))
                     if wait_s > 0:
                         time.sleep(wait_s)
                     continue
                 raise
+
+    @staticmethod
+    def _same_origin_ajax_url(base_host: str, more_data_url: str) -> str | None:
+        origin_host = f"www.{base_host.lower().removeprefix('www.')}"
+        candidate = urllib.parse.urljoin(f"https://{origin_host}/", more_data_url)
+        parsed = urllib.parse.urlsplit(candidate)
+        if (
+            parsed.scheme.lower() != "https"
+            or (parsed.hostname or "").lower() != origin_host
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+        ):
+            return None
+        return candidate
 
     def _collect_tab_entries(
         self,
@@ -582,38 +682,47 @@ class PornHubProfileIE(InfoExtractor):
 
             has_more = parsed["has_next_page"] or known_max_page > page_num
             if not has_more and more_data_url:
-                ajax_url = urllib.parse.urljoin(f"https://www.{host.lower().removeprefix('www.')}/", more_data_url)
-                next_ajax = _append_or_replace_query(ajax_url, {"page": str(page_num + 1)})
-                try:
-                    ajax_html = self._download_webpage_polite(
-                        next_ajax,
-                        item_id,
-                        f"Downloading PornHub AJAX page {page_num + 1}",
-                        host=host,
-                        page_num=page_num + 1,
-                    )
-                except ExtractorError as exc:
-                    if _http_error_status(exc) in (403, 404):
-                        break
-                    raise
-                ajax_parsed = parse_pornhub_listing_html(ajax_html, host, fallback_title=profile_title)
-                if not ajax_parsed["raw_vks"] or ajax_parsed["raw_vks"] in seen_pages:
+                ajax_url = self._same_origin_ajax_url(host, more_data_url)
+                if not ajax_url:
                     break
-                seen_pages.add(ajax_parsed["raw_vks"])
-                ajax_added = 0
-                for item in ajax_parsed["entries"]:
-                    vk = item["id"]
-                    if vk in seen_vks:
-                        continue
-                    seen_vks.add(vk)
-                    entries.append(item)
-                    ajax_added += 1
-                    if len(entries) >= fetch_cap:
+                ajax_page = page_num + 1
+                while ajax_page <= max_pages and len(entries) < fetch_cap:
+                    next_ajax = _append_or_replace_query(ajax_url, {"page": str(ajax_page)})
+                    try:
+                        ajax_html = self._download_webpage_polite(
+                            next_ajax,
+                            item_id,
+                            f"Downloading PornHub AJAX page {ajax_page}",
+                            host=host,
+                            page_num=ajax_page,
+                        )
+                    except ExtractorError as exc:
+                        if _http_error_status(exc) in (403, 404):
+                            break
+                        raise
+                    ajax_parsed = parse_pornhub_listing_html(ajax_html, host, fallback_title=profile_title)
+                    if not ajax_parsed["raw_vks"] or ajax_parsed["raw_vks"] in seen_pages:
                         break
-                if ajax_added == 0 or not (ajax_parsed["has_next_page"] or ajax_parsed["max_page"] > page_num + 1):
-                    break
-                page_num += 2
-                continue
+                    seen_pages.add(ajax_parsed["raw_vks"])
+                    ajax_added = 0
+                    for item in ajax_parsed["entries"]:
+                        vk = item["id"]
+                        if vk in seen_vks:
+                            continue
+                        seen_vks.add(vk)
+                        entries.append(item)
+                        ajax_added += 1
+                        if len(entries) >= fetch_cap:
+                            break
+                    if ajax_parsed["more_data_url"]:
+                        updated_ajax = self._same_origin_ajax_url(host, ajax_parsed["more_data_url"])
+                        if updated_ajax:
+                            ajax_url = updated_ajax
+                    known_max_page = max(known_max_page, ajax_parsed["max_page"])
+                    if ajax_added == 0 or not (ajax_parsed["has_next_page"] or known_max_page > ajax_page):
+                        break
+                    ajax_page += 1
+                break
             if not has_more:
                 break
             page_num += 1

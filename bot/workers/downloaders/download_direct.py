@@ -146,7 +146,8 @@ class DirectHTTP:
 
             def open_part():
                 nonlocal fd
-                fd = facade.os.open(tmp_path, facade.os.O_RDWR | facade.os.O_CREAT | facade.os.O_TRUNC, 0o600)
+                flags = facade.os.O_RDWR | facade.os.O_CREAT | facade.os.O_TRUNC | getattr(facade.os, "O_NOFOLLOW", 0)
+                fd = facade.os.open(tmp_path, flags, 0o600)
 
             bytes_done = [0]
             head_buf = bytearray()
@@ -215,10 +216,15 @@ class DirectHTTP:
                                     return False
                                 r_hdrs = getattr(r_resp, "headers", None) or {}
                                 r_etag = str(r_hdrs.get("ETag") or "").strip()
+                                r_lm = str(r_hdrs.get("Last-Modified") or "").strip()
+                                validator_mismatch = (
+                                    (strong_validator and r_etag != validator)
+                                    or (not strong_validator and validator and r_lm and r_lm != validator)
+                                )
                                 if (
                                     str(r_hdrs.get("Content-Encoding") or "identity").lower() != "identity"
                                     or not _valid_content_range(r_hdrs.get("Content-Range"), pos, end_b, total)
-                                    or (strong_validator and r_etag and r_etag != validator)
+                                    or validator_mismatch
                                 ):
                                     abort.set()
                                     return False
@@ -281,6 +287,8 @@ class DirectHTTP:
                                 delta_lost = buffered_pos - flushed_pos
                                 if delta_lost > 0:
                                     bytes_done[0] = max(0, bytes_done[0] - delta_lost)
+                                if attempt < 2 and not abort.is_set():
+                                    await facade.asyncio.sleep(min(2.0, 0.25 * (1 << attempt)))
                         except facade.asyncio.CancelledError:
                             raise
                         except RuntimeError:
@@ -409,7 +417,7 @@ class DirectHTTP:
                     payload = bytes(write_buf)
                     write_buf.clear()
                     stream_done += await facade.file_io(_write_all, payload)
-            except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+            except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError, TimeoutError):
                 if not head_checked and head_buf:
                     _reject_non_video_magic(bytes(head_buf))
                 if write_buf:
@@ -464,7 +472,7 @@ class DirectHTTP:
                             return pos
                         if pos <= start_at:
                             return None
-                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError, TimeoutError):
                     try:
                         disk_size = await facade.file_io(facade.os.path.getsize, tmp_path)
                     except OSError:
@@ -493,7 +501,17 @@ class DirectHTTP:
                                 loc = resp.headers.get("Location")
                                 if not loc or hop >= 5:
                                     raise RuntimeError("Too many or invalid redirects")
-                                current_url = urljoin(current_url, loc)
+                                next_url = urljoin(current_url, loc)
+                                prev_p = urlsplit(current_url)
+                                next_p = urlsplit(next_url)
+                                if (
+                                    prev_p.scheme.lower() != next_p.scheme.lower()
+                                    or (prev_p.hostname or "").lower() != (next_p.hostname or "").lower()
+                                    or prev_p.port != next_p.port
+                                ):
+                                    req_headers.pop("Referer", None)
+                                    req_headers.pop("Origin", None)
+                                current_url = next_url
                                 redirected = True
                                 break
                             resp.raise_for_status()
@@ -601,6 +619,7 @@ class DirectHTTP:
                                                     self.content_disposition = fb_cd
                                                     self.resolved_meta["content_disposition"] = fb_cd
                                                 total = int(retry_resp.content_length or 0)
+                                                content_enc = str(fb_hdrs.get("Content-Encoding") or "identity").lower()
                                                 fb_remaining = await facade.file_io(available_bytes)
                                                 done = await _stream_response_to_tmp(retry_resp, fb_remaining)
                                                 break
@@ -614,7 +633,7 @@ class DirectHTTP:
                             else:
                                 try:
                                     done = await _stream_response_to_tmp(resp, remaining)
-                                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError):
+                                except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError, TimeoutError):
                                     resumed_done = None
                                     if (
                                         "bytes" in accept_ranges
@@ -649,7 +668,7 @@ class DirectHTTP:
                     continue
                 if done <= 0:
                     raise RuntimeError("HTTP download returned empty body")
-                if total > 0 and done != total:
+                if total > 0 and content_enc == "identity" and done != total:
                     raise RuntimeError(f"HTTP download truncated ({done}/{total} bytes)")
                 await facade.file_io(facade.os.replace, tmp_path, target_path)
                 self.path = target_path
@@ -687,7 +706,9 @@ class DirectHTTP:
                 try:
                     from bot.utils.host_telemetry import record_download_event
 
-                    err_info = media_registry.classify_media_error(str(exc))
+                    err_info = media_registry.classify_media_error(
+                        str(exc), http_status=getattr(exc, "status", None)
+                    )
                     record_download_event(
                         (urlsplit(current_url).hostname or "").lower(),
                         ok=False,

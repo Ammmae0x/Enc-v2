@@ -1050,11 +1050,22 @@ def get_next_processable_job(
                 backend = str(m_spec[0]).lower() if isinstance(m_spec, (list, tuple)) and m_spec else ""
                 is_http_uri = uri_str.lower().startswith(("http://", "https://"))
                 if is_http_uri and host_deadlines:
-                    host_deadline = host_deadlines.get(normalize_host(uri_str), 0)
+                    primary_host = normalize_host(uri_str)
+                    host_deadline = host_deadlines.get(primary_host, 0)
                     if host_deadline > now:
-                        if observe_retry is not None:
-                            observe_retry(host_deadline)
-                        continue
+                        from bot.utils.host_circuit_breaker import mirrors as _candidate_mirrors
+
+                        alt_mirrors = _candidate_mirrors(uri_str)
+                        primary_reason = breaker.host_reason(primary_host)
+                        has_healthy_mirror = (
+                            bool(alt_mirrors)
+                            and primary_reason not in ("401", "403")
+                            and any(host_deadlines.get(normalize_host(m), 0) <= now for m in alt_mirrors)
+                        )
+                        if not has_healthy_mirror:
+                            if observe_retry is not None:
+                                observe_retry(host_deadline)
+                            continue
                 if backend == "qbit":
                     backend_ready = bool(getattr(facade._bot, "sqs", False))
                 elif backend in ("http", "yt-dlp"):

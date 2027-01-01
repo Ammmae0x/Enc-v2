@@ -24,7 +24,7 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
     tmp = None
     try:
         current_url = str(url)
-        if urlsplit(current_url).scheme not in {"http", "https"}:
+        if urlsplit(current_url).scheme.lower() not in {"http", "https"}:
             return False
         if not replace and await file_io(path.exists) and (await file_io(path.stat)).st_size:
             return False
@@ -80,6 +80,22 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
             await file_io(tmp.unlink, missing_ok=True)
 
 
+_UNSAFE_STARTUP_NAMES = frozenset(
+    {
+        "dockerfile",
+        "requirements.txt",
+        "railway.toml",
+        "pytest.ini",
+        "ruff.toml",
+        "run.sh",
+        "srun.sh",
+        "update.py",
+        "version.txt",
+    }
+)
+_UNSAFE_STARTUP_EXTS = (".py", ".sh", ".toml", ".ini", ".yml", ".yaml", ".env", ".json", ".js", ".cjs")
+
+
 async def startup_downloads():
     from bot import thumb
     from bot.config import conf
@@ -96,10 +112,15 @@ async def startup_downloads():
             name = Path(urlsplit(url).path).name
         except ValueError:
             continue
+        low_name = name.lower()
         if (
             not name
             or name.startswith((".", "bot_state.sqlite3"))
             or name in ("..", thumb)
+            or "/" in name
+            or "\\" in name
+            or low_name in _UNSAFE_STARTUP_NAMES
+            or low_name.endswith(_UNSAFE_STARTUP_EXTS)
         ):
             continue
         await download_atomic(url, name, replace=False)

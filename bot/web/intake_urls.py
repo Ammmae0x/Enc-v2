@@ -95,9 +95,10 @@ async def enqueue_direct_url(
                     end=end,
                     order=order,
                 )
-            except (ValueError, RuntimeError) as exc:
+            except (ValueError, RuntimeError, TimeoutError) as exc:
                 classified = media_registry.classify_media_error(str(exc))
-                raise facade.APIError(classified["summary"], 400) from exc
+                status = 504 if isinstance(exc, TimeoutError) else 400
+                raise facade.APIError(classified["summary"], status) from exc
             force_name = facade._sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
             seen_ids, hist_records = facade._history_dedup_inputs()
             v_val = facade.bot_utils.get_v()

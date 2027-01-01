@@ -35,7 +35,13 @@ function liveCard(job, previous = null) {
  if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
  const scan = nsfwScanLabel(job.nsfw_scan);
  if (scan) metrics.append(el("span", "pill " + scan.style, scan.text));
- for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
+ // A resolved preset is a recipe, not evidence of the running codec. The
+ // backend exposes only the actual encoder's command-derived codec.
+ if (job.stage === "encode") {
+  const codec = typeof job.codec === "string" && job.codec.trim() ? job.codec : "Unknown";
+  metrics.append(el("span", "pill info", "Actual codec: " + codec));
+ }
+ for (const metric of [job.preset && "Preset: " + job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
   if (metric) metrics.append(el("span", "pill num", metric));
  }
  const actions = previous?.lastElementChild || el("div", "cell-actions");
@@ -205,7 +211,7 @@ function renderOverview(d) {
  });
  const queueStatus = d.drain_state === "drained" ? "Drained & safe to deploy/restart" : d.draining ? "Draining" : d.paused ? "Paused" : "Running";
  const queueCount = `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`;
- const presetName = `Preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
+ const presetName = `Configured preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
  mountKpi(2, JSON.stringify([queueStatus, queueCount, presetName, presetSummary]), () => {
   const card = el("article", "card"), head = el("div", "card-label");
   head.append(el("span", "", "Queue"), el("span", "pill " + (queueStatus === "Running" ? "ok" : "warn"), queueStatus));

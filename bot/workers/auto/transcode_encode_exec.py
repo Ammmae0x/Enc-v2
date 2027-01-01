@@ -50,8 +50,19 @@ def _size_guard_preserves_transformations(ctx, cmd=None):
         token.partition("=")[0].partition(":")[0].lower() in edit_flags
         for token in tokens
     )
+    resume = getattr(ctx, "resume", None)
+    # A resumed artifact may predate the transformation marker, and its
+    # transient edit notes are no longer available. Preserve it rather than
+    # guessing that the original source is equivalent.
+    resumed_output = bool(
+        getattr(resume, "output", None)
+        and getattr(resume, "stage", None) in getattr(
+            ctx, "post_encode_stages", ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+        )
+    )
     return bool(
-        getattr(getattr(ctx, "resume", None), "delivered", None)
+        resumed_output
+        or getattr(resume, "delivered", None)
         or decisions.get("command_trim")
         or command_edits
         or _preserve_generated_or_uploaded_subtitle(ctx)
@@ -91,6 +102,16 @@ def _size_guard_policy(ctx, cmd=None):
     if policy in ("upload_original", "prefer_smaller_remux") and _size_guard_preserves_transformations(ctx, cmd):
         return "warn"
     return policy
+
+
+def _refresh_resume_checkpoint(ctx, checkpoint):
+    """Keep the accepted checkpoint, output identity and receipts in sync."""
+    ctx._ckpt = checkpoint
+    ctx.resume.stage = checkpoint["stage"]
+    ctx.resume.output = checkpoint["out_path"]
+    ctx.resume.delivered = {
+        str(target).lower() for target in (checkpoint.get("uploaded_targets") or []) if target
+    }
 
 
 async def execute_attempts(ctx, cmd):
@@ -679,11 +700,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             source_name=ctx.name,
         )
         if _recheck and _recheck.get("stage") in ctx.post_encode_stages and _recheck.get("out_path") and await tc.asyncio.to_thread(tc.file_exists, _recheck["out_path"]):
-            ctx.resume.stage = _recheck["stage"]
-            ctx.resume.output = _recheck["out_path"]
-            ctx.resume.delivered = {
-                str(t).lower() for t in (_recheck.get("uploaded_targets") or []) if t
-            }
+            _refresh_resume_checkpoint(ctx, _recheck)
         else:
             ctx.resume.downgrade()
 
@@ -911,8 +928,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     and _recheck.get("out_path")
                     and await tc.asyncio.to_thread(tc.file_exists, _recheck["out_path"])
                 ):
-                    ctx.resume.stage = _recheck["stage"]
-                    ctx.resume.output = _recheck["out_path"]
+                    _refresh_resume_checkpoint(ctx, _recheck)
                 else:
                     ctx.resume.downgrade()
 

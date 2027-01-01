@@ -83,6 +83,36 @@ class SourceSessionProfileTests(unittest.TestCase):
         ]
         self.assertEqual([value is not None for value in headers], [True, False, False, True, False])
 
+    def test_final_dispatch_has_no_ambient_headers_or_cross_origin_requests(self):
+        profile = load()
+        first = profile.request_headers_for(
+            ORIGIN + "/watch", now=NOW, byte_range=(0, 1023)
+        )
+        self.assertEqual(first, {
+            "Cookie": "test_auth=SYNTHETIC_VALUE",
+            "Accept-Encoding": "identity",
+            "Range": "bytes=0-1023",
+        })
+        # A mutable prior request cannot taint a newly built dispatch.
+        first["Authorization"] = "SYNTHETIC_STALE"
+        first["Cookie"] = "SYNTHETIC_OTHER"
+        self.assertEqual(profile.request_headers_for(ORIGIN, now=NOW), {
+            "Cookie": "test_auth=SYNTHETIC_VALUE",
+            "Accept-Encoding": "identity",
+        })
+        for target in ("https://cdn.example/media", "http://media.example/media",
+                       "https://sub.media.example/media", "https://media.example:444/media"):
+            self.assertIsNone(profile.request_headers_for(target, now=NOW))
+        self.assertIsNone(profile.request_headers_for(ORIGIN, now=NOW + 600))
+        for invalid in ((-1, 0), (2, 1), (True, 2), (0, 2**63), "0-9"):
+            self.assertIsNone(
+                profile.request_headers_for(ORIGIN, now=NOW, byte_range=invalid)
+            )
+        with self.assertRaises(TypeError):
+            profile.request_headers_for(
+                ORIGIN, now=NOW, headers={"Cookie": "SYNTHETIC_STALE"}
+            )
+
     def test_host_and_secure_cookie_constraints(self):
         for kwargs in (
             {"domain": ".media.example"},

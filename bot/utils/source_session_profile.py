@@ -107,6 +107,32 @@ class ExactOriginProfile:
         return "; ".join(f"{name}={value}" for name, value in records) or None
 
 
+    def request_headers_for(
+        self, url: str, *, now: float, byte_range: tuple[int, int] | None = None
+    ) -> dict[str, str] | None:
+        """Prototype final-dispatch projection; no inherited header input.
+
+        Return None for a destination without a live, matching cookie: the
+        future credential-bearing transport must reject it rather than follow
+        a cross-origin redirect with any prior request's headers. Only a
+        structured byte range may be added to these freshly built headers.
+        """
+        value = self.cookie_header_for(url, now=now)
+        if value is None:
+            return None
+        headers = {"Cookie": value, "Accept-Encoding": "identity"}
+        if byte_range is not None:
+            if (
+                not isinstance(byte_range, tuple)
+                or len(byte_range) != 2
+                or any(type(n) is not int for n in byte_range)
+                or not 0 <= byte_range[0] <= byte_range[1] < 2**63
+            ):
+                return None
+            headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
+        return headers
+
+
 def parse_exact_origin_profile(
     source_origin: str, payload: bytes, *, now: float, expires_at: float
 ) -> ExactOriginProfile:

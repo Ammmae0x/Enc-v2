@@ -747,6 +747,8 @@ _FAIL_CAT_ICONS = {
     "CODEC_CONFIG": "⚙️",
     "CORRUPT_MEDIA": "💥",
     "UPLOAD_REJECTED": "🚫",
+    "AUTH_OR_POLICY": "🔒",
+    "PERMANENT_SOURCE_GONE": "⛔",
 }
 
 
@@ -767,8 +769,13 @@ def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
             str(item.get("err_type") or ""),
         )
     is_trans = _failed_record_is_transient(item, is_trans)
-    if failure_playbook(item)["recovery_category"] in _NON_RETRYABLE_RECOVERY:
+    recovery = failure_playbook(item)["recovery_category"]
+    if recovery in _NON_RETRYABLE_RECOVERY:
         is_trans = False
+        # Keep useful encoder/input error labels; source download records
+        # must not display stale network categories for authorization/gone.
+        if recovery == "auth_or_policy" or str(item.get("err_type") or "").upper() == "DOWNLOAD":
+            cat = recovery.upper()
     return cat, is_trans
 
 
@@ -924,8 +931,11 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     retryable_all = 0
     retryable_trans = 0
     permanent_cnt = 0
+    blocked_source_cnt = 0
     for item in jobs:
-        _, is_trans = _failed_item_category(item)
+        cat, is_trans = _failed_item_category(item)
+        if cat in ("AUTH_OR_POLICY", "PERMANENT_SOURCE_GONE"):
+            blocked_source_cnt += 1
         is_ret = (
             item.get("queue_id") is not None
             and isinstance(item.get("job_entry"), (list, tuple))
@@ -943,12 +953,17 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
         f"<b>🚨 Failed Jobs</b> (<code>{total}</code> recorded · "
         f"transient: <code>{retryable_trans}</code> · permanent: <code>{permanent_cnt}</code>)"
     ]
+    if blocked_source_cnt:
+        lines.append(
+            f"<i>Source access/policy or unavailable: {blocked_source_cnt}. "
+            "Only retry these manually after resolving the source issue.</i>"
+        )
     if not jobs:
         lines.append("\n<i>No failed jobs recorded.</i>")
     else:
         shown = list(reversed(jobs[-10:]))
         budget = 3500 - (len(note) + 8 if note else 0)
-        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96
+        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96 + (128 if blocked_source_cnt else 0)
         entry_blocks: list[list[str]] = []
         for idx, item in enumerate(shown, 1):
             raw_name = str(item.get("name") or "unknown").strip() or "unknown"
@@ -960,10 +975,16 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             entry = item.get("job_entry")
             if retry_needs_batch_selection(item.get("queue_id"), entry):
                 retry_tag = "⚠️ Re-add torrent to select files"
-            elif isinstance(entry, (list, tuple)) and len(entry) >= 3:
+            elif item.get("queue_id") is None or not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                retry_tag = "⚠️ No snapshot"
+            elif cat == "AUTH_OR_POLICY":
+                retry_tag = "🔒 Check access/policy; snapshot kept"
+            elif cat == "PERMANENT_SOURCE_GONE":
+                retry_tag = "⛔ Source unavailable; snapshot kept"
+            elif is_trans:
                 retry_tag = "🔁 Retryable"
             else:
-                retry_tag = "⚠️ No snapshot"
+                retry_tag = "⚠️ Manual retry"
             raw_reason = str(item.get("reason") or "Unknown error").strip() or "Unknown error"
             if len(raw_reason) > 160:
                 raw_reason = raw_reason[:159] + "…"
@@ -1003,7 +1024,8 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             ui_button(f"🔁 Retry Transient ({retryable_trans})", data="fail_retry_trans", style="success")
         )
     if retryable_all > 0:
-        retry_row.append(ui_button("🔁 Retry All", data="fail_all", style="primary"))
+        label = "🔁 Retry All (manual)" if blocked_source_cnt else "🔁 Retry All"
+        retry_row.append(ui_button(label, data="fail_all", style="primary"))
     if retry_row:
         buttons.append(retry_row)
 

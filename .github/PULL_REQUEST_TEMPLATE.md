@@ -26,4 +26,4 @@
 - [ ] Respects 1 GiB RAM cgroup bounds and keeps blocking file I/O off the asyncio event loop
 - [ ] Fail-closed security boundaries preserved (SSRF validation, FFmpeg template allowlisting, CSRF/origin checks, log redaction)
 - [ ] Documentation updated (`README.md` `@BotFather` menu, `docs/commands.md`, `docs/configuration.md`, `docs/openapi.yaml`) if user-facing behavior changed
-- [ ] No changes mixed into dormant `v3/`, `milestone*/`, or `parity/` directories unless explicitly requested
+- [ ] No retired prototype code or artifacts reintroduced into the active V2 tree

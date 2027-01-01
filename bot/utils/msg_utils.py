@@ -354,15 +354,29 @@ def _resolve_pyro_button_style_value(style: str | None) -> Any:
     norm = str(style).strip().lower()
     if norm not in ("primary", "danger", "success"):
         return None
-    for mod_name in ("wzgram.enums", "pyrogram.enums"):
+    try:
+        from wzgram.enums import ButtonStyle
+    except ImportError:
+        ButtonStyle = None
+    if ButtonStyle is None:
         try:
-            enums_mod = __import__(mod_name, fromlist=["ButtonStyle"])
-            ButtonStyle = getattr(enums_mod, "ButtonStyle", None)
-            if ButtonStyle is not None:
-                return getattr(ButtonStyle, norm.upper(), None)
+            from pyrogram.enums import ButtonStyle
         except ImportError:
-            continue
-    return norm
+            ButtonStyle = None
+    return norm if ButtonStyle is None else getattr(ButtonStyle, norm.upper(), None)
+
+
+def _resolve_copy_text_button_class():
+    try:
+        from wzgram.types import CopyTextButton
+    except ImportError:
+        CopyTextButton = None
+    if CopyTextButton is None:
+        try:
+            from pyrogram.types import CopyTextButton
+        except ImportError:
+            CopyTextButton = None
+    return CopyTextButton
 
 
 def _build_pyro_inline_button(InlineKeyboardButton, text: str, extra: dict, **kwargs):
@@ -442,14 +456,7 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                     copy_str = str(getattr(val, "text", getattr(val, "copy_text", val)))
                     if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
                         continue
-                    CopyTextButton = None
-                    for mod_name in ("wzgram.types", "pyrogram.types"):
-                        try:
-                            CopyTextButton = getattr(__import__(mod_name, fromlist=["CopyTextButton"]), "CopyTextButton", None)
-                            if CopyTextButton is not None:
-                                break
-                        except ImportError:
-                            continue
+                    CopyTextButton = _resolve_copy_text_button_class()
                     if isinstance(btn, InlineKeyboardButton):
                         row_buttons.append(btn)
                     else:

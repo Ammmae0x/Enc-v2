@@ -412,6 +412,7 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
         if isinstance(ctx.decisions, dict):
             ctx.decisions.pop("av1_trial_choice", None)
             ctx.decisions.pop("av1_trial_fallback", None)
+            ctx.decisions.pop("av1_trial_rejection", None)
         return {}
     if ctx.resume_without_message:
         # Recover an existing delivered artifact without probing the source.
@@ -428,15 +429,17 @@ async def _select_vmaf_trial_template(ctx, probe_media_profile):
             if isinstance(ctx.decisions, dict):
                 ctx.decisions.update(choice)
                 ctx.decisions.pop("av1_trial_fallback", None)
+                ctx.decisions.pop("av1_trial_rejection", None)
             return choice
     requested_trial_template = ctx.nani
     ctx.nani = BUILTIN_PRESETS["hevc720_railway"]["command"]
     ctx._pre_cmd = ctx.nani
+    reason = "ladder" if ladder else trial_source_rejection_detail(profile, requested_trial_template)
     choice = {"av1_trial_choice": "hevc",
-              "av1_trial_fallback": "ladder" if ladder else "source_not_qualified"}
+              "av1_trial_fallback": "ladder" if ladder else "source_not_qualified",
+              "av1_trial_rejection": reason}
     if isinstance(ctx.decisions, dict):
         ctx.decisions.update(choice)
-    reason = "ladder" if ladder else trial_source_rejection_detail(profile, requested_trial_template)
     if reason == "geometry":
         height_class, rate_class, codec_class = trial_source_research_classes(profile)
         tc.LOGS.info(
@@ -478,6 +481,8 @@ async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
         return cmd
     if not ladder and measured_scaled_av1_floor(cmd, profile) == TRIAL_FLOOR:
         ctx.decisions["av1_trial_choice"] = "av1"
+        ctx.decisions.pop("av1_trial_fallback", None)
+        ctx.decisions.pop("av1_trial_rejection", None)
         return cmd
 
     converted = build_reference_hevc_fallback(cmd, profile)
@@ -500,6 +505,7 @@ async def _ensure_vmaf_trial_command(ctx, cmd, profile, *, ladder=False):
                                   reason="AV1 trial HEVC reference memory bounds are unavailable.")
         return None
     ctx.nani = converted
+    ctx.decisions.pop("av1_trial_rejection", None)
     ctx.decisions.update(av1_trial_choice="hevc",
                          av1_trial_fallback="ladder" if ladder else "late_recipe_not_qualified")
     tc.LOGS.info("[av1_trial] Using HEVC reference; final SVT command is not qualified.")
@@ -795,6 +801,7 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
     ctx.decisions = dict((ctx._ckpt or {}).get("decisions") or {}) if ctx.resume.stage in ctx.post_encode_stages else {}
     if trial_choice:
         ctx.decisions.pop("av1_trial_fallback", None)
+        ctx.decisions.pop("av1_trial_rejection", None)
         ctx.decisions.update(trial_choice)
     ctx.decisions.update(title=ctx.name, source_chat=ctx.chat_id, source_msg=ctx.source_msg_id)
     if (ctx._ckpt or {}).get("decisions", {}).get("quality_retry"):

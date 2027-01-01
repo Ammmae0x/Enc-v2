@@ -306,7 +306,9 @@ async def test_geometry_rejection_reports_only_coarse_class(monkeypatch):
     job = ctx()
     source = dict(HD, width=1280, height=720, fps=30.0, r_frame_rate="60000/1001", path="private-source-path")
     decision = await execution._select_vmaf_trial_template(job, AsyncMock(return_value=source))
-    assert decision == {"av1_trial_choice": "hevc", "av1_trial_fallback": "source_not_qualified"}
+    assert decision == {"av1_trial_choice": "hevc", "av1_trial_fallback": "source_not_qualified",
+                        "av1_trial_rejection": "geometry"}
+    assert job.decisions == decision
     args = logger.call_args.args
     assert args[-5:] == ("geometry", "landscape_720_or_less", "up_to_720", "nominal_above_30", "h264_8bit")
     assert "private-source" not in str(args)

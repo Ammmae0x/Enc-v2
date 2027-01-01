@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="480" viewBox="0 0 1100 480" role="img" aria-labelledby="title desc">
+<title id="title">Configured preset versus actual codec</title><desc id="desc">Illustrative before and after cards distinguish an AV1 configuration from an actual HEVC encode with a reason and incomplete scan coverage.</desc>
+<rect width="1100" height="480" rx="20" fill="#0e1726"/><g font-family="system-ui, sans-serif">
+<text x="36" y="48" fill="#e7f0fc" font-size="25" font-weight="700">Overview · explain a safe fallback</text><text x="36" y="78" fill="#9fb3cc" font-size="15">Illustrative regression case · no private source details · no encoder policy change</text>
+<rect x="36" y="110" width="494" height="302" rx="16" fill="#172639" stroke="#40536b"/><rect x="568" y="110" width="496" height="302" rx="16" fill="#172639" stroke="#3e9b91" stroke-width="2"/>
+<text x="58" y="142" fill="#a2b7d0" font-size="14" font-weight="700">BEFORE</text><text x="590" y="142" fill="#74dbcd" font-size="14" font-weight="700">AFTER</text>
+<g fill="#e7f0fc" font-size="21" font-weight="600"><text x="58" y="184">Actual codec: libx265</text><text x="590" y="184">Actual codec: libx265</text></g>
+<g fill="#b1c1d5" font-size="16"><text x="58" y="220">Preset: AV1 trial</text><text x="590" y="220">Preset: AV1 trial</text></g>
+<rect x="590" y="241" width="450" height="47" rx="10" fill="#3a3020"/><text x="604" y="270" fill="#ffd68b" font-size="16" font-weight="600">HEVC fallback · frame rate outside measured scope</text>
+<text x="58" y="316" fill="#ffd68b" font-size="16">NSFW scan unavailable · incomplete</text><text x="590" y="316" fill="#ffd68b" font-size="16">NSFW scan unavailable · incomplete · 0/16 frames</text>
+<text x="58" y="370" fill="#a2b7d0" font-size="15">Fallback reason and coverage are not visible.</text><text x="590" y="370" fill="#74dbcd" font-size="15">Fixed reason and measured coverage are explicit.</text>
+<text x="36" y="449" fill="#9fb3cc" font-size="14">No fallback badge for an AV1 encode or unknown actual codec. Zero scores do not imply safe content.</text></g></svg>

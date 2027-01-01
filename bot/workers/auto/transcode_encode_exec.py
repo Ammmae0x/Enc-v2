@@ -953,6 +953,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             clear_discarded_quality(ctx.decisions)
         elif ctx.decisions.get("size_guard_remuxed"):
             clear_discarded_quality(ctx.decisions)
+        elif "ssim_windows" in ctx.decisions:
+            # A retry checkpoint may predate final sample projection.
+            finalize_quality_warning(ctx.decisions, ctx.policies)
         ctx.eet = ctx._set
         ctx.etime = "0s (Resumed)"
         tc.LOGS.info(f"[journal] Skipping encode; using checkpointed output: {ctx.out}")

@@ -68,12 +68,17 @@ function historyAutosubBadge(receipt) {
 
 
 function historyQualityWarning(row) {
- if (row?.quality_below_threshold !== true) return null;
- const score = row.ssim, threshold = row.quality_warning_threshold;
- const bounded = typeof score === "number" && Number.isFinite(score) && score >= -1 && score <= 1
-  && typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1;
- if (!bounded) return "Low SSIM";
- return score < threshold ? `Low SSIM · ${score} < ${threshold}` : null;
+ const threshold = row?.quality_warning_threshold;
+ const score = row?.ssim, worst = row?.quality_worst_ssim;
+ const count = row?.quality_low_window_count, total = row?.quality_sample_windows;
+ const validThreshold = typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1;
+ const meanBounded = typeof score === "number" && Number.isFinite(score) && score >= -1 && score <= 1 && validThreshold;
+ const local = row?.quality_local_below_threshold === true && validThreshold && typeof worst === "number"
+  && Number.isFinite(worst) && worst >= 0 && worst < threshold && Number.isInteger(count) && Number.isInteger(total)
+  && count >= 1 && count <= total && total <= 3;
+ const meanWarn = row?.quality_below_threshold === true && (!meanBounded || score < threshold);
+ if (meanWarn) return (meanBounded ? `Low SSIM · ${score} < ${threshold}` : "Low SSIM") + (local ? ` · worst ${worst}` : "");
+ return local ? `Local SSIM · ${worst} < ${threshold} (${count}/${total} windows)` : null;
 }
 
 function renderHistory(d) {

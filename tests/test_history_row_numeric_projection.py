@@ -109,3 +109,11 @@ def test_quality_warning_threshold_is_bounded():
     for value in (-0.01, 1.01, False, True, "nan", "inf", "<secret>"):
         assert ops._history_display_value({"quality_warning_threshold": value}, "quality_warning_threshold") is None
     assert ops._history_display_value({"quality_warning_threshold": 0.95}, "quality_warning_threshold") == .95
+
+def test_local_quality_summary_bounds_numeric_fields():
+    for value in (-1, 4, False, "2", 1.5):
+        assert ops._history_display_value({"quality_low_window_count": value}, "quality_low_window_count") is None
+    assert ops._history_display_value({"quality_sample_windows": 3}, "quality_sample_windows") == 3
+    assert ops._history_display_value({"quality_worst_ssim": .889343}, "quality_worst_ssim") == .889343
+    assert ops._history_display_value({"quality_worst_ssim": "private"}, "quality_worst_ssim") is None
+    assert ops._history_display_value({"quality_local_below_threshold": "true"}, "quality_local_below_threshold") is None

@@ -109,6 +109,28 @@ def _comparison_window(source_profile, output_profile, d, offset):
     return source_start, output_start, d
 
 
+def _equivalent_psnr(scores):
+    """Equal-window MSE equivalent; perfect windows contribute zero error.
+
+    Use the lowest finite dB as a stable reference. Arithmetic dB averaging
+    would incorrectly report infinity when just one window is perfect.
+    """
+    values = tuple(p for _, p in scores)
+    finite = tuple(p for p in values if math.isfinite(p))
+    if not finite:
+        return float("inf")
+    lowest = min(finite)
+    relative_mse = sum(10.0 ** (-(p - lowest) / 10.0) for p in finite) / len(values)
+    return lowest - 10.0 * math.log10(relative_mse)
+
+
+def _replace_measured_quality(info, measurement, **extra):
+    # An accepted retry is a new artifact; never keep the old sample spans if
+    # a replacement measurement could not provide them.
+    info.pop("ssim_windows", None)
+    info.update(measurement, **extra)
+
+
 async def metrics(
     src,
     out,
@@ -197,7 +219,7 @@ async def metrics(
                 raise ValueError("No aligned quality samples")
             measured[t] = (s, p)
             scores.append(measured[t])
-    psnr = mean(p for _, p in scores)
+    psnr = _equivalent_psnr(scores)
     result = {
         "ssim": round(mean(s for s, _ in scores), 6),
         "psnr": round(psnr, 3) if math.isfinite(psnr) else "inf",
@@ -216,7 +238,8 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
     offset = source_trim_offset(info)
-    info.update(
+    _replace_measured_quality(
+        info,
         await metrics(
             src,
             out,
@@ -224,7 +247,8 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
             offset,
             src_crop=info.get("autocrop_filter"),
             src_tonemap=info.get("hdr_tonemap"),
-        )
+            include_windows=True,
+        ),
     )
     if info["ssim"] >= s["quality_ssim_threshold"]:
         return
@@ -297,6 +321,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
             new = await metrics(
                 src, candidate, d, offset, src_crop=info.get("autocrop_filter"),
                 src_tonemap=info.get("hdr_tonemap"),
+                include_windows=True,
             )
             if new["ssim"] > info["ssim"]:
                 await file_io(os.replace, candidate, out)
@@ -309,7 +334,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
                     info["ssim"],
                     new["ssim"],
                 )
-                info.update(new, crf=value)
+                _replace_measured_quality(info, new, crf=value)
             info.update(
                 retry_new_ssim=info["ssim"], retry_new_crf=info.get("crf", crf[1])
             )
@@ -340,7 +365,8 @@ async def min_ssim_guard(
     offset = source_trim_offset(info)
     threshold = float(s.get("min_ssim_threshold", 0.93))
     if info.get("ssim") is None:
-        info.update(
+        _replace_measured_quality(
+            info,
             await metrics(
                 src,
                 out,
@@ -348,7 +374,8 @@ async def min_ssim_guard(
                 offset,
                 src_crop=info.get("autocrop_filter"),
                 src_tonemap=info.get("hdr_tonemap"),
-            )
+                include_windows=True,
+            ),
         )
 
     initial_ssim = info.get("ssim")
@@ -481,6 +508,7 @@ async def min_ssim_guard(
                 offset,
                 src_crop=info.get("autocrop_filter"),
                 src_tonemap=info.get("hdr_tonemap"),
+                include_windows=True,
             )
             if float(new_m["ssim"]) > float(initial_ssim):
                 await file_io(os.replace, candidate, out)
@@ -493,7 +521,7 @@ async def min_ssim_guard(
                     float(initial_ssim),
                     float(new_m["ssim"]),
                 )
-                info.update(new_m, crf=new_crf)
+                _replace_measured_quality(info, new_m, crf=new_crf)
                 kept_retry = True
             else:
                 LOG.info(

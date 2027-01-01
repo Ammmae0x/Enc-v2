@@ -122,6 +122,10 @@ HISTORY_KEYS = (
     "quality_retry",
     "quality_below_threshold",
     "quality_warning_threshold",
+    "quality_worst_ssim",
+    "quality_sample_windows",
+    "quality_low_window_count",
+    "quality_local_below_threshold",
     "size_guard_note",
 )
 EXTRA = {

@@ -630,22 +630,27 @@ def _stagger_retry_scope(qid, *, now=None):
             facade._scope_reentry[scope] = now + facade.random.uniform(1, 3)
 
 
-def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
+def defer_retry(qid, reason: str, *, scope="job", now=None, cooldown_only=False) -> bool:
     from . import transcode as facade
 
     if qid not in facade.get_queue():
         return False
-    attempts = facade.retry_attempts(qid) + 1
-    if attempts >= facade.MAX_JOB_RETRIES:
+    # A typed, process-local circuit admission denial is not an attempted
+    # transfer. It must not exhaust the real download retry budget.
+    cooldown_only = cooldown_only is True and reason == "Media host cooling down"
+    attempts = facade.retry_attempts(qid) + (0 if cooldown_only else 1)
+    if not cooldown_only and attempts >= facade.MAX_JOB_RETRIES:
         return False
     now = facade.time.time() if now is None else now
     for mapping in (facade._scope_cooldowns, facade._scope_reentry):
         for key, expiry in list(mapping.items()):
             if expiry + 1800 < now:
                 del mapping[key]
-    deadline = now + min(
+    # A half-open probe may hold admission without an open-until timestamp.
+    # Wait briefly even in that case; never spin at an expired deadline.
+    deadline = now + (3 if cooldown_only else min(
         1800, 60 * 2 ** min(attempts - 1, 4) * facade.random.uniform(0.85, 1.15)
-    )
+    ))
     if scope.startswith("host:"):
         from bot.utils.host_circuit_breaker import breaker
 
@@ -660,7 +665,8 @@ def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
         "attempts": attempts,
         "last_reason": RECOVERY_ACTIONS[recovery_category(reason)] if scope.startswith("host:") else reason[:160],
     }
-    facade._job_attempts[qid] = attempts
+    if attempts:
+        facade._job_attempts[qid] = attempts
     from bot.utils.queue_utils import bump_queue_version
 
     bump_queue_version()

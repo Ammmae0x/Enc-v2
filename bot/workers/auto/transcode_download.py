@@ -655,7 +655,9 @@ async def acquire(ctx: tc.TranscodeJob):
             downloaded = await ctx.download.start(
                 ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select
             )
-            if ctx.download.is_cancelled or ctx.download.download_error:
+            cooldown_only = (getattr(ctx.download, "host_cooldown_deferred", False) is True
+                             and not ctx.download.is_cancelled)
+            if (ctx.download.is_cancelled or ctx.download.download_error) and not cooldown_only:
                 f_msg = await tc.report_failed_download(ctx.download, ctx.msg_p, ctx.name, ctx.sender_id_num)
                 if ctx.op and f_msg:
                     f_text = getattr(getattr(f_msg, "text", None), "markdown", None) or getattr(f_msg, "text", str(f_msg))
@@ -682,7 +684,8 @@ async def acquire(ctx: tc.TranscodeJob):
                     host = normalize_host(source) if source.startswith(("http://", "https://")) else None
                     scope = download_retry_scope(reason, dc_id, host)
                     if scope is not None:
-                        if await tc.schedule_retry(ctx.queue_id, reason, scope=scope):
+                        retry_kwargs = {"cooldown_only": True} if cooldown_only else {}
+                        if await tc.schedule_retry(ctx.queue_id, reason, scope=scope, **retry_kwargs):
                             ctx.keep_job_map = True
                             return
                     await tc.record_failure(

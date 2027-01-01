@@ -21,6 +21,7 @@ class Dispatch:
         self.canceller = None
         self.dl_info = dl_info
         self.download_error = None
+        self.host_cooldown_deferred = False
         self.file_name = None
         self.resolved_meta: dict[str, facade.Any] = {}
         self.content_disposition: str | None = None
@@ -139,6 +140,7 @@ class Dispatch:
                 await facade.logger(_exc)
 
     async def start(self, dl, file, message="", e="", select=None, attempt=1):
+        self.host_cooldown_deferred = False
         self.file_name = dl
         self.workspace_root=facade.os.path.abspath(self.dl_folder or "downloads")
         self.register()

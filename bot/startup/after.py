@@ -342,6 +342,14 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                 pass
             except Exception as exc:
                 LOGS.debug(f"[shutdown] Error closing HTTP pool: {exc}")
+            try:
+                from bot.utils.public_http import close_public_http_session
+
+                await close_public_http_session()
+            except ImportError:
+                pass
+            except Exception as exc:
+                LOGS.debug(f"[shutdown] Error closing public HTTP pool: {exc}")
 
         if send_goodbye:
             try:

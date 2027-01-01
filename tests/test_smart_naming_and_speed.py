@@ -607,6 +607,7 @@ async def test_download_http_direct_policy_headers_halving_and_429_backoff(tmp_p
     monkeypatch.setattr(asyncio, "sleep", _fake_sleep)
     captured_headers: list[dict[str, str]] = []
     range_attempts: list[str] = []
+    full_calls = [0]
 
     class FakeResp:
         def __init__(self, status, headers, chunks, length=8 << 20):
@@ -633,6 +634,7 @@ async def test_download_http_direct_policy_headers_halving_and_429_backoff(tmp_p
             range_attempts.append(headers["Range"])
             yield FakeResp(429, {"Retry-After": "9"}, [], length=0)
         else:
+            full_calls[0] += 1
             payload = [b"\x00\x00\x00\x18ftypisom" + b"X" * 100]
             yield FakeResp(
                 200,
@@ -642,7 +644,7 @@ async def test_download_http_direct_policy_headers_halving_and_429_backoff(tmp_p
                     "Content-Disposition": 'attachment; filename="Real Direct Title.mp4"',
                 },
                 payload,
-                length=8 << 20,
+                length=(8 << 20) if full_calls[0] == 1 else len(payload[0]),
             )
 
     monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=SimpleNamespace(get=_fake_get)))

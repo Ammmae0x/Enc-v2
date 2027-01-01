@@ -70,3 +70,44 @@ async def test_preflight_does_not_skip_requested_transform(monkeypatch, tmp_path
     )
     assert result["action"] == expected
     probes.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stage", ["ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"])
+def test_legacy_resumed_output_is_not_replaced_without_edit_provenance(tmp_path, stage):
+    source = tmp_path / "source.mkv"
+    output = tmp_path / "encoded.mkv"
+    source.write_bytes(b"s" * 128)
+    output.write_bytes(b"o" * 256)
+    ctx = _ctx(
+        policies={"size_guard_policy": "upload_original"},
+        resume=SimpleNamespace(stage=stage, output=str(output), delivered=set()),
+    )
+    assert worker._size_guard_policy(ctx) == "warn"
+    result = worker.tc.evaluate_larger_output_policy(
+        source.stat().st_size, output.stat().st_size, policy=worker._size_guard_policy(ctx),
+        dl_path=str(source), out_path=str(output),
+    )
+    assert result["triggered"] and not result["use_original"]
+    ctx.policies["size_guard_policy"] = "prefer_smaller_remux"
+    assert worker._size_guard_policy(ctx) == "warn"
+    ctx.policies["size_guard_policy"] = "keep_encoded"
+    assert worker._size_guard_policy(ctx) == "keep_encoded"
+
+
+def test_download_only_checkpoint_does_not_change_explicit_fallback():
+    ctx = _ctx(
+        policies={"size_guard_policy": "upload_original"},
+        resume=SimpleNamespace(stage="DOWNLOADED", output=None, delivered=set()),
+    )
+    assert worker._size_guard_policy(ctx) == "upload_original"
+
+
+def test_checkpoint_recheck_refreshes_identity_and_receipts():
+    old = {"stage": "ENCODED", "out_path": "old.mkv", "uploaded_targets": ["turbo"]}
+    latest = {"stage": "MUXED", "out_path": "new.mkv", "uploaded_targets": ["Telegram", ""]}
+    ctx = _ctx(resume=SimpleNamespace(stage="ENCODED", output="old.mkv", delivered={"turbo"}), _ckpt=old)
+    worker._refresh_resume_checkpoint(ctx, latest)
+    assert ctx._ckpt is latest
+    assert ctx.resume.stage == "MUXED"
+    assert ctx.resume.output == "new.mkv"
+    assert ctx.resume.delivered == {"telegram"}

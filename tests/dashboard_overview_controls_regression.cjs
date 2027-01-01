@@ -180,16 +180,26 @@ env.btn=vm.runInContext("(()=>{"+app.slice(app.indexOf(" const btn ="),app.index
 let finishAction, sent;
 env.mutate=(path,body)=>{sent={path,body};return new Promise(resolve=>{finishAction=resolve;});};
 const active = {id:"active-attempt",stage:"encode",progress_pct:10,elapsed_seconds:2,can_cancel:true,
- preset:"av1_railway720_vmaf_trial",codec:"libx265"};
+ preset:"av1_railway720_vmaf_trial",codec:"libx265",
+ av1_trial:{fallback:"source_not_qualified",reason:"frame_rate"},
+ nsfw_scan:{status:"unavailable",mode:"thorough",reason:"incomplete",samples:0,planned:16}};
 env.draw({...overview,active_job:active,active_preset:{name:"av1_railway720_vmaf_trial",summary:"libsvtav1"}});
 const activeCard=root.firstElementChild;
 assert.ok(walk(activeCard).some(n=>n.text==="Actual codec: libx265"));
 assert.ok(walk(activeCard).some(n=>n.text==="Preset: av1_railway720_vmaf_trial"));
+assert.ok(walk(activeCard).some(n=>n.text==="HEVC fallback · frame rate outside measured scope"));
+assert.ok(walk(activeCard).some(n=>n.text==="NSFW scan unavailable · incomplete · 0/16 frames"));
+env.draw({...overview,active_job:{...active,av1_trial:{fallback:"source_not_qualified",reason:"https://private.example/secret"}}});
+assert.ok(walk(activeCard).some(n=>n.text==="HEVC fallback · source not qualified"));
+assert.ok(!walk(activeCard).some(n=>String(n.text).includes("private.example")));
+env.draw({...overview,active_job:{...active,codec:"libsvtav1"},active_preset:{name:"av1_railway720_vmaf_trial",summary:"libsvtav1"}});
+assert.ok(!walk(activeCard).some(n=>n.text.startsWith("HEVC fallback")));
 assert.ok(walk(root).some(n=>n.text==="Configured preset: av1_railway720_vmaf_trial"));
 env.draw({...overview,active_job:{...active,codec:null}});
 assert.equal(root.firstElementChild,activeCard);
 assert.ok(walk(activeCard).some(n=>n.text==="Actual codec: Unknown"));
 assert.ok(!walk(activeCard).some(n=>n.text==="Actual codec: libsvtav1"));
+assert.ok(!walk(activeCard).some(n=>n.text.startsWith("HEVC fallback")));
 env.draw({...overview,active_job:active});
 const action=walk(activeCard).find(n=>n.text==="pause encode");
 const pending=action.events.click();

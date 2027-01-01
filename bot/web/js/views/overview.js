@@ -10,7 +10,8 @@ function nsfwScanLabel(scan) {
  if (!scan) return null;
  const maximum = scan.mode === "balanced" ? 8 : scan.mode === "thorough" ? 16 : 0;
  const partial = ["flagged", "unavailable"].includes(scan.status) && Number.isInteger(scan.planned) && scan.samples < scan.planned && scan.planned <= maximum;
- const frames = Number.isInteger(scan.samples) && scan.samples > 0 && scan.samples <= 16
+ const zeroIncomplete = scan.samples === 0 && partial && scan.status === "unavailable" && scan.reason === "incomplete";
+ const frames = Number.isInteger(scan.samples) && (scan.samples > 0 || zeroIncomplete) && scan.samples <= 16
   ? partial ? ` · ${scan.samples}/${scan.planned} frames` : ` · ${scan.samples} frame${scan.samples === 1 ? "" : "s"}` : "";
  if (scan.status === "flagged") return {text: "NSFW visual flag" + frames, style: "crit"};
  if (scan.status === "no_flag") return {text: "NSFW scan: no flag" + frames, style: "info"};
@@ -22,6 +23,22 @@ function nsfwScanLabel(scan) {
   return {text:title + (reasons[scan.reason] ? " · " + reasons[scan.reason] : "") + frames,style:"warn"};
  }
  return null;
+}
+function av1FallbackLabel(trial, codec) {
+ if (codec !== "libx265" || !trial || typeof trial !== "object") return null;
+ if (trial.fallback === "ladder") return "HEVC fallback · multi-resolution ladder";
+ if (trial.fallback === "late_recipe_not_qualified") return "HEVC fallback · final recipe outside measured scope";
+ if (trial.fallback !== "source_not_qualified") return null;
+ const reasons = {
+  profile_unavailable:"source profile unavailable",geometry:"resolution or geometry outside measured scope",
+  codec:"source codec outside measured scope",pixel_format_or_depth:"pixel format or bit depth outside measured scope",
+  frame_rate:"frame rate outside measured scope",nominal_frame_rate:"nominal frame rate outside measured scope",
+  rotation:"source rotation",hdr:"HDR source",field_order:"field order outside measured scope",
+  aspect_ratio:"sample aspect ratio outside measured scope",stream_layout_or_recipe:"stream layout or recipe outside measured scope",
+  cadence_scope:"cadence outside measured scope"
+ };
+ const reason = typeof trial.reason === "string" && Object.hasOwn(reasons, trial.reason) ? reasons[trial.reason] : "source not qualified";
+ return "HEVC fallback · " + reason;
 }
 function liveCard(job, previous = null) {
  const card = el("section", "card live-job spacer-bot");
@@ -40,6 +57,8 @@ function liveCard(job, previous = null) {
  if (job.stage === "encode") {
   const codec = typeof job.codec === "string" && job.codec.trim() ? job.codec : "Unknown";
   metrics.append(el("span", "pill info", "Actual codec: " + codec));
+  const fallback = av1FallbackLabel(job.av1_trial, job.codec);
+  if (fallback) metrics.append(el("span", "pill warn", fallback));
  }
  for (const metric of [job.preset && "Preset: " + job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
   if (metric) metrics.append(el("span", "pill num", metric));
@@ -346,7 +365,8 @@ function renderPipelineStage(kind, number, label, stage) {
  const stageName = kind === "encode" ? stage.name : stage.display_name;
  if (stageName) card.append(el("div", "stage-file", stageName));
  const scan = nsfwScanLabel(stage.nsfw_scan);
- if (stage.ram?.ram_launch_tier || stage.preset || stage.codec || stage.category === "nsfw" || scan) {
+ const fallback = kind === "encode" ? av1FallbackLabel(stage.av1_trial, stage.codec) : null;
+ if (stage.ram?.ram_launch_tier || stage.preset || stage.codec || stage.category === "nsfw" || scan || fallback) {
   const badges = el("div", "stage-badges");
   if (stage.ram?.ram_launch_tier) {
    const ram = stage.ram;
@@ -354,6 +374,7 @@ function renderPipelineStage(kind, number, label, stage) {
   }
   if (stage.preset) badges.append(el("span", "pill info", stage.preset));
   if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
+  if (fallback) badges.append(el("span", "pill warn", fallback));
   if (stage.category === "nsfw") badges.append(el("span", "pill crit", "🔞 NSFW"));
   if (scan) badges.append(el("span", "pill " + scan.style, scan.text));
   card.append(badges);

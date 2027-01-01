@@ -57,6 +57,31 @@ def _encode_display_name(encoder, current):
     return facade.display_basename(getattr(encoder, "_input_file", None))
 
 
+def _av1_fallback_summary(encoder, current, actual_codec):
+    """Expose only fixed rejection labels for the matching running HEVC trial."""
+    if encoder is None or actual_codec != "libx265" or not current or current.stage != "encode":
+        return None
+    job = getattr(current, "job", None)
+    owner_id = getattr(job, "_id", None)
+    if not owner_id or getattr(encoder, "enc_id", None) != owner_id:
+        return None
+    decisions = getattr(job, "decisions", None)
+    if not isinstance(decisions, dict) or decisions.get("av1_trial_choice") != "hevc":
+        return None
+    fallback = decisions.get("av1_trial_fallback")
+    if fallback not in ("source_not_qualified", "ladder", "late_recipe_not_qualified"):
+        return None
+    result = {"fallback": fallback}
+    reason = decisions.get("av1_trial_rejection")
+    if fallback == "source_not_qualified" and reason in (
+        "profile_unavailable", "geometry", "codec", "pixel_format_or_depth", "frame_rate",
+        "nominal_frame_rate", "rotation", "hdr", "field_order", "aspect_ratio",
+        "stream_layout_or_recipe", "cadence_scope",
+    ):
+        result["reason"] = reason
+    return result
+
+
 def _nsfw_scan_summary(encoder, current):
     """Expose only bounded status from the matching encode job's decisions."""
     enc_id = getattr(encoder, "enc_id", None)
@@ -76,10 +101,12 @@ def _nsfw_scan_summary(encoder, current):
     if reason in ("memory", "busy", "cooldown", "source", "runtime", "allocation", "unsupported", "incomplete", "no_frames", "invalid"):
         result["reason"] = reason
     samples = scan.get("samples")
-    if type(samples) is int and 1 <= samples <= 16:
+    planned = scan.get("planned")
+    maximum = 8 if mode == "balanced" else 16
+    zero_incomplete = (type(samples) is int and samples == 0 and status == "unavailable"
+                       and reason == "incomplete" and type(planned) is int and 1 <= planned <= maximum)
+    if type(samples) is int and (1 <= samples <= 16 or zero_incomplete):
         result["samples"] = samples
-        planned = scan.get("planned")
-        maximum = 8 if mode == "balanced" else 16
         if status in ("flagged", "unavailable") and type(planned) is int and samples < planned <= maximum:
             result["planned"] = planned
     return result
@@ -262,6 +289,9 @@ def overview():
         scan = facade._nsfw_scan_summary(encoder, current)
         if scan is not None:
             row["nsfw_scan"] = scan
+        fallback = _av1_fallback_summary(encoder, current, codec)
+        if fallback is not None:
+            row["av1_trial"] = fallback
         estimate = getattr(state, "estimated_output_bytes", None)
         projected_bytes = estimate(duration_num) if callable(estimate) else None
         projected_mb = (

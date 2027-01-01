@@ -703,9 +703,10 @@ def test_failed_view_labels_source_policy_and_retains_manual_recovery(monkeypatc
     monkeypatch.setattr(_bot, "failed_jobs", failures)
     html, buttons = _build_failed_view()
     assert "transient: <code>1</code> · permanent: <code>3</code>" in html
-    assert "Source access/policy or unavailable: 3." in html
-    assert "Only retry these manually after resolving the source issue." in html
-    assert "<code>AUTH_OR_POLICY</code> | 🔒 Check access/policy; snapshot kept" in html
+    assert "Source access/policy blocked: 2." in html
+    assert "Unavailable source: 1." in html
+    assert "Snapshots kept; add an authorized public replacement or local file." in html
+    assert "<code>AUTH_OR_POLICY</code> | 🔒 Source access blocked; record kept" in html
     assert "<code>PERMANENT_SOURCE_GONE</code> | ⛔ Source unavailable; snapshot kept" in html
     assert "<code>TRANSIENT_NET</code> | 🔁 Retryable" in html
     assert "<code>AUTH_OR_POLICY</code> | ⚠️ No snapshot" in html

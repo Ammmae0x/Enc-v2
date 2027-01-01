@@ -988,12 +988,12 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             cat_icon = _FAIL_CAT_ICONS.get(cat, "⚠️")
             raw_ts = _format_failed_ts(item.get("timestamp"))
             entry = item.get("job_entry")
-            if is_source_access_blocked(item):
+            if item.get("queue_id") is None or not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                retry_tag = "⚠️ No snapshot"
+            elif is_source_access_blocked(item):
                 retry_tag = "🔒 Source access blocked; record kept"
             elif retry_needs_batch_selection(item.get("queue_id"), entry):
                 retry_tag = "⚠️ Re-add torrent to select files"
-            elif item.get("queue_id") is None or not isinstance(entry, (list, tuple)) or len(entry) < 3:
-                retry_tag = "⚠️ No snapshot"
             elif cat == "AUTH_OR_POLICY":
                 retry_tag = "🔒 Check access/policy before manual retry"
             elif cat == "PERMANENT_SOURCE_GONE":

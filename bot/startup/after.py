@@ -523,26 +523,43 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
 
 async def finish_drain():
-    from bot.utils.db_utils import flush_mongo_mirrors, queue_write_pending, reconcile_queue_writes
+    from bot import batch_lock, config_lock
+    from bot.utils.db_utils import (
+        flush_mongo_mirrors, queue_write_pending, reconcile_queue_writes,
+        unhydrated_queue_stores,
+    )
     from bot.utils.drain_state import drain_message
     from bot.utils.queue_utils import is_any_stage_active
     from bot.workers.auto import job_control
     from bot.workers.downloaders import dl_helpers
 
-    task = getattr(dl_helpers, "_cache_task", None)
-    if (
-        not _bot.draining
-        or getattr(_bot, "abtest_active", False)
-        or is_any_stage_active()
-        or job_control.active is not None
-        or bool(job_control.delivery_qids())
-        or (task and not task.done())
-    ):
+    def active_work():
+        task = getattr(dl_helpers, "_cache_task", None)
+        return (
+            not _bot.draining
+            or getattr(_bot, "abtest_active", False)
+            or is_any_stage_active()
+            or job_control.active is not None
+            or bool(job_control.delivery_qids())
+            or (task and not task.done())
+        )
+
+    if active_work():
         return False
     await reconcile_queue_writes()
-    if queue_write_pending() or not await flush_mongo_mirrors():
+    if active_work() or queue_write_pending() or not await flush_mongo_mirrors():
         return False
-    if not _bot.draining:
+    # External handlers and pipeline callbacks can run during the database
+    # awaits. Revalidate the idle/durable boundary immediately before
+    # publishing a maintenance-ready state.
+    if (
+        active_work()
+        or queue_write_pending()
+        or unhydrated_queue_stores()
+        or queue_lock.locked()
+        or batch_lock.locked()
+        or config_lock.locked()
+    ):
         return False
     if "maintenance" not in _bot.paused:
         _bot.paused.append("maintenance")

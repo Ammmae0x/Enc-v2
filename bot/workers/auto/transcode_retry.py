@@ -28,7 +28,9 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
             "exit code -9",
             "code -9",
             "code 137",
-            "killed",
+            "oom-kill",
+            "was killed",
+            "killed by signal",
         )
     ):
         return "OOM", True
@@ -50,7 +52,6 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
         k in low
         for k in (
             "file too large",
-            "413",
             "file_parts_invalid",
             "media_invalid",
             "chat_write_forbidden",
@@ -58,7 +59,34 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
             "entity_too_large",
             "400 bad request",
         )
+    ) or re.search(
+        r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)413\b|\b413\s+(?:payload|request\s+entity)\b",
+        low,
+    ) or (et == "UPLOAD" and re.search(r"\b413\b", low)):
+        return "UPLOAD_REJECTED", False
+    if et == "DOWNLOAD" and any(
+        k in low
+        for k in (
+            "unsupported url",
+            "no playable extractor",
+            "malformed or invalid url",
+            "invalid url",
+            "live streams are not supported",
+            "quality cap",
+            "height cap",
+            "drm-protected",
+            "drm protected",
+            "tls/ssl certificate verification failed",
+            "certificate verify failed",
+            "no playable video formats",
+            "local cookie configuration",
+            "non-video",
+            "did not return a playable",
+            "too many redirects",
+        )
     ):
+        return "PERMANENT_DOWNLOAD", False
+    if et == "UPLOAD" and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)(?:400|405|422)\b", low):
         return "UPLOAD_REJECTED", False
     if et in ("ENCODER_ERROR", "FILTER_ERROR", "MUX_ERROR") or any(
         k in low
@@ -75,7 +103,7 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
         )
     ):
         return "CODEC_CONFIG", False
-    if et in ("DOWNLOAD", "UPLOAD", "TRANSIENT_NET") or any(
+    if et in ("TRANSIENT_NET",) or any(
         k in low
         for k in (
             "timeout",
@@ -92,9 +120,14 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
             "503",
             "504",
             "rate limit",
+            "rate-limited",
+            "too many requests",
+            "cooling down",
         )
     ):
         return "TRANSIENT_NET", True
+    if et in ("DOWNLOAD", "UPLOAD"):
+        return "DOWNLOAD_ERROR", False
     return "CODEC_CONFIG", False
 
 
@@ -107,7 +140,10 @@ RECOVERY_ACTIONS = {
     "permanent_source_gone": "Replace the missing or corrupt source before replaying.",
     "auth_or_policy": "Check source authorization or intake policy before replaying.",
 }
-_HTTP_CODE = re.compile(r"\b(401|403|404|410|429|502|503|504)\b")
+# Require an HTTP status context so byte counts like "(403/1000 bytes)" never trigger auth_or_policy.
+_HTTP_CODE = re.compile(
+    r"(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*|code\s*[:=]?\s*|error\s*[:=]?\s*|\()\s*(401|403|404|410|429|502|503|504)\b(?!\s*/\s*\d+\s*bytes?)"
+)
 
 
 def recovery_category(reason, err_type=""):
@@ -126,16 +162,22 @@ def recovery_category(reason, err_type=""):
     )):
         return "disk_pressure"
     if code in ("401", "403") or any(x in detail for x in (
-        "unauthorized", "forbidden", "policy", "private address", "ssrf", "blocked host",
+        "unauthorized", "forbidden", "datacenter ip policy", "intake policy", "access policy", "source policy",
+        "blocked by policy", "private address", "ssrf", "blocked host",
         # Exact sanitized media_registry summaries for login, challenge,
         # and region-restricted sources; none is a transient download fault.
         "cookie, login, or password required", "protected by a javascript/anti-bot challenge",
-        "geo-blocked — this video is unavailable",
+        "geo-blocked — this video is unavailable", "drm-protected media",
+        "paywall restriction", "age-verification restriction",
     )):
         return "auth_or_policy"
-    if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or (
+    if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or legacy == "PERMANENT_DOWNLOAD" or (
         legacy == "CORRUPT_MEDIA" and kind not in ("OUTPUT_INVALID", "BLOAT_GUARD")
-    ) or any(x in detail for x in ("file not found", "source missing", "video unavailable", "non-video")):
+    ) or any(x in detail for x in (
+        "file not found", "source missing", "video unavailable", "non-video",
+        "did not return a playable", "unsupported url", "malformed or invalid url",
+        "live streams are not supported", "no playable video formats", "local cookie configuration",
+    )):
         return "permanent_source_gone"
     if code == "429" or any(x in detail for x in (
         "rate limit", "rate-limited", "too many requests", "cooling down", "quota exceeded by host",
@@ -175,6 +217,13 @@ _SOURCE_ACCESS_PREFIXES = (
     "blocked by ssrf safety guard",
     "authentication required (http 401) — valid credentials or a public link",
     "access forbidden (http 403) — blocked by host",
+    "paywall restriction",
+    "age-verification restriction",
+)
+
+_LOGIN_ELIGIBLE_PREFIXES = (
+    "cookie, login, or password required",
+    "authentication required (http 401) — valid credentials or a public link",
 )
 
 
@@ -183,6 +232,30 @@ def _canonical_source_access_reason(reason):
     for prefix in ("runtimeerror: ", "valueerror: "):
         detail = detail.removeprefix(prefix)
     return detail.startswith(_SOURCE_ACCESS_PREFIXES)
+
+
+def is_login_eligible_for_auth_session(record) -> bool:
+    """Return True only for genuine account/login/cookie/401 failures, never policy restrictions."""
+    if not isinstance(record, dict):
+        return False
+    from bot.utils.download_errors import LOGIN_ELIGIBLE_CATEGORIES, NON_LOGIN_BLOCK_CATEGORIES
+
+    from bot.utils.media_registry import classify_media_error
+
+    err_cat = str(record.get("error_category") or "").strip().lower()
+    classified = classify_media_error(str(record.get("reason") or ""))
+    if classified.get("category") in NON_LOGIN_BLOCK_CATEGORIES:
+        return False
+    if err_cat in NON_LOGIN_BLOCK_CATEGORIES:
+        return False
+    if err_cat in LOGIN_ELIGIBLE_CATEGORIES:
+        return True
+    detail = " ".join(str(record.get("reason") or "")[:2048].casefold().split())
+    for prefix in ("runtimeerror: ", "valueerror: "):
+        detail = detail.removeprefix(prefix)
+    if detail.startswith(_LOGIN_ELIGIBLE_PREFIXES):
+        return True
+    return detail in ("authorization_required", "auth_blocked")
 
 
 def is_source_access_blocked(record):
@@ -235,8 +308,11 @@ def failure_playbook(record):
 
 
 def can_quick_codec_retry(record):
-    """Codec-only retry controls cannot repair blocked or missing sources."""
-    return failure_playbook(record)["recovery_category"] not in _NON_RETRYABLE_RECOVERY
+    """Codec-only retry controls cannot repair blocked, missing, network, rate-limit, or disk failures."""
+    return failure_playbook(record)["recovery_category"] not in (
+        *_NON_RETRYABLE_RECOVERY,
+        *_RETRYABLE_DOWNLOAD_RECOVERY,
+    )
 
 
 def _failed_record_category(record, fallback):
@@ -709,12 +785,25 @@ def _record_failed_job(
     except Exception:
         meta_snap = None
 
+    from bot.utils.download_errors import canonical_origin_from_record
+    from bot.utils.media_registry import classify_media_error
+
     cat, is_trans = facade.classify_failure_category(
         str(reason or ""), str(err_type or "ERROR")
     )
     recovery = recovery_category(reason, err_type)
     if recovery in ("permanent_source_gone", "auth_or_policy"):
         is_trans = False
+    media_cat = ""
+    ytdlp_ver = ""
+    if str(err_type or "").upper() == "DOWNLOAD":
+        media_cat = classify_media_error(str(reason or ""))["category"]
+        try:
+            import yt_dlp.version
+
+            ytdlp_ver = str(yt_dlp.version.__version__)
+        except Exception:
+            ytdlp_ver = ""
     failure = {
         "queue_id": queue_id,
         "name": str(name or "unknown"),
@@ -728,6 +817,13 @@ def _record_failed_job(
         "job_entry": snapshot,
         "queue_meta": meta_snap,
     }
+    if media_cat:
+        failure["error_category"] = media_cat
+    if ytdlp_ver:
+        failure["ytdlp_version"] = ytdlp_ver
+    origin = canonical_origin_from_record(failure)
+    if origin != "unknown":
+        failure["canonical_origin"] = origin
     # Persist and emit the same proven source-access category as the UI.
     # Do not infer site authentication from generic Telegram errors.
     if is_source_access_blocked(failure):

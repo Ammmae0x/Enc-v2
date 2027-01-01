@@ -691,7 +691,12 @@ async def thing():
             # Tier 2: Transient / Unexpected runtime errors vs Corrupt/Rejected Poison failures
             attempts = retry_attempts(_q_id) + 1
             _err_cat, _ = classify_failure_category(str(_exc), type(_exc).__name__)
-            _is_poison_exc = _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED")
+            from bot.workers.auto.transcode_retry import recovery_category as _rec_cat
+
+            _is_poison_exc = (
+                _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED", "PERMANENT_DOWNLOAD")
+                or _rec_cat(str(_exc), "DOWNLOAD") in ("auth_or_policy", "permanent_source_gone")
+            )
             if _q_id is not None and not _is_poison_exc and attempts < MAX_JOB_RETRIES:
                 if _err_cat == "TRANSIENT_NET":
                     try:

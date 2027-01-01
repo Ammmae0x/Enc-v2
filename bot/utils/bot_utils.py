@@ -399,6 +399,14 @@ def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: str | N
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, filepath)
+        try:
+            dir_fd = os.open(parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
     except Exception:
         if os.path.exists(tmp_path):
             try:

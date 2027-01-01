@@ -266,11 +266,11 @@ def test_wave6_trailer_paywall_and_js_wall_guards():
     with pytest.raises(ExtractorError, match="preview/trailer"):
         ea._check_login_or_paywall(preview_html, "example.org", saw_preview_only=saw_preview_only)
 
-    # Paywall / login stub classified cleanly as cookie_required.
+    # A paywall must not be presented as ordinary cookie authentication.
     paywall_html = "<html><body><p>Watch full video on FapHouse to continue.</p></body></html>"
     with pytest.raises(ExtractorError, match="paywall") as exc_info:
         ea._check_login_or_paywall(paywall_html, "example.org", saw_preview_only=False)
-    assert mr.classify_media_error(str(exc_info.value))["category"] == "cookie_required"
+    assert mr.classify_media_error(str(exc_info.value))["category"] == "paywall"
 
     # DDoS-Guard and Turnstile walls emit js_wall category.
     with pytest.raises(ExtractorError, match="DDoS-Guard"):

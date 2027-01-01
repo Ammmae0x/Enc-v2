@@ -1613,11 +1613,19 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
             file = Path(path)
             files[file] = file.read_text(encoding="utf8") if file.exists() else None
     previous = settings.snapshot_runtime_settings() if bundle.get("settings") else {}
-    quarantine = _bot.quarantine
+    quarantine = dict(_bot.quarantine) if isinstance(getattr(_bot, "quarantine", None), dict) else {}
+    q_rev = quarantine_utils.queue_revision()
+    q_existed = quarantine_utils.STORE.exists()
+    failed_jobs = list(_bot.failed_jobs) if isinstance(getattr(_bot, "failed_jobs", None), list) else []
 
     def undo():
-        if bundle.get("quarantine") is not None:
-            _bot.quarantine = quarantine
+        if bundle.get("quarantine") is not None and (
+            quarantine_utils.queue_revision() != q_rev or _bot.quarantine != quarantine
+        ):
+            if not quarantine_utils.restore_snapshot(quarantine, q_rev, store_existed=q_existed):
+                raise RuntimeError("Could not restore quarantine snapshot")
+        if bundle.get("failed_jobs") is not None and isinstance(getattr(_bot, "failed_jobs", None), list):
+            _bot.failed_jobs[:] = failed_jobs
         if previous:
             current = settings.snapshot_runtime_settings()
             settings.apply_settings_dict({k: v for k, v in previous.items() if current.get(k) != v})
@@ -1627,6 +1635,11 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
             elif not file.exists() or file.read_text(encoding="utf8") != value:
                 atomic_write_text(str(file), value)
 
+    undo.mirror_before = {
+        section: files.get(Path(path))
+        for section, path in paths.items()
+        if section in ("failed_jobs", "quarantine") and bundle.get(section) is not None
+    }
     return undo
 
 
@@ -1641,7 +1654,21 @@ async def change_config_locked(section, operation, *args, **kwargs):
     undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
     from bot.utils import db_utils
 
+    prior_payload = None
+    if db_utils.database and section in ("failed_jobs", "quarantine"):
+        prior_payload = undo.mirror_before.get(section)
+        if prior_payload is None:
+            # A missing local file is not evidence that Mongo is empty.
+            if not db_utils.is_mongo_store_active() or db_utils._has_unhydrated_mongo_keys(section):
+                raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
+            default = "[]" if section == "failed_jobs" else "{}"
+            prior_payload = await asyncio.to_thread(db_utils.read_mongo_store, section, default)
+        expected = list if section == "failed_jobs" else dict
+        if not isinstance(prior_payload, str) or not isinstance(json.loads(prior_payload), expected):
+            raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
+
     mirrors = []
+    scheduled_gens: dict[str, int] = {}
     writer = asyncio.create_task(asyncio.to_thread(db_utils.buffered_config_write, mirrors, operation, *args, **kwargs))
     try:
         result = await asyncio.shield(writer)
@@ -1650,6 +1677,8 @@ async def change_config_locked(section, operation, *args, **kwargs):
         pending_acks: dict[str, int] = {}
         for payload, store in mirrors:
             gen = db_utils.schedule_mongo_mirror(payload, store)
+            if type(gen) is int and gen > 0:
+                scheduled_gens[store] = gen
             if db_utils.database and store in ("failed_jobs", "quarantine"):
                 if type(gen) is int and gen > 0:
                     pending_acks[store] = gen
@@ -1665,6 +1694,8 @@ async def change_config_locked(section, operation, *args, **kwargs):
     except BaseException:
         await asyncio.gather(writer, return_exceptions=True)
         await asyncio.to_thread(undo)
+        if prior_payload is not None and section in scheduled_gens:
+            db_utils.rollback_mongo_mirror(section, scheduled_gens[section], prior_payload)
         raise
 
 

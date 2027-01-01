@@ -46,6 +46,19 @@ def remove_finished_selection(meta, selection):
             meta.pop(_FIELD, None)
 
 
+def normalize_split_parts(parts):
+    """Normalize persisted split part maps (JSON coerces int keys to str)."""
+    if not isinstance(parts, dict):
+        return {}
+    normalized = {}
+    for raw_idx, msg_id in parts.items():
+        if type(raw_idx) is int and raw_idx >= 0:
+            normalized[raw_idx] = msg_id
+        elif isinstance(raw_idx, str) and raw_idx.isascii() and raw_idx.isdigit():
+            normalized[int(raw_idx)] = msg_id
+    return normalized
+
+
 class DeliveryReceipts:
     def __init__(self, qid, recipe, pass_index, selection, *, rung=None):
         self.qid = qid

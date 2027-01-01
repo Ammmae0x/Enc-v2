@@ -386,7 +386,9 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
             failed = False
             use_mongo = bool(conf.DATABASE_URL)
-            if use_mongo and local_db_utils.is_store_unhydrated("settings"):
+            if _startup_settings_pending:
+                LOGS.warning("[shutdown] Skipping settings flush: startup load has not completed.")
+            elif use_mongo and local_db_utils.is_store_unhydrated("settings"):
                 LOGS.warning("[shutdown] Skipping settings flush: MongoDB 'settings' is unhydrated.")
             else:
                 try:
@@ -422,7 +424,9 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             else:
                 LOGS.warning("[shutdown] Skipping temp_users flush: MongoDB 't_users' is unhydrated.")
             if getattr(_bot, "quarantine", None) is not None:
-                if use_mongo and local_db_utils.is_store_unhydrated("quarantine"):
+                if _startup_quarantine_pending:
+                    LOGS.warning("[shutdown] Skipping quarantine flush: startup load has not completed.")
+                elif use_mongo and local_db_utils.is_store_unhydrated("quarantine"):
                     LOGS.warning("[shutdown] Skipping quarantine flush: MongoDB 'quarantine' is unhydrated.")
                 else:
                     try:
@@ -823,9 +827,15 @@ async def prune_duplicate_queue_on_boot() -> int:
     return len(dups)
 
 
+_startup_settings_pending = False
+_startup_quarantine_pending = False
+
+
 async def on_startup():
-    global _queue_worker_task
+    global _queue_worker_task, _startup_settings_pending, _startup_quarantine_pending
     _bot.started = False
+    _startup_settings_pending = True
+    _startup_quarantine_pending = True
     loop = asyncio.get_running_loop()
     for signame in ("SIGINT", "SIGTERM", "SIGABRT"):
         try:
@@ -854,6 +864,7 @@ async def on_startup():
         from bot.workers.handlers.settings import init_settings_on_startup
 
         init_settings_on_startup()
+        _startup_settings_pending = False
     except Exception as _set_exc:
         LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
     from bot.utils.quarantine_utils import load as load_quarantine
@@ -863,6 +874,7 @@ async def on_startup():
         load_failed_jobs_from_disk()
     try:
         load_quarantine()
+        _startup_quarantine_pending = False
     except (OSError, TypeError, ValueError) as error:
         LOGS.warning("Could not load quarantine: %s", error)
     try:

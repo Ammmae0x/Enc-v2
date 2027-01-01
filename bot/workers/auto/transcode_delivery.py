@@ -285,34 +285,38 @@ async def forward_(
     if rem_jobs > 1:
         return
     if not fb:
-        queue = facade.get_queue()
-        if not queue:
-            return
-        bqueue = facade.get_bqueue()
-        active_qid = (
-            queue_id
-            if (queue_id is not None and queue_id in queue)
-            else list(queue.keys())[0]
-        )
-        cur_nm = current_name if current_name is not None else facade.einfo._current
-        if bqueue.get(active_qid):
-            name, _none, v_f = queue[active_qid]
-            blist = await facade.get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False, queue_id=active_qid)
-            if blist:
-                _pname = await facade.qparse_t(cur_nm, v_f[0], v_f[1])
-                _pname2 = await facade.qparse_t(blist[0], v_f[0], v_f[1])
-                if _pname == _pname2:
-                    return
-
-        else:
-            remaining = [val for k, val in queue.items() if k != active_qid]
-            if remaining:
+        try:
+            queue = facade.get_queue()
+            if not queue:
+                return
+            bqueue = facade.get_bqueue()
+            active_qid = (
+                queue_id
+                if (queue_id is not None and queue_id in queue)
+                else list(queue.keys())[0]
+            )
+            cur_nm = current_name if current_name is not None else facade.einfo._current
+            if bqueue.get(active_qid):
                 name, _none, v_f = queue[active_qid]
-                name2, _none, v_f2 = remaining[0]
-                _pname = await facade.qparse_t(name, v_f[0], v_f[1])
-                _pname2 = await facade.qparse_t(name2, v_f2[0], v_f2[1])
-                if _pname == _pname2:
-                    return
+                blist = await facade.get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False, queue_id=active_qid)
+                if blist:
+                    _pname = await facade.qparse_t(cur_nm, v_f[0], v_f[1])
+                    _pname2 = await facade.qparse_t(blist[0], v_f[0], v_f[1])
+                    if _pname == _pname2:
+                        return
+
+            else:
+                remaining = [val for k, val in queue.items() if k != active_qid]
+                if remaining:
+                    name, _none, v_f = queue[active_qid]
+                    name2, _none, v_f2 = remaining[0]
+                    _pname = await facade.qparse_t(name, v_f[0], v_f[1])
+                    _pname2 = await facade.qparse_t(name2, v_f2[0], v_f2[1])
+                    if _pname == _pname2:
+                        return
+        except Exception as _exc:
+            await facade.logger(_exc)
+            return
     try:
         await facade.tg_gate.execute(
             facade.pyro.send_sticker,

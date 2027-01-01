@@ -306,9 +306,16 @@ async def acquire(ctx: tc.TranscodeJob):
             )
         except (CheckpointDeferred, OSError, ValueError) as exc:
             tc.LOGS.warning("Deferring checkpoint %s: %s", ctx.queue_id, exc)
-            ctx.keep_journal_ckpt = ctx.keep_job_map = True
-            await tc.schedule_retry(ctx.queue_id, "Checkpoint verification deferred")
-            await tc.asyncio.sleep(2)
+            reason = "Checkpoint verification deferred"
+            if await tc.schedule_retry(ctx.queue_id, reason):
+                ctx.keep_journal_ckpt = ctx.keep_job_map = True
+                await tc.asyncio.sleep(2)
+                return
+            ctx.keep_journal_ckpt = ctx.keep_job_map = False
+            await tc.record_failure(
+                ctx.queue_id, ctx.name, reason, job_val=ctx.job_val, err_type="CHECKPOINT"
+            )
+            await tc.retire_job(ctx)
             return
 
     checkpoint_has_output = bool(
@@ -364,9 +371,21 @@ async def acquire(ctx: tc.TranscodeJob):
             if spoiler is None:
                 spoiler = getattr(tc._bot, "spoiler_mode", tc.conf.UVS)
             await delivery.begin("telegram", ctx.chat_id)
-            delivered = await deliver_cached_variant(
-                ctx.message, ctx.chat_id, receipt, sender_id=ctx.sender_id, spoiler=bool(spoiler),
-            )
+            try:
+                delivered = await deliver_cached_variant(
+                    ctx.message, ctx.chat_id, receipt, sender_id=ctx.sender_id,
+                    spoiler=bool(spoiler), raise_on_error=True,
+                )
+            except Exception as exc:
+                tc.LOGS.warning(
+                    "[thing] Ambiguous cached delivery error for %s; retaining pending receipt for reconciliation: %s",
+                    ctx.queue_id, exc,
+                )
+                await delivery.finish(
+                    "telegram", ctx.chat_id,
+                    UploadResult("telegram", False, "FAILED", receipt_unconfirmed=True, error=str(exc)),
+                )
+                return
             await delivery.finish(
                 "telegram", ctx.chat_id,
                 UploadResult("telegram", bool(delivered), "SUCCESS" if delivered else "FAILED", message=delivered),

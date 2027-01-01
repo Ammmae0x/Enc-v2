@@ -1607,7 +1607,9 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
     failed_jobs = list(_bot.failed_jobs) if isinstance(getattr(_bot, "failed_jobs", None), list) else []
 
     def undo():
-        if bundle.get("quarantine") is not None:
+        if bundle.get("quarantine") is not None and (
+            quarantine_utils.queue_revision() != q_rev or _bot.quarantine != quarantine
+        ):
             if not quarantine_utils.restore_snapshot(quarantine, q_rev, store_existed=q_existed):
                 raise RuntimeError("Could not restore quarantine snapshot")
         if bundle.get("failed_jobs") is not None and isinstance(getattr(_bot, "failed_jobs", None), list):

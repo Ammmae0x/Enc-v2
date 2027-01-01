@@ -331,3 +331,60 @@ def test_dual_model_only_explicit_scope_and_strict_secondary_tail():
 def test_dual_metrics_missing_or_invalid_fail_closed(fault):
     with pytest.raises(ValueError):
         full_scout_decision(dual_stats(), dual_stats(fault=fault), 30, dual_model=True)
+
+
+@pytest.mark.parametrize("metric", ["vmaf", "vmaf_v1"])
+@pytest.mark.parametrize(("loss", "expected", "weak"), [
+    ("62.4", "full_sample_passed", 0),
+    ("62.399999", "rejected", 1),
+])
+def test_exact_decimal_weak_frame_threshold(metric, loss, expected, weak):
+    reference = json.loads(dual_stats())
+    candidate = json.loads(dual_stats())
+    reference["frames"][0]["metrics"][metric] = 64.4
+    candidate["frames"][0]["metrics"][metric] = float(loss)
+    # A positive second means the individual-frame gate is decisive.
+    candidate["frames"][1]["metrics"][metric] = 98.0
+    report = full_scout_decision(json.dumps(reference), json.dumps(candidate), 30,
+                                 dual_model=True)
+    assert report["negative_second_windows"][metric] == 0
+    assert report["status"] == expected
+    observed = (report["weak_frames"] if metric == "vmaf"
+                else report["secondary_vmaf"]["weak_frames"])
+    assert observed == weak
+
+
+@pytest.mark.parametrize(("last", "expected", "negative"), [
+    (0.3, "full_sample_passed", 0),
+    (0.299999, "rejected", 1),
+])
+def test_decimal_balanced_local_fidelity_has_no_artificial_negative(last, expected, negative):
+    reference = json.loads(stats())
+    candidate = json.loads(stats())
+    for i, ref, cand in [(0, 0.1, 0.2), (1, 0.4, last)]:
+        reference["frames"][i]["metrics"]["float_ssim"] = ref
+        candidate["frames"][i]["metrics"]["float_ssim"] = cand
+    report = full_scout_decision(json.dumps(reference), json.dumps(candidate), 24)
+    assert report["status"] == expected
+    assert report["negative_second_windows"]["float_ssim"] == negative
+    if negative == 0:
+        assert report["worst_second_delta"]["float_ssim"] == 0
+
+
+@pytest.mark.parametrize(("last", "expected", "positive"), [
+    (0.8, "full_sample_passed", []),
+    (0.800001, "rejected", [0]),
+])
+def test_decimal_balanced_cambi_has_no_artificial_increase(last, expected, positive):
+    reference = json.loads(_banding_stats(source=0.0))
+    candidate = json.loads(_banding_stats(source=0.0))
+    for i, ref, cand in [(0, 1.0, 1.1), (1, 0.9, last)]:
+        reference["frames"][i]["metrics"].update(cambi=ref, cambi_full_reference=ref)
+        candidate["frames"][i]["metrics"].update(cambi=cand, cambi_full_reference=cand)
+    report = full_scout_decision(json.dumps(reference), json.dumps(candidate), 24,
+                                 banding=True)
+    assert report["status"] == expected
+    assert report["banding"]["positive_window_indices"] == positive
+    if not positive:
+        assert report["banding"]["mean_delta"] == 0
+        assert report["banding"]["worst_second_delta"] == 0

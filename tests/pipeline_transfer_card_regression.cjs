@@ -199,3 +199,39 @@ for (const [state,label] of [
  assert.ok(!stopped.some(e=>e.tag==="progress"||e.tag==="svg"),"unknown inactive job must not show animation or an invented percentage");
  assert.ok(stopped.some(e=>e.className==="stage-unknown-idle"&&e.attributes["aria-hidden"]==="true"));
 }
+
+ 
+// The legacy concatenated source helper strips module imports. Exercise the real
+// Overview drain click callback and require its UI dependency in the ESM scope.
+(async function checkOverviewDrainFeedback() {
+ const webDir = require("node:path").dirname(process.argv[2] || require("node:path").join(__dirname,"../bot/web/app.js"));
+ const source = fs.readFileSync(require("node:path").join(webDir,"js/views/overview.js"),"utf8");
+ const uiImport = source.match(/^import\s*\{([^}]+)\}\s*from\s*"\.\.\/ui\.js";/m);
+ assert.ok(uiImport && uiImport[1].split(",").map(x=>x.trim()).includes("toast"),
+  "Overview drain needs its own ESM toast import; a successful request must not show a ReferenceError");
+ const callback = source.match(/btn\("Drain",\s*(async\s*\(\)\s*=>\s*\{[\s\S]*?\})\s*,\s*"btn sm warn ops-drain-toggle"\)/);
+ assert.ok(callback,"actual Overview drain control must be exercised");
+ let enabled = false;
+ let reject = false;
+ const requests = [], notices = [];
+ const click = vm.runInNewContext("(" + callback[1] + ")", {
+  actions: {querySelector: selector => {
+   assert.equal(selector,".ops-drain-toggle");
+   return {getAttribute: key => {assert.equal(key,"aria-pressed"); return String(enabled);}};
+  }},
+  mutate: async (path,body) => {
+   requests.push([path,body.enabled]);
+   if (reject) throw new Error("failed request");
+   enabled=body.enabled;
+   return {message: enabled ? "Drain enabled" : "Drain disabled"};
+  },
+  toast: (message,kind) => notices.push([message,kind]),
+ });
+ await click();
+ await click();
+ assert.deepEqual(requests,[["/api/ops/drain",true],["/api/ops/drain",false]]);
+ assert.deepEqual(notices,[["Drain enabled","ok"],["Drain disabled","ok"]]);
+ reject=true;
+ await assert.rejects(click(),/failed request/);
+ assert.equal(notices.length,2,"a failed request must not show success");
+})().catch(error => { console.error(error); process.exitCode=1; });

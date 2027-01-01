@@ -73,3 +73,31 @@ def test_dashboard_and_telegram_use_the_same_fresh_report(monkeypatch):
     assert snapshot["est_output_mb"] == 4.0
     assert enc._compute_size_projection(50.0) == (2 * 1024**2, 4 * 1024**2, 50.0)
     assert "50.0%" in enc._format_progress_messages()[0]
+    parser.feed_chunk(b"total_size=3145728\nout_time=N/A\nprogress=continue\n", enc._progress_state)
+    snapshot = api.overview()["active_job"]
+    assert snapshot["progress_pct"] == 50.0
+    assert snapshot["est_output_mb"] is None
+    assert enc._compute_size_projection(50.0) == (3 * 1024**2, None, None)
+
+
+@pytest.mark.parametrize("incomplete", [
+    b"total_size=2500\nout_time=N/A\nprogress=continue\n",
+    b"out_time_us=15000000\nprogress=continue\n",
+    b"total_size=N/A\nout_time_us=15000000\nprogress=continue\n",
+    b"progress=end\n",
+])
+def test_incomplete_report_invalidates_existing_size_projection(incomplete):
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    parser.feed_chunk(b"total_size=1000\nout_time_us=5000000\nprogress=continue\n", state)
+    parser.feed_chunk(b"total_size=2000\nout_time_us=10000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(30) == 6000
+    parser.feed_chunk(incomplete, state)
+    assert state.estimated_output_bytes(30) is None
+    assert state.get_processed_seconds() >= 10
+    # The next measured growth pair restores projection; a valid unchanged
+    # mux-buffer report does not resurrect the invalidated old estimate.
+    parser.feed_chunk(b"total_size=2000\nout_time_us=18000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(30) is None
+    parser.feed_chunk(b"total_size=4000\nout_time_us=20000000\nprogress=continue\n", state)
+    assert state.estimated_output_bytes(30) == 6000

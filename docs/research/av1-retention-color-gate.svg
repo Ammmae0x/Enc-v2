@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="614" viewBox="0 0 1000 614" role="img" aria-labelledby="t d">
 <title id="t">Original-display color qualification, before and after</title>
-<desc id="d">Controlled regression: thirteen false passes fall from thirteen to zero; an unqualified original source no longer reaches the FFV1 stage allocation.</desc>
-<rect width="1000" height="460" rx="20" fill="#0d1727"/>
+<desc id="d">Controlled regression: thirteen false passes fall from thirteen to zero; an unqualified original source no longer reaches the FFV1 stage allocation. Actual local replay reduces preparation time from 12.794 to 1.872 seconds and largest child RSS from 148.4 to 53.0 MiB.</desc>
+<rect width="1000" height="614" rx="20" fill="#0d1727"/>
 <g font-family="Arial,Helvetica,sans-serif" fill="#e9f1fc">
 <text x="40" y="48" font-size="30" font-weight="700">AV1 original-display qualification</text>
-<text x="40" y="76" font-size="15" fill="#a5b7d1">Controlled regression evidence · no production or RAM measurement</text>
+<text x="40" y="76" font-size="15" fill="#a5b7d1">Controlled decision and local source-preparation replay · not Railway</text>
 <rect x="40" y="101" width="445" height="207" rx="14" fill="#1a2639" stroke="#42516a"/>
 <rect x="515" y="101" width="445" height="207" rx="14" fill="#1a2639" stroke="#42516a"/>
 <text x="63" y="134" font-size="15" font-weight="700" fill="#f7ab9e">BEFORE</text>
@@ -23,4 +23,12 @@
 <text x="63" y="355" font-size="16" font-weight="700" fill="#a7e8cf">Unchanged: complete BT.709 fixture still passes</text>
 <text x="63" y="381" font-size="15">Explicit range · matrix · transfer · primaries; no inferred tags.</text>
 <text x="63" y="402" font-size="13" fill="#aec4d1">Report-only retention path. Same recipes, RAM floors and runtime deadlines.</text>
+<rect x="40" y="433" width="920" height="145" rx="14" fill="#1a2639" stroke="#42516a"/>
+<text x="63" y="463" font-size="16" font-weight="700">Actual local replay: untagged 1080p30 H.264</text>
+<text x="63" y="495" font-size="15" fill="#a5b7d1">Preparation wall time</text>
+<text x="63" y="527" font-size="24" font-weight="700">12.794 → 1.872 s</text>
+<text x="63" y="551" font-size="14" fill="#83dfb7">85.4% less · 5 → 1 media-tool invocations</text>
+<text x="538" y="495" font-size="15" fill="#a5b7d1">Largest media-tool child RSS</text>
+<text x="538" y="527" font-size="24" font-weight="700">148.4 → 53.0 MiB</text>
+<text x="538" y="551" font-size="14" fill="#83dfb7">64.3% less · separate children, not aggregate RAM</text>
 </g></svg>

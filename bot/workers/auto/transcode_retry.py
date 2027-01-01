@@ -118,26 +118,42 @@ def recovery_category(reason, err_type=""):
     kind = str(err_type or "").upper()
     legacy, _ = classify_failure_category(detail, kind)
     if kind == "DISK_PRESSURE" or any(x in detail for x in (
-        "no space left", "insufficient disk", "disk full", "disk pressure", "quota exceeded", "enospc",
+        "no space left", "insufficient disk", "disk full", "disk pressure", "enospc",
+        "disk quota", "filesystem quota", "storage quota",
     )):
         return "disk_pressure"
     if code in ("401", "403") or any(x in detail for x in (
         "unauthorized", "forbidden", "policy", "private address", "ssrf", "blocked host",
+        # Exact sanitized media_registry summaries for login, challenge,
+        # and region-restricted sources; none is a transient download fault.
+        "cookie, login, or password required", "protected by a javascript/anti-bot challenge",
+        "geo-blocked — this video is unavailable",
     )):
         return "auth_or_policy"
     if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or (
         legacy == "CORRUPT_MEDIA" and kind not in ("OUTPUT_INVALID", "BLOAT_GUARD")
     ) or any(x in detail for x in ("file not found", "source missing", "video unavailable", "non-video")):
         return "permanent_source_gone"
-    if code == "429" or any(x in detail for x in ("rate limit", "too many requests", "cooling down")):
+    if code == "429" or any(x in detail for x in (
+        "rate limit", "rate-limited", "too many requests", "cooling down", "quota exceeded by host",
+    )):
         return "cdn_rate_limit"
+    # The media_registry rate-limit summary also says quota exceeded, so
+    # preserve generic disk quota recovery only after checking the host.
+    if "quota exceeded" in detail:
+        return "disk_pressure"
     if kind == "SUBTITLE_MUX_ERROR" or (
         any(x in detail for x in ("subtitle", "mov_text", "subrip", "pgs"))
         and any(x in detail for x in ("mux", "incompatible", "unsupported", "invalid", "header", "codec"))
     ):
         return "subtitle_mux_error"
     if legacy == "TRANSIENT_NET" or code in ("502", "503", "504") or any(
-        x in detail for x in ("dns", "connection refused", "connection closed", "host unreachable")
+        x in detail for x in (
+            "dns", "connection refused", "connection closed", "host unreachable",
+            # The sanitized summary includes "stalled", which the legacy
+            # taxonomy catches as STALL before its network cases.
+            "download timed out or connection stalled",
+        )
     ):
         return "transient_network"
     return "ffmpeg_stream_compat"

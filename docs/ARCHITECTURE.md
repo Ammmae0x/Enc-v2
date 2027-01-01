@@ -2,7 +2,7 @@
 
 Enc-v2 is a single-node, Telegram-first media encoding and operations platform built on Python 3.11+ (CI and container target Python 3.13), `wzgram`, `aiohttp`, FFmpeg 8.x (`8.1` pinned in [`Dockerfile`](../Dockerfile)), SQLite WAL, optional MongoDB, and a zero-build vanilla ES JavaScript Operations Control Center.
 
-This guide documents the active V2 architecture under `bot/`. For dormant exploratory prototypes (`v3/`, `milestone1/`–`milestone7/`, `parity/`), see the repository layout note at the bottom.
+This guide documents the active V2 architecture under `bot/`. The retired exploratory V3 prototype is preserved in [Git history](archive/V3-EXPERIMENT.md), not in the active source tree.
 
 ## 1. End-to-End Media Pipeline
 
@@ -208,7 +208,7 @@ flowchart TB
 | `tests/` | 753 Python test files plus Node/CJS dashboard regressions (run across 7 CI shards) |
 | `scripts/` | CI dependency/cache/sharding helpers and standalone `transcribe_video.py` |
 | `docs/` | Operator guides, OpenAPI 3.1 spec, AV1 research reports, and `docs/archive/` |
-| `v3/`, `milestone1/`–`milestone7/`, `parity/`, `ARCHITECTURE_V3.md` | Dormant experimental prototypes excluded from Docker builds and release archives (`ARCHITECTURE_V3.md` remains at root because `milestone3/contracts.py` and `milestone7/ledger.py` read it) |
+| [`docs/archive/V3-EXPERIMENT.md`](archive/V3-EXPERIMENT.md) | Historical V3 prototype and qualification evidence; the inactive code is no longer in the active tree |
 
 ## Further Reading
 

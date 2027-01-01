@@ -2,7 +2,7 @@
 
 Thanks for helping improve Enc-v2. The active production codebase lives under `bot/` and targets Python 3.11+ (CI and the container image run Python 3.13) with FFmpeg 8.x.
 
-> **Note:** Directories `v3/`, `milestone1/`–`milestone7/`, and `parity/` are dormant prototypes excluded from container builds and releases. Please keep V2 pull requests focused on `bot/`, `bot/web/`, `tests/`, `scripts/`, and `docs/`.
+> **Note:** The inactive V3 rollout prototype has been removed from the active tree. Its complete source and qualification evidence remain in the [retired prototype snapshot](docs/archive/V3-EXPERIMENT.md). Keep V2 pull requests focused on `bot/`, `bot/web/`, `tests/`, `scripts/`, and `docs/`.
 
 ## Local Development Setup
 
@@ -101,7 +101,7 @@ See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full system design 
 ## Pull Request Checklist
 
 - Keep PRs small, focused, and easy to review; separate refactors from behavioral changes.
-- Do not change unrelated formatting, comments, or dormant `v3/`/`milestone*` files.
+- Do not change unrelated formatting or comments, or reintroduce retired prototype directories in V2 pull requests.
 - Add or update focused offline unit tests covering new behavior or bug fixes (no live network dependencies).
 - Verify Ruff checks, `node --check` (if touching `bot/web/`), and relevant `pytest` targets pass locally.
 - Update documentation (`README.md`, `docs/commands.md`, `docs/configuration.md`, `docs/operations.md`, `docs/openapi.yaml`) when user-facing behavior changes.

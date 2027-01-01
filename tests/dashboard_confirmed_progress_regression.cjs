@@ -65,3 +65,27 @@ const corrected=draw("overview:download",env.identity({progress_token:"t",total_
 assert.equal(visual(corrected),18,"authoritative total replaces estimate instantly");
 assert.equal(corrected.text.textContent,"18.0%");
 assert.equal(corrected.bar.attrs["aria-valuetext"],undefined);
+
+
+// A preview can change estimate provenance while an in-flight tween has the
+// same identity and target. Reuse the frame but update its visible qualifier.
+env.clear();
+const ident=env.identity({preview_id:"estimate-switch"});
+draw("live:encode",ident,10,true,nodes(),false);
+draw("live:encode",ident,40,true,nodes(),true);
+tick(300);
+const measured=draw("live:encode",ident,40,true,nodes(),false);
+const stillAnimating=visual(measured);
+assert.ok(stillAnimating>10 && stillAnimating<40);
+assert.equal(measured.text.textContent,stillAnimating.toFixed(1)+"%");
+assert.equal(measured.bar.attrs["aria-valuetext"],undefined);
+assert.equal(scheduled.size,1);
+const estimatedAgain=draw("live:encode",ident,40,true,nodes(),true);
+assert.equal(visual(estimatedAgain),stillAnimating);
+assert.equal(estimatedAgain.text.textContent,"≈"+stillAnimating.toFixed(1)+"%");
+assert.equal(estimatedAgain.bar.attrs["aria-valuetext"],"Estimated 40.0 percent");
+assert.equal(scheduled.size,1);
+tick(1400);
+assert.equal(estimatedAgain.text.textContent,"≈40.0%");
+assert.equal(visual(estimatedAgain),40);
+assert.equal(scheduled.size,0);

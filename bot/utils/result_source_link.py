@@ -20,8 +20,16 @@ _PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".tes
 _SECRET_PATH_SEGMENTS = frozenset({
     "token", "auth", "authorization", "credential", "credentials", "secret",
     "session", "signature", "password", "apikey", "api-key", "api_key", "cookie",
+    "access_token", "refresh_token", "auth_token", "api_token", "session_id", "sessionid",
+    "jsessionid", "x-amz-credential", "x-amz-signature", "x-goog-signature", "awsaccesskeyid",
 })
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.ASCII)
+_ENCODED_OCTET = re.compile(r"%[0-9a-fA-F]{2}")
+_BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_EMBEDDED_SECRET = re.compile(
+    r"(?:^|[&;/?#])(?:" + "|".join(sorted(map(re.escape, _SECRET_PATH_SEGMENTS))) + r")=",
+    re.IGNORECASE,
+)
 
 
 def _unsafe_text(value: str) -> bool:
@@ -53,7 +61,7 @@ def safe_public_result_url(raw: object) -> str | None:
     This is display-only: no resolving hosts, fetching URLs, redirects, or
     releasing credentials. The downloader's existing SSRF policy is unchanged.
     """
-    if not isinstance(raw, str) or not raw or len(raw) > 2048 or _unsafe_text(raw):
+    if not isinstance(raw, str) or not raw or len(raw) > 2048 or _unsafe_text(raw) or _BAD_ESCAPE.search(raw):
         return None
     try:
         parsed = urlsplit(raw)
@@ -63,15 +71,21 @@ def safe_public_result_url(raw: object) -> str | None:
             return None
         _ = parsed.port
         path = unquote(parsed.path, errors="strict")
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in path) or "\\" in path:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in path) or "\\" in path or _ENCODED_OCTET.search(path):
             return None
-        if any(part.casefold().split("=", 1)[0] in _SECRET_PATH_SEGMENTS for part in path.split("/")):
+        # Matrix parameters can carry session IDs just as query parameters do.
+        # Do not publish ambiguous double-encoded paths or known secret segments.
+        if any(
+            part.casefold().split("=", 1)[0].split(":", 1)[0] in _SECRET_PATH_SEGMENTS
+            for part in re.split(r"[/;]", path)
+        ):
             return None
         for key, value in parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True,
                                     max_num_fields=32, errors="strict"):
             if (key.casefold() not in _PUBLIC_QUERY_KEYS or len(value) > 256
                     or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-                    or "://" in value or "\\" in value):
+                    or "://" in value or "\\" in value
+                    or _ENCODED_OCTET.search(value) or _EMBEDDED_SECRET.search(value)):
                 return None
     except (ValueError, UnicodeError):
         return None

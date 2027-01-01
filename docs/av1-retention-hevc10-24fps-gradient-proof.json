@@ -1,0 +1,450 @@
+[
+  {
+    "status": "rejected",
+    "weak_frames": 12,
+    "worst_second_delta": {
+      "vmaf": -2.2628583333333334,
+      "float_ssim": -8.916666666666667e-06,
+      "psnr_y": 0.59695325,
+      "psnr_cb": 1.0085695416666667,
+      "psnr_cr": 0.8262407916666666,
+      "vmaf_v1": -0.11247929166666666
+    },
+    "mean_delta": {
+      "vmaf": 0.016645770833333334,
+      "float_ssim": 0.0005613645833333333,
+      "psnr_y": 1.1786869375,
+      "psnr_cb": 3.4100197083333335,
+      "psnr_cr": 3.6602841458333333,
+      "vmaf_v1": 1.6312210104166667
+    },
+    "negative_second_windows": {
+      "vmaf": 1,
+      "float_ssim": 1,
+      "psnr_y": 0,
+      "psnr_cb": 0,
+      "psnr_cr": 0,
+      "vmaf_v1": 1
+    },
+    "weak_frame_examples": [
+      {
+        "frame": 1,
+        "delta": -7.310181
+      },
+      {
+        "frame": 3,
+        "delta": -5.836787
+      },
+      {
+        "frame": 5,
+        "delta": -5.753195
+      }
+    ],
+    "negative_window_indices": {
+      "vmaf": [
+        0
+      ],
+      "float_ssim": [
+        0
+      ],
+      "psnr_y": [],
+      "psnr_cb": [],
+      "psnr_cr": [],
+      "vmaf_v1": [
+        3
+      ]
+    },
+    "secondary_vmaf": {
+      "model": "vmaf_v1.0.16_3d0h",
+      "weak_frames": 9,
+      "weak_frame_examples": [
+        {
+          "frame": 13,
+          "delta": -5.445479
+        },
+        {
+          "frame": 15,
+          "delta": -4.906605
+        },
+        {
+          "frame": 1,
+          "delta": -3.120018
+        }
+      ]
+    },
+    "five_metric_status": "rejected",
+    "banding": {
+      "status": "rejected",
+      "mean_delta": -0.006109541666666667,
+      "worst_second_delta": 0.029091,
+      "positive_window_indices": [
+        0
+      ],
+      "no_reference_mean_delta": -0.0061095625
+    },
+    "display_shape": [
+      1920,
+      1080
+    ],
+    "reference_shape": [
+      1280,
+      720
+    ],
+    "candidate_shape": [
+      1600,
+      900
+    ],
+    "size_status": "passed",
+    "quality_status": "rejected",
+    "sample_offset": 4,
+    "sample_seconds": 4,
+    "reference_bytes": 40011,
+    "candidate_bytes": 16429,
+    "reference_encode_seconds": 11.527973413999462,
+    "candidate_encode_seconds": 16.46418418600024,
+    "stage_bytes": 58282674,
+    "report_only": true,
+    "candidate_profile": "q43.75",
+    "candidate_crf": "43.75",
+    "metric_workers": 1,
+    "fps": 24,
+    "sample_frames": 96,
+    "reference_profile": "q26-la14",
+    "reference_crf": "26",
+    "reference_lookahead": 14,
+    "reference_filter_threads": 2,
+    "source_profile": "hevc10",
+    "actual_cli_report": "<b>AV1 original-display retention \u2014 report only</b>\nWindow: 4\u20138s \u00b7 96 frames \u00b7 24fps\nNative source: HEVC / yuv420p10le\nx265 Q26/LA14 720p: 39.1 KiB\nAV1 P4 Q43.75 900p: 16.0 KiB (-58.94%)\nVMAF workers: 1\nMean VMAF delta: +0.02 / +1.63\nWeak frames (v0/v1): 12/9\nNegative metric-window cells: 3\nFull-reference banding: reject\nEncode time: 11.53s / 16.46s\n<b>REJECT: sample did not pass every gate</b>\nFour-second evidence only; not full-video qualification. Active encoder and preset unchanged.",
+    "reference_observed": "Railway 2027-01-01T07:53:24Z Q26 LA14 pools2 filter2 GOP96; 24fps HEVC10 synthetic video-only",
+    "source_sha256": "efd1c32c11828e2f180c5a5d95340ecbbf41b0308022ddab1cb275d88daddc9b",
+    "decoded_lowbit_counts_mod4": [
+      780261,
+      779990,
+      772373,
+      777776
+    ],
+    "lab_only_profile": "HEVC10, 1080p24 source / FFV1 10-bit exact native pixel witness; true 10-bit directly generated synthetic gradient/motion; actual patched report only",
+    "decoded_framehash_sha256": "5a6a0b270432fb82a8802649bc4c7a65761b5ef8414410da38e315ddaa7525a8",
+    "decoded_frames": 288,
+    "trial": "native-gradient-motion-hevc10-24fps-q26-la14-q43.75",
+    "q": 43.75,
+    "tf_strength": null,
+    "requests": [
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 80504,
+        "seconds": 1.96
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 211600,
+        "seconds": 6.677
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 44692,
+        "seconds": 9.547
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 178280,
+        "seconds": 3.694
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 112904,
+        "seconds": 7.688
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "reference_encode",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 381272,
+        "seconds": 11.528
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53528,
+        "seconds": 0.55
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "candidate_encode",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 404984,
+        "seconds": 16.464
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 73936,
+        "seconds": 0.527
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 328492,
+        "seconds": 20.465
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 319048,
+        "seconds": 12.468
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 362604,
+        "seconds": 22.477
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 344212,
+        "seconds": 10.912
+      }
+    ],
+    "cleanup": true,
+    "checked_formatter_report": "<b>AV1 original-display retention \u2014 report only</b>\nWindow: 4\u20138s \u00b7 96 frames \u00b7 24fps\nNative source: HEVC / yuv420p10le\nx265 Q26/LA14 720p: 39.1 KiB\nAV1 P4 Q43.75 900p: 16.0 KiB (-58.94%)\nVMAF workers: 1\nMean VMAF delta: +0.02 / +1.63\nWeak frames (v0/v1): 12/9\nNegative metric-window cells: 3\nFull-reference banding: reject\nRejected gates: weak frames, VMAF v0, SSIM, VMAF v1, FR CAMBI\nEncode time: 11.53s / 16.46s\n<b>REJECT: sample did not pass every gate</b>\nFour-second evidence only; not full-video qualification. Active encoder and preset unchanged."
+  },
+  {
+    "status": "rejected",
+    "weak_frames": 4,
+    "worst_second_delta": {
+      "vmaf": -0.35734695833333335,
+      "float_ssim": 0.0010629166666666667,
+      "psnr_y": 1.6376619166666666,
+      "psnr_cb": 1.794175375,
+      "psnr_cr": 1.5920071666666666,
+      "vmaf_v1": 2.399230875
+    },
+    "mean_delta": {
+      "vmaf": 1.7558804270833333,
+      "float_ssim": 0.0015703541666666667,
+      "psnr_y": 2.2065173020833333,
+      "psnr_cb": 4.0517179895833335,
+      "psnr_cr": 4.21691803125,
+      "vmaf_v1": 3.2514446979166665
+    },
+    "negative_second_windows": {
+      "vmaf": 1,
+      "float_ssim": 0,
+      "psnr_y": 0,
+      "psnr_cb": 0,
+      "psnr_cr": 0,
+      "vmaf_v1": 0
+    },
+    "weak_frame_examples": [
+      {
+        "frame": 1,
+        "delta": -4.780217
+      },
+      {
+        "frame": 3,
+        "delta": -3.729474
+      },
+      {
+        "frame": 0,
+        "delta": -3.603906
+      }
+    ],
+    "negative_window_indices": {
+      "vmaf": [
+        0
+      ],
+      "float_ssim": [],
+      "psnr_y": [],
+      "psnr_cb": [],
+      "psnr_cr": [],
+      "vmaf_v1": []
+    },
+    "secondary_vmaf": {
+      "model": "vmaf_v1.0.16_3d0h",
+      "weak_frames": 7,
+      "weak_frame_examples": [
+        {
+          "frame": 13,
+          "delta": -9.498254
+        },
+        {
+          "frame": 25,
+          "delta": -5.460828
+        },
+        {
+          "frame": 35,
+          "delta": -5.431554
+        }
+      ]
+    },
+    "five_metric_status": "rejected",
+    "banding": {
+      "status": "rejected",
+      "mean_delta": -0.020466270833333335,
+      "worst_second_delta": 0.0027481666666666666,
+      "positive_window_indices": [
+        0
+      ],
+      "no_reference_mean_delta": -0.020466208333333333
+    },
+    "display_shape": [
+      1920,
+      1080
+    ],
+    "reference_shape": [
+      1280,
+      720
+    ],
+    "candidate_shape": [
+      1600,
+      900
+    ],
+    "size_status": "passed",
+    "quality_status": "rejected",
+    "sample_offset": 4,
+    "sample_seconds": 4,
+    "reference_bytes": 40011,
+    "candidate_bytes": 20719,
+    "reference_encode_seconds": 13.28813818100025,
+    "candidate_encode_seconds": 14.625563865000004,
+    "stage_bytes": 58282674,
+    "report_only": true,
+    "candidate_profile": "q40",
+    "candidate_crf": "40",
+    "metric_workers": 1,
+    "fps": 24,
+    "sample_frames": 96,
+    "reference_profile": "q26-la14",
+    "reference_crf": "26",
+    "reference_lookahead": 14,
+    "reference_filter_threads": 2,
+    "source_profile": "hevc10",
+    "actual_cli_report": "<b>AV1 original-display retention \u2014 report only</b>\nWindow: 4\u20138s \u00b7 96 frames \u00b7 24fps\nNative source: HEVC / yuv420p10le\nx265 Q26/LA14 720p: 39.1 KiB\nAV1 P4 Q40 900p: 20.2 KiB (-48.22%)\nVMAF workers: 1\nMean VMAF delta: +1.76 / +3.25\nWeak frames (v0/v1): 4/7\nNegative metric-window cells: 1\nFull-reference banding: reject\nEncode time: 13.29s / 14.63s\n<b>REJECT: sample did not pass every gate</b>\nFour-second evidence only; not full-video qualification. Active encoder and preset unchanged.",
+    "reference_observed": "Railway 2027-01-01T07:53:24Z Q26 LA14 pools2 filter2 GOP96; 24fps HEVC10 synthetic video-only",
+    "source_sha256": "36d2bcb5f31d8888c9a5aa4d5310468c591db195204922f7dc8c45523748909d",
+    "decoded_lowbit_counts_mod4": [
+      780261,
+      779990,
+      772373,
+      777776
+    ],
+    "lab_only_profile": "HEVC10, 1080p24 source / FFV1 10-bit exact native pixel witness; true 10-bit directly generated synthetic gradient/motion; actual patched report only",
+    "decoded_framehash_sha256": "5a6a0b270432fb82a8802649bc4c7a65761b5ef8414410da38e315ddaa7525a8",
+    "decoded_frames": 288,
+    "trial": "native-gradient-motion-hevc10-24fps-q26-la14-q40",
+    "q": 40,
+    "tf_strength": null,
+    "requests": [
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 80252,
+        "seconds": 1.521
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 211328,
+        "seconds": 9.911
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 44488,
+        "seconds": 11.951
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 184280,
+        "seconds": 4.346
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 107872,
+        "seconds": 8.619
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "reference_encode",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 380284,
+        "seconds": 13.288
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53248,
+        "seconds": 0.47
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "candidate_encode",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 404276,
+        "seconds": 14.626
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 73892,
+        "seconds": 0.923
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 329232,
+        "seconds": 23.075
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 301976,
+        "seconds": 11.786
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 361560,
+        "seconds": 21.35
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 331436,
+        "seconds": 11.371
+      }
+    ],
+    "cleanup": true,
+    "checked_formatter_report": "<b>AV1 original-display retention \u2014 report only</b>\nWindow: 4\u20138s \u00b7 96 frames \u00b7 24fps\nNative source: HEVC / yuv420p10le\nx265 Q26/LA14 720p: 39.1 KiB\nAV1 P4 Q40 900p: 20.2 KiB (-48.22%)\nVMAF workers: 1\nMean VMAF delta: +1.76 / +3.25\nWeak frames (v0/v1): 4/7\nNegative metric-window cells: 1\nFull-reference banding: reject\nRejected gates: weak frames, VMAF v0, FR CAMBI\nEncode time: 13.29s / 14.63s\n<b>REJECT: sample did not pass every gate</b>\nFour-second evidence only; not full-video qualification. Active encoder and preset unchanged."
+  }
+]

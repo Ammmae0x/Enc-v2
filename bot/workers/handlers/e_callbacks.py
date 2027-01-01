@@ -927,7 +927,10 @@ def retry_buttons(item, message):
     import secrets
 
     from bot.utils.ui_utils import ui_button
+    from bot.workers.auto.transcode_retry import can_quick_codec_retry
 
+    if not can_quick_codec_retry(item):
+        return []
     now = time.monotonic()
     while _retry_tokens and (len(_retry_tokens) >= 256 or next(iter(_retry_tokens.values()))[0] <= now):
         _retry_tokens.popitem(last=False)
@@ -944,8 +947,9 @@ async def retry_notice(item, notices=(), *, can_retry=True):
     from bot.config import conf
     from bot.utils.msg_utils import convert_buttons_to_pyrogram
 
-    from bot.workers.auto.transcode_retry import failure_playbook
+    from bot.workers.auto.transcode_retry import can_quick_codec_retry, failure_playbook
 
+    can_retry = can_retry and can_quick_codec_retry(item)
     for target in notices if can_retry else ():
         if target and extract_chat_id(target) and extract_message_id(target):
             try:
@@ -997,6 +1001,9 @@ async def retry_job(user, chat, mid, data):
             or _bot.shutting_down or not any(i is item for i in _bot.failed_jobs)
         ):
             return stale
+        from bot.workers.auto.transcode_retry import can_quick_codec_retry
+        if not can_quick_codec_retry(item):
+            return "Source authorization or replacement required. Use /failed for manual recovery after fixing the source."
         if retry_needs_batch_selection(qid, entry):
             return "Batch file selection is missing. Re-add the torrent and select its files."
         from bot.utils.web_subs import retry_metadata

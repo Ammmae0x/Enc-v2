@@ -736,15 +736,37 @@ def _record_failed_job(
         failure["recovery_category"] = "auth_or_policy"
         failure["recovery_action"] = RECOVERY_ACTIONS["auth_or_policy"]
     failed_list.append(failure)
-    from bot.utils.quarantine_utils import record
+    from bot.utils import db_utils, quarantine_utils
     from bot.utils.smart_ops import outcome
+
+    prev_quarantine = (
+        dict(facade._bot.quarantine)
+        if isinstance(getattr(facade._bot, "quarantine", None), dict)
+        else {}
+    )
+    prev_q_rev = quarantine_utils.queue_revision()
+    prev_q_store_existed = quarantine_utils.STORE.exists()
+    mirror_buf = db_utils._mirror_buffer.get()
+    prev_mirror_len = len(mirror_buf) if mirror_buf is not None else None
 
     item = failed_list[-1]
     failure_record = item
-    held = record(item)
+    held = quarantine_utils.record(item)
     if held:
         failed_list.pop()
         item = None
+
+    def _rollback_failed_write():
+        failed_list[:] = previous
+        q_rolled_back = True
+        if quarantine_utils.queue_revision() != prev_q_rev:
+            q_rolled_back = quarantine_utils.restore_snapshot(
+                prev_quarantine,
+                prev_q_rev,
+                store_existed=prev_q_store_existed,
+            )
+        if q_rolled_back and mirror_buf is not None and prev_mirror_len is not None:
+            del mirror_buf[prev_mirror_len:]
 
     def notify():
         import asyncio
@@ -770,12 +792,12 @@ def _record_failed_job(
     try:
         persisted = facade.persist_failed_jobs()
     except Exception as exc:
-        failed_list[:] = previous
+        _rollback_failed_write()
         raise FailedRecordPersistenceError(
             "Failed-record write unavailable; queue retained"
         ) from exc
     if persisted is False:
-        failed_list[:] = previous
+        _rollback_failed_write()
         raise FailedRecordPersistenceError("Failed-record write unavailable; queue retained")
     if _callbacks is None:
         notify()

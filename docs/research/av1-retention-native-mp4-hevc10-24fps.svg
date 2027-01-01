@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="505" viewBox="0 0 1050 505" role="img" aria-labelledby="t d">
+<title id="t">Native HEVC10 24fps MP4 retention proof</title><desc id="d">True ten-bit source and FFV1 stage match all 96 native pixel hashes and exact rational timestamps. AV1 has 47.55 percent smaller file bytes and higher average VMAF but all four banding windows worsen, so the report rejects it.</desc>
+<rect width="1050" height="505" rx="18" fill="#101a2b"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#eaf0fc">
+<text x="35" y="43" font-size="27" font-weight="700">Native 10-bit / 24fps: exact MP4 retention proof</text>
+<text x="35" y="69" font-size="15" fill="#adc0db">Controlled silent native HEVC10 1080p · 96 frames · rational 1/24 s · TV/BT.709</text>
+<rect x="35" y="89" width="980" height="119" rx="12" fill="#1a2b42"/>
+<text x="55" y="120" font-size="16" font-weight="700">Decoded 10-bit first-frame low-two-bit distribution</text>
+<text x="55" y="148" font-size="14">00 · 780,702</text><rect x="55" y="156" width="205" height="13" rx="4" fill="#76bce9"/>
+<text x="300" y="148" font-size="14">01 · 778,583</text><rect x="300" y="156" width="204" height="13" rx="4" fill="#76bce9"/>
+<text x="545" y="148" font-size="14">10 · 780,737</text><rect x="545" y="156" width="205" height="13" rx="4" fill="#76bce9"/>
+<text x="790" y="148" font-size="14">11 · 770,378</text><rect x="790" y="156" width="202" height="13" rx="4" fill="#76bce9"/>
+<text x="55" y="191" font-size="13" fill="#adc0db">96/96 native frame hashes and rational clocks match the FFV1 stage; no 8-bit reduction.</text>
+<rect x="35" y="222" width="980" height="106" rx="12" fill="#1a2b42"/>
+<text x="55" y="252" font-size="16" font-weight="700">Actual MP4 file / video-packet bytes</text>
+<text x="55" y="279" font-size="14">x265 Q26 720p</text><rect x="250" y="267" width="525" height="16" rx="5" fill="#8b9fb8"/><text x="790" y="280" font-size="14">62,212 / 57,773</text>
+<text x="55" y="307" font-size="14">AV1 Q43.75 900p</text><rect x="250" y="295" width="275" height="16" rx="5" fill="#69d1b0"/><text x="540" y="308" font-size="14">32,630 / 31,383 (−47.55% file)</text>
+<rect x="35" y="342" width="980" height="120" rx="12" fill="#1a2b42" stroke="#ef907d"/>
+<text x="55" y="373" font-size="17" font-weight="700" fill="#ffb19f">REJECT · all 4 banding windows worsened</text>
+<text x="55" y="402" font-size="15">Mean VMAF v0 / v1 +11.168 / +9.131 · 0 weak frames · 0 negative spatial windows</text>
+<text x="55" y="427" font-size="15" fill="#ffb19f">FR CAMBI mean +0.3145466 · worst second +0.3722869</text>
+<text x="55" y="449" font-size="13" fill="#adc0db">Actual bounded local report completed 126.711 s / 210 s · no gate relaxation.</text>
+<text x="35" y="486" font-size="13" fill="#adc0db">Compatibility proof only: no production preset/deployment change and no Railway RAM claim.</text>
+</g></svg>

@@ -389,7 +389,7 @@ def test_mp4_container_explicit_only_for_measured_profile():
 
 @pytest.mark.parametrize("args", [
     "--offset 0 --container auto", "--offset 0 --container", "--offset 0 --container mp4 --container mkv",
-    "--offset 0 --container mp4 --fps 25", "--offset 0 --container mp4 --fps 24 --source-profile hevc10",
+    "--offset 0 --container mp4 --fps 25", "--offset 0 --container mp4 --fps 24",
 ])
 def test_invalid_mp4_container_args(args):
     with pytest.raises(ValueError):
@@ -431,3 +431,13 @@ def test_mp4_command_passes_explicit_route_and_rejects_mismatched_container(monk
     assert ("PASS:" in fac.edit_message.await_args.args[1]) is matching
     dl.clean_download.assert_awaited_once()
     fac.async_rmtree.assert_awaited_once()
+
+
+def test_explicit_mp4_hevc10_24fps_report():
+    assert cli.parse_retention_options("--offset 16 --container mp4 --fps 24 --source-profile hevc10") == (
+        16, [], "q43.75", 2, 24, "q28-la12", "hevc10", "mp4")
+    report = _report(fps=24, source_profile="hevc10")
+    report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                  packet_size_status="passed")
+    text = cli.format_retention_report(report)
+    assert "96 frames" in text and "Native source: HEVC / yuv420p10le" in text and "PASS:" in text

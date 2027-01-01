@@ -102,9 +102,14 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="
         return p, pts[:-1] if candidate and failure == "cadence" else pts
 
     if container == "mp4":
-        monkeypatch.setattr(preview, "mp4_clock_witness", sample)
+        async def clock_sample(path, runner, fps, *, source_profile):
+            assert source_profile == expected_source
+            return await sample(path, runner, fps)
 
-        async def packet_bytes(path, runner, *, fps, file_bytes):
+        monkeypatch.setattr(preview, "mp4_clock_witness", clock_sample)
+
+        async def packet_bytes(path, runner, *, fps, file_bytes, source_profile):
+            assert source_profile == expected_source
             if failure == "packet":
                 raise ValueError("packet proof")
             return file_bytes - 10
@@ -260,4 +265,15 @@ def test_mp4_report_only_path_and_cleanup(monkeypatch, tmp_path, failure):
         assert argv[-3:-1] == ["-f", "mp4"] and "-video_track_timescale" in argv
         assert argv[argv.index("-video_track_timescale") + 1] == "90000"
         assert kw["floor"] >= 768
+    assert not list(tmp_path.iterdir())
+
+
+def test_hevc10_mp4_explicit_report_keeps_both_size_gates(monkeypatch, tmp_path):
+    calls, _ = _fake_tools(monkeypatch, tmp_path, fps=24, source_profile="hevc10", container="mp4")
+    report = asyncio.run(preview.run_av1_resolution_window("source.mp4", tmp_path, 16, fps=24,
+                                                          source_profile="hevc10", container="mp4", metric_workers=1))
+    assert report["status"] == "full_sample_passed" and report["packet_size_status"] == "passed"
+    assert report["container"] == "mp4" and report["sample_frames"] == 96
+    assert all(argv[-3:-1] == ["-f", "mp4"] for argv, _ in calls[:2])
+    assert [kw["timeout"] for _, kw in calls] == [40, 80, 55, 55, 55, 55]
     assert not list(tmp_path.iterdir())

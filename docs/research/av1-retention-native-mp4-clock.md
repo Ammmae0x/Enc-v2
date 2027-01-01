@@ -1,6 +1,6 @@
 # Explicit native rational-clock MP4 retention
 
-The report-only 900p original-display benchmark now has an opt-in MP4 sample container for native H.264 8-bit 1080p30. This is a source-clock compatibility improvement, **not** activation of AV1. The default MKV sample path continues unchanged. The exact native timeline, source and stage pixel hashes, color tags, output geometry, file bytes and video-packet bytes all have to qualify; no guessed color tags or rounded clock comparison.
+This initial exact-clock compatibility proof covers native H.264 8-bit 1080p30. A separately qualified [native HEVC10 24fps MP4 report](av1-retention-native-mp4-hevc10-24fps.md) now uses the same explicit route. This is a source-clock compatibility improvement, **not** activation of AV1. The default MKV sample path continues unchanged. The exact native timeline, source and stage pixel hashes, color tags, output geometry, file bytes and video-packet bytes all have to qualify; no guessed color tags or rounded clock comparison.
 
 `/crftest retention --offset 16 --container mp4 --metric-workers 1 --reference q26-la14`
 

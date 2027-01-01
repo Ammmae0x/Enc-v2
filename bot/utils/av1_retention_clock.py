@@ -1,7 +1,7 @@
 """Exact rational clocks for the explicitly selected MP4 retention report.
 
 No normal encoding or adaptive-preview behavior changes. The initial MP4
-recipe is qualified only for the measured H.264 8-bit 1080p30 source.
+recipe is qualified only for measured H.264 8-bit 1080p30 and native HEVC10 1080p24 sources.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ _RATE = re.compile(r"([1-9][0-9]{0,8})/([1-9][0-9]{0,8})", re.ASCII)
 def retention_container(container, fps, source_profile):
     if not isinstance(container, str) or container not in ("mkv", "mp4"):
         raise ValueError("Unknown retention sample container")
-    if container == "mp4" and (type(fps) is not int or fps != 30 or source_profile != "h264-8bit"):
-        raise ValueError("MP4 retention is qualified only for native H.264 8-bit 30fps")
+    if container == "mp4" and (type(fps) is not int or (source_profile, fps) not in (("h264-8bit", 30), ("hevc10", 24))):
+        raise ValueError("MP4 retention requires native H.264 8-bit 30fps or HEVC10 24fps")
     return container
 
 
@@ -52,9 +52,18 @@ def _integer(value):
     return int(value)
 
 
-def parse_mp4_clock_witness(text, *, fps=30, window_offset=None):
+def _clock_decoder_threads(fps, source_profile, window_offset, retention_ffv1_10bit_stage):
+    retention_container("mp4", fps, source_profile)
+    if type(retention_ffv1_10bit_stage) is not bool or (retention_ffv1_10bit_stage and (
+            fps != 24 or source_profile != "hevc10" or window_offset is not None)):
+        raise ValueError("Unqualified MP4 FFV1 10-bit witness")
+    return 2 if retention_ffv1_10bit_stage else 1
+
+
+def parse_mp4_clock_witness(text, *, fps=30, window_offset=None, source_profile="h264-8bit",
+                            retention_ffv1_10bit_stage=False):
     """Read integer frame PTS in the declared native time base, never decimal seconds."""
-    retention_container("mp4", fps, "h264-8bit")
+    _clock_decoder_threads(fps, source_profile, window_offset, retention_ffv1_10bit_stage)
     if window_offset is not None and (type(window_offset) is not int or not 0 <= window_offset <= 604800):
         raise ValueError("Unqualified MP4 sample offset")
     payload = _probe_json(text)
@@ -66,6 +75,10 @@ def parse_mp4_clock_witness(text, *, fps=30, window_offset=None):
             or not isinstance(frames, list) or not 0 < len(frames) <= 960):
         raise ValueError("Unqualified MP4 clock witness")
     stream = streams[0]
+    if retention_ffv1_10bit_stage and (stream.get("codec_name") != "ffv1"
+            or stream.get("pix_fmt") != "yuv420p10le"
+            or (stream.get("width"), stream.get("height")) != (1920, 1080)):
+        raise ValueError("Unqualified MP4 native 10-bit FFV1 stage")
     side_data = stream.get("side_data_list", [])
     # The narrow route has no independently measured display transforms.
     # A matrix can reflect/scale even when ffprobe reports zero rotation.
@@ -101,11 +114,12 @@ def parse_mp4_clock_witness(text, *, fps=30, window_offset=None):
     return profile, tuple(point - origin for point in points)
 
 
-async def mp4_clock_witness(path, runner, fps, *, window_offset=None):
+async def mp4_clock_witness(path, runner, fps, *, window_offset=None, source_profile="h264-8bit",
+                            retention_ffv1_10bit_stage=False):
     from bot.utils.av1_adaptive_preview import _run_bounded
 
-    retention_container("mp4", fps, "h264-8bit")
-    argv = ["ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+    threads = _clock_decoder_threads(fps, source_profile, window_offset, retention_ffv1_10bit_stage)
+    argv = ["ffprobe", "-v", "error", "-threads", str(threads), "-protocol_whitelist", "file",
             "-select_streams", "V:0"]
     if window_offset is not None:
         if type(window_offset) is not int or not 0 <= window_offset <= 604800:
@@ -117,11 +131,12 @@ async def mp4_clock_witness(path, runner, fps, *, window_offset=None):
                  "time_base:stream_side_data=side_data_type,rotation,displaymatrix:format=format_name",
                  "-of", "json", "-i", str(path)])
     text, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=_MAX_PROBE_BYTES)
-    return parse_mp4_clock_witness(text, fps=fps, window_offset=window_offset)
+    return parse_mp4_clock_witness(text, fps=fps, window_offset=window_offset, source_profile=source_profile,
+                                   retention_ffv1_10bit_stage=retention_ffv1_10bit_stage)
 
 
-def parse_mp4_packet_bytes(text, *, fps=30, file_bytes):
-    retention_container("mp4", fps, "h264-8bit")
+def parse_mp4_packet_bytes(text, *, fps=30, file_bytes, source_profile="h264-8bit"):
+    retention_container("mp4", fps, source_profile)
     if type(file_bytes) is not int or file_bytes <= 0:
         raise ValueError("Unqualified MP4 file size")
     packets = _probe_json(text).get("packets")
@@ -137,11 +152,11 @@ def parse_mp4_packet_bytes(text, *, fps=30, file_bytes):
     return total
 
 
-async def mp4_packet_bytes(path, runner, *, fps, file_bytes):
+async def mp4_packet_bytes(path, runner, *, fps, file_bytes, source_profile="h264-8bit"):
     from bot.utils.av1_adaptive_preview import _run_bounded
 
     argv = ["ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
             "-select_streams", "V:0", "-show_packets", "-show_entries", "packet=size",
             "-of", "json", "-i", str(path)]
     text, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=_MAX_PROBE_BYTES)
-    return parse_mp4_packet_bytes(text, fps=fps, file_bytes=file_bytes)
+    return parse_mp4_packet_bytes(text, fps=fps, file_bytes=file_bytes, source_profile=source_profile)

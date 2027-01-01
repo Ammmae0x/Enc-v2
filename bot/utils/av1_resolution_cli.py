@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [--container mp4] [local path]` (or reply to a video). MP4 requires native H.264 8-bit 1080p30."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [--container mp4] [local path]` (or reply to a video). MP4 requires native H.264 8-bit 1080p30 or HEVC 10-bit 1080p24."
 
 
 def parse_retention_options(args):

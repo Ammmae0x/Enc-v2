@@ -259,3 +259,17 @@ def test_mp4_exact_clock_does_not_accept_rounded_or_shifted_timelines(mode):
             kwargs[key] = [p + Fraction(1, 90000) for p in points]
     with pytest.raises(ValueError, match="witness"):
         decide(kwargs=kwargs)
+
+
+def test_mp4_native_24fps_exact_rational_hevc10_proof():
+    kwargs = proof(fps=24)
+    kwargs.update(original_profile=_profile(1920, 1080, "hevc", "yuv420p10le"),
+                  stage_profile=_profile(1920, 1080, "ffv1", "yuv420p10le"),
+                  fps=24, source_profile="hevc10", container="mp4",
+                  reference_packet_bytes=80, candidate_packet_bytes=79)
+    points = tuple(Fraction(i, 24) for i in range(96))
+    for key in ("source_pts", "stage_pts", "reference_pts", "candidate_pts"):
+        kwargs[key] = points
+    result = decide(reports(fps=24), kwargs)
+    assert result["status"] == result["quality_status"] == "full_sample_passed"
+    assert result["container"] == "mp4" and result["packet_size_status"] == "passed"

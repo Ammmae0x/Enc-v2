@@ -1,7 +1,7 @@
 """Use one authoritative media clock per FFmpeg progress report."""
 import pytest
 
-from bot.workers.encoders.encode_progress import FFmpegProgressParser, FFmpegProgressState
+from bot.workers.encoders.encode_progress import FFmpegProgressParser, FFmpegProgressState, StderrProgressParser
 
 
 @pytest.mark.parametrize("clock_field", [
@@ -101,3 +101,21 @@ def test_incomplete_report_invalidates_existing_size_projection(incomplete):
     assert state.estimated_output_bytes(30) is None
     parser.feed_chunk(b"total_size=4000\nout_time_us=20000000\nprogress=continue\n", state)
     assert state.estimated_output_bytes(30) == 6000
+
+
+@pytest.mark.parametrize("clock,expected_seconds,expected_bytes", [
+    (b"-00:00:00.500000", 0, None),
+    (b"00:00:05.00junk", 2, None),
+    (b"00:00:" + b"9" * 309, 2, None),
+    (b"00:00:" + b"9" * 100, 2, None),
+    (b"N/A", 2, None),
+    (b"00:00:04.00", 4, 153600),
+])
+def test_stderr_clock_is_validated_before_publishing(clock, expected_seconds, expected_bytes):
+    state = FFmpegProgressState()
+    parser = StderrProgressParser()
+    parser.feed_chunk(b"frame=10 fps=10 size=10kB time=00:00:02.00 speed=2x\r", state)
+    parser.feed_chunk(b"frame=11 fps=10 size=20kB time=" + clock + b" speed=1x\r", state)
+    assert state.get_processed_seconds() == expected_seconds
+    assert state.estimated_output_bytes(30) == expected_bytes
+    assert state.source == "stderr"

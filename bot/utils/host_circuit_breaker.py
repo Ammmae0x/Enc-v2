@@ -201,6 +201,10 @@ def _failure(exc):
     return "network" if isinstance(exc, ConnectionError) else None
 
 
+class HostCoolingDownError(TimeoutError):
+    """No eligible host was admitted; no media operation was attempted."""
+
+
 async def with_mirrors(url, operation, *, registry=breaker):
     from bot.web.intake import resolve_and_validate_public_http_url
 
@@ -239,4 +243,4 @@ async def with_mirrors(url, operation, *, registry=breaker):
             return result
     if failure:
         raise failure
-    raise TimeoutError("Media host cooling down")
+    raise HostCoolingDownError("Media host cooling down")

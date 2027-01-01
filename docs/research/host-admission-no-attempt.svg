@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="440" viewBox="0 0 880 440">
+ <rect width="880" height="440" rx="18" fill="#111827"/>
+ <g font-family="system-ui, sans-serif" fill="#f1f5f9">
+  <text x="32" y="43" font-size="24" font-weight="700">Host admission denial must not spend a transfer retry</text>
+  <text x="32" y="68" font-size="14" fill="#a5b4c8">Controlled reproduction • MAX_JOB_RETRIES = 2 • existing real attempts = 1</text>
+  <rect x="32" y="94" width="816" height="80" rx="9" fill="#1f2937"/>
+  <text x="50" y="120" font-size="16" font-weight="650">Before: generic timeout</text>
+  <text x="50" y="149" font-size="15" fill="#fca5a5">1 real attempt + 0 transfers admitted → counted as attempt 2 → job retired</text>
+  <rect x="32" y="189" width="816" height="80" rx="9" fill="#16352d" stroke="#34d399"/>
+  <text x="50" y="215" font-size="16" font-weight="650" fill="#86efac">After: typed local admission deferral</text>
+  <text x="50" y="244" font-size="15">1 real attempt + 0 transfers admitted → attempts remain 1 → job held</text>
+  <rect x="32" y="283" width="397" height="80" rx="9" fill="#1f2937"/>
+  <text x="50" y="308" font-size="15" font-weight="650">Open circuit: 75 seconds left</text>
+  <text x="50" y="336" font-size="15" fill="#86efac">75s wait · no retry charge</text>
+  <rect x="451" y="283" width="397" height="80" rx="9" fill="#1f2937"/>
+  <text x="469" y="308" font-size="15" font-weight="650">Half-open: 0 seconds left</text>
+  <text x="469" y="336" font-size="15" fill="#86efac">3s wait · no busy spin or charge</text>
+  <text x="32" y="397" font-size="13" fill="#a5b4c8">Real transfer errors with the same text still consume the ordinary retry budget.</text>
+  <text x="32" y="418" font-size="13" fill="#a5b4c8">12 local regression tests. This diagram is controlled evidence, not a live recovery claim.</text>
+ </g>
+</svg>

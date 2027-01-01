@@ -264,7 +264,7 @@ async def update_metadata(qid, **values):
             LOGS.warning("Rolled back metadata for %s", qid)
 
 
-async def schedule_retry(qid, reason, *, scope="job", include_batches=False):
+async def schedule_retry(qid, reason, *, scope="job", include_batches=False, cooldown_only=False):
     from bot import batch_lock
     from bot.utils.queue_utils import QueueSnapshot
 
@@ -274,7 +274,7 @@ async def schedule_retry(qid, reason, *, scope="job", include_batches=False):
             before.snapshots.append((mapping, mapping.copy()))
         if qid in _bot.queue_meta:
             _bot.queue_meta[qid] = dict(_bot.queue_meta[qid])
-        if not defer_retry(qid, reason, scope=scope):
+        if not defer_retry(qid, reason, scope=scope, **({"cooldown_only": True} if cooldown_only is True else {})):
             before.restore()
             return False
         if not await before.persist(save2db_queue_and_batches if include_batches else save2db):

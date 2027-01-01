@@ -11,6 +11,7 @@ from . import download as facade
 
 class YtDlp:
     async def start2(self, dl, file, message, e):
+        self.host_cooldown_deferred = False
         try:
             await self.log_download()
             self.time = ttt = facade.time.time()
@@ -108,6 +109,14 @@ class YtDlp:
             raise
 
         except Exception as err:
+            from bot.utils.host_circuit_breaker import HostCoolingDownError
+
+            if isinstance(err, HostCoolingDownError):
+                self.host_cooldown_deferred = True
+                self.download_error = str(err)
+                await self.clean_download()
+                self.un_register()
+                return None
             self.download_error = self.download_error or str(err) or "Download error"
             await self.clean_download()
             self.un_register()

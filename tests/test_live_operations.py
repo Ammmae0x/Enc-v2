@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 import io
 import json
 from contextlib import asynccontextmanager
@@ -148,6 +149,9 @@ async def test_cancel_job_keeps_consumer_alive(
         message=source, msg_p=progress, msg_t=progress, op=log_progress,
     )
     cancelled_updates = Mock()
+    info_log, warning_log = Mock(), Mock()
+    monkeypatch.setattr(transcode.LOGS, "info", info_log)
+    monkeypatch.setattr(transcode.LOGS, "warning", warning_log)
     monkeypatch.setattr(transcode.tg_gate, "cancel_progress", cancelled_updates)
 
     async def execute(delete, **_kwargs):
@@ -188,6 +192,15 @@ async def test_cancel_job_keeps_consumer_alive(
     assert log_progress.delete.await_count == int(saved)
     assert cancelled_updates.call_count == 2 * int(saved)
     source.delete.assert_not_awaited()
+    fingerprint = hashlib.sha256(repr(qid).encode("utf-8")).hexdigest()[:16]
+    disposition = "requeue" if requeue else "remove"
+    committed = [c for c in info_log.call_args_list if c.args and str(c.args[0]).startswith("[job_control] Cancellation committed")]
+    refused = [c for c in warning_log.call_args_list if c.args and str(c.args[0]).startswith("[job_control] Cancellation not committed")]
+    assert len(committed) == int(saved) and len(refused) == int(not saved)
+    observed = (committed if saved else refused)[0].args
+    assert observed[1:] == (stage, disposition, fingerprint)
+    assert str(qid) not in str(observed)
+    assert "episode 1" not in str(observed)
 
 
 async def test_cancel_progress_dedupes_and_ignores_source(monkeypatch):

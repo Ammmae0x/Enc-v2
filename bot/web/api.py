@@ -121,6 +121,7 @@ HISTORY_KEYS = (
     "fallback",
     "quality_retry",
     "quality_below_threshold",
+    "quality_warning_threshold",
     "size_guard_note",
 )
 EXTRA = {

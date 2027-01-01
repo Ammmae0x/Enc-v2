@@ -8,10 +8,10 @@ from bot.web import api, ops
 def test_history_projects_invalid_metrics_as_unknown_and_retains_numeric_strings(monkeypatch):
     rows = [
         {"name": "invalid", "input_bytes": False, "output_bytes": " ",
-         "ssim": True, "psnr": "nan", "crf": "bad", "media_seconds": "",
+         "ssim": True, "quality_warning_threshold": "https://private.example/", "psnr": "nan", "crf": "bad", "media_seconds": "",
          "encode_seconds": -1, "timestamp": False, "remuxed": True},
         {"name": "valid", "input_bytes": "1000", "output_bytes": "400",
-         "ssim": ".95", "psnr": "42.7", "crf": "28", "media_seconds": "120",
+         "ssim": ".95", "quality_warning_threshold": ".97", "psnr": "42.7", "crf": "28", "media_seconds": "120",
          "encode_seconds": "60.5", "timestamp": "1700000000", "remuxed": False},
     ]
     monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
@@ -21,13 +21,15 @@ def test_history_projects_invalid_metrics_as_unknown_and_retains_numeric_strings
     invalid, valid = items["invalid"], items["valid"]
     for field in (
         "input_bytes", "output_bytes", "ssim", "psnr", "crf", "media_seconds",
-        "encode_seconds", "timestamp", "saved_pct",
+        "encode_seconds", "timestamp", "saved_pct", "quality_warning_threshold",
     ):
         assert invalid[field] is None, field
     assert invalid["remuxed"] is True
     assert valid["input_bytes"] == 1000 and valid["output_bytes"] == 400
     assert valid["saved_pct"] == 60
     assert valid["ssim"] == .95 and valid["psnr"] == 42.7 and valid["crf"] == 28
+    assert valid["quality_warning_threshold"] == .97
+    assert "private.example" not in str(snapshot)
     assert valid["media_seconds"] == 120 and valid["encode_seconds"] == 60.5
     assert valid["timestamp"] == 1700000000
     assert snapshot["summary"]["avg_ssim"] == .95
@@ -102,3 +104,8 @@ def test_history_projection_exposes_verified_subtitle_metadata_without_private_f
                                        "status": "planned", "output_tag_status": "matching_track_present"}
     assert items["missing"]["auto_sub"]["output_tag_status"] == "tag_absent"
     assert "/private/" not in str(items)
+
+def test_quality_warning_threshold_is_bounded():
+    for value in (-0.01, 1.01, False, True, "nan", "inf", "<secret>"):
+        assert ops._history_display_value({"quality_warning_threshold": value}, "quality_warning_threshold") is None
+    assert ops._history_display_value({"quality_warning_threshold": 0.95}, "quality_warning_threshold") == .95

@@ -1,6 +1,5 @@
 """Bounded processing summaries and batch-scoped Telegram retry controls."""
 
-import asyncio
 from collections import OrderedDict
 from html import escape
 from secrets import token_urlsafe
@@ -79,12 +78,22 @@ def render(run):
     return "\n".join(values)
 
 
+def _prune_retries(now):
+    # At most _RUN_LIMIT entries. Avoid one 24-hour event-loop callback
+    # for every recap, including tokens already evicted or consumed.
+    for token, (expiration, _, _) in tuple(_RETRIES.items()):
+        if expiration <= now:
+            _RETRIES.pop(token, None)
+
+
 def retry_payload(token):
-    expiration, ids, plan = _RETRIES.get(token, (0, None, None))
-    return (ids, plan) if expiration > time.monotonic() else (None, None)
+    _prune_retries(time.monotonic())
+    _, ids, plan = _RETRIES.get(token, (0, None, None))
+    return ids, plan
 
 
 def mark_retried(token):
+    _prune_retries(time.monotonic())
     _RETRIES.pop(token, None)
 
 
@@ -92,6 +101,7 @@ async def send(chat_id, *, batch_id=None):
     from bot.workers.auto.transcode_delivery import _send_final_recap
     from bot.utils.msg_utils import ui_button
 
+    _prune_retries(time.monotonic())
     key = batch_id or (chat_id, None)
     run = _RUNS.get(key)
     if not run or run.get("recap_sending") or not get_runtime_flag("batch_completion_digest"):
@@ -114,8 +124,6 @@ async def send(chat_id, *, batch_id=None):
             _RETRIES.pop(token, None)
         return False
     _RUNS.pop(key, None)
-    if buttons:
-        asyncio.get_running_loop().call_later(_RETRY_TTL, _RETRIES.pop, token, None)
     return True
 
 

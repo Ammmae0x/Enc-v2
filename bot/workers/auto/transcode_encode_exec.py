@@ -193,6 +193,10 @@ async def _commit_adaptive_original(ctx, cmd, note, record_checkpoint):
         return False
     if not ctx.dl or not await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
         return False
+    mux_path = getattr(tc, "mux_file", None)
+    if mux_path and await tc.asyncio.to_thread(tc.file_exists, mux_path):
+        tc.LOGS.info("[acrf] Keeping encode because a mux recipe is pending")
+        return False
 
     ctx.out = ctx.dl
     ctx.file_name = tc.path_split(ctx.out)[1]
@@ -1674,9 +1678,6 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 cmd, _ = await tc.asyncio.to_thread(
                     inject, cmd, _qmeta_cur, ctx._src_meta, delay_ms=ctx.policies.get("sub_delay_ms", 0),
                 )
-            _skip_encode = await _commit_adaptive_original(ctx, cmd, adaptive_skip_note, record_checkpoint)
-
-        if not _skip_encode:
             if isinstance(cmd, list):
                 low_cmd = [str(x).strip().lower() for x in cmd]
                 ctx.decisions["strip_audio"] = "-an" in low_cmd
@@ -1762,7 +1763,9 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 fallback_cmd = await _prepare_output_metadata(
                     ctx, fallback_cmd, profile, scratch, duration=ctx.input_duration, allow_chapters=allow_chapters,
                 )
+            _skip_encode = await _commit_adaptive_original(ctx, cmd, adaptive_skip_note, record_checkpoint)
 
+        if not _skip_encode:
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
                 from bot.workers.auto.transcode_ladder import (
                     filter_ladder_rungs,

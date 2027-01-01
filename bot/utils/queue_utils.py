@@ -1307,6 +1307,7 @@ async def handle_queue_manage_callback(client, query):
             chosen = chosen_low
         target_tok = None
         denied = False
+        blocked_msg = None
         async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
             idx, key = resolve_qm_token(tok, items, active_id=getattr(einfo, "queue_id", None))
@@ -1316,29 +1317,41 @@ async def handle_queue_manage_callback(client, query):
                 denied = True
                 snap = items
             else:
-                meta = dict((_bot.queue_meta or {}).get(key) or {})
-                explicit = [
-                    str(x).strip().lower()
-                    for x in (meta.get("explicit_fields") or [])
-                    if str(x).strip()
-                ]
-                if "preset" not in explicit:
-                    explicit.append("preset")
-                meta["explicit_fields"] = explicit
-                if chosen == "-":
-                    meta.pop("preset", None)
-                    toast = f"Job #{idx} preset reset to Default"
+                from bot.workers.uploaders.receipts import has_receipt_state
+
+                cur_meta = (_bot.queue_meta or {}).get(key)
+                if key in get_protected_qids(_bot.queue):
+                    blocked_msg = "Cannot change preset for an active or in-flight job."
+                    snap = items
+                elif has_receipt_state(cur_meta):
+                    blocked_msg = "Cannot change preset while delivery receipts exist."
+                    snap = items
                 else:
-                    meta["preset"] = chosen
-                    toast = f"Job #{idx} preset → {chosen}"
-                bump_queue_version()
-                # Only this metadata row changes. Reuse the same locked
-                # queue-order snapshot for rendering after persistence.
-                saved = await persist_queue_metadata_locked(key, meta, save2db)
-                target_tok = register_qm_key(key)
-                snap = items
+                    meta = dict(cur_meta or {})
+                    explicit = [
+                        str(x).strip().lower()
+                        for x in (meta.get("explicit_fields") or [])
+                        if str(x).strip()
+                    ]
+                    if "preset" not in explicit:
+                        explicit.append("preset")
+                    meta["explicit_fields"] = explicit
+                    if chosen == "-":
+                        meta.pop("preset", None)
+                        toast = f"Job #{idx} preset reset to Default"
+                    else:
+                        meta["preset"] = chosen
+                        toast = f"Job #{idx} preset → {chosen}"
+                    bump_queue_version()
+                    # Only this metadata row changes. Reuse the same locked
+                    # queue-order snapshot for rendering after persistence.
+                    saved = await persist_queue_metadata_locked(key, meta, save2db)
+                    target_tok = register_qm_key(key)
+                    snap = items
         if denied:
             return await safe_callback_answer(query, "Only the owner or submitter can modify this job.", show_alert=True)
+        if blocked_msg:
+            return await safe_callback_answer(query, blocked_msg, show_alert=True)
         if target_tok is None:
             html, btns = render_queue_manager_page(page, items=snap)
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)

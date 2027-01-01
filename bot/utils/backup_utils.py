@@ -432,9 +432,15 @@ def _decode_subtitles(raw):
 
 
 def _restore_subtitles(jobs, embedded, created, warnings, reserved):
+    from bot.workers.uploaders.receipts import has_receipt_state
+
     # Enforce aggregate post-expansion byte quota (25 MiB) across all restored job copies.
+    # Claim receipt-bearing rows first so collisions rename non-receipt rows instead of
+    # invalidating an existing delivery receipt key.
     remaining_disk = _SUB_EXPANDED_LIMIT
-    for qid, meta in jobs.items():
+    ordered_jobs = sorted(jobs.items(), key=lambda kv: 0 if has_receipt_state(kv[1]) else 1)
+    for qid, meta in ordered_jobs:
+        receipt_bound = has_receipt_state(meta)
         path = meta["web_subtitle"]
         meta.pop("subtitle_missing", None)
         try:
@@ -445,6 +451,8 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
             if data is None and not target.is_file():
                 raise ValueError
             if path in reserved or (data is not None and target.exists()):
+                if receipt_bound:
+                    raise ValueError("Cannot safely restore a receipt-bound subtitle path")
                 # Each job owns its file and can unlink it independently.
                 if data is None:
                     with target.open("rb") as source:
@@ -453,11 +461,15 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
                         raise ValueError
                 path = f"{web_subs.ROOT}/{secrets.token_hex(16)}{target.suffix}"
             if data is not None and len(data) > remaining_disk:
+                if receipt_bound:
+                    raise ValueError("Receipt-bound subtitle exceeds restore quota")
                 meta.pop("web_subtitle", None)
                 meta.pop("subtitle_mode", None)
                 warnings.append(f"Job {qid!r}: subtitle skipped (expanded restore quota exceeded).")
                 continue
         except ValueError:
+            if receipt_bound:
+                raise ValueError("Cannot change subtitle metadata while delivery receipts exist") from None
             meta.pop("web_subtitle", None)
             meta.pop("subtitle_mode", None)
             warnings.append(f"Job {qid!r}: missing or unsafe uploaded subtitle removed.")

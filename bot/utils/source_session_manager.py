@@ -59,6 +59,7 @@ ERROR_CODES = frozenset(
         "session_expired",
         "session_revoked",
         "session_limit_reached",
+        "session_in_use",
         "session_not_found",
         "job_mismatch",
         "origin_mismatch",
@@ -604,26 +605,28 @@ class SourceSessionStore:
             profile=profile,
         )
         to_kill: list[AuthorizedSourceLease] = []
-        with self._lock:
-            to_kill = self._prune_locked(now_wall=nw, now_mono=nm)
-            # Replace any prior unbound active lease for the same (origin, job_id) to avoid slot exhaustion.
-            superseded_sids = [
-                old_sid
-                for old_sid, old_lease in self._sessions.items()
-                if old_lease.origin == canon_origin
-                and old_lease.job_id == clean_job_id
-                and old_lease.bound_queue_id is None
-            ]
-            if len(self._sessions) - len(superseded_sids) >= self._max_sessions:
-                raise SourceSessionError("session_limit_reached", http_status=429)
-            for old_sid in superseded_sids:
-                old_lease = self._sessions.pop(old_sid, None)
-                if old_lease is not None:
-                    self._record_tombstone_locked(old_lease, STATUS_REVOKED)
-                    to_kill.append(old_lease)
-            self._sessions[sid] = lease
-        for dead in to_kill:
-            dead.revoke(_default_terminate_proc)
+        try:
+            with self._lock:
+                to_kill = self._prune_locked(now_wall=nw, now_mono=nm)
+                # Replace any prior unbound active lease for the same (origin, job_id) to avoid slot exhaustion.
+                superseded_sids = [
+                    old_sid
+                    for old_sid, old_lease in self._sessions.items()
+                    if old_lease.origin == canon_origin
+                    and old_lease.job_id == clean_job_id
+                    and old_lease.bound_queue_id is None
+                ]
+                if len(self._sessions) - len(superseded_sids) >= self._max_sessions:
+                    raise SourceSessionError("session_limit_reached", http_status=429)
+                for old_sid in superseded_sids:
+                    old_lease = self._sessions.pop(old_sid, None)
+                    if old_lease is not None:
+                        self._record_tombstone_locked(old_lease, STATUS_REVOKED)
+                        to_kill.append(old_lease)
+                self._sessions[sid] = lease
+        finally:
+            for dead in to_kill:
+                dead.revoke(_default_terminate_proc)
         return lease.summary(now_wall=nw, now_mono=nm)
 
     def renew_session(
@@ -658,25 +661,12 @@ class SourceSessionStore:
 
         nw = time.time() if now_wall is None else float(now_wall)
         nm = time.monotonic() if now_mono is None else float(now_mono)
-        with self._lock:
-            existing = self._sessions.get(sid)
-            if existing is None:
-                tomb = self._tombstones.get(sid)
-                if tomb is not None:
-                    code = "session_revoked" if tomb.get("status") == STATUS_REVOKED else "session_expired"
-                    raise SourceSessionError(code, http_status=403)
-                raise SourceSessionError("session_not_found", http_status=404)
-            if existing.is_revoked():
-                self._sessions.pop(sid, None)
-                self._record_tombstone_locked(existing, STATUS_REVOKED)
-                raise SourceSessionError("session_revoked", http_status=403)
-            if existing.is_expired(now_wall=nw, now_mono=nm):
-                self._sessions.pop(sid, None)
-                self._record_tombstone_locked(existing, STATUS_EXPIRED)
-                raise SourceSessionError("session_expired", http_status=403)
-            origin = existing.origin
-            job_id = existing.job_id
-            method = existing.method
+        existing = self.get_lease(sid, now_wall=nw, now_mono=nm)
+        if existing.bound_queue_id is not None:
+            raise SourceSessionError("session_in_use", http_status=409)
+        origin = existing.origin
+        job_id = existing.job_id
+        method = existing.method
 
         if not is_method_allowlisted(origin, method):
             raise SourceSessionError("unauthorized_source", http_status=403)
@@ -705,17 +695,16 @@ class SourceSessionStore:
         race_error: SourceSessionError | None = None
         with self._lock:
             pruned = self._prune_locked(now_wall=nw, now_mono=nm)
-            old_to_kill = self._sessions.pop(sid, None)
+            old_to_kill = self._sessions.get(sid)
             if old_to_kill is None:
                 tomb = self._tombstones.get(sid)
                 code = "session_revoked" if (tomb and tomb.get("status") == STATUS_REVOKED) else "session_expired"
                 race_error = SourceSessionError(code, http_status=403)
+            elif old_to_kill is not existing or old_to_kill.bound_queue_id is not None:
+                race_error = SourceSessionError("session_in_use", http_status=409)
             else:
-                bound_qid = old_to_kill.bound_queue_id
+                self._sessions.pop(sid)
                 self._record_tombstone_locked(old_to_kill, STATUS_REVOKED)
-                if bound_qid is not None and self._queue_bindings.get(bound_qid) == sid:
-                    new_lease.bind_queue_id(bound_qid)
-                    self._queue_bindings[bound_qid] = new_sid
                 self._sessions[new_sid] = new_lease
         for dead in pruned:
             dead.revoke(_default_terminate_proc)
@@ -790,8 +779,14 @@ class SourceSessionStore:
             raise SourceSessionError("origin_mismatch", http_status=403)
         if not is_method_allowlisted(lease.origin, lease.method):
             raise SourceSessionError("unauthorized_source", http_status=403)
-        lease.bind_queue_id(queue_id)
         with self._lock:
+            if self._sessions.get(lease.session_id) is not lease or not lease.is_live(now_wall=now_wall, now_mono=now_mono):
+                raise SourceSessionError("session_revoked", http_status=403)
+            if lease.bound_queue_id is not None and lease.bound_queue_id != queue_id:
+                raise SourceSessionError("session_in_use", http_status=409)
+            if queue_id in self._queue_bindings and self._queue_bindings[queue_id] != lease.session_id:
+                raise SourceSessionError("session_in_use", http_status=409)
+            lease.bind_queue_id(queue_id)
             self._revoked_queue_bindings.pop(queue_id, None)
             self._queue_bindings[queue_id] = lease.session_id
             self._queue_bindings.move_to_end(queue_id)

@@ -583,12 +583,13 @@ def create_app(token=""):
         return None
 
     def _sanitized_source_reason(record):
-        import re as _re
+        # Return the canonical static classification, never historical raw error text.
+        from bot.utils.media_registry import classify_media_error
 
-        raw = str(record.get("reason") or "").strip()
-        cleaned = _re.sub(r"https?://\S+", "[url]", raw)
-        cleaned = " ".join(cleaned.split())[:180]
-        return cleaned or "Source authorization required"
+        classified = classify_media_error(str(record.get("reason") or ""))
+        if classified.get("category") == "failed":
+            return "Source authorization required"
+        return classified.get("summary") or "Source authorization required"
 
     def _source_display_name(origin):
         if not origin:
@@ -945,6 +946,8 @@ def create_app(token=""):
             lease = source_sessions.get_lease(sid)
         except SourceSessionError as exc:
             return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+        if lease.bound_queue_id is not None:
+            return web.json_response({"ok": False, "error": "session_in_use"}, status=409)
         sample_clean = sample_url.strip()
         if canonical_https_origin(sample_clean) != lease.origin:
             return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
@@ -952,12 +955,16 @@ def create_app(token=""):
         probe_status = "failed"
         ok = False
         try:
-            await extract_collection(
+            result = await extract_collection(
                 sample_clean,
                 max_items=1,
                 timeout=20.0,
                 authorized_session=lease,
             )
+            if not isinstance(result, dict) or type(result.get("selected")) is not int or result["selected"] != 1:
+                raise RuntimeError("failed")
+            if not lease.is_live() or lease.bound_queue_id is not None:
+                raise SourceSessionError("session_revoked", http_status=403)
             ok = True
             probe_status = "verified"
         except (SourceSessionError, RuntimeError, ValueError, TimeoutError) as exc:

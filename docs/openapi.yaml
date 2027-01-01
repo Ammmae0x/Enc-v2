@@ -1277,10 +1277,12 @@ paths:
           description: Forbidden, expired, revoked, or origin mismatch
         "404":
           description: Session not found
+        "409":
+          description: Session bound to a queue job
   /api/settings/source-sessions/renew:
     post:
       tags: [settings]
-      summary: Atomically replace an active ephemeral source session with a freshly validated exact-origin export (owner + CSRF)
+      summary: Atomically replace an unbound ephemeral source session with a freshly validated exact-origin export (owner + CSRF)
       requestBody:
         required: true
         content:
@@ -1304,6 +1306,8 @@ paths:
           description: Forbidden, expired, revoked, or unauthorized source
         "404":
           description: Session not found
+        "409":
+          description: Session bound to a queue job
   /api/settings/source-sessions/revoke:
     post:
       tags: [settings]

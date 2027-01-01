@@ -155,8 +155,7 @@ def test_tombstones_supersede_atomic_renew_and_release(monkeypatch):
     ssm.source_sessions.release_queue_job(qid, consume=False)
     assert ssm.source_sessions.get_lease(second["session_id"], now_wall=now_w, now_mono=now_m).bound_queue_id is None
 
-    # Fill remaining slots with bound leases; create_session must fail non-destructively,
-    # while renew_session must still atomically replace a bound lease at MAX_SESSIONS.
+    # Fill remaining slots with bound leases; create and renew must not interrupt a bound job.
     ssm.source_sessions.bind_queue_job(
         second["session_id"], (901, 1), expected_job_id="j-dup", expected_origin=ORIGIN, now_wall=now_w, now_mono=now_m
     )
@@ -176,12 +175,16 @@ def test_tombstones_supersede_atomic_renew_and_release(monkeypatch):
     # Existing bound lease still alive after failed create.
     assert ssm.source_sessions.get_lease(last_bound, now_wall=now_w, now_mono=now_m).bound_queue_id == (901, 1)
 
+    with pytest.raises(ssm.SourceSessionError) as in_use:
+        ssm.source_sessions.renew_session(last_bound, cookie_export=_netscape(), ttl_seconds=600, now_wall=now_w, now_mono=now_m)
+    assert in_use.value.code == "session_in_use"
+    assert ssm.source_sessions.get_lease(last_bound, now_wall=now_w, now_mono=now_m).bound_queue_id == (901, 1)
+    ssm.source_sessions.release_queue_job((901, 1), consume=False)
     renewed = ssm.source_sessions.renew_session(
         last_bound, cookie_export=_netscape(value="synthetic-renewed-val"), ttl_seconds=600, now_wall=now_w, now_mono=now_m
     )
     assert renewed["session_id"] != last_bound
-    assert renewed["bound"] is True
-    assert ssm.source_sessions.get_lease(renewed["session_id"], now_wall=now_w, now_mono=now_m).bound_queue_id == (901, 1)
+    assert renewed["bound"] is False
     with pytest.raises(ssm.SourceSessionError) as old_exc:
         ssm.source_sessions.get_lease(last_bound, now_wall=now_w, now_mono=now_m)
     assert old_exc.value.code == "session_revoked"
@@ -305,7 +308,7 @@ def test_dashboard_source_sessions_api_test_renew_and_eligibility(monkeypatch):
     async def _fake_extract(url, **kwargs):
         captured_extract["url"] = url
         captured_extract.update(kwargs)
-        return {"entries": [{"id": "sample"}]}
+        return {"selected": 1, "items": []}
 
     import bot.utils.ytdlp_utils as ytu
 
@@ -465,3 +468,27 @@ vm.runInContext(apiSrc.slice(reqStart, reqEnd > reqStart ? reqEnd : apiSrc.lengt
     res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr or res.stdout
     assert "store/api privacy OK" in res.stdout
+
+
+def test_expired_renew_releases_binding_and_terminates_worker(monkeypatch):
+    monkeypatch.setenv(ALLOW_ENV, f"{ssm.SUPPORTED_METHOD}@{ORIGIN}")
+    store = ssm.SourceSessionStore()
+    now_w, now_m = time.time(), time.monotonic()
+    row = store.create_session(origin=ORIGIN, cookie_export=_netscape(), ttl_seconds=5,
+                               job_id="expire-renew", now_wall=now_w, now_mono=now_m)
+    sid = row["session_id"]
+    lease = store.bind_queue_job(sid, (601, 1), expected_job_id="expire-renew",
+                                 expected_origin=ORIGIN, now_wall=now_w, now_mono=now_m)
+    worker = object()
+    killed = []
+    monkeypatch.setattr(ssm, "_default_terminate_proc", killed.append)
+    assert lease.bind_proc(worker)
+    with pytest.raises(ssm.SourceSessionError) as expired:
+        store.renew_session(sid, cookie_export=_netscape(), ttl_seconds=300,
+                            now_wall=now_w + 6, now_mono=now_m + 6)
+    assert expired.value.code == "session_expired"
+    assert killed == [worker]
+    assert lease.is_revoked()
+    with pytest.raises(ssm.SourceSessionError) as blocked:
+        store.checkout_for_queue_job((601, 1), f"{ORIGIN}/clip", now_wall=now_w + 6, now_mono=now_m + 6)
+    assert blocked.value.code == "session_expired"

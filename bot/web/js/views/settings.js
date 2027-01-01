@@ -362,7 +362,7 @@ async function sourceAccessPanel() {
    }
    top.append(actions);
    row.append(top);
-   if (s.status === "authorized_supported_session") {
+   if (s.status === "authorized_supported_session" && !s.bound) {
     const sampleInput = el("input");
     sampleInput.type = "url";
     sampleInput.placeholder = `${s.origin}/authorized-sample`;

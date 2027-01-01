@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25] [--reference q26-la14] [local path]` (or reply to a video)."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [local path]` (or reply to a video)."
 
 
 def parse_retention_options(args):
@@ -25,15 +25,18 @@ def parse_retention_options(args):
         DEFAULT_RETENTION_PROFILE, DEFAULT_RETENTION_REFERENCE, retention_candidate_crf,
         retention_reference_settings,
     )
-    from bot.utils.av1_resolution_stage import DEFAULT_RETENTION_FPS
+    from bot.utils.av1_resolution_stage import (
+        DEFAULT_RETENTION_FPS, DEFAULT_RETENTION_SOURCE, retention_source_settings,
+    )
 
     remaining = tokens[2:]
     candidate_profile = DEFAULT_RETENTION_PROFILE
     metric_workers = 2
     fps = DEFAULT_RETENTION_FPS
     reference_profile = DEFAULT_RETENTION_REFERENCE
+    source_profile = DEFAULT_RETENTION_SOURCE
     seen = set()
-    while remaining and remaining[0] in ("--candidate", "--metric-workers", "--fps", "--reference"):
+    while remaining and remaining[0] in ("--candidate", "--metric-workers", "--fps", "--reference", "--source-profile"):
         flag = remaining[0]
         if flag in seen or len(remaining) < 2:
             raise ValueError("Duplicate or incomplete retention option")
@@ -48,9 +51,11 @@ def parse_retention_options(args):
                 raise ValueError("Invalid retention metric worker count")
             metric_workers = int(value)
         elif flag == "--fps":
-            if value not in ("25", "30"):
+            if value not in ("24", "25", "30"):
                 raise ValueError("Invalid retention frame rate")
             fps = int(value)
+        elif flag == "--source-profile":
+            source_profile = value
         else:
             retention_reference_settings(value)
             reference_profile = value
@@ -58,7 +63,8 @@ def parse_retention_options(args):
         remaining = remaining[1:]
     if len(remaining) > 1 or (remaining and remaining[0].startswith("--")):
         raise ValueError("Invalid retention source")
-    return offset, remaining, candidate_profile, metric_workers, fps, reference_profile
+    retention_source_settings(source_profile, fps)
+    return offset, remaining, candidate_profile, metric_workers, fps, reference_profile, source_profile
 
 
 async def require_retention_preview_headroom():
@@ -91,7 +97,7 @@ def format_retention_report(report):
     if report["status"] not in ("full_sample_passed", "rejected"):
         raise ValueError("Unknown retention proof status")
     from bot.utils.av1_resolution_preview import retention_candidate_crf, retention_reference_settings
-    from bot.utils.av1_resolution_stage import retention_fps
+    from bot.utils.av1_resolution_stage import retention_fps, retention_source_settings
 
     crf = retention_candidate_crf(report.get("candidate_profile"))
     if report.get("candidate_crf") != crf:
@@ -100,6 +106,8 @@ def format_retention_report(report):
     if type(metric_workers) is not int or metric_workers not in (1, 2):
         raise ValueError("Invalid retention metric workers")
     fps = retention_fps(report.get("fps"))
+    source_profile = report.get("source_profile")
+    codec, fmt, _ = retention_source_settings(source_profile, fps)
     ref_crf, lookahead, ref_filters = retention_reference_settings(report.get("reference_profile"))
     if (report.get("sample_seconds") != 4 or type(report.get("sample_frames")) is not int
             or report["sample_frames"] != 4 * fps or report.get("reference_crf") != ref_crf
@@ -119,6 +127,7 @@ def format_retention_report(report):
     return "\n".join([
         "<b>AV1 original-display retention — report only</b>",
         f"Window: {offset}–{offset + 4}s · {4 * fps} frames · {fps}fps",
+        f"Native source: {codec.upper()} / {fmt}",
         f"x265 Q{ref_crf}/LA{lookahead} 720p: {ref / 1024:.1f} KiB",
         f"AV1 P4 Q{crf} 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
         f"VMAF workers: {metric_workers}",
@@ -137,7 +146,7 @@ async def run_retention_command(event, args, client, facade):
     from bot.utils.av1_resolution_preview import run_av1_resolution_window
 
     try:
-        offset, pos, candidate_profile, metric_workers, fps, reference_profile = parse_retention_options(args)
+        offset, pos, candidate_profile, metric_workers, fps, reference_profile, source_profile = parse_retention_options(args)
     except ValueError:
         return await facade.reply_message(event, "Invalid retention arguments. " + _USAGE)
     work_dir = facade.os.path.join("temp", f"av1ret_{facade.uuid.uuid4().hex[:10]}")
@@ -157,10 +166,11 @@ async def run_retention_command(event, args, client, facade):
         await facade.edit_message(status_msg, "`Measuring original-display 900p retention…`",
                                   force=True, min_interval=0.0)
         report = await run_av1_resolution_window(src, work_dir, offset, candidate_profile=candidate_profile,
-                                                 metric_workers=metric_workers, fps=fps, reference_profile=reference_profile)
+                                                 metric_workers=metric_workers, fps=fps, reference_profile=reference_profile,
+                                                 source_profile=source_profile)
         if (report.get("candidate_profile") != candidate_profile or report.get("metric_workers") != metric_workers
                 or report.get("fps") != fps or report.get("reference_profile") != reference_profile
-                or report.get("sample_offset") != offset):
+                or report.get("sample_offset") != offset or report.get("source_profile") != source_profile):
             raise ValueError("Mismatched retention measurement options")
         await show(format_retention_report(report))
     except ProbeHeadroomError:

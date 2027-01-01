@@ -91,3 +91,36 @@ def test_warning_integration_precedes_checkpoint_and_both_substitution_paths_cle
                        ('if _sg_res.get("use_original")', '    if (ctx.policies.get("auto_compare_sheet")')]:
         branch = code[code.index(start):code.index(end, code.index(start))]
         assert branch.index("clear_discarded_quality(ctx.decisions)") < branch.index('extra={"decisions": ctx.decisions}')
+
+
+def test_local_warning_when_mean_passes_and_distinct_samples_keep_count():
+    info = {"ssim": .963114, "ssim_windows": ((3, 5, 1), (10, 5, .889343), (15, 5, 1))}
+    outcome.finalize_quality_warning(info, {"auto_quality_check": True, "quality_ssim_threshold": .93})
+    assert info["quality_below_threshold"] is False
+    assert info["quality_local_below_threshold"] is True
+    assert info["quality_worst_ssim"] == .889343 and info["quality_low_window_count"] == 1
+    assert info["quality_sample_windows"] == 3 and "ssim_windows" not in info
+    assert outcome.low_ssim_warning(info) == "⚠️ Local SSIM (worst 0.889343 < 0.93; 1/3 sampled windows below threshold)"
+    outcome.clear_discarded_quality(info)
+    assert info == {}
+
+
+@pytest.mark.parametrize("spans", [
+    [(3, 5, .8), (3, 5, .9)], [(0, 5, "private")], [(0, 5, float("nan"))],
+    [(0, 5, 1)] * 4, [(0, 0, 1)], [(0, 5, True)],
+])
+def test_local_witness_rejects_malformed_or_duplicate_spans(spans):
+    info = {"ssim": .96, "ssim_windows": spans, "quality_local_below_threshold": True}
+    outcome.finalize_quality_warning(info, {"auto_quality_check": True, "quality_ssim_threshold": .93})
+    assert "quality_worst_ssim" not in info and "quality_local_below_threshold" not in info
+    assert outcome.low_ssim_warning(info) is None
+
+def test_replacement_measurement_never_retains_prior_window_evidence():
+    from bot.utils.quality_utils import _replace_measured_quality
+
+    info = {"ssim": .9, "ssim_windows": ((3, 5, .8),), "quality_retry": True}
+    _replace_measured_quality(info, {"ssim": .99, "psnr": 45}, crf=24)
+    assert "ssim_windows" not in info
+    outcome.finalize_quality_warning(info, {"auto_quality_check": True, "quality_ssim_threshold": .93})
+    assert info["quality_below_threshold"] is False
+    assert "quality_local_below_threshold" not in info and info["quality_retry"]

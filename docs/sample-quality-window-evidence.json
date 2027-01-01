@@ -1,0 +1,184 @@
+{
+  "before": {
+    "degraded_middle": {
+      "ssim": 0.963114,
+      "psnr": "inf",
+      "ssim_windows": [
+        [
+          3,
+          5,
+          1
+        ],
+        [
+          10,
+          5,
+          0.889343
+        ],
+        [
+          15,
+          5,
+          1
+        ]
+      ]
+    },
+    "identical_control": {
+      "ssim": 1,
+      "psnr": "inf",
+      "ssim_windows": [
+        [
+          3,
+          5,
+          1
+        ],
+        [
+          10,
+          5,
+          1
+        ],
+        [
+          15,
+          5,
+          1
+        ]
+      ]
+    },
+    "calls": [
+      {
+        "seconds": 2.2154,
+        "source_seek": 3,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.8749,
+        "source_seek": 10,
+        "length": 5,
+        "psnr": 27.200119,
+        "ssim": 0.889343
+      },
+      {
+        "seconds": 1.5808,
+        "source_seek": 15,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.3277,
+        "source_seek": 3,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.532,
+        "source_seek": 10,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.9966,
+        "source_seek": 15,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      }
+    ],
+    "scope": "synthetic neutral 20s 720p30 H264 decoded, deliberately blurred only 10–14.999s; not production and not a rate-distortion comparison"
+  },
+  "after": {
+    "degraded_middle": {
+      "ssim": 0.963114,
+      "psnr": 31.971,
+      "ssim_windows": [
+        [
+          3,
+          5,
+          1
+        ],
+        [
+          10,
+          5,
+          0.889343
+        ],
+        [
+          15,
+          5,
+          1
+        ]
+      ]
+    },
+    "identical_control": {
+      "ssim": 1,
+      "psnr": "inf",
+      "ssim_windows": [
+        [
+          3,
+          5,
+          1
+        ],
+        [
+          10,
+          5,
+          1
+        ],
+        [
+          15,
+          5,
+          1
+        ]
+      ]
+    },
+    "calls": [
+      {
+        "seconds": 2.4819,
+        "source_seek": 3,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.8389,
+        "source_seek": 10,
+        "length": 5,
+        "psnr": 27.200119,
+        "ssim": 0.889343
+      },
+      {
+        "seconds": 2.1592,
+        "source_seek": 15,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 2.1001,
+        "source_seek": 3,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.963,
+        "source_seek": 10,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      },
+      {
+        "seconds": 1.8602,
+        "source_seek": 15,
+        "length": 5,
+        "psnr": "inf",
+        "ssim": 1
+      }
+    ],
+    "scope": "synthetic neutral 20s 720p30 H264 decoded, deliberately blurred only 10–14.999s; not production and not a rate-distortion comparison"
+  },
+  "source": "FFmpeg testsrc2 1280x720 30fps 20s, lossless H264 CRF0",
+  "candidate": "same source, boxblur=6:2 only t=10..14.999, lossless H264 CRF0",
+  "comparison": "actual metrics graph and parsers, 480x270 12fps, pinned two local cores, one comparison thread; 3 distinct 5s windows",
+  "threshold_for_demonstration": 0.93
+}

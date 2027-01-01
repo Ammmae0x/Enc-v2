@@ -34,6 +34,8 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.9,quality_warning_threshold:"https://private.example"}), "Low SSIM");
  assert.equal(env.historyQualityWarning({quality_below_threshold:true,ssim:.9}), "Low SSIM");
  assert.equal(env.historyQualityWarning({quality_below_threshold:false,ssim:.8,quality_warning_threshold:.93}), null);
+ assert.equal(env.historyQualityWarning({quality_below_threshold:false,ssim:.963114,quality_warning_threshold:.93,quality_worst_ssim:.889343,quality_local_below_threshold:true,quality_low_window_count:1,quality_sample_windows:3}), "Local SSIM · 0.889343 < 0.93 (1/3 windows)");
+ assert.equal(env.historyQualityWarning({quality_below_threshold:false,ssim:.963114,quality_warning_threshold:.93,quality_worst_ssim:.889343,quality_local_below_threshold:true,quality_low_window_count:9,quality_sample_windows:3}), null);
  assert.equal(env.historyAutosubBadge(null), null);
  assert.equal(env.historyAutosubBadge({mode:"off",status:"off",origin:"global"})[1], "Auto-Sub off (global)");
  assert.equal(env.historyAutosubBadge({mode:"soft",status:"planned",output_tag_status:"matching_track_present"})[1],

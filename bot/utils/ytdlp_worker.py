@@ -190,31 +190,44 @@ def _normalize_url_scheme(raw_url):
 
 
 _PORNHUB_VK_URL_RE = re.compile(
-    r"^(?:https?://(?:[a-zA-Z0-9.-]+\.)?(pornhub(?:premium)?\.(?:com|net|org)))?/?view_video\.php\?([^#]*)",
+    r"^(?:https?://(?:[a-zA-Z0-9.-]+\.)?(pornhub(?:premium)?\.(?:com|net|org)))?/?(?:view_video\.php|video/show)\?([^#]*)",
+    re.IGNORECASE,
+)
+_PORNHUB_EMBED_URL_RE = re.compile(
+    r"^(?:https?://(?:[a-zA-Z0-9.-]+\.)?(pornhub(?:premium)?\.(?:com|net|org)))?/embed/([A-Za-z0-9]{4,40})/?(?:\?[^#]*)?(?:#.*)?$",
     re.IGNORECASE,
 )
 _PORNHUB_VK_ID_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
 
 
+def _pornhub_canonical_host(raw_host: str | None) -> str:
+    cleaned = (raw_host or "pornhub.com").lower().removeprefix("www.")
+    if "pornhubpremium." in cleaned:
+        m_h = re.search(r"(pornhubpremium\.(?:com|net|org))$", cleaned)
+        return m_h.group(1) if m_h else "pornhubpremium.com"
+    if "pornhub." in cleaned:
+        m_h = re.search(r"(pornhub\.(?:com|net|org))$", cleaned)
+        return m_h.group(1) if m_h else "pornhub.com"
+    return "pornhub.com"
+
+
 def _canonicalize_pornhub_entry_url(raw_url):
     text = str(raw_url or "").strip()
     m = _PORNHUB_VK_URL_RE.match(text)
-    if not m:
+    if m:
+        host = _pornhub_canonical_host(m.group(1))
+        for key, val in urllib.parse.parse_qsl(m.group(2), keep_blank_values=False):
+            if key.lower() == "viewkey":
+                vk = val.strip()
+                if _PORNHUB_VK_ID_RE.match(vk):
+                    return f"https://www.{host}/view_video.php?viewkey={vk}", vk
         return None
-    raw_host = (m.group(1) or "pornhub.com").lower().removeprefix("www.")
-    if "pornhubpremium." in raw_host:
-        m_h = re.search(r"(pornhubpremium\.(?:com|net|org))$", raw_host)
-        host = m_h.group(1) if m_h else "pornhubpremium.com"
-    elif "pornhub." in raw_host:
-        m_h = re.search(r"(pornhub\.(?:com|net|org))$", raw_host)
-        host = m_h.group(1) if m_h else "pornhub.com"
-    else:
-        host = "pornhub.com"
-    for key, val in urllib.parse.parse_qsl(m.group(2), keep_blank_values=False):
-        if key.lower() == "viewkey":
-            vk = val.strip()
-            if _PORNHUB_VK_ID_RE.match(vk):
-                return f"https://www.{host}/view_video.php?viewkey={vk}", vk
+    m_emb = _PORNHUB_EMBED_URL_RE.match(text)
+    if m_emb:
+        host = _pornhub_canonical_host(m_emb.group(1))
+        vk = m_emb.group(2).strip()
+        if _PORNHUB_VK_ID_RE.match(vk):
+            return f"https://www.{host}/view_video.php?viewkey={vk}", vk
     return None
 
 
@@ -1137,16 +1150,13 @@ def _make_no_alpn_urllib_rh(UrllibRH, *, auth_guard=None):
 
                     from yt_dlp.networking._helper import create_connection
                     from yt_dlp.networking._urllib import (
-                        DataHandler,
                         FileHandler,
-                        FTPHandler,
                         HTTPCookieProcessor,
                         HTTPDefaultErrorHandler,
                         HTTPErrorProcessor,
                         HTTPHandler,
                         ProxyHandler,
                         RedirectHandler,
-                        UnknownHandler,
                     )
 
                     ka_cls = _make_keepalive_http_handler(
@@ -1165,10 +1175,7 @@ def _make_no_alpn_urllib_rh(UrllibRH, *, auth_guard=None):
                             source_address=self.source_address,
                         ),
                         HTTPCookieProcessor(cookiejar),
-                        DataHandler(),
-                        UnknownHandler(),
                         HTTPDefaultErrorHandler(),
-                        FTPHandler(),
                         HTTPErrorProcessor(),
                         RedirectHandler(),
                     ]
@@ -1279,6 +1286,81 @@ def _unwrap_permission_error(exc):
     return None
 
 
+def _parse_retry_after_header(headers, *, max_s=3600.0):
+    if not headers:
+        return None
+    raw = None
+    if hasattr(headers, "get"):
+        raw = headers.get("Retry-After")
+        if raw is None:
+            raw = headers.get("retry-after")
+    if raw is None and hasattr(headers, "items"):
+        for k, v in headers.items():
+            if str(k).lower() == "retry-after":
+                raw = v
+                break
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        secs = float(text)
+    except ValueError:
+        import datetime
+        import email.utils
+
+        try:
+            dt = email.utils.parsedate_to_datetime(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.UTC)
+            secs = dt.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if secs != secs or secs in (float("inf"), float("-inf")) or secs <= 0.0:
+        return None
+    return min(max_s, secs)
+
+
+def _same_url_origin(url_a: str, url_b: str) -> bool:
+    pa = urllib.parse.urlsplit(str(url_a or ""))
+    pb = urllib.parse.urlsplit(str(url_b or ""))
+    default_a = 443 if pa.scheme.lower() == "https" else 80
+    default_b = 443 if pb.scheme.lower() == "https" else 80
+    return (
+        pa.scheme.lower() == pb.scheme.lower()
+        and (pa.hostname or "").lower() == (pb.hostname or "").lower()
+        and (pa.port or default_a) == (pb.port or default_b)
+    )
+
+
+_PUBLIC_CROSS_ORIGIN_STRIP_EXACT = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "cookie2",
+        "referer",
+        "origin",
+        "x-api-key",
+        "x-csrf-token",
+        "x-xsrf-token",
+        "x-website-token",
+    }
+)
+_PUBLIC_CROSS_ORIGIN_STRIP_PREFIXES = ("x-auth-", "x-access-", "x-session-", "x-csrf-", "x-xsrf-")
+
+
+def _strip_public_cross_origin_headers(headers: dict) -> dict:
+    out = {}
+    for k, v in (headers or {}).items():
+        kl = str(k or "").strip().lower()
+        if not kl or kl in _PUBLIC_CROSS_ORIGIN_STRIP_EXACT or kl.startswith(_PUBLIC_CROSS_ORIGIN_STRIP_PREFIXES):
+            continue
+        out[k] = v
+    return out
+
+
 def _download_ranged_http(
     ydl,
     name,
@@ -1319,16 +1401,8 @@ def _download_ranged_http(
     except YdlHTTPError as err:
         resp = getattr(err, "response", None)
         if getattr(err, "status", None) in (429, 503):
-            ra_s = 1.5
-            if resp is not None and hasattr(resp, "headers"):
-                ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
-                if ra_raw is not None:
-                    try:
-                        parsed_ra = float(str(ra_raw).strip())
-                        if parsed_ra > 0 and parsed_ra == parsed_ra and parsed_ra != float("inf"):
-                            ra_s = parsed_ra
-                    except ValueError:
-                        pass
+            ra_parsed = _parse_retry_after_header(getattr(resp, "headers", None) if resp is not None else None)
+            ra_s = ra_parsed if ra_parsed is not None else 1.5
             ydl._last_ranged_throttled = True
             time.sleep(min(5.0, max(0.0, ra_s)))
         if resp is not None:
@@ -1360,6 +1434,8 @@ def _download_ranged_http(
         if start_b != 0 or end_b != 0 or total < threshold_bytes:
             return None
         final_url = str(getattr(probe, "url", None) or url)
+        if auth_guard is None and not _same_url_origin(url, final_url):
+            req_headers = _strip_public_cross_origin_headers(req_headers)
         # Drain the 1-byte probe body so the keep-alive socket returns cleanly to the pool.
         with contextlib.suppress(OSError, TransportError):
             probe.read(64)
@@ -1681,6 +1757,21 @@ def _make_guarded_cls(
                     method=method,
                 )
                 newurl = joined
+            elif not _same_url_origin(req.full_url, joined):
+                from urllib.request import Request as _UrllibRequest
+
+                combined_hdrs = dict(getattr(req, "unredirected_hdrs", {}) or {})
+                combined_hdrs.update(dict(getattr(req, "headers", {}) or {}))
+                clean_hdrs = _strip_public_cross_origin_headers(combined_hdrs)
+                req = _UrllibRequest(
+                    joined,
+                    data=getattr(req, "data", None),
+                    headers=clean_hdrs,
+                    origin_req_host=getattr(req, "origin_req_host", None),
+                    unverifiable=getattr(req, "unverifiable", False),
+                    method=getattr(req, "get_method", lambda: "GET")(),
+                )
+                newurl = joined
             redirected = redirect(self, req, fp, code, msg, headers, newurl)
             if guard is not None and redirected is not None:
                 guard.validate_request(redirected)
@@ -1913,6 +2004,7 @@ def _base_ydl_opts(config, *, authorized_mode=False):
         "retries": 0 if authorized_mode else 5,
         "fragment_retries": 0 if authorized_mode else 5,
         "file_access_retries": 0 if authorized_mode else 3,
+        "extractor_retries": 0 if authorized_mode else 3,
         "retry_sleep_functions": {
             "http": _exp_sleep,
             "fragment": _exp_sleep,
@@ -2404,12 +2496,12 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
     opts.update(
         {
             "format": _build_format_selector(height_cap),
-            "format_sort": ["res", "fps", "vcodec:h264:h265:hevc:vp9:av01", "hdr:12", "ext:mp4:m4a:mkv"],
+            "format_sort": ["res", "fps", "vcodec:h264", "hdr:12", "ext:mp4:m4a"],
             "noplaylist": True,
             "playlistend": 1,
             "concurrent_fragment_downloads": concurrent,
             "http_chunk_size": http_chunk_size,
-            "hls_prefer_native": True,
+            "external_downloader": {"m3u8": "native"},
             "fixup": "never",
             "outtmpl": "media.%(ext)s",
             "progress_hooks": [progress_hook],
@@ -2440,10 +2532,17 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
         try:
             code = ydl.download([target_url])
         except (UnsupportedError, DownloadError) as dl_exc:
-            if height_cap is not None and "requested format is not available" in str(dl_exc).lower():
+            if (
+                not authorized_mode
+                and height_cap is not None
+                and "requested format is not available" in str(dl_exc).lower()
+            ):
                 # Retry once with width cap so portrait videos (e.g. 720x1280 under 720) succeed.
                 portrait_opts = dict(opts)
-                portrait_opts["format"] = f"bestvideo*[width<={height_cap}]+bestaudio/best[width<={height_cap}]"
+                portrait_opts["format"] = (
+                    f"bestvideo*[width<={height_cap}]+bestaudio"
+                    f"/best[width<={height_cap}]/best[width<=?{height_cap}]"
+                )
                 with GuardedDL(portrait_opts) as ydl_p:
                     active_ydl[0] = ydl_p
                     ydl_p._range_connections = range_conns
@@ -2673,19 +2772,54 @@ def main():
                 "failed": "yt-dlp failed to fetch media",
             }[code]
             payload = {"code": code, "message": safe_msg}
-            info = getattr(exc, "exc_info", None)
-            cause = (info[1] if isinstance(info, tuple) and len(info) > 1 else None) or exc.__cause__
-            status = getattr(cause, "status", None) or getattr(cause, "code", None)
-            if type(status) is int and 100 <= status <= 599:
-                payload["http_status"] = status
-            resp_obj = getattr(cause, "response", None)
-            resp_hdrs = getattr(resp_obj, "headers", None) if resp_obj is not None else getattr(cause, "headers", None)
-            if resp_hdrs is not None and hasattr(resp_hdrs, "get"):
-                ra_raw = resp_hdrs.get("Retry-After") or resp_hdrs.get("retry-after")
-                if ra_raw is not None:
-                    ra_txt = str(ra_raw).strip()
-                    if ra_txt and len(ra_txt) <= 64 and "\r" not in ra_txt and "\n" not in ra_txt:
-                        payload["retry_after"] = ra_txt
+            cur_exc: BaseException | None = exc
+            seen_ids: set[int] = set()
+            found_status = None
+            found_ra = None
+            for _ in range(6):
+                if cur_exc is None or id(cur_exc) in seen_ids:
+                    break
+                seen_ids.add(id(cur_exc))
+                if found_status is None:
+                    st = getattr(cur_exc, "status", None)
+                    if type(st) is not int:
+                        st = getattr(cur_exc, "code", None)
+                    if type(st) is int and 100 <= st <= 599:
+                        found_status = st
+                if found_ra is None:
+                    resp_obj = getattr(cur_exc, "response", None)
+                    resp_hdrs = (
+                        getattr(resp_obj, "headers", None)
+                        if resp_obj is not None
+                        else getattr(cur_exc, "headers", None)
+                    )
+                    if resp_hdrs is not None:
+                        ra_raw = None
+                        if hasattr(resp_hdrs, "get"):
+                            ra_raw = resp_hdrs.get("Retry-After") or resp_hdrs.get("retry-after")
+                        if ra_raw is None and hasattr(resp_hdrs, "items"):
+                            for hk, hv in resp_hdrs.items():
+                                if str(hk).lower() == "retry-after":
+                                    ra_raw = hv
+                                    break
+                        if ra_raw is not None:
+                            ra_txt = str(ra_raw).strip()
+                            if ra_txt and len(ra_txt) <= 64 and "\r" not in ra_txt and "\n" not in ra_txt:
+                                found_ra = ra_txt
+                if found_status is not None and found_ra is not None:
+                    break
+                info = getattr(cur_exc, "exc_info", None)
+                nxt = (
+                    (info[1] if isinstance(info, tuple) and len(info) > 1 else None)
+                    or getattr(cur_exc, "cause", None)
+                    or cur_exc.__cause__
+                    or cur_exc.__context__
+                )
+                cur_exc = nxt if isinstance(nxt, BaseException) else None
+            if found_status is not None:
+                payload["http_status"] = found_status
+            if found_ra is not None:
+                payload["retry_after"] = found_ra
             detail = _sanitize_detail(msg, max_len=300)
             if detail:
                 payload["detail"] = detail

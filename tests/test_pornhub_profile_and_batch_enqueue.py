@@ -184,7 +184,7 @@ def test_pornhub_multipage_130_videos_dedup_and_disabled_next(monkeypatch):
     assert "scr777777777" not in ids
     assert all(e["url"] == f"https://www.pornhub.com/view_video.php?viewkey={e['id']}" for e in pl["entries"])
     assert pl["entries"][0]["duration"] == 600.0
-    assert (".pornhub.com", "accessAgeDisclaimerPH", "1") in cookies
+    assert cookies == [], "Extractor must not fabricate age-verification cookies"
     # Explicit /videos never queries or merges /videos/upload.
     assert [u for u in requested if "/videos/upload" in u] == []
     assert rate_limited_once["done"] is True

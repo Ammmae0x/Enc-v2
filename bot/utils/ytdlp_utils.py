@@ -462,6 +462,26 @@ def source_access_status() -> dict[str, Any]:
     }
 
 
+_FORBIDDEN_EXTRA_HEADERS = frozenset(
+    {
+        "host",
+        "cookie",
+        "cookie2",
+        "authorization",
+        "proxy-authorization",
+        "proxy-connection",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "keep-alive",
+        "te",
+        "trailer",
+        "ytdl-socks-proxy",
+    }
+)
+
+
 def _resolve_cookies_and_headers(*, authorized_mode: bool = False) -> tuple[str | None, dict[str, str]]:
     if authorized_mode:
         # Never read global cookie files or ambient headers in source-authorized mode.
@@ -490,7 +510,15 @@ def _resolve_cookies_and_headers(*, authorized_mode: bool = False) -> tuple[str 
             if isinstance(parsed, dict):
                 for k, v in parsed.items():
                     ks, vs = str(k).strip(), str(v).strip()
-                    if ks and "\r" not in ks and "\n" not in ks and "\r" not in vs and "\n" not in vs:
+                    if (
+                        ks
+                        and ":" not in ks
+                        and ks.lower() not in _FORBIDDEN_EXTRA_HEADERS
+                        and "\r" not in ks
+                        and "\n" not in ks
+                        and "\r" not in vs
+                        and "\n" not in vs
+                    ):
                         headers[ks] = vs
         except (TypeError, ValueError):
             pass
@@ -874,7 +902,7 @@ async def extract_collection(
     max_items = int(max_items)
 
     if timeout is None:
-        timeout = max(120.0, min(7200.0, 120.0 + max_items * 0.12))
+        timeout = max(120.0, min(600.0, 120.0 + max_items * 0.12))
 
     if start is not None:
         if isinstance(start, bool) or int(start) < 1:
@@ -990,11 +1018,7 @@ async def extract_collection(
                 )
                 if auth_mode:
                     raise RuntimeError(classified["category"])
-                msg = (
-                    classified["summary"] if classified["category"] != "failed"
-                    else "yt-dlp failed to fetch media metadata for this URL."
-                )
-                raise RuntimeError(msg)
+                raise _public_worker_error(classified, error_box)
             item_batches.extend(result_box.get("items") or ())
             items = _sanitize_extracted_items(item_batches)
             if not items:
@@ -1184,7 +1208,7 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
         )
     ):
         return False
-    return any(tok in detail for tok in ("http error 403", "http error 410", "403 forbidden", "410 gone", "token expired", "signature expired"))
+    return any(tok in detail for tok in ("http error 403", "403 forbidden", "token expired", "signature expired"))
 
 
 _MIN_FIRST_BYTE_STALL_TIMEOUT_S = 60.0

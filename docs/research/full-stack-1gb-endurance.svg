@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="596" viewBox="0 0 1080 596" role="img">
+<rect width="1080" height="596" fill="#eff5f8"/>
+<g font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+<text x="28" y="38" font-size="24" font-weight="750" fill="#132b3d">Full-Stack 1 GB / 2 vCPU Cgroup v2 Endurance</text>
+<text x="28" y="62" font-size="13.5" fill="#496477">Co-resident Enc-v2 bot + aiohttp/SSE + MongoDB 7 outside cgroup + pinned FFmpeg 8.1.3 / SVT-AV1 4.3</text>
+<rect x="24" y="78" width="1032" height="450" rx="12" fill="#ffffff" stroke="#c9dae6"/>
+<text x="290" y="106" font-size="11.5" fill="#496477">0 MB</text>
+<text x="790" y="106" text-anchor="end" font-size="11.5" fill="#496477">1,000,000,000 B hard limit (0 swap)</text>
+<text x="820" y="106" font-size="11.5" font-weight="700" fill="#132b3d">Loop p95/max · OOM · FDs</text>
+<text x="42" y="136" font-size="12.5" font-weight="700" fill="#132b3d">idle_dashboard_sse</text>
+<text x="42" y="153" font-size="10.8" fill="#496477">wall 11.8s · cpu 0.06 cores · thr 0.0s</text>
+<rect x="290" y="126" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="126" width="46.2" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="126" width="38.8" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="159" font-size="10.8" fill="#1f3b4d">peak 92.4 MB (9.2%) · anon 77.6 MB · FFmpeg RSS 0.0 MB</text>
+<text x="820" y="136" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="154" font-size="10.8" fill="#496477">lag 1.5/48.6 ms · FD 24</text>
+<text x="42" y="200" font-size="12.5" font-weight="700" fill="#132b3d">x265_720p_120s_tos</text>
+<text x="42" y="217" font-size="10.8" fill="#496477">wall 383.0s · cpu 1.99 cores · thr 58.6s</text>
+<rect x="290" y="190" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="190" width="271.7" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="190" width="254.6" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="223" font-size="10.8" fill="#1f3b4d">peak 543.4 MB (54.3%) · anon 509.1 MB · FFmpeg RSS 464.3 MB</text>
+<text x="820" y="200" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="218" font-size="10.8" fill="#496477">lag 7.9/70.0 ms · FD 27</text>
+<text x="42" y="264" font-size="12.5" font-weight="700" fill="#132b3d">svtav1_p4_900p_20s_bbb</text>
+<text x="42" y="281" font-size="10.8" fill="#496477">wall 314.5s · cpu 1.11 cores · thr 3.6s</text>
+<rect x="290" y="254" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="254" width="272.7" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="254" width="263.7" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="287" font-size="10.8" fill="#1f3b4d">peak 545.4 MB (54.5%) · anon 527.4 MB · FFmpeg RSS 482.7 MB</text>
+<text x="820" y="264" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="282" font-size="10.8" fill="#496477">lag 7.2/52.0 ms · FD 28</text>
+<text x="42" y="328" font-size="12.5" font-weight="700" fill="#132b3d">cancel_and_cleanup</text>
+<text x="42" y="345" font-size="10.8" fill="#496477">wall 11.9s · cpu 0.99 cores · thr 0.3s</text>
+<rect x="290" y="318" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="318" width="193.9" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="318" width="185.8" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="351" font-size="10.8" fill="#1f3b4d">peak 387.8 MB (38.8%) · anon 371.5 MB · FFmpeg RSS 316.6 MB</text>
+<text x="820" y="328" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="346" font-size="10.8" fill="#496477">lag 2.1/60.5 ms · FD 26</text>
+<text x="42" y="392" font-size="12.5" font-weight="700" fill="#132b3d">pressure_defer_before_1237</text>
+<text x="42" y="409" font-size="10.8" fill="#496477">wall 1.0s · cpu 0.30 cores · thr 0.0s</text>
+<rect x="290" y="382" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="382" width="450.4" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="382" width="442.3" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="415" font-size="10.8" fill="#1f3b4d">peak 900.7 MB (90.1%) · anon 884.6 MB · FFmpeg RSS 0.0 MB</text>
+<text x="820" y="392" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="410" font-size="10.8" fill="#496477">lag 1.0/218.6 ms · FD 25</text>
+<text x="42" y="456" font-size="12.5" font-weight="700" fill="#132b3d">pressure_defer_after_1237</text>
+<text x="42" y="473" font-size="10.8" fill="#496477">wall 0.0s · cpu 0.00 cores · thr 0.0s</text>
+<rect x="290" y="446" width="500" height="18" rx="4" fill="#e6eef3"/>
+<rect x="290" y="446" width="451.6" height="18" rx="4" fill="#89bcc4"/>
+<rect x="290" y="446" width="448.5" height="18" rx="4" fill="#107c83"/>
+<text x="290" y="479" font-size="10.8" fill="#1f3b4d">peak 903.2 MB (90.3%) · anon 897.0 MB · FFmpeg RSS 0.0 MB</text>
+<text x="820" y="456" font-size="11.5" font-weight="700" fill="#147744">oom=0/0</text>
+<text x="820" y="474" font-size="10.8" fill="#496477">lag 0.0/0.0 ms · FD 0</text>
+<rect x="24" y="542" width="1032" height="38" rx="10" fill="#e8f5ee" stroke="#9fd4b5"/>
+<text x="42" y="565" font-size="12" font-weight="650" fill="#147744">Teal = peak anon RAM · Light teal = total peak cgroup (anon+file+kernel). HTTP ok=1864 err=0 · SSE lines=1544 · Prefetch=2888 MiB.</text>
+</g></svg>

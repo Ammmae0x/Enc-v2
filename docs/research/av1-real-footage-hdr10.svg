@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="324" viewBox="0 0 1290 324" role="img">
+<rect width="1290" height="324" fill="#eff5f8"/>
+<g font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+<text x="28" y="38" font-size="24" font-weight="750" fill="#132b3d">AV1 HDR10 Separate Track (No SDR VMAF Perceptual Proof)</text>
+<text x="28" y="62" font-size="13.5" fill="#496477">4 trials on true 10-bit BT.2020/PQ Jellyfin kaleidoscope (CC-BY-SA, synthetic) · XPSNR + FR CAMBI code-value checks only</text>
+<rect x="24" y="78" width="1242" height="172" rx="12" fill="#ffffff" stroke="#c9dae6"/>
+<text x="40" y="106" font-size="12" font-weight="700" fill="#132b3d">Source (split) / Candidate</text>
+<text x="605" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="#132b3d">File Δ vs x265 ref (±73% scale)</text>
+<text x="845" y="106" font-size="12" font-weight="700" fill="#132b3d">VMAF Δ (V0 / V1) or XPSNR</text>
+<text x="1045" y="106" font-size="12" font-weight="700" fill="#132b3d">CAMBI Δ</text>
+<text x="1125" y="106" font-size="12" font-weight="700" fill="#132b3d">Speed</text>
+<text x="1190" y="106" font-size="12" font-weight="700" fill="#132b3d">Verdict</text>
+<line x1="36" y1="116" x2="1254" y2="116" stroke="#dde7ee"/>
+<line x1="605" y1="118" x2="605" y2="232" stroke="#9ab0bf" stroke-dasharray="3,3"/>
+<text x="40" y="128" font-size="11.0" fill="#132b3d">jellyfin_hdr10_60 [hdr_separate] · p4_900_q38.5_base</text>
+<rect x="592.4" y="118" width="12.6" height="12" rx="3" fill="#b64839"/>
+<text x="587.4" y="128" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-5.52%</text>
+<text x="845" y="128" font-size="10.8" fill="#1f3b4d">HDR XPSNR Y +3.88 dB</text>
+<text x="1045" y="128" font-size="10.8" fill="#b64839">+0.5075</text>
+<text x="1125" y="128" font-size="10.8" fill="#496477">2.72×</text>
+<text x="1190" y="128" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="138" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="154" font-size="11.0" fill="#132b3d">jellyfin_hdr10_60 [hdr_separate] · p4_900_q34_h4</text>
+<rect x="605.0" y="144" width="32.4" height="12" rx="3" fill="#b64839"/>
+<text x="642.4" y="154" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+14.23%</text>
+<text x="845" y="154" font-size="10.8" fill="#1f3b4d">HDR XPSNR Y +5.00 dB</text>
+<text x="1045" y="154" font-size="10.8" fill="#b64839">+0.3535</text>
+<text x="1125" y="154" font-size="10.8" fill="#496477">2.83×</text>
+<text x="1190" y="154" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<text x="40" y="180" font-size="11.0" fill="#132b3d">jellyfin_hdr10_60 [hdr_separate] · p4_900_q38.5_tf0</text>
+<rect x="586.2" y="170" width="18.8" height="12" rx="3" fill="#b64839"/>
+<text x="581.2" y="180" text-anchor="end" font-size="10.0" font-weight="650" fill="#b64839">-8.26%</text>
+<text x="845" y="180" font-size="10.8" fill="#1f3b4d">HDR XPSNR Y +3.97 dB</text>
+<text x="1045" y="180" font-size="10.8" fill="#b64839">+0.5891</text>
+<text x="1125" y="180" font-size="10.8" fill="#496477">2.32×</text>
+<text x="1190" y="180" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="30" y="190" width="1230" height="26" fill="#f7fafc"/>
+<text x="40" y="206" font-size="11.0" fill="#132b3d">jellyfin_hdr10_60 [hdr_separate] · p4_900_q38.5_vb2</text>
+<rect x="605.0" y="196" width="165.0" height="12" rx="3" fill="#b64839"/>
+<text x="775.0" y="206" text-anchor="start" font-size="10.0" font-weight="650" fill="#b64839">+72.52%</text>
+<text x="845" y="206" font-size="10.8" fill="#1f3b4d">HDR XPSNR Y +6.09 dB</text>
+<text x="1045" y="206" font-size="10.8" fill="#b64839">+0.1427</text>
+<text x="1125" y="206" font-size="10.8" fill="#496477">3.08×</text>
+<text x="1190" y="206" font-size="10.8" font-weight="700" fill="#b64839">REJECT</text>
+<rect x="24" y="260" width="1242" height="46" rx="10" fill="#fff4dc" stroke="#e0c47c"/>
+<text x="42" y="281" font-size="12.5" font-weight="700" fill="#875a08">Measured summary: 0 PASS / 4 REJECT across 4 real-footage evaluations · Production defaults unchanged.</text>
+<text x="42" y="298" font-size="11.2" fill="#875a08">Strict gate: file &amp; video-pkt bytes ≤ ref, exact PTS/color, dual VMAF + SSIM + Y/Cb/Cr PSNR, 0 weak frames, 0 neg 1s windows, FR CAMBI ≤ 0. HDR excludes SDR VMAF as perceptual proof.</text>
+</g></svg>

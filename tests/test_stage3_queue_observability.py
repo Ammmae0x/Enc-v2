@@ -674,3 +674,42 @@ def test_stage3_callbacks_registered():
     assert _resolve_callback_handler("fail_clr_perm") is not None
     reg = get_callback_registry()
     assert reg["callback_handlers"] == 38
+
+
+def test_failed_view_labels_source_policy_and_retains_manual_recovery(monkeypatch):
+    """Snapshot existence must not imply a source is immediately retryable."""
+    from bot.workers.handlers.media_tools import _build_failed_view
+
+    def record(i, name, reason, recovery, *, entry=True):
+        return {
+            "queue_id": (55, i),
+            "name": name,
+            "reason": reason,
+            "err_type": "DOWNLOAD",
+            "category": "TRANSIENT_NET",
+            "is_transient": True,
+            "recovery_category": recovery,
+            "timestamp": 1700000000,
+            "job_entry": _make_queue_entry(name) if entry else None,
+        }
+
+    failures = [
+        record(1, "source-auth.mkv", "Cookie, login, or password required — only public non-paywalled videos are supported.", "transient_network"),
+        record(2, "source-gone.mkv", "Video unavailable", "permanent_source_gone"),
+        record(3, "transient.mkv", "Connection reset by peer", "transient_network"),
+        record(4, "no-snapshot.mkv", "Cookie, login, or password required", "auth_or_policy", entry=False),
+    ]
+    before = [dict(item) for item in failures]
+    monkeypatch.setattr(_bot, "failed_jobs", failures)
+    html, buttons = _build_failed_view()
+    assert "transient: <code>1</code> · permanent: <code>3</code>" in html
+    assert "Source access/policy or unavailable: 3." in html
+    assert "Only retry these manually after resolving the source issue." in html
+    assert "<code>AUTH_OR_POLICY</code> | 🔒 Check access/policy; snapshot kept" in html
+    assert "<code>PERMANENT_SOURCE_GONE</code> | ⛔ Source unavailable; snapshot kept" in html
+    assert "<code>TRANSIENT_NET</code> | 🔁 Retryable" in html
+    assert "<code>AUTH_OR_POLICY</code> | ⚠️ No snapshot" in html
+    assert html.count("🔁 Retryable") == 1
+    callbacks = [_btn_data(button) for row in buttons for button in row]
+    assert "fail_retry_trans" in callbacks and "fail_all" in callbacks
+    assert failures == before

@@ -235,7 +235,7 @@ def _refresh_resume_checkpoint(ctx, checkpoint):
     }
 
 
-def _bind_runtime_hooks(ctx):
+def _bind_runtime_hooks(ctx, *, out_path=None):
     """Attach RAM governor hold/resume/blackbox hooks around any Encoder launch."""
     from contextlib import contextmanager
 
@@ -277,15 +277,17 @@ def _bind_runtime_hooks(ctx):
         record_blackbox_sample(mem, active_stages=stages, loop_lag_ms=lag_ms)
 
     async def resume_prefetch():
-        if (tc.conf.CACHE_DL and not tc.einfo.batch and len(ctx.queue) > 1 and not ctx.self_cached
+        if (tc.conf.CACHE_DL and not tc.einfo.batch and len(getattr(ctx, "queue", ())) > 1
+                and not getattr(ctx, "self_cached", False)
                 and not prefetch_manager.in_flight and not prefetch_manager._suppress_prefetch_reason()):
-            await tc.cache_dl(active_queue_id=ctx.queue_id)
+            await tc.cache_dl(active_queue_id=getattr(ctx, "queue_id", None))
 
     @contextmanager
     def _ctx():
         hooks = RuntimeHooks(
-            ctx.decisions, lambda: hold_background_prefetch(ctx.queue_id), sample,
-            ctx.dl, ctx.out, resume_prefetch,
+            ctx.decisions, lambda: hold_background_prefetch(getattr(ctx, "queue_id", None)), sample,
+            getattr(ctx, "dl", None), out_path if out_path is not None else getattr(ctx, "out", None),
+            resume_prefetch,
         )
         token = runtime_hooks.set(hooks)
         try:
@@ -537,7 +539,7 @@ async def _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, profile):
     async with _admit_measured_av1(ctx, rung_cmd, profile) as admitted:
         if admitted is None:
             return "preflight_stopped"
-        with _bind_runtime_hooks(ctx):
+        with _bind_runtime_hooks(ctx, out_path=rung_out):
             r_enc, *_ = await tc.execute_encode_with_fallback(
                 cmd=admitted,
                 dl=ctx.dl,

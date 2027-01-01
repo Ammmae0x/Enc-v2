@@ -103,10 +103,25 @@ def test_worker_diagnostics_exclude_provider_payload(monkeypatch):
     logger.addHandler(log_utils._LiveLogRingHandler())
     monkeypatch.setattr(ytdlp_utils, "LOGS", logger)
     canary = "provider-account-private-canary"
-    ytdlp_utils._log_worker_failure("download", 1, {"code": canary, "message": canary, "detail": canary})
+    generic = ytdlp_utils._log_worker_failure("download", 1, {"code": canary, "message": canary, "detail": canary})
+    missing = ytdlp_utils._log_worker_failure("download", 1, {})
+    auth = ytdlp_utils._log_worker_failure(
+        "download", 1,
+        {"code": "failed", "message": f"Login required: {canary}", "detail": f"https://private.invalid/{canary}"},
+    )
+    rate = ytdlp_utils._log_worker_failure("extract", 1, {"code": "failed", "http_status": 429})
+    height = ytdlp_utils._log_worker_failure("download", 1, {"code": "height"})
     rows = log_utils.get_recent_live_logs()
     assert rows and "code=unknown" in str(rows)
-    assert canary not in str(rows)
+    assert generic["category"] == missing["category"] == "failed"
+    assert auth["category"] == "cookie_required"
+    assert rate["category"] == "rate_limited"
+    assert height["category"] == "height_cap"
+    assert "category=failed" in str(rows)
+    assert "category=cookie_required" in str(rows)
+    assert "category=rate_limited" in str(rows)
+    assert "category=height_cap" in str(rows)
+    assert canary not in str(rows) and "private.invalid" not in str(rows)
 
 
 def test_watermark_image_header_and_confinement(monkeypatch, tmp_path):

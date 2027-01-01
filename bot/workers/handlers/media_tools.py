@@ -758,8 +758,11 @@ def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
         _NON_RETRYABLE_RECOVERY,
         _failed_record_is_transient,
         failure_playbook,
+        is_source_access_blocked,
     )
 
+    if is_source_access_blocked(item):
+        return "AUTH_OR_POLICY", False
     cat = str(item.get("category") or "").strip().upper()
     if cat and "is_transient" in item:
         is_trans = bool(item.get("is_transient"))
@@ -774,7 +777,7 @@ def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
         is_trans = False
         # Keep useful encoder/input error labels; source download records
         # must not display stale network categories for authorization/gone.
-        if recovery == "auth_or_policy" or str(item.get("err_type") or "").upper() == "DOWNLOAD":
+        if str(item.get("err_type") or "").upper() == "DOWNLOAD":
             cat = recovery.upper()
     return cat, is_trans
 
@@ -790,6 +793,7 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
     from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.db_utils import save2db_queue_and_batches
     from bot.workers.handlers.queue import sync_active_queue_uids
+    from bot.workers.auto.transcode_retry import is_source_access_blocked
 
     requeued = 0
     already = 0
@@ -826,6 +830,9 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                 continue
             qid = item.get("queue_id")
             if batch_ids is not None and qid not in batch_ids:
+                continue
+            if is_source_access_blocked(item):
+                unretryable += 1
                 continue
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
@@ -925,6 +932,7 @@ def _clear_failed_locked(only_permanent):
 def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     """Format recorded failed jobs in HTML with category tags and smart Retry/Clear actions."""
     from bot.utils.batch_utils import retry_needs_batch_selection
+    from bot.workers.auto.transcode_retry import is_source_access_blocked
 
     jobs = list(getattr(_bot, "failed_jobs", []) or [])
     total = len(jobs)
@@ -932,12 +940,17 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     retryable_trans = 0
     permanent_cnt = 0
     blocked_source_cnt = 0
+    missing_source_cnt = 0
     for item in jobs:
         cat, is_trans = _failed_item_category(item)
-        if cat in ("AUTH_OR_POLICY", "PERMANENT_SOURCE_GONE"):
+        source_blocked = is_source_access_blocked(item)
+        if source_blocked:
             blocked_source_cnt += 1
+        elif cat == "PERMANENT_SOURCE_GONE":
+            missing_source_cnt += 1
         is_ret = (
-            item.get("queue_id") is not None
+            not source_blocked
+            and item.get("queue_id") is not None
             and isinstance(item.get("job_entry"), (list, tuple))
             and len(item.get("job_entry")) >= 3
             and not retry_needs_batch_selection(item["queue_id"], item["job_entry"])
@@ -955,15 +968,17 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     ]
     if blocked_source_cnt:
         lines.append(
-            f"<i>Source access/policy or unavailable: {blocked_source_cnt}. "
-            "Only retry these manually after resolving the source issue.</i>"
+            f"<i>Source access/policy blocked: {blocked_source_cnt}. "
+            "Snapshots kept; add an authorized public replacement or local file.</i>"
         )
+    if missing_source_cnt:
+        lines.append(f"<i>Unavailable source: {missing_source_cnt}. Restore the source before manual retry.</i>")
     if not jobs:
         lines.append("\n<i>No failed jobs recorded.</i>")
     else:
         shown = list(reversed(jobs[-10:]))
         budget = 3500 - (len(note) + 8 if note else 0)
-        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96 + (128 if blocked_source_cnt else 0)
+        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96 + (128 if blocked_source_cnt else 0) + (104 if missing_source_cnt else 0)
         entry_blocks: list[list[str]] = []
         for idx, item in enumerate(shown, 1):
             raw_name = str(item.get("name") or "unknown").strip() or "unknown"
@@ -973,12 +988,14 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             cat_icon = _FAIL_CAT_ICONS.get(cat, "⚠️")
             raw_ts = _format_failed_ts(item.get("timestamp"))
             entry = item.get("job_entry")
-            if retry_needs_batch_selection(item.get("queue_id"), entry):
+            if is_source_access_blocked(item):
+                retry_tag = "🔒 Source access blocked; record kept"
+            elif retry_needs_batch_selection(item.get("queue_id"), entry):
                 retry_tag = "⚠️ Re-add torrent to select files"
             elif item.get("queue_id") is None or not isinstance(entry, (list, tuple)) or len(entry) < 3:
                 retry_tag = "⚠️ No snapshot"
             elif cat == "AUTH_OR_POLICY":
-                retry_tag = "🔒 Check access/policy; snapshot kept"
+                retry_tag = "🔒 Check access/policy before manual retry"
             elif cat == "PERMANENT_SOURCE_GONE":
                 retry_tag = "⛔ Source unavailable; snapshot kept"
             elif is_trans:
@@ -1024,7 +1041,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             ui_button(f"🔁 Retry Transient ({retryable_trans})", data="fail_retry_trans", style="success")
         )
     if retryable_all > 0:
-        label = "🔁 Retry All (manual)" if blocked_source_cnt else "🔁 Retry All"
+        label = "🔁 Retry Eligible (manual)" if blocked_source_cnt else ("🔁 Retry All (manual)" if missing_source_cnt else "🔁 Retry All")
         retry_row.append(ui_button(label, data="fail_all", style="primary"))
     if retry_row:
         buttons.append(retry_row)

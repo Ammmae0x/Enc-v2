@@ -1310,3 +1310,95 @@ async def test_pending_newer_mirror_blocks_retirement_without_cancelling_mirror(
     finally:
         release.set()
         assert await db_utils.await_mongo_mirror_ack("failed_jobs", generation)
+
+
+# An access restriction is retained, including legacy rows with stale labels.
+@pytest.mark.parametrize("err_type", ["DOWNLOAD", "ERROR", "TRANSIENT_NET"])
+@pytest.mark.parametrize("summary", [
+    "Cookie, login, or password required — only public non-paywalled videos are supported.",
+    "RuntimeError: Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+    "Geo-blocked — this video is unavailable from the server's region.",
+    "Blocked by SSRF safety guard (private or invalid destination).",
+    "Authentication required (HTTP 401) — valid credentials or a public link are required.",
+    "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
+])
+def test_canonical_source_access_legacy_row_is_permanent_and_not_codec_retryable(err_type, summary):
+    item = _make_failed_snapshot((-100, 1701), "source.mkv", reason=summary, err_type=err_type,
+                                 recovery_category="transient_network", is_transient=True)
+    assert retry.is_source_access_blocked(item)
+    assert retry.failure_playbook(item)["recovery_category"] == "auth_or_policy"
+    assert retry._failed_record_is_transient(item, True) is False
+    assert media_tools._failed_item_category(item) == ("AUTH_OR_POLICY", False)
+    assert not retry.can_quick_codec_retry(item)
+    restored = retry._deserialize_failed_job_record(retry._serialize_failed_job_record(item))
+    assert restored["is_transient"] is False
+    assert retry.is_source_access_blocked(restored)
+
+
+@pytest.mark.parametrize("err_type,backend,uri,reason,blocked", [
+    ("DOWNLOAD", "yt-dlp", "https://example.test/file", "HTTP 403 Forbidden", True),
+    ("DOWNLOAD", "yt-dlp", "https://example.test/file", "HTTP 401 Unauthorized", True),
+    ("UPLOAD", "tg", None, "Telegram upload HTTP 403 Forbidden", False),
+    ("DOWNLOAD", "tg", "https://t.me/example/1", "Telegram download HTTP 403 Forbidden", False),
+    ("DOWNLOAD", "yt-dlp", "https://", "HTTP 403 Forbidden", False),
+    ("DOWNLOAD", "yt-dlp", "https://example.test/file", "Download timed out https://example.test/403", False),
+])
+def test_generic_http_status_requires_nontelegram_download_source_proof(err_type, backend, uri, reason, blocked):
+    item = _make_failed_snapshot((-100, 1702), "source.mkv", reason=reason, err_type=err_type,
+                                 backend=backend, uri=uri)
+    assert retry.is_source_access_blocked(item) is blocked
+
+
+@pytest.mark.asyncio
+async def test_manual_and_batch_retry_retain_auth_snapshots_and_other_manual_retry_works(
+    isolated_durability_state, monkeypatch
+):
+    from bot.utils.ui_utils import get_button_data_str
+
+    auth = _make_failed_snapshot((-100, 1703), "blocked.mkv",
+                                 reason="Cookie, login, or password required — only public non-paywalled videos are supported.",
+                                 err_type="ERROR", recovery_category="transient_network",
+                                 uri="https://example.test/blocked")
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "database", None)
+    monkeypatch.setattr(media_tools, "save2db", save)
+    _bot.failed_jobs[:] = [auth]
+    msg, buttons = media_tools._build_failed_view()
+    assert "permanent: <code>1</code>" in msg and "Source access blocked; record kept" in msg
+    assert "Retryable" not in msg
+    assert "fail_all" not in [get_button_data_str(button) for row in buttons for button in row]
+    assert (await media_tools._requeue_failed_jobs()) == (0, 0, 1)
+    assert (await media_tools._requeue_failed_jobs(batch_ids={auth["queue_id"]})) == (0, 0, 1)
+    assert (await media_tools._requeue_failed_jobs(only_transient=True)) == (0, 0, 0)
+    assert _bot.failed_jobs == [auth] and not _bot.queue
+    save.assert_not_awaited()
+
+    other = _make_failed_snapshot((-100, 1704), "codec.mkv", reason="Unknown encoder",
+                                  err_type="ENCODER_ERROR", category="CODEC_CONFIG",
+                                  is_transient=False, recovery_category="ffmpeg_stream_compat")
+    _bot.failed_jobs.append(other)
+    assert (await media_tools._requeue_failed_jobs()) == (1, 0, 1)
+    assert _bot.failed_jobs == [auth]
+    assert set(_bot.queue) == {other["queue_id"]}
+    save.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_quarantine_replay_preserves_source_access_blocked_hold(isolated_durability_state, monkeypatch):
+    import copy
+
+    item = _make_failed_snapshot((-100, 1705), "blocked.mkv",
+                                 reason="Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+                                 err_type="TRANSIENT_NET", recovery_category="transient_network",
+                                 uri="https://example.test/blocked")
+    token = quarantine_utils.key(item["queue_id"])
+    row = {"held": True, "count": 2, "record": retry._serialize_failed_job_record(item)}
+    _bot.quarantine[token] = row
+    saved = copy.deepcopy(_bot.quarantine)
+    write = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", write)
+    msg = await quarantine_utils.command(["replay", "all"])
+    assert "Skipped 1 source-access blocked job" in msg
+    assert _bot.quarantine == saved and token in quarantine_utils.held_rows()
+    assert not _bot.queue and not _bot.queue_meta
+    write.assert_not_awaited()

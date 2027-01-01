@@ -281,6 +281,7 @@ async def _command_locked(tokens):
     from bot.utils.queue_utils import QueueSnapshot
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.workers.auto.transcode import _deserialize_failed_job_record
+    from bot.workers.auto.transcode_retry import is_source_access_blocked
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
         sync_active_queue_uids,
@@ -349,9 +350,13 @@ async def _command_locked(tokens):
         return f"Cleared {len(selected)} quarantined jobs."
     queued = []
     skipped_batch = 0
+    skipped_access = 0
     before = QueueSnapshot()
     for token, row in selected.items():
         item = _deserialize_failed_job_record(row["record"])
+        if is_source_access_blocked(item):
+            skipped_access += 1
+            continue
         qid = item["queue_id"]
         if not item["job_entry"]:
             continue
@@ -394,9 +399,11 @@ async def _command_locked(tokens):
                 raise RuntimeError("Could not persist replay rollback")
             raise
         sync_active_queue_uids()
-    if skipped_batch and not queued:
+    if skipped_batch and not queued and not skipped_access:
         return f"Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
     msg = f"Requeued {len(queued)} quarantined jobs."
     if skipped_batch:
         msg += f" Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
+    if skipped_access:
+        msg += f" Skipped {skipped_access} source-access blocked job(s); records retained. Add an authorized public replacement or local file."
     return msg

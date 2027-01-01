@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="445" viewBox="0 0 900 445">
+ <rect width="900" height="445" rx="18" fill="#0f172a"/>
+ <g font-family="system-ui, sans-serif" fill="#f1f5f9">
+  <text x="36" y="44" font-size="25" font-weight="700">Original-display 900p retention: executable proof</text>
+  <text x="36" y="72" font-size="14" fill="#adbed4">Full local runner • 120 frames each • x265 Q28 / 720p vs AV1 P4 Q43.75 / 900p</text>
+  <rect x="36" y="96" width="828" height="133" rx="12" fill="#1e293b"/>
+  <text x="56" y="124" font-size="18" font-weight="650">C • neutral pan / 16 s</text>
+  <text x="56" y="156" font-size="14">x265 720p</text><rect x="234" y="142" width="390" height="17" rx="5" fill="#64748b"/>
+  <text x="639" y="156" font-size="14">485,559 B</text>
+  <text x="56" y="184" font-size="14">AV1 900p</text><rect x="234" y="170" width="294.43" height="17" rx="5" fill="#34d399"/>
+  <text x="639" y="184" font-size="14">366,577 B</text>
+  <text x="56" y="213" font-size="14" fill="#86efac">−24.50% bytes · +5.59 / +4.15 VMAF · 0 weak frames · all local gates passed</text>
+  <rect x="36" y="243" width="828" height="133" rx="12" fill="#1e293b"/>
+  <text x="56" y="271" font-size="18" font-weight="650">B • independent BT.709 / 24 s</text>
+  <text x="56" y="303" font-size="14">x265 720p</text><rect x="234" y="289" width="390" height="17" rx="5" fill="#64748b"/>
+  <text x="639" y="303" font-size="14">789,657 B</text>
+  <text x="56" y="331" font-size="14">AV1 900p</text><rect x="234" y="317" width="351.09" height="17" rx="5" fill="#34d399"/>
+  <text x="639" y="331" font-size="14">710,874 B</text>
+  <text x="56" y="360" font-size="14" fill="#86efac">−9.98% bytes · +7.67 / +5.61 VMAF · 0 weak frames · all local gates passed</text>
+  <text x="36" y="405" font-size="13" fill="#adbed4">Subprocess wall time: C 102.655s; B 146.706s. Exact prior reports and encoded bytes reproduced.</text>
+  <text x="36" y="425" font-size="12" fill="#adbed4">Source-specific controlled evidence, not Railway memory usage or automatic activation.</text>
+ </g>
+</svg>

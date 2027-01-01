@@ -1,0 +1,141 @@
+"""Report-only retention window orchestrates guarded tools and strict decisions."""
+import asyncio
+from contextlib import asynccontextmanager
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+
+import pytest
+
+from bot.utils import av1_resolution_preview as preview
+
+
+def _profile(shape, codec, fmt):
+    w, h = shape
+    stream = dict(width=w, height=h, codec_name=codec, pix_fmt=fmt,
+                  sample_aspect_ratio="1:1", color_space="bt709")
+    return dict(width=w, height=h, vcodec=codec, pix_fmt=fmt, video_streams=[stream])
+
+
+def _stats(candidate, secondary):
+    w, h = (1600, 900) if candidate else (1280, 720)
+    key = (f"cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_{h}_encw_{w}" if secondary
+           else f"cambi_encbd_10_ench_{h}_encw_{w}")
+    frames = []
+    for i in range(120):
+        m = dict(vmaf=88 if candidate else 86, float_ssim=.99, psnr_y=35, psnr_cb=34, psnr_cr=33)
+        m[key] = .2 if candidate else .3
+        if not secondary:
+            m.update(cambi_source=.1, cambi_full_reference=.1 if candidate else .2)
+        frames.append(dict(frameNum=i, metrics=m))
+    return {"frames": frames}
+
+
+def _fake_tools(monkeypatch, tmp_path, *, failure=None):
+    from bot.utils import av1_adaptive_preview as adaptive
+    calls = []
+    prepared = []
+    pts = tuple(Decimal(round(i * 1000 / 30)) / 1000 for i in range(120))
+    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(120))
+
+    @asynccontextmanager
+    async def context(source, work_dir, start, *, runner):
+        assert start == 16
+        with tempfile.TemporaryDirectory(dir=tmp_path) as td:
+            stage = Path(td) / "stage.mkv"
+            stage.write_bytes(b"stage")
+            yield dict(stage=stage, stage_bytes=5, original_profile=_profile((1920, 1080), "h264", "yuv420p"),
+                       stage_profile=_profile((1920, 1080), "ffv1", "yuv420p"),
+                       source_pts=pts, stage_pts=pts, source_frame_hashes=hashes, stage_frame_hashes=hashes)
+
+    async def prepare(argv):
+        prepared.append(argv)
+        if failure == "admission":
+            raise RuntimeError("headroom")
+        return argv, 800 * 1024**2
+
+    async def tool(argv, runner, **kwargs):
+        calls.append((argv, kwargs))
+        if "libx265" in argv:
+            Path(argv[-1]).write_bytes(b"a" * 100)
+        elif "libsvtav1" in argv:
+            Path(argv[-1]).write_bytes(b"b" * (101 if failure == "size" else 95))
+        else:
+            graph = argv[argv.index("-filter_complex") + 1]
+            candidate = "candidate-retention" in graph
+            secondary = "retention-vmaf1" in graph
+            name = preview.retention_stats_name(candidate=candidate, secondary=secondary)
+            data = _stats(candidate, secondary)
+            if failure == "weak_frame" and candidate:
+                data["frames"][10]["metrics"]["vmaf"] = 80
+            if failure == "truncated_stats":
+                data["frames"].pop()
+            path = Path(kwargs["cwd"]) / name
+            path.write_text(json.dumps(data))
+            if failure == "mutated_output":
+                (Path(kwargs["cwd"]) / "reference.mkv").write_bytes(b"changed")
+        return "", .5
+
+    async def sample(path, runner, fps):
+        candidate = path.name == "candidate.mkv"
+        p = _profile((1600, 900) if candidate else (1280, 720),
+                     "av1" if candidate else "hevc", "yuv420p10le")
+        if candidate and failure == "profile":
+            p["width"] = 1280
+        if candidate and failure == "color":
+            p["video_streams"][0]["color_space"] = "smpte170m"
+        return p, pts[:-1] if candidate and failure == "cadence" else pts
+
+    monkeypatch.setattr(preview, "verified_retention_stage", context)
+    monkeypatch.setattr(adaptive, "_run_bounded", tool)
+    monkeypatch.setattr(adaptive, "_sample_witness", sample)
+    monkeypatch.setitem(sys.modules, "bot.utils.sample_utils", SimpleNamespace(run_subprocess_exec=None))
+    monkeypatch.setitem(sys.modules, "bot.utils.av1_probe_admission",
+                        SimpleNamespace(prepare_av1_optional_probe=prepare))
+    return calls, prepared
+
+
+@pytest.mark.parametrize("candidate", [False, True])
+def test_exact_measured_bounded_encode_parameters(candidate):
+    argv = preview.retention_encode_argv("stage.mkv", "output.mkv", candidate=candidate)
+    assert "-n" in argv and "-y" not in argv and "-an" in argv
+    assert argv[argv.index("-fs") + 1] == str(32 * 1024**2)
+    assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+    assert argv[argv.index("-fps_mode") + 1] == "passthrough"
+    if candidate:
+        assert "scale=1600:900:flags=lanczos" in argv
+        assert "crf=43.75" in argv[argv.index("-svtav1-params") + 1]
+        assert "luminance-qp-bias=10" in argv[argv.index("-svtav1-params") + 1]
+    else:
+        assert argv[argv.index("-crf") + 1] == "28"
+        assert "rc-lookahead=12" in argv[argv.index("-x265-params") + 1]
+
+
+@pytest.mark.parametrize(("failure", "status"), [(None, "full_sample_passed"),
+                                                ("weak_frame", "rejected"), ("size", "rejected")])
+def test_runner_decision_never_selects_codec(monkeypatch, tmp_path, failure, status):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path, failure=failure)
+    result = asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16))
+    assert result["status"] == status and result["report_only"] is True
+    assert result["sample_seconds"] == 4
+    assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
+    assert len(prepared) == 1
+    assert not any(kw.get("strict_stderr", False) for _, kw in calls[:2])
+    assert all(kw.get("strict_stderr", False) for _, kw in calls[2:])
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["admission", "profile", "cadence", "color", "truncated_stats", "mutated_output"])
+def test_runner_fails_closed_and_cleans_up(monkeypatch, tmp_path, failure):
+    calls, _ = _fake_tools(monkeypatch, tmp_path, failure=failure)
+    with pytest.raises((RuntimeError, ValueError)):
+        asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16))
+    if failure == "admission":
+        assert len(calls) == 1
+    if failure in ("profile", "cadence", "color"):
+        assert len(calls) == 2
+    assert not list(tmp_path.iterdir())

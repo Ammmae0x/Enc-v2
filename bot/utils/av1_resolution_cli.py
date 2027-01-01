@@ -91,6 +91,74 @@ async def require_retention_preview_headroom():
         raise ProbeHeadroomError("Insufficient retention preview headroom") from exc
 
 
+def _retention_gate_summary(report, frames, ref, cand):
+    """Do not render a PASS from contradictory or incomplete gate evidence."""
+    from bot.utils.av1_full_scout import FULL_METRICS, SECONDARY_VMAF_MODEL
+
+    def count(value, maximum):
+        if type(value) is not int or not 0 <= value <= maximum:
+            raise ValueError("Unqualified retention gate count")
+        return value
+
+    def windows(values):
+        if (not isinstance(values, list) or any(type(i) is not int or not 0 <= i < 4 for i in values)
+                or len(values) != len(set(values))):
+            raise ValueError("Unqualified retention window indices")
+        return len(values)
+
+    weak0 = count(report.get("weak_frames"), frames)
+    secondary = report.get("secondary_vmaf")
+    if not isinstance(secondary, dict) or secondary.get("model") != SECONDARY_VMAF_MODEL:
+        raise ValueError("Unqualified secondary VMAF evidence")
+    weak1 = count(secondary.get("weak_frames"), frames)
+    metrics = FULL_METRICS + ("vmaf_v1",)
+    counts = report.get("negative_second_windows")
+    indices = report.get("negative_window_indices")
+    if (not isinstance(counts, dict) or not isinstance(indices, dict)
+            or set(counts) != set(metrics) or set(indices) != set(metrics)):
+        raise ValueError("Incomplete retention local metric evidence")
+    for key in metrics:
+        if count(counts[key], 4) != windows(indices[key]):
+            raise ValueError("Mismatched retention metric-window evidence")
+    negative = sum(counts.values())
+    banding = report.get("banding")
+    if not isinstance(banding, dict):
+        raise ValueError("Incomplete retention full-reference banding evidence")
+    band_ok = windows(banding.get("positive_window_indices")) == 0
+    if banding.get("status") != ("passed" if band_ok else "rejected"):
+        raise ValueError("Mismatched retention banding gate")
+    for key in ("mean_delta", "worst_second_delta"):
+        value = banding.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("Unqualified retention banding delta")
+        # Positive rounded output cannot contradict an exact non-positive gate.
+        if band_ok and value > 0:
+            raise ValueError("Mismatched retention banding delta")
+    fidelity_ok = weak0 == weak1 == negative == 0
+    quality_ok = fidelity_ok and band_ok
+    size_ok = cand <= ref
+    passed = "full_sample_passed"
+    rejected = "rejected"
+    if (report.get("five_metric_status") != (passed if fidelity_ok else rejected)
+            or report.get("quality_status") != (passed if quality_ok else rejected)
+            or report.get("size_status") != ("passed" if size_ok else rejected)
+            or report.get("status") != (passed if quality_ok and size_ok else rejected)):
+        raise ValueError("Mismatched retention quality/size gate status")
+    labels = {
+        "vmaf": "VMAF v0", "vmaf_v1": "VMAF v1", "float_ssim": "SSIM",
+        "psnr_y": "PSNR-Y", "psnr_cb": "PSNR-Cb", "psnr_cr": "PSNR-Cr",
+    }
+    reasons = []
+    if weak0 or weak1:
+        reasons.append("weak frames")
+    reasons.extend(labels[k] for k in metrics if counts[k])
+    if not band_ok:
+        reasons.append("FR CAMBI")
+    if not size_ok:
+        reasons.append("size")
+    return weak0, weak1, negative, band_ok, reasons
+
+
 def format_retention_report(report):
     if report.get("report_only") is not True:
         raise ValueError("Unqualified retention report")
@@ -120,6 +188,7 @@ def format_retention_report(report):
     delta = report["mean_delta"]
     if any(type(delta[k]) not in (float, int) or not math.isfinite(delta[k]) for k in ("vmaf", "vmaf_v1")):
         raise ValueError("Invalid retention quality measures")
+    weak0, weak1, negative, band_ok, reasons = _retention_gate_summary(report, 4 * fps, ref, cand)
     offset = report["sample_offset"]
     if type(offset) is not int or not 0 <= offset <= 604800:
         raise ValueError("Invalid retention sample offset")
@@ -132,9 +201,10 @@ def format_retention_report(report):
         f"AV1 P4 Q{crf} 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
         f"VMAF workers: {metric_workers}",
         f"Mean VMAF delta: {delta['vmaf']:+.2f} / {delta['vmaf_v1']:+.2f}",
-        f"Weak frames (v0/v1): {int(report['weak_frames'])}/{int(report['secondary_vmaf']['weak_frames'])}",
-        f"Negative metric-window cells: {sum(int(x) for x in report['negative_second_windows'].values())}",
-        f"Full-reference banding: {'pass' if report['banding']['status'] == 'passed' else 'reject'}",
+        f"Weak frames (v0/v1): {weak0}/{weak1}",
+        f"Negative metric-window cells: {negative}",
+        f"Full-reference banding: {'pass' if band_ok else 'reject'}",
+        *([f"Rejected gates: {', '.join(reasons)}"] if reasons else []),
         f"Encode time: {report['reference_encode_seconds']:.2f}s / {report['candidate_encode_seconds']:.2f}s",
         f"<b>{status}</b>",
         "Four-second evidence only; not full-video qualification. Active encoder and preset unchanged.",

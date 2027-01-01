@@ -592,7 +592,9 @@ async def _run_bounded(argv, runner, *, floor=512, timeout=30.0, max_stdout=4096
     return stdout, max(.001, time.monotonic() - start)
 
 
-async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset=None):
+async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset=None, allow_retention_25=False):
+    if type(allow_retention_25) is not bool or (allow_retention_25 and (fps != 25 or window_offset is None or cadence_rate is not None)):
+        raise RuntimeError("Unqualified direct retention witness")
     rate = sample_cadence(fps, cadence_rate)
     if rate is None:
         raise RuntimeError("Adaptive AV1 preview sample cadence is unsupported")
@@ -602,7 +604,7 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         "-select_streams", "V:0",
     ]
     if window_offset is not None:
-        if type(window_offset) is not int or window_offset < 0 or fps not in (24, 30) or cadence_rate is not None:
+        if type(window_offset) is not int or window_offset < 0 or (fps not in (24, 30) and not allow_retention_25) or cadence_rate is not None:
             raise RuntimeError("Unqualified direct AV1 witness")
         argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
     argv.extend(["-show_frames", "-show_streams", "-show_entries",

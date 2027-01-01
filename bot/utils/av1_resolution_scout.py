@@ -18,11 +18,11 @@ from bot.utils.av1_shared_scout import (
     _profile_stream_consistent, quality_first_display_color_qualified,
 )
 
+from bot.utils.av1_resolution_stage import DEFAULT_RETENTION_FPS, retention_fps
+
 _DISPLAY = (1920, 1080)
 _REFERENCE = (1280, 720)
 _CANDIDATE = (1600, 900)
-_FPS = 30
-_FRAMES = 4 * _FPS
 
 
 def retention_stats_name(*, candidate=False, secondary=False):
@@ -65,12 +65,13 @@ def retention_vmaf_argv(source, encoded, *, candidate=False, secondary=False, me
     ]
 
 
-def _raw_frames(text):
+def _raw_frames(text, *, fps=DEFAULT_RETENTION_FPS):
+    frames_expected = 4 * retention_fps(fps)
     if not isinstance(text, str) or len(text) > MAX_FULL_STATS_BYTES:
         raise ValueError("Unqualified resolution proof stats")
     payload = json.loads(text, object_pairs_hook=_unique_stats_object)
     frames = payload.get("frames") if isinstance(payload, dict) else None
-    if not isinstance(frames, list) or len(frames) != _FRAMES:
+    if not isinstance(frames, list) or len(frames) != frames_expected:
         raise ValueError("Incomplete resolution proof")
     for i, frame in enumerate(frames):
         if (not isinstance(frame, dict) or type(frame.get("frameNum")) is not int
@@ -83,10 +84,10 @@ def _finite_metric(value):
     return type(value) in (int, float) and abs(value) <= 1_000_000 and math.isfinite(value)
 
 
-def _merge_models(primary_text, secondary_text, *, candidate):
+def _merge_models(primary_text, secondary_text, *, candidate, fps=DEFAULT_RETENTION_FPS):
     """Normalize explicit CAMBI geometry and retain exact per-frame model proof."""
-    primary = _raw_frames(primary_text)
-    secondary = _raw_frames(secondary_text)
+    primary = _raw_frames(primary_text, fps=fps)
+    secondary = _raw_frames(secondary_text, fps=fps)
     w, h = _CANDIDATE if candidate else _REFERENCE
     primary_key = f"cambi_encbd_10_ench_{h}_encw_{w}"
     secondary_key = f"cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_{h}_encw_{w}"
@@ -126,25 +127,27 @@ def _exact_profile(profile, shape, codec, fmt):
     )
 
 
-def _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts):
+def _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, *, fps=DEFAULT_RETENTION_FPS):
     # _sample_witness returns Decimal normalized decoded PTS. Require both
-    # output timelines to be exactly equal and the intended integer 30fps.
-    if any(type(points) not in (list, tuple) or len(points) != _FRAMES
+    # output timelines to be exactly equal and the intended integer cadence.
+    frames_expected = 4 * retention_fps(fps)
+    if any(type(points) not in (list, tuple) or len(points) != frames_expected
            or any(type(p) is not Decimal or not p.is_finite() for p in points)
            for points in (source_pts, stage_pts, reference_pts, candidate_pts)):
         return False
     if not tuple(source_pts) == tuple(stage_pts) == tuple(reference_pts) == tuple(candidate_pts):
         return False
     return (source_pts[0] == 0 and all(a < b for a, b in zip(source_pts, source_pts[1:]))
-            and all(abs(p - Decimal(i) / _FPS) <= Decimal(".001")
+            and all(abs(p - Decimal(i) / fps) <= Decimal(".001")
                     for i, p in enumerate(source_pts)))
 
 
 _SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 
 
-def _exact_stage_pixels(source_hashes, stage_hashes):
-    if any(type(hashes) not in (list, tuple) or len(hashes) != _FRAMES
+def _exact_stage_pixels(source_hashes, stage_hashes, *, fps=DEFAULT_RETENTION_FPS):
+    frames_expected = 4 * retention_fps(fps)
+    if any(type(hashes) not in (list, tuple) or len(hashes) != frames_expected
            or any(type(h) is not str or not _SHA256.fullmatch(h) for h in hashes)
            for hashes in (source_hashes, stage_hashes)):
         return False
@@ -155,7 +158,8 @@ def retention_decision(reference_primary, reference_secondary,
                        candidate_primary, candidate_secondary, *,
                        original_profile, stage_profile, reference_profile, candidate_profile,
                        source_pts, stage_pts, reference_pts, candidate_pts,
-                       source_frame_hashes, stage_frame_hashes, reference_bytes, candidate_bytes):
+                       source_frame_hashes, stage_frame_hashes, reference_bytes, candidate_bytes,
+                       fps=DEFAULT_RETENTION_FPS):
     """Report strict quality/size for this alignment only; never select a codec."""
     witnessed = (
         _exact_profile(original_profile, _DISPLAY, "h264", "yuv420p")
@@ -164,16 +168,16 @@ def retention_decision(reference_primary, reference_secondary,
         and _exact_profile(candidate_profile, _CANDIDATE, "av1", "yuv420p10le")
         and quality_first_display_color_qualified(
             original_profile, stage_profile, reference_profile, candidate_profile)
-        and _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts)
-        and _exact_stage_pixels(source_frame_hashes, stage_frame_hashes)
+        and _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, fps=fps)
+        and _exact_stage_pixels(source_frame_hashes, stage_frame_hashes, fps=fps)
     )
     if not witnessed:
         raise ValueError("Unqualified resolution proof witness")
     if any(type(v) is not int or v <= 0 for v in (reference_bytes, candidate_bytes)):
         raise ValueError("Unqualified resolution proof bytes")
-    a = _merge_models(reference_primary, reference_secondary, candidate=False)
-    b = _merge_models(candidate_primary, candidate_secondary, candidate=True)
-    report = full_scout_decision(a, b, _FPS, banding=True, dual_model=True)
+    a = _merge_models(reference_primary, reference_secondary, candidate=False, fps=fps)
+    b = _merge_models(candidate_primary, candidate_secondary, candidate=True, fps=fps)
+    report = full_scout_decision(a, b, fps, banding=True, dual_model=True)
     report["display_shape"] = list(_DISPLAY)
     report["reference_shape"] = list(_REFERENCE)
     report["candidate_shape"] = list(_CANDIDATE)

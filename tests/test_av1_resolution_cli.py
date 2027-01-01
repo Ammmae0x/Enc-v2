@@ -22,7 +22,7 @@ from bot.utils.probe_memory import ProbeHeadroomError
     ("--offset 16 --metric-workers 1 --candidate q40", 16, [], "q40", 1),
 ])
 def test_explicit_offset_parser(args, offset, pos, profile, workers):
-    assert cli.parse_retention_options(args) == (offset, pos, profile, workers)
+    assert cli.parse_retention_options(args) == (offset, pos, profile, workers, 30, "q28-la12")
 
 
 @pytest.mark.parametrize("args", ["", "16", "--offset", "--offset -1", "--offset 604801",
@@ -56,9 +56,12 @@ def test_preflight_uses_fresh_raw_small_cgroup_headroom(monkeypatch, available, 
     assert requests == [{"require_explicit_limit": True, "cache_ttl_s": 0.0}]
 
 
-def _report(status="full_sample_passed", profile="q43.75", workers=2):
+def _report(status="full_sample_passed", profile="q43.75", workers=2, fps=30, reference="q28-la12"):
+    crf, lookahead, filters = preview.retention_reference_settings(reference)
     return dict(report_only=True, status=status, candidate_profile=profile,
-                candidate_crf=profile[1:], metric_workers=workers,
+                candidate_crf=profile[1:], metric_workers=workers, fps=fps, sample_seconds=4, sample_frames=4 * fps,
+                reference_profile=reference, reference_crf=crf, reference_lookahead=lookahead,
+                reference_filter_threads=filters,
                 reference_bytes=485559, candidate_bytes=366577,
                 sample_offset=16, mean_delta={"vmaf": 5.59374725, "vmaf_v1": 4.15478629},
                 weak_frames=0, secondary_vmaf={"weak_frames": 0},
@@ -103,7 +106,7 @@ def test_command_runs_only_the_explicit_report_with_cleanup(monkeypatch):
     assert fac._acquire_media_source.await_args.args[1] == ["local.mkv"]
     runner.assert_awaited_once()
     assert runner.await_args.args[0] == "input.mkv" and runner.await_args.args[2] == 16
-    assert runner.await_args.kwargs == {"candidate_profile": "q43.75", "metric_workers": 2}
+    assert runner.await_args.kwargs == {"candidate_profile": "q43.75", "metric_workers": 2, "fps": 30, "reference_profile": "q28-la12"}
     assert "PASS:" in fac.edit_message.await_args.args[1]
     assert fac.edit_message.await_args.kwargs["buttons"] == [[("❌ Close", "crfd")]]
     dl.clean_download.assert_awaited_once()
@@ -184,7 +187,7 @@ def test_explicit_quality_and_low_memory_report_only(monkeypatch, matching):
     runner = AsyncMock(return_value=report)
     monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
     asyncio.run(cli.run_retention_command(object(), "--offset 16 --candidate q40 --metric-workers 1", None, fac))
-    assert runner.await_args.kwargs == {"candidate_profile": "q40", "metric_workers": 1}
+    assert runner.await_args.kwargs == {"candidate_profile": "q40", "metric_workers": 1, "fps": 30, "reference_profile": "q28-la12"}
     text = fac.edit_message.await_args.args[1]
     if matching:
         assert "Q40" in text and "VMAF workers: 1" in text and "PASS:" in text
@@ -192,3 +195,34 @@ def test_explicit_quality_and_low_memory_report_only(monkeypatch, matching):
         assert "unavailable" in text and "PASS:" not in text
     dl.clean_download.assert_awaited_once()
     fac.async_rmtree.assert_awaited_once()
+
+
+def test_explicit_25fps_reference_parser_and_report():
+    assert cli.parse_retention_options("--offset 4 --fps 25 --reference q26-la14 --candidate q40") == (
+        4, [], "q40", 2, 25, "q26-la14")
+    text = cli.format_retention_report(_report(fps=25, reference="q26-la14"))
+    assert "100 frames" in text and "25fps" in text and "Q26/LA14" in text
+
+
+@pytest.mark.parametrize("args", ["--offset 4 --fps 24", "--offset 4 --fps 25.0",
+    "--offset 4 --fps 25 --fps 30", "--offset 4 --reference current",
+    "--offset 4 --reference q26-la14 --reference q28-la12", "--offset 4 --fps"])
+def test_invalid_explicit_cadence_or_reference(args):
+    with pytest.raises(ValueError):
+        cli.parse_retention_options(args)
+
+
+@pytest.mark.parametrize("field,value", [("fps", 30), ("reference_profile", "q28-la12"),
+    ("sample_frames", 120), ("reference_crf", "28"), ("reference_lookahead", 12),
+    ("reference_filter_threads", 1), ("sample_offset", 4)])
+def test_explicit_25fps_report_rejects_wrong_identity(monkeypatch, field, value):
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock())
+    report = _report(fps=25, reference="q26-la14")
+    report[field] = value
+    runner = AsyncMock(return_value=report)
+    monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
+    asyncio.run(cli.run_retention_command(object(), "--offset 16 --fps 25 --reference q26-la14", None, fac))
+    assert runner.await_args.kwargs["fps"] == 25 and runner.await_args.kwargs["reference_profile"] == "q26-la14"
+    assert "PASS:" not in fac.edit_message.await_args.args[1]
+    dl.clean_download.assert_awaited_once()

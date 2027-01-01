@@ -15,17 +15,17 @@ from bot.utils.av1_resolution_stage import (
 )
 
 
-def _witness(*, frames=120, origin=0, changed=None):
+def _witness(*, frames=120, origin=0, changed=None, fps=30):
     headers = ["#format: frame checksums", "#version: 2", "#hash: SHA256",
                "#tb 0: 1/1000", "#media_type 0: video", "#codec_id 0: rawvideo",
                "#dimensions 0: 1920x1080", "#sar 0: 1/1"]
     rows = []
     for i in range(frames):
-        pts = origin + round(i * 1000 / 30)
+        pts = origin + round(i * 1000 / fps)
         h = hashlib.sha256(str(i).encode()).hexdigest()
         if i == changed:
             h = "a" * 64
-        rows.append(f"0, {pts}, {pts}, 33, 3110400, {h}")
+        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, 3110400, {h}")
     return "\n".join(headers + rows) + "\n"
 
 
@@ -114,7 +114,7 @@ def test_bounded_reader(tmp_path):
         read_retention_hash(path)
 
 
-def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None):
+def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30):
     import asyncio
     from decimal import Decimal
     from pathlib import Path
@@ -127,10 +127,12 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None):
     source.write_bytes(b"neutral")
     requests = []
     sem = asyncio.Semaphore(1)
-    cursor = tuple(Decimal(round(i * 1000 / 30)) / 1000 for i in range(120))
+    cursor = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
 
-    async def sample(path, runner, fps, *, window_offset=None):
+    async def sample(path, runner, witness_fps, *, window_offset=None, allow_retention_25=False):
         actual = path == source
+        assert witness_fps == fps
+        assert allow_retention_25 is (actual and fps == 25)
         stream = {"width": 1920, "height": 1080, "codec_name": "h264" if actual else "ffv1",
                   "pix_fmt": "yuv420p", "sample_aspect_ratio": "1:1", "color_space": "bt709"}
         if fail == "color" and not actual:
@@ -154,7 +156,8 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None):
             if fail == "source_changed":
                 source.write_bytes(b"changed")
         elif "framehash" in argv:
-            out.write_text(_witness(changed=3 if fail == "pixels" and out.name == "stage.sha" else None))
+            out.write_text(_witness(frames=4 * fps, fps=fps,
+                                    changed=3 if fail == "pixels" and out.name == "stage.sha" else None))
         return "", .01
 
     monkeypatch.setattr(adaptive, "_sample_witness", sample)
@@ -246,3 +249,74 @@ def test_retention_stage_cancellation_keeps_cleanup_and_releases_slot(monkeypatc
 
     asyncio.run(check())
     assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("fps", [True, 24, 60, 25.0, "25", None])
+def test_explicit_retention_fps_rejects_unknown(fps):
+    with pytest.raises(ValueError):
+        retention_stage_argv("source.mkv", "stage.mkv", 4, fps=fps)
+    with pytest.raises(ValueError):
+        parse_retention_framehash(_witness(), fps=fps)
+
+
+def test_25fps_exact_stage_and_independent_hash_witness(monkeypatch, tmp_path):
+    import asyncio
+    from bot.utils.av1_resolution_stage import verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fps=25)
+
+    async def check():
+        async with verified_retention_stage(source, tmp_path, 4, fps=25) as proof:
+            assert len(proof["source_frame_hashes"]) == 100
+            assert proof["source_pts"][1] == Fraction(1, 25)
+            assert sem.locked()
+            stage = proof["stage"]
+        assert not sem.locked() and not stage.exists()
+
+    asyncio.run(check())
+    argv = calls[0][0]
+    assert argv[argv.index("-frames:v") + 1] == "100"
+    assert argv[argv.index("-ss") + 1] == "4"
+    assert all(kw["floor"] == 768 for _, kw in calls)
+    assert "-frames:v" not in calls[1][0] and "-frames:v" not in calls[2][0]
+
+
+@pytest.mark.parametrize("frames", [99, 101, 120])
+def test_25fps_short_or_extra_witness_rejected(frames):
+    with pytest.raises(ValueError):
+        parse_retention_framehash(_witness(frames=frames, fps=25), fps=25)
+
+
+def test_25fps_does_not_accept_30fps_cadence():
+    with pytest.raises(ValueError):
+        parse_retention_framehash(_witness(frames=100, fps=30), fps=25)
+    with pytest.raises(ValueError):
+        parse_retention_framehash(_witness(frames=100, fps=25))
+
+
+def test_25fps_direct_probe_opt_in_only_and_exact_nonzero_origin(monkeypatch):
+    import asyncio
+    import json
+    from bot.utils import av1_adaptive_preview as adaptive
+
+    calls = []
+    response = {"streams": [{"width": 1920, "height": 1080, "codec_name": "h264", "pix_fmt": "yuv420p"}],
+                "frames": [{"best_effort_timestamp_time": str(i / 25)} for i in range(150)]}
+
+    async def bounded(argv, runner, **kw):
+        calls.append((argv, kw))
+        return json.dumps(response), .01
+
+    monkeypatch.setattr(adaptive, "_run_bounded", bounded)
+    with pytest.raises(RuntimeError, match="Unqualified direct AV1 witness"):
+        asyncio.run(adaptive._sample_witness("source.mkv", None, 25, window_offset=1))
+    assert not calls
+    _, pts = asyncio.run(adaptive._sample_witness("source.mkv", None, 25, window_offset=1,
+                                                 allow_retention_25=True))
+    assert len(pts) == 100 and pts[1] == Fraction(1, 25)
+    assert calls[-1][0][calls[-1][0].index("-read_intervals") + 1] == "1%6"
+    # A missing first frame must be rejected instead of renormalizing the wrong sample.
+    response["frames"].pop(25)
+    with pytest.raises(RuntimeError, match="witness failed"):
+        asyncio.run(adaptive._sample_witness("source.mkv", None, 25, window_offset=1,
+                                            allow_retention_25=True))

@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [local path]` (or reply to a video)."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25] [--reference q26-la14] [local path]` (or reply to a video)."
 
 
 def parse_retention_options(args):
@@ -21,13 +21,19 @@ def parse_retention_options(args):
     offset = int(raw)
     if not 0 <= offset <= 604800:
         raise ValueError("Invalid retention offset")
-    from bot.utils.av1_resolution_preview import DEFAULT_RETENTION_PROFILE, retention_candidate_crf
+    from bot.utils.av1_resolution_preview import (
+        DEFAULT_RETENTION_PROFILE, DEFAULT_RETENTION_REFERENCE, retention_candidate_crf,
+        retention_reference_settings,
+    )
+    from bot.utils.av1_resolution_stage import DEFAULT_RETENTION_FPS
 
     remaining = tokens[2:]
     candidate_profile = DEFAULT_RETENTION_PROFILE
     metric_workers = 2
+    fps = DEFAULT_RETENTION_FPS
+    reference_profile = DEFAULT_RETENTION_REFERENCE
     seen = set()
-    while remaining and remaining[0] in ("--candidate", "--metric-workers"):
+    while remaining and remaining[0] in ("--candidate", "--metric-workers", "--fps", "--reference"):
         flag = remaining[0]
         if flag in seen or len(remaining) < 2:
             raise ValueError("Duplicate or incomplete retention option")
@@ -37,15 +43,22 @@ def parse_retention_options(args):
         if flag == "--candidate":
             retention_candidate_crf(value)
             candidate_profile = value
-        else:
+        elif flag == "--metric-workers":
             if value not in ("1", "2"):
                 raise ValueError("Invalid retention metric worker count")
             metric_workers = int(value)
+        elif flag == "--fps":
+            if value not in ("25", "30"):
+                raise ValueError("Invalid retention frame rate")
+            fps = int(value)
+        else:
+            retention_reference_settings(value)
+            reference_profile = value
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
     if len(remaining) > 1 or (remaining and remaining[0].startswith("--")):
         raise ValueError("Invalid retention source")
-    return offset, remaining, candidate_profile, metric_workers
+    return offset, remaining, candidate_profile, metric_workers, fps, reference_profile
 
 
 async def require_retention_preview_headroom():
@@ -77,7 +90,8 @@ def format_retention_report(report):
         raise ValueError("Unqualified retention report")
     if report["status"] not in ("full_sample_passed", "rejected"):
         raise ValueError("Unknown retention proof status")
-    from bot.utils.av1_resolution_preview import retention_candidate_crf
+    from bot.utils.av1_resolution_preview import retention_candidate_crf, retention_reference_settings
+    from bot.utils.av1_resolution_stage import retention_fps
 
     crf = retention_candidate_crf(report.get("candidate_profile"))
     if report.get("candidate_crf") != crf:
@@ -85,6 +99,13 @@ def format_retention_report(report):
     metric_workers = report.get("metric_workers")
     if type(metric_workers) is not int or metric_workers not in (1, 2):
         raise ValueError("Invalid retention metric workers")
+    fps = retention_fps(report.get("fps"))
+    ref_crf, lookahead, ref_filters = retention_reference_settings(report.get("reference_profile"))
+    if (report.get("sample_seconds") != 4 or type(report.get("sample_frames")) is not int
+            or report["sample_frames"] != 4 * fps or report.get("reference_crf") != ref_crf
+            or type(report.get("reference_lookahead")) is not int or report["reference_lookahead"] != lookahead
+            or type(report.get("reference_filter_threads")) is not int or report["reference_filter_threads"] != ref_filters):
+        raise ValueError("Mismatched retention reference/cadence identity")
     ref, cand = report["reference_bytes"], report["candidate_bytes"]
     if any(type(x) is not int or x <= 0 for x in (ref, cand)):
         raise ValueError("Invalid retention sample bytes")
@@ -97,8 +118,8 @@ def format_retention_report(report):
     status = "PASS: sample quality and size gates" if report["status"] == "full_sample_passed" else "REJECT: sample did not pass every gate"
     return "\n".join([
         "<b>AV1 original-display retention — report only</b>",
-        f"Window: {offset}–{offset + 4}s · 120 frames",
-        f"x265 Q28 720p: {ref / 1024:.1f} KiB",
+        f"Window: {offset}–{offset + 4}s · {4 * fps} frames · {fps}fps",
+        f"x265 Q{ref_crf}/LA{lookahead} 720p: {ref / 1024:.1f} KiB",
         f"AV1 P4 Q{crf} 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
         f"VMAF workers: {metric_workers}",
         f"Mean VMAF delta: {delta['vmaf']:+.2f} / {delta['vmaf_v1']:+.2f}",
@@ -116,7 +137,7 @@ async def run_retention_command(event, args, client, facade):
     from bot.utils.av1_resolution_preview import run_av1_resolution_window
 
     try:
-        offset, pos, candidate_profile, metric_workers = parse_retention_options(args)
+        offset, pos, candidate_profile, metric_workers, fps, reference_profile = parse_retention_options(args)
     except ValueError:
         return await facade.reply_message(event, "Invalid retention arguments. " + _USAGE)
     work_dir = facade.os.path.join("temp", f"av1ret_{facade.uuid.uuid4().hex[:10]}")
@@ -136,8 +157,10 @@ async def run_retention_command(event, args, client, facade):
         await facade.edit_message(status_msg, "`Measuring original-display 900p retention…`",
                                   force=True, min_interval=0.0)
         report = await run_av1_resolution_window(src, work_dir, offset, candidate_profile=candidate_profile,
-                                                 metric_workers=metric_workers)
-        if report.get("candidate_profile") != candidate_profile or report.get("metric_workers") != metric_workers:
+                                                 metric_workers=metric_workers, fps=fps, reference_profile=reference_profile)
+        if (report.get("candidate_profile") != candidate_profile or report.get("metric_workers") != metric_workers
+                or report.get("fps") != fps or report.get("reference_profile") != reference_profile
+                or report.get("sample_offset") != offset):
             raise ValueError("Mismatched retention measurement options")
         await show(format_retention_report(report))
     except ProbeHeadroomError:

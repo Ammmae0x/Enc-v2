@@ -17,9 +17,9 @@ def _profile(w, h, codec, fmt):
                                     codec_type="video", sample_aspect_ratio="1:1", **color)])
 
 
-def proof():
-    pts = tuple((Decimal(i) / 30).quantize(Decimal(".001")) for i in range(120))
-    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(120))
+def proof(fps=30):
+    pts = tuple((Decimal(i) / fps).quantize(Decimal(".001")) for i in range(4 * fps))
+    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(4 * fps))
     return dict(original_profile=_profile(1920, 1080, "h264", "yuv420p"),
                 stage_profile=_profile(1920, 1080, "ffv1", "yuv420p"),
                 reference_profile=_profile(1280, 720, "hevc", "yuv420p10le"),
@@ -29,13 +29,13 @@ def proof():
                 reference_bytes=100, candidate_bytes=95)
 
 
-def stats(*, candidate=False, secondary=False):
+def stats(*, candidate=False, secondary=False, fps=30):
     w, h = (1600, 900) if candidate else (1280, 720)
     key = (f"cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_{h}_encw_{w}" if secondary
            else f"cambi_encbd_10_ench_{h}_encw_{w}")
     score = 88 if candidate else 86
     frames = []
-    for i in range(120):
+    for i in range(4 * fps):
         metrics = dict(vmaf=score + int(secondary), float_ssim=.99,
                        psnr_y=35, psnr_cb=34, psnr_cr=33)
         metrics[key] = .2 if candidate else .3
@@ -45,8 +45,9 @@ def stats(*, candidate=False, secondary=False):
     return {"frames": frames}
 
 
-def reports():
-    return [stats(), stats(secondary=True), stats(candidate=True), stats(candidate=True, secondary=True)]
+def reports(fps=30):
+    return [stats(fps=fps), stats(secondary=True, fps=fps), stats(candidate=True, fps=fps),
+            stats(candidate=True, secondary=True, fps=fps)]
 
 
 def decide(rows=None, kwargs=None):
@@ -163,3 +164,17 @@ def test_lossless_stage_needs_exact_independent_witness(kind):
         kwargs["stage_frame_hashes"] = hashes
     with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
         decide(kwargs=kwargs)
+
+
+def test_25fps_strict_quality_size_and_cadence():
+    kwargs = dict(proof(25), fps=25)
+    rows = reports(25)
+    assert decide(rows=rows, kwargs=kwargs)["status"] == "full_sample_passed"
+    rows[2]["frames"][99]["metrics"]["vmaf"] = 80
+    rejected = decide(rows=rows, kwargs=kwargs)
+    assert rejected["status"] == "rejected" and rejected["weak_frames"] == 1
+    with pytest.raises(ValueError):
+        decide(rows=reports(30), kwargs=kwargs)
+    wrong = dict(proof(25), fps=30)
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(rows=reports(25), kwargs=wrong)

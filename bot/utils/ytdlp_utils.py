@@ -1226,6 +1226,9 @@ async def download(
                             else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
                         )
                         error.status = error_box.get("http_status")
+                        ra_hdr = error_box.get("retry_after")
+                        if ra_hdr not in (None, ""):
+                            error.headers = {"Retry-After": str(ra_hdr)}
                         raise error
                 await _guard(folder, reserve)
                 folder_path = Path(folder)

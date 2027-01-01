@@ -152,6 +152,9 @@ LIMITS = {
     "day_night_heavy_mb": (1024, 1, 100000),
     "ytdlp_concurrent_fragments": (6, 1, 12),
     "ytdlp_max_playlist_items": (MAX_PLAYLIST_ITEMS_LIMIT, 1, MAX_PLAYLIST_ITEMS_LIMIT),
+    "dl_per_host_concurrency": (4, 1, 8),
+    "dl_post_429_pace_s": (2.0, 0.0, 30.0),
+    "dl_probe_ttl_s": (120, 15, 600),
     "adaptive_min_ssim_floor": (0.93, 0.85, 0.99),
     "adaptive_probe_slices": (2, 2, 3),
 }

@@ -25,6 +25,62 @@ _DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+_MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
+
+
+class _BoundedResponseReader:
+    """Wrap a yt-dlp HTTP response handle so .read() cannot buffer more than limit bytes."""
+
+    def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
+        self._inner = inner
+        self._limit = int(limit)
+
+    def read(self, amt: int | None = None) -> bytes:
+        hdrs = getattr(self._inner, "headers", None)
+        if hdrs is not None and hasattr(hdrs, "get"):
+            cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
+            if cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self._close_inner()
+                raise ExtractorError(
+                    f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                    expected=True,
+                )
+        cap = self._limit if amt is None or amt < 0 else min(int(amt), self._limit)
+        buf = bytearray()
+        while len(buf) <= cap:
+            chunk = self._inner.read(min(65536, cap + 1 - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        if len(buf) > self._limit:
+            self._close_inner()
+            raise ExtractorError(
+                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                expected=True,
+            )
+        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+
+    def _close_inner(self) -> None:
+        close_fn = getattr(self._inner, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except (OSError, ValueError):
+                pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _BoundedResponseMixin:
+    """Bound all InfoExtractor webpage/JSON reads under `python3 -I` for 1 GiB RAM safety."""
+
+    _max_response_bytes = _MAX_EXTRACTOR_BODY_BYTES
+
+    def _webpage_read_content(self, urlh, url_or_request, video_id, *args, **kwargs):
+        if urlh is not None and callable(getattr(urlh, "read", None)):
+            urlh = _BoundedResponseReader(urlh, self._max_response_bytes)
+        return super()._webpage_read_content(urlh, url_or_request, video_id, *args, **kwargs)
 
 _VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".ts", ".flv", ".ogv"})
 _COOMER_VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mkv", ".mov", ".webm"})
@@ -3724,7 +3780,7 @@ def _expand_manifest_formats(
 # ---------------------------------------------------------------------------
 
 
-class PixeldrainIE(InfoExtractor):
+class PixeldrainIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "pixeldrain"
     _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net|dev))/u/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -3780,7 +3836,7 @@ class PixeldrainIE(InfoExtractor):
         return info
 
 
-class PixeldrainListIE(InfoExtractor):
+class PixeldrainListIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "pixeldrain:list"
     _VALID_URL = r"https?://(?:www\.)?(?P<host>pixeldrain\.(?:com|net|dev))/l/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -3925,7 +3981,7 @@ def _archive_item_id(
     return base
 
 
-class CoomerKemonoPostIE(InfoExtractor):
+class CoomerKemonoPostIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "coomer_kemono:post"
     _VALID_URL = (
         r"https?://(?:www\.)?(?P<host>(?:coomer\.(?:st|su|party)|kemono\.(?:cr|su|party)))"
@@ -4012,7 +4068,7 @@ class CoomerKemonoPostIE(InfoExtractor):
         return self.playlist_result(entries, playlist_id=namespaced_post_id, playlist_title=post_title, uploader=user_id)
 
 
-class CoomerKemonoProfileIE(InfoExtractor):
+class CoomerKemonoProfileIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "coomer_kemono:profile"
     _VALID_URL = (
         r"https?://(?:www\.)?(?P<host>(?:coomer\.(?:st|su|party)|kemono\.(?:cr|su|party)))"
@@ -4133,7 +4189,7 @@ class CoomerKemonoProfileIE(InfoExtractor):
 # ---------------------------------------------------------------------------
 
 
-class MediaFireIE(InfoExtractor):
+class MediaFireIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "mediafire"
     _VALID_URL = (
         r"https?://(?:www\.)?mediafire\.com/"
@@ -4245,7 +4301,7 @@ class _ChibisafeAlbumParser(HTMLParser):
             self.title_parts.append(data)
 
 
-class ChibisafeAlbumIE(InfoExtractor):
+class ChibisafeAlbumIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "chibisafe:album"
     _CHIBISAFE_RE = "|".join(re.escape(d) for d in _CHIBISAFE_DOMAINS)
     _VALID_URL = rf"https?://(?:www\.)?(?P<host>{_CHIBISAFE_RE})/a/(?P<id>[A-Za-z0-9_-]+)"
@@ -4355,7 +4411,7 @@ class ChibisafeAlbumIE(InfoExtractor):
 # ---------------------------------------------------------------------------
 
 
-class SendvidIE(InfoExtractor):
+class SendvidIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "sendvid"
     _VALID_URL = r"https?://(?:www\.)?sendvid\.com/(?:embed/)?(?P<id>[A-Za-z0-9_-]+)"
 
@@ -4414,7 +4470,7 @@ class SendvidIE(InfoExtractor):
         }
 
 
-class TurboCrIE(InfoExtractor):
+class TurboCrIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "turbo:cr"
     _VALID_URL = r"https?://(?:www\.)?turbo\.cr/(?:v|embed)/(?P<id>[A-Za-z0-9_-]+)"
 
@@ -4481,7 +4537,7 @@ def _match_kvs_fallback_host(url: str) -> str | None:
     return None
 
 
-class KvsHtml5AdapterIE(InfoExtractor):
+class KvsHtml5AdapterIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "kvs:html5"
     _VALID_URL = r"https?://(?:[A-Za-z0-9.-]+\.)?(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/(?P<path>.+)"
 
@@ -5175,7 +5231,7 @@ def _pmvhaven_entry(item: dict[str, Any], *, fallback_uploader: str = "") -> dic
     return entry
 
 
-class PmvHavenIE(InfoExtractor):
+class PmvHavenIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "pmvhaven"
     _VALID_URL = (
         r"https?://(?:www\.)?pmvhaven\.com/"
@@ -5329,7 +5385,7 @@ class PmvHavenIE(InfoExtractor):
         return info
 
 
-class PmvHavenCollectionIE(InfoExtractor):
+class PmvHavenCollectionIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "pmvhaven:collection"
     _VALID_URL = (
         r"https?://(?:www\.)?pmvhaven\.com/"
@@ -5511,7 +5567,7 @@ class PmvHavenCollectionIE(InfoExtractor):
 # ---------------------------------------------------------------------------
 
 
-class RexPornIE(InfoExtractor):
+class RexPornIE(_BoundedResponseMixin, InfoExtractor):
     IE_NAME = "rexporn"
     _VALID_URL = r"https?://(?:www\.)?rexporn\.pro/watch/(?P<id>\d+)"
     _SYNC_TAG_RE = re.compile(r"<div\b[^>]*\bid=['\"]sync['\"][^>]*>", re.IGNORECASE)

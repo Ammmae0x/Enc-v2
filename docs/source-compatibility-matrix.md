@@ -10,7 +10,8 @@ Tested against `tests/test_download_diagnostics_matrix.py` (21 parameterized cla
 |---|---|---|---|---|
 | `HTTP 403` + `"Signature expired"` | `forbidden` / `auth_or_policy` (status guard dropped message) | `expired_or_404` / `permanent_source_gone` | No | No |
 | `HTTP 403` + `"NoSuchKey"` | `forbidden` / `auth_or_policy` | `expired_or_404` / `permanent_source_gone` | No | No |
-| `HTTP 403` + `"rate limit exceeded"` | `forbidden` / `auth_or_policy` | `rate_limited` / `cdn_rate_limit` | No | Bounded host retry |
+| `HTTP 403` + `"rate limit exceeded"` (explicit status=403) | `forbidden` / `auth_or_policy` | `forbidden` (explicit HTTP 403 boundary preserved; never login-eligible) | No | No |
+| `"rate limit exceeded"` (no explicit 403) | `rate_limited` / `cdn_rate_limit` | `rate_limited` / `cdn_rate_limit` | No | Bounded host retry |
 | `HTTP 403` (generic datacenter IP block) | `forbidden` / `auth_or_policy` (exposed as login candidate) | `forbidden` / `auth_or_policy` | No | No |
 | `"Failed to load cookies file"` | `cookie_required` (bare `"cookies"` match) | `cookie_config_error` / `permanent_source_gone` | No | No |
 | `"Cloudflare 503 Service Unavailable"` | `js_wall` / `auth_or_policy` (permanent) | `rate_limited` / `cdn_rate_limit` | No | Bounded host retry |

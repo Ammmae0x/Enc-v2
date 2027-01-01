@@ -59,7 +59,10 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
             "entity_too_large",
             "400 bad request",
         )
-    ) or re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)413\b|\b413\s+payload\b", low):
+    ) or re.search(
+        r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)413\b|\b413\s+(?:payload|request\s+entity)\b",
+        low,
+    ) or (et == "UPLOAD" and re.search(r"\b413\b", low)):
         return "UPLOAD_REJECTED", False
     if et == "DOWNLOAD" and any(
         k in low

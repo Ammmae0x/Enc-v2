@@ -3481,7 +3481,7 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
     # Check HTTP rate limits / transient upstream status and explicit 403/404 qualifiers BEFORE
     # generic substring heuristics (e.g., Cloudflare 502/429 error pages or S3 403 expired/NoSuchKey).
     if status in (429, 503) or (
-        status in (None, 403)
+        status is None
         and any(k in low for k in ("too many requests", "rate limit", "rate-limited", "quota exceeded", "bandwidth limit", "service unavailable"))
     ) or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*|error\s*)(?:429|503)\b", low)):
         return {

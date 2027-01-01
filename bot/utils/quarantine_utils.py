@@ -195,13 +195,13 @@ def error_group(record):
         ),
         ("Rate Limit", ("rate_limited", "cdn_rate_limit", "too many requests", "http 429", "cooling down")),
         ("TLS / Cert", ("tls_error", "certificate verify", "sslerror")),
+        ("Corrupt", ("corrupt", "invalid data", "moov atom")),
         ("Missing / 404", ("permanent_source_gone", "expired_or_404", "404", "410", "deleted", "not found")),
         ("Network / Timeout", ("transient_network", "timed out", "timeout", "stalled", "connection reset")),
         (
             "Incompatible Stream",
             ("unsupported", "codec_config", "incompatible", "could not find tag"),
         ),
-        ("Corrupt", ("corrupt", "invalid data", "moov atom")),
         ("Storage", ("enospc", "disk full", "disk_pressure")),
     ):
         if any(marker in text for marker in markers):

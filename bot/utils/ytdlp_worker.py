@@ -70,6 +70,9 @@ def _sanitize_detail(text, *, max_len=300):
     return cleaned
 
 
+_active_auth_guard = None
+
+
 def _send(payload, *, blocking=True):
     line = json.dumps(payload, separators=(",", ":"))
     if not _channel.acquire(blocking=blocking):
@@ -84,7 +87,11 @@ def _send(payload, *, blocking=True):
 def authorize(url):
     with _channel:
         print(json.dumps({"type": "auth", "url": url}), flush=True)
-        if sys.stdin.readline() != "ok\n":
+        reply = sys.stdin.readline()
+        if reply != "ok\n":
+            guard = _active_auth_guard
+            if guard is not None:
+                guard.mark_revoked()
             raise PermissionError("Destination blocked")
 
 
@@ -381,6 +388,200 @@ def _load_engine_adapters():
     return mod
 
 
+def _load_source_session_profile():
+    """Load sibling pure-stdlib source_session_profile.py safely under `python3 -I`."""
+    existing = sys.modules.get("source_session_profile")
+    if existing is not None:
+        return existing
+    mod_path = Path(__file__).with_name("source_session_profile.py")
+    if not mod_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("source_session_profile", str(mod_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["source_session_profile"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("source_session_profile", None)
+        raise
+    return mod
+
+
+_SENSITIVE_HEADER_PREFIXES = (
+    "x-api-key",
+    "x-auth",
+    "x-access",
+    "x-session",
+    "x-csrf",
+    "x-xsrf",
+    "x-forwarded",
+    "ytdl-socks-proxy",
+)
+_SENSITIVE_HEADERS = frozenset(
+    {
+        "cookie",
+        "cookie2",
+        "authorization",
+        "proxy-authorization",
+        "referer",
+        "origin",
+    }
+)
+
+
+def _is_sensitive_header_name(name):
+    low = str(name or "").strip().lower()
+    return low in _SENSITIVE_HEADERS or low.startswith(_SENSITIVE_HEADER_PREFIXES)
+
+
+class _InertCookieJar:
+    """No-op cookie jar that never stores, exposes, or writes cookies."""
+
+    filename = None
+
+    def extract_cookies(self, response, request):
+        return
+
+    def add_cookie_header(self, request):
+        return
+
+    def set_cookie(self, cookie):
+        return
+
+    def set_cookie_if_ok(self, cookie, request):
+        return
+
+    def get_cookies_for_url(self, url):
+        return []
+
+    def clear(self, domain=None, path=None, name=None):
+        return
+
+    def clear_session_cookies(self):
+        return
+
+    def save(self, filename=None, ignore_discard=False, ignore_expires=False):
+        return
+
+    def load(self, filename=None, ignore_discard=False, ignore_expires=False):
+        return
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+
+class _AuthorizedTransportGuard:
+    """Enforces exact-origin, live, non-revoked cookie projection at final dispatch."""
+
+    def __init__(self, profile, profile_mod, *, now_wall=None, now_mono=None):
+        self._profile = profile
+        self._profile_mod = profile_mod
+        self._origin_host = profile.host
+        self._origin = f"https://{self._origin_host}"
+        nw = time.time() if now_wall is None else float(now_wall)
+        nm = time.monotonic() if now_mono is None else float(now_mono)
+        remaining = max(0.0, float(profile.expires_at) - nw)
+        self._created_mono = nm
+        self._expires_mono = nm + remaining
+        self._revoked = threading.Event()
+
+    @property
+    def origin_host(self):
+        return self._origin_host
+
+    @property
+    def origin(self):
+        return self._origin
+
+    def mark_revoked(self):
+        self._revoked.set()
+        self._profile = None
+
+    def is_revoked(self):
+        return self._revoked.is_set()
+
+    def is_live(self, *, now_wall=None, now_mono=None):
+        if self._revoked.is_set() or self._profile is None:
+            return False
+        nw = time.time() if now_wall is None else float(now_wall)
+        nm = time.monotonic() if now_mono is None else float(now_mono)
+        if nm < self._created_mono or nm >= self._expires_mono:
+            return False
+        return self._profile.is_live(now=nw)
+
+    def _check_live_or_raise(self, *, now_wall=None, now_mono=None):
+        if self._revoked.is_set():
+            raise PermissionError("session_revoked")
+        if not self.is_live(now_wall=now_wall, now_mono=now_mono):
+            raise PermissionError("session_expired")
+
+    def canonical_origin(self, url):
+        return self._profile_mod.canonical_https_origin(url)
+
+    def is_exact_origin(self, url):
+        return self.canonical_origin(url) == self._origin
+
+    def filter_redirect_headers(self, incoming_headers, *, same_origin):
+        """Strip Cookie/Proxy-Auth always, and all sensitive/origin headers cross-origin."""
+        clean = {}
+        for k, v in (incoming_headers or {}).items():
+            low = str(k or "").strip().lower()
+            if low in ("cookie", "cookie2", "proxy-authorization", "ytdl-socks-proxy"):
+                continue
+            if not same_origin and _is_sensitive_header_name(low):
+                continue
+            if low == "range":
+                valid_range = self._profile_mod.parse_byte_range_header(v)
+                if valid_range is not None:
+                    clean["Range"] = valid_range
+                continue
+            if not same_origin:
+                continue
+            if low in ("accept-encoding",):
+                clean["Accept-Encoding"] = "identity"
+        return clean
+
+    def project_headers(
+        self,
+        url,
+        incoming_headers,
+        *,
+        host_header,
+        connection_value,
+        now_wall=None,
+        now_mono=None,
+    ):
+        """Rebuild outbound request headers from scratch at final socket dispatch."""
+        nw = time.time() if now_wall is None else float(now_wall)
+        nm = time.monotonic() if now_mono is None else float(now_mono)
+        self._check_live_or_raise(now_wall=nw, now_mono=nm)
+        parsed = urllib.parse.urlsplit(str(url or ""))
+        if parsed.scheme.lower() != "https":
+            raise PermissionError("unauthorized_source")
+        out = {
+            "Host": host_header,
+            "Connection": connection_value,
+            "Accept-Encoding": "identity",
+        }
+        # Only a strictly validated byte Range is carried over from incoming headers.
+        for k, v in (incoming_headers or {}).items():
+            if str(k or "").strip().lower() == "range":
+                valid_range = self._profile_mod.parse_byte_range_header(v)
+                if valid_range is not None:
+                    out["Range"] = valid_range
+                break
+        if self.is_exact_origin(url):
+            cookie_val = self._profile.cookie_header_for(url, now=nw)
+            if cookie_val:
+                out["Cookie"] = cookie_val
+        return out
+
+
 class _KeepAlivePool:
     """Bounded per-thread HTTP/HTTPS keep-alive connection pool with clean teardown."""
 
@@ -549,23 +750,135 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
     return _PooledHTTPResponse()
 
 
-def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, no_alpn=False, legacy_ssl=False):
+def _make_auth_redirect_handler(base_redirect_handler, auth_guard):
+    """Build an isolated RedirectHandler subclass enforcing source-authorized rules."""
+    from urllib.request import Request as _UrllibRequest
+
+    class _AuthorizedRedirectHandler(base_redirect_handler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            joined = urllib.parse.urljoin(req.full_url, newurl)
+            try:
+                auth_guard._check_live_or_raise()
+                authorize(joined)
+                parsed = urllib.parse.urlsplit(joined)
+                if parsed.scheme.lower() != "https":
+                    raise PermissionError("unauthorized_source")
+            except BaseException:
+                if fp is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        fp.close()
+                raise
+            same_origin = auth_guard.is_exact_origin(joined)
+            combined_hdrs = dict(getattr(req, "unredirected_hdrs", {}) or {})
+            combined_hdrs.update(dict(getattr(req, "headers", {}) or {}))
+            clean_hdrs = auth_guard.filter_redirect_headers(
+                combined_hdrs, same_origin=same_origin
+            )
+            clean_req = _UrllibRequest(
+                joined,
+                data=getattr(req, "data", None),
+                headers=clean_hdrs,
+                origin_req_host=getattr(req, "origin_req_host", None),
+                unverifiable=True,
+                method=req.get_method(),
+            )
+            # Call base RedirectHandler with already-scrubbed Request; never forward raw headers.
+            return super().redirect_request(clean_req, fp, code, msg, headers, joined)
+
+    return _AuthorizedRedirectHandler
+
+
+def _make_keepalive_http_handler(
+    base_http_handler,
+    create_connection,
+    pool,
+    *,
+    no_alpn=False,
+    legacy_ssl=False,
+    auth_guard=None,
+):
     """Build a yt-dlp HTTPHandler subclass reusing TCP+TLS sockets across fragments/chunks."""
     import urllib.error
 
     class _KeepAliveHTTPHandler(base_http_handler):
+        def _collect_headers(self, req):
+            headers = dict(req.unredirected_hdrs)
+            headers.update({k: v for k, v in req.headers.items() if k not in headers})
+            return {k.title(): v for k, v in headers.items()}
+
+        def do_open(self, http_class, req, **http_conn_args):
+            if auth_guard is None:
+                return super().do_open(http_class, req, **http_conn_args)
+            if req.headers.get("Ytdl-socks-proxy") or getattr(req, "_tunnel_host", None):
+                raise PermissionError("unauthorized_source")
+            full_url = req.get_full_url()
+            host_port = req.host
+            if not host_port:
+                raise urllib.error.URLError("no host given")
+            raw_headers = self._collect_headers(req)
+            headers = auth_guard.project_headers(
+                full_url,
+                raw_headers,
+                host_header=host_port,
+                connection_value="close",
+            )
+            req_timeout = getattr(req, "timeout", None)
+            if req_timeout is None:
+                import socket as _socket
+
+                req_timeout = _socket._GLOBAL_DEFAULT_TIMEOUT
+            conn = http_class(host_port, timeout=req_timeout, **http_conn_args)
+            conn._create_connection = create_connection
+            if self._source_address is not None:
+                conn.source_address = (self._source_address, 0)
+            conn.set_debuglevel(self._debuglevel)
+            try:
+                auth_guard._check_live_or_raise()
+                conn.request(
+                    req.get_method(),
+                    req.selector,
+                    req.data,
+                    headers,
+                    encode_chunked=req.has_header("Transfer-encoding"),
+                )
+                resp = conn.getresponse()
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    conn.close()
+                raise
+            if getattr(conn, "sock", None) is not None:
+                with contextlib.suppress(OSError):
+                    conn.sock.close()
+                conn.sock = None
+            resp.url = full_url
+            resp.msg = resp.reason
+            return resp
+
         def _pooled_open(self, conn_factory, req, scheme, *, context=None):
-            if req.headers.get("Ytdl-socks-proxy"):
+            if auth_guard is not None:
+                if req.headers.get("Ytdl-socks-proxy") or getattr(req, "_tunnel_host", None):
+                    raise PermissionError("unauthorized_source")
+                if scheme != "https":
+                    raise PermissionError("unauthorized_source")
+            elif req.headers.get("Ytdl-socks-proxy"):
                 return self.do_open(conn_factory, req, **({"context": context} if context else {}))
             host_port = req.host
             if not host_port:
                 raise urllib.error.URLError("no host given")
-            headers = dict(req.unredirected_hdrs)
-            headers.update({k: v for k, v in req.headers.items() if k not in headers})
-            headers = {k.title(): v for k, v in headers.items()}
-            headers["Connection"] = "keep-alive"
-            headers.setdefault("Host", host_port)
-            parsed = urllib.parse.urlsplit(req.get_full_url())
+            full_url = req.get_full_url()
+            raw_headers = self._collect_headers(req)
+            if auth_guard is not None:
+                headers = auth_guard.project_headers(
+                    full_url,
+                    raw_headers,
+                    host_header=host_port,
+                    connection_value="keep-alive",
+                )
+            else:
+                headers = raw_headers
+                headers["Connection"] = "keep-alive"
+                headers.setdefault("Host", host_port)
+            parsed = urllib.parse.urlsplit(full_url)
             hostname = parsed.hostname or host_port
             port = parsed.port or (443 if scheme == "https" else 80)
             pool_key = (scheme, hostname.lower(), port, bool(no_alpn), bool(legacy_ssl))
@@ -574,6 +887,13 @@ def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, 
             can_retry = method in ("GET", "HEAD", "OPTIONS") and data is None
 
             for attempt in range(2):
+                if auth_guard is not None:
+                    headers = auth_guard.project_headers(
+                        full_url,
+                        raw_headers,
+                        host_header=host_port,
+                        connection_value="keep-alive",
+                    )
                 conn = pool.take(pool_key)
                 reused = conn is not None
                 if conn is None:
@@ -582,6 +902,8 @@ def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, 
                     if self._source_address is not None:
                         conn.source_address = (self._source_address, 0)
                 try:
+                    if auth_guard is not None:
+                        auth_guard._check_live_or_raise()
                     conn.request(
                         method,
                         req.selector,
@@ -601,6 +923,10 @@ def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, 
                     if reused and can_retry and attempt == 0:
                         continue
                     raise urllib.error.URLError(exc) from exc
+                except PermissionError:
+                    with contextlib.suppress(OSError):
+                        conn.close()
+                    raise
                 except OSError as exc:
                     with contextlib.suppress(OSError):
                         conn.close()
@@ -612,19 +938,23 @@ def _make_keepalive_http_handler(base_http_handler, create_connection, pool, *, 
                         conn.close()
                     raise urllib.error.URLError(exc) from exc
 
-                wrapped = _make_pooled_response(resp, conn, pool, pool_key, req.get_full_url())
+                wrapped = _make_pooled_response(resp, conn, pool, pool_key, full_url)
                 if method == "HEAD" or resp.status in (204, 304):
                     wrapped._eof = True
                 return wrapped
             raise urllib.error.URLError("Keep-alive retry exhausted")
 
         def http_open(self, req):
+            if auth_guard is not None:
+                raise PermissionError("unauthorized_source")
             if req.headers.get("Ytdl-socks-proxy"):
                 return super().http_open(req)
             return self._pooled_open(http.client.HTTPConnection, req, "http")
 
         def https_open(self, req):
             if req.headers.get("Ytdl-socks-proxy"):
+                if auth_guard is not None:
+                    raise PermissionError("unauthorized_source")
                 return super().https_open(req)
             ctx = self._context
             return self._pooled_open(
@@ -648,13 +978,17 @@ def _parse_content_range_total(header_val):
     return start, end, total
 
 
-def _make_no_alpn_urllib_rh(UrllibRH):
+def _make_no_alpn_urllib_rh(UrllibRH, *, auth_guard=None):
     """Wrap UrllibRH with keep-alive pooling and HTTP 410 retry without ALPN http/1.1."""
     if not (hasattr(UrllibRH, "_make_sslcontext") and hasattr(UrllibRH, "_send")):
+        if auth_guard is not None:
+            raise PermissionError("unauthorized_source")
         return UrllibRH
     try:
         from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
     except ImportError:
+        if auth_guard is not None:
+            raise PermissionError("unauthorized_source") from None
         return UrllibRH
 
     real_urllib_rh = None
@@ -668,6 +1002,13 @@ def _make_no_alpn_urllib_rh(UrllibRH):
         RH_NAME = getattr(UrllibRH, "RH_NAME", "urllib")
 
         def __init__(self, *args, **kwargs):
+            if auth_guard is not None:
+                kwargs["verify"] = True
+                kwargs["legacy_ssl_support"] = False
+                kwargs["enable_file_urls"] = False
+                kwargs["proxies"] = {}
+                kwargs["headers"] = {}
+                kwargs["cookiejar"] = _InertCookieJar()
             super().__init__(*args, **kwargs)
             self._tls = threading.local()
             self._state_lock = threading.Lock()
@@ -692,17 +1033,68 @@ def _make_no_alpn_urllib_rh(UrllibRH):
                 self._no_alpn_hosts[host] = True
 
         def _make_sslcontext(self, legacy_ssl_support=None):
+            if auth_guard is not None:
+                self.verify = True
+                self.legacy_ssl_support = False
+                legacy_ssl_support = False
             if getattr(self._tls, "build_no_alpn", False):
                 return _build_no_alpn_ssl_context(
                     self, legacy_ssl_support=legacy_ssl_support
                 )
-            return super()._make_sslcontext(legacy_ssl_support=legacy_ssl_support)
+            ctx = super()._make_sslcontext(legacy_ssl_support=legacy_ssl_support)
+            if auth_guard is not None:
+                ctx.check_hostname = True
+                ctx.verify_mode = ssl.CERT_REQUIRED
+                if hasattr(ssl, "TLSVersion"):
+                    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            return ctx
 
         def _create_instance(self, proxies, cookiejar, legacy_ssl_support=None, no_alpn=False):
             prev = getattr(self._tls, "build_no_alpn", False)
             self._tls.build_no_alpn = bool(no_alpn)
             try:
                 has_proxy = isinstance(proxies, dict) and any(v for v in proxies.values())
+                if auth_guard is not None:
+                    if has_proxy:
+                        raise PermissionError("unauthorized_source")
+                    if real_urllib_rh is None or not issubclass(UrllibRH, real_urllib_rh):
+                        raise PermissionError("unauthorized_source")
+                    import urllib.request
+
+                    from yt_dlp.networking._helper import create_connection
+                    from yt_dlp.networking._urllib import (
+                        HTTPDefaultErrorHandler,
+                        HTTPErrorProcessor,
+                        HTTPHandler,
+                        RedirectHandler,
+                    )
+
+                    ka_cls = _make_keepalive_http_handler(
+                        HTTPHandler,
+                        create_connection,
+                        self._conn_pool,
+                        no_alpn=no_alpn,
+                        legacy_ssl=False,
+                        auth_guard=auth_guard,
+                    )
+                    auth_redir_cls = _make_auth_redirect_handler(RedirectHandler, auth_guard)
+                    opener = urllib.request.OpenerDirector()
+                    # Omit HTTPCookieProcessor, ProxyHandler, DataHandler, FTPHandler,
+                    # FileHandler, and UnknownHandler in source-authorized mode.
+                    handlers = [
+                        ka_cls(
+                            debuglevel=0,
+                            context=self._make_sslcontext(legacy_ssl_support=False),
+                            source_address=self.source_address,
+                        ),
+                        HTTPDefaultErrorHandler(),
+                        HTTPErrorProcessor(),
+                        auth_redir_cls(),
+                    ]
+                    for handler in handlers:
+                        opener.add_handler(handler)
+                    opener.addheaders = []
+                    return opener
                 if real_urllib_rh is not None and issubclass(UrllibRH, real_urllib_rh) and not has_proxy:
                     import urllib.request
 
@@ -767,20 +1159,40 @@ def _make_no_alpn_urllib_rh(UrllibRH):
             if hasattr(super(), "close"):
                 super().close()
 
+        def _get_cookiejar(self, request):
+            if auth_guard is not None:
+                return _InertCookieJar()
+            return super()._get_cookiejar(request)
+
         def _get_instance(self, **kwargs):
             kwargs["no_alpn"] = bool(getattr(self._tls, "no_alpn", False))
+            if auth_guard is not None:
+                kwargs["proxies"] = {}
+                kwargs["cookiejar"] = _InertCookieJar()
+                kwargs["legacy_ssl_support"] = False
             with self._state_lock:
                 return super()._get_instance(**kwargs)
 
         def _send(self, request):
             url = str(getattr(request, "url", "") or "")
             is_https = url.lower().startswith("https://")
+            if auth_guard is not None:
+                auth_guard._check_live_or_raise()
+                if not is_https:
+                    raise PermissionError("unauthorized_source")
+                req_proxies = getattr(request, "proxies", None)
+                if isinstance(req_proxies, dict) and any(v for v in req_proxies.values()):
+                    raise PermissionError("unauthorized_source")
+                if getattr(request, "extensions", None):
+                    request.extensions.pop("legacy_ssl", None)
+                    request.extensions.pop("cookiejar", None)
             host = (urllib.parse.urlsplit(url).hostname or "").lower()
             method = str(getattr(request, "method", "GET") or "GET").upper()
             can_retry = (
                 is_https
                 and method in ("GET", "HEAD", "OPTIONS")
                 and getattr(request, "data", None) is None
+                and auth_guard is None
             )
             if is_https and self._host_needs_no_alpn(host):
                 prev = getattr(self._tls, "no_alpn", False)
@@ -853,9 +1265,14 @@ def _download_ranged_http(
     url = str(info.get("url") or "")
     if not url.lower().startswith(("http://", "https://")):
         return None
-    req_headers = dict(info.get("http_headers") or {})
-    if info.get("http_headers") is None and hasattr(ydl, "_calc_headers"):
-        req_headers = dict(ydl._calc_headers(info))
+    auth_guard = getattr(ydl, "_auth_guard", None)
+    if auth_guard is not None:
+        auth_guard._check_live_or_raise()
+        req_headers = {}
+    else:
+        req_headers = dict(info.get("http_headers") or {})
+        if info.get("http_headers") is None and hasattr(ydl, "_calc_headers"):
+            req_headers = dict(ydl._calc_headers(info))
 
     probe_headers = {**req_headers, "Range": "bytes=0-0"}
     try:
@@ -965,6 +1382,12 @@ def _download_ranged_http(
                 for attempt in range(4):
                     if abort_event.is_set():
                         return
+                    if auth_guard is not None:
+                        try:
+                            auth_guard._check_live_or_raise()
+                        except PermissionError as exc:
+                            _record_fatal(exc)
+                            return
                     hdrs = {**req_headers, "Range": f"bytes={pos}-{end}"}
                     resp = None
                     try:
@@ -1154,30 +1577,77 @@ def _source_cover_urls(info):
                               and len(url) <= 4096 and url.startswith(("http://", "https://"))))[:3]
 
 
-def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode, source_cover=False):
+def _make_guarded_cls(
+    RedirectHandler,
+    UrllibRH,
+    YoutubeDL,
+    *,
+    height_cap,
+    mode,
+    source_cover=False,
+    auth_guard=None,
+):
     if not getattr(RedirectHandler.redirect_request, "_enc_guarded", False):
         redirect = RedirectHandler.redirect_request
 
         def checked_redirect(self, req, fp, code, msg, headers, newurl):
+            joined = urllib.parse.urljoin(req.full_url, newurl)
+            guard = _active_auth_guard
             try:
-                authorize(urllib.parse.urljoin(req.full_url, newurl))
+                if guard is not None:
+                    guard._check_live_or_raise()
+                authorize(joined)
+                if guard is not None and urllib.parse.urlsplit(joined).scheme.lower() != "https":
+                    raise PermissionError("unauthorized_source")
             except BaseException:
                 if fp is not None:
                     with contextlib.suppress(OSError, ValueError):
                         fp.close()
                 raise
+            if guard is not None:
+                from urllib.request import Request as _UrllibRequest
+
+                same_origin = guard.is_exact_origin(joined)
+                combined_hdrs = dict(getattr(req, "unredirected_hdrs", {}) or {})
+                combined_hdrs.update(dict(getattr(req, "headers", {}) or {}))
+                clean_hdrs = guard.filter_redirect_headers(
+                    combined_hdrs, same_origin=same_origin
+                )
+                req = _UrllibRequest(
+                    joined,
+                    data=getattr(req, "data", None),
+                    headers=clean_hdrs,
+                    origin_req_host=getattr(req, "origin_req_host", None),
+                    unverifiable=True,
+                    method=req.get_method(),
+                )
+                newurl = joined
             return redirect(self, req, fp, code, msg, headers, newurl)
 
         checked_redirect._enc_guarded = True
         RedirectHandler.redirect_request = checked_redirect
 
-    safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH)
-    filehost_mod = _load_filehost_extractors()
-    pornhub_mod = _load_pornhub_extractor()
-    adapters_mod = _load_engine_adapters()
+    safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH, auth_guard=auth_guard)
+    if auth_guard is not None:
+        filehost_mod = pornhub_mod = adapters_mod = None
+        source_cover = False
+    else:
+        filehost_mod = _load_filehost_extractors()
+        pornhub_mod = _load_pornhub_extractor()
+        adapters_mod = _load_engine_adapters()
 
     class GuardedDL(YoutubeDL):
         def __init__(self, *args, **kwargs):
+            if auth_guard is not None and args and isinstance(args[0], dict):
+                sanitized_opts = dict(args[0])
+                sanitized_opts.pop("cookiefile", None)
+                sanitized_opts.pop("cookiesfrombrowser", None)
+                sanitized_opts["http_headers"] = {}
+                sanitized_opts["nocheckcertificate"] = False
+                sanitized_opts["legacyserverconnect"] = False
+                sanitized_opts["proxy"] = ""
+                sanitized_opts["enable_file_urls"] = False
+                args = (sanitized_opts, *args[1:])
             super().__init__(*args, **kwargs)
             self.recorded_meta = {}
             self.recorded_formats = []
@@ -1188,6 +1658,13 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode,
             self._range_buffer_size = _DEFAULT_BUFFER_SIZE
             self._last_ranged_throttled = False
             self._download_mode = ""
+            self._auth_guard = auth_guard
+            if auth_guard is not None:
+                self.cookiejar = _InertCookieJar()
+                self.params["http_headers"] = {}
+                self.params["cookiefile"] = None
+                self.params["nocheckcertificate"] = False
+                self.params["proxy"] = ""
             if filehost_mod is not None and hasattr(filehost_mod, "register_filehost_extractors"):
                 filehost_mod.register_filehost_extractors(self)
             if pornhub_mod is not None and hasattr(pornhub_mod, "register_pornhub_extractor"):
@@ -1203,7 +1680,12 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode,
             return super().build_request_director([safe_urllib_rh], preferences)
 
         def urlopen(self, req):
-            authorize(req if isinstance(req, str) else req.url)
+            target = req if isinstance(req, str) else req.url
+            if auth_guard is not None:
+                auth_guard._check_live_or_raise()
+                if urllib.parse.urlsplit(str(target or "")).scheme.lower() != "https":
+                    raise PermissionError("unauthorized_source")
+            authorize(target)
             return super().urlopen(req)
 
         def dl(self, name, info, subtitle=False, test=False):
@@ -1306,36 +1788,47 @@ def _make_guarded_cls(RedirectHandler, UrllibRH, YoutubeDL, *, height_cap, mode,
                 ]
             if info.get("manifest_url"):
                 authorize(info["manifest_url"])
-            self.recorded_meta = {
-                "id": str(info.get("id") or ""),
-                "extractor": str(
-                    info.get("extractor") or info.get("extractor_key") or ""
-                ),
-                "title": str(info.get("title") or "")[:200],
-                "uploader": str(
-                    info.get("uploader") or info.get("channel") or ""
-                )[:120],
-                "duration": float(info["duration"])
+            eff_duration = (
+                float(info["duration"])
                 if isinstance(info.get("duration"), (int, float))
                 and not isinstance(info.get("duration"), bool)
                 and info["duration"] > 0
-                else None,
-                "height": int(
-                    info.get("height")
-                    or max(
-                        (int(f.get("height") or 0) for f in self.recorded_formats),
-                        default=0,
-                    )
-                ),
-            }
-            if source_cover:
-                self.recorded_meta["source_cover_urls"] = _source_cover_urls(info)
+                else None
+            )
+            eff_height = int(
+                info.get("height")
+                or max(
+                    (int(f.get("height") or 0) for f in self.recorded_formats),
+                    default=0,
+                )
+            )
+            if auth_guard is not None:
+                # Never return titles, uploaders, extractor IDs, or cover URLs in authorized mode.
+                self.recorded_meta = {
+                    "duration": eff_duration,
+                    "height": eff_height,
+                }
+            else:
+                self.recorded_meta = {
+                    "id": str(info.get("id") or ""),
+                    "extractor": str(
+                        info.get("extractor") or info.get("extractor_key") or ""
+                    ),
+                    "title": str(info.get("title") or "")[:200],
+                    "uploader": str(
+                        info.get("uploader") or info.get("channel") or ""
+                    )[:120],
+                    "duration": eff_duration,
+                    "height": eff_height,
+                }
+                if source_cover:
+                    self.recorded_meta["source_cover_urls"] = _source_cover_urls(info)
             return super().process_info(info)
 
     return GuardedDL
 
 
-def _base_ydl_opts(config):
+def _base_ydl_opts(config, *, authorized_mode=False):
     raw_buf = config.get("buffer_size")
     try:
         buf_size = int(raw_buf) if raw_buf not in (None, "") else _DEFAULT_BUFFER_SIZE
@@ -1349,9 +1842,9 @@ def _base_ydl_opts(config):
         "cachedir": False,
         "proxy": "",
         "socket_timeout": 20,
-        "retries": 5,
-        "fragment_retries": 5,
-        "file_access_retries": 3,
+        "retries": 0 if authorized_mode else 5,
+        "fragment_retries": 0 if authorized_mode else 5,
+        "file_access_retries": 0 if authorized_mode else 3,
         "retry_sleep_functions": {
             "http": _exp_sleep,
             "fragment": _exp_sleep,
@@ -1361,15 +1854,18 @@ def _base_ydl_opts(config):
         "js_runtimes": {},
         "buffersize": buf_size,
         "noresizebuffer": True,
+        "nocheckcertificate": False,
+        "legacyserverconnect": False,
     }
-    cookies_file = config.get("cookies_file")
-    if isinstance(cookies_file, str) and cookies_file:
-        opts["cookiefile"] = cookies_file
-    headers = config.get("headers")
-    if isinstance(headers, dict) and headers:
-        opts["http_headers"] = {
-            str(k): str(v) for k, v in headers.items() if k and v is not None
-        }
+    if not authorized_mode:
+        cookies_file = config.get("cookies_file")
+        if isinstance(cookies_file, str) and cookies_file:
+            opts["cookiefile"] = cookies_file
+        headers = config.get("headers")
+        if isinstance(headers, dict) and headers:
+            opts["http_headers"] = {
+                str(k): str(v) for k, v in headers.items() if k and v is not None
+            }
     return opts
 
 
@@ -1430,8 +1926,9 @@ def _install_parent_deferred_merger():
 class _ErrorCaptureLogger:
     """Capture the last sanitized yt-dlp error while forwarding error lines to stderr."""
 
-    def __init__(self):
+    def __init__(self, *, suppress_output=False):
         self.last_error = ""
+        self._suppress_output = bool(suppress_output)
 
     def debug(self, msg):
         return
@@ -1440,6 +1937,8 @@ class _ErrorCaptureLogger:
         return
 
     def error(self, msg):
+        if self._suppress_output:
+            return
         text = str(msg or "")
         if text:
             self.last_error = _sanitize_detail(text, max_len=300)
@@ -1480,9 +1979,10 @@ def _try_generic_kvs_fallback(ydl, target_url, *, trigger_exc=None, last_error="
         return None
 
 
-def _run_extract(GuardedDL, config):
+def _run_extract(GuardedDL, config, *, auth_guard=None):
     from yt_dlp.utils import DownloadError, UnsupportedError
 
+    authorized_mode = auth_guard is not None
     registry_mod = _load_media_registry()
     max_cap = registry_mod.MAX_PLAYLIST_ITEMS_LIMIT if registry_mod is not None else 50_000
     raw_max = config.get("max_items")
@@ -1503,8 +2003,8 @@ def _run_extract(GuardedDL, config):
     else:
         fetch_cap = max_cap
 
-    err_logger = _ErrorCaptureLogger()
-    opts = _base_ydl_opts(config)
+    err_logger = _ErrorCaptureLogger(suppress_output=authorized_mode)
+    opts = _base_ydl_opts(config, authorized_mode=authorized_mode)
     opts.update(
         {
             "extract_flat": "in_playlist",
@@ -1512,12 +2012,12 @@ def _run_extract(GuardedDL, config):
             "noplaylist": False,
             "ignoreerrors": "only_download",
             "playlistend": fetch_cap + 1,
-            "retries": 3,
+            "retries": 0 if authorized_mode else 3,
             "logger": err_logger,
         }
     )
     target_url = _normalize_url_scheme(config["url"])
-    if registry_mod is not None:
+    if not authorized_mode and registry_mod is not None:
         policy = registry_mod.get_host_policy(target_url)
         hdrs = dict(opts.get("http_headers") or {})
         if policy.referer and "Referer" not in hdrs:
@@ -1530,14 +2030,16 @@ def _run_extract(GuardedDL, config):
         try:
             info = ydl.extract_info(target_url, download=False)
         except (UnsupportedError, DownloadError) as ext_exc:
+            if authorized_mode:
+                raise
             info = _try_generic_kvs_fallback(ydl, target_url, trigger_exc=ext_exc)
             if info is None:
                 raise
-        if not isinstance(info, dict):
+        if not isinstance(info, dict) and not authorized_mode:
             info = _try_generic_kvs_fallback(ydl, target_url, last_error=err_logger.last_error)
     if not isinstance(info, dict):
-        payload = {"code": "failed", "message": "No metadata returned for URL"}
-        if err_logger.last_error:
+        payload = {"code": "failed", "message": "failed" if authorized_mode else "No metadata returned for URL"}
+        if not authorized_mode and err_logger.last_error:
             payload["detail"] = err_logger.last_error
         emit_event("error", payload)
         sys.exit(1)
@@ -1629,6 +2131,21 @@ def _run_extract(GuardedDL, config):
         selected = selected[:max_items]
     remaining = {"start": s_idx + len(selected) + 1, "end": end} if truncated else None
 
+    if authorized_mode:
+        emit_event(
+            "result",
+            {
+                "kind": kind,
+                "title": "",
+                "uploader": "",
+                "extractor": "",
+                "total_discovered": total_discovered,
+                "truncated": truncated,
+                "remaining": None,
+                "items": [],
+            },
+        )
+        return
     if len(selected) > 500 or len(json.dumps(selected).encode("utf-8")) > 1024 * 1024:
         batch = []
         batch_bytes = 0
@@ -1660,7 +2177,8 @@ def _run_extract(GuardedDL, config):
     )
 
 
-def _run_download(GuardedDL, config):
+def _run_download(GuardedDL, config, *, auth_guard=None):
+    authorized_mode = auth_guard is not None
     raw_height = config.get("height", "best")
     height_cap = (
         None
@@ -1792,7 +2310,8 @@ def _run_download(GuardedDL, config):
             blocking=force,
         )
 
-    opts = _base_ydl_opts(config)
+    err_logger = _ErrorCaptureLogger(suppress_output=authorized_mode)
+    opts = _base_ydl_opts(config, authorized_mode=authorized_mode)
     raw_chunk = config.get("http_chunk_size")
     try:
         http_chunk_size = int(raw_chunk) if raw_chunk not in (None, "") else 10 * 1024 * 1024
@@ -1827,12 +2346,13 @@ def _run_download(GuardedDL, config):
             "outtmpl": "media.%(ext)s",
             "progress_hooks": [progress_hook],
             "skip_unavailable_fragments": False,
+            "logger": err_logger,
         }
     )
 
     target_url = _normalize_url_scheme(config["url"])
     registry_mod = _load_media_registry()
-    if registry_mod is not None:
+    if not authorized_mode and registry_mod is not None:
         policy = registry_mod.get_host_policy(target_url)
         hdrs = dict(opts.get("http_headers") or {})
         if policy.referer and "Referer" not in hdrs:
@@ -1864,6 +2384,8 @@ def _run_download(GuardedDL, config):
                     ydl_p._range_buffer_size = portrait_opts["buffersize"]
                     code = ydl_p.download([target_url])
                     ydl = ydl_p
+            elif authorized_mode:
+                raise
             else:
                 fallback_info = _try_generic_kvs_fallback(ydl, target_url, trigger_exc=dl_exc)
                 if fallback_info is None:
@@ -1873,12 +2395,12 @@ def _run_download(GuardedDL, config):
         if code:
             emit_event(
                 "error",
-                {"code": "failed", "message": f"yt-dlp exited with status {code}"},
+                {"code": "failed", "message": "failed" if authorized_mode else f"yt-dlp exited with status {code}"},
             )
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
         recorded_formats = ydl.recorded_formats
-        dl_mode = str(getattr(ydl, "_download_mode", "") or "yt-dlp")
+        dl_mode = "authorized" if authorized_mode else str(getattr(ydl, "_download_mode", "") or "yt-dlp")
         for d_path, d_fmt in getattr(ydl, "deferred_merge_files", ()):
             _record_file(d_path, d_fmt)
 
@@ -1968,9 +2490,42 @@ def _append_extra_sys_path(paths):
 
 
 def main():
+    global _active_auth_guard
+    authorized_mode = False
     try:
         config = json.loads(sys.stdin.readline())
+        raw_auth = config.pop("authorized_source_profile", None)
         _append_extra_sys_path(config.get("extra_sys_path"))
+
+        auth_guard = None
+        if raw_auth is not None:
+            authorized_mode = True
+            # Never inherit global cookies or headers alongside an authorized session.
+            config.pop("cookies_file", None)
+            config.pop("headers", None)
+            config["source_cover"] = False
+            profile_mod = _load_source_session_profile()
+            if profile_mod is None:
+                if isinstance(raw_auth, dict):
+                    raw_auth.clear()
+                emit_event("error", {"code": "unauthorized_source", "message": "unauthorized_source"})
+                sys.exit(1)
+            try:
+                now_wall = time.time()
+                profile = profile_mod.load_ephemeral_payload(raw_auth, now=now_wall)
+            except Exception:  # noqa: BLE001
+                emit_event("error", {"code": "session_expired", "message": "session_expired"})
+                sys.exit(1)
+            finally:
+                if isinstance(raw_auth, dict):
+                    raw_auth.clear()
+                del raw_auth
+            target_origin = profile_mod.canonical_https_origin(str(config.get("url") or ""))
+            if target_origin != f"https://{profile.host}":
+                emit_event("error", {"code": "origin_mismatch", "message": "origin_mismatch"})
+                sys.exit(1)
+            auth_guard = _AuthorizedTransportGuard(profile, profile_mod, now_wall=now_wall)
+            _active_auth_guard = auth_guard
 
         from yt_dlp import YoutubeDL
         from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
@@ -1985,24 +2540,49 @@ def main():
         )
         _install_parent_deferred_merger()
         sys.addaudithook(audit)
+        guard_kw = {"auth_guard": auth_guard} if authorized_mode else {}
         GuardedDL = _make_guarded_cls(
-            RedirectHandler, UrllibRH, YoutubeDL, height_cap=height_cap, mode=mode,
-            source_cover=config.get("source_cover") is True,
+            RedirectHandler,
+            UrllibRH,
+            YoutubeDL,
+            height_cap=height_cap,
+            mode=mode,
+            source_cover=(False if authorized_mode else config.get("source_cover") is True),
+            **guard_kw,
         )
         try:
             if mode == "extract":
-                _run_extract(GuardedDL, config)
+                _run_extract(GuardedDL, config, **guard_kw)
             else:
-                _run_download(GuardedDL, config)
+                _run_download(GuardedDL, config, **guard_kw)
         except UnsupportedError:
             emit_event(
                 "error",
-                {"code": "unsupported", "message": "URL is not supported by yt-dlp"},
+                {"code": "unsupported", "message": "unsupported" if authorized_mode else "URL is not supported by yt-dlp"},
             )
             sys.exit(1)
         except DownloadError as exc:
             msg = str(exc)
             low = msg.lower()
+            if authorized_mode:
+                perm = _unwrap_permission_error(exc)
+                perm_code = str(perm or "").strip().lower()
+                if perm_code in ("session_expired", "session_revoked", "unauthorized_source", "origin_mismatch"):
+                    code = perm_code
+                elif "unsupported url" in low:
+                    code = "unsupported"
+                elif "live stream" in low:
+                    code = "live"
+                elif "intake limits" in low:
+                    code = "height"
+                elif "disk headroom" in low:
+                    code = "disk"
+                elif "destination blocked" in low or perm is not None:
+                    code = "auth"
+                else:
+                    code = "failed"
+                emit_event("error", {"code": code, "message": code})
+                sys.exit(1)
             code = (
                 "unsupported"
                 if "unsupported url" in low
@@ -2043,13 +2623,24 @@ def main():
                 payload["detail"] = detail
             emit_event("error", payload)
             sys.exit(1)
-        except PermissionError:
-            emit_event(
-                "error",
-                {"code": "auth", "message": "Destination blocked by SSRF guard"},
-            )
+        except PermissionError as exc:
+            if authorized_mode:
+                pcode = str(exc or "").strip().lower()
+                if pcode not in ("session_expired", "session_revoked", "unauthorized_source", "origin_mismatch"):
+                    pcode = "auth"
+                emit_event("error", {"code": pcode, "message": pcode})
+            else:
+                emit_event(
+                    "error",
+                    {"code": "auth", "message": "Destination blocked by SSRF guard"},
+                )
             sys.exit(1)
         except ValueError as exc:
+            if authorized_mode:
+                low = str(exc or "").lower()
+                code = "live" if "live" in low else "height" if "limit" in low else "failed"
+                emit_event("error", {"code": code, "message": code})
+                sys.exit(1)
             text = _sanitize_detail(str(exc), max_len=300)
             code = "live" if "live" in text.lower() else "height" if "limit" in text.lower() else "failed"
             payload = {
@@ -2067,8 +2658,10 @@ def main():
             if is_disk:
                 emit_event(
                     "error",
-                    {"code": "disk", "message": "Insufficient disk headroom"},
+                    {"code": "disk", "message": "disk" if authorized_mode else "Insufficient disk headroom"},
                 )
+            elif authorized_mode:
+                emit_event("error", {"code": "failed", "message": "failed"})
             else:
                 detail = _sanitize_detail(f"{type(exc).__name__}: {exc}", max_len=300)
                 emit_event(
@@ -2077,6 +2670,10 @@ def main():
                 )
             sys.exit(1)
     except Exception as exc:  # noqa: BLE001
+        if authorized_mode:
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                emit_event("error", {"code": "failed", "message": "failed"})
+            sys.exit(1)
         detail = _sanitize_detail(f"{type(exc).__name__}: {exc}", max_len=300)
         with contextlib.suppress(OSError, ValueError, TypeError):
             emit_event(
@@ -2090,6 +2687,10 @@ def main():
         with contextlib.suppress(OSError):
             traceback.print_exc(file=sys.stderr)
         sys.exit(1)
+    finally:
+        if _active_auth_guard is not None:
+            _active_auth_guard.mark_revoked()
+            _active_auth_guard = None
 
 
 if __name__ == "__main__":

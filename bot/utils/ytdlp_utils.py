@@ -461,7 +461,10 @@ def source_access_status() -> dict[str, Any]:
     }
 
 
-def _resolve_cookies_and_headers() -> tuple[str | None, dict[str, str]]:
+def _resolve_cookies_and_headers(*, authorized_mode: bool = False) -> tuple[str | None, dict[str, str]]:
+    if authorized_mode:
+        # Never read global cookie files or ambient headers in source-authorized mode.
+        return None, {}
     cookies_file = _resolve_cookie_file(_configured_cookie_path())
 
     headers: dict[str, str] = {}
@@ -539,9 +542,37 @@ async def _drain_stderr(stream, *, tail_limit: int = 8192) -> bytes:
 
 
 _WORKER_ERROR_CODES = frozenset({"auth", "disk", "failed", "height", "live", "unsupported"})
+_AUTHORIZED_ERROR_CODES = frozenset(
+    {
+        "auth",
+        "auth_blocked",
+        "authorization_required",
+        "disk",
+        "failed",
+        "height",
+        "live",
+        "origin_mismatch",
+        "session_expired",
+        "session_revoked",
+        "unauthorized_source",
+        "unsupported",
+    }
+)
 
 
-def _log_worker_failure(operation: str, rc: int, error_box: dict[str, Any]) -> dict[str, str]:
+def _log_worker_failure(
+    operation: str,
+    rc: int,
+    error_box: dict[str, Any],
+    *,
+    authorized_mode: bool = False,
+) -> dict[str, str]:
+    if authorized_mode:
+        code = error_box.get("code")
+        if not isinstance(code, str) or code not in _AUTHORIZED_ERROR_CODES:
+            code = "failed"
+        LOGS.error("[ytdlp] %s authorized worker failed rc=%s code=%s", operation, rc, code)
+        return {"category": code, "summary": code}
     # Classify only real worker evidence; injecting generic remediation text
     # such as "height cap" before classification produces a false root cause.
     # The classification category is a fixed stdlib registry label, never
@@ -565,11 +596,18 @@ async def _authorize(
     on_progress: Callable[[dict[str, Any]], Any] | None = None,
     on_result: Callable[[dict[str, Any]], Any] | None = None,
     on_error: Callable[[dict[str, Any]], Any] | None = None,
+    auth_check: Callable[[], str | None] | None = None,
 ) -> int:
     """Authorize worker URL/TCP requests and dispatch structured progress/result messages."""
     while line := await _readline_bounded(proc.stdout):
         msg = json.loads(line)
         if isinstance(msg, str):
+            if auth_check is not None:
+                deny_code = auth_check()
+                if deny_code is not None:
+                    proc.stdin.write(b"deny\n")
+                    await proc.stdin.drain()
+                    raise PermissionError(deny_code)
             await resolve_and_validate_public_http_url(msg, fail_closed_on_dns_error=True)
             proc.stdin.write(b"ok\n")
             await proc.stdin.drain()
@@ -578,6 +616,12 @@ async def _authorize(
             raise ValueError("Invalid message from yt-dlp worker")  # noqa: TRY004
         mtype = msg.get("type")
         if mtype == "auth":
+            if auth_check is not None:
+                deny_code = auth_check()
+                if deny_code is not None:
+                    proc.stdin.write(b"deny\n")
+                    await proc.stdin.drain()
+                    raise PermissionError(deny_code)
             await resolve_and_validate_public_http_url(
                 msg.get("url"), fail_closed_on_dns_error=True
             )
@@ -673,8 +717,19 @@ def _collect_worker_site_paths(folder: str) -> list[str]:
     return out
 
 
-async def _spawn_worker(folder: str, payload: dict[str, Any]):
+async def _spawn_worker(
+    folder: str,
+    payload: dict[str, Any],
+    *,
+    authorized_payload: dict[str, Any] | None = None,
+):
     worker_payload = dict(payload)
+    if authorized_payload is not None:
+        # Never inherit global cookie files or headers alongside an exact-origin profile.
+        worker_payload.pop("cookies_file", None)
+        worker_payload.pop("headers", None)
+        worker_payload["source_cover"] = False
+        worker_payload["authorized_source_profile"] = authorized_payload
     if "extra_sys_path" not in worker_payload:
         worker_payload["extra_sys_path"] = _collect_worker_site_paths(folder)
     popen_kw = {"start_new_session": True} if os.name != "nt" else {}
@@ -691,9 +746,13 @@ async def _spawn_worker(folder: str, payload: dict[str, Any]):
         **popen_kw,
     )
     try:
-        proc.stdin.write((json.dumps(worker_payload) + "\n").encode())
+        raw_line = (json.dumps(worker_payload) + "\n").encode()
+        worker_payload.pop("authorized_source_profile", None)
+        proc.stdin.write(raw_line)
+        del raw_line
         await proc.stdin.drain()
     except BaseException:
+        worker_payload.pop("authorized_source_profile", None)
         _terminate_proc_group(proc)
         stdin = getattr(proc, "stdin", None)
         if stdin is not None:
@@ -772,6 +831,7 @@ async def extract_collection(
     order: str = "as-listed",
     cancelled: Callable[[], bool] = lambda: False,
     timeout: float | None = None,
+    authorized_session: Any = None,
 ) -> dict[str, Any]:
     """Extract lightweight flat metadata for a single video, playlist, or profile URL.
 
@@ -812,9 +872,23 @@ async def extract_collection(
     if norm_order not in VALID_ORDERS:
         raise ValueError("Order must be one of: as-listed, newest, oldest")
 
+    auth_mode = authorized_session is not None
+    authorized_payload: dict[str, Any] | None = None
+    if auth_mode:
+        authorized_payload = authorized_session.export_for_worker(clean_url)
+
+    def _auth_check() -> str | None:
+        if not auth_mode:
+            return None
+        if authorized_session.is_revoked():
+            return "session_revoked"
+        if not authorized_session.is_live():
+            return "session_expired"
+        return None
+
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
     async with temporary_directory(prefix=".yt-ext-") as folder:
-        cookies_file, headers = _resolve_cookies_and_headers()
+        cookies_file, headers = (None, {}) if auth_mode else _resolve_cookies_and_headers()
         result_box: dict[str, Any] = {}
         item_batches: list[Any] = []
         error_box: dict[str, Any] = {}
@@ -842,25 +916,45 @@ async def extract_collection(
                 payload["cookies_file"] = cookies_file
             if headers:
                 payload["headers"] = headers
-            proc = await _spawn_worker(folder, payload)
+            if auth_mode:
+                proc = await _spawn_worker(
+                    folder, payload, authorized_payload=authorized_payload
+                )
+            else:
+                proc = await _spawn_worker(folder, payload)
+            authorized_payload = None
+            if auth_mode and not authorized_session.bind_proc(proc, _terminate_proc_group):
+                raise RuntimeError("session_revoked")
             stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
+            auth_kw = {"auth_check": _auth_check} if auth_mode else {}
             reader = asyncio.create_task(
                 _authorize(
                     proc,
                     on_progress=receive_progress,
                     on_result=lambda m: result_box.update(m),
                     on_error=lambda m: error_box.update(m),
+                    **auth_kw,
                 )
             )
             async with asyncio.timeout(timeout):
                 while not reader.done():
                     if cancelled():
                         raise asyncio.CancelledError
+                    if auth_mode:
+                        deny_code = _auth_check()
+                        if deny_code is not None:
+                            _terminate_proc_group(proc)
+                            raise RuntimeError(deny_code)
                     await asyncio.wait({reader}, timeout=0.25)
                 rc = await reader
             if rc:
                 err_code = error_box.get("code")
-                if err_code == "unsupported" and _fallback_extractor is not None and has_gallery_dl():
+                if (
+                    not auth_mode
+                    and err_code == "unsupported"
+                    and _fallback_extractor is not None
+                    and has_gallery_dl()
+                ):
                     _log_worker_failure("extract", rc, error_box)
                     return await _fallback_extractor(
                         clean_url,
@@ -870,7 +964,13 @@ async def extract_collection(
                         order=norm_order,
                         cancelled=cancelled,
                     )
-                classified = _log_worker_failure("extract", rc, error_box)
+                classified = (
+                    _log_worker_failure("extract", rc, error_box, authorized_mode=True)
+                    if auth_mode
+                    else _log_worker_failure("extract", rc, error_box)
+                )
+                if auth_mode:
+                    raise RuntimeError(classified["category"])
                 msg = (
                     classified["summary"] if classified["category"] != "failed"
                     else "yt-dlp failed to fetch media metadata for this URL."
@@ -879,23 +979,26 @@ async def extract_collection(
             item_batches.extend(result_box.get("items") or ())
             items = _sanitize_extracted_items(item_batches)
             if not items:
-                raise RuntimeError("No playable public video URLs found at this link.")
+                raise RuntimeError("failed" if auth_mode else "No playable public video URLs found at this link.")
             kind = str(result_box.get("kind") or ("playlist" if len(items) > 1 else "single"))
             if kind not in ("single", "playlist", "profile"):
                 kind = "playlist" if len(items) > 1 else "single"
             return {
                 "kind": kind,
-                "title": str(result_box.get("title") or "").strip()[:200],
-                "uploader": str(result_box.get("uploader") or "").strip()[:120],
-                "extractor": str(result_box.get("extractor") or "").strip()[:80],
-                "url": normalize_media_url(clean_url),
+                "title": "" if auth_mode else str(result_box.get("title") or "").strip()[:200],
+                "uploader": "" if auth_mode else str(result_box.get("uploader") or "").strip()[:120],
+                "extractor": "" if auth_mode else str(result_box.get("extractor") or "").strip()[:80],
+                "url": "" if auth_mode else normalize_media_url(clean_url),
                 "total_discovered": int(result_box.get("total_discovered") or len(items)),
                 "selected": len(items),
                 "truncated": bool(result_box.get("truncated", False)),
-                "remaining": result_box.get("remaining"),
-                "items": items,
+                "remaining": None if auth_mode else result_box.get("remaining"),
+                "items": [] if auth_mode else items,
             }
         finally:
+            if auth_mode:
+                authorized_session.unbind_proc(proc)
+            authorized_payload = None
             await _shielded_cleanup_worker(proc, reader, stderr_task)
 
 
@@ -1100,6 +1203,7 @@ async def download(
     public_mirror: bool = False,
     on_meta: Callable[[dict[str, Any]], Any] | None = None,
     source_cover: bool = False,
+    authorized_session: Any = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
     url, quality = await validate(url, height)
@@ -1107,7 +1211,27 @@ async def download(
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
     await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
     await _guard(target.parent, reserve)
-    cookies_file, headers = (None, {}) if public_mirror else _resolve_cookies_and_headers()
+    auth_mode = authorized_session is not None
+    if auth_mode and public_mirror:
+        raise RuntimeError("unauthorized_source")
+    authorized_payload: dict[str, Any] | None = None
+    if auth_mode:
+        authorized_payload = authorized_session.export_for_worker(url)
+        cookies_file, headers = None, {}
+        source_cover = False
+        on_meta = None
+    else:
+        cookies_file, headers = (None, {}) if public_mirror else _resolve_cookies_and_headers()
+
+    def _auth_check() -> str | None:
+        if not auth_mode:
+            return None
+        if authorized_session.is_revoked():
+            return "session_revoked"
+        if not authorized_session.is_live():
+            return "session_expired"
+        return None
+
     policy = media_registry.get_host_policy(url)
     fragments = effective_concurrent_fragments(concurrent_fragments, url=url)
     range_conns = effective_range_connections(range_connections, url=url)
@@ -1121,9 +1245,10 @@ async def download(
             eff_stall = policy.stall_timeout_s
     else:
         eff_stall = float(stall_timeout)
-    host = (urlsplit(url).hostname or "").lower()
+    host = "authorized-source" if auth_mode else (urlsplit(url).hostname or "").lower()
+    max_attempts = 1 if auth_mode else 2
 
-    for attempt in range(2):
+    for attempt in range(max_attempts):
         async with temporary_directory(dir=target.parent, prefix=".yt-") as folder:
             result_box: dict[str, Any] = {}
             error_box: dict[str, Any] = {}
@@ -1157,20 +1282,30 @@ async def download(
                     "range_threshold_bytes": effective_range_threshold_bytes(),
                     "stall_timeout_s": eff_stall,
                 }
-                if source_cover:
+                if source_cover and not auth_mode:
                     payload["source_cover"] = True
-                if cookies_file:
+                if cookies_file and not auth_mode:
                     payload["cookies_file"] = cookies_file
-                if headers:
+                if headers and not auth_mode:
                     payload["headers"] = headers
-                proc = await _spawn_worker(folder, payload)
+                if auth_mode:
+                    proc = await _spawn_worker(
+                        folder, payload, authorized_payload=authorized_payload
+                    )
+                else:
+                    proc = await _spawn_worker(folder, payload)
+                authorized_payload = None
+                if auth_mode and not authorized_session.bind_proc(proc, _terminate_proc_group):
+                    raise RuntimeError("session_revoked")
                 stderr_task = asyncio.create_task(_drain_stderr(getattr(proc, "stderr", None)))
+                auth_kw = {"auth_check": _auth_check} if auth_mode else {}
                 reader = asyncio.create_task(
                     _authorize(
                         proc,
                         on_progress=_wrapped_progress,
                         on_result=lambda m: result_box.update(m),
                         on_error=lambda m: error_box.update(m),
+                        **auth_kw,
                     )
                 )
                 stalled = False
@@ -1182,6 +1317,11 @@ async def download(
                     while not reader.done():
                         if cancelled():
                             raise asyncio.CancelledError
+                        if auth_mode:
+                            deny_code = _auth_check()
+                            if deny_code is not None:
+                                _terminate_proc_group(proc)
+                                raise RuntimeError(deny_code)
                         await _guard(folder, reserve)
                         if eff_stall > 0:
                             now = _progress_clock()
@@ -1195,26 +1335,38 @@ async def download(
                                 break
                         await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
                     if stalled:
-                        if attempt == 0:
+                        if not auth_mode and attempt == 0:
                             LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
                             continue
                         from bot.utils.host_telemetry import record_download_event
 
                         record_download_event(
-                            host, ok=False, mode="yt-dlp", error_category="timeout"
+                            host,
+                            ok=False,
+                            mode="authorized" if auth_mode else "yt-dlp",
+                            error_category="timeout",
                         )
-                        raise RuntimeError(f"Download stalled ({stall_reason})")
+                        raise RuntimeError("failed" if auth_mode else f"Download stalled ({stall_reason})")
                     rc = await reader
                     if rc:
-                        classified = _log_worker_failure("download", rc, error_box)
-                        if attempt == 0 and _is_retryable_token_error(error_box):
+                        classified = (
+                            _log_worker_failure("download", rc, error_box, authorized_mode=True)
+                            if auth_mode
+                            else _log_worker_failure("download", rc, error_box)
+                        )
+                        if not auth_mode and attempt == 0 and _is_retryable_token_error(error_box):
                             LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
                             continue
                         from bot.utils.host_telemetry import record_download_event
 
                         record_download_event(
-                            host, ok=False, mode="yt-dlp", error_category=classified["category"]
+                            host,
+                            ok=False,
+                            mode="authorized" if auth_mode else "yt-dlp",
+                            error_category=classified["category"],
                         )
+                        if auth_mode:
+                            raise RuntimeError(classified["category"])
                         error = RuntimeError(
                             classified["summary"] if classified["category"] != "failed"
                             else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
@@ -1248,18 +1400,41 @@ async def download(
                 if not stat_size:
                     from bot.utils.host_telemetry import record_download_event
 
-                    record_download_event(host, ok=False, mode="yt-dlp", error_category="empty_body")
-                    raise RuntimeError("Empty video from yt-dlp")
+                    record_download_event(
+                        host,
+                        ok=False,
+                        mode="authorized" if auth_mode else "yt-dlp",
+                        error_category="empty_body",
+                    )
+                    raise RuntimeError("failed" if auth_mode else "Empty video from yt-dlp")
                 if await asyncio.to_thread(_file_starts_with_html, source):
                     from bot.utils.host_telemetry import record_download_event
 
-                    record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
-                    raise RuntimeError("Server returned an HTML/challenge page instead of a playable video")
+                    record_download_event(
+                        host,
+                        ok=False,
+                        mode="authorized" if auth_mode else "yt-dlp",
+                        error_category="non_video",
+                    )
+                    raise RuntimeError(
+                        "auth_blocked"
+                        if auth_mode
+                        else "Server returned an HTML/challenge page instead of a playable video"
+                    )
                 if await asyncio.to_thread(_file_starts_with_image, source):
                     from bot.utils.host_telemetry import record_download_event
 
-                    record_download_event(host, ok=False, mode="yt-dlp", error_category="non_video")
-                    raise RuntimeError("Server returned an image or non-video payload instead of a playable video")
+                    record_download_event(
+                        host,
+                        ok=False,
+                        mode="authorized" if auth_mode else "yt-dlp",
+                        error_category="non_video",
+                    )
+                    raise RuntimeError(
+                        "failed"
+                        if auth_mode
+                        else "Server returned an image or non-video payload instead of a playable video"
+                    )
                 try:
                     profile = await inspect_local_media(source)
                 except ValueError as exc:
@@ -1267,27 +1442,35 @@ async def download(
                     from bot.utils.host_telemetry import record_download_event
 
                     record_download_event(
-                        host, ok=False, mode="yt-dlp", error_category=classified["category"]
+                        host,
+                        ok=False,
+                        mode="authorized" if auth_mode else "yt-dlp",
+                        error_category=classified["category"],
                     )
-                    raise RuntimeError(classified["summary"]) from exc
+                    raise RuntimeError("failed" if auth_mode else classified["summary"]) from exc
                 actual_height = profile.get("height", 0) or 0
                 effective_edge = effective_video_short_edge(profile)
                 if quality == "best":
                     if actual_height <= 0:
-                        raise RuntimeError("Cannot verify video stream dimensions")
+                        raise RuntimeError("height" if auth_mode else "Cannot verify video stream dimensions")
                 elif not 0 < effective_edge <= int(quality):
                     from bot.utils.host_telemetry import record_download_event
 
-                    record_download_event(host, ok=False, mode="yt-dlp", error_category="height_cap")
-                    raise RuntimeError("Cannot verify video within the requested height cap")
+                    record_download_event(
+                        host,
+                        ok=False,
+                        mode="authorized" if auth_mode else "yt-dlp",
+                        error_category="height_cap",
+                    )
+                    raise RuntimeError("height" if auth_mode else "Cannot verify video within the requested height cap")
                 if cancelled():
                     raise asyncio.CancelledError
                 await asyncio.to_thread(os.replace, source, target)
                 elapsed = max(0.001, _progress_clock() - t0)
                 size_mb = stat_size / (1024 * 1024)
                 speed_mbs = size_mb / elapsed
-                dl_mode = str(result_box.get("download_mode") or "yt-dlp")
-                if on_meta is not None:
+                dl_mode = "authorized" if auth_mode else str(result_box.get("download_mode") or "yt-dlp")
+                if on_meta is not None and not auth_mode:
                     raw_ext = ""
                     if files and isinstance(files[0], dict):
                         raw_ext = str(files[0].get("ext") or "")
@@ -1333,5 +1516,8 @@ async def download(
                 )
                 return str(target)
             finally:
+                if auth_mode:
+                    authorized_session.unbind_proc(proc)
+                authorized_payload = None
                 await _shielded_cleanup_worker(proc, reader, stderr_task)
-    raise RuntimeError("yt-dlp download failed after retry")
+    raise RuntimeError("failed" if auth_mode else "yt-dlp download failed after retry")

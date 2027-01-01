@@ -660,6 +660,7 @@ async def acquire(ctx: tc.TranscodeJob):
                 if isinstance(_yt_meta, dict) and _yt_meta.get("yt_title"):
                     ctx.download.dashboard_progress.display_name = str(_yt_meta["yt_title"])
             ctx.download._sender = ctx.sender
+            ctx.download.queue_id = ctx.queue_id
             downloaded = await ctx.download.start(
                 ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select
             )

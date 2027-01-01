@@ -188,10 +188,109 @@ async function sourceAccessPanel() {
  card.append(
   el("h2", "", "Source access"),
   el("p", "kpi-meta", statuses[snap.legacy_cookie_file] || "Legacy configuration status unavailable."),
-  el("p", "", "The bot currently supports public, non-paywalled media. Signing in to this dashboard is separate from signing in to a source website."),
-  el("p", "", "Website login is not supported here. Do not paste passwords, session cookies, or account tokens into queue links, settings, logs, or backups."),
-  el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly. This diagnostic leaves failed jobs and the queue unchanged.")
+  el("p", "", "The bot supports public, non-paywalled media. Signing in to this dashboard is separate from signing in to a source website. Passwords are never requested or accepted here."),
  );
+ let sessSnap = null;
+ try {
+  sessSnap = await req("/api/settings/source-sessions");
+ } catch (_) {
+  card.append(el("p", "kpi-meta", "Authorized source session status unavailable."));
+  return card;
+ }
+ const badgeClass = {
+  authorized_supported_session: "pill ok",
+  authorization_required: "pill warn",
+  expired: "pill warn",
+  unauthorized_source: "pill crit"
+ }[sessSnap.status] || "pill";
+ const statusRow = el("div", "cell-actions");
+ statusRow.append(el("span", badgeClass, sessSnap.status_label || "unauthorized source"));
+ if (!sessSnap.enabled) {
+  card.append(
+   statusRow,
+   el("p", "kpi-meta", "No allowlisted supported source method is configured. Authorized session execution is disabled by default; do not paste cookies, tokens, or passwords into queue links, settings, logs, or backups."),
+   el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly.")
+  );
+  return card;
+ }
+ card.append(
+  statusRow,
+  el("p", "kpi-meta", `Allowlisted exact HTTPS origins: ${(sessSnap.allowlisted_origins || []).join(", ") || "none"} · max TTL ${sessSnap.max_ttl_seconds || 3600}s · ephemeral in-memory only (never saved to queue, logs, or backups).`)
+ );
+ const activeSessions = Array.isArray(sessSnap.sessions) ? sessSnap.sessions : [];
+ if (activeSessions.length) {
+  const list = el("div", "spacer-top");
+  for (const s of activeSessions) {
+   const row = el("div", "cell-actions");
+   row.append(
+    el("span", s.status === "authorized_supported_session" ? "pill ok" : "pill warn", s.status_label || s.status),
+    el("span", "mono", `${s.origin} · job ${s.job_id}`)
+   );
+   if (s.status === "authorized_supported_session") {
+    row.append(btn("Revoke", async () => {
+     await req("/api/settings/source-sessions/revoke", { session_id: s.session_id });
+     toast("Authorized session revoked", "ok");
+     card.replaceWith(await sourceAccessPanel());
+    }, "btn xs danger"));
+   }
+   list.append(row);
+  }
+  card.append(list);
+ }
+ const blockedJobs = Array.isArray(sessSnap.blocked_jobs) ? sessSnap.blocked_jobs : [];
+ if (!blockedJobs.length) {
+  card.append(el("p", "kpi-meta", "No source-access blocked jobs awaiting selective replay."));
+  return card;
+ }
+ for (const job of blockedJobs) {
+  const box = el("section", "card spacer-top");
+  const liveMatch = activeSessions.find((s) => s.status === "authorized_supported_session" && s.job_id === job.id && s.origin === job.origin);
+  box.append(
+   el("strong", "", job.name || job.id),
+   el("p", "kpi-meta mono", `${job.origin || "unsupported origin"} · ${job.status_label || job.status}`)
+  );
+  if (!job.allowlisted) {
+   box.append(el("span", "pill crit", "unauthorized source"));
+  } else if (liveMatch) {
+   box.append(
+    el("span", "pill ok", "authorized supported session"),
+    btn("Replay selected job", async () => {
+     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${job.name || job.id}" using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
+     await req("/api/settings/source-sessions/replay", { id: job.id, session_id: liveMatch.session_id, revision: job.revision });
+     toast("Selected job requeued with ephemeral session", "ok");
+     card.replaceWith(await sourceAccessPanel());
+    }, "btn xs primary")
+   );
+  } else {
+   const picker = el("input");
+   picker.type = "file";
+   picker.accept = ".txt";
+   const ttl = el("input");
+   ttl.type = "number";
+   ttl.min = "60";
+   ttl.max = String(sessSnap.max_ttl_seconds || 3600);
+   ttl.value = "900";
+   box.append(
+    field("Exact-origin Netscape cookie file (host-only, Secure, ≤32 KiB)", picker),
+    field("Lifetime (seconds)", ttl),
+    btn("Authorize selected job", async () => {
+     const file = picker.files[0];
+     if (!file || file.size > (sessSnap.max_profile_bytes || 32768)) throw new Error("Choose a valid cookie file up to 32 KiB.");
+     const cookie_export = await file.text();
+     await req("/api/settings/source-sessions/create", {
+      origin: job.origin,
+      job_id: job.id,
+      ttl_seconds: Number(ttl.value) || 900,
+      cookie_export
+     });
+     picker.value = "";
+     toast("Ephemeral session authorized", "ok");
+     card.replaceWith(await sourceAccessPanel());
+    }, "btn xs primary")
+   );
+  }
+  card.append(box);
+ }
  return card;
 }
 

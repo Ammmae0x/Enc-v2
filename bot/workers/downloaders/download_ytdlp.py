@@ -34,6 +34,35 @@ class YtDlp:
                         self.resolved_meta.update(meta_info)
 
                 from bot.utils.host_circuit_breaker import with_mirrors
+                from bot.utils.source_session_manager import SourceSessionError, source_sessions
+
+                job_qid = getattr(self, "queue_id", None)
+                auth_lease = None
+                try:
+                    auth_lease = source_sessions.checkout_for_queue_job(job_qid, self.uri)
+                except SourceSessionError as auth_err:
+                    self.download_error = auth_err.code
+                    self.un_register()
+                    return None
+
+                if auth_lease is not None:
+                    self.authorized_source_used = True
+                    try:
+                        self.path = await download(
+                            self.uri,
+                            target,
+                            self.yt_height,
+                            cancelled=lambda: self.is_cancelled,
+                            on_progress=_on_yt_progress,
+                            on_meta=None,
+                            public_mirror=False,
+                            source_cover=False,
+                            authorized_session=auth_lease,
+                        )
+                    finally:
+                        source_sessions.release_queue_job(job_qid, consume=True)
+                    self.un_register()
+                    return self.path
 
                 async def fetch(url):
                     source_cover = (

@@ -570,6 +570,227 @@ def create_app(token=""):
 
         return web.json_response(await asyncio.to_thread(source_access_status))
 
+    def _quarantine_job_origin(record):
+        from bot.utils.source_session_profile import canonical_https_origin
+
+        try:
+            source = record["job_entry"][2][4]
+            if isinstance(source, (list, tuple)) and len(source) >= 2 and source[0] is True:
+                return canonical_https_origin(str(source[1] or ""))
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return None
+
+    async def source_sessions_status(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        from bot.utils import quarantine_utils
+        from bot.utils.source_session_manager import (
+            STATUS_AUTH_REQUIRED,
+            STATUS_LABELS,
+            STATUS_UNAUTHORIZED_SOURCE,
+            is_method_allowlisted,
+            source_sessions,
+        )
+        from bot.workers.auto.transcode_retry import is_source_access_blocked
+
+        def _build():
+            held = quarantine_utils.held_rows()
+            rev = quarantine_utils.revision(held)
+            blocked_jobs = []
+            for qtoken, row in held.items():
+                rec = row.get("record") or {}
+                if not is_source_access_blocked(rec):
+                    continue
+                origin = _quarantine_job_origin(rec)
+                allowlisted = bool(origin and is_method_allowlisted(origin))
+                st = STATUS_AUTH_REQUIRED if allowlisted else STATUS_UNAUTHORIZED_SOURCE
+                blocked_jobs.append(
+                    {
+                        "id": qtoken,
+                        "name": str(rec.get("name") or "")[:120],
+                        "origin": origin or "",
+                        "revision": rev,
+                        "status": st,
+                        "status_label": STATUS_LABELS[st],
+                        "allowlisted": allowlisted,
+                    }
+                )
+            snap = source_sessions.status_snapshot(blocked_jobs=blocked_jobs)
+            snap["quarantine_revision"] = rev
+            return snap
+
+        return web.json_response(await asyncio.to_thread(_build))
+
+    async def source_sessions_create(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        from bot.utils import quarantine_utils
+        from bot.utils.source_session_manager import (
+            DEFAULT_TTL_SECONDS,
+            SUPPORTED_METHOD,
+            SourceSessionError,
+            source_sessions,
+        )
+        from bot.workers.auto.transcode_retry import is_source_access_blocked
+
+        if request.content_type != "application/json":
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=415)
+        try:
+            raw = await request.clone(client_max_size=65536).text()
+            data = json.loads(raw, parse_constant=_reject_non_finite_json)
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        if not isinstance(data, dict):
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        allowed_keys = {"origin", "cookie_export", "ttl_seconds", "job_id", "method"}
+        if set(data) - allowed_keys:
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        job_id = data.get("job_id")
+        if not isinstance(job_id, str) or not job_id.strip():
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        job_id = job_id.strip()
+        held = quarantine_utils.held_rows()
+        row = held.get(job_id)
+        if not row or not is_source_access_blocked(row.get("record") or {}):
+            return web.json_response({"ok": False, "error": "job_mismatch"}, status=409)
+        job_origin = _quarantine_job_origin(row["record"])
+        if not job_origin or job_origin != str(data.get("origin") or "").strip().removesuffix(":443"):
+            return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
+        try:
+            summary = source_sessions.create_session(
+                origin=data.get("origin"),
+                cookie_export=data.get("cookie_export"),
+                ttl_seconds=data.get("ttl_seconds", DEFAULT_TTL_SECONDS),
+                job_id=job_id,
+                method=data.get("method", SUPPORTED_METHOD),
+                owner_actor=request.get(ACTOR, "owner"),
+            )
+        except SourceSessionError as exc:
+            return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+        return web.json_response({"ok": True, "session": summary})
+
+    async def source_sessions_revoke(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        from bot.utils.source_session_manager import SourceSessionError, source_sessions
+
+        data = await json_body(request)
+        try:
+            if data.get("all") is True:
+                count = source_sessions.revoke(all_sessions=True)
+            else:
+                count = source_sessions.revoke(data.get("session_id"))
+        except SourceSessionError as exc:
+            return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+        return web.json_response({"ok": True, "revoked": count})
+
+    async def source_sessions_replay(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        from bot import batch_lock, config_lock, queue_lock
+        from bot.config import _bot
+        from bot.utils import quarantine_utils
+        from bot.utils.backup_utils import change_config_locked
+        from bot.utils.batch_utils import retry_needs_batch_selection
+        from bot.utils.db_utils import save2db
+        from bot.utils.queue_utils import QueueSnapshot
+        from bot.utils.source_session_manager import (
+            STATUS_AUTHORIZED,
+            SourceSessionError,
+            source_sessions,
+        )
+        from bot.workers.auto.transcode import _deserialize_failed_job_record
+        from bot.workers.auto.transcode_retry import is_source_access_blocked
+        from bot.workers.handlers.queue import (
+            _insert_queue_item_with_priority,
+            sync_active_queue_uids,
+        )
+
+        data = await json_body(request)
+        target = data.get("id")
+        session_id = data.get("session_id")
+        expected_rev = data.get("revision")
+        if (
+            not isinstance(target, str)
+            or not isinstance(session_id, str)
+            or not isinstance(expected_rev, str)
+            or set(data) != {"id", "session_id", "revision"}
+        ):
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+
+        async with queue_lock, batch_lock, config_lock:
+            held = quarantine_utils.held_rows()
+            rev = quarantine_utils.revision(held)
+            if expected_rev != rev or target not in held:
+                return web.json_response({"ok": False, "error": "replay_unavailable"}, status=409)
+            row = held[target]
+            rec = row.get("record") or {}
+            if not is_source_access_blocked(rec):
+                return web.json_response({"ok": False, "error": "job_mismatch"}, status=409)
+            job_origin = _quarantine_job_origin(rec)
+            if not job_origin:
+                return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)
+            try:
+                lease = source_sessions.get_lease(session_id)
+            except SourceSessionError as exc:
+                return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+            if lease.job_id != target:
+                return web.json_response({"ok": False, "error": "job_mismatch"}, status=403)
+            if lease.origin != job_origin:
+                return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
+
+            item = _deserialize_failed_job_record(rec)
+            qid = item.get("queue_id")
+            job_entry = item.get("job_entry")
+            if not job_entry or retry_needs_batch_selection(qid, job_entry):
+                return web.json_response({"ok": False, "error": "replay_unavailable"}, status=409)
+            if qid in _bot.queue:
+                return web.json_response({"ok": False, "error": "replay_unavailable"}, status=409)
+
+            from bot.utils.web_subs import retry_metadata
+
+            before = QueueSnapshot()
+            meta = await asyncio.to_thread(retry_metadata, item["queue_meta"])
+            for stale_key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
+                meta.pop(stale_key, None)
+            # Never store session_id, cookies, tokens, or auth headers in queue_meta.
+            _bot.queue_meta[qid] = meta
+            _insert_queue_item_with_priority(
+                _bot.queue,
+                qid,
+                job_entry,
+                meta.get("priority", 1),
+                _bot.queue_meta,
+            )
+            if not await before.persist(save2db):
+                before.restore()
+                return web.json_response({"ok": False, "error": "replay_unavailable"}, status=503)
+            try:
+                source_sessions.bind_queue_job(
+                    session_id,
+                    qid,
+                    expected_job_id=target,
+                    expected_origin=job_origin,
+                )
+            except SourceSessionError as exc:
+                before.restore()
+                await save2db()
+                return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+            updated = dict(_bot.quarantine)
+            if updated.get(target) is row:
+                updated[target] = dict(row, held=False)
+            try:
+                await change_config_locked("quarantine", quarantine_utils.commit, updated)
+            except BaseException:
+                source_sessions.release_queue_job(qid, consume=False)
+                before.restore()
+                if await save2db() is False:
+                    raise RuntimeError("Could not persist authorized replay rollback")
+                raise
+            sync_active_queue_uids()
+        return web.json_response({"ok": True, "status": STATUS_AUTHORIZED, "requeued": 1})
+
     async def config_download(request):
         from bot.utils import config_backup
 
@@ -796,6 +1017,10 @@ def create_app(token=""):
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
     app.router.add_get("/api/settings/source-access", source_access)
+    app.router.add_get("/api/settings/source-sessions", source_sessions_status)
+    app.router.add_post("/api/settings/source-sessions/create", source_sessions_create)
+    app.router.add_post("/api/settings/source-sessions/revoke", source_sessions_revoke)
+    app.router.add_post("/api/settings/source-sessions/replay", source_sessions_replay)
     app.router.add_get("/api/settings/backup", config_download)
     app.router.add_post("/api/settings/restore", config_restore)
     app.router.add_post("/api/backup/restore", restore)

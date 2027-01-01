@@ -161,11 +161,16 @@ const secretJob = {stage:"encode",id:"job-secret",name:"private-video.mkv",categ
  progress_pct:52,progress:52,nsfw_scan:{status:"flagged",samples:8},preset:"fast"};
 const hidden = vars.dashboardPrivacyProjection("/api/overview",{active_job:secretJob,stages:{encode:secretJob}},
  {dashboard_hide_filenames:true,dashboard_hide_nsfw_badges:true});
-for (const nodes of [walk(vars.activeCard(hidden.active_job)),walk(vars.draw("encode","02","Encode",hidden.stages.encode))]) {
+for (const [nodes, expectedPreset] of [
+ [walk(vars.activeCard(hidden.active_job)), "Preset: fast"],
+ [walk(vars.draw("encode","02","Encode",hidden.stages.encode)), "fast"],
+]) {
  assert.ok(nodes.some(e=>e.text==="File name hidden"));
  assert.ok(!nodes.some(e=>/private-video|NSFW/i.test(e.text||"")));
- assert.ok(nodes.some(e=>e.text==="fast"),"preserve useful preset details");
+ assert.ok(nodes.some(e=>e.text===expectedPreset),"preserve useful preset details");
 }
+assert.ok(walk(vars.activeCard(hidden.active_job)).some(e=>e.text==="Actual codec: Unknown"),
+ "missing actual codec must not be inferred from the preset");
 
 const withParts = walk(vars.draw("download", "01", "Download", {
  progress:30, current_bytes:30, total_bytes:100, fragment_index:2, fragment_count:5,

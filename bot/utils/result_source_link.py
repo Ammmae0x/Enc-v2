@@ -79,7 +79,15 @@ def safe_public_result_url(raw: object) -> str | None:
 
 
 def result_source_url(job_val: object, meta: Mapping | None = None) -> str | None:
-    """Read only this job's frozen enqueue identity; never use mutable global/download URLs."""
+    """Read only this job's frozen public enqueue identity; authorized pages stay private."""
+    from bot.utils.source_session_manager import is_queue_meta_auth_required
+
+    # Authorized jobs can carry private page identifiers even when their URL
+    # has no obvious token. The immutable overlap snapshot is a MappingProxy.
+    # Any source-auth marker (including malformed/restored partial metadata)
+    # suppresses the link rather than publishing authenticated source identity.
+    if is_queue_meta_auth_required(meta):
+        return None
     try:
         options = job_val[2]
         raw = options[4][1]

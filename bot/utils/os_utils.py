@@ -425,6 +425,19 @@ def _is_log_record_line(line: str) -> bool:
     return bool(_LOG_TS_RE_PREFIX.match(line))
 
 
+def _log_record_fields(line: str) -> tuple[str, int] | None:
+    """Read the logger level from the header, not its message or traceback."""
+    if not _is_log_record_line(line):
+        return None
+    separator = " - "
+    first = line.find(separator)
+    second = line.find(separator, first + len(separator))
+    third = line.find(separator, second + len(separator))
+    if first < 0 or second < 0 or third < 0:
+        return None
+    return line[second + len(separator):third], third + len(separator)
+
+
 def read_filtered_log_lines(
     filename: str,
     *,
@@ -456,9 +469,9 @@ def read_filtered_log_lines(
     with open(filename, "r", encoding="utf-8", errors="replace") as f:
         for raw in f:
             line = raw.rstrip("\r\n")
-            is_record = _is_log_record_line(line)
+            record = _log_record_fields(line)
             if in_tb:
-                if is_record:
+                if record is not None:
                     in_tb = False
                     tb_lines = 0
                 else:
@@ -467,12 +480,12 @@ def read_filtered_log_lines(
                         tb_lines += 1
                     continue
 
-            is_issue = (
-                " - ERROR - " in line
-                or " - WARNING - " in line
-                or " - CRITICAL - " in line
-            )
-            if "Traceback (most recent call last):" in line:
+            level, message_start = record if record is not None else ("", 0)
+            is_issue = level in ("ERROR", "WARNING", "CRITICAL")
+            marker = "Traceback (most recent call last):"
+            if (is_issue and line.startswith(marker, message_start)) or (
+                record is None and line.strip() == marker
+            ):
                 matched.append(line)
                 total_matches += 1
                 in_tb = True
@@ -509,15 +522,17 @@ def summarize_log_file(filename: str, max_recent: int = 5) -> dict:
     with open(filename, "r", encoding="utf-8", errors="replace") as f:
         for raw in f:
             total_lines += 1
-            if " - INFO - " in raw:
+            record = _log_record_fields(raw)
+            level = record[0] if record is not None else ""
+            if level == "INFO":
                 info_count += 1
-            elif " - WARNING - " in raw:
+            elif level == "WARNING":
                 warning_count += 1
                 recent_issues.append(raw.rstrip("\r\n"))
-            elif " - ERROR - " in raw:
+            elif level == "ERROR":
                 error_count += 1
                 recent_issues.append(raw.rstrip("\r\n"))
-            elif " - CRITICAL - " in raw:
+            elif level == "CRITICAL":
                 critical_count += 1
                 recent_issues.append(raw.rstrip("\r\n"))
 

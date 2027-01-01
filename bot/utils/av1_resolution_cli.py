@@ -8,7 +8,7 @@ from bot.utils.file_io import file_io
 from bot.utils.probe_memory import ProbeHeadroomError
 
 _MIB = 1024**2
-_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [local path]` (or reply to a video)."
+_USAGE = "`/crftest retention --offset 16 [--candidate q40] [--metric-workers 1] [--fps 25 | --fps 24 --source-profile hevc10] [--reference q26-la14] [--container mp4] [local path]` (or reply to a video). MP4 requires native H.264 8-bit 1080p30."
 
 
 def parse_retention_options(args):
@@ -25,6 +25,7 @@ def parse_retention_options(args):
         DEFAULT_RETENTION_PROFILE, DEFAULT_RETENTION_REFERENCE, retention_candidate_crf,
         retention_reference_settings,
     )
+    from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER, retention_container
     from bot.utils.av1_resolution_stage import (
         DEFAULT_RETENTION_FPS, DEFAULT_RETENTION_SOURCE, retention_source_settings,
     )
@@ -35,8 +36,9 @@ def parse_retention_options(args):
     fps = DEFAULT_RETENTION_FPS
     reference_profile = DEFAULT_RETENTION_REFERENCE
     source_profile = DEFAULT_RETENTION_SOURCE
+    container = DEFAULT_RETENTION_CONTAINER
     seen = set()
-    while remaining and remaining[0] in ("--candidate", "--metric-workers", "--fps", "--reference", "--source-profile"):
+    while remaining and remaining[0] in ("--candidate", "--metric-workers", "--fps", "--reference", "--source-profile", "--container"):
         flag = remaining[0]
         if flag in seen or len(remaining) < 2:
             raise ValueError("Duplicate or incomplete retention option")
@@ -56,6 +58,8 @@ def parse_retention_options(args):
             fps = int(value)
         elif flag == "--source-profile":
             source_profile = value
+        elif flag == "--container":
+            container = value
         else:
             retention_reference_settings(value)
             reference_profile = value
@@ -64,7 +68,8 @@ def parse_retention_options(args):
     if len(remaining) > 1 or (remaining and remaining[0].startswith("--")):
         raise ValueError("Invalid retention source")
     retention_source_settings(source_profile, fps)
-    return offset, remaining, candidate_profile, metric_workers, fps, reference_profile, source_profile
+    retention_container(container, fps, source_profile)
+    return offset, remaining, candidate_profile, metric_workers, fps, reference_profile, source_profile, container
 
 
 async def require_retention_preview_headroom():
@@ -91,7 +96,7 @@ async def require_retention_preview_headroom():
         raise ProbeHeadroomError("Insufficient retention preview headroom") from exc
 
 
-def _retention_gate_summary(report, frames, ref, cand):
+def _retention_gate_summary(report, frames, ref, cand, *, container="mkv"):
     """Do not render a PASS from contradictory or incomplete gate evidence."""
     from bot.utils.av1_full_scout import FULL_METRICS, SECONDARY_VMAF_MODEL
 
@@ -149,6 +154,16 @@ def _retention_gate_summary(report, frames, ref, cand):
     fidelity_ok = weak0 == weak1 == negative == 0
     quality_ok = fidelity_ok and band_ok
     size_ok = cand <= ref
+    if container == "mp4":
+        ref_packets = report.get("reference_packet_bytes")
+        cand_packets = report.get("candidate_packet_bytes")
+        if (type(ref_packets) is not int or type(cand_packets) is not int
+                or not 0 < ref_packets <= ref or not 0 < cand_packets <= cand):
+            raise ValueError("Unqualified MP4 packet evidence")
+        packet_ok = cand_packets <= ref_packets
+        if report.get("packet_size_status") != ("passed" if packet_ok else "rejected"):
+            raise ValueError("Mismatched MP4 packet gate")
+        size_ok = size_ok and packet_ok
     passed = "full_sample_passed"
     rejected = "rejected"
     if (report.get("five_metric_status") != (passed if fidelity_ok else rejected)
@@ -166,8 +181,10 @@ def _retention_gate_summary(report, frames, ref, cand):
     reasons.extend(labels[k] for k in metrics if counts[k])
     if not band_ok:
         reasons.append("FR CAMBI")
-    if not size_ok:
-        reasons.append("size")
+    if cand > ref:
+        reasons.append("file size" if container == "mp4" else "size")
+    if container == "mp4" and cand_packets > ref_packets:
+        reasons.append("video packet size")
     return weak0, weak1, negative, band_ok, reasons
 
 
@@ -178,6 +195,7 @@ def format_retention_report(report):
         raise ValueError("Unknown retention proof status")
     from bot.utils.av1_resolution_preview import retention_candidate_crf, retention_reference_settings
     from bot.utils.av1_resolution_stage import retention_fps, retention_source_settings
+    from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER, retention_container
 
     crf = retention_candidate_crf(report.get("candidate_profile"))
     if report.get("candidate_crf") != crf:
@@ -188,6 +206,7 @@ def format_retention_report(report):
     fps = retention_fps(report.get("fps"))
     source_profile = report.get("source_profile")
     codec, fmt, _ = retention_source_settings(source_profile, fps)
+    container = retention_container(report.get("container", DEFAULT_RETENTION_CONTAINER), fps, source_profile)
     ref_crf, lookahead, ref_filters = retention_reference_settings(report.get("reference_profile"))
     if (report.get("sample_seconds") != 4 or type(report.get("sample_frames")) is not int
             or report["sample_frames"] != 4 * fps or report.get("reference_crf") != ref_crf
@@ -200,7 +219,7 @@ def format_retention_report(report):
     delta = report["mean_delta"]
     if any(type(delta[k]) not in (float, int) or not math.isfinite(delta[k]) for k in ("vmaf", "vmaf_v1")):
         raise ValueError("Invalid retention quality measures")
-    weak0, weak1, negative, band_ok, reasons = _retention_gate_summary(report, 4 * fps, ref, cand)
+    weak0, weak1, negative, band_ok, reasons = _retention_gate_summary(report, 4 * fps, ref, cand, container=container)
     offset = report["sample_offset"]
     if type(offset) is not int or not 0 <= offset <= 604800:
         raise ValueError("Invalid retention sample offset")
@@ -209,8 +228,11 @@ def format_retention_report(report):
         "<b>AV1 original-display retention — report only</b>",
         f"Window: {offset}–{offset + 4}s · {4 * fps} frames · {fps}fps",
         f"Native source: {codec.upper()} / {fmt}",
+        *(["Sample container: MP4 · exact rational clock"] if container == "mp4" else []),
         f"x265 Q{ref_crf}/LA{lookahead} 720p: {ref / 1024:.1f} KiB",
         f"AV1 P4 Q{crf} 900p: {cand / 1024:.1f} KiB ({100 * (cand / ref - 1):+.2f}%)",
+        *([f"Video packet bytes: {report['reference_packet_bytes']} → {report['candidate_packet_bytes']}"]
+          if container == "mp4" else []),
         f"VMAF workers: {metric_workers}",
         f"Mean VMAF delta: {delta['vmaf']:+.2f} / {delta['vmaf_v1']:+.2f}",
         f"Weak frames (v0/v1): {weak0}/{weak1}",
@@ -227,9 +249,10 @@ async def run_retention_command(event, args, client, facade):
     """Use only the existing authorized media acquisition path; no Apply."""
     from bot.utils.av1_resolution_preview import run_av1_resolution_window
     from bot.utils.av1_resolution_stage import RetentionSourceProfileError
+    from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER
 
     try:
-        offset, pos, candidate_profile, metric_workers, fps, reference_profile, source_profile = parse_retention_options(args)
+        offset, pos, candidate_profile, metric_workers, fps, reference_profile, source_profile, container = parse_retention_options(args)
     except ValueError:
         return await facade.reply_message(event, "Invalid retention arguments. " + _USAGE)
     work_dir = facade.os.path.join("temp", f"av1ret_{facade.uuid.uuid4().hex[:10]}")
@@ -248,12 +271,14 @@ async def run_retention_command(event, args, client, facade):
             return
         await facade.edit_message(status_msg, "`Measuring original-display 900p retention…`",
                                   force=True, min_interval=0.0)
+        container_options = {"container": container} if container == "mp4" else {}
         report = await run_av1_resolution_window(src, work_dir, offset, candidate_profile=candidate_profile,
                                                  metric_workers=metric_workers, fps=fps, reference_profile=reference_profile,
-                                                 source_profile=source_profile)
+                                                 source_profile=source_profile, **container_options)
         if (report.get("candidate_profile") != candidate_profile or report.get("metric_workers") != metric_workers
                 or report.get("fps") != fps or report.get("reference_profile") != reference_profile
-                or report.get("sample_offset") != offset or report.get("source_profile") != source_profile):
+                or report.get("sample_offset") != offset or report.get("source_profile") != source_profile
+                or report.get("container", DEFAULT_RETENTION_CONTAINER) != container):
             raise ValueError("Mismatched retention measurement options")
         await show(format_retention_report(report))
     except ProbeHeadroomError:
@@ -265,6 +290,7 @@ async def run_retention_command(event, args, client, facade):
             "aspect_missing": "Original source does not explicitly declare its sample aspect ratio.",
             "aspect_not_square": "Original source does not declare square pixels (1:1).",
             "color_unqualified": "Original source lacks complete, consistent color range, matrix, transfer and primaries.",
+            "mp4_clock_unqualified": "Original source does not provide an exact supported MP4 clock and display proof.",
         }
         reason = reasons.get(exc.reason, "Original source profile was not qualified.")
         await show("<b>AV1 retention unavailable.</b> " + reason + " Active encoder unchanged.")

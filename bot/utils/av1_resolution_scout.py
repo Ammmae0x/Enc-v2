@@ -6,9 +6,12 @@ process memory/deadline admission, and exact file sizes. No encoder admission.
 from __future__ import annotations
 
 from decimal import Decimal
+from fractions import Fraction
 import json
 import math
 import re
+
+from bot.utils.av1_retention_clock import DEFAULT_RETENTION_CONTAINER, retention_container
 
 from bot.utils.av1_full_scout import (
     FULL_METRICS, FULL_VMAF_MODEL, MAX_FULL_STATS_BYTES, SECONDARY_VMAF_MODEL,
@@ -139,10 +142,16 @@ def retention_original_color_explicit(profile):
     return True
 
 
-def _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, *, fps=DEFAULT_RETENTION_FPS):
+def _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, *, fps=DEFAULT_RETENTION_FPS,
+                   container=DEFAULT_RETENTION_CONTAINER):
     # _sample_witness returns Decimal normalized decoded PTS. Require both
     # output timelines to be exactly equal and the intended integer cadence.
     frames_expected = 4 * retention_fps(fps)
+    if container == "mp4":
+        expected = tuple(Fraction(i, fps) for i in range(frames_expected))
+        return all(type(points) in (list, tuple) and len(points) == frames_expected
+                   and all(type(p) is Fraction for p in points) and tuple(points) == expected
+                   for points in (source_pts, stage_pts, reference_pts, candidate_pts))
     if any(type(points) not in (list, tuple) or len(points) != frames_expected
            or any(type(p) is not Decimal or not p.is_finite() for p in points)
            for points in (source_pts, stage_pts, reference_pts, candidate_pts)):
@@ -171,9 +180,11 @@ def retention_decision(reference_primary, reference_secondary,
                        original_profile, stage_profile, reference_profile, candidate_profile,
                        source_pts, stage_pts, reference_pts, candidate_pts,
                        source_frame_hashes, stage_frame_hashes, reference_bytes, candidate_bytes,
-                       fps=DEFAULT_RETENTION_FPS, source_profile=DEFAULT_RETENTION_SOURCE):
+                       fps=DEFAULT_RETENTION_FPS, source_profile=DEFAULT_RETENTION_SOURCE,
+                       container=DEFAULT_RETENTION_CONTAINER, reference_packet_bytes=None, candidate_packet_bytes=None):
     """Report strict quality/size for this alignment only; never select a codec."""
     codec, fmt, _ = retention_source_settings(source_profile, fps)
+    retention_container(container, fps, source_profile)
     witnessed = (
         _exact_profile(original_profile, _DISPLAY, codec, fmt)
         and _exact_profile(stage_profile, _DISPLAY, "ffv1", fmt)
@@ -182,7 +193,7 @@ def retention_decision(reference_primary, reference_secondary,
         and retention_original_color_explicit(original_profile)
         and quality_first_display_color_qualified(
             original_profile, stage_profile, reference_profile, candidate_profile)
-        and _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, fps=fps)
+        and _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, fps=fps, container=container)
         and _exact_stage_pixels(source_frame_hashes, stage_frame_hashes, fps=fps)
     )
     if not witnessed:
@@ -195,7 +206,17 @@ def retention_decision(reference_primary, reference_secondary,
     report["display_shape"] = list(_DISPLAY)
     report["reference_shape"] = list(_REFERENCE)
     report["candidate_shape"] = list(_CANDIDATE)
-    report["size_status"] = "passed" if candidate_bytes <= reference_bytes else "rejected"
+    size_ok = candidate_bytes <= reference_bytes
+    if container == "mp4":
+        for payload, file_bytes in ((reference_packet_bytes, reference_bytes), (candidate_packet_bytes, candidate_bytes)):
+            if type(payload) is not int or not 0 < payload <= file_bytes:
+                raise ValueError("Unqualified MP4 packet evidence")
+        packet_ok = candidate_packet_bytes <= reference_packet_bytes
+        report.update(reference_packet_bytes=reference_packet_bytes, candidate_packet_bytes=candidate_packet_bytes,
+                      packet_size_status="passed" if packet_ok else "rejected")
+        size_ok = size_ok and packet_ok
+    report["container"] = container
+    report["size_status"] = "passed" if size_ok else "rejected"
     report["quality_status"] = report["status"]
     if report["size_status"] != "passed":
         report["status"] = "rejected"

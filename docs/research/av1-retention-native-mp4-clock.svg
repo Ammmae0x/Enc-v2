@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="630" viewBox="0 0 1100 630" role="img" aria-labelledby="t d">
+<title id="t">Native MP4 rational-clock retention proof</title><desc id="d">The old millisecond stage could not preserve native 1/30 second timestamps. An explicit MP4 stage with 90 kHz clock matches all 120 native frames and exact PTS. Both outputs have identical packet bytes across measured MKV and MP4 renderings. The complete MP4 report rejects AV1 Q43.75 quality despite 47 percent smaller payload.</desc>
+<rect width="1100" height="630" rx="18" fill="#101a2b"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#eaf0fc">
+<text x="38" y="45" font-size="28" font-weight="700">Native MP4 clock: exact evidence, not rounded time</text>
+<text x="38" y="72" font-size="15" fill="#adc0db">Controlled silent H.264 1080p30 · 120 frames · explicit TV/BT.709 · report only</text>
+<rect x="38" y="98" width="1024" height="175" rx="12" fill="#1c2b42"/>
+<text x="60" y="128" font-size="16" font-weight="700">First three source timestamps (illustrative spacing)</text>
+<text x="60" y="161" font-size="15">Native source</text><text x="267" y="161" font-size="15">0</text><text x="508" y="161" font-size="15">1/30 s</text><text x="773" y="161" font-size="15">1/15 s</text>
+<text x="60" y="192" font-size="15" fill="#ffb19f">Default MKV stage</text><text x="267" y="192" font-size="15">0</text><text x="508" y="192" font-size="15" fill="#ffb19f">33/1000 s</text><text x="773" y="192" font-size="15" fill="#ffb19f">67/1000 s</text>
+<text x="60" y="223" font-size="15" fill="#96e4be">MP4 stage 90 kHz</text><text x="267" y="223" font-size="15">0</text><text x="508" y="223" font-size="15" fill="#96e4be">3000/90000 s</text><text x="773" y="223" font-size="15" fill="#96e4be">6000/90000 s</text>
+<text x="60" y="251" font-size="13" fill="#adc0db">Original MKV proof safely refused after staging · MP4 rational PTS equals source exactly.</text>
+<rect x="38" y="289" width="1024" height="105" rx="12" fill="#183342"/>
+<text x="60" y="323" font-size="18" font-weight="700" fill="#96e4be">480/480 decoded frame hashes · 480/480 compressed packet hashes matched</text>
+<text x="60" y="351" font-size="15">Four MKV/MP4 role pairs: source · FFV1 · x265 reference · AV1 candidate.</text>
+<text x="60" y="375" font-size="13" fill="#adc0db">Actual controlled output comparison; 120 frames and packets per role. No quality change inferred solely from size.</text>
+<rect x="38" y="410" width="1024" height="165" rx="12" fill="#1c2b42" stroke="#dd8575"/>
+<text x="60" y="444" font-size="18" font-weight="700">Integrated MP4 route: 188.039 s / 210 s cap</text><text x="983" y="444" text-anchor="end" font-size="17" font-weight="700" fill="#ffb19f">REJECT</text>
+<text x="60" y="476" font-size="15">File bytes: 757,675 → 401,230 (−47.04%)</text>
+<text x="60" y="502" font-size="15">Video-packet bytes: 752,954 → 399,887 (−46.89%)</text>
+<text x="60" y="531" font-size="15" fill="#ffb19f">1 weak VMAF v1 frame · 4 negative SSIM windows · 2 positive FR CAMBI windows</text>
+<text x="60" y="554" font-size="13" fill="#adc0db">Exact quality result matches independent MP4 and prior MKV comparison. No activation or quality-gate change.</text>
+<text x="38" y="603" font-size="14" fill="#adc0db">Local replay, not Railway memory/production admission. The existing MKV default and safety limits remain unchanged.</text>
+</g></svg>

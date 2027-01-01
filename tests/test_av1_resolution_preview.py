@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -36,21 +37,24 @@ def _stats(candidate, secondary, fps=30):
     return {"frames": frames}
 
 
-def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="h264-8bit"):
+def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="h264-8bit", container="mkv"):
     from bot.utils import av1_adaptive_preview as adaptive
     calls = []
     prepared = []
-    pts = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
+    pts = (tuple(Fraction(i, fps) for i in range(4 * fps)) if container == "mp4"
+           else tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps)))
     hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(4 * fps))
     expected_fps = fps
     expected_source = source_profile
+    expected_container = container
     codec, fmt, _ = preview.retention_source_settings(source_profile, fps)
 
     @asynccontextmanager
-    async def context(source, work_dir, start, *, runner, fps=30, source_profile="h264-8bit"):
+    async def context(source, work_dir, start, *, runner, fps=30, source_profile="h264-8bit", container="mkv"):
         assert start == 16 and fps == expected_fps and source_profile == expected_source
+        assert container == expected_container
         with tempfile.TemporaryDirectory(dir=tmp_path) as td:
-            stage = Path(td) / "stage.mkv"
+            stage = Path(td) / f"stage.{container}"
             stage.write_bytes(b"stage")
             yield dict(stage=stage, stage_bytes=5, original_profile=_profile((1920, 1080), codec, fmt),
                        stage_profile=_profile((1920, 1080), "ffv1", fmt),
@@ -88,7 +92,7 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="
 
     async def sample(path, runner, fps):
         assert fps == expected_fps
-        candidate = path.name == "candidate.mkv"
+        candidate = path.name == f"candidate.{container}"
         p = _profile((1600, 900) if candidate else (1280, 720),
                      "av1" if candidate else "hevc", "yuv420p10le")
         if candidate and failure == "profile":
@@ -97,6 +101,15 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="
             p["video_streams"][0]["color_space"] = "smpte170m"
         return p, pts[:-1] if candidate and failure == "cadence" else pts
 
+    if container == "mp4":
+        monkeypatch.setattr(preview, "mp4_clock_witness", sample)
+
+        async def packet_bytes(path, runner, *, fps, file_bytes):
+            if failure == "packet":
+                raise ValueError("packet proof")
+            return file_bytes - 10
+
+        monkeypatch.setattr(preview, "mp4_packet_bytes", packet_bytes)
     monkeypatch.setattr(preview, "verified_retention_stage", context)
     monkeypatch.setattr(adaptive, "_run_bounded", tool)
     monkeypatch.setattr(adaptive, "_sample_witness", sample)
@@ -226,4 +239,25 @@ def test_one_metric_worker_still_fails_closed_on_deadline(monkeypatch, tmp_path)
         asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, metric_workers=1))
     assert [kw["timeout"] for _, kw in calls] == [40, 80, 55]
     assert calls[-1][1]["floor"] == 768
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", [None, "packet", "cadence", "color"])
+def test_mp4_report_only_path_and_cleanup(monkeypatch, tmp_path, failure):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path, failure=failure, container="mp4")
+    work = preview.run_av1_resolution_window("source.mp4", tmp_path, 16, container="mp4", metric_workers=1)
+    if failure:
+        with pytest.raises(ValueError):
+            asyncio.run(work)
+    else:
+        result = asyncio.run(work)
+        assert result["container"] == "mp4" and result["report_only"] is True
+        assert result["packet_size_status"] == "passed"
+        assert result["reference_packet_bytes"] == 90 and result["candidate_packet_bytes"] == 85
+        assert result["status"] == "full_sample_passed"
+        assert [kw["timeout"] for _, kw in calls] == [40, 80, 55, 55, 55, 55]
+    for argv, kw in calls[:2]:
+        assert argv[-3:-1] == ["-f", "mp4"] and "-video_track_timescale" in argv
+        assert argv[argv.index("-video_track_timescale") + 1] == "90000"
+        assert kw["floor"] >= 768
     assert not list(tmp_path.iterdir())

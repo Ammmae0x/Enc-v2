@@ -15,17 +15,17 @@ from bot.utils.av1_resolution_stage import (
 )
 
 
-def _witness(*, frames=120, origin=0, changed=None, fps=30, frame_bytes=3110400):
+def _witness(*, frames=120, origin=0, changed=None, fps=30, frame_bytes=3110400, timebase=1000):
     headers = ["#format: frame checksums", "#version: 2", "#hash: SHA256",
-               "#tb 0: 1/1000", "#media_type 0: video", "#codec_id 0: rawvideo",
+               f"#tb 0: 1/{timebase}", "#media_type 0: video", "#codec_id 0: rawvideo",
                "#dimensions 0: 1920x1080", "#sar 0: 1/1"]
     rows = []
     for i in range(frames):
-        pts = origin + round(i * 1000 / fps)
+        pts = origin + round(i * timebase / fps)
         h = hashlib.sha256(str(i).encode()).hexdigest()
         if i == changed:
             h = "a" * 64
-        rows.append(f"0, {pts}, {pts}, {round(1000 / fps)}, {frame_bytes}, {h}")
+        rows.append(f"0, {pts}, {pts}, {round(timebase / fps)}, {frame_bytes}, {h}")
     return "\n".join(headers + rows) + "\n"
 
 
@@ -114,7 +114,7 @@ def test_bounded_reader(tmp_path):
         read_retention_hash(path)
 
 
-def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profile="h264-8bit"):
+def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profile="h264-8bit", container="mkv"):
     import asyncio
     from decimal import Decimal
     from pathlib import Path
@@ -125,11 +125,12 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
     from bot.utils.av1_resolution_stage import retention_source_settings
     codec, fmt, frame_bytes = retention_source_settings(source_profile, fps)
 
-    source = tmp_path / "source.mkv"
+    source = tmp_path / f"source.{container}"
     source.write_bytes(b"neutral")
     requests = []
     sem = asyncio.Semaphore(1)
-    cursor = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
+    cursor = (tuple(Fraction(i, fps) for i in range(4 * fps)) if container == "mp4"
+              else tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps)))
 
     async def sample(path, runner, witness_fps, *, window_offset=None, allow_retention_25=False,
                      retention_ffv1_10bit_stage=False):
@@ -171,10 +172,20 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
                 source.write_bytes(b"changed")
         elif "framehash" in argv:
             out.write_text(_witness(frames=4 * fps, fps=fps, frame_bytes=frame_bytes,
-                                    changed=3 if fail == "pixels" and out.name == "stage.sha" else None))
+                                    changed=3 if fail == "pixels" and out.name == "stage.sha" else None,
+                                    timebase=90000 if container == "mp4" else 1000))
         return "", .01
 
     monkeypatch.setattr(adaptive, "_sample_witness", sample)
+    if container == "mp4":
+        from bot.utils import av1_resolution_stage as stage_module
+
+        async def mp4_sample(path, runner, witness_fps, *, window_offset=None):
+            if fail == "clock" and path == source:
+                raise ValueError("unverified source clock")
+            return await sample(path, runner, witness_fps, window_offset=window_offset)
+
+        monkeypatch.setattr(stage_module, "mp4_clock_witness", mp4_sample)
     monkeypatch.setattr(adaptive, "_run_bounded", bounded)
     # In a complete repository sample_utils may already be imported from
     # other tests. Limit the stub to this scoped operation and restore it.
@@ -436,3 +447,45 @@ def test_original_display_rejection_never_allocates_stage(monkeypatch, tmp_path,
     asyncio.run(check())
     assert calls == [] and not sem.locked()
     assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("failure", [None, "pixels", "pts", "headroom", "source_changed"])
+def test_mp4_stage_exact_rational_proof_and_cleanup(monkeypatch, tmp_path, failure):
+    import asyncio
+    from bot.utils.av1_resolution_stage import verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fail=failure, container="mp4")
+
+    async def check():
+        if failure:
+            with pytest.raises((ValueError, RuntimeError)):
+                async with verified_retention_stage(source, tmp_path, 16, container="mp4"):
+                    pytest.fail("unexpected unqualified MP4 proof")
+        else:
+            async with verified_retention_stage(source, tmp_path, 16, container="mp4") as proof:
+                assert proof["stage"].name == "original-1080p.mp4"
+                assert proof["source_pts"][1] == Fraction(1, 30)
+                assert proof["source_pts"] == proof["stage_pts"]
+                assert len(proof["source_frame_hashes"]) == 120
+                assert sem.locked()
+        assert not sem.locked()
+    asyncio.run(check())
+    assert calls[0][0][-3:-1] == ["-f", "mp4"]
+    assert calls[0][0][calls[0][0].index("-video_track_timescale") + 1] == "90000"
+    assert calls[0][1]["floor"] == 768 and calls[0][1]["timeout"] == 30
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_unqualified_mp4_source_clock_refused_before_stage(monkeypatch, tmp_path):
+    import asyncio
+    from bot.utils.av1_resolution_stage import RetentionSourceProfileError, verified_retention_stage
+
+    source, calls, sem = _fake_stage_tools(monkeypatch, tmp_path, fail="clock", container="mp4")
+
+    async def check():
+        with pytest.raises(RetentionSourceProfileError) as exc:
+            async with verified_retention_stage(source, tmp_path, 16, container="mp4"):
+                pytest.fail("unexpected clock proof")
+        assert exc.value.reason == "mp4_clock_unqualified"
+    asyncio.run(check())
+    assert calls == [] and not sem.locked() and list(tmp_path.iterdir()) == [source]

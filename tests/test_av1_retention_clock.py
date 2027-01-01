@@ -1,0 +1,105 @@
+"""Exact native MP4 clock and video payload witnesses."""
+from fractions import Fraction
+import json
+
+import pytest
+
+from bot.utils.av1_retention_clock import (
+    parse_mp4_clock_witness, parse_mp4_packet_bytes, retention_container,
+)
+
+
+def _probe(*, origin=0, timebase="1/90000", frames=120):
+    return dict(
+        format={"format_name": "mov,mp4,m4a,3gp,3g2,mj2"},
+        streams=[dict(codec_name="h264", width=1920, height=1080, pix_fmt="yuv420p",
+                      sample_aspect_ratio="1:1", color_range="tv", color_space="bt709",
+                      color_transfer="bt709", color_primaries="bt709", time_base=timebase)],
+        frames=[dict(best_effort_timestamp=origin + i * 3000) for i in range(frames)],
+    )
+
+
+def test_exact_output_integer_clock():
+    profile, points = parse_mp4_clock_witness(json.dumps(_probe()))
+    assert profile["video_streams"][0]["time_base"] == "1/90000"
+    assert points == tuple(Fraction(i, 30) for i in range(120))
+
+
+def test_exact_source_window_filters_only_matching_pts():
+    src = _probe(origin=15 * 90000, frames=180)
+    _, points = parse_mp4_clock_witness(json.dumps(src), window_offset=16)
+    assert points == tuple(Fraction(i, 30) for i in range(120))
+
+
+def test_native_mp4_source_may_have_another_exact_integer_time_base():
+    src = _probe(timebase="1/30000")
+    for i, row in enumerate(src["frames"]):
+        row["best_effort_timestamp"] = i * 1000
+    _, points = parse_mp4_clock_witness(json.dumps(src), window_offset=0)
+    assert points == tuple(Fraction(i, 30) for i in range(120))
+
+
+@pytest.mark.parametrize("mode", [
+    "missing", "extra", "shift", "single_tick", "duplicate", "bool", "float",
+    "bad_rate", "output_rounded", "wrong_format", "duplicate_key", "large", "display_matrix", "rotation",
+])
+def test_unqualified_mp4_clock_never_passes(mode):
+    raw = _probe()
+    if mode == "missing":
+        raw["frames"].pop()
+    elif mode == "extra":
+        raw["frames"].append(dict(best_effort_timestamp=360000))
+    elif mode == "shift":
+        for row in raw["frames"]:
+            row["best_effort_timestamp"] += 1
+    elif mode == "single_tick":
+        raw["frames"][1]["best_effort_timestamp"] += 1
+    elif mode == "duplicate":
+        raw["frames"][1]["best_effort_timestamp"] = 0
+    elif mode == "bool":
+        raw["frames"][1]["best_effort_timestamp"] = True
+    elif mode == "float":
+        raw["frames"][1]["best_effort_timestamp"] = 3000.0
+    elif mode == "bad_rate":
+        raw["streams"][0]["time_base"] = "1/0"
+    elif mode == "output_rounded":
+        raw["streams"][0]["time_base"] = "1/1000"
+    elif mode == "wrong_format":
+        raw["format"]["format_name"] = "matroska,webm"
+    elif mode in ("display_matrix", "rotation"):
+        raw["streams"][0]["side_data_list"] = [dict(side_data_type="Display Matrix",
+                                                    rotation=0 if mode == "display_matrix" else 90)]
+    text = json.dumps(raw)
+    if mode == "duplicate_key":
+        text = text.replace('"best_effort_timestamp": 0', '"best_effort_timestamp": 0, "best_effort_timestamp": 0', 1)
+    elif mode == "large":
+        text += " " * 131072
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(text)
+
+
+def test_mp4_packet_size_counts_video_payload_only():
+    packets = json.dumps({"packets": [{"size": "3"} for _ in range(120)]})
+    assert parse_mp4_packet_bytes(packets, file_bytes=400) == 360
+
+
+@pytest.mark.parametrize("mode", ["short", "extra", "zero", "bool", "negative", "overflow", "missing"])
+def test_packet_proof_fails_closed(mode):
+    packets = [{"size": 3} for _ in range(120)]
+    if mode == "short":
+        packets.pop()
+    elif mode == "extra":
+        packets.append({"size": 3})
+    elif mode == "missing":
+        packets[0] = {}
+    else:
+        packets[0]["size"] = {"zero": 0, "bool": True, "negative": -1, "overflow": 400}[mode]
+    with pytest.raises(ValueError):
+        parse_mp4_packet_bytes(json.dumps({"packets": packets}), file_bytes=400)
+
+
+@pytest.mark.parametrize("value,fps,source", [("auto", 30, "h264-8bit"), ("mp4", 25, "h264-8bit"),
+                                                ("mp4", 24, "hevc10"), (True, 30, "h264-8bit")])
+def test_mp4_container_is_explicit_and_source_scoped(value, fps, source):
+    with pytest.raises(ValueError):
+        retention_container(value, fps, source)

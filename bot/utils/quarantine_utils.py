@@ -199,6 +199,7 @@ def revision(held):
 
 async def panel(page=1, confirm=False):
     from bot.utils.ui_utils import html_escape, ui_button
+    from bot.workers.auto.transcode_retry import is_source_access_blocked
 
     held = held_rows()
     pages = max(1, (len(held) + 7) // 8)
@@ -220,10 +221,16 @@ async def panel(page=1, confirm=False):
             ]
         ]
     text = await command(["quarantine", str(page)])
-    buttons = [
-        [button(f"Replay {token}", "replay", token), button("Drop", "drop", token)]
-        for token in list(held)[(page - 1) * 8 : page * 8]
-    ]
+    blocked = {token for token, row in held.items() if is_source_access_blocked(row["record"])}
+    eligible = len(held) - len(blocked)
+    if blocked:
+        text += f"\nSource-access blocked: {len(blocked)} · retained; replay unavailable."
+    buttons = []
+    for token in list(held)[(page - 1) * 8 : page * 8]:
+        if token in blocked:
+            buttons.append([button(f"Drop {token}", "drop", token)])
+        else:
+            buttons.append([button(f"Replay {token}", "replay", token), button("Drop", "drop", token)])
     if pages > 1:
         buttons.append(
             [
@@ -233,7 +240,11 @@ async def panel(page=1, confirm=False):
             ]
         )
     if held:
-        buttons.append([button("Replay All", "all"), button("Clear All", "clear")])
+        bulk = []
+        if eligible:
+            bulk.append(button(f"Replay Eligible ({eligible})" if blocked else "Replay All", "all"))
+        bulk.append(button("Clear All", "clear"))
+        buttons.append(bulk)
     return html_escape(text), buttons
 
 

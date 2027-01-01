@@ -442,6 +442,7 @@ def today_summary(
 
 
 def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, facade.Any]:
+    from bot.utils.autosub_receipt import history_autosub_projection
     from .media import history_has_original, history_id
 
     history = facade.history_utils.dashboard_history_snapshot()
@@ -515,6 +516,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, facade.A
             {
                 k: facade._history_display_value(r, k) for k in history_keys
             } | {"history_id": history_id(r), "has_original_source": history_has_original(r)}
+            | history_autosub_projection(r)
             for r in matches[(page - 1) * page_size : page * page_size]
         ],
         "summary": summary,

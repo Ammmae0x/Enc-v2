@@ -339,8 +339,13 @@ def collect_python_container_counts() -> dict[str, Any]:
     try:
         from bot.web import media
 
-        counts["media_thumbs"] = len(media.thumbs)
-        counts["media_thumbs_bytes"] = sum(len(v[1]) for v in media.thumbs.values())
+        try:
+            thumbs_vals = list(media.thumbs.values())
+            counts["media_thumbs"] = len(thumbs_vals)
+            counts["media_thumbs_bytes"] = sum(len(v[1]) for v in thumbs_vals)
+        except RuntimeError:
+            counts["media_thumbs"] = len(media.thumbs)
+            counts["media_thumbs_bytes"] = 0
         counts["has_preview_cache"] = media.preview_cache is not None
         counts["has_live_comparison"] = media.live_comparison is not None
     except (ImportError, AttributeError, TypeError):
@@ -348,8 +353,13 @@ def collect_python_container_counts() -> dict[str, Any]:
     try:
         from bot.utils import storyboard
 
-        counts["storyboard_strips"] = len(storyboard._strips)
-        counts["storyboard_bytes"] = sum(len(v[0]) for v in storyboard._strips.values())
+        try:
+            strips_vals = list(storyboard._strips.values())
+            counts["storyboard_strips"] = len(strips_vals)
+            counts["storyboard_bytes"] = sum(len(v[0]) for v in strips_vals)
+        except RuntimeError:
+            counts["storyboard_strips"] = len(storyboard._strips)
+            counts["storyboard_bytes"] = 0
     except (ImportError, AttributeError, TypeError):
         counts.setdefault("storyboard_strips", 0)
     return counts

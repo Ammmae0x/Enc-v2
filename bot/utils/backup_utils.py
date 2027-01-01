@@ -408,7 +408,7 @@ def _export_subtitles(items, warnings: list[str] | None = None):
 
 _MAX_SUB_ENTRIES = 200
 _SUB_EXPANDED_LIMIT = 25 << 20
-_SUB_PATH_RE = __import__("re").compile(r"temp/web_subs/[a-f0-9]{32}\.(srt|ass|ssa|vtt)")
+_SUB_PATH_RE = re.compile(r"temp/web_subs/[a-f0-9]{32}\.(srt|ass|ssa|vtt)")
 
 
 def _decode_subtitles(raw):

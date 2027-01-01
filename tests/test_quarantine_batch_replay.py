@@ -36,3 +36,41 @@ async def test_quarantine_replay_requires_pending_batch_files(monkeypatch, tmp_p
         assert token in quarantine_utils.held_rows()
         assert qid not in _bot.queue and qid not in _bot.queue_meta
         save.assert_not_awaited()
+
+
+async def test_quarantine_panel_keeps_blocked_records_without_replay_control(monkeypatch):
+    from bot.utils import ui_utils
+
+    held = {
+        "blocked": {
+            "count": 1, "record": {
+                "name": "blocked", "err_type": "DOWNLOAD",
+                "reason": "Cookie, login, or password required",
+                "recovery_category": "transient_network",
+            },
+        },
+        "telegram": {
+            "count": 1, "record": {
+                "name": "telegram", "err_type": "DOWNLOAD", "reason": "HTTP 403",
+                "job_entry": [None, None, [0, 0, ["tg"], 0, [False, None]]],
+            },
+        },
+    }
+    monkeypatch.setattr(quarantine_utils, "held_rows", lambda: held)
+    monkeypatch.setattr(quarantine_utils, "command", AsyncMock(return_value="Quarantine · 2 jobs"))
+    monkeypatch.setattr(ui_utils, "ui_button", lambda label, *, data: NS(text=label, data=data))
+    text, buttons = await quarantine_utils.panel()
+    labels = [[btn.text for btn in row] for row in buttons]
+    assert "Source-access blocked: 1" in text
+    assert ["Drop blocked"] in labels
+    assert ["Replay telegram", "Drop"] in labels
+    assert labels[-1] == ["Replay Eligible (1)", "Clear All"]
+    assert all("Replay blocked" not in row for row in labels)
+    held.pop("telegram")
+    text, buttons = await quarantine_utils.panel()
+    labels = [[btn.text for btn in row] for row in buttons]
+    assert labels == [["Drop blocked"], ["Clear All"]]
+    assert "retained; replay unavailable" in text
+    # Rendering performs only the existing read-only status command.
+    assert quarantine_utils.command.await_args_list[-1].args == (["quarantine", "1"],)
+    assert "blocked" in held

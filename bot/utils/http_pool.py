@@ -27,7 +27,11 @@ async def get_http_session() -> aiohttp.ClientSession:
         ttl_dns_cache=300,
         keepalive_timeout=60,
     )
-    new_sess = aiohttp.ClientSession(connector=connector, timeout=_DEFAULT_TIMEOUT)
+    new_sess = aiohttp.ClientSession(
+        connector=connector,
+        timeout=_DEFAULT_TIMEOUT,
+        cookie_jar=aiohttp.DummyCookieJar(),
+    )
     _session = new_sess
     _session_loop = loop
     if old_sess is not None and not old_sess.closed and old_loop is loop:

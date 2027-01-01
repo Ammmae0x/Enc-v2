@@ -25,13 +25,13 @@ _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SCRUB_PATTERNS = (
     (
         re.compile(
-            r"""(?i)(["'](?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)["']\s*:\s*["'])([^"']*)(["'])"""
+            r"""(?i)(["'](?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session|csrf-token|xsrf-token|website-token)(?:-[a-z0-9]+)*)["']\s*:\s*["'])([^"']*)(["'])"""
         ),
         r"\1[REDACTED]\3",
     ),
     (
         re.compile(
-            r"(?i)\b((?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session)(?:-[a-z0-9]+)*)\s*:\s*)([^\r\n]+)"
+            r"(?i)\b((?:(?:set-)?cookie|(?:proxy-)?authorization|x-(?:api-key|auth|access|session|csrf-token|xsrf-token|website-token)(?:-[a-z0-9]+)*)\s*:\s*)([^\r\n]+)"
         ),
         r"\1[REDACTED]",
     ),
@@ -1347,6 +1347,12 @@ def _download_ranged_http(
             raise ValueError("Server returned an HTML/challenge page instead of a playable video")
         if getattr(probe, "status", None) != 206:
             return None
+        probe_ce = str(probe.headers.get("Content-Encoding") or "").strip().lower()
+        if probe_ce and probe_ce != "identity":
+            return None
+        probe_etag = str(probe.headers.get("ETag") or "").strip()
+        probe_lm = str(probe.headers.get("Last-Modified") or "").strip()
+        if_range = probe_etag if (probe_etag and not probe_etag.startswith("W/")) else probe_lm
         parsed_range = _parse_content_range_total(probe.headers.get("Content-Range"))
         if parsed_range is None:
             return None
@@ -1426,6 +1432,8 @@ def _download_ranged_http(
                             _record_fatal(exc)
                             return
                     hdrs = {**req_headers, "Range": f"bytes={pos}-{end}"}
+                    if if_range:
+                        hdrs["If-Range"] = if_range
                     resp = None
                     try:
                         resp = ydl.urlopen(Request(final_url, headers=hdrs))
@@ -1443,13 +1451,25 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                        cr = _parse_content_range_total(resp.headers.get("Content-Range"))
-                        if cr is None or cr[0] != pos or cr[2] != total:
+                        slice_ce = str(resp.headers.get("Content-Encoding") or "").strip().lower()
+                        slice_etag = str(resp.headers.get("ETag") or "").strip()
+                        slice_lm = str(resp.headers.get("Last-Modified") or "").strip()
+                        if (
+                            (slice_ce and slice_ce != "identity")
+                            or (probe_etag and slice_etag and slice_etag != probe_etag)
+                            or (not probe_etag and probe_lm and slice_lm and slice_lm != probe_lm)
+                        ):
                             fallback_event.set()
                             abort_event.set()
                             return
-                        while pos <= end and not abort_event.is_set():
-                            want = min(buffer_size, end - pos + 1)
+                        cr = _parse_content_range_total(resp.headers.get("Content-Range"))
+                        if cr is None or cr[0] != pos or cr[1] < pos or cr[1] > end or cr[2] != total:
+                            fallback_event.set()
+                            abort_event.set()
+                            return
+                        slice_end = cr[1]
+                        while pos <= slice_end and not abort_event.is_set():
+                            want = min(buffer_size, slice_end - pos + 1)
                             data = resp.read(want)
                             if not data:
                                 break

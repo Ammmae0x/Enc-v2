@@ -95,7 +95,6 @@ _POST_QUEUE_WRITE = frozenset(
         "/api/queue/bulk_remove",
         "/api/queue/bulk",
         "/api/queue/pause",
-        "/api/queue/drain",
         "/api/queue/resume",
         "/api/queue/promote",
         "/api/queue/move",
@@ -290,7 +289,7 @@ def required_permission(method: str, path: str) -> str:
         "/api/settings/source-sessions",
     ) or p.startswith("/api/settings/source-sessions/"):
         return "owner"
-    if m == "POST" and p == "/api/ops/drain":
+    if m == "POST" and p in ("/api/ops/drain", "/api/queue/drain"):
         return "owner"
     if p in _ADMIN_EXACT or p.startswith(_ADMIN_PREFIXES):
         return "admin"

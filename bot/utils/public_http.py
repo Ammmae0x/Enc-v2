@@ -10,7 +10,15 @@ import aiohttp
 from bot.web.intake import _is_forbidden_ip, resolve_and_validate_public_http_url
 
 _SENSITIVE_REDIRECT_HEADERS = frozenset(
-    {"authorization", "cookie", "x-api-key", "proxy-authorization"}
+    {
+        "authorization",
+        "cookie",
+        "x-api-key",
+        "proxy-authorization",
+        "x-csrf-token",
+        "x-xsrf-token",
+        "x-website-token",
+    }
 )
 _session: aiohttp.ClientSession | None = None
 _session_key: tuple[asyncio.AbstractEventLoop, object] | None = None

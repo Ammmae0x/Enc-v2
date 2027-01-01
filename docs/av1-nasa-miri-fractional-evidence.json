@@ -1,0 +1,1370 @@
+{
+  "provenance": {
+    "title": "MIRI Instrument Install Time Lapse",
+    "official_page": "https://science.nasa.gov/svs/miri-instrument-install-time-lapse/",
+    "asset": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a010000/a011400/a011486/MIRI_Instrument_Install_TL.mp4",
+    "official_description": "NASA Goddard cleanroom engineers installing MIRI; official page explicitly says no audio",
+    "credit": "NASA Goddard Space Flight Center; Christopher Gunn (USRA), Michael McClare (HTSI)",
+    "public_policy_source": "https://svs.gsfc.nasa.gov/help/",
+    "status": "Verified official silent source; exact 96-frame fractional-cadence offline stage and paired experiments documented separately.",
+    "checked_utc": "2027-01-01T10:02:00Z",
+    "scope": "Download only the explicitly silent official MP4 for isolated public footage research; verify no audio streams, exact source profile and color metadata before comparison; do not force missing metadata or claim source generalization.",
+    "sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+    "bytes": 157573107,
+    "video": {
+      "codec": "h264",
+      "width": 1920,
+      "height": 1080,
+      "pix_fmt": "yuv420p",
+      "field_order": "progressive",
+      "sar": "1:1",
+      "avg_frame_rate": "24000/1001",
+      "r_frame_rate": "24000/1001",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709"
+    },
+    "audio": {
+      "codec": "aac",
+      "mean_max_db": -91,
+      "samples": 5859328
+    },
+    "duration": 61.019292,
+    "first_96_pts_preflight": {
+      "timebase": "1/24000",
+      "observed_frames": 100,
+      "first": "0",
+      "last": "19019/4800",
+      "next": "1001/250",
+      "max_exact_fractional_error": "0",
+      "canonical_sha256": "e8a037b30e2942a7a620953efa8dbe78190850bcc129980d3f0c8613032d79f9",
+      "admission": "preflight only, no encode, no stage or quality evidence"
+    },
+    "stage96_preflight": {
+      "exact_native_pixels_and_pts": true,
+      "frames": 96,
+      "source_timebase": "1/24000",
+      "stage_timebase": "1/48000",
+      "stage_bytes": 75427068,
+      "canonical_sha256": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "scope": "offline NUT stage proof, not production or quality pass",
+      "color_status": "NUT stage ffprobe omits all color tags; cannot qualify strict display color."
+    },
+    "mov96_preflight": {
+      "exact_native_pixels_and_pts": true,
+      "source_timebase": "1/24000",
+      "stage_timebase": "1/24000",
+      "canonical_sha256": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "color_range": "missing in stage ffprobe (source explicit tv)",
+      "status": "not qualified; no quality comparison"
+    },
+    "mp496_preflight": {
+      "exact_native_pixels_and_pts": true,
+      "source_timebase": "1/24000",
+      "stage_timebase": "1/24000",
+      "canonical_sha256": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "stage_bytes": 75425103,
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "color_range": "tv",
+      "status": "qualified offline fractional-cadence stage geometry/color/pixels/PTS; not production admission or quality pass"
+    }
+  },
+  "results": [
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": 5.253877375,
+        "float_ssim": 0.003368166666666667,
+        "psnr_y": 1.29822625,
+        "psnr_cb": 3.5922575833333332,
+        "psnr_cr": 3.6724913333333333,
+        "vmaf_v1": 5.1486622083333335
+      },
+      "mean_delta": {
+        "vmaf": 7.3178325625,
+        "float_ssim": 0.004190125,
+        "psnr_y": 1.7073144166666667,
+        "psnr_cb": 3.98683625,
+        "psnr_cr": 3.923833458333333,
+        "vmaf_v1": 7.648353291666667
+      },
+      "negative_second_windows": {
+        "vmaf": 0,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 0
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": []
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 0,
+        "weak_frame_examples": []
+      },
+      "five_metric_status": "full_sample_passed",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.00102675,
+        "worst_second_delta": 0.004107,
+        "positive_window_indices": [
+          0
+        ],
+        "no_reference_mean_delta": 0.07134026041666666
+      },
+      "quality_status": "rejected",
+      "size_status": "rejected",
+      "reference_bytes": 451695,
+      "candidate_bytes": 709368,
+      "reference_packet_bytes": 447232,
+      "candidate_packet_bytes": 708101,
+      "source_sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+      "native_witness": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "frames": 96,
+      "cadence": "24000/1001",
+      "window_duration": "4.004s",
+      "one_second_metric_group": "24 frames = 1.001s",
+      "source_decoded_pixels_and_clocks_exact": true,
+      "all_output_clocks_exact": true,
+      "verified_color": true,
+      "display": [
+        1920,
+        1080
+      ],
+      "output": [
+        1280,
+        720
+      ],
+      "reference": "x265 Q26/LA14/GOP96/filter2",
+      "candidate": "AV1 P2 Q28 H4 TF0",
+      "source_url": "https://science.nasa.gov/svs/miri-instrument-install-time-lapse/",
+      "source_credit": "NASA Goddard Space Flight Center / Christopher Gunn, USRA",
+      "commands": [
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+          "-filter_threads",
+          "2",
+          "-g",
+          "96",
+          "-c:v",
+          "libx265",
+          "-preset",
+          "fast",
+          "-crf",
+          "26",
+          "-x265-params",
+          "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "reference.mp4"
+        ],
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=1280:720:flags=lanczos",
+          "-filter_threads",
+          "1",
+          "-g",
+          "96",
+          "-c:v",
+          "libsvtav1",
+          "-preset",
+          "2",
+          "-svtav1-params",
+          "crf=28:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0:lp=1:lookahead=8",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "-filter_complex_threads",
+          "1",
+          "candidate.mp4"
+        ]
+      ],
+      "requests": [
+        {
+          "role": "source_profile",
+          "tool": "ffprobe",
+          "seconds": 2.733336657000109,
+          "max_rss_kib": 57680
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 10.337351485,
+          "max_rss_kib": 39160
+        },
+        {
+          "role": "source_pixels",
+          "tool": "ffmpeg",
+          "seconds": 2.904124885999863,
+          "max_rss_kib": 112036
+        },
+        {
+          "role": "stage_pixels",
+          "tool": "ffmpeg",
+          "seconds": 7.126696293999885,
+          "max_rss_kib": 74440
+        },
+        {
+          "role": "reference_encode",
+          "tool": "ffmpeg",
+          "seconds": 16.002171519000058,
+          "max_rss_kib": 379476
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.11047201400015183,
+          "max_rss_kib": 31424
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.8063556030001564,
+          "max_rss_kib": 53820
+        },
+        {
+          "role": "candidate_encode",
+          "tool": "ffmpeg",
+          "seconds": 85.70070102099999,
+          "max_rss_kib": 304448
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.09585960799995519,
+          "max_rss_kib": 31896
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.8663359729998774,
+          "max_rss_kib": 58132
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 29.146188031999827,
+          "max_rss_kib": 345480
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 10.20687807100012,
+          "max_rss_kib": 330440
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 24.978962852999757,
+          "max_rss_kib": 357652
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 11.039355566999802,
+          "max_rss_kib": 328556
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 1.962835265999729,
+          "max_rss_kib": 61612
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.5835290330001044,
+          "max_rss_kib": 70508
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.9509899579998091,
+          "max_rss_kib": 82752
+        }
+      ],
+      "scope": "offline exact public-camera footage sample only; no bot support or production activation"
+    },
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": 3.308932625,
+        "float_ssim": 0.002032458333333333,
+        "psnr_y": 0.8976030833333334,
+        "psnr_cb": 2.4740822083333334,
+        "psnr_cr": 2.1126423333333335,
+        "vmaf_v1": 3.089008166666667
+      },
+      "mean_delta": {
+        "vmaf": 5.696216427083334,
+        "float_ssim": 0.0028515520833333335,
+        "psnr_y": 1.0888950520833334,
+        "psnr_cb": 2.74321240625,
+        "psnr_cr": 2.5440965520833334,
+        "vmaf_v1": 5.367769625
+      },
+      "negative_second_windows": {
+        "vmaf": 0,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 0
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": []
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 0,
+        "weak_frame_examples": []
+      },
+      "five_metric_status": "full_sample_passed",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.0010797916666666666,
+        "worst_second_delta": 0.002477333333333333,
+        "positive_window_indices": [
+          0,
+          1
+        ],
+        "no_reference_mean_delta": 0.0937718125
+      },
+      "quality_status": "rejected",
+      "size_status": "rejected",
+      "reference_bytes": 451695,
+      "candidate_bytes": 488067,
+      "reference_packet_bytes": 447232,
+      "candidate_packet_bytes": 486800,
+      "source_sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+      "native_witness": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "frames": 96,
+      "cadence": "24000/1001",
+      "window_duration": "4.004s",
+      "one_second_metric_group": "24 frames = 1.001s",
+      "source_decoded_pixels_and_clocks_exact": true,
+      "all_output_clocks_exact": true,
+      "verified_color": true,
+      "display": [
+        1920,
+        1080
+      ],
+      "output": [
+        1280,
+        720
+      ],
+      "reference": "x265 Q26/LA14/GOP96/filter2",
+      "candidate": "AV1 P2 Q34 H4 TF0",
+      "matched_filter": true,
+      "source_url": "https://science.nasa.gov/svs/miri-instrument-install-time-lapse/",
+      "source_credit": "NASA Goddard Space Flight Center / Christopher Gunn, USRA",
+      "commands": [
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+          "-filter_threads",
+          "2",
+          "-g",
+          "96",
+          "-c:v",
+          "libx265",
+          "-preset",
+          "fast",
+          "-crf",
+          "26",
+          "-x265-params",
+          "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "reference.mp4"
+        ],
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+          "-filter_threads",
+          "1",
+          "-g",
+          "96",
+          "-c:v",
+          "libsvtav1",
+          "-preset",
+          "2",
+          "-svtav1-params",
+          "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0:lp=1:lookahead=8",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "-filter_complex_threads",
+          "1",
+          "candidate.mp4"
+        ]
+      ],
+      "requests": [
+        {
+          "role": "source_profile",
+          "tool": "ffprobe",
+          "seconds": 3.039485514000262,
+          "max_rss_kib": 57484
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 9.975427976999981,
+          "max_rss_kib": 39208
+        },
+        {
+          "role": "source_pixels",
+          "tool": "ffmpeg",
+          "seconds": 3.272498046000237,
+          "max_rss_kib": 112004
+        },
+        {
+          "role": "stage_pixels",
+          "tool": "ffmpeg",
+          "seconds": 6.979386917000284,
+          "max_rss_kib": 74004
+        },
+        {
+          "role": "reference_encode",
+          "tool": "ffmpeg",
+          "seconds": 16.693329350000113,
+          "max_rss_kib": 378696
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.13523934900013046,
+          "max_rss_kib": 30984
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 1.3135223799999949,
+          "max_rss_kib": 53732
+        },
+        {
+          "role": "candidate_encode",
+          "tool": "ffmpeg",
+          "seconds": 79.7757557949999,
+          "max_rss_kib": 307276
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.1093245960000786,
+          "max_rss_kib": 31964
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.8567939260001367,
+          "max_rss_kib": 58056
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 28.275038240999947,
+          "max_rss_kib": 345896
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 9.725594267999895,
+          "max_rss_kib": 324796
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 23.075188062000052,
+          "max_rss_kib": 364864
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 9.831661848999829,
+          "max_rss_kib": 329244
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.7323977170003673,
+          "max_rss_kib": 65436
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.6248407640000551,
+          "max_rss_kib": 70228
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.29836803499983944,
+          "max_rss_kib": 82164
+        }
+      ],
+      "scope": "offline exact public-camera footage sample only; no bot support or production activation"
+    },
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": 3.5583734166666665,
+        "float_ssim": 0.0021674166666666664,
+        "psnr_y": 0.908920375,
+        "psnr_cb": 2.6309978333333333,
+        "psnr_cr": 2.651927833333333,
+        "vmaf_v1": 3.5809612916666667
+      },
+      "mean_delta": {
+        "vmaf": 5.711991864583333,
+        "float_ssim": 0.0029977291666666668,
+        "psnr_y": 1.2857575208333334,
+        "psnr_cb": 3.0569280729166666,
+        "psnr_cr": 2.9899641770833334,
+        "vmaf_v1": 6.074260052083333
+      },
+      "negative_second_windows": {
+        "vmaf": 0,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 0
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": []
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 0,
+        "weak_frame_examples": []
+      },
+      "five_metric_status": "full_sample_passed",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.00046045833333333334,
+        "worst_second_delta": 0.0018418333333333333,
+        "positive_window_indices": [
+          0
+        ],
+        "no_reference_mean_delta": 0.09718480208333333
+      },
+      "quality_status": "rejected",
+      "size_status": "rejected",
+      "reference_bytes": 451695,
+      "candidate_bytes": 489849,
+      "reference_packet_bytes": 447232,
+      "candidate_packet_bytes": 488582,
+      "source_sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+      "native_witness": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "frames": 96,
+      "cadence": "24000/1001",
+      "window_duration": "4.004s",
+      "one_second_metric_group": "24 frames = 1.001s",
+      "source_decoded_pixels_and_clocks_exact": true,
+      "all_output_clocks_exact": true,
+      "verified_color": true,
+      "display": [
+        1920,
+        1080
+      ],
+      "output": [
+        1280,
+        720
+      ],
+      "reference": "x265 Q26/LA14/GOP96/filter2",
+      "candidate": "AV1 P2 Q34 H4 TF0",
+      "source_url": "https://science.nasa.gov/svs/miri-instrument-install-time-lapse/",
+      "source_credit": "NASA Goddard Space Flight Center / Christopher Gunn, USRA",
+      "commands": [
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+          "-filter_threads",
+          "2",
+          "-g",
+          "96",
+          "-c:v",
+          "libx265",
+          "-preset",
+          "fast",
+          "-crf",
+          "26",
+          "-x265-params",
+          "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "reference.mp4"
+        ],
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=1280:720:flags=lanczos",
+          "-filter_threads",
+          "1",
+          "-g",
+          "96",
+          "-c:v",
+          "libsvtav1",
+          "-preset",
+          "2",
+          "-svtav1-params",
+          "crf=34:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0:lp=1:lookahead=8",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "-filter_complex_threads",
+          "1",
+          "candidate.mp4"
+        ]
+      ],
+      "requests": [
+        {
+          "role": "source_profile",
+          "tool": "ffprobe",
+          "seconds": 2.4027114710002024,
+          "max_rss_kib": 57708
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 7.680551257999923,
+          "max_rss_kib": 39204
+        },
+        {
+          "role": "source_pixels",
+          "tool": "ffmpeg",
+          "seconds": 3.849949474999903,
+          "max_rss_kib": 112704
+        },
+        {
+          "role": "stage_pixels",
+          "tool": "ffmpeg",
+          "seconds": 6.960710140000174,
+          "max_rss_kib": 74092
+        },
+        {
+          "role": "reference_encode",
+          "tool": "ffmpeg",
+          "seconds": 12.471279480999783,
+          "max_rss_kib": 378724
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.10105088499994963,
+          "max_rss_kib": 30724
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.8751321119998465,
+          "max_rss_kib": 53336
+        },
+        {
+          "role": "candidate_encode",
+          "tool": "ffmpeg",
+          "seconds": 84.5141260270002,
+          "max_rss_kib": 305436
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.0933106380002755,
+          "max_rss_kib": 31956
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 1.0023744499999339,
+          "max_rss_kib": 58120
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 30.907200636000198,
+          "max_rss_kib": 342736
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 13.00458675100026,
+          "max_rss_kib": 320864
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 28.282568286999776,
+          "max_rss_kib": 353612
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 14.69578241299996,
+          "max_rss_kib": 342896
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 1.201259428999947,
+          "max_rss_kib": 62032
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.5254304469999624,
+          "max_rss_kib": 70456
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.5448698049999621,
+          "max_rss_kib": 82592
+        }
+      ],
+      "scope": "offline exact public-camera footage sample only; no bot support or production activation"
+    },
+    {
+      "status": "inconclusive",
+      "error": "candidate encode exceeded the 105-second subprocess time limit; quality and size not scored",
+      "requests": [
+        {
+          "role": "source_profile",
+          "tool": "ffprobe",
+          "seconds": 2.999932924999939,
+          "max_rss_kib": 57504
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 10.138080308000099,
+          "max_rss_kib": 39204
+        },
+        {
+          "role": "source_pixels",
+          "tool": "ffmpeg",
+          "seconds": 2.7517749230000845,
+          "max_rss_kib": 112556
+        },
+        {
+          "role": "stage_pixels",
+          "tool": "ffmpeg",
+          "seconds": 5.899163682000108,
+          "max_rss_kib": 70812
+        },
+        {
+          "role": "reference_encode",
+          "tool": "ffmpeg",
+          "seconds": 15.567531829000018,
+          "max_rss_kib": 378844
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.14059296799996446,
+          "max_rss_kib": 31048
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.9246078159999342,
+          "max_rss_kib": 53196
+        },
+        {
+          "role": "candidate_encode",
+          "tool": "ffmpeg",
+          "seconds": 105.0212838919997,
+          "timeout": true
+        }
+      ],
+      "source_sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+      "candidate": "P2 Q38",
+      "scope": "offline only"
+    },
+    {
+      "status": "rejected",
+      "weak_frames": 0,
+      "worst_second_delta": {
+        "vmaf": 1.6465730416666666,
+        "float_ssim": 0.000907125,
+        "psnr_y": 0.5113095833333333,
+        "psnr_cb": 1.7367365416666667,
+        "psnr_cr": 1.704959875,
+        "vmaf_v1": 2.312918541666667
+      },
+      "mean_delta": {
+        "vmaf": 4.025509177083333,
+        "float_ssim": 0.0014856770833333334,
+        "psnr_y": 0.7481277083333333,
+        "psnr_cb": 2.0301058854166665,
+        "psnr_cr": 1.9347068125,
+        "vmaf_v1": 4.24026596875
+      },
+      "negative_second_windows": {
+        "vmaf": 0,
+        "float_ssim": 0,
+        "psnr_y": 0,
+        "psnr_cb": 0,
+        "psnr_cr": 0,
+        "vmaf_v1": 0
+      },
+      "weak_frame_examples": [],
+      "negative_window_indices": {
+        "vmaf": [],
+        "float_ssim": [],
+        "psnr_y": [],
+        "psnr_cb": [],
+        "psnr_cr": [],
+        "vmaf_v1": []
+      },
+      "secondary_vmaf": {
+        "model": "vmaf_v1.0.16_3d0h",
+        "weak_frames": 1,
+        "weak_frame_examples": [
+          {
+            "frame": 2,
+            "delta": -3.828395
+          }
+        ]
+      },
+      "five_metric_status": "rejected",
+      "banding": {
+        "status": "rejected",
+        "mean_delta": 0.00234534375,
+        "worst_second_delta": 0.0049262916666666665,
+        "positive_window_indices": [
+          0,
+          2,
+          3
+        ],
+        "no_reference_mean_delta": 0.15244454166666666
+      },
+      "quality_status": "rejected",
+      "size_status": "passed",
+      "reference_bytes": 451695,
+      "candidate_bytes": 374225,
+      "reference_packet_bytes": 447232,
+      "candidate_packet_bytes": 372958,
+      "source_sha256": "22076f27f148ced666aa74d8a443765302c31bdd28aa0bf517a48cc393ede6e7",
+      "native_witness": "2780f291b49620626161c0b5655a29add3e30c9ce4dac92307de9151af2b15f8",
+      "frames": 96,
+      "cadence": "24000/1001",
+      "window_duration": "4.004s",
+      "one_second_metric_group": "24 frames = 1.001s",
+      "source_decoded_pixels_and_clocks_exact": true,
+      "all_output_clocks_exact": true,
+      "verified_color": true,
+      "display": [
+        1920,
+        1080
+      ],
+      "output": [
+        1280,
+        720
+      ],
+      "reference": "x265 Q26/LA14/GOP96/filter2",
+      "candidate": "AV1 P3 Q38 H4 TF0",
+      "source_url": "https://science.nasa.gov/svs/miri-instrument-install-time-lapse/",
+      "source_credit": "NASA Goddard Space Flight Center / Christopher Gunn, USRA",
+      "commands": [
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4",
+          "-filter_threads",
+          "2",
+          "-g",
+          "96",
+          "-c:v",
+          "libx265",
+          "-preset",
+          "fast",
+          "-crf",
+          "26",
+          "-x265-params",
+          "pools=2:frame-threads=1:rc-lookahead=14:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "reference.mp4"
+        ],
+        [
+          "ffmpeg",
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          "-xerror",
+          "-n",
+          "-threads",
+          "2",
+          "-protocol_whitelist",
+          "file",
+          "-noautorotate",
+          "-i",
+          "nasa-miri-native96.mp4",
+          "-map",
+          "0:V:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-pix_fmt",
+          "yuv420p10le",
+          "-vf",
+          "scale=1280:720:flags=lanczos",
+          "-filter_threads",
+          "1",
+          "-g",
+          "96",
+          "-c:v",
+          "libsvtav1",
+          "-preset",
+          "3",
+          "-svtav1-params",
+          "crf=38:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0:lp=1:lookahead=8",
+          "-fps_mode",
+          "passthrough",
+          "-enc_time_base",
+          "demux",
+          "-threads",
+          "2",
+          "-fs",
+          "33554432",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-movflags",
+          "write_colr",
+          "-video_track_timescale",
+          "24000",
+          "-f",
+          "mp4",
+          "-filter_complex_threads",
+          "1",
+          "candidate.mp4"
+        ]
+      ],
+      "requests": [
+        {
+          "role": "source_profile",
+          "tool": "ffprobe",
+          "seconds": 3.312825797000187,
+          "max_rss_kib": 57620
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 14.117982256000232,
+          "max_rss_kib": 38928
+        },
+        {
+          "role": "source_pixels",
+          "tool": "ffmpeg",
+          "seconds": 3.7431202829998256,
+          "max_rss_kib": 112512
+        },
+        {
+          "role": "stage_pixels",
+          "tool": "ffmpeg",
+          "seconds": 9.398702406000211,
+          "max_rss_kib": 75852
+        },
+        {
+          "role": "reference_encode",
+          "tool": "ffmpeg",
+          "seconds": 19.54398641300031,
+          "max_rss_kib": 379668
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.1376176740000119,
+          "max_rss_kib": 31260
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 1.37861658599968,
+          "max_rss_kib": 53380
+        },
+        {
+          "role": "candidate_encode",
+          "tool": "ffmpeg",
+          "seconds": 61.05708213199978,
+          "max_rss_kib": 294524
+        },
+        {
+          "role": "packet_bytes",
+          "tool": "ffprobe",
+          "seconds": 0.15311508000013418,
+          "max_rss_kib": 31728
+        },
+        {
+          "role": "decoded_profile",
+          "tool": "ffprobe",
+          "seconds": 0.7003380390001439,
+          "max_rss_kib": 57356
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 34.92900861599992,
+          "max_rss_kib": 338900
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 11.719136256000183,
+          "max_rss_kib": 311520
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 35.175628317000246,
+          "max_rss_kib": 346208
+        },
+        {
+          "role": "metric",
+          "tool": "ffmpeg",
+          "seconds": 21.894867920999786,
+          "max_rss_kib": 329816
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 1.3618694880001385,
+          "max_rss_kib": 65376
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.46314931799997794,
+          "max_rss_kib": 70076
+        },
+        {
+          "role": "still",
+          "tool": "ffmpeg",
+          "seconds": 0.8134447190000174,
+          "max_rss_kib": 82080
+        }
+      ],
+      "scope": "offline exact public-camera footage sample only; no bot support or production activation"
+    }
+  ]
+}

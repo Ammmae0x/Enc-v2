@@ -57,7 +57,9 @@ def _parse_progress_text(text: str) -> float | None:
         if len(parts) == 3:
             h, m, s = (float(part) for part in parts)
             seconds = h * 3600.0 + m * 60.0 + s
-            if math.isfinite(seconds) and min(h, m, s) >= 0:
+            # Reject non-representable FFmpeg clocks before they can
+            # renew stdout preference or anchor a final-size estimate.
+            if 0 <= seconds < 2**63 / 1_000_000 and min(h, m, s) >= 0:
                 return 0.0 if negative else seconds
     except (ValueError, TypeError, OverflowError):
         pass
@@ -196,8 +198,12 @@ class FFmpegProgressState:
         valid_clock = False
 
         if key == "frame":
-            if val.isdigit():
-                self.frame = int(val)
+            # The FFmpeg field is an ASCII nonnegative integer. A malformed
+            # Unicode digit or overrange counter must not kill the reader.
+            if val.isascii() and val.isdigit() and len(val) <= 19:
+                frame = int(val)
+                if frame < 2**63:
+                    self.frame = frame
         elif key == "fps":
             try:
                 fps = float(val)
@@ -213,7 +219,7 @@ class FFmpegProgressState:
         elif key in ("out_time_us", "out_time_ms"):
             try:
                 stamp = int(val)
-                if math.isfinite(stamp / 1_000_000.0):
+                if -(2**63) <= stamp < 2**63:
                     self._accept_clock_source(source)
                     setattr(self, key, stamp)
                     valid_clock = True

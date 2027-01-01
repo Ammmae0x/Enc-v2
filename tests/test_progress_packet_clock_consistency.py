@@ -119,3 +119,45 @@ def test_stderr_clock_is_validated_before_publishing(clock, expected_seconds, ex
     assert state.get_processed_seconds() == expected_seconds
     assert state.estimated_output_bytes(30) == expected_bytes
     assert state.source == "stderr"
+
+
+@pytest.mark.parametrize("field,expected_seconds,expected_bytes,expected_frame", [
+    (b"out_time_us=9223372036854775808\n", 2, None, 10),
+    (b"out_time_ms=9223372036854775808\n", 2, None, 10),
+    (b"out_time_us=-9223372036854775809\n", 2, None, 10),
+    (b"out_time=00:00:" + b"9" * 100 + b"\n", 2, None, 10),
+    ("frame=\u00b2\n".encode(), 2, None, 10),
+    (b"frame=9223372036854775808\n", 2, None, 10),
+    (b"frame=20\nout_time_us=4000000\n", 4, 15000, 20),
+    (b"out_time_us=-500000\n", 0, None, 10),
+])
+def test_stdout_rejects_unrepresentable_clocks_and_frame_counters(
+    field, expected_seconds, expected_bytes, expected_frame
+):
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    parser.feed_chunk(b"frame=10\ntotal_size=1000\nout_time_us=2000000\nprogress=continue\n", state)
+    parser.feed_chunk(b"total_size=2000\n" + field + b"progress=continue\n", state)
+    assert state.get_processed_seconds() == expected_seconds
+    assert state.estimated_output_bytes(30) == expected_bytes
+    assert state.frame == expected_frame
+
+
+def test_invalid_stdout_clock_cannot_block_fresh_stderr(monkeypatch):
+    from types import SimpleNamespace
+    from bot.workers.encoders import encode_progress
+
+    clock = [100.0]
+    monkeypatch.setattr(encode_progress, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0]
+    ))
+    state = FFmpegProgressState()
+    stdout = FFmpegProgressParser()
+    stdout.feed_chunk(b"out_time_us=1000000\nprogress=continue\n", state)
+    clock[0] += 4
+    stdout.feed_chunk(b"out_time_us=9223372036854775808\nprogress=continue\n", state)
+    StderrProgressParser().feed_chunk(
+        b"frame=20 fps=10 size=20kB time=00:00:04.00 speed=1x\r", state
+    )
+    assert state.get_processed_seconds() == 4
+    assert state.source == "stderr"

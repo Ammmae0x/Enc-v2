@@ -416,62 +416,94 @@ async def test_handler_task_non_blocking_pencode_and_partial_dedup():
         fresh_cfg = Config()
         assert fresh_cfg.WORKERS >= 8
 
-    # 2. enqueue_pencode_message returns immediately and executes in strict FIFO arrival order
+    # 2. FIFO admission is synchronous; the worker must not start or skip
+    # a message while its predecessor is still awaiting completion. Use
+    # events rather than runner wall-clock timing (CPU scheduling jitter).
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    started_order = []
     processed_order = []
 
     async def _fake_pencode(msg):
-        await asyncio.sleep(0.02)
+        started_order.append(msg.id)
+        started.set()
+        await release.wait()
         processed_order.append(msg.id)
 
-    m1 = SimpleNamespace(id=1)
-    m2 = SimpleNamespace(id=2)
-    m3 = SimpleNamespace(id=3)
+    messages = [SimpleNamespace(id=i) for i in (1, 2, 3)]
     with patch.object(queue_handler, "pencode", side_effect=_fake_pencode):
-        t0 = time.monotonic()
-        queue_handler.enqueue_pencode_message(m1)
-        queue_handler.enqueue_pencode_message(m2)
-        queue_handler.enqueue_pencode_message(m3)
-        assert time.monotonic() - t0 < 0.05
-        await asyncio.sleep(0.15)
-    assert processed_order == [1, 2, 3]
+        try:
+            assert queue_handler.enqueue_pencode_message(messages[0])
+            worker = queue_handler._pencode_workers[loop]
+            for msg in messages[1:]:
+                assert queue_handler.enqueue_pencode_message(msg)
+                assert queue_handler._pencode_workers[loop] is worker
+            pending = queue_handler._pencode_queues[loop]
+            assert pending.qsize() == 3
+            assert started_order == []
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert started_order == [1]
+            assert processed_order == []
+            assert pending.qsize() == 2
+            release.set()
+            await asyncio.wait_for(pending.join(), timeout=5)
+            assert started_order == [1, 2, 3]
+            assert processed_order == [1, 2, 3]
+        finally:
+            # Cancel before unpatching pencode, even when an assertion fails.
+            worker = queue_handler._pencode_workers.pop(loop, None)
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+            queue_handler._pencode_queues.pop(loop, None)
 
-    # 3. add_multi schedules delayed task without blocking caller for 3s
+    # 3. add_multi must return while its scheduled three-second delay is
+    # still pending. Hold the delay open, then exercise the real continuation.
     media_next = SimpleNamespace(empty=False, document=object(), video=None)
     parent_msg = SimpleNamespace(
         chat=SimpleNamespace(id=100),
         id=10,
         _client=SimpleNamespace(get_messages=AsyncMock(return_value=media_next)),
     )
+    delay_started = asyncio.Event()
+    delay_release = asyncio.Event()
+    delay_calls = []
     spawned = []
     orig_track = queue_handler.track_background_task
+
+    async def _controlled_sleep(seconds):
+        delay_calls.append(seconds)
+        delay_started.set()
+        await delay_release.wait()
 
     def _capture_task(coro, name=None):
         t = orig_track(coro, name=name)
         spawned.append(t)
         return t
 
-    t1 = time.monotonic()
     with patch.object(queue_handler, "track_background_task", side_effect=_capture_task), \
-         patch.object(queue_handler, "pencode", AsyncMock()):
-        await queue_handler.add_multi(parent_msg, "2", 123456789, None)
-    assert time.monotonic() - t1 < 0.2
-    assert len(spawned) == 1
-    for t in spawned:
-        if not t.done():
-            t.cancel()
-            try:
-                await t
-            except asyncio.CancelledError:
-                pass
-
-    loop = asyncio.get_running_loop()
-    worker = queue_handler._pencode_workers.pop(loop, None)
-    if worker and not worker.done():
-        worker.cancel()
+         patch.object(queue_handler, "asyncio", SimpleNamespace(sleep=_controlled_sleep)), \
+         patch.object(queue_handler, "pencode", AsyncMock()) as pencode:
         try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+            await asyncio.wait_for(
+                queue_handler.add_multi(parent_msg, "2", 123456789, None),
+                timeout=5,
+            )
+            assert len(spawned) == 1
+            await asyncio.wait_for(delay_started.wait(), timeout=5)
+            assert delay_calls == [3]
+            assert not spawned[0].done()
+            pencode.assert_not_awaited()
+            delay_release.set()
+            await asyncio.wait_for(spawned[0], timeout=5)
+            pencode.assert_awaited_once_with(media_next, "1", 123456789, None)
+        finally:
+            for task in spawned:
+                if not task.done():
+                    task.cancel()
+            if spawned:
+                await asyncio.gather(*spawned, return_exceptions=True)
 
     # 4. Dual-client 64-bit query_id dedup handles Pyrogram query with unhydrated message=None
     owner_id = int(conf.OWNER.split()[0])

@@ -1380,8 +1380,9 @@ class UploadPipelineManager:
 
         except Exception as exc:
             from bot.workers.uploaders.receipts import DeliverySettlementError
+            from .transcode_retry import FailedRecordPersistenceError
 
-            if isinstance(exc, DeliverySettlementError):
+            if isinstance(exc, (DeliverySettlementError, FailedRecordPersistenceError)):
                 LOGS.warning("[pipeline] %s", exc)
                 preserve_for_retry = True
                 self._ensure_checkpoint_preserved(ctx)
@@ -1402,14 +1403,19 @@ class UploadPipelineManager:
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
                 )
             else:
-                await _tc.record_failure(
-                    ctx.queue_id,
-                    ctx.name,
-                    f"{type(exc).__name__}: {exc}",
-                    job_val=ctx.job_val,
-                    timeline_job_id=ctx.enc_id,
-                    err_type=type(exc).__name__,
-                )
+                try:
+                    await _tc.record_failure(
+                        ctx.queue_id,
+                        ctx.name,
+                        f"{type(exc).__name__}: {exc}",
+                        job_val=ctx.job_val,
+                        timeline_job_id=ctx.enc_id,
+                        err_type=type(exc).__name__,
+                    )
+                except FailedRecordPersistenceError:
+                    preserve_for_retry = True
+                    self._ensure_checkpoint_preserved(ctx)
+                    return
                 _tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=False, name=ctx.name)
                 await retire_job()
 

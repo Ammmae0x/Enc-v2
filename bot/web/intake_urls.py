@@ -99,7 +99,9 @@ async def enqueue_direct_url(
                 classified = media_registry.classify_media_error(str(exc))
                 raise facade.APIError(classified["summary"], 400) from exc
             force_name = facade._sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
-            seen_ids, hist_records = facade._history_dedup_inputs()
+            seen_ids, hist_records = (
+                ({}, ()) if (allow_duplicate or scope == "queue_only") else facade._history_dedup_inputs()
+            )
             v_val = facade.bot_utils.get_v()
             f_val = await facade.asyncio.to_thread(facade.bot_utils.get_f)
             added_ids: list[str] = []
@@ -129,6 +131,7 @@ async def enqueue_direct_url(
                 existing_names = {
                     str(item[0]) for item in facade._bot.queue.values() if isinstance(item, (list, tuple)) and item
                 }
+                suffix_counters: dict[tuple[str, str, int], int] = {}
                 before = facade.QueueSnapshot()
                 stamp = int(facade.time.time() * 1000)
                 staged_normal: list[tuple[facade.Any, list[facade.Any]]] = []
@@ -143,6 +146,7 @@ async def enqueue_direct_url(
                             ext=".mkv",
                             existing_names=existing_names,
                             prefer_direct_leaf=False,
+                            suffix_counters=suffix_counters,
                         )
                     existing_names.add(item_name)
                     qid = (owner_id, f"web_{stamp}_{idx}_{facade.secrets.token_hex(4)}")

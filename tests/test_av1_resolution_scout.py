@@ -1,0 +1,165 @@
+"""Report-only original-display metric witness for different output geometries."""
+from decimal import Decimal
+import json
+import hashlib
+
+import pytest
+
+from bot.utils.av1_resolution_scout import (
+    retention_decision, retention_stats_name, retention_vmaf_argv,
+)
+
+
+def _profile(w, h, codec, fmt):
+    color = dict(color_range="tv", color_space="bt709", color_transfer="bt709", color_primaries="bt709")
+    return dict(width=w, height=h, vcodec=codec, pix_fmt=fmt, **color,
+                video_streams=[dict(width=w, height=h, codec_name=codec, pix_fmt=fmt,
+                                    codec_type="video", sample_aspect_ratio="1:1", **color)])
+
+
+def proof():
+    pts = tuple((Decimal(i) / 30).quantize(Decimal(".001")) for i in range(120))
+    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(120))
+    return dict(original_profile=_profile(1920, 1080, "h264", "yuv420p"),
+                stage_profile=_profile(1920, 1080, "ffv1", "yuv420p"),
+                reference_profile=_profile(1280, 720, "hevc", "yuv420p10le"),
+                candidate_profile=_profile(1600, 900, "av1", "yuv420p10le"),
+                source_pts=pts, stage_pts=pts, reference_pts=pts, candidate_pts=pts,
+                source_frame_hashes=hashes, stage_frame_hashes=hashes,
+                reference_bytes=100, candidate_bytes=95)
+
+
+def stats(*, candidate=False, secondary=False):
+    w, h = (1600, 900) if candidate else (1280, 720)
+    key = (f"cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_{h}_encw_{w}" if secondary
+           else f"cambi_encbd_10_ench_{h}_encw_{w}")
+    score = 88 if candidate else 86
+    frames = []
+    for i in range(120):
+        metrics = dict(vmaf=score + int(secondary), float_ssim=.99,
+                       psnr_y=35, psnr_cb=34, psnr_cr=33)
+        metrics[key] = .2 if candidate else .3
+        if not secondary:
+            metrics.update(cambi_source=.1, cambi_full_reference=.1 if candidate else .2)
+        frames.append(dict(frameNum=i, metrics=metrics))
+    return {"frames": frames}
+
+
+def reports():
+    return [stats(), stats(secondary=True), stats(candidate=True), stats(candidate=True, secondary=True)]
+
+
+def decide(rows=None, kwargs=None):
+    return retention_decision(*(json.dumps(r) for r in (rows if rows is not None else reports())),
+                              **(kwargs if kwargs is not None else proof()))
+
+
+@pytest.mark.parametrize("candidate", [False, True])
+@pytest.mark.parametrize("secondary", [False, True])
+def test_fixed_display_geometry_and_model_command(candidate, secondary):
+    cmd = retention_vmaf_argv("source.mkv", "encoded.mkv", candidate=candidate, secondary=secondary)
+    w, h = (1600, 900) if candidate else (1280, 720)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "scale=1920:1080:flags=lanczos" in graph and "hqdn3d" not in graph
+    assert f"enc_width={w}" in graph and f"enc_height={h}" in graph and "enc_bitdepth=10" in graph
+    assert "vmaf_v1.0.16_3d0h" in graph if secondary else "vmaf_v0.6.1" in graph
+    assert ("full_ref=true" in graph) is not secondary
+    assert cmd.count("-protocol_whitelist") == 2
+    assert retention_stats_name(candidate=candidate, secondary=secondary) in graph
+
+
+def test_resolution_proof_requires_both_quality_and_size():
+    result = decide()
+    assert result["status"] == "full_sample_passed"
+    assert result["reference_shape"] == [1280, 720] and result["candidate_shape"] == [1600, 900]
+    assert result["quality_status"] == "full_sample_passed"
+    assert result["size_status"] == "passed"
+    assert result["mean_delta"]["vmaf"] == 2 and result["mean_delta"]["vmaf_v1"] == 2
+    oversized = proof()
+    oversized["candidate_bytes"] = 101
+    result = decide(kwargs=oversized)
+    assert result["status"] == "rejected" and result["quality_status"] == "full_sample_passed"
+    assert result["size_status"] == "rejected"
+
+
+@pytest.mark.parametrize("model", [2, 3])
+def test_single_weak_frame_cannot_be_hidden_by_mean(model):
+    rows = reports()
+    rows[model]["frames"][0]["metrics"]["vmaf"] = 80
+    result = decide(rows)
+    assert result["status"] == "rejected"
+    assert (result["weak_frames"] if model == 2 else result["secondary_vmaf"]["weak_frames"]) == 1
+
+
+@pytest.mark.parametrize("corruption", ["missing", "wrong_shape", "duplicate_shape", "bare"])
+def test_geometry_specific_cambi_must_match_role(corruption):
+    rows = reports()
+    metrics = rows[2]["frames"][0]["metrics"]
+    key = "cambi_encbd_10_ench_900_encw_1600"
+    if corruption == "missing":
+        metrics.pop(key)
+    elif corruption == "wrong_shape":
+        metrics["cambi_encbd_10_ench_720_encw_1280"] = metrics.pop(key)
+    elif corruption == "duplicate_shape":
+        metrics["cambi_encbd_10_ench_720_encw_1280"] = .2
+    else:
+        metrics["cambi"] = metrics.pop(key)
+    with pytest.raises(ValueError, match="CAMBI encode geometry"):
+        decide(rows)
+
+
+def test_models_must_agree_on_non_vmaf_metrics():
+    rows = reports()
+    rows[3]["frames"][4]["metrics"]["psnr_cb"] = 34.01
+    with pytest.raises(ValueError, match="Inconsistent spatial proof"):
+        decide(rows)
+
+
+def test_secondary_cambi_geometry_cannot_be_assumed():
+    rows = reports()
+    metrics = rows[3]["frames"][1]["metrics"]
+    metrics.pop("cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_900_encw_1600")
+    with pytest.raises(ValueError, match="CAMBI encode geometry"):
+        decide(rows)
+
+
+@pytest.mark.parametrize("corruption", ["wrong_size", "wrong_codec", "color", "cadence", "short", "shape_absent"])
+def test_unqualified_witness_never_returns_quality(corruption):
+    kwargs = proof()
+    if corruption == "wrong_size":
+        kwargs["candidate_profile"]["width"] = 1280
+    elif corruption == "wrong_codec":
+        kwargs["stage_profile"]["vcodec"] = "h264"
+    elif corruption == "color":
+        kwargs["candidate_profile"]["color_space"] = "bt470bg"
+    elif corruption == "cadence":
+        points = list(kwargs["candidate_pts"])
+        points[2] += Decimal(".001")
+        kwargs["candidate_pts"] = points
+    elif corruption == "short":
+        kwargs["reference_pts"] = kwargs["reference_pts"][:-1]
+    else:
+        kwargs["reference_profile"].pop("video_streams")
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(kwargs=kwargs)
+
+
+
+@pytest.mark.parametrize("kind", ["wrong_pixels", "short_hashes", "malformed_hash", "stage_cadence"])
+def test_lossless_stage_needs_exact_independent_witness(kind):
+    kwargs = proof()
+    if kind == "stage_cadence":
+        pts = list(kwargs["stage_pts"])
+        pts[2] += Decimal(".001")
+        kwargs["stage_pts"] = pts
+    else:
+        hashes = list(kwargs["stage_frame_hashes"])
+        if kind == "wrong_pixels":
+            hashes[30] = hashes[31]
+        elif kind == "short_hashes":
+            hashes.pop()
+        else:
+            hashes[30] = "not-a-sha256"
+        kwargs["stage_frame_hashes"] = hashes
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(kwargs=kwargs)

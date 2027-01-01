@@ -159,11 +159,37 @@ def recovery_category(reason, err_type=""):
     return "ffmpeg_stream_compat"
 
 
+_NON_RETRYABLE_RECOVERY = ("permanent_source_gone", "auth_or_policy")
+_RETRYABLE_DOWNLOAD_RECOVERY = ("transient_network", "cdn_rate_limit", "disk_pressure")
+
+
 def failure_playbook(record):
     category = record.get("recovery_category")
     if category not in RECOVERY_ACTIONS:
         category = recovery_category(record.get("reason"), record.get("err_type"))
+    if str(record.get("err_type") or "").upper() == "DOWNLOAD":
+        # Prior deployments persisted the old classification. Re-evaluate
+        # known sanitized reasons without the generic DOWNLOAD fallback;
+        # never promote an already-blocked source based on a stale retry flag.
+        observed = recovery_category(record.get("reason"))
+        if observed in _NON_RETRYABLE_RECOVERY or (
+            category not in _NON_RETRYABLE_RECOVERY
+            and observed in _RETRYABLE_DOWNLOAD_RECOVERY
+        ):
+            category = observed
     return {"recovery_category": category, "recovery_action": RECOVERY_ACTIONS[category]}
+
+
+def _failed_record_is_transient(record, fallback):
+    if str(record.get("err_type") or "").upper() != "DOWNLOAD":
+        return bool(fallback)
+    category = failure_playbook(record)["recovery_category"]
+    if category in _NON_RETRYABLE_RECOVERY:
+        return False
+    if (category in _RETRYABLE_DOWNLOAD_RECOVERY
+            and recovery_category(record.get("reason")) in _RETRYABLE_DOWNLOAD_RECOVERY):
+        return True
+    return bool(fallback)
 
 
 def download_retry_scope(reason, dc_id=None, host=None):
@@ -209,7 +235,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "reason": str(item.get("reason") or "Unknown failure")[:240],
         "err_type": str(item.get("err_type") or "ERROR"),
         "category": str(item.get("category") or "CODEC_CONFIG"),
-        "is_transient": bool(item.get("is_transient", False)),
+        "is_transient": _failed_record_is_transient(item, item.get("is_transient", False)),
         **failure_playbook(item),
         "timestamp": float(item.get("timestamp") or facade.time.time()),
         "job_entry": ser_entry,
@@ -248,7 +274,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         "reason": reason,
         "err_type": err_type,
         "category": cat,
-        "is_transient": is_trans,
+        "is_transient": _failed_record_is_transient(raw, is_trans),
         **failure_playbook(raw),
         "timestamp": float(raw.get("timestamp") or facade.time.time()),
         "job_entry": restored_entry,

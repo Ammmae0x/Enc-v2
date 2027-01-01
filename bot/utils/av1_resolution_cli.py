@@ -101,7 +101,8 @@ def _retention_gate_summary(report, frames, ref, cand):
         return value
 
     def windows(values):
-        if (not isinstance(values, list) or any(type(i) is not int or not 0 <= i < 4 for i in values)
+        if (not isinstance(values, list) or len(values) > 4
+                or any(type(i) is not int or not 0 <= i < 4 for i in values)
                 or len(values) != len(set(values))):
             raise ValueError("Unqualified retention window indices")
         return len(values)
@@ -117,9 +118,20 @@ def _retention_gate_summary(report, frames, ref, cand):
     if (not isinstance(counts, dict) or not isinstance(indices, dict)
             or set(counts) != set(metrics) or set(indices) != set(metrics)):
         raise ValueError("Incomplete retention local metric evidence")
+    means = report.get("mean_delta")
+    worst = report.get("worst_second_delta")
+    if (not isinstance(means, dict) or not isinstance(worst, dict)
+            or set(means) != set(metrics) or set(worst) != set(metrics)):
+        raise ValueError("Incomplete retention metric deltas")
     for key in metrics:
         if count(counts[key], 4) != windows(indices[key]):
             raise ValueError("Mismatched retention metric-window evidence")
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in (means[key], worst[key])):
+            raise ValueError("Unqualified retention metric delta")
+        # The raw decisions use exact Decimal sums. Float summaries can round
+        # very small negative losses to -0.0, but cannot reverse their signs.
+        if (not counts[key] and (means[key] < 0 or worst[key] < 0)) or (counts[key] and worst[key] > 0):
+            raise ValueError("Mismatched retention metric delta")
     negative = sum(counts.values())
     banding = report.get("banding")
     if not isinstance(banding, dict):

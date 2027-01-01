@@ -685,10 +685,10 @@ def test_owner_rbac_csrf_and_selective_replay_endpoints(monkeypatch):
                     )
                 assert exc.value.code == "session_revoked"
 
-            # Status reports expired after revocation
+            # Status reports revoked after explicit revocation
             st_after = await (await c.get("/api/settings/source-sessions", headers=AUTH)).json()
-            assert st_after["status"] == "expired"
-            assert st_after["status_label"] == "expired"
+            assert st_after["status"] == "revoked"
+            assert st_after["status_label"] == "revoked"
             assert COOKIE_VAL not in json.dumps(st_after)
 
             # Bounded session count enforced
@@ -761,6 +761,8 @@ def test_failed_jobs_replay_marker_rollback_and_1223_consistency(monkeypatch):
         "job_entry": ["marked.mkv", "marked.mkv", [0, 0, ["yt-dlp", 720], 0, [True, url_a]]],
     }
     assert transcode_retry.is_source_access_blocked(marked) is True
+    assert transcode_retry.is_login_eligible_for_auth_session(marked) is True
+    assert transcode_retry.is_login_eligible_for_auth_session(dict(marked, queue_meta={})) is False
     ser = transcode_retry._serialize_failed_job_record(marked)
     deser = transcode_retry._deserialize_failed_job_record(ser)
     for row in (ser, deser):
@@ -789,6 +791,16 @@ def test_failed_jobs_replay_marker_rollback_and_1223_consistency(monkeypatch):
             assert len(fj_jobs) == 2
             job_a = next(j for j in fj_jobs if j["name"] == "failed-a.mkv")
             assert job_a["id"].startswith("fj-")
+            job_b = next(j for j in fj_jobs if j["name"] == "failed-b.mkv")
+            assert job_b["login_eligible"] is False and not job_b["allowlisted"]
+            assert "policy_restricted" in job_b["eligibility"]["blockers"]
+            denied_auth = await c.post(
+                "/api/settings/source-sessions/create", headers=csrf_headers,
+                json={"origin": ORIGIN, "job_id": job_b["id"], "store": "failed_jobs",
+                      "ttl_seconds": 300, "cookie_export": _netscape().decode()},
+            )
+            assert denied_auth.status == 403
+            assert len(_bot.failed_jobs) == 2 and not _bot.queue
 
             # Ordinary Failed Jobs bulk/auto retry still refuses auth-blocked rows
             from bot.workers.handlers import media_tools

@@ -31,16 +31,24 @@ MAX_SESSIONS = 16
 MAX_TOMBSTONES = 32
 DEFAULT_TTL_SECONDS = 900
 
+STATUS_PUBLIC = "public_access"
 STATUS_AUTH_REQUIRED = "authorization_required"
 STATUS_UNAUTHORIZED_SOURCE = "unauthorized_source"
+STATUS_POLICY_RESTRICTED = "policy_restricted"
+STATUS_UNSUPPORTED = "unsupported"
 STATUS_AUTHORIZED = "authorized_supported_session"
 STATUS_EXPIRED = "expired"
+STATUS_REVOKED = "revoked"
 
 STATUS_LABELS: dict[str, str] = {
+    STATUS_PUBLIC: "Public access",
     STATUS_AUTH_REQUIRED: "authorization required",
     STATUS_UNAUTHORIZED_SOURCE: "unauthorized source",
+    STATUS_POLICY_RESTRICTED: "Policy restricted",
+    STATUS_UNSUPPORTED: "Unsupported",
     STATUS_AUTHORIZED: "authorized supported session",
     STATUS_EXPIRED: "expired",
+    STATUS_REVOKED: "revoked",
 }
 
 ERROR_CODES = frozenset(
@@ -51,6 +59,7 @@ ERROR_CODES = frozenset(
         "session_expired",
         "session_revoked",
         "session_limit_reached",
+        "session_in_use",
         "session_not_found",
         "job_mismatch",
         "origin_mismatch",
@@ -84,19 +93,35 @@ FORBIDDEN_META_SECRET_KEYS = frozenset(
         "session_id",
         "cookie",
         "cookies",
+        "set_cookie",
+        "cookie_jar",
         "cookie_export",
         "cookie_file",
         "cookies_file",
         "authorization",
+        "auth_header",
         "proxy_authorization",
         "token",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "session_token",
+        "csrf_token",
+        "xsrf_token",
+        "api_key",
+        "x_api_key",
+        "x-api-key",
+        "bearer",
         "password",
         "passwd",
         "secret",
         "http_headers",
+        "extra_headers",
         "headers",
     }
 )
+_FORBIDDEN_META_KEY_SUFFIXES = ("_token", "_secret", "_password", "_passwd")
+_FORBIDDEN_META_KEY_PREFIXES = ("x-api-", "x_api_", "x-auth-", "x_auth_", "x-csrf-", "x-xsrf-")
 AUTH_FAILURE_CODES = frozenset(
     {
         "authorization_required",
@@ -120,11 +145,16 @@ def is_queue_meta_auth_required(meta: Any) -> bool:
 
 def strip_forbidden_auth_meta_keys(meta: dict[str, Any]) -> dict[str, Any]:
     """Return a shallow copy stripped of secret-bearing key names."""
-    return {
-        k: v
-        for k, v in meta.items()
-        if str(k or "").strip().lower() not in FORBIDDEN_META_SECRET_KEYS
-    }
+    def _is_forbidden(key: Any) -> bool:
+        low = str(key or "").strip().lower()
+        return (
+            low in FORBIDDEN_META_SECRET_KEYS
+            or "cookie" in low
+            or low.endswith(_FORBIDDEN_META_KEY_SUFFIXES)
+            or low.startswith(_FORBIDDEN_META_KEY_PREFIXES)
+        )
+
+    return {k: v for k, v in meta.items() if not _is_forbidden(k)}
 
 
 def build_auth_required_marker(*, origin: str, method: str, job_id: str) -> dict[str, Any]:
@@ -223,6 +253,8 @@ class AuthorizedSourceLease:
         "__profile",
         "__revoked",
         "__session_id",
+        "__test_status",
+        "__tested_at",
     )
 
     def __init__(
@@ -253,6 +285,8 @@ class AuthorizedSourceLease:
         self.__consumed = False
         self.__bound_queue_id: Any = None
         self.__active_procs: set[Any] = set()
+        self.__test_status = "untested"
+        self.__tested_at: int | None = None
         self.__lock = threading.Lock()
 
     def __reduce__(self):
@@ -300,11 +334,13 @@ class AuthorizedSourceLease:
         now_wall: float | None = None,
         now_mono: float | None = None,
     ) -> bool:
+        import math
+
         nw = time.time() if now_wall is None else now_wall
         nm = time.monotonic() if now_mono is None else now_mono
-        if not (isinstance(nw, (int, float)) and not isinstance(nw, bool)):
+        if not (isinstance(nw, (int, float)) and not isinstance(nw, bool) and math.isfinite(nw)):
             return True
-        if not (isinstance(nm, (int, float)) and not isinstance(nm, bool)):
+        if not (isinstance(nm, (int, float)) and not isinstance(nm, bool) and math.isfinite(nm)):
             return True
         if nw < self.__created_wall or nm < self.__created_mono:
             return True
@@ -330,13 +366,22 @@ class AuthorizedSourceLease:
         now_mono: float | None = None,
     ) -> str:
         with self.__lock:
-            if self.__revoked or self.__profile is None:
+            if self.__revoked:
+                return STATUS_REVOKED
+            if self.__profile is None:
                 return STATUS_EXPIRED
         if not is_method_allowlisted(self.__origin, self.__method):
-            return STATUS_UNAUTHORIZED_SOURCE
+            return STATUS_POLICY_RESTRICTED
         if self.is_expired(now_wall=now_wall, now_mono=now_mono):
             return STATUS_EXPIRED
         return STATUS_AUTHORIZED
+
+    def record_test_result(self, status: str, *, now_wall: float | None = None) -> None:
+        safe = status if status in ("verified", "auth_blocked", "session_expired", "session_revoked", "unsupported", "failed") else "failed"
+        nw = int(time.time() if now_wall is None else now_wall)
+        with self.__lock:
+            self.__test_status = safe
+            self.__tested_at = nw
 
     def bind_queue_id(self, queue_id: Any) -> None:
         with self.__lock:
@@ -416,6 +461,10 @@ class AuthorizedSourceLease:
         now_mono: float | None = None,
     ) -> dict[str, Any]:
         st = self.status(now_wall=now_wall, now_mono=now_mono)
+        with self.__lock:
+            test_status = self.__test_status
+            tested_at = self.__tested_at
+            bound_qid = self.__bound_queue_id is not None
         return {
             "session_id": self.__session_id,
             "origin": self.__origin,
@@ -425,6 +474,9 @@ class AuthorizedSourceLease:
             "status_label": STATUS_LABELS[st],
             "created_at": int(self.__created_wall),
             "expires_at": int(self.__expires_wall),
+            "test_status": test_status,
+            "tested_at": tested_at,
+            "bound": bound_qid,
         }
 
 
@@ -473,8 +525,9 @@ class SourceSessionStore:
         for sid, lease in list(self._sessions.items()):
             if lease.is_revoked() or lease.is_expired(now_wall=now_wall, now_mono=now_mono):
                 self._sessions.pop(sid, None)
+                tomb_status = STATUS_REVOKED if lease.is_revoked() else STATUS_EXPIRED
                 reason = "session_revoked" if lease.is_revoked() else "session_expired"
-                self._record_tombstone_locked(lease, STATUS_EXPIRED)
+                self._record_tombstone_locked(lease, tomb_status)
                 for qid, bound_sid in list(self._queue_bindings.items()):
                     if bound_sid == sid:
                         self._queue_bindings.pop(qid, None)
@@ -551,15 +604,114 @@ class SourceSessionStore:
             expires_mono=expires_mono,
             profile=profile,
         )
-        expired_to_kill: list[AuthorizedSourceLease] = []
-        with self._lock:
-            expired_to_kill = self._prune_locked(now_wall=nw, now_mono=nm)
-            if len(self._sessions) >= self._max_sessions:
-                raise SourceSessionError("session_limit_reached", http_status=429)
-            self._sessions[sid] = lease
-        for dead in expired_to_kill:
-            dead.revoke(_default_terminate_proc)
+        to_kill: list[AuthorizedSourceLease] = []
+        try:
+            with self._lock:
+                to_kill = self._prune_locked(now_wall=nw, now_mono=nm)
+                # Replace any prior unbound active lease for the same (origin, job_id) to avoid slot exhaustion.
+                superseded_sids = [
+                    old_sid
+                    for old_sid, old_lease in self._sessions.items()
+                    if old_lease.origin == canon_origin
+                    and old_lease.job_id == clean_job_id
+                    and old_lease.bound_queue_id is None
+                ]
+                if len(self._sessions) - len(superseded_sids) >= self._max_sessions:
+                    raise SourceSessionError("session_limit_reached", http_status=429)
+                for old_sid in superseded_sids:
+                    old_lease = self._sessions.pop(old_sid, None)
+                    if old_lease is not None:
+                        self._record_tombstone_locked(old_lease, STATUS_REVOKED)
+                        to_kill.append(old_lease)
+                self._sessions[sid] = lease
+        finally:
+            for dead in to_kill:
+                dead.revoke(_default_terminate_proc)
         return lease.summary(now_wall=nw, now_mono=nm)
+
+    def renew_session(
+        self,
+        session_id: str,
+        *,
+        cookie_export: bytes | str,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        owner_actor: str = "owner",
+        now_wall: float | None = None,
+        now_mono: float | None = None,
+    ) -> dict[str, Any]:
+        """Atomically replace an existing active lease with a freshly validated profile."""
+        if not isinstance(session_id, str) or not _SESSION_ID_RE.fullmatch(session_id.strip()):
+            raise SourceSessionError("session_not_found", http_status=404)
+        sid = session_id.strip()
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int):
+            raise SourceSessionError("invalid_request", http_status=400)
+        if not 1 <= ttl_seconds <= MAX_PROFILE_TTL:
+            raise SourceSessionError("invalid_request", http_status=400)
+        if isinstance(cookie_export, str):
+            try:
+                payload = cookie_export.encode("ascii")
+            except UnicodeEncodeError:
+                raise SourceSessionError("invalid_profile", http_status=400) from None
+        elif isinstance(cookie_export, (bytes, bytearray)):
+            payload = bytes(cookie_export)
+        else:
+            raise SourceSessionError("invalid_profile", http_status=400)
+        if not 0 < len(payload) <= MAX_PROFILE_BYTES:
+            raise SourceSessionError("invalid_profile", http_status=400)
+
+        nw = time.time() if now_wall is None else float(now_wall)
+        nm = time.monotonic() if now_mono is None else float(now_mono)
+        existing = self.get_lease(sid, now_wall=nw, now_mono=nm)
+        if existing.bound_queue_id is not None:
+            raise SourceSessionError("session_in_use", http_status=409)
+        origin = existing.origin
+        job_id = existing.job_id
+        method = existing.method
+
+        if not is_method_allowlisted(origin, method):
+            raise SourceSessionError("unauthorized_source", http_status=403)
+        expires_wall = nw + float(ttl_seconds)
+        expires_mono = nm + float(ttl_seconds)
+        try:
+            profile = parse_exact_origin_profile(origin, payload, now=nw, expires_at=expires_wall)
+        except ProfileRejected:
+            raise SourceSessionError("invalid_profile", http_status=400) from None
+
+        new_sid = secrets.token_hex(12)
+        new_lease = AuthorizedSourceLease(
+            session_id=new_sid,
+            owner_actor=str(owner_actor or "owner")[:64],
+            origin=origin,
+            job_id=job_id,
+            method=method,
+            created_wall=nw,
+            expires_wall=expires_wall,
+            created_mono=nm,
+            expires_mono=expires_mono,
+            profile=profile,
+        )
+        old_to_kill: AuthorizedSourceLease | None = None
+        pruned: list[AuthorizedSourceLease] = []
+        race_error: SourceSessionError | None = None
+        with self._lock:
+            pruned = self._prune_locked(now_wall=nw, now_mono=nm)
+            old_to_kill = self._sessions.get(sid)
+            if old_to_kill is None:
+                tomb = self._tombstones.get(sid)
+                code = "session_revoked" if (tomb and tomb.get("status") == STATUS_REVOKED) else "session_expired"
+                race_error = SourceSessionError(code, http_status=403)
+            elif old_to_kill is not existing or old_to_kill.bound_queue_id is not None:
+                race_error = SourceSessionError("session_in_use", http_status=409)
+            else:
+                self._sessions.pop(sid)
+                self._record_tombstone_locked(old_to_kill, STATUS_REVOKED)
+                self._sessions[new_sid] = new_lease
+        for dead in pruned:
+            dead.revoke(_default_terminate_proc)
+        if race_error is not None:
+            raise race_error
+        old_to_kill.revoke(_default_terminate_proc)
+        return new_lease.summary(now_wall=nw, now_mono=nm)
 
     def get_lease(
         self,
@@ -576,12 +728,14 @@ class SourceSessionStore:
         with self._lock:
             lease = self._sessions.get(sid)
             if lease is None:
-                if sid in self._tombstones:
-                    raise SourceSessionError("session_expired", http_status=403)
+                tomb = self._tombstones.get(sid)
+                if tomb is not None:
+                    code = "session_revoked" if tomb.get("status") == STATUS_REVOKED else "session_expired"
+                    raise SourceSessionError(code, http_status=403)
                 raise SourceSessionError("session_not_found", http_status=404)
             if lease.is_revoked():
                 self._sessions.pop(sid, None)
-                self._record_tombstone_locked(lease, STATUS_EXPIRED)
+                self._record_tombstone_locked(lease, STATUS_REVOKED)
                 for qid, bound_sid in list(self._queue_bindings.items()):
                     if bound_sid == sid:
                         self._queue_bindings.pop(qid, None)
@@ -625,8 +779,14 @@ class SourceSessionStore:
             raise SourceSessionError("origin_mismatch", http_status=403)
         if not is_method_allowlisted(lease.origin, lease.method):
             raise SourceSessionError("unauthorized_source", http_status=403)
-        lease.bind_queue_id(queue_id)
         with self._lock:
+            if self._sessions.get(lease.session_id) is not lease or not lease.is_live(now_wall=now_wall, now_mono=now_mono):
+                raise SourceSessionError("session_revoked", http_status=403)
+            if lease.bound_queue_id is not None and lease.bound_queue_id != queue_id:
+                raise SourceSessionError("session_in_use", http_status=409)
+            if queue_id in self._queue_bindings and self._queue_bindings[queue_id] != lease.session_id:
+                raise SourceSessionError("session_in_use", http_status=409)
+            lease.bind_queue_id(queue_id)
             self._revoked_queue_bindings.pop(queue_id, None)
             self._queue_bindings[queue_id] = lease.session_id
             self._queue_bindings.move_to_end(queue_id)
@@ -723,9 +883,14 @@ class SourceSessionStore:
             sid = self._queue_bindings.pop(queue_id, None)
             if consume:
                 self._mark_revoked_queue_locked(queue_id, reason)
-            lease = self._sessions.pop(sid, None) if (consume and sid) else None
-            if lease is not None:
-                self._record_tombstone_locked(lease, STATUS_EXPIRED)
+                lease = self._sessions.pop(sid, None) if sid else None
+                if lease is not None:
+                    self._record_tombstone_locked(lease, STATUS_EXPIRED)
+            else:
+                lease = self._sessions.get(sid) if sid else None
+                if lease is not None and lease.bound_queue_id == queue_id:
+                    lease.bind_queue_id(None)
+                lease = None
         if lease is not None:
             lease.mark_consumed()
 
@@ -749,13 +914,13 @@ class SourceSessionStore:
                 while len(self._revoked_queue_bindings) > self._max_sessions * 4:
                     self._revoked_queue_bindings.popitem(last=False)
                 for lease in to_kill:
-                    self._record_tombstone_locked(lease, STATUS_EXPIRED)
+                    self._record_tombstone_locked(lease, STATUS_REVOKED)
             elif isinstance(session_id, str) and _SESSION_ID_RE.fullmatch(session_id.strip()):
                 sid = session_id.strip()
                 lease = self._sessions.pop(sid, None)
                 if lease is not None:
                     to_kill.append(lease)
-                    self._record_tombstone_locked(lease, STATUS_EXPIRED)
+                    self._record_tombstone_locked(lease, STATUS_REVOKED)
                     for qid, bound_sid in list(self._queue_bindings.items()):
                         if bound_sid == sid:
                             self._queue_bindings.pop(qid, None)
@@ -806,10 +971,11 @@ class SourceSessionStore:
         elif not allowlist:
             overall = STATUS_UNAUTHORIZED_SOURCE
         elif tomb_rows and not live_rows:
-            overall = STATUS_EXPIRED
+            overall = tomb_rows[0]["status"] if tomb_rows[0].get("status") in (STATUS_REVOKED, STATUS_EXPIRED) else STATUS_EXPIRED
         else:
             overall = STATUS_AUTH_REQUIRED
 
+        recent_events = tomb_rows[: max(0, self._max_tombstones)]
         return {
             "enabled": bool(allowlist),
             "supported_methods": sorted({method for method, _ in allowlist}),
@@ -819,7 +985,10 @@ class SourceSessionStore:
             "max_ttl_seconds": MAX_PROFILE_TTL,
             "max_profile_bytes": MAX_PROFILE_BYTES,
             "max_sessions": self._max_sessions,
-            "sessions": live_rows + tomb_rows[: max(0, self._max_tombstones)],
+            "active_count": len(live_rows),
+            "active_sessions": live_rows,
+            "recent_events": recent_events,
+            "sessions": live_rows + recent_events,
             "blocked_jobs": blocked_jobs or [],
         }
 

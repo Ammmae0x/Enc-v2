@@ -455,10 +455,17 @@ def source_access_status() -> dict[str, Any]:
         status = "readable"
     else:
         status = "unavailable"
+    try:
+        from bot.utils.source_session_manager import is_authorized_mode_enabled
+
+        auth_enabled = bool(is_authorized_mode_enabled())
+    except Exception:
+        auth_enabled = False
     return {
         "legacy_cookie_file": status,
         "web_login_supported": False,
-        "public_sources_only": True,
+        "authorized_mode_enabled": auth_enabled,
+        "public_sources_only": not auth_enabled,
     }
 
 

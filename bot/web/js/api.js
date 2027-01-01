@@ -3,6 +3,12 @@ import { DASHBOARD_PRIVACY, dashboardPrivacyProjection, dashboardPrivacyText } f
 import { $, toast } from "./ui.js";
 
 // HTTP Client
+const SAFE_ERROR_CODES = new Set([
+ "authorization_required","unauthorized_source","invalid_profile","session_expired",
+ "session_revoked","session_limit_reached","session_not_found","job_mismatch",
+ "origin_mismatch","replay_unavailable","forbidden","invalid_request","auth_blocked",
+ "unsupported","live","height","disk","failed"
+]);
 async function req(path, body, signal) {
  const opts = body instanceof FormData ? { method: "POST", headers: { "X-Enc-Dashboard": "1" }, body } : body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
  if (signal) opts.signal = signal;
@@ -13,10 +19,11 @@ async function req(path, body, signal) {
  if (!res.ok) {
   const fallback = res.status === 409 ? "The dashboard state changed." : `Request failed (${res.status})`;
   const detail = data?.error;
-  const message = DASHBOARD_PRIVACY.dashboard_hide_filenames && detail
+  const isSafeEnum = typeof detail === "string" && SAFE_ERROR_CODES.has(detail);
+  const message = DASHBOARD_PRIVACY.dashboard_hide_filenames && detail && !isSafeEnum
    ? fallback + " (details hidden)"
    : dashboardPrivacyText(detail, false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges) || fallback;
-  throw Object.assign(new Error(message), { status: res.status });
+  throw Object.assign(new Error(message), { status: res.status, code: isSafeEnum ? detail : undefined });
  }
  return dashboardPrivacyProjection(path, data);
 }

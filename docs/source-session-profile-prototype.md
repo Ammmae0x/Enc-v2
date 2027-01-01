@@ -66,3 +66,24 @@ A **partial or malformed** persisted authorization marker is also restrictive: p
 Settings → Source Access now displays a read-only origin-grouped summary of blocked jobs even when no authorized method is configured. A missing/unsupported HTTPS origin is counted separately. This is a review list, **not a list of supported sites** or proof that downloads are permitted. No credentials are visible, no session is created, and no job is retried by opening the panel. When a supported exact origin is explicitly approved and configured, only eligible individual jobs can use the existing session controls. The dashboard filename privacy preference also applies to job names in the panel and its replay confirmation.
 
 The accompanying figure illustrates synthetic domains and counts, not live private data. No deployment variables, source policies or runtime defaults change.
+
+## Extended 7-state Source Access workflow & hardening
+
+![Source Access dashboard workflow diagram showing all seven states, sample connection testing, atomic renewal, selective replay with duplicate checks, and fail-closed revocation](source-access-dashboard-workflow.svg)
+
+* **Seven dashboard states**: `Public access`, `Login required`, `Session active`, `Expired`, `Revoked`, `Unsupported`, and `Policy restricted`, mapped consistently between `bot/utils/source_session_manager.py`, `bot/web/server.py`, and `bot/web/js/views/settings.js`.
+* **Owner-only lifecycle endpoints** (all under the costly rate-limit bucket, `X-Enc-Dashboard` CSRF-checked, audit-targeted):
+  * `GET /api/settings`: exposes `source_access_owner` so non-owners never see the `Source Access` action.
+  * `GET /api/settings/source-sessions`: returns `origin_groups`, canonical static error summaries (no historical raw reason text), per-job `login_eligible` and `eligibility.blockers` (`already_queued`, `duplicate_uid`, `needs_batch_selection`, `snapshot_unavailable`, `origin_unsupported`, `policy_restricted`), `active_count`, `active_sessions`, and `recent_events`.
+  * Policy/age/DRM/paywall/geo/challenge/403 failures remain visible but cannot create, renew, test or replay a session merely because the origin is allowlisted. Only ordinary authentication failures (or explicitly marked expired authorized jobs) qualify.
+  * `POST /api/settings/source-sessions/create`: enforces 80 KiB JSON wrapper cap (≤32 KiB ASCII Netscape cookie payload), canonical exact HTTPS origin check, non-destructive `MAX_SESSIONS` limit check, and supersedes prior unbound leases for the same `(origin, job_id)`.
+  * `POST /api/settings/source-sessions/test`: runs an exact-origin sample probe via `extract_collection(..., max_items=1, timeout=20.0, authorized_session=lease)` and records `test_status` + `tested_at` without leaking raw HTML, URLs, or secrets.
+  * `POST /api/settings/source-sessions/renew`: validates a refreshed cookie export first, then atomically swaps an unbound lease even when `MAX_SESSIONS` is full, leaving the prior lease intact on validation errors. Bound jobs cannot be renewed or tested concurrently; the endpoint returns 409 without altering the lease.
+  * `POST /api/settings/source-sessions/revoke`: records sticky `revoked` tombstones (distinct from `expired`) and terminates active workers; `release_queue_job(consume=False)` clears `bound_queue_id` on rollback.
+* **Defense-in-depth hardening**:
+  * Dot-segment normalization (`posixpath.normpath`) prevents `/watch/../public` cookie path traversal; extended private suffixes (`.lan`, `.home`, `.test`, `.onion`, `.localdomain`) are rejected.
+  * `math.isfinite()` clock checks in both `AuthorizedSourceLease.is_expired()` and `_AuthorizedTransportGuard.is_live()` fail closed on `NaN`/`±Inf`.
+  * `_build_no_alpn_ssl_context()` enforces `TLSVersion.TLSv1_2` unconditionally, including LibreSSL builds.
+  * `Dispatch.start3()` blocks `source_auth_*` marked jobs directly from direct/public transport; worker HTML challenge pages in authorized mode emit enum-only `auth_blocked`.
+  * `store.js` masks `origin`, `source_name`, `allowlisted_origins`, and `name` when `dashboard_hide_filenames` is enabled; `api.js` passes only allowlisted `SAFE_ERROR_CODES` enums.
+  * `source_access_status()` now reflects `authorized_mode_enabled` accurately while keeping `YTDLP_AUTHORIZED_SOURCE_METHODS` empty by default.

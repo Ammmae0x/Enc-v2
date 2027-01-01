@@ -25,6 +25,34 @@ class ProfileRejected(ValueError):
     """A deliberately generic validation failure; never include raw input."""
 
 
+_PRIVATE_SUFFIXES = (
+    ".local",
+    ".localhost",
+    ".internal",
+    ".invalid",
+    ".lan",
+    ".home",
+    ".test",
+    ".onion",
+    ".localdomain",
+)
+
+
+def _normalize_request_path(raw_path: str) -> str:
+    import posixpath
+
+    path = raw_path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    had_trailing = path.endswith("/")
+    norm = posixpath.normpath(path)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    if had_trailing and not norm.endswith("/"):
+        norm += "/"
+    return norm
+
+
 def _origin_host(url: str) -> str | None:
     # Require an unambiguous, canonical HTTPS origin at the default port.
     # Never rely on this check alone for DNS/IP authorization.
@@ -49,7 +77,7 @@ def _origin_host(url: str) -> str | None:
     host = parts.hostname
     if (
         not _HOST.fullmatch(host)
-        or host.endswith((".local", ".localhost", ".internal", ".invalid"))
+        or host.endswith(_PRIVATE_SUFFIXES)
         or parts.netloc not in (host, host + ":443")
     ):
         return None
@@ -163,7 +191,7 @@ class ExactOriginProfile:
             or _origin_host(url) != self.__host
         ):
             return None
-        path = urlsplit(url).path or "/"
+        path = _normalize_request_path(urlsplit(url).path or "/")
         records = (
             (name, value)
             for cookie_path, name, value, expiry in self.__records

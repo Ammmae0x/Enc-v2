@@ -243,6 +243,14 @@ def is_login_eligible_for_auth_session(record) -> bool:
     from bot.utils.media_registry import classify_media_error
 
     err_cat = str(record.get("error_category") or "").strip().lower()
+    detail = " ".join(str(record.get("reason") or "")[:2048].casefold().split())
+    for prefix in ("runtimeerror: ", "valueerror: "):
+        detail = detail.removeprefix(prefix)
+    if detail in ("session_expired", "session_revoked"):
+        from bot.utils.source_session_manager import is_queue_meta_auth_required
+
+        return (err_cat not in NON_LOGIN_BLOCK_CATEGORIES - {"expired_or_404"}
+                and is_queue_meta_auth_required(record.get("queue_meta")))
     classified = classify_media_error(str(record.get("reason") or ""))
     if classified.get("category") in NON_LOGIN_BLOCK_CATEGORIES:
         return False
@@ -250,9 +258,6 @@ def is_login_eligible_for_auth_session(record) -> bool:
         return False
     if err_cat in LOGIN_ELIGIBLE_CATEGORIES:
         return True
-    detail = " ".join(str(record.get("reason") or "")[:2048].casefold().split())
-    for prefix in ("runtimeerror: ", "valueerror: "):
-        detail = detail.removeprefix(prefix)
     if detail.startswith(_LOGIN_ELIGIBLE_PREFIXES):
         return True
     return detail in ("authorization_required", "auth_blocked")

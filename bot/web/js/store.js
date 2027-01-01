@@ -146,6 +146,24 @@ function dashboardPrivacyProjection(path, data, privacy = DASHBOARD_PRIVACY) {
   ...media(item), error_message:dashboardPrivacyText(item.error_message, hideNames, hideNsfw)
  }))};
  if (endpoint === "/api/rss" && hideNames) return {...data, items:(data.items || []).map(item => ({...item,last_title:masked(item.last_title)}))};
+ if (endpoint === "/api/settings/source-sessions" && hideNames) {
+  const maskOrigin = o => (typeof o === "string" && o ? "Origin hidden" : o);
+  const maskRow = row => (row && typeof row === "object"
+   ? {...row,
+      ...(row.name ? {name: masked(row.name)} : {}),
+      ...(row.origin ? {origin: maskOrigin(row.origin)} : {}),
+      ...(row.source_name ? {source_name: maskOrigin(row.source_name)} : {})}
+   : row);
+  return {
+   ...data,
+   allowlisted_origins: Array.isArray(data.allowlisted_origins) ? data.allowlisted_origins.map(maskOrigin) : data.allowlisted_origins,
+   blocked_jobs: Array.isArray(data.blocked_jobs) ? data.blocked_jobs.map(maskRow) : data.blocked_jobs,
+   origin_groups: Array.isArray(data.origin_groups) ? data.origin_groups.map(maskRow) : data.origin_groups,
+   active_sessions: Array.isArray(data.active_sessions) ? data.active_sessions.map(maskRow) : data.active_sessions,
+   recent_events: Array.isArray(data.recent_events) ? data.recent_events.map(maskRow) : data.recent_events,
+   sessions: Array.isArray(data.sessions) ? data.sessions.map(maskRow) : data.sessions,
+  };
+ }
  return data;
 }
 const LIVE = {

@@ -344,6 +344,17 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
 .studio input[type=range]{width:100%;accent-color:var(--accent)}
 .studio .card label{display:flex;flex-direction:row;gap:12px;align-items:center;margin-block:8px}
+.studio .card .sa-field,.studio .card label.field.sa-field{display:flex;flex-direction:column;align-items:stretch;gap:5px;margin-block:6px}
+.sa-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.sa-panel .pill{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.sa-section{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface)}
+.sa-origin-card,.sa-job-card,.sa-session-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);min-width:0}
+.sa-row-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sa-badges,.sa-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sa-guidance{margin:0;font-size:12px;line-height:1.45;color:var(--muted)}
+.sa-reason{margin:0;font-size:12px;line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}
+.sa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}
+.sa-note-banner{padding:10px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface-2);font-size:12px;line-height:1.45;color:var(--ink-2)}
 .studio input[type=checkbox],.live-job input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .compare-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .compare-dialog.compare-expanded{width:min(96vw,1440px);max-height:94dvh}

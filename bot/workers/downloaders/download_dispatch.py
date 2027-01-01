@@ -366,6 +366,20 @@ class Dispatch:
         return None
 
     async def start3(self, dl, file, message, e, s):
+        from bot.utils.source_session_manager import (
+            is_queue_meta_auth_required,
+            source_sessions,
+        )
+
+        job_qid = getattr(self, "queue_id", None)
+        qmeta = facade._bot.queue_meta.get(job_qid) if job_qid is not None else None
+        if (
+            getattr(self, "auth_required_meta", None)
+            or is_queue_meta_auth_required(qmeta)
+            or source_sessions.is_queue_job_restricted(job_qid)
+        ):
+            self.download_error = "authorization_required"
+            raise PermissionError("authorization_required")
         try:
             await self.log_download()
             await facade.asyncio.sleep(3)

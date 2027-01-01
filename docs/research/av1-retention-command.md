@@ -50,3 +50,8 @@ On a controlled silent H.264 1920×1080/30 fps source (120 frames, square pixels
 | Result | Staged, then rejected on pixel/clock witness | Rejected on original color before staging |
 
 This one replay avoided 85.4% of source-preparation wall time and 64.3% of the largest child RSS on that unqualified fixture. Both paths rejected the actual video; the 13 false-pass cases above are separate controlled decision fixtures. The numerical result is not a general speed claim or a production qualification.
+
+
+## Explicit MP4 rational-clock report (H.264 8-bit 1080p30)
+
+When a qualified original has native rational timestamps that are not representable in the MKV sample's millisecond time base, use `/crftest retention --offset 16 --container mp4 --metric-workers 1 --reference q26-la14` on a reply or authorized local source. This opt-in route is initially qualified only for H.264 8-bit 30fps, square pixels and complete native color declarations. It compares MP4-to-MP4 file bytes **and** all selected video-packet bytes, proves exact integer-PTS rational clocks, and applies the same strict quality conditions. Default MKV reports, production presets, and RAM/deadline floors are unchanged. See [actual rational-clock compatibility proof](av1-retention-native-mp4-clock.md).

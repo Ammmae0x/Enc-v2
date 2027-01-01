@@ -1,5 +1,6 @@
 """Report-only original-display metric witness for different output geometries."""
 from decimal import Decimal
+from fractions import Fraction
 import json
 import hashlib
 
@@ -213,4 +214,48 @@ def test_explicit_output_tags_cannot_invent_missing_original_display_color():
     kwargs["original_profile"].pop("color_range")
     kwargs["original_profile"]["video_streams"][0].pop("color_range")
     with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(kwargs=kwargs)
+
+
+def _mp4_proof():
+    kwargs = proof()
+    points = tuple(Fraction(i, 30) for i in range(120))
+    for key in ("source_pts", "stage_pts", "reference_pts", "candidate_pts"):
+        kwargs[key] = points
+    kwargs.update(container="mp4", reference_packet_bytes=80, candidate_packet_bytes=79)
+    return kwargs
+
+
+def test_mp4_size_requires_both_exact_container_and_packet_wins():
+    kwargs = _mp4_proof()
+    report = decide(kwargs=kwargs)
+    assert report["status"] == "full_sample_passed" and report["container"] == "mp4"
+    assert report["packet_size_status"] == "passed"
+    kwargs["candidate_packet_bytes"] = 81
+    report = decide(kwargs=kwargs)
+    assert report["status"] == "rejected" and report["quality_status"] == "full_sample_passed"
+    assert report["size_status"] == report["packet_size_status"] == "rejected"
+
+
+@pytest.mark.parametrize("bad", [None, True, 0, 96])
+def test_mp4_packet_proof_missing_or_impossible_is_unqualified(bad):
+    kwargs = _mp4_proof()
+    kwargs["candidate_packet_bytes"] = bad
+    with pytest.raises(ValueError, match="packet"):
+        decide(kwargs=kwargs)
+
+
+@pytest.mark.parametrize("mode", ["decimal", "shift_one_tick", "all_shifted"])
+def test_mp4_exact_clock_does_not_accept_rounded_or_shifted_timelines(mode):
+    kwargs = _mp4_proof()
+    points = list(kwargs["source_pts"])
+    if mode == "decimal":
+        kwargs["reference_pts"] = tuple(Decimal(i) / 30 for i in range(120))
+    elif mode == "shift_one_tick":
+        points[1] += Fraction(1, 90000)
+        kwargs["reference_pts"] = points
+    else:
+        for key in ("source_pts", "stage_pts", "reference_pts", "candidate_pts"):
+            kwargs[key] = [p + Fraction(1, 90000) for p in points]
+    with pytest.raises(ValueError, match="witness"):
         decide(kwargs=kwargs)

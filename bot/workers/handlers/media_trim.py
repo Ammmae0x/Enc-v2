@@ -232,6 +232,7 @@ async def crftest_cmd(event, args, client):
       est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
       adaptive [--full|--quality-first] [--reference 26|28] [--grain-trial] [local path]  Report-only scout. Grain trial requires --quality-first and CRF26 native H.264 BT.709 720p60.
       retention --offset <seconds> [local path]  Report-only 1080p30 original-display 900p trial.
+      retention --offset <seconds> --container mp4 [local path]  Exact native MP4-clock H.264 1080p30 report only.
       retention --offset <seconds> --fps 24 --source-profile hevc10 [local path]  Native HEVC10 24fps report only.
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)

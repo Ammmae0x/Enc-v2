@@ -22,7 +22,7 @@ from bot.utils.probe_memory import ProbeHeadroomError
     ("--offset 16 --metric-workers 1 --candidate q40", 16, [], "q40", 1),
 ])
 def test_explicit_offset_parser(args, offset, pos, profile, workers):
-    assert cli.parse_retention_options(args) == (offset, pos, profile, workers, 30, "q28-la12", "h264-8bit")
+    assert cli.parse_retention_options(args) == (offset, pos, profile, workers, 30, "q28-la12", "h264-8bit", "mkv")
 
 
 @pytest.mark.parametrize("args", ["", "16", "--offset", "--offset -1", "--offset 604801",
@@ -208,7 +208,7 @@ def test_explicit_quality_and_low_memory_report_only(monkeypatch, matching):
 
 def test_explicit_25fps_reference_parser_and_report():
     assert cli.parse_retention_options("--offset 4 --fps 25 --reference q26-la14 --candidate q40") == (
-        4, [], "q40", 2, 25, "q26-la14", "h264-8bit")
+        4, [], "q40", 2, 25, "q26-la14", "h264-8bit", "mkv")
     text = cli.format_retention_report(_report(fps=25, reference="q26-la14"))
     assert "100 frames" in text and "25fps" in text and "Q26/LA14" in text
 
@@ -239,7 +239,7 @@ def test_explicit_25fps_report_rejects_wrong_identity(monkeypatch, field, value)
 
 def test_explicit_hevc10_report_profile_and_cadence():
     assert cli.parse_retention_options("--offset 4 --fps 24 --source-profile hevc10 --reference q26-la14") == (
-        4, [], "q43.75", 2, 24, "q26-la14", "hevc10")
+        4, [], "q43.75", 2, 24, "q26-la14", "hevc10", "mkv")
     text = cli.format_retention_report(_report(fps=24, reference="q26-la14", source_profile="hevc10"))
     assert "96 frames" in text and "Native source: HEVC / yuv420p10le" in text
 
@@ -364,6 +364,7 @@ def test_formatter_allows_negative_window_delta_rounded_to_signed_zero():
     ("aspect_missing", "does not explicitly declare its sample aspect ratio"),
     ("aspect_not_square", "does not declare square pixels"),
     ("color_unqualified", "lacks complete, consistent color"),
+    ("mp4_clock_unqualified", "does not provide an exact supported MP4 clock"),
     ("<private>https://example.com", "Original source profile was not qualified"),
 ])
 def test_retention_original_aspect_explanation_is_fixed_and_cleans_up(monkeypatch, reason, detail):
@@ -377,5 +378,56 @@ def test_retention_original_aspect_explanation_is_fixed_and_cleans_up(monkeypatc
     text = fac.edit_message.await_args.args[1]
     assert detail in text and "Active encoder unchanged" in text
     assert "PASS:" not in text and "private" not in text and "example.com" not in text
+    dl.clean_download.assert_awaited_once()
+    fac.async_rmtree.assert_awaited_once()
+
+
+def test_mp4_container_explicit_only_for_measured_profile():
+    assert cli.parse_retention_options("--offset 16 --container mp4 --metric-workers 1") == (
+        16, [], "q43.75", 1, 30, "q28-la12", "h264-8bit", "mp4")
+
+
+@pytest.mark.parametrize("args", [
+    "--offset 0 --container auto", "--offset 0 --container", "--offset 0 --container mp4 --container mkv",
+    "--offset 0 --container mp4 --fps 25", "--offset 0 --container mp4 --fps 24 --source-profile hevc10",
+])
+def test_invalid_mp4_container_args(args):
+    with pytest.raises(ValueError):
+        cli.parse_retention_options(args)
+
+
+def test_mp4_report_must_witness_packet_size_and_label_container():
+    report = _report()
+    report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                  packet_size_status="passed")
+    text = cli.format_retention_report(report)
+    assert "Sample container: MP4 · exact rational clock" in text
+    assert "Video packet bytes: 450000 → 350000" in text and "PASS:" in text
+    # A candidate may have a smaller file but larger video-packet payload.
+    report.update(reference_packet_bytes=340000, packet_size_status="rejected",
+                  status="rejected", size_status="rejected")
+    text = cli.format_retention_report(report)
+    assert "REJECT:" in text and "video packet size" in text
+    report["packet_size_status"] = "passed"
+    with pytest.raises(ValueError):
+        cli.format_retention_report(report)
+    report.pop("candidate_packet_bytes")
+    with pytest.raises(ValueError):
+        cli.format_retention_report(report)
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_mp4_command_passes_explicit_route_and_rejects_mismatched_container(monkeypatch, matching):
+    fac, dl = _facade()
+    monkeypatch.setattr(cli, "require_retention_preview_headroom", AsyncMock())
+    report = _report()
+    if matching:
+        report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                      packet_size_status="passed")
+    runner = AsyncMock(return_value=report)
+    monkeypatch.setattr(preview, "run_av1_resolution_window", runner)
+    asyncio.run(cli.run_retention_command(object(), "--offset 16 --container mp4", None, fac))
+    assert runner.await_args.kwargs["container"] == "mp4"
+    assert ("PASS:" in fac.edit_message.await_args.args[1]) is matching
     dl.clean_download.assert_awaited_once()
     fac.async_rmtree.assert_awaited_once()

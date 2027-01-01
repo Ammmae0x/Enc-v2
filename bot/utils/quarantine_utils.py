@@ -366,7 +366,9 @@ async def _command_locked(tokens):
             valid, qid = _decode_and_validate_qid(
                 rec.get("queue_id"), rec.get("queue_id_is_tuple", False)
             )
-            if valid and qid in _bot.queue and qid not in protected_qids:
+            if valid and qid in protected_qids:
+                return "Cannot clear an active or in-flight quarantined job. Wait for it to finish."
+            if valid and qid in _bot.queue:
                 stranded_qids.append(qid)
 
         before = QueueSnapshot(batches=True) if stranded_qids else None

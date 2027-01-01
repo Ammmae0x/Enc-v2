@@ -1149,22 +1149,23 @@ def _start_mirror(db, state):
     task.add_done_callback(done)
 
 
-def rollback_mongo_mirror(db: str, expected_gen: int | None) -> None:
-    """Discard an unacknowledged mirror payload when local/DB commit rolls back."""
-    if not expected_gen or type(expected_gen) is not int:
-        return
+def rollback_mongo_mirror(db: str, expected_gen: int | None, prior_payload: str) -> int | None:
+    """Compensate a rolled-back config mutation without cancelling or recycling generations.
+
+    The in-flight Mongo write may already have committed despite a timeout.
+    Queue the previous durable payload as a new generation; the existing
+    worker serializes it after the in-flight write.
+    """
+    if type(expected_gen) is not int or expected_gen <= 0:
+        return None
     try:
         cur_loop = asyncio.get_running_loop()
     except RuntimeError:
-        return
+        return None
     state = _mirror_states.get(cur_loop, {}).get(db)
-    if state is None or state.generation != expected_gen or state.acknowledged >= expected_gen:
-        return
-    if state.task is not None and not state.task.done():
-        state.task.cancel()
-    state.payload = None
-    state.generation = state.acknowledged
-    _wake_mirror_waiters(state)
+    if state is None or state.generation != expected_gen:
+        return None
+    return schedule_mongo_mirror(prior_payload, db)
 
 
 def mongo_mirror_status(db):

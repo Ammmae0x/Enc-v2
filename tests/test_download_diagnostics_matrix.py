@@ -228,32 +228,74 @@ def test_group_failure_diagnostics_and_quarantine_error_groups():
 
 
 @pytest.mark.asyncio
-async def test_rollback_mongo_mirror_prevents_resurrection_and_preserves_newer_gen():
+async def test_rollback_mongo_mirror_compensates_without_recycling_generation(monkeypatch):
     loop = asyncio.get_running_loop()
-    state = db_utils._MirrorState(generation=5, acknowledged=3, payload={"stale": True})
-    cancelled = []
+    finished = asyncio.Event()
+    writes = []
 
     async def fake_task():
-        try:
-            await asyncio.sleep(10)
-        except asyncio.CancelledError:
-            cancelled.append(True)
-            raise
+        await finished.wait()
 
     task = asyncio.create_task(fake_task())
-    await asyncio.sleep(0)
-    state.task = task
+    state = db_utils._MirrorState(generation=5, acknowledged=3, payload={"stale": True}, task=task)
     db_utils._mirror_states.setdefault(loop, {})["test_store_rb"] = state
-    try:
-        # Mismatched older generation does not discard a newer write.
-        db_utils.rollback_mongo_mirror("test_store_rb", 4)
-        assert state.generation == 5 and state.payload == {"stale": True}
 
-        # Exact matching generation cancels task, clears payload, and restores acknowledged gen.
-        db_utils.rollback_mongo_mirror("test_store_rb", 5)
-        await asyncio.gather(task, return_exceptions=True)
-        assert cancelled == [True]
-        assert state.payload is None
-        assert state.generation == 3
+    def schedule(payload, store):
+        assert store == "test_store_rb"
+        state.generation += 1
+        state.payload = payload
+        writes.append(payload)
+        return state.generation
+
+    monkeypatch.setattr(db_utils, "schedule_mongo_mirror", schedule)
+    try:
+        assert db_utils.rollback_mongo_mirror("test_store_rb", 4, "[]") is None
+        assert state.generation == 5 and state.payload == {"stale": True}
+        assert db_utils.rollback_mongo_mirror("test_store_rb", 5, "[]") == 6
+        assert state.generation == 6 and state.acknowledged == 3
+        assert state.task is task and not task.done()
+        assert writes == ["[]"]
+        # A write already acknowledged still requires compensation.
+        state.acknowledged = 6
+        assert db_utils.rollback_mongo_mirror("test_store_rb", 6, "[1]") == 7
+        assert db_utils.rollback_mongo_mirror("test_store_rb", 5, "[2]") is None
+        assert state.generation == 7 and writes == ["[]", "[1]"]
     finally:
+        finished.set()
+        await task
         db_utils._mirror_states.get(loop, {}).pop("test_store_rb", None)
+
+
+@pytest.mark.asyncio
+async def test_rollback_mirror_orders_compensation_after_inflight_write(monkeypatch):
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), asyncio.Event()
+    writes = []
+    store = "test_config_compensation"
+
+    async def save(payload, name):
+        assert name == store
+        writes.append(payload)
+        if len(writes) == 1:
+            entered.set()
+            await release.wait()
+        return True
+
+    monkeypatch.setattr(db_utils, "database", "mock")
+    monkeypatch.setattr(db_utils, "_has_unhydrated_mongo_keys", lambda _store: [])
+    monkeypatch.setattr(db_utils, "save2db2", save)
+    first = db_utils.schedule_mongo_mirror("[1]", store)
+    task = db_utils._mirror_states[loop][store].task
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        compensation = db_utils.rollback_mongo_mirror(store, first, "[]")
+        assert compensation == first + 1
+        assert db_utils._mirror_states[loop][store].task is task
+        release.set()
+        assert await db_utils.await_mongo_mirror_ack(store, compensation, timeout=1)
+        assert writes == ["[1]", "[]"]
+        assert db_utils._mirror_states[loop][store].acknowledged == compensation
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        db_utils._mirror_states.get(loop, {}).pop(store, None)

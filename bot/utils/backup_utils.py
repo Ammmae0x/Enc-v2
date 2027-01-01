@@ -1608,7 +1608,8 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
 
     def undo():
         if bundle.get("quarantine") is not None:
-            quarantine_utils.restore_snapshot(quarantine, q_rev, store_existed=q_existed)
+            if not quarantine_utils.restore_snapshot(quarantine, q_rev, store_existed=q_existed):
+                raise RuntimeError("Could not restore quarantine snapshot")
         if bundle.get("failed_jobs") is not None and isinstance(getattr(_bot, "failed_jobs", None), list):
             _bot.failed_jobs[:] = failed_jobs
         if previous:
@@ -1620,6 +1621,11 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
             elif not file.exists() or file.read_text(encoding="utf8") != value:
                 atomic_write_text(str(file), value)
 
+    undo.mirror_before = {
+        section: files.get(Path(path))
+        for section, path in paths.items()
+        if section in ("failed_jobs", "quarantine") and bundle.get(section) is not None
+    }
     return undo
 
 
@@ -1633,6 +1639,19 @@ async def change_config_locked(section, operation, *args, **kwargs):
     """For multi-store transactions that already hold config_lock."""
     undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
     from bot.utils import db_utils
+
+    prior_payload = None
+    if db_utils.database and section in ("failed_jobs", "quarantine"):
+        prior_payload = undo.mirror_before.get(section)
+        if prior_payload is None:
+            # A missing local file is not evidence that Mongo is empty.
+            if not db_utils.is_mongo_store_active() or db_utils._has_unhydrated_mongo_keys(section):
+                raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
+            default = "[]" if section == "failed_jobs" else "{}"
+            prior_payload = await asyncio.to_thread(db_utils.read_mongo_store, section, default)
+        expected = list if section == "failed_jobs" else dict
+        if not isinstance(prior_payload, str) or not isinstance(json.loads(prior_payload), expected):
+            raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
 
     mirrors = []
     scheduled_gens: dict[str, int] = {}
@@ -1660,9 +1679,9 @@ async def change_config_locked(section, operation, *args, **kwargs):
         return result
     except BaseException:
         await asyncio.gather(writer, return_exceptions=True)
-        for store, gen in scheduled_gens.items():
-            db_utils.rollback_mongo_mirror(store, gen)
         await asyncio.to_thread(undo)
+        if prior_payload is not None and section in scheduled_gens:
+            db_utils.rollback_mongo_mirror(section, scheduled_gens[section], prior_payload)
         raise
 
 

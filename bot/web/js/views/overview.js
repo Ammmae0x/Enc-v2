@@ -73,8 +73,12 @@ function liveCard(job, previous = null) {
  }
  for (const requeue of previous || job.can_cancel === false ? [] : [false, true]) {
   const label = requeue ? "Cancel & requeue" : "Cancel job";
+  const progressLoss = job.stage === "encode" ? " Partial encode progress will be lost; encoding will start from the beginning if retried." : "";
+  const body = requeue
+   ? "The active job will move to the end of the queue." + progressLoss
+   : "The active job will be removed from the queue." + progressLoss + " Choose Cancel & requeue instead to keep the job for later.";
   actions.append(btn(label, async () => {
-   if (await confirmDialog({ title: label + "?", body: requeue ? "The active job will move to the end of the queue." : "The active job will be removed from the queue.", confirmText: label, danger: true })) {
+   if (await confirmDialog({ title: label + "?", body, confirmText: label, danger: true })) {
     await mutate("/api/encode/cancel", { id: job.id, confirm: true, requeue }, requeue ? "Job requeued" : "Job cancelled");
    }
   }, requeue ? "btn sm" : "btn sm danger"));

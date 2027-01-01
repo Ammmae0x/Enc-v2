@@ -213,11 +213,42 @@ assert.equal(action.disabled,true,"telemetry must not unlock an in-flight action
 assert.ok(walk(activeCard).some(n=>n.text==="20%"));
 finishAction({});await pending;
 assert.equal(action.disabled,false);
+// Removing an active encode is distinct from stopping and keeping it queued.
+// The dialog must explain that partial encode work will be lost in either case.
+const removeJob=walk(activeCard).find(n=>n.text==="Cancel job");
+const requeueJob=walk(activeCard).find(n=>n.text==="Cancel & requeue");
+let cancelDialog;
+env.confirmDialog=async opts=>{cancelDialog=opts;return false;};
+sent=undefined;
+await removeJob.events.click();
+assert.match(cancelDialog.body,/removed from the queue/);
+assert.match(cancelDialog.body,/encode progress will be lost/i);
+assert.match(cancelDialog.body,/Cancel & requeue/);
+assert.equal(sent,undefined,"declining destructive confirmation must not cancel");
+await requeueJob.events.click();
+assert.match(cancelDialog.body,/end of the queue/);
+assert.match(cancelDialog.body,/encode progress will be lost/i);
+assert.equal(sent,undefined);
+env.confirmDialog=async opts=>{cancelDialog=opts;return true;};
+env.mutate=async(path,body)=>{sent={path,body};};
+await requeueJob.events.click();
+assert.equal(sent.path,"/api/encode/cancel");assert.equal(sent.body.id,"active-attempt");
+assert.equal(sent.body.confirm,true);assert.equal(sent.body.requeue,true);
+await removeJob.events.click();
+assert.equal(sent.path,"/api/encode/cancel");assert.equal(sent.body.id,"active-attempt");
+assert.equal(sent.body.confirm,true);assert.equal(sent.body.requeue,false);
+
 env.draw({...overview,active_job:{...active,is_paused:true}});
 assert.notEqual(root.firstElementChild,activeCard,"actual pause changes action semantics");
 assert.equal(walk(root).find(n=>n.text==="Quarantine: 0"),quarantine);
 assert.equal(health.detaches||0,0,"active job transitions must not detach navigation");
 assert.ok(walk(root.firstElementChild).some(n=>n.text==="resume encode"));
+env.draw({...overview,active_job:{...active,stage:"download",is_paused:false}});
+env.confirmDialog=async opts=>{cancelDialog=opts;return false;};
+await walk(root.firstElementChild).find(n=>n.text==="Cancel job").events.click();
+assert.doesNotMatch(cancelDialog.body,/encode progress will be lost/i);
+assert.match(cancelDialog.body,/Cancel & requeue/);
+env.draw({...overview,active_job:{...active,is_paused:true}});
 const previousAttempt=root.firstElementChild;
 env.draw({...overview,active_job:{...active,id:"next-attempt",is_paused:true}});
 assert.notEqual(root.firstElementChild,previousAttempt,"a new attempt requires new action ownership");

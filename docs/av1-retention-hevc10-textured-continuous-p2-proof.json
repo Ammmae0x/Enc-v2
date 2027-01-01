@@ -1,0 +1,698 @@
+[
+  {
+    "status": "continuous_lab_rejected",
+    "continuous_windows": [
+      {
+        "status": "rejected",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 4.894498125,
+          "float_ssim": 0.005165708333333333,
+          "psnr_y": 3.720539291666667,
+          "psnr_cb": 7.308413125,
+          "psnr_cr": 4.182696333333333,
+          "vmaf_v1": 2.800586083333333
+        },
+        "mean_delta": {
+          "vmaf": 6.1646435,
+          "float_ssim": 0.00567728125,
+          "psnr_y": 4.109326958333333,
+          "psnr_cb": 9.62344015625,
+          "psnr_cr": 5.537625875,
+          "vmaf_v1": 3.77294715625
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "rejected",
+          "mean_delta": 3.7653161814375e-7,
+          "worst_second_delta": 0.0000023169301671291667,
+          "positive_window_indices": [
+            3
+          ],
+          "no_reference_mean_delta": 3.7653161814375e-7
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "rejected",
+        "offset_seconds": 0
+      },
+      {
+        "status": "full_sample_passed",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 5.233575958333334,
+          "float_ssim": 0.005403583333333333,
+          "psnr_y": 3.9745243333333335,
+          "psnr_cb": 10.633357833333333,
+          "psnr_cr": 5.156567875,
+          "vmaf_v1": 2.5486907083333334
+        },
+        "mean_delta": {
+          "vmaf": 6.71866525,
+          "float_ssim": 0.00600059375,
+          "psnr_y": 4.288719958333333,
+          "psnr_cb": 10.681072958333333,
+          "psnr_cr": 5.904895,
+          "vmaf_v1": 4.59955059375
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "passed",
+          "mean_delta": -3.881505277822917e-7,
+          "worst_second_delta": -4.166666666666667e-8,
+          "positive_window_indices": [],
+          "no_reference_mean_delta": -3.881505277822917e-7
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "full_sample_passed",
+        "offset_seconds": 4
+      },
+      {
+        "status": "full_sample_passed",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 5.0519830416666665,
+          "float_ssim": 0.005752416666666667,
+          "psnr_y": 4.121856958333334,
+          "psnr_cb": 10.604845958333334,
+          "psnr_cr": 5.2296585,
+          "vmaf_v1": 6.489630875
+        },
+        "mean_delta": {
+          "vmaf": 6.47947053125,
+          "float_ssim": 0.006206958333333333,
+          "psnr_y": 4.317928427083333,
+          "psnr_cb": 10.707362427083334,
+          "psnr_cr": 5.4667106875,
+          "vmaf_v1": 7.687501197916666
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "passed",
+          "mean_delta": -0.0000012138010554020834,
+          "worst_second_delta": -6.25e-7,
+          "positive_window_indices": [],
+          "no_reference_mean_delta": -0.0000012138010554020834
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "full_sample_passed",
+        "offset_seconds": 8
+      }
+    ],
+    "frames": 288,
+    "all_pts_equal": true,
+    "all_stage_pixels_equal": true,
+    "full_file_size_status": "passed",
+    "scope": "12s continuous synthetic offline proof, strict original 4s decision applied per window",
+    "sample_offset": 0,
+    "sample_seconds": 12,
+    "reference_bytes": 299228,
+    "candidate_bytes": 184563,
+    "reference_encode_seconds": 33.55524724499992,
+    "candidate_encode_seconds": 146.71778027800008,
+    "stage_bytes": 237764168,
+    "report_only": true,
+    "candidate_profile": "q30",
+    "candidate_crf": "30",
+    "metric_workers": 1,
+    "fps": 24,
+    "sample_frames": 288,
+    "reference_profile": "q26-la14",
+    "reference_crf": "26",
+    "reference_lookahead": 14,
+    "reference_filter_threads": 2,
+    "source_profile": "hevc10",
+    "reference_observed": "Railway 2027-01-01T07:53:24Z Q26 LA14 pools2 filter2 GOP96; 24fps HEVC10 synthetic video-only",
+    "source_sha256": "728406d5d4e467cc14e7aad66645aafbbd4d302e461f34b8d90cac589afd5950",
+    "lab_only_profile": "Native HEVC10 1080p24 synthetic textured C / FFV1 10-bit exact native pixel witness; offline continuous 12s, same720 P2/Q30/H4/TF0; 3x lab byte/time limits only, unchanged strict per-window decision, not production eligibility",
+    "decoded_framehash_sha256": "a72a11f6f7f34b6c6c5750475158ee409220f4c9b4ce2f91e2673254bd3d6e58",
+    "decoded_frames": 288,
+    "decoded_lowbit_counts_mod4": [
+      777892,
+      779876,
+      779649,
+      772983
+    ],
+    "candidate_params": "crf=30:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0",
+    "lab_stage_byte_cap": 503316480,
+    "lab_deadline_multiplier": 3,
+    "trial": "continuous-native-hevc10-24fps-textured-scene-c-same720-p2-q30-h4-tf0",
+    "q": 30,
+    "tf_strength": 0,
+    "requests": [
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 80976,
+        "seconds": 3.672
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 210896,
+        "seconds": 15.657
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53356,
+        "seconds": 14.364
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 183372,
+        "seconds": 11.017
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 101656,
+        "seconds": 25.218
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "reference_encode",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 386636,
+        "seconds": 33.555
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53600,
+        "seconds": 2.147
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "candidate_encode",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 350444,
+        "seconds": 146.718
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 58040,
+        "seconds": 1.566
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 344396,
+        "seconds": 58.688
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 316144,
+        "seconds": 32.303
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 352112,
+        "seconds": 58.612
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 317164,
+        "seconds": 41.97
+      }
+    ],
+    "cleanup": true
+  },
+  {
+    "status": "continuous_lab_passed",
+    "continuous_windows": [
+      {
+        "status": "full_sample_passed",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 5.575510708333334,
+          "float_ssim": 0.005471625,
+          "psnr_y": 4.02481,
+          "psnr_cb": 7.671813125,
+          "psnr_cr": 4.420326541666666,
+          "vmaf_v1": 3.898863791666667
+        },
+        "mean_delta": {
+          "vmaf": 6.85312134375,
+          "float_ssim": 0.005959885416666666,
+          "psnr_y": 4.40366715625,
+          "psnr_cb": 9.880869364583333,
+          "psnr_cr": 5.742603197916667,
+          "vmaf_v1": 4.555118760416667
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "passed",
+          "mean_delta": -2.0680171518958334e-7,
+          "worst_second_delta": 0,
+          "positive_window_indices": [],
+          "no_reference_mean_delta": -2.0680171518958334e-7
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "full_sample_passed",
+        "offset_seconds": 0
+      },
+      {
+        "status": "full_sample_passed",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 5.798311833333333,
+          "float_ssim": 0.005653416666666667,
+          "psnr_y": 4.232098708333333,
+          "psnr_cb": 10.77603925,
+          "psnr_cr": 5.428221916666667,
+          "vmaf_v1": 3.0832794166666666
+        },
+        "mean_delta": {
+          "vmaf": 7.252563489583333,
+          "float_ssim": 0.006238072916666667,
+          "psnr_y": 4.5446329895833335,
+          "psnr_cb": 10.854413572916666,
+          "psnr_cr": 6.227534302083333,
+          "vmaf_v1": 5.091583135416666
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "passed",
+          "mean_delta": -3.881505277822917e-7,
+          "worst_second_delta": -4.166666666666667e-8,
+          "positive_window_indices": [],
+          "no_reference_mean_delta": -3.881505277822917e-7
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "full_sample_passed",
+        "offset_seconds": 4
+      },
+      {
+        "status": "full_sample_passed",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 5.641105416666667,
+          "float_ssim": 0.0060595,
+          "psnr_y": 4.441932708333334,
+          "psnr_cb": 10.860798208333334,
+          "psnr_cr": 5.458774,
+          "vmaf_v1": 6.955829541666667
+        },
+        "mean_delta": {
+          "vmaf": 6.9621066875,
+          "float_ssim": 0.006476322916666667,
+          "psnr_y": 4.61815496875,
+          "psnr_cb": 10.966481833333333,
+          "psnr_cr": 5.69552428125,
+          "vmaf_v1": 8.124641416666666
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 0,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 0,
+          "weak_frame_examples": []
+        },
+        "five_metric_status": "full_sample_passed",
+        "banding": {
+          "status": "passed",
+          "mean_delta": -0.0000012138010554020834,
+          "worst_second_delta": -6.25e-7,
+          "positive_window_indices": [],
+          "no_reference_mean_delta": -0.0000012138010554020834
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1280,
+          720
+        ],
+        "size_status": "passed",
+        "quality_status": "full_sample_passed",
+        "offset_seconds": 8
+      }
+    ],
+    "frames": 288,
+    "all_pts_equal": true,
+    "all_stage_pixels_equal": true,
+    "full_file_size_status": "passed",
+    "scope": "12s continuous synthetic offline proof, strict original 4s decision applied per window",
+    "sample_offset": 0,
+    "sample_seconds": 12,
+    "reference_bytes": 299228,
+    "candidate_bytes": 204196,
+    "reference_encode_seconds": 47.317892062000055,
+    "candidate_encode_seconds": 212.97595172699994,
+    "stage_bytes": 237764168,
+    "report_only": true,
+    "candidate_profile": "q28",
+    "candidate_crf": "28",
+    "metric_workers": 1,
+    "fps": 24,
+    "sample_frames": 288,
+    "reference_profile": "q26-la14",
+    "reference_crf": "26",
+    "reference_lookahead": 14,
+    "reference_filter_threads": 2,
+    "source_profile": "hevc10",
+    "reference_observed": "Railway 2027-01-01T07:53:24Z Q26 LA14 pools2 filter2 GOP96; 24fps HEVC10 synthetic video-only",
+    "source_sha256": "c80d8c5f8fa6c110c3709f7ce123993c3f6f5afbff577e5b9831cc9330036f4f",
+    "lab_only_profile": "Native HEVC10 1080p24 synthetic textured C / FFV1 10-bit exact native pixel witness; offline continuous 12s, same720 P2/Q28/H4/TF0; 3x lab byte/time limits only, unchanged strict per-window decision, not production eligibility",
+    "decoded_framehash_sha256": "a72a11f6f7f34b6c6c5750475158ee409220f4c9b4ce2f91e2673254bd3d6e58",
+    "decoded_frames": 288,
+    "decoded_lowbit_counts_mod4": [
+      777892,
+      779876,
+      779649,
+      772983
+    ],
+    "candidate_params": "crf=28:lp=1:lookahead=8:hierarchical-levels=4:tune=1:qp-scale-compress-strength=3:luminance-qp-bias=10:tf-strength=0",
+    "lab_stage_byte_cap": 503316480,
+    "lab_deadline_multiplier": 3,
+    "trial": "continuous-native-hevc10-24fps-textured-scene-c-same720-p2-q28-h4-tf0",
+    "q": 28,
+    "tf_strength": 0,
+    "requests": [
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 81400,
+        "seconds": 4.83
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 210740,
+        "seconds": 20.911
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53960,
+        "seconds": 23.314
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 183456,
+        "seconds": 14.21
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "stage_or_probe",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 101584,
+        "seconds": 30.532
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "reference_encode",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 386556,
+        "seconds": 47.318
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 53400,
+        "seconds": 1.622
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "candidate_encode",
+        "threads": "2",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 348964,
+        "seconds": 212.976
+      },
+      {
+        "tool": "ffprobe",
+        "role": "stage_or_probe",
+        "threads": "1",
+        "floor_mib_requested": 320,
+        "max_rss_kib": 57792,
+        "seconds": 1.736
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 334408,
+        "seconds": 66.854
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 321468,
+        "seconds": 38.158
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 348508,
+        "seconds": 78.439
+      },
+      {
+        "tool": "ffmpeg",
+        "role": "metric",
+        "threads": "1",
+        "floor_mib_requested": 768,
+        "max_rss_kib": 329260,
+        "seconds": 43.9
+      }
+    ],
+    "cleanup": true
+  }
+]

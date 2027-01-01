@@ -379,27 +379,36 @@ def read_n_to_last_line(filename, n=1):
     return last_line
 
 
+_LOG_TAIL_MAX_BYTES = 256 * 1024
+
+
 def read_last_n_lines(filename: str, n: int = 20) -> str:
-    """Return the last `n` lines of a text file in chronological order cleanly."""
+    """Return recent log lines; bound malformed or exceptionally long tails."""
     if n <= 0 or not os.path.isfile(filename):
         return ""
-    lines = []
     block_size = 8192
     with open(filename, "rb") as f:
         f.seek(0, os.SEEK_END)
-        file_size = f.tell()
-        if file_size == 0:
+        pos = f.tell()
+        if pos == 0:
             return ""
-        pos = file_size
-        buf = b""
-        while pos > 0 and buf.count(b"\n") <= n:
-            read_size = min(block_size, pos)
+        remaining = _LOG_TAIL_MAX_BYTES
+        newline_count = 0
+        chunks = []
+        while pos > 0 and newline_count <= n and remaining:
+            read_size = min(block_size, pos, remaining)
             pos -= read_size
             f.seek(pos)
-            buf = f.read(read_size) + buf
-        text = buf.decode("utf-8", errors="replace")
-        raw_lines = text.splitlines()
-        lines = raw_lines[-n:] if n < len(raw_lines) else raw_lines
+            chunk = f.read(read_size)
+            chunks.append(chunk)
+            newline_count += chunk.count(b"\n")
+            remaining -= read_size
+        raw_lines = b"".join(reversed(chunks)).decode("utf-8", errors="replace").splitlines()
+        lines = raw_lines[-n:]
+        # If the requested lines do not fit, the first visible line may
+        # be only a suffix. Never silently suggest that this is the full tail.
+        if pos > 0 and remaining == 0 and len(raw_lines) <= n:
+            lines.insert(0, "[Earlier log text omitted: tail byte limit. Use /logs for the full file.]")
     return "\n".join(lines) + ("\n" if lines else "")
 
 

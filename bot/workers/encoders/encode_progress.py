@@ -120,6 +120,11 @@ class FFmpegProgressState:
         size, seconds = self._size_packet_bytes, self._size_packet_seconds
         self._size_packet_bytes = self._size_packet_seconds = None
         if size is None or size <= 0 or seconds is None:
+            # A complete report without a matched byte/clock pair cannot
+            # support an estimate. Keep the prior baseline for recovery and
+            # the last displayed media clock, but do not publish stale
+            # size projections as if the incomplete report were measured.
+            self._size_anchor = None
             return
         sample = (size, seconds)
         previous = self._size_baseline

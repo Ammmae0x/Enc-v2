@@ -148,6 +148,7 @@ from .transcode_prep import (
     telegram_media_dc,
 )
 from .transcode_retry import (
+    FailedRecordPersistenceError,
     _deserialize_failed_job_record,
     _job_failure_scopes,
     _prepare_retry_state,
@@ -588,7 +589,7 @@ async def thing():
             await asyncio.sleep(5)
             return
 
-        if isinstance(_exc, DeliverySettlementError):
+        if isinstance(_exc, (DeliverySettlementError, FailedRecordPersistenceError)):
             LOGS.warning("[thing] %s", _exc)
             ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
             return
@@ -712,6 +713,9 @@ async def thing():
                         await retire_job(ctx)
                     if _e_id:
                         e_cancel().pop(_e_id, None)
+                except FailedRecordPersistenceError:
+                    ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+                    return
                 except Exception:
                     pass
                 if ctx.msg_t:

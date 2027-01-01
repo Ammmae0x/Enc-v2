@@ -211,6 +211,7 @@ def patch_transcode_pipeline(status_msg=None, upload_msg=None):
          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)), \
          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=upload_stage), \
          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock), \
+         patch("bot.workers.auto.transcode.atomic_write_text", return_value=None), \
          patch("bot.workers.auto.transcode.s_remove"), \
          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"), \
          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock), \

@@ -284,7 +284,11 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def persist_failed_jobs(*, path: str | None = None) -> None:
+class FailedRecordPersistenceError(RuntimeError):
+    """A terminal job must remain queued until its failure receipt is durable."""
+
+
+def persist_failed_jobs(*, path: str | None = None) -> bool:
     """Persist `_bot.failed_jobs` atomically to disk and mirror to MongoDB `filterdb['failed_jobs']`."""
     from . import transcode as facade
 
@@ -299,11 +303,13 @@ def persist_failed_jobs(*, path: str | None = None) -> None:
             if isinstance(item, dict)
         ]
         serialized = facade.json.dumps(payload, ensure_ascii=False)
-        facade.atomic_write_text(target_path, serialized + "\n")
+        if facade.atomic_write_text(target_path, serialized + "\n") is False:
+            return False
         if path is None or target_path == facade.FAILED_JOBS_FILE:
             facade.schedule_mongo_mirror(serialized, "failed_jobs")
+        return True
     except Exception as exc:
-        facade.LOGS.debug(f"[failed_jobs] Persist failed (non-fatal): {exc}")
+        facade.LOGS.warning("[failed_jobs] Persistence failed (%s)", type(exc).__name__)
         return False
 
 
@@ -373,10 +379,21 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
             **kwargs,
             _callbacks=callbacks,
         ))
+        def pause_acquisition(exc):
+            # Preserve an existing administrator pause and its notification.
+            if not facade.entime.ind_pause:
+                facade.entime.pause_indefinitely()
+            facade.LOGS.error("[failed_jobs] %s; queue acquisition paused", exc)
+
         try:
             result = await asyncio.shield(task)
         except asyncio.CancelledError:
-            await asyncio.gather(task, return_exceptions=True)
+            settled = (await asyncio.gather(task, return_exceptions=True))[0]
+            if isinstance(settled, FailedRecordPersistenceError):
+                pause_acquisition(settled)
+            raise
+        except FailedRecordPersistenceError as exc:
+            pause_acquisition(exc)
             raise
         finally:
             for data, db in mirrors:
@@ -437,8 +454,14 @@ def _record_failed_job(
         failed_list = []
         facade._bot.failed_jobs = failed_list
 
-    # Replace existing entry for same queue_id cleanly
-    failed_list[:] = [item for item in failed_list if item.get("queue_id") != queue_id]
+    # Never evict an older recoverable job merely to retire a new one.
+    previous = list(failed_list)
+    remaining = [item for item in failed_list if item.get("queue_id") != queue_id]
+    if len(remaining) >= facade._MAX_FAILED_JOBS:
+        raise FailedRecordPersistenceError(
+            "Failed-record capacity reached; queue and existing receipts retained"
+        )
+    failed_list[:] = remaining
 
     snapshot = None
     if isinstance(job_val, (list, tuple)) and len(job_val) >= 3:
@@ -516,13 +539,20 @@ def _record_failed_job(
             notice = retry_notice(failure_record, notices, can_retry=False) if held else retry_notice(failure_record, notices)
             track_background_task(notice, name="owner_retry_notice")
 
+    try:
+        persisted = facade.persist_failed_jobs()
+    except Exception as exc:
+        failed_list[:] = previous
+        raise FailedRecordPersistenceError(
+            "Failed-record write unavailable; queue retained"
+        ) from exc
+    if persisted is False:
+        failed_list[:] = previous
+        raise FailedRecordPersistenceError("Failed-record write unavailable; queue retained")
     if _callbacks is None:
         notify()
     else:
         _callbacks.append(notify)
-    if len(failed_list) > facade._MAX_FAILED_JOBS:
-        del failed_list[: len(failed_list) - facade._MAX_FAILED_JOBS]
-    facade.persist_failed_jobs()
     return item
 
 

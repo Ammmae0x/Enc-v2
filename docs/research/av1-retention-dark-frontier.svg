@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="690" viewBox="0 0 1200 690" role="img" aria-label="Low-light AV1 retention, two controlled fixtures, five paired encode trials">
+<rect width="1200" height="690" fill="#0b1220"/>
+<rect x="24" y="24" width="1152" height="642" rx="18" fill="#101c2c" stroke="#26384b"/>
+<g font-family="Inter,Segoe UI,Arial,sans-serif">
+<text x="55" y="70" font-size="31" font-weight="700" fill="#f4f7fb">Low-light AV1 retention frontier</text>
+<text x="55" y="103" font-size="17" fill="#a5b9cd">Two synthetic 1080p30 fixtures · 120 aligned frames per trial · original-display metrics</text>
+<text x="55" y="135" font-size="16" fill="#cad8e7">Reference: x265 Q28 720p · Candidate: SVT-AV1 P4 900p</text>
+<text x="55" y="181" font-size="15" font-weight="700" fill="#98afc6">FIXTURE / RECIPE</text>
+<text x="385" y="181" font-size="15" font-weight="700" fill="#98afc6">VIDEO BYTES SAVED (%)</text>
+<text x="740" y="181" font-size="15" font-weight="700" fill="#98afc6">VMAF Δ v0 / v1</text>
+<text x="1000" y="181" font-size="15" font-weight="700" fill="#98afc6">STRICT GATE</text>
+<rect x="44" y="196" width="1110" height="62" rx="8" fill="#152638"/>
+<text x="55" y="222" font-size="18" font-weight="600" fill="#edf4fc">A · P4 Q43.75 standard TF</text>
+<text x="55" y="244" font-size="13" fill="#9bb1c7">24,752 → 13,034 B</text>
+<rect x="385" y="208" width="264" height="18" rx="5" fill="#24364a"/>
+<rect x="385" y="208" width="249.96" height="18" rx="5" fill="#fb7185"/>
+<text x="665" y="223" font-size="18" fill="#fb7185" font-weight="700">47.3%</text>
+<text x="740" y="223" font-size="18" font-weight="600" fill="#e1eaf4">-0.34 / +0.35</text>
+<text x="1000" y="222" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<text x="1000" y="244" font-size="13" fill="#9bb1c7">1 weak, 8 neg.</text>
+<rect x="44" y="272" width="1110" height="62" rx="8" fill="#101c2c"/>
+<text x="55" y="298" font-size="18" font-weight="600" fill="#edf4fc">A · P4 Q40 TF0</text>
+<text x="55" y="320" font-size="13" fill="#9bb1c7">24,752 → 15,401 B</text>
+<rect x="385" y="284" width="264" height="18" rx="5" fill="#24364a"/>
+<rect x="385" y="284" width="199.47" height="18" rx="5" fill="#fb7185"/>
+<text x="665" y="299" font-size="18" fill="#fb7185" font-weight="700">37.8%</text>
+<text x="740" y="299" font-size="18" font-weight="600" fill="#e1eaf4">-0.36 / +0.74</text>
+<text x="1000" y="298" font-size="18" font-weight="700" fill="#fb7185">REJECT</text>
+<text x="1000" y="320" font-size="13" fill="#9bb1c7">0 weak, 4 neg.</text>
+<rect x="44" y="348" width="1110" height="62" rx="8" fill="#152638"/>
+<text x="55" y="374" font-size="18" font-weight="600" fill="#edf4fc">A · P4 Q40 standard TF</text>
+<text x="55" y="396" font-size="13" fill="#9bb1c7">24,752 → 15,747 B</text>
+<rect x="385" y="360" width="264" height="18" rx="5" fill="#24364a"/>
+<rect x="385" y="360" width="192.09" height="18" rx="5" fill="#38d6a3"/>
+<text x="665" y="375" font-size="18" fill="#38d6a3" font-weight="700">36.4%</text>
+<text x="740" y="375" font-size="18" font-weight="600" fill="#e1eaf4">+0.92 / +1.78</text>
+<text x="1000" y="374" font-size="18" font-weight="700" fill="#38d6a3">PASS</text>
+<text x="1000" y="396" font-size="13" fill="#9bb1c7">0 weak, 0 neg.</text>
+<rect x="44" y="424" width="1110" height="62" rx="8" fill="#101c2c"/>
+<text x="55" y="450" font-size="18" font-weight="600" fill="#edf4fc">B · P4 Q40 standard TF</text>
+<text x="55" y="472" font-size="13" fill="#9bb1c7">24,156 → 21,488 B</text>
+<rect x="385" y="436" width="264" height="18" rx="5" fill="#24364a"/>
+<rect x="385" y="436" width="58.32" height="18" rx="5" fill="#38d6a3"/>
+<text x="665" y="451" font-size="18" fill="#38d6a3" font-weight="700">11.0%</text>
+<text x="740" y="451" font-size="18" font-weight="600" fill="#e1eaf4">+17.98 / +17.11</text>
+<text x="1000" y="450" font-size="18" font-weight="700" fill="#38d6a3">PASS</text>
+<text x="1000" y="472" font-size="13" fill="#9bb1c7">0 weak, 0 neg.</text>
+<rect x="44" y="500" width="1110" height="62" rx="8" fill="#152638"/>
+<text x="55" y="526" font-size="18" font-weight="600" fill="#edf4fc">B · P4 Q39.5 standard TF</text>
+<text x="55" y="548" font-size="13" fill="#9bb1c7">24,156 → 23,067 B</text>
+<rect x="385" y="512" width="264" height="18" rx="5" fill="#24364a"/>
+<rect x="385" y="512" width="23.80" height="18" rx="5" fill="#38d6a3"/>
+<text x="665" y="527" font-size="18" fill="#38d6a3" font-weight="700">4.5%</text>
+<text x="740" y="527" font-size="18" font-weight="600" fill="#e1eaf4">+18.12 / +17.70</text>
+<text x="1000" y="526" font-size="18" font-weight="700" fill="#38d6a3">PASS</text>
+<text x="1000" y="548" font-size="13" fill="#9bb1c7">0 weak, 0 neg.</text>
+<path d="M55 592 H1145" stroke="#31465b"/>
+<text x="55" y="619" font-size="17" font-weight="700" fill="#38d6a3">Q40 standard TF passes both fixtures. Q43.75 and TF0 fail fixture A.</text>
+<text x="55" y="644" font-size="14" fill="#9bb1c7">Weak = model/frame loss &gt;2 VMAF. Neg. = regressing metric-windows. Report only; not a Railway or full-video guarantee.</text>
+</g></svg>

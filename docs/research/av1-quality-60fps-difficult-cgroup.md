@@ -14,7 +14,7 @@
 
 ## Six-Source Synthetic Quality Matrix
 
-All sources are lawful, deterministic 4-second synthetic clips (not natural footage or production video claims). Exact raw metrics, stream probes, SHA-256 digests, and per-child `os.wait4` RSS/CPU timings are stored in [av1-quality-60fps-difficult-cgroup.json](av1-quality-60fps-difficult-cgroup.json).
+All sources are lawful, deterministic 4-second synthetic clips (not natural footage or production video claims). Recorded summary gate metrics, source stream probes, SHA-256 digests, and per-child `os.wait4` RSS/CPU timings are stored in [av1-quality-60fps-difficult-cgroup.json](av1-quality-60fps-difficult-cgroup.json).
 
 | Source | CRF | File Δ | Video Pkt Δ | Mean VMAF V0 / V1 | Weak V0/V1 | Neg 1s windows | Worst 1s FR CAMBI Δ | Color OK | Strict verdict |
 |---|---:|---:|---:|---:|---:|---|---|---|---:|
@@ -34,6 +34,8 @@ All sources are lawful, deterministic 4-second synthetic clips (not natural foot
 | `hdr10_true10bit_tagged` | 38.5 | −51.05% | −49.88% | +2.881 / +2.521 | 0/0 | all 0 | 0.000000 | yes | **PASS sample** |
 
 \*All three true-10-bit HEVC synthetic sources passed decoded low-2-bit residue checks across `(0, 1, 2, 3)`. On `dark_gradient` and `film_grain`, FFmpeg's MP4 muxer omitted `color_transfer`/`color_primaries` when `setparams` was absent, which the continuity check correctly caught fail-closed; **both sources also independently failed strict pixel-quality gates** (`vmaf`/`vmaf_v1` weak frames and/or negative 1s windows and FR CAMBI). An initial untagged HDR10 run also passed all quality/CAMBI checks but failed closed on `color_continuity_ok=false`; adding explicit `setparams=range=tv:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc` produced the fully tagged `hdr10_true10bit_tagged` row above (`tv / bt2020nc / smpte2084 / bt2020` verified end-to-end).
+
+**HDR qualification boundary:** the tagged HDR10 `Q38.5` result is a numerical pass of this offline code-value metric matrix, not perceptual HDR validation. The two standard VMAF model scores were not independently calibrated or validated for this PQ/BT.2020 fixture. Matching color declarations and 10-bit residue do not by themselves prove HDR display fidelity or preserved mastering/content-light metadata. It remains outside the current production Q38.5 admission scope; require a suitable HDR-specific display/metric comparison, verified metadata and independent natural HDR holdouts before any expansion. The JSON records reported aggregates and gate outcomes, not raw per-frame metrics for independent recalculation.
 
 - **2 PASS / 12 REJECT** across the 14 evaluated cells.
 - Like `#1219`, `Q38.5` eliminated borderline `Q40` failures on `low_bitrate` (`1080p25` H.264) and `hdr10_true10bit_tagged` (`1080p24` HDR10), though `low_bitrate` Q38.5 shrunk its file/payload margin to only `−0.98%` / `−0.29%`.

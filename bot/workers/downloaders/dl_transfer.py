@@ -83,6 +83,9 @@ async def download2(
             should_cascade = False
             completed = False
             stage_cleaned = False
+            from bot.utils.queue_utils import protect_temp_path
+
+            release_paths = protect_temp_path(my_stage, f"{my_stage}.temp", my_ready)
             try:
                 res = None
                 dl_t0 = facade.time.monotonic()
@@ -220,6 +223,7 @@ async def download2(
                 await facade.logger(exc)
                 return None
             finally:
+                release_paths()
                 facade.finish_transfer("prefetch", dashboard_slot, keep_complete=completed)
                 if target_qid is not None:
                     tracked_task = facade.prefetch_manager.in_flight.get(target_qid)

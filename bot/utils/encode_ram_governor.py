@@ -34,6 +34,7 @@ class Sample:
     file: int
     some: float
     full: float
+    psi_known: bool = True
 
     @property
     def pressure(self):
@@ -51,7 +52,8 @@ class Sample:
     @property
     def low(self):
         return (
-            self.available >= _MIN_ACTIVE_HEADROOM
+            self.psi_known
+            and self.available >= _MIN_ACTIVE_HEADROOM
             and self.used < 68
             and self.non_reclaimable < 52
             and self.some < 1.5
@@ -59,46 +61,78 @@ class Sample:
         )
 
 
+def _base_sample(mem, some, full, *, psi_known):
+    limit = mem.get("effective_limit_bytes") or mem["limit_bytes"]
+    pct = mem["pct"]
+    # Tmpfs/shared memory is charged to file, but is not ordinary
+    # reclaimable disk cache. Count it alongside anonymous allocations.
+    stats = mem["stat"]
+    anon = stats["anon"]
+    shmem = stats.get("shmem", 0)
+    if not all(math.isfinite(v) and v >= 0 for v in (anon, shmem)):
+        return None
+    sample = Sample(
+        min(limit, mem["available_bytes"]),
+        max(pct, mem.get("pressure_pct", pct)),
+        100 * (anon + shmem) / limit,
+        stats["file"],
+        some,
+        full,
+        psi_known=psi_known,
+    )
+    if limit > 0 and all(
+        math.isfinite(v) and v >= 0
+        for v in (
+            sample.available,
+            sample.used,
+            sample.non_reclaimable,
+            sample.file,
+            sample.some,
+            sample.full,
+        )
+    ):
+        return sample
+    return None
+
+
+def _valid_explicit_cgroup_v2(mem):
+    return (
+        isinstance(mem, dict)
+        and mem.get("source") == "cgroup_v2"
+        and bool(mem.get("explicit_limit"))
+        and bool(mem.get("stat_complete", True))
+    )
+
+
 def normalize(mem):
     try:
-        if (
-            mem.get("source") != "cgroup_v2"
-            or not mem.get("explicit_limit")
-            or not mem.get("stat_complete", True)
-        ):
+        if not _valid_explicit_cgroup_v2(mem):
             return None
-        limit = mem.get("effective_limit_bytes") or mem["limit_bytes"]
-        pct = mem["pct"]
-        # Tmpfs/shared memory is charged to file, but is not ordinary
-        # reclaimable disk cache. Count it alongside anonymous allocations.
-        stats = mem["stat"]
-        anon = stats["anon"]
-        shmem = stats.get("shmem", 0)
-        if not all(math.isfinite(v) and v >= 0 for v in (anon, shmem)):
-            return None
-        sample = Sample(
-            min(limit, mem["available_bytes"]),
-            max(pct, mem.get("pressure_pct", pct)),
-            100 * (anon + shmem) / limit,
-            stats["file"],
+        return _base_sample(
+            mem,
             mem["psi"]["some"]["avg10"],
             mem["psi"]["full"]["avg10"],
+            psi_known=True,
         )
-        if limit > 0 and all(
-            math.isfinite(v) and v >= 0
-            for v in (
-                sample.available,
-                sample.used,
-                sample.non_reclaimable,
-                sample.file,
-                sample.some,
-                sample.full,
-            )
-        ):
-            return sample
     except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
         pass
     return None
+
+
+def pressure_sample(mem):
+    """Return a pressure-only sample when explicit cgroup v2 telemetry lacks PSI.
+
+    Never enables LOW_USAGE, BOOST, or /dev/shm staging (those still require normalize()).
+    """
+    sample = normalize(mem)
+    if sample is not None:
+        return sample
+    try:
+        if not _valid_explicit_cgroup_v2(mem) or mem.get("psi") is not None:
+            return None
+        return _base_sample(mem, 0.0, 0.0, psi_known=False)
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,7 +441,7 @@ class EncodeRamGovernor:
 
     async def tick(self, mem):
         global _last_reclaim
-        sample = normalize(mem)
+        sample = pressure_sample(mem)
         previous = self.state
         self.transition(sample)
         self.metrics.update(

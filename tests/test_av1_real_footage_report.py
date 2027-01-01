@@ -91,6 +91,15 @@ def test_real_footage_strict_gates_and_sdr_hdr_separation():
         )
         assert trial["verdict"] == ("PASS" if expected_pass else "REJECT")
 
+    passing = [t for t in tune if t["verdict"] == "PASS"]
+    equal_geometry = [
+        t for t in passing
+        if t["out_shape"] == [t["ref"]["profile"]["width"], t["ref"]["profile"]["height"]]
+    ]
+    assert len(passing) == 3
+    assert len(equal_geometry) == 2
+    assert {t["clip"] for t in equal_geometry} == {"sintel_true10_24"}
+
     # HDR10 must never carry SDR VMAF metrics as perceptual proof
     for trial in hdr:
         assert trial["hdr_mode"] is True
@@ -111,6 +120,19 @@ def test_continuous_10m_endurance_and_durability_bounds():
     for cand in tos10m["candidates"]:
         assert cand["packet_count"] == 14400
         gate = cand["gate"]
+        assert cand["pts_exact_count"] is True and ref10["pts_exact_count"] is True
+        assert cand["pts_sorted_sha"] == ref10["pts_sorted_sha"]
+        assert gate["scored_frames"] == 1200
+        assert gate["subsample"] == 12 and gate["window_count"] == 600
+        quality_ok = (
+            gate["weak_frames_v0"] == 0
+            and gate["weak_frames_v1"] == 0
+            and not any(gate["negative_windows"].values())
+            and gate["banding_ok"] is True
+            and gate["cambi_mean_delta"] <= 0
+            and gate["cambi_worst_window_delta"] <= 0
+        )
+        assert gate["quality_ok"] is quality_ok
         file_ok = cand["file_bytes"] <= ref10["file_bytes"]
         pkt_ok = cand["video_packet_bytes"] <= ref10["video_packet_bytes"]
         expected = (
@@ -130,6 +152,10 @@ def test_continuous_10m_endurance_and_durability_bounds():
     for name, sc in end["scenarios"].items():
         assert 0 < sc["cgroup_peak_current_b"] < end["limit_bytes"], name
         assert sc["oom"] == 0 and sc["oom_kill"] == 0, name
+    x265 = end["scenarios"]["x265_720p_120s_tos"]
+    svt = end["scenarios"]["svtav1_p4_900p_20s_bbb"]
+    assert x265["cgroup_peak_current_b"] - x265["ffmpeg_peak_rss_b"] == 79_110_144
+    assert svt["cgroup_peak_current_b"] - svt["ffmpeg_peak_rss_b"] == 62_742_528
     assert end["scenarios"]["pressure_defer_before_1237"]["detail"]["gov_state"] == "MODERATE"
     assert end["scenarios"]["pressure_defer_after_1237"]["detail"]["gov_state"] == "PRESSURE"
     assert end["scenarios"]["pressure_defer_after_1237"]["detail"]["prefetch_paused_hook_engaged"] is True

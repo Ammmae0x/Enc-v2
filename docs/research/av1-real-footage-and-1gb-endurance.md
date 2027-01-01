@@ -11,13 +11,18 @@
     - `sintel_true10_24` (native 10-bit CGI master): `p4_900_q48_vb2` (`-4.01%` file, `-3.10%` pkt, `v0=+3.596`, `v1=+5.517`, `cambi=-0.0217`, `3.07×`, `176.5 MiB` RSS) and `p4_900_q49_vb2` (`-9.05%` file, `-8.22%` pkt, `v0=+3.272`, `v1=+5.133`, `cambi=-0.0205`, `3.51×`, `177.0 MiB` RSS). At `CRF 50`, 2 weak frames triggered rejection.
   - **SDR Independent Holdout split (never tuned on)**: **0 PASS / 13 REJECT** across 5 unseen clips (`bbb_holdout_60`, `park_joy_holdout_50`, `pedestrian_lowbitrate_25`, `sunflower_holdout_25`, `tos_vfx_holdout_24`), proving that passing parameters do **not** generalize into a universal preset.
   - **HDR10 Separate Track**: **0 PASS / 4 REJECT** on `jellyfin_hdr10_60` (true 10-bit BT.2020/PQ animated kaleidoscope, CC-BY-SA — **not** natural footage). SDR VMAF is excluded from HDR perceptual claims; only code-value XPSNR, SSIM/PSNR, and FR CAMBI are reported.
-  - **Continuous 10-minute trial (`tears_of_steel_1080p.webm`, 600s, 14,400 frames, `n_subsample=12` = 1,200 scored frames / 600 1s windows)**: **0 PASS / 2 REJECT**. Both `svt_p6_900p_q41_vb2_lp2` (`-12.37%` file / `-12.31%` pkt, `v0=+1.927`, `v1=+1.940`, `cambi_mean=-0.0166`, `0.95×` speed) and `svt_p4_900p_q41_vb2_lp2` (`-10.55%` file / `-10.47%` pkt, `v0=+2.355`, `v1=+2.247`, `cambi_mean=-0.0173`, `2.01×` speed) looked strong on averages yet failed tail gates decisively (`72/41` and `43/21` weak frames; `92` and `62` negative VMAF windows; `7` and `6` positive CAMBI windows) and reached **`1,012.0 MiB` (`P6`) / `922.7 MiB` (`P4`)** standalone RSS with `lp=2` (unsafe inside a 1 GB container).
+  - **Continuous 10-minute trial (`tears_of_steel_1080p.webm`, 600s, 14,400 frames, `n_subsample=12` = 1,200 scored frames / 600 1s windows)**: **0 PASS / 2 REJECT**. Both `svt_p6_900p_q41_vb2_lp2` (`-12.37%` file / `-12.31%` pkt, `v0=+1.927`, `v1=+1.940`, `cambi_mean=-0.0166`, `0.95×` reference wall time) and `svt_p4_900p_q41_vb2_lp2` (`-10.55%` file / `-10.47%` pkt, `v0=+2.355`, `v1=+2.247`, `cambi_mean=-0.0173`, `2.01×` reference wall time) looked strong on averages yet failed tail gates decisively (`72/41` and `43/21` weak frames; `92` and `62` negative VMAF windows; `7` and `6` positive CAMBI windows) and reached **`1,012.0 MiB` (`P6`) / `922.7 MiB` (`P4`)** standalone RSS with `lp=2` (unsafe inside a 1 GB container).
 - **Full-stack 1 GB / 2 vCPU cgroup v2 endurance (`1,000,000,000 B`, 0 swap, MongoDB 7 outside cgroup, aiohttp/SSE + prefetch I/O)**:
-  - Zero OOM/OOM-kill events across all scenarios. Peak co-resident cgroup RAM was **`545.4 MB`** (`54.5%`) for SVT-AV1 P4 900p and **`543.4 MB`** (`54.3%`) for 120s `x265` 720p (`~103 MB` above FFmpeg-only RSS).
+  - Zero OOM/OOM-kill events across all scenarios. Peak co-resident cgroup RAM was **`545.4 MB`** (`54.5%`) for SVT-AV1 P4 900p and **`543.4 MB`** (`54.3%`) for 120s `x265` 720p (observed cgroup-peak minus child-peak differences: 62.7 MB and 79.1 MB respectively; not simultaneous measurements or a fixed overhead).
   - Uncovered a real bug when `/sys/fs/cgroup/memory.pressure` is absent (`psi: null`): fixed in **PR #1237** (`fix/no-psi-cgroup-pressure-defer`) and verified inside the same 1 GB Docker cgroup v2 container.
 - **P1 queue durability failure-injection (real MongoDB 7 + SQLite WAL + spawned crash/restart)**:
   - `360` mixed lifecycle cycles passed with `0` lost jobs, `0` duplicate deliveries, `0` lock-order violations, `0` orphaned chunks, and `unsettled_pending=False`.
   - Uncovered a quarantine vs failed-store split-brain bug on `FailedRecordPersistenceError`: fixed in **PR #1235** (`fix/quarantine-rollback-on-failed-persist`).
+
+
+> **Review boundary:** The three passing tune evaluations represent only two source clips; the two equal-geometry successes are different CRFs on the *same* Sintel source (1024×436). The other pass, Tears of Steel, encodes 14.3% fewer pixels than its x265 reference. It is a useful sample-specific numeric result, not equal-resolution compression evidence, and cannot justify an automatic preset or wider retention eligibility. The per-trial JSON retains commands, byte counts, summarized gates, and selected weak-frame examples, not all per-frame score arrays. The 600s trial scores 1,200 of 14,400 frames; rejection is meaningful, but a numeric pass would not certify unscored frames. All displayed elapsed-time ratios are candidate wall time divided by reference wall time (lower is faster).
+
+> **Reviewer production-reference cross-check (2027-01-01 17:26:47 UTC):** The active Railway encoder log was independently inspected for non-sensitive flags only. It confirms `libx265`, `fast`, CRF 26, pools=2, frame-threads=1, rc-lookahead=14, 720p height cap, `hqdn3d=1.2:1.2:4:4`, and `yuv420p10le`. That matches the short paired reference's relevant video settings; the continuous lab reference intentionally uses pools=4 as disclosed below. No owner source footage, names, links or credentials were collected; the original lab runs did not receive owner live logs. These are reference settings, not a live AV1 validation.
 
 ## Pinned Binaries & Environment
 
@@ -116,7 +121,7 @@ Key takeaways from the continuous 600s trial:
 1. **Averages hide catastrophic tails**: Both candidates achieved `-10.5%` to `-12.4%` smaller files and packet bytes, exact sorted PTS cadence, positive mean VMAF (`+1.93` to `+2.36`), positive mean VMAF-v1 (`+1.94` to `+2.25`), and negative mean CAMBI (`-0.0166` to `-0.0173`), yet continuous 1s-window checks caught worst frames down to `-6.79` (`P6`, frame `12240`) and `-5.79` (`P4`, frame `9960`), worst 1s VMAF windows of `-4.25` (`P6`) and `-2.63` (`P4`), and `147–214` negative PSNR-Y windows.
 2. **Selected clips do not predict full-movie stability**: `p4_900_q41_vb2` passed on the 4s `tos_dark_24` clip (`-3.80%`, `0/0` weak), yet failed over 10 continuous minutes of the same film.
 3. **`P4` materially improves tails over `P6`** (`weak_v0 72→43`, `weak_v1 41→21`, `neg_v0 92→62`, `cambi_worst +0.0675→+0.0389`) at `+1.8%` size and `2.12×` runtime, yet still fails strict gating.
-4. **`lp=2` exceeds Railway's 1 GB budget**: Even standalone FFmpeg/SVT-AV1 peaked at `1,012.0 MiB` (`P6`) and `922.7 MiB` (`P4`) before adding `~103 MB` co-resident bot overhead.
+4. **These continuous `lp=2` trials are unsafe for the Railway 1 GB budget**: Even standalone FFmpeg/SVT-AV1 peaked at `1,012.0 MiB` (`P6`) and `922.7 MiB` (`P4`) before adding any bot work; the P4 peak alone leaves only about 32.5 MB under a decimal 1 GB limit. This is unsafe to promote on this workload, not a universal LP2 limit.
 
 > **Probe-order disclosure**: The running `run_10min_tos.py` used `ffprobe -show_entries packet=size,pts -of csv=p=0`, which emits fields in `pts,size` declaration order. All three completed MP4s were preserved via hardlinks and re-probed with `-of json` and sorted presentation PTS (`research_av1_real_footage_10m.py` is fixed).
 
@@ -136,7 +141,7 @@ Container limits: `--memory=1000000000 --memory-swap=1000000000 --cpus=2` (effec
 | `pressure_defer_after_1237` | targeted | 903.2 MB | 897.0 MB | — | — | — | 0 / 0 | **Fixed (PR #1237)**: `gov_state=PRESSURE`, pause hook engaged, `x265` deferred |
 
 > **Harness history**: An initial `endurance_runner.py` step tried stream-copying VP8 Tears of Steel into `.mp4` (`moov atom not found`, `rc=183`, `0.2s`). That was rerun cleanly in `research_endurance_1gb_x265_long.py` using `tos_120s.webm` (`rc=0`, 2,880 frames).
-> **Key headroom insight**: Full-stack co-resident bot + aiohttp/SSE + Mongo driver adds **`~103 MB`** over FFmpeg-only RSS.
+> **Key headroom insight**: The difference between the observed cgroup and FFmpeg RSS peaks is 79.110 MB for x265 and 62.743 MB for AV1 in these scenarios (decimal MB). They are separately sampled peaks, not an additive overhead estimate. Do not use either gap as a universal bot memory allowance.
 
 ## P1 — Queue Durability Failure Injection (Real MongoDB 7 + SQLite WAL)
 
@@ -153,8 +158,8 @@ Container limits: `--memory=1000000000 --memory-swap=1000000000 --cpus=2` (effec
 
 ## Related PRs
 
-- **PR #1235** — `fix/quarantine-rollback-on-failed-persist` (rebased SHA `3d67a2d01ef2f54c6329ac8cd97d3b09cfb11595`, CI run `53169642176`, **9/9 PASS**)
-- **PR #1237** — `fix/no-psi-cgroup-pressure-defer` (rebased SHA `e5b2c4433696a679321abf4598b4a43f5b1f593e`, CI run `53169661983`, **9/9 PASS**)
+- **PR #1235** — `fix/quarantine-rollback-on-failed-persist` (rebased SHA `df697509cf444acca7f1d6acaa4458dc55568b67`, CI run `53186932649`, **9/9 PASS**)
+- **PR #1237** — `fix/no-psi-cgroup-pressure-defer` (rebased SHA `ef0e8af827ae83c30f53121202abb221f5ce71b7`, CI run `53187151246`, **9/9 PASS**)
 
 ## Proven vs Untested
 

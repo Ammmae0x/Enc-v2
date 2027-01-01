@@ -1142,14 +1142,14 @@ class EncodeMemoryDeferred(RuntimeError):
 
 
 async def _check_software_encode_headroom(cmd):
-    from bot.utils.encode_ram_governor import MIB, normalize
+    from bot.utils.encode_ram_governor import MIB, pressure_sample
     from bot.utils.telemetry import read_container_memory
     from bot.utils.video_filters import _detect_cmd_video_target
 
     codec, _, _ = _detect_cmd_video_target(cmd)
     if codec not in ("libx264", "libx264rgb", "libx265"):
         return
-    sample = normalize(await asyncio.to_thread(read_container_memory))
+    sample = pressure_sample(await asyncio.to_thread(read_container_memory))
     floor = (96 if codec == "libx265" else 64) * MIB
     if sample and sample.available < floor and (sample.used >= 90 or sample.non_reclaimable >= 85):
         raise EncodeMemoryDeferred(f"{codec} waiting for {floor // MIB} MiB cgroup headroom")

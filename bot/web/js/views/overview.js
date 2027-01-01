@@ -125,7 +125,20 @@ function liveCard(job, previous = null) {
   }
  }
  card.append(metrics);
- if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
+ // A missing/zero prediction is not a zero-byte encoded file. Keep the
+ // input measurement and the estimate distinct, including tiny valid sizes.
+ const mediaSize = value => {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const size = Number(value);
+  if (!Number.isFinite(size) || size <= 0) return null;
+  return size < 0.05 ? "<0.1 MiB" : fmtNum(size, " MiB", 1);
+ };
+ const inputSize = mediaSize(job.input_mb), estimatedSize = mediaSize(job.est_output_mb);
+ if (inputSize || estimatedSize) {
+  const label = [inputSize && inputSize + " input",
+   estimatedSize ? estimatedSize + " estimated output" : "Output estimate unavailable"].filter(Boolean).join(" · ");
+  card.append(el("div", "kpi-meta", label));
+ }
  if (previous) {
   // Preserve the existing action panel and its focus/busy state; only
   // replace the changing telemetry nodes before it.

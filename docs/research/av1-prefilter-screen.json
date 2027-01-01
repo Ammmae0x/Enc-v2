@@ -1,0 +1,177 @@
+{
+  "report_only": true,
+  "production_defaults_changed": false,
+  "qualification": "exploratory_psnr_ssim_only_not_pinned_no_vmaf_or_cambi",
+  "ffmpeg_version": "7.1.6-0+deb13u1",
+  "ffmpeg_sha256": "51ed6e2755d9e0a99607670e0783784be02bde417c933e7fc41ec5693b450983",
+  "ffprobe_sha256": "026397cbb06826b42acfaf121526b77b4b08645ef4dd394a43ac0d0b8233f5b1",
+  "source": "deterministic synthetic 8-bit-origin sequences converted to yuv420p10le; no native-10-bit or natural-footage claim",
+  "geometry": [
+    1280,
+    720
+  ],
+  "fps": 25,
+  "seconds": 4,
+  "reference": "x265 fast Q26 LA14 pools2, hqdn3d=1.2:1.2:4:4",
+  "candidates": "local SVT P6 LP1, CRF 40 raw/denoise and CRF 36 denoise",
+  "results": [
+    {
+      "source": "motion_noise",
+      "candidate": "x265_q26",
+      "file_bytes": 1125383,
+      "packet_bytes": 1121619,
+      "elapsed_s": 15.376,
+      "frames": 100,
+      "y_psnr": 38.8652,
+      "min_y_psnr": 37.86,
+      "ssim": 0.941118,
+      "min_ssim": 0.928459
+    },
+    {
+      "source": "motion_noise",
+      "candidate": "av1_q40_raw",
+      "file_bytes": 728176,
+      "packet_bytes": 726912,
+      "elapsed_s": 33.609,
+      "frames": 100,
+      "y_psnr": 39.1993,
+      "min_y_psnr": 38.19,
+      "ssim": 0.942608,
+      "min_ssim": 0.92997
+    },
+    {
+      "source": "motion_noise",
+      "candidate": "av1_q40_denoise",
+      "file_bytes": 731899,
+      "packet_bytes": 730635,
+      "elapsed_s": 31.852,
+      "frames": 100,
+      "y_psnr": 39.201,
+      "min_y_psnr": 38.24,
+      "ssim": 0.942579,
+      "min_ssim": 0.930007
+    },
+    {
+      "source": "motion_noise",
+      "candidate": "av1_q36_denoise",
+      "file_bytes": 996637,
+      "packet_bytes": 995360,
+      "elapsed_s": 26.501,
+      "frames": 100,
+      "y_psnr": 40.1303,
+      "min_y_psnr": 39.16,
+      "ssim": 0.943898,
+      "min_ssim": 0.931716
+    },
+    {
+      "source": "dark_gradient",
+      "candidate": "x265_q26",
+      "file_bytes": 20989,
+      "packet_bytes": 17281,
+      "elapsed_s": 10.446,
+      "frames": 100,
+      "y_psnr": 46.0592,
+      "min_y_psnr": 45.97,
+      "ssim": 0.976023,
+      "min_ssim": 0.975883
+    },
+    {
+      "source": "dark_gradient",
+      "candidate": "av1_q40_raw",
+      "file_bytes": 9581,
+      "packet_bytes": 8368,
+      "elapsed_s": 13.301,
+      "frames": 100,
+      "y_psnr": 45.9464,
+      "min_y_psnr": 45.64,
+      "ssim": 0.976045,
+      "min_ssim": 0.975939
+    },
+    {
+      "source": "dark_gradient",
+      "candidate": "av1_q40_denoise",
+      "file_bytes": 9434,
+      "packet_bytes": 8223,
+      "elapsed_s": 12.283,
+      "frames": 100,
+      "y_psnr": 45.6637,
+      "min_y_psnr": 45.11,
+      "ssim": 0.976008,
+      "min_ssim": 0.975858
+    },
+    {
+      "source": "dark_gradient",
+      "candidate": "av1_q36_denoise",
+      "file_bytes": 16358,
+      "packet_bytes": 15131,
+      "elapsed_s": 14.121,
+      "frames": 100,
+      "y_psnr": 45.9767,
+      "min_y_psnr": 45.87,
+      "ssim": 0.976034,
+      "min_ssim": 0.975923
+    }
+  ],
+  "comparisons": [
+    {
+      "source": "motion_noise",
+      "compared": "av1_q40_raw",
+      "size_pct": -35.3,
+      "pts_exact": true,
+      "neg_y_1s": 0,
+      "neg_ssim_1s": 0,
+      "mean_y_delta": 0.3341,
+      "mean_ssim_delta": 0.00149
+    },
+    {
+      "source": "motion_noise",
+      "compared": "av1_q40_denoise",
+      "size_pct": -34.96,
+      "pts_exact": true,
+      "neg_y_1s": 0,
+      "neg_ssim_1s": 0,
+      "mean_y_delta": 0.3358,
+      "mean_ssim_delta": 0.001461
+    },
+    {
+      "source": "motion_noise",
+      "compared": "av1_q36_denoise",
+      "size_pct": -11.44,
+      "pts_exact": true,
+      "neg_y_1s": 0,
+      "neg_ssim_1s": 0,
+      "mean_y_delta": 1.2651,
+      "mean_ssim_delta": 0.00278
+    },
+    {
+      "source": "dark_gradient",
+      "compared": "av1_q40_raw",
+      "size_pct": -54.35,
+      "pts_exact": true,
+      "neg_y_1s": 4,
+      "neg_ssim_1s": 1,
+      "mean_y_delta": -0.1128,
+      "mean_ssim_delta": 0.000022
+    },
+    {
+      "source": "dark_gradient",
+      "compared": "av1_q40_denoise",
+      "size_pct": -55.05,
+      "pts_exact": true,
+      "neg_y_1s": 4,
+      "neg_ssim_1s": 3,
+      "mean_y_delta": -0.3955,
+      "mean_ssim_delta": -0.000015
+    },
+    {
+      "source": "dark_gradient",
+      "compared": "av1_q36_denoise",
+      "size_pct": -22.06,
+      "pts_exact": true,
+      "neg_y_1s": 4,
+      "neg_ssim_1s": 2,
+      "mean_y_delta": -0.0825,
+      "mean_ssim_delta": 0.000011
+    }
+  ]
+}

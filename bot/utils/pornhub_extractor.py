@@ -506,10 +506,14 @@ class _BoundedWebpageReader:
         if remaining < 0:
             self.close()
             raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
-        cap = remaining if amt is None or amt < 0 else min(int(amt), remaining)
+        # A finite read must not consume a lookahead byte and discard it.
+        # Probe past the limit only when the requested read would cross it.
+        if amt == 0:
+            return b""
+        target = remaining + 1 if amt is None or amt < 0 else min(int(amt), remaining + 1)
         buf = bytearray()
-        while len(buf) <= cap:
-            want = min(65536, cap + 1 - len(buf))
+        while len(buf) < target:
+            want = min(65536, target - len(buf))
             if want <= 0:
                 break
             chunk = self._inner.read(want)
@@ -520,7 +524,7 @@ class _BoundedWebpageReader:
         if self._bytes_read > self._limit:
             self.close()
             raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
-        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+        return bytes(buf)
 
     def close(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -539,7 +543,7 @@ class PornHubProfileIE(InfoExtractor):
 
     def _request_webpage(self, *args: Any, **kwargs: Any) -> Any:
         resp = super()._request_webpage(*args, **kwargs)
-        if resp is None:
+        if resp is None or resp is False:
             return resp
         return _BoundedWebpageReader(resp, limit=_MAX_PORNHUB_HTML_BYTES)
 
@@ -552,17 +556,8 @@ class PornHubProfileIE(InfoExtractor):
         )
 
     def _set_age_cookies(self, host: str) -> None:
-        base_host = host.lower().removeprefix("www.")
-        if base_host.startswith("pornhubpremium."):
-            return
-        cookie_domain = f".{base_host}"
-        for name, val in (
-            ("accessAgeDisclaimerPH", "1"),
-            ("accessAgeDisclaimerUK", "1"),
-            ("age_verified", "1"),
-            ("platform", "pc"),
-        ):
-            self._set_cookie(cookie_domain, name, val)
+        """Never fabricate age-verification or disclaimer cookies for a source."""
+        return None
 
     def _download_webpage_polite(self, url: str, item_id: str, note: str, *, host: str, page_num: int) -> str:
         ua = self._effective_ua()

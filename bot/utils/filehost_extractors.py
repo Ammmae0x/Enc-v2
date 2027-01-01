@@ -61,10 +61,14 @@ class _BoundedResponseReader:
                 f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                 expected=True,
             )
-        cap = remaining if amt is None or amt < 0 else min(int(amt), remaining)
+        # A finite read must not consume a lookahead byte and discard it.
+        # Probe past the limit only when the requested read would cross it.
+        if amt == 0:
+            return b""
+        target = remaining + 1 if amt is None or amt < 0 else min(int(amt), remaining + 1)
         buf = bytearray()
-        while len(buf) <= cap:
-            want = min(65536, cap + 1 - len(buf))
+        while len(buf) < target:
+            want = min(65536, target - len(buf))
             if want <= 0:
                 break
             chunk = self._inner.read(want)
@@ -78,7 +82,7 @@ class _BoundedResponseReader:
                 f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                 expected=True,
             )
-        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+        return bytes(buf)
 
     def _close_inner(self) -> None:
         close_fn = getattr(self._inner, "close", None)

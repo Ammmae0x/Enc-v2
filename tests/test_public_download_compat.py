@@ -174,11 +174,12 @@ def test_pornhub_retry_after_bounds_origin_and_ajax_pagination():
     )
     assert parsed["has_next_page"] is False and parsed["max_page"] == 1
 
-    # pornhubpremium.* does not receive free-site age disclaimer cookies.
+    # Neither public nor premium sources receive fabricated age-verification cookies.
     ie = ph.PornHubProfileIE()
     cookies = []
     ie._set_cookie = lambda *a: cookies.append(a)
     ie._set_age_cookies("www.pornhubpremium.com")
+    ie._set_age_cookies("www.pornhub.com")
     assert cookies == []
 
     # Oversized HTML page is rejected cleanly via _BoundedWebpageReader.
@@ -319,3 +320,20 @@ async def test_startup_downloads_blocks_repo_files(monkeypatch):
     monkeypatch.setattr(download_utils, "download_atomic", AsyncMock(side_effect=lambda _u, name, **_kw: called.append(name)))
     await download_utils.startup_downloads()
     assert called == ["logo.png"]
+
+@pytest.mark.parametrize("reader_cls", [fh._BoundedResponseReader, ph._BoundedWebpageReader])
+def test_bounded_readers_preserve_partial_read_bytes_and_exact_limit(reader_cls):
+    raw = io.BytesIO(b"0123456789")
+    reader = reader_cls(raw, limit=10)
+    assert reader.read(0) == b""
+    assert raw.tell() == 0
+    assert reader.read(3) == b"012"
+    assert reader.read(4) == b"3456"
+    assert reader.read(3) == b"789"
+    assert reader.read(1) == b""
+    raw = io.BytesIO(b"0123456789X")
+    reader = reader_cls(raw, limit=10)
+    assert reader.read(10) == b"0123456789"
+    with pytest.raises((fh.ExtractorError, ph.ExtractorError)):
+        reader.read(1)
+    assert raw.closed

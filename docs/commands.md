@@ -132,7 +132,7 @@ Open **Quick Profiles** in `/settings` or use `/settings profile railway_balance
 | `/unpermit` | — | Revoke temporary access |
 | `/logs` | — | Upload `Logs.txt` or filter live (`-t [N]`, `-e [N]`, `-g <pattern>`, `-s` summary) |
 | `/restart` | — | Clean workers and restart bot process safely |
-| `/update` | (`@pyro`) | Pull latest git updates and restart bot |
+| `/update` | `[status\|prepare\|cancel]` (`@pyro`) | Railway: inspect deployed revision or drain safely for an operator-managed deployment; local: pull Git and restart (no arguments) |
 | `/nuke` | — | Force-terminate bot, torrents, and temp directories (60s confirm unless `-y` / `--force`) |
 
 ## Telegram command menu

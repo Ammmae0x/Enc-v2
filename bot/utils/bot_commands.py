@@ -558,9 +558,9 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "update",
-        "Pull latest git updates and restart bot",
+        "Update status or prepare Railway deployment",
         "admin",
-        detail_html="Pull latest git updates &amp; restart bot",
+        detail_html="Railway status / prepare / cancel; local Git update &amp; restart",
     ),
     CommandSpec(
         "nuke",

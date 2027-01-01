@@ -205,7 +205,7 @@ permit - Grant temporary user or chat access
 unpermit - Revoke temporary user or chat access
 logs - Fetch Logs.txt, live error ring, or filtered logs
 restart - Clean workers and restart bot safely
-update - Pull latest git updates and restart bot
+update - Update status or prepare Railway deployment
 nuke - Force-stop bot, torrents, and temp directories
 ```
 

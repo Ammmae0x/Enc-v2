@@ -1079,6 +1079,7 @@ async def _merge_streams(
     *,
     reserve: int,
     cancelled: Callable[[], bool] = lambda: False,
+    auth_mode: bool = False,
 ) -> Path:
     """Losslessly mux separate video+audio files in the parent process under disk & cancel guards."""
     stream_entries: list[tuple[Path, dict[str, Any]]] = []
@@ -1121,13 +1122,14 @@ async def _merge_streams(
                     continue
         if proc.returncode:
             stderr_tail = ""
-            try:
-                raw_tail = await asyncio.wait_for(stderr_task, timeout=1.0)
-                stderr_tail = " ".join(
-                    raw_tail.decode("utf-8", errors="replace").split()
-                )[-240:].strip()
-            except (TimeoutError, asyncio.CancelledError, OSError):
-                stderr_tail = ""
+            if not auth_mode:
+                try:
+                    raw_tail = await asyncio.wait_for(stderr_task, timeout=1.0)
+                    stderr_tail = " ".join(
+                        raw_tail.decode("utf-8", errors="replace").split()
+                    )[-240:].strip()
+                except (TimeoutError, asyncio.CancelledError, OSError):
+                    stderr_tail = ""
             if stderr_tail:
                 raise RuntimeError(
                     f"Failed to merge downloaded video and audio streams: {stderr_tail}"
@@ -1392,7 +1394,7 @@ async def download(
                 files = list(result_box.get("files") or ())
                 if len(files) >= 2:
                     source = await _merge_streams(
-                        files, folder_path, reserve=reserve, cancelled=cancelled
+                        files, folder_path, reserve=reserve, cancelled=cancelled, auth_mode=auth_mode
                     )
                 elif len(files) == 1:
                     source = _safe_child_path(folder_path, str(files[0].get("path") or ""))

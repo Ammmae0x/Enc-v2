@@ -304,12 +304,14 @@ async function sourceAccessPanel() {
     btn("Authorize selected job", async () => {
      const file = picker.files[0];
      if (!file || file.size > (sessSnap.max_profile_bytes || 32768)) throw new Error("Choose a valid cookie file up to 32 KiB.");
+     const ttlVal = Number(ttl.value);
+     if (!Number.isInteger(ttlVal) || ttlVal <= 0) throw new Error("Enter a positive integer lifetime in seconds.");
      const cookie_export = await file.text();
      await req("/api/settings/source-sessions/create", {
       origin: job.origin,
       job_id: job.id,
       store: job.store || "quarantine",
-      ttl_seconds: Number(ttl.value) || 900,
+      ttl_seconds: ttlVal,
       cookie_export
      });
      picker.value = "";

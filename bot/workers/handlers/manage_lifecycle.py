@@ -476,12 +476,14 @@ async def pause(event, args, client):
         if action == "drain":
             if "maintenance" in facade._bot.paused:
                 return await event.reply("Already drained and paused.")
-            facade._bot.draining = True
-            facade._bot.drain_owner = event.sender_id
+            from bot.utils.drain_state import set_drain
+
+            set_drain(True, owner=event.sender_id)
             return await event.reply("Draining active work. New jobs will wait.")
         if action in ("cancel", "off", "disable") and (facade._bot.draining or "maintenance" in facade._bot.paused):
-            facade._bot.draining = False
-            facade._bot.paused[:] = [p for p in facade._bot.paused if p != "maintenance"]
+            from bot.utils.drain_state import set_drain
+
+            set_drain(False, owner=event.sender_id)
             return await event.reply("Maintenance pause cancelled.")
         if action == "cancel":
             return await event.reply("No drain in progress.")

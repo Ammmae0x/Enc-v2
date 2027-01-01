@@ -58,14 +58,23 @@ def test_preflight_uses_fresh_raw_small_cgroup_headroom(monkeypatch, available, 
 
 def _report(status="full_sample_passed", profile="q43.75", workers=2, fps=30, reference="q28-la12", source_profile="h264-8bit"):
     crf, lookahead, filters = preview.retention_reference_settings(reference)
+    metrics = ("vmaf", "float_ssim", "psnr_y", "psnr_cb", "psnr_cr", "vmaf_v1")
+    rejected = status == "rejected"
     return dict(report_only=True, status=status, candidate_profile=profile, source_profile=source_profile,
                 candidate_crf=profile[1:], metric_workers=workers, fps=fps, sample_seconds=4, sample_frames=4 * fps,
                 reference_profile=reference, reference_crf=crf, reference_lookahead=lookahead,
                 reference_filter_threads=filters,
                 reference_bytes=485559, candidate_bytes=366577,
-                sample_offset=16, mean_delta={"vmaf": 5.59374725, "vmaf_v1": 4.15478629},
-                weak_frames=0, secondary_vmaf={"weak_frames": 0},
-                negative_second_windows={"vmaf": 0}, banding={"status": "passed"},
+                sample_offset=16,
+                mean_delta={**dict.fromkeys(metrics, 0.0), "vmaf": 5.59374725, "vmaf_v1": 4.15478629},
+                worst_second_delta=dict.fromkeys(metrics, 0.0),
+                weak_frames=1 if rejected else 0,
+                secondary_vmaf={"model": "vmaf_v1.0.16_3d0h", "weak_frames": 0},
+                negative_second_windows={k: 0 for k in metrics},
+                negative_window_indices={k: [] for k in metrics},
+                five_metric_status=status, quality_status=status, size_status="passed",
+                banding={"status": "passed", "positive_window_indices": [], "mean_delta": 0.0,
+                         "worst_second_delta": 0.0},
                 reference_encode_seconds=9.17, candidate_encode_seconds=27.48)
 
 
@@ -257,3 +266,95 @@ def test_hevc10_command_rejects_wrong_source_profile(monkeypatch, matching):
     assert ("PASS:" in fac.edit_message.await_args.args[1]) is matching
     dl.clean_download.assert_awaited_once()
     fac.async_rmtree.assert_awaited_once()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("weak_frames", 1), ("weak_frames", True), ("weak_frames", -1), ("weak_frames", 121),
+    ("secondary_vmaf", {"model": "vmaf_v1.0.16_3d0h", "weak_frames": 1}),
+    ("secondary_vmaf", {"model": "unverified", "weak_frames": 0}),
+    ("secondary_vmaf", {"model": "vmaf_v1.0.16_3d0h", "weak_frames": False}),
+    ("negative_second_windows", {"vmaf": 0}),
+    ("negative_window_indices", {"vmaf": []}),
+    ("banding", {"status": "passed", "positive_window_indices": [0], "mean_delta": -0.1,
+                 "worst_second_delta": 0.01}),
+    ("banding", {"status": "passed", "positive_window_indices": [], "mean_delta": 0.01,
+                 "worst_second_delta": 0.01}),
+    ("size_status", "rejected"), ("quality_status", "rejected"),
+    ("five_metric_status", "rejected"), ("candidate_bytes", 485560),
+])
+def test_formatter_rejects_contradictory_or_incomplete_pass(field, value):
+    r = _report()
+    r[field] = value
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+@pytest.mark.parametrize("count,indices", [(1, []), (0, [0]), (2, [0, 0]), (1, [4]), (1, [True]), (True, [0])])
+def test_formatter_rejects_inconsistent_window_evidence(count, indices):
+    r = _report()
+    r["negative_second_windows"]["vmaf"] = count
+    r["negative_window_indices"]["vmaf"] = indices
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+def test_formatter_explains_true_multi_gate_rejection_without_claiming_pass():
+    r = _report(status="rejected")
+    r["secondary_vmaf"]["weak_frames"] = 2
+    r["negative_second_windows"].update(vmaf=1, float_ssim=1, vmaf_v1=1)
+    r["negative_window_indices"].update(vmaf=[0], float_ssim=[0], vmaf_v1=[0])
+    r["banding"] = {"status": "rejected", "positive_window_indices": [0],
+                    "mean_delta": -0.006, "worst_second_delta": 0.029}
+    r["candidate_bytes"] = r["reference_bytes"] + 1
+    r["size_status"] = "rejected"
+    text = cli.format_retention_report(r)
+    assert "REJECT:" in text and "PASS:" not in text
+    assert "Weak frames (v0/v1): 1/2" in text and "Negative metric-window cells: 3" in text
+    assert "Rejected gates: weak frames, VMAF v0, SSIM, VMAF v1, FR CAMBI, size" in text
+
+
+@pytest.mark.parametrize("reason", ["size", "FR CAMBI"])
+def test_formatter_explains_single_non_fidelity_gate_rejection(reason):
+    r = _report()
+    r["status"] = "rejected"
+    if reason == "size":
+        r["candidate_bytes"] = r["reference_bytes"] + 1
+        r["size_status"] = "rejected"
+    else:
+        r["banding"] = {"status": "rejected", "positive_window_indices": [2],
+                        "mean_delta": -0.1, "worst_second_delta": 0.01}
+        r["quality_status"] = "rejected"
+    text = cli.format_retention_report(r)
+    assert "REJECT:" in text and "PASS:" not in text
+    assert f"Rejected gates: {reason}" in text
+
+
+def test_formatter_reject_status_must_also_match_evidence():
+    r = _report()
+    r["status"] = "rejected"
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+def test_formatter_clean_pass_has_no_rejected_gate_line():
+    text = cli.format_retention_report(_report())
+    assert "PASS:" in text and "Rejected gates:" not in text
+
+
+@pytest.mark.parametrize("field,metric,value", [
+    ("mean_delta", "float_ssim", -0.001), ("worst_second_delta", "vmaf", -0.001),
+    ("mean_delta", "psnr_y", float("nan")), ("worst_second_delta", "psnr_cb", float("inf")),
+])
+def test_formatter_rejects_invalid_or_contradictory_metric_signs(field, metric, value):
+    r = _report()
+    r[field][metric] = value
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+def test_formatter_allows_negative_window_delta_rounded_to_signed_zero():
+    r = _report(status="rejected")
+    r["negative_second_windows"]["vmaf"] = 1
+    r["negative_window_indices"]["vmaf"] = [0]
+    r["worst_second_delta"]["vmaf"] = -0.0
+    assert "REJECT:" in cli.format_retention_report(r)

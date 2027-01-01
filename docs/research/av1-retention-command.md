@@ -27,3 +27,26 @@ Four-second evidence only; not full-video qualification. Active encoder and pres
 ```
 
 26 focused local tests passed with strict resource/thread warnings, including actual command dispatch authorization and low-memory early refusal before source acquisition. Changed-file Ruff passed.
+
+
+## Original color proof is mandatory
+
+The report compares the original display, not just encoded sample pixels. Its native selected video stream/profile must explicitly and consistently identify color range, matrix, transfer and primaries. Unknown, missing or contradictory source declarations are not inferred from resolution or replaced by encoder defaults. Such a source returns a fixed unavailable explanation immediately after the source probe, before allocating an FFV1 stage. The existing shared adaptive-scout color policy is unchanged.
+
+![Controlled before/after original-display qualification flow](av1-retention-color-gate.svg)
+
+An isolated regression replay of the actual decision function used a complete BT.709 fixture and 13 incomplete-source cases (four fields × missing/unknown/unspecified, plus a missing original range with known output tags). Before the change all 13 incomplete cases yielded a pass; afterward all 13 were rejected. The complete fixture still passed. An isolated execution of the actual stage function, with an instrumented media tool boundary, observed one attempted FFV1 launch before the fix and no launch after it on an unqualified source. These are controlled code-path checks, not measured production RAM or video-quality results. No RAM floor, deadline, reference or candidate recipe changed.
+
+### Actual local media-tool replay
+
+On a controlled silent H.264 1920×1080/30 fps source (120 frames, square pixels, all four color fields absent), the actual source probe and staging functions were replayed with FFmpeg/ffprobe 8.1.3 on two pinned local cores. The offline runner measured each child independently; it did not exercise Railway admission or collect aggregate cgroup memory.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Total source preparation wall time | 12.794 s | 1.872 s |
+| Largest media-tool child peak RSS | 151,976 KiB | 54,308 KiB |
+| Media-tool invocations | 5 | 1 |
+| FFV1 stages launched | 1 | 0 |
+| Result | Staged, then rejected on pixel/clock witness | Rejected on original color before staging |
+
+This one replay avoided 85.4% of source-preparation wall time and 64.3% of the largest child RSS on that unqualified fixture. Both paths rejected the actual video; the 13 false-pass cases above are separate controlled decision fixtures. The numerical result is not a general speed claim or a production qualification.

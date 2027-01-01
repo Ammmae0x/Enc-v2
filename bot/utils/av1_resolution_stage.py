@@ -28,7 +28,7 @@ class RetentionSourceProfileError(ValueError):
     """An already-rejected original profile, carrying a fixed report label."""
 
     def __init__(self, reason):
-        self.reason = reason if isinstance(reason, str) and reason in ("aspect_missing", "aspect_not_square") else "profile"
+        self.reason = reason if isinstance(reason, str) and reason in ("aspect_missing", "aspect_not_square", "color_unqualified") else "profile"
         super().__init__("Unqualified original retention profile")
 
 
@@ -183,7 +183,7 @@ def read_retention_hash(path):
 async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETENTION_FPS, source_profile=DEFAULT_RETENTION_SOURCE):
     """Collect proof from independent decoders under the existing probe watcher."""
     from bot.utils.av1_adaptive_preview import _run_bounded, _sample_witness, _source_identity
-    from bot.utils.av1_resolution_scout import _exact_profile
+    from bot.utils.av1_resolution_scout import _exact_profile, retention_original_color_explicit
     from bot.utils.av1_shared_scout import quality_first_display_color_qualified
     from bot.utils.file_io import file_io
 
@@ -204,6 +204,8 @@ async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETE
         source_path, runner, fps, window_offset=start, **({"allow_retention_25": True} if fps == 25 else {}))
     if not _exact_profile(original_profile, (1920, 1080), source_codec, source_fmt):
         raise RetentionSourceProfileError(_source_profile_rejection(original_profile, source_codec, source_fmt))
+    if not retention_original_color_explicit(original_profile):
+        raise RetentionSourceProfileError("color_unqualified")
     await unchanged()
     # This is an optional >720p full-resolution stage. Retain the existing
     # conservative high-resolution AV1 floor for every FFmpeg allocation.

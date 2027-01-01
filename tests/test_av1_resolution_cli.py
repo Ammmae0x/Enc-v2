@@ -363,6 +363,7 @@ def test_formatter_allows_negative_window_delta_rounded_to_signed_zero():
 @pytest.mark.parametrize("reason,detail", [
     ("aspect_missing", "does not explicitly declare its sample aspect ratio"),
     ("aspect_not_square", "does not declare square pixels"),
+    ("color_unqualified", "lacks complete, consistent color"),
     ("<private>https://example.com", "Original source profile was not qualified"),
 ])
 def test_retention_original_aspect_explanation_is_fixed_and_cleans_up(monkeypatch, reason, detail):

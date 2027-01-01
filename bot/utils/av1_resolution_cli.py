@@ -264,6 +264,7 @@ async def run_retention_command(event, args, client, facade):
         reasons = {
             "aspect_missing": "Original source does not explicitly declare its sample aspect ratio.",
             "aspect_not_square": "Original source does not declare square pixels (1:1).",
+            "color_unqualified": "Original source lacks complete, consistent color range, matrix, transfer and primaries.",
         }
         reason = reasons.get(exc.reason, "Original source profile was not qualified.")
         await show("<b>AV1 retention unavailable.</b> " + reason + " Active encoder unchanged.")

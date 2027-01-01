@@ -187,7 +187,8 @@ async def _verify_stage(source_path, scratch, start, runner, *, fps=DEFAULT_RETE
     if not 0 < stage_size <= MAX_RETENTION_STAGE_BYTES:
         raise ValueError("Retention stage exceeds byte budget")
     await unchanged()
-    stage_profile, stage_pts = await _sample_witness(stage, runner, fps)
+    stage_profile, stage_pts = await _sample_witness(
+        stage, runner, fps, **({"retention_ffv1_10bit_stage": True} if source_profile == "hevc10" else {}))
     if (not _exact_profile(stage_profile, (1920, 1080), "ffv1", source_fmt)
             or not quality_first_display_color_qualified(
                 original_profile, stage_profile, stage_profile, stage_profile)):

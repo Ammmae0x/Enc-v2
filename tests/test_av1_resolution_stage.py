@@ -131,10 +131,12 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
     sem = asyncio.Semaphore(1)
     cursor = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
 
-    async def sample(path, runner, witness_fps, *, window_offset=None, allow_retention_25=False):
+    async def sample(path, runner, witness_fps, *, window_offset=None, allow_retention_25=False,
+                     retention_ffv1_10bit_stage=False):
         actual = path == source
         assert witness_fps == fps
         assert allow_retention_25 is (actual and fps == 25)
+        assert retention_ffv1_10bit_stage is (not actual and source_profile == "hevc10")
         stream = {"width": 1920, "height": 1080, "codec_name": codec if actual else "ffv1",
                   "pix_fmt": fmt, "sample_aspect_ratio": "1:1", "color_space": "bt709"}
         if fail == "color" and not actual:
@@ -352,3 +354,56 @@ def test_hevc10_exact_hash_byte_width_is_required():
         parse_retention_framehash(witness.replace("6220800", "3110400"), **args)
     with pytest.raises(ValueError):
         parse_retention_framehash(witness, fps=24)
+
+
+@pytest.mark.parametrize("options", [{"window_offset": 4}, {"cadence_rate": (24, 1)},
+                                     {"allow_retention_25": True}])
+def test_native_stage_witness_refuses_untrusted_combinations(monkeypatch, options):
+    import asyncio
+    from bot.utils import av1_adaptive_preview as adaptive
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Unqualified witness must refuse before spawning a tool")
+
+    monkeypatch.setattr(adaptive, "_run_bounded", unexpected)
+    with pytest.raises(RuntimeError, match="Unqualified native retention stage"):
+        asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24,
+                                            retention_ffv1_10bit_stage=True, **options))
+    with pytest.raises(RuntimeError, match="Unqualified native retention stage"):
+        asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 30,
+                                            retention_ffv1_10bit_stage=True))
+
+
+def test_native_stage_two_threads_preserve_exact_witness_and_limits(monkeypatch):
+    import asyncio
+    import json
+    from bot.utils import av1_adaptive_preview as adaptive
+
+    calls = []
+    stream = {"width": 1920, "height": 1080, "codec_name": "ffv1", "pix_fmt": "yuv420p10le"}
+    response = {"streams": [stream], "frames": [
+        {"best_effort_timestamp_time": f"{i / 24:.6f}"} for i in range(96)]}
+
+    async def bounded(argv, runner, **kw):
+        calls.append((argv, kw))
+        return json.dumps(response), .01
+
+    monkeypatch.setattr(adaptive, "_run_bounded", bounded)
+    baseline = asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24))
+    accelerated = asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24,
+                                                       retention_ffv1_10bit_stage=True))
+    assert accelerated == baseline
+    assert calls[0][0][calls[0][0].index("-threads") + 1] == "1"
+    assert calls[1][0][calls[1][0].index("-threads") + 1] == "2"
+    assert calls[0][1] == calls[1][1] == {"floor": 320, "timeout": 12.0, "max_stdout": 131072}
+    for key, invalid in (("codec_name", "hevc"), ("pix_fmt", "yuv420p"), ("width", 1280)):
+        original = stream[key]
+        stream[key] = invalid
+        with pytest.raises(RuntimeError, match="witness failed"):
+            asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24,
+                                                retention_ffv1_10bit_stage=True))
+        stream[key] = original
+    response["frames"].pop()
+    with pytest.raises(RuntimeError, match="witness failed"):
+        asyncio.run(adaptive._sample_witness("private-stage.mkv", None, 24,
+                                            retention_ffv1_10bit_stage=True))

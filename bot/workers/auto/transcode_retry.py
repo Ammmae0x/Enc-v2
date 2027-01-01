@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import math
 import re
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from bot.utils.file_io import file_io
 from typing import Any
 
@@ -378,6 +380,58 @@ def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
     }
 
 
+# The stage task owns this witness until retirement. Never trust a newer
+# coalesced generation alone: it may have removed the original receipt.
+_terminal_receipt: ContextVar[tuple | None] = ContextVar("terminal_failure_receipt", default=None)
+
+
+def reset_terminal_receipt():
+    _terminal_receipt.set(None)
+
+
+@asynccontextmanager
+async def terminal_retirement_guard(qid):
+    """Protect a failure receipt from concurrent config edits through queue commit."""
+    from bot import config_lock
+    from bot.utils import db_utils, quarantine_utils
+    from . import transcode as facade
+
+    witness = _terminal_receipt.get()
+    if witness is None or witness[0] != qid:
+        yield
+        return
+    _, store, record, snapshot, mongo_required = witness
+    try:
+        # Caller already owns queue_lock -> batch_lock. Retain config_lock
+        # through the queue write, so Clear/Restore cannot race validation.
+        async with config_lock:
+            if qid in facade._bot.queue:
+                if store == "failed_jobs":
+                    current = next(
+                        (row for row in facade._bot.failed_jobs if row is record), None
+                    )
+                else:
+                    current = facade._bot.quarantine.get(quarantine_utils.key(qid))
+                matching = current is record and current == snapshot
+                if mongo_required:
+                    matching = matching and bool(db_utils.database) and (
+                        db_utils.mongo_mirror_status(store) == "acknowledged"
+                    )
+                if not matching:
+                    if not facade.entime.ind_pause:
+                        facade.entime.pause_indefinitely()
+                    facade.LOGS.warning(
+                        "[failed_jobs] Failure receipt changed before queue retirement; "
+                        "queue acquisition paused, job retained"
+                    )
+                    raise FailedRecordPersistenceError(
+                        "Failure receipt changed before queue retirement"
+                    )
+            yield
+    finally:
+        _terminal_receipt.set(None)
+
+
 async def record_failure(*args, timeline_job_id=None, **kwargs):
     """Serialize file-backed failure records with restore; require generation-scoped MongoDB ack when configured."""
     import asyncio
@@ -396,6 +450,7 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
             exc,
         )
 
+    reset_terminal_receipt()
     mongo_active = bool(db_utils.database)
     callbacks = []
     pending_acks: dict[str, int] = {}
@@ -459,6 +514,19 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
                     unconfirmed_stores.append(store)
                 elif strict_default_writers and store not in pending_acks and store not in unconfirmed_stores:
                     unconfirmed_stores.append(store)
+
+        qid = args[0] if args else kwargs.get("queue_id")
+        if qid in facade._bot.queue and facade._record_failed_job is _record_failed_job:
+            if result is None:
+                row = facade._bot.quarantine.get(quarantine_utils.key(qid))
+                store = "quarantine"
+            else:
+                row, store = result, "failed_jobs"
+            if row is None:
+                exc = FailedRecordPersistenceError("Terminal failure receipt missing; queue retained")
+                pause_acquisition(exc)
+                raise exc
+            _terminal_receipt.set((qid, store, row, facade.copy.deepcopy(row), mongo_active))
 
         metrics = _recent_failure_metrics(
             getattr(facade._bot, "failed_jobs", None) or (), now=facade.time.time(),

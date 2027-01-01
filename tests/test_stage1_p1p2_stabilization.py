@@ -356,6 +356,8 @@ async def test_p2_1_mux_failure_and_postmux_validation_record_accurately(tmp_pat
                 patch.object(transcode, "enpause", AsyncMock()),
                 patch.object(transcode, "file_exists", return_value=True),
                 patch("builtins.open", return_value=fake_mux_open),
+                # The synthetic mux file handle cannot acknowledge an fsync.
+                patch.object(transcode, "atomic_write_text", return_value=None),
                 patch.object(transcode, "encoder", return_value=mux_enc),
                 patch.object(transcode, "_maybe_send_quiet_digest", digest_spy),
                 patch.object(transcode, "save2db", AsyncMock()),
@@ -398,6 +400,8 @@ async def test_p2_1_mux_failure_and_postmux_validation_record_accurately(tmp_pat
                 patch.object(transcode, "enpause", AsyncMock()),
                 patch.object(transcode, "file_exists", return_value=True),
                 patch("builtins.open", return_value=fake_mux_open),
+                # The synthetic mux file handle cannot acknowledge an fsync.
+                patch.object(transcode, "atomic_write_text", return_value=None),
                 patch.object(transcode, "encoder", return_value=mux_enc_ok),
                 patch.object(transcode, "_move_or_copy", create=True),
                 patch.object(transcode, "sync_to_async", AsyncMock()),

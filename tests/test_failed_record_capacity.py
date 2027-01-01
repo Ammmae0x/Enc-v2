@@ -77,3 +77,16 @@ async def test_full_store_pauses_acquisition_without_retiring_job(store, monkeyp
     pause.assert_called_once_with()
     assert tc._bot.failed_jobs == [old]
     assert (1, 2) in queue
+
+
+def test_actual_receipt_file_is_written_before_returning_success(store, monkeypatch, tmp_path):
+    import json
+
+    path = tmp_path / "failed.json"
+    monkeypatch.setattr(tc, "FAILED_JOBS_FILE", str(path))
+    monkeypatch.setattr(tc, "schedule_mongo_mirror", Mock())
+    callbacks = []
+    updated = retry._record_failed_job((1, 1), "new", "timeout", _callbacks=callbacks)
+    assert updated["name"] == "new"
+    assert json.loads(path.read_text())[0]["name"] == "new"
+    assert len(callbacks) == 1

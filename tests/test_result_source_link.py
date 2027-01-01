@@ -99,3 +99,24 @@ def test_authorized_overlap_snapshot_never_falls_back_to_public_link():
     metadata.clear()
     assert is_queue_meta_auth_required(ctx.meta)
     assert result_source_url(ctx.job_val, ctx.meta) is None
+
+
+@pytest.mark.parametrize("url,public", [
+    ("https://example.com/watch;jsessionid=fixture", False),
+    ("https://example.com/%2574oken/fixture", False),
+    ("https://example.com/access_token/fixture", False),
+    ("https://example.com/item;auth=fixture", False),
+    ("https://example.com/a?id=public%26token%3Dfixture", False),
+    ("https://example.com/a?v=%2574oken%253Dfixture", False),
+    ("https://example.com/token%3Afixture", False),
+    ("https://example.com/path%ZZ", False),
+    ("https://example.com/watch?v=abc&list=xyz", True),
+    ("https://example.com/public%20video.mp4", True),
+    ("https://example.com/watch?id=abc;size=large", True),
+    ("https://example.com/watch;size=large?v=abc", True),
+    ("https://example.com/a?utm_source=summer%20campaign", True),
+    ("https://example.com/%D8%A7%D8%AE%D8%AA%D8%A8%D8%A7%D8%B1", True),
+])
+def test_public_source_links_reject_nested_or_embedded_credential_patterns(url, public):
+    result = safe_public_result_url(url)
+    assert result == (url if public else None)

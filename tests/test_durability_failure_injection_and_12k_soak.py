@@ -459,45 +459,53 @@ async def test_12k_queue_soak_bounded_ram_and_non_blocking_event_loop(monkeypatc
     assert not (set(dups) & receipt_qids)
     assert len(dups) >= 90
 
-    # Measure retained RAM delta and max event-loop tick lag across 20 snapshot/query cycles
+    # Measure retained RAM delta and max event-loop tick lag across 20 snapshot/query cycles.
+    # Stop tracing even if a fixture assertion fails, without affecting later tests.
     gc.collect()
     tracemalloc.start()
-    snap_before = tracemalloc.take_snapshot()
-    max_lag_s = 0.0
-    stop_ticker = False
-
-    async def _ticker():
-        nonlocal max_lag_s
-        loop = asyncio.get_running_loop()
-        while not stop_ticker:
-            t0 = loop.time()
-            await asyncio.sleep(0)
-            max_lag_s = max(max_lag_s, loop.time() - t0)
-
-    ticker_task = asyncio.create_task(_ticker())
     try:
-        for cycle in range(20):
-            page = str((cycle % 240) + 1)
-            resp = await api.snapshot("/api/queue", {"page": page, "page_size": "50"})
-            assert len(resp["items"]) == 50
-            if cycle % 5 == 0:
-                filt = await api.snapshot("/api/queue", {"page": "1", "page_size": "25", "q": "clip_10"})
-                assert filt["total"] > 0
-            # Snapshot copy/restore stays bounded and lossless
-            if cycle == 0:
-                qs = QueueSnapshot()
-                assert len(qs.queue) == total
-    finally:
-        stop_ticker = True
-        await ticker_task
+        snap_before = tracemalloc.take_snapshot()
+        max_lag_s = 0.0
+        tick_count = 0
+        stop_ticker = False
 
-    gc.collect()
-    snap_after = tracemalloc.take_snapshot()
-    tracemalloc.stop()
-    retained_bytes = sum(
-        stat.size_diff for stat in snap_after.compare_to(snap_before, "lineno") if stat.size_diff > 0
-    )
-    # Retained heap growth after 20 full 12k-queue projection cycles must stay tightly bounded (< 8 MiB).
-    assert retained_bytes < 8 * 1024 * 1024, f"Retained heap grew by {retained_bytes} bytes"
-    # Event-loop must remain responsive (no multi-second stalls).
-    assert max_lag_s < 1.0, f"Event-loop stalled for {max_lag_s:.3f}s"
+        async def _ticker():
+            nonlocal max_lag_s, tick_count
+            loop = asyncio.get_running_loop()
+            while not stop_ticker:
+                t0 = loop.time()
+                await asyncio.sleep(0)
+                max_lag_s = max(max_lag_s, loop.time() - t0)
+                tick_count += 1
+
+        ticker_task = asyncio.create_task(_ticker())
+        try:
+            for cycle in range(20):
+                page = str((cycle % 240) + 1)
+                resp = await api.snapshot("/api/queue", {"page": page, "page_size": "50"})
+                assert len(resp["items"]) == 50
+                del resp
+                if cycle % 5 == 0:
+                    filt = await api.snapshot("/api/queue", {"page": "1", "page_size": "25", "q": "clip_10"})
+                    assert filt["total"] > 0
+                    del filt
+                # Verify the complete copy, then release it before measuring retained heap.
+                if cycle == 0:
+                    qs = QueueSnapshot()
+                    assert len(qs.queue) == len(qs.meta) == total
+                    del qs
+        finally:
+            stop_ticker = True
+            await ticker_task
+
+        gc.collect()
+        snap_after = tracemalloc.take_snapshot()
+        retained_bytes = sum(
+            stat.size_diff for stat in snap_after.compare_to(snap_before, "lineno") if stat.size_diff > 0
+        )
+        # Measure retained heap, not an intentionally live snapshot or response.
+        assert retained_bytes < 8 * 1024 * 1024, f"Retained heap grew by {retained_bytes} bytes"
+        assert tick_count > 0, "Heartbeat never ran; event-loop responsiveness was not measured"
+        assert max_lag_s < 1.0, f"Event-loop stalled for {max_lag_s:.3f}s"
+    finally:
+        tracemalloc.stop()

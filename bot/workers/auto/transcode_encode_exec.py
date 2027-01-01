@@ -2191,6 +2191,10 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     if ctx.decisions.get("quality_retry"):
                         ctx.eet = tc.time.time()
                         ctx.etime = tc.tf(ctx.eet - ctx._set)
+                except quality_utils.QualityComparisonTimeout as quality_err:
+                    # Expected bounded deadline: retain the valid artifact and
+                    # log only sanitized progress, not a cancellation traceback.
+                    tc.LOGS.warning("Optional quality comparison incomplete: %s", quality_err)
                 except Exception as quality_err:  # noqa: BLE001 - isolate optional analysis from primary upload
                     tc.LOGS.exception("Optional quality analysis skipped: %s", quality_err)
                 finalize_quality_warning(ctx.decisions, ctx.policies)

@@ -25,6 +25,10 @@ from bot.utils.media_sampling import FrameUnavailable, frame, run
 LOG = logging.getLogger(__name__)
 
 
+class QualityComparisonTimeout(TimeoutError):
+    """An incomplete comparison; no partial score may be promoted."""
+
+
 async def sanity(out, expected, need_audio, *, reference=None, picture_duration=None):
     from bot.config import _bot
 
@@ -177,48 +181,58 @@ async def metrics(
     else:
         source_chain = src_pre + src_tone + normalize
     graph = f"[0:V:0]{source_chain}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
+    positions = tuple(min(d - length, d * f) for f in windows)
     measured = {}
-    async with asyncio.timeout(60):
-        for f in windows:
-            t = min(d - length, d * f)
-            if t in measured:
-                # Several nominal windows can clamp to the exact same span,
-                # especially for phone clips <= 5s. Keep the original
-                # weighting while reusing its already-measured quality.
+    budget = asyncio.timeout(60)
+    try:
+        async with budget:
+            for t in positions:
+                if t in measured:
+                    # Several nominal windows can clamp to the exact same span,
+                    # especially for phone clips <= 5s. Keep the original
+                    # weighting while reusing its already-measured quality.
+                    scores.append(measured[t])
+                    continue
+                log = await run(
+                    "-ss",
+                    t + source_start,
+                    "-t",
+                    length,
+                    "-i",
+                    src,
+                    "-ss",
+                    t + output_start,
+                    "-t",
+                    length,
+                    "-threads",
+                    1,
+                    "-i",
+                    out,
+                    "-filter_complex",
+                    graph,
+                    "-map",
+                    "[s]",
+                    "-map",
+                    "[p]",
+                    "-an",
+                    "-f",
+                    "null",
+                    "-",
+                    timeout=20,
+                )
+                s, p = parse_ssim_stderr(log), parse_psnr_stderr(log)
+                if s is None or p is None:
+                    raise ValueError("No aligned quality samples")
+                measured[t] = (s, p)
                 scores.append(measured[t])
-                continue
-            log = await run(
-                "-ss",
-                t + source_start,
-                "-t",
-                length,
-                "-i",
-                src,
-                "-ss",
-                t + output_start,
-                "-t",
-                length,
-                "-threads",
-                1,
-                "-i",
-                out,
-                "-filter_complex",
-                graph,
-                "-map",
-                "[s]",
-                "-map",
-                "[p]",
-                "-an",
-                "-f",
-                "null",
-                "-",
-                timeout=20,
-            )
-            s, p = parse_ssim_stderr(log), parse_psnr_stderr(log)
-            if s is None or p is None:
-                raise ValueError("No aligned quality samples")
-            measured[t] = (s, p)
-            scores.append(measured[t])
+    except TimeoutError:
+        # The disposable runner reaps children before unwinding. Never
+        # reduce the sample count or return a partial score as a quality pass.
+        stage = "total" if budget.expired() else "window"
+        raise QualityComparisonTimeout(
+            f"Quality comparison timed out ({len(measured)}/{len(set(positions))} distinct "
+            f"windows completed; {stage} deadline; 20s/window, 60s total budget)"
+        ) from None
     psnr = _equivalent_psnr(scores)
     result = {
         "ssim": round(mean(s for s, _ in scores), 6),

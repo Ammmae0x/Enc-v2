@@ -692,7 +692,10 @@ def create_app(token=""):
             source_sessions,
         )
         from bot.workers.auto.transcode import _deserialize_failed_job_record
-        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session, is_source_access_blocked
+        from bot.workers.auto.transcode_retry import (
+            is_login_eligible_for_auth_session,
+            is_source_access_blocked,
+        )
 
         def _build():
             held = quarantine_utils.held_rows()
@@ -1054,7 +1057,10 @@ def create_app(token=""):
             _deserialize_failed_job_record,
             persist_failed_jobs,
         )
-        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session, is_source_access_blocked
+        from bot.workers.auto.transcode_retry import (
+            is_login_eligible_for_auth_session,
+            is_source_access_blocked,
+        )
         from bot.workers.handlers.queue import (
             _insert_queue_item_with_priority,
             sync_active_queue_uids,

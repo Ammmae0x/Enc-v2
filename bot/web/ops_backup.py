@@ -176,6 +176,8 @@ async def restore_upload(request):
             return {"ok": True, "dry_run": True, "mode": mode, "preview": preview, "empty_replace": empty}
         summary = await facade.backup_utils.restore_portable_backup(bundle, mode=mode, confirm_empty=empty)
         return {"ok": True, "dry_run": False, "summary": summary}
+    except ValueError as exc:
+        raise facade.APIError(str(exc), 409) from exc
     finally:
         fields.clear()
         from bot.utils.telemetry import reclaim_memory

@@ -751,15 +751,25 @@ _FAIL_CAT_ICONS = {
 
 
 def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
+    from bot.workers.auto.transcode import classify_failure_category
+    from bot.workers.auto.transcode_retry import (
+        _NON_RETRYABLE_RECOVERY,
+        _failed_record_is_transient,
+        failure_playbook,
+    )
+
     cat = str(item.get("category") or "").strip().upper()
     if cat and "is_transient" in item:
-        return cat, bool(item.get("is_transient"))
-    from bot.workers.auto.transcode import classify_failure_category
-
-    return classify_failure_category(
-        str(item.get("reason") or ""),
-        str(item.get("err_type") or ""),
-    )
+        is_trans = bool(item.get("is_transient"))
+    else:
+        cat, is_trans = classify_failure_category(
+            str(item.get("reason") or ""),
+            str(item.get("err_type") or ""),
+        )
+    is_trans = _failed_record_is_transient(item, is_trans)
+    if failure_playbook(item)["recovery_category"] in _NON_RETRYABLE_RECOVERY:
+        is_trans = False
+    return cat, is_trans
 
 
 class QueueRetryError(RuntimeError):
@@ -791,9 +801,18 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
 
         from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority
 
+        seen_uids: set[str] = set()
+        for existing_qid in queue:
+            em = _bot.queue_meta.get(existing_qid)
+            if isinstance(em, dict):
+                uid = str(em.get("file_unique_id") or "").strip()
+                if uid:
+                    seen_uids.add(uid)
+
         before = QueueSnapshot(batches=batch_plan is not None)
         restored_batch = False
         retried_ids = set()
+        retried_qids = []
         for item in failed_list:
             _, is_trans = _failed_item_category(item)
             if only_transient and not is_trans:
@@ -803,7 +822,10 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                 continue
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
-                if qid in queue:
+                qmeta = item.get("queue_meta")
+                uid = str(qmeta.get("file_unique_id") or "").strip() if isinstance(qmeta, dict) else ""
+                is_force_dup = isinstance(qmeta, dict) and qmeta.get("force_dup") is True
+                if qid in queue or (uid and uid in seen_uids and not is_force_dup):
                     already += 1
                 elif retry_needs_batch_selection(qid, entry) and not (batch_plan and batch_plan[0] == qid):
                     unretryable += 1
@@ -812,12 +834,19 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                         _, torrent, selections = batch_plan
                         _bot.batch_queue[qid] = [torrent, dict.fromkeys(selections, 1)]
                         restored_batch = True
-                    qmeta = item.get("queue_meta")
                     pri_val = 1
                     if isinstance(qmeta, dict) and qmeta:
                         from bot.utils.web_subs import retry_metadata
-                        _bot.queue_meta[qid] = await asyncio.to_thread(retry_metadata, copy.deepcopy(qmeta))
-                        pri_val = _get_item_priority(_bot.queue_meta, qid)
+                        meta_copy = copy.deepcopy(qmeta)
+                        meta = (
+                            await asyncio.to_thread(retry_metadata, meta_copy)
+                            if meta_copy.get("web_subtitle")
+                            else retry_metadata(meta_copy)
+                        )
+                        meta.pop("retry", None)
+                        if meta:
+                            _bot.queue_meta[qid] = meta
+                            pri_val = _get_item_priority(_bot.queue_meta, qid)
                     _insert_queue_item_with_priority(
                         queue,
                         qid,
@@ -825,14 +854,21 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                         pri_val,
                         _bot.queue_meta,
                     )
+                    if uid:
+                        seen_uids.add(uid)
                     requeued += 1
                     retried_ids.add(id(item))
+                    retried_qids.append(qid)
             else:
                 unretryable += 1
         if requeued:
             save = save2db_queue_and_batches if restored_batch else save2db
             if not await before.persist_retry(save, retried_ids):
                 raise QueueRetryError(QUEUE_SAVE_ERROR)
+            from bot.workers.auto import transcode as _tc_retry
+
+            for rqid in retried_qids:
+                _tc_retry._job_attempts.pop(rqid, None)
             sync_active_queue_uids()
             bump_queue_version()
 

@@ -288,6 +288,9 @@ class FailedRecordPersistenceError(RuntimeError):
     """A terminal job must remain queued until its failure receipt is durable."""
 
 
+_MONGO_ACK_TIMEOUT_SECONDS = 10.0
+
+
 def persist_failed_jobs(*, path: str | None = None) -> bool:
     """Persist `_bot.failed_jobs` atomically to disk and mirror to MongoDB `filterdb['failed_jobs']`."""
     from . import transcode as facade
@@ -297,10 +300,17 @@ def persist_failed_jobs(*, path: str | None = None) -> bool:
         failed_list = getattr(facade._bot, "failed_jobs", None)
         if not isinstance(failed_list, list):
             failed_list = []
+        valid_items = [item for item in failed_list if isinstance(item, dict)]
+        if len(valid_items) > facade._MAX_FAILED_JOBS:
+            facade.LOGS.warning(
+                "[failed_jobs] Persisting %d failed record(s) above capacity %d without destructive truncation; "
+                "inspect and clear or retry /failed entries.",
+                len(valid_items),
+                facade._MAX_FAILED_JOBS,
+            )
         payload = [
             facade._serialize_failed_job_record(item)
-            for item in failed_list[-facade._MAX_FAILED_JOBS :]
-            if isinstance(item, dict)
+            for item in valid_items
         ]
         serialized = facade.json.dumps(payload, ensure_ascii=False)
         if facade.atomic_write_text(target_path, serialized + "\n") is False:
@@ -330,9 +340,16 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
             return 0
         restored = [
             facade._deserialize_failed_job_record(r)
-            for r in parsed[-facade._MAX_FAILED_JOBS :]
+            for r in parsed
             if isinstance(r, dict)
         ]
+        if len(restored) > facade._MAX_FAILED_JOBS:
+            facade.LOGS.warning(
+                "[failed_jobs] Loaded %d failed record(s) above capacity %d without destructive truncation; "
+                "inspect and clear or retry /failed entries.",
+                len(restored),
+                facade._MAX_FAILED_JOBS,
+            )
         facade._bot.failed_jobs = restored
         return len(restored)
     except Exception as exc:
@@ -362,15 +379,31 @@ def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
 
 
 async def record_failure(*args, timeline_job_id=None, **kwargs):
-    """Serialize file-backed failure records with restore; run optional reporting outside config_lock."""
+    """Serialize file-backed failure records with restore; require generation-scoped MongoDB ack when configured."""
     import asyncio
     from bot import config_lock
-    from bot.utils import db_utils
+    from bot.utils import db_utils, quarantine_utils
     from . import transcode as facade
 
+    def pause_acquisition(exc):
+        # Preserve an existing administrator pause and its notification.
+        if not facade.entime.ind_pause:
+            facade.entime.pause_indefinitely()
+        facade.LOGS.warning(
+            "[failed_jobs] Owner action required: %s; queue acquisition paused. "
+            "Queue entry, local snapshot, and checkpoints preserved. "
+            "Check storage/MongoDB health and /failed before running /pause off.",
+            exc,
+        )
+
+    mongo_active = bool(db_utils.database)
+    callbacks = []
+    pending_acks: dict[str, int] = {}
+    unconfirmed_stores: list[str] = []
+
     async with config_lock:
-        callbacks = []
         mirrors = []
+        q_rev_before = quarantine_utils.queue_revision()
         task = asyncio.create_task(asyncio.to_thread(
             db_utils.buffered_config_write,
             mirrors,
@@ -379,31 +412,82 @@ async def record_failure(*args, timeline_job_id=None, **kwargs):
             **kwargs,
             _callbacks=callbacks,
         ))
-        def pause_acquisition(exc):
-            # Preserve an existing administrator pause and its notification.
-            if not facade.entime.ind_pause:
-                facade.entime.pause_indefinitely()
-            facade.LOGS.error("[failed_jobs] %s; queue acquisition paused", exc)
+        mirrors_scheduled = False
+
+        def schedule_collected_mirrors():
+            nonlocal mirrors_scheduled
+            if mirrors_scheduled:
+                return
+            mirrors_scheduled = True
+            for data, db in mirrors:
+                gen = db_utils.schedule_mongo_mirror(data, db)
+                if mongo_active:
+                    if type(gen) is int and gen > 0:
+                        pending_acks[db] = gen
+                    elif db not in unconfirmed_stores:
+                        unconfirmed_stores.append(db)
 
         try:
             result = await asyncio.shield(task)
         except asyncio.CancelledError:
             settled = (await asyncio.gather(task, return_exceptions=True))[0]
+            schedule_collected_mirrors()
             if isinstance(settled, FailedRecordPersistenceError):
                 pause_acquisition(settled)
             raise
         except FailedRecordPersistenceError as exc:
+            schedule_collected_mirrors()
             pause_acquisition(exc)
             raise
-        finally:
-            for data, db in mirrors:
-                db_utils.schedule_mongo_mirror(data, db)
-            for callback in callbacks:
-                callback()
+        except BaseException:
+            schedule_collected_mirrors()
+            raise
+        else:
+            schedule_collected_mirrors()
+
+        q_updated = quarantine_utils.queue_revision() != q_rev_before
+        if mongo_active:
+            required = ["failed_jobs"]
+            if q_updated:
+                required.append("quarantine")
+            strict_default_writers = (
+                facade._record_failed_job is _record_failed_job
+                and facade.persist_failed_jobs is persist_failed_jobs
+            )
+            for store in required:
+                if db_utils._has_unhydrated_mongo_keys(store) and store not in unconfirmed_stores:
+                    unconfirmed_stores.append(store)
+                elif strict_default_writers and store not in pending_acks and store not in unconfirmed_stores:
+                    unconfirmed_stores.append(store)
+
         metrics = _recent_failure_metrics(
             getattr(facade._bot, "failed_jobs", None) or (), now=facade.time.time(),
         )
         metrics["queue_length"] = len(getattr(facade._bot, "queue", None) or ())
+
+    if mongo_active:
+        if unconfirmed_stores:
+            stores_label = ", ".join(sorted(set(unconfirmed_stores)))
+            exc = FailedRecordPersistenceError(
+                f"MongoDB mirror unavailable for {stores_label}; queue and local snapshot retained"
+            )
+            pause_acquisition(exc)
+            raise exc
+        if pending_acks:
+            acked, failed_stores = await db_utils.await_mongo_mirror_acks(
+                pending_acks,
+                timeout=_MONGO_ACK_TIMEOUT_SECONDS,
+            )
+            if not acked:
+                stores_label = ", ".join(sorted(set(failed_stores)))
+                exc = FailedRecordPersistenceError(
+                    f"MongoDB acknowledgement unconfirmed for {stores_label}; queue and local snapshot retained"
+                )
+                pause_acquisition(exc)
+                raise exc
+
+    for callback in callbacks:
+        callback()
 
     # Only run optional reporting for a completed failure record. Cancellation
     # and shutdown are normal lifecycle events, not failed encode alerts.

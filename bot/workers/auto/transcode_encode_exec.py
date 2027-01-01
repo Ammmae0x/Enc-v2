@@ -1930,7 +1930,6 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     f"type={err_type} | detail={err_detail} | "
                     f"input={ctx.dl} | output={ctx.out} | cmd_prefix={exe_prefix}"
                 )
-                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 if not ctx.encode.is_cancelled:
                     await tc.record_failure(
                         ctx.queue_id,
@@ -1947,6 +1946,12 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         chat_id=ctx.chat_id,
                     )
                 await tc.retire_job(ctx)
+                if (
+                    ctx.out
+                    and not ctx.kept_original_path
+                    and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+                ):
+                    await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
                 return
             ctx.eet = tc.time.time()
@@ -2009,15 +2014,20 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                             remuxed=bool(ctx.smart_remuxed),
                             cancelled=bool(getattr(ctx.encode, "is_cancelled", False)),
                         )
-                    if ctx.decisions.pop("retry_cancelled", False):
-                        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
-                        await tc.retire_job(ctx)
-                        return
                     if ctx.decisions.get("quality_retry"):
                         ctx.eet = tc.time.time()
                         ctx.etime = tc.tf(ctx.eet - ctx._set)
                 except Exception as quality_err:  # noqa: BLE001 - isolate optional analysis from primary upload
                     tc.LOGS.exception("Optional quality analysis skipped: %s", quality_err)
+                if ctx.decisions.pop("retry_cancelled", False):
+                    await tc.retire_job(ctx)
+                    if (
+                        ctx.out
+                        and not ctx.kept_original_path
+                        and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+                    ):
+                        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
+                    return
 
             try:
                 await tc.asyncio.to_thread(record_checkpoint,
@@ -2151,7 +2161,6 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 f"type={mux_err_type} | detail={mux_err_detail} | "
                 f"input={ctx.o_out} | output={ctx._out}"
             )
-            await tc.asyncio.to_thread(tc.s_remove, ctx.o_out, ctx.out, ctx._out)
             if not ctx.encode.is_cancelled:
                 await tc.record_failure(
                     ctx.queue_id,
@@ -2163,6 +2172,13 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                 )
                 tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
             await tc.retire_job(ctx)
+            dl_abs = tc.os.path.abspath(ctx.dl) if ctx.dl else None
+            mux_rm = [
+                p for p in (ctx.o_out, ctx.out, ctx._out)
+                if p and (dl_abs is None or tc.os.path.abspath(p) != dl_abs)
+            ]
+            if mux_rm:
+                await tc.asyncio.to_thread(tc.s_remove, *mux_rm)
             tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
             return
         await tc.asyncio.to_thread(tc.s_remove, ctx.o_out)
@@ -2271,10 +2287,10 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                         )
                     except Exception:
                         pass
-            if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
-                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
             tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
             await tc.retire_job(ctx, force=False)
+            if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
             if tc.ejob.pending():
                 ctx.keep_job_map = True
                 ctx.keep_ejob_state = True

@@ -537,8 +537,6 @@ async def deliver(ctx: tc.TranscodeJob):
             if ctx.keep_journal_ckpt:
                 ctx.keep_cached_download = True
             return
-        await tc.cleanup_split_upload_state(ctx._id, ctx.out, ctx.target_chat_id)
-        await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
         tc.LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
         await tc.record_failure(
             ctx.queue_id,
@@ -548,8 +546,6 @@ async def deliver(ctx: tc.TranscodeJob):
             timeline_job_id=ctx._id,
             err_type="UPLOAD",
         )
-        if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
-            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
         try:
             if ctx.msg_p:
@@ -573,6 +569,10 @@ async def deliver(ctx: tc.TranscodeJob):
         except Exception:
             pass
         await tc.retire_job(ctx)
+        await tc.cleanup_split_upload_state(ctx._id, ctx.out, ctx.target_chat_id)
+        await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
+        if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         if ctx._id:
             tc.e_cancel().pop(ctx._id, None)
         return

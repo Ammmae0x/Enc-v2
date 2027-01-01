@@ -1003,6 +1003,60 @@ def _restore_autorules(
     return added
 
 
+def _plan_failed_jobs_restore(
+    cur_failed: list[Any],
+    inc_failed: list[dict[str, Any]],
+    mode: str,
+    max_failed_jobs: int,
+) -> tuple[list[dict[str, Any]], int, str | None]:
+    """Plan failed_jobs merge/replace without silent truncation or eviction."""
+    if mode == "replace":
+        deduped: list[dict[str, Any]] = []
+        seen_pos: dict[Any, int] = {}
+        for rec in inc_failed:
+            fqid = rec.get("queue_id")
+            if fqid is not None and fqid in seen_pos:
+                deduped[seen_pos[fqid]] = copy.deepcopy(rec)
+            else:
+                if fqid is not None:
+                    seen_pos[fqid] = len(deduped)
+                deduped.append(copy.deepcopy(rec))
+        if len(deduped) > max_failed_jobs:
+            warning = (
+                f"Failed-jobs restore contains {len(deduped)} records, exceeding capacity ({max_failed_jobs}). "
+                "Refused destructive truncation; existing failed snapshots were left untouched. "
+                "Retry or clear /failed entries first."
+            )
+            return list(cur_failed), 0, warning
+        return deduped, len(deduped), None
+
+    existing = [copy.deepcopy(item) for item in cur_failed if isinstance(item, dict)]
+    existing_fqids = {
+        item.get("queue_id")
+        for item in existing
+        if item.get("queue_id") is not None
+    }
+    new_records: list[dict[str, Any]] = []
+    seen_new_fqids: set[Any] = set()
+    for rec in inc_failed:
+        fqid = rec.get("queue_id")
+        if fqid is not None and (fqid in existing_fqids or fqid in seen_new_fqids):
+            continue
+        new_records.append(copy.deepcopy(rec))
+        if fqid is not None:
+            seen_new_fqids.add(fqid)
+    projected_total = len(existing) + len(new_records)
+    if projected_total > max_failed_jobs:
+        warning = (
+            f"Failed-jobs merge would reach {projected_total} records "
+            f"(capacity {max_failed_jobs}: {len(existing)} existing + {len(new_records)} new). "
+            "Refused destructive truncation; existing failed snapshots were left untouched. "
+            "Retry or clear /failed entries first."
+        )
+        return existing, 0, warning
+    return existing + new_records, len(new_records), None
+
+
 async def restore_backup_payload(
     raw_or_bundle: dict[str, Any],
     *,
@@ -1051,6 +1105,22 @@ async def restore_backup_payload(
     preserved_in_flight = 0
 
     async with queue_lock, batch_lock, config_lock:
+        inc_failed = bundle.get("failed_jobs")
+        planned_failed: list[dict[str, Any]] | None = None
+        planned_failed_restored = 0
+        failed_jobs_warning: str | None = None
+        if inc_failed is not None:
+            cur_failed_existing = getattr(_bot, "failed_jobs", None)
+            if not isinstance(cur_failed_existing, list):
+                cur_failed_existing = []
+            planned_failed, planned_failed_restored, failed_jobs_warning = _plan_failed_jobs_restore(
+                cur_failed_existing, inc_failed, eff_mode, _MAX_FAILED_JOBS
+            )
+            if failed_jobs_warning:
+                LOGS.warning("[backup] %s", failed_jobs_warning)
+                if not dry_run:
+                    raise ValueError(failed_jobs_warning)
+
         in_flight_qids: set[Any] = set()
         try:
             from bot.workers.auto.pipeline import upload_pipeline
@@ -1221,33 +1291,20 @@ async def restore_backup_payload(
                 set(queue), set(bqueue), protected_all if eff_mode == "replace" else set(),
                 queue_added, batches_restored, presets_path, autorules_path,
                 subtitle_jobs,
+                extra_warnings=[failed_jobs_warning] if failed_jobs_warning else None,
             )
         sync_active_queue_uids()
         bump_queue_version()
         queue_total = len(queue)
 
-        # Restore failed_jobs inside lock for consistent snapshot
-        inc_failed = bundle.get("failed_jobs")
-        if inc_failed is not None:
+        # Restore failed_jobs inside lock for consistent snapshot without truncating or evicting existing receipts
+        if planned_failed is not None:
             cur_failed = getattr(_bot, "failed_jobs", None)
             if not isinstance(cur_failed, list):
                 cur_failed = []
                 _bot.failed_jobs = cur_failed
-            if eff_mode == "replace":
-                cur_failed[:] = copy.deepcopy(inc_failed[-_MAX_FAILED_JOBS:])
-                failed_restored = len(cur_failed)
-            else:
-                existing_fqids = {item.get("queue_id") for item in cur_failed if isinstance(item, dict)}
-                for rec in inc_failed:
-                    fqid = rec.get("queue_id")
-                    if fqid is not None and fqid in existing_fqids:
-                        continue
-                    cur_failed.append(copy.deepcopy(rec))
-                    if fqid is not None:
-                        existing_fqids.add(fqid)
-                    failed_restored += 1
-                if len(cur_failed) > _MAX_FAILED_JOBS:
-                    del cur_failed[: len(cur_failed) - _MAX_FAILED_JOBS]
+            cur_failed[:] = planned_failed
+            failed_restored = planned_failed_restored
 
         async def _rollback_queue_state_locked() -> None:
             queue.clear()
@@ -1384,8 +1441,24 @@ async def restore_backup_payload(
                 try:
                     await asyncio.shield(writer)
                     if persist_db:
+                        pending_acks: dict[str, int] = {}
                         for payload, store in mirrors:
-                            db_utils.schedule_mongo_mirror(payload, store)
+                            gen = db_utils.schedule_mongo_mirror(payload, store)
+                            if db_utils.database and store in ("failed_jobs", "quarantine"):
+                                if type(gen) is int and gen > 0:
+                                    pending_acks[store] = gen
+                                else:
+                                    raise RuntimeError(f"MongoDB mirror unavailable for {store}")
+                        if db_utils.database:
+                            for req_store in ("failed_jobs", "quarantine"):
+                                if bundle.get(req_store) is not None and db_utils._has_unhydrated_mongo_keys(req_store):
+                                    raise RuntimeError(f"MongoDB mirror unavailable for {req_store}")
+                        if pending_acks:
+                            acked, failed_stores = await db_utils.await_mongo_mirror_acks(pending_acks)
+                            if not acked:
+                                raise RuntimeError(
+                                    f"MongoDB acknowledgement unconfirmed for {', '.join(sorted(set(failed_stores)))}"
+                                )
                 except asyncio.CancelledError:
                     await asyncio.gather(writer, return_exceptions=True)
                     raise
@@ -1562,8 +1635,20 @@ async def change_config_locked(section, operation, *args, **kwargs):
         result = await asyncio.shield(writer)
         if result is False:
             raise RuntimeError("Configuration persistence failed")
+        pending_acks: dict[str, int] = {}
         for payload, store in mirrors:
-            db_utils.schedule_mongo_mirror(payload, store)
+            gen = db_utils.schedule_mongo_mirror(payload, store)
+            if db_utils.database and store in ("failed_jobs", "quarantine"):
+                if type(gen) is int and gen > 0:
+                    pending_acks[store] = gen
+                else:
+                    raise RuntimeError(f"MongoDB mirror unavailable for {store}")
+        if pending_acks:
+            acked, failed_stores = await db_utils.await_mongo_mirror_acks(pending_acks)
+            if not acked:
+                raise RuntimeError(
+                    f"MongoDB acknowledgement unconfirmed for {', '.join(sorted(set(failed_stores)))}"
+                )
         return result
     except BaseException:
         await asyncio.gather(writer, return_exceptions=True)
@@ -1598,7 +1683,7 @@ def _collect_subtitle_preview_warnings(subtitle_jobs, embedded, export_warnings)
 
 def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, protected,
                   num_queue, num_batches, presets_path, autorules_path,
-                  subtitle_jobs=None):
+                  subtitle_jobs=None, extra_warnings=None):
     from bot.utils import autorule_utils, preset_utils
     from bot.workers.handlers import settings
 
@@ -1641,6 +1726,9 @@ def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, prot
         bundle.get("web_subtitles") or {},
         bundle.get("export_warnings") or [],
     )
+    for warn in (extra_warnings or ()):
+        if warn and warn not in warnings:
+            warnings.append(warn)
     if warnings:
         preview["warnings"] = warnings
     return preview

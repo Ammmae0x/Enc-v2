@@ -579,6 +579,7 @@ async def thing():
         raise
 
     except Exception as _exc:
+        from bot.utils.db_utils import QueueWriteUnknown
         from bot.workers.uploaders.receipts import DeliverySettlementError
 
         from .transcode_prep import EncodeMemoryDeferred
@@ -589,12 +590,13 @@ async def thing():
             await asyncio.sleep(5)
             return
 
-        if isinstance(_exc, (DeliverySettlementError, FailedRecordPersistenceError)):
+        if isinstance(_exc, (DeliverySettlementError, FailedRecordPersistenceError, QueueWriteUnknown)):
             LOGS.warning("[thing] %s", _exc)
             ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
             return
         if ctx.retirement_pending:
             LOGS.warning("[thing] Queue retirement awaiting MongoDB reconciliation.")
+            ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
             return
         import traceback as _tb
         _tb_str = _tb.format_exc()
@@ -607,33 +609,64 @@ async def thing():
             'permission denied', 'memoryerror',
             'out of memory', 'cannot allocate',
         ])
-        # Always attempt cleanup regardless of critical/non-critical.
-        try:
-            # Clean up any partially-encoded or mux output files (never delete source `dl` when kept_original_path=True)
-            if ctx.out and not ctx.kept_original_path and (not ctx.dl or os.path.abspath(ctx.out) != os.path.abspath(ctx.dl)):
-                await asyncio.to_thread(s_remove, ctx.out)
-            if ctx.o_out:
-                await asyncio.to_thread(s_remove, ctx.o_out)
-            if ctx._out:
-                await asyncio.to_thread(s_remove, ctx._out)
-            if thumb2:
-                await asyncio.to_thread(s_remove, thumb2)
-            if ctx.isolated_thumb:
-                await asyncio.to_thread(s_remove, ctx.isolated_thumb)
-                ctx.isolated_thumb = None
-        except Exception:
-            pass
+
+        async def _load_ckpt_out() -> str | None:
+            if ctx.queue_id is None:
+                return None
+            try:
+                from bot.utils.journal_utils import load_valid_checkpoint as _lvc_err
+
+                ckpt = await asyncio.to_thread(
+                    _lvc_err,
+                    ctx.queue_id,
+                    pass_index=ctx._pass_idx,
+                    batch_select=einfo.select,
+                    source_name=ctx.name,
+                )
+                if ckpt and ckpt.get("stage") in ctx.post_encode_stages and ckpt.get("out_path"):
+                    return os.path.abspath(ckpt["out_path"])
+            except Exception:
+                return None
+            return None
+
+        async def _cleanup_error_outputs(*, preserve_ckpt_out: bool) -> None:
+            valid_ckpt_out = await _load_ckpt_out() if preserve_ckpt_out else None
+            if valid_ckpt_out is not None:
+                ctx.keep_journal_ckpt = ctx.keep_cached_download = True
+            try:
+                # Clean up any partially-encoded or mux output files (never delete source `dl` when kept_original_path=True)
+                for tmp_p in (ctx.out, ctx.o_out, ctx._out):
+                    if not tmp_p:
+                        continue
+                    if valid_ckpt_out is not None and os.path.abspath(tmp_p) == valid_ckpt_out:
+                        continue
+                    if tmp_p is ctx.out and (
+                        ctx.kept_original_path or (ctx.dl and os.path.abspath(tmp_p) == os.path.abspath(ctx.dl))
+                    ):
+                        continue
+                    await asyncio.to_thread(s_remove, tmp_p)
+                if thumb2:
+                    await asyncio.to_thread(s_remove, thumb2)
+                if ctx.isolated_thumb:
+                    await asyncio.to_thread(s_remove, ctx.isolated_thumb)
+                    ctx.isolated_thumb = None
+            except Exception:
+                pass
 
         _q_id = ctx.queue_id
         _e_id = ctx._id
 
         if _is_flood:
             # Tier 1: Telegram FloodWait / Rate-control — preserve job in queue
+            await _cleanup_error_outputs(preserve_ckpt_out=True)
             ctx.keep_job_map = True
             LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
         elif _critical:
             # Tier 3 (Critical): System/DB failure — preserve job and pause bot, do NOT discard job
+            await _cleanup_error_outputs(preserve_ckpt_out=True)
             ctx.keep_job_map = True
+            if ctx.keep_journal_ckpt:
+                ctx.keep_cached_download = True
             LOGS.error(
                 f"[thing] CRITICAL error: {type(_exc).__name__}: {_exc}\n"
                 f"Traceback: {_tb_str}"
@@ -658,9 +691,15 @@ async def thing():
             _is_poison_exc = _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED")
             if _q_id is not None and not _is_poison_exc and attempts < MAX_JOB_RETRIES:
                 if _err_cat == "TRANSIENT_NET":
-                    await schedule_retry(_q_id, type(_exc).__name__)
+                    try:
+                        await schedule_retry(_q_id, type(_exc).__name__)
+                    except Exception as _retry_exc:
+                        LOGS.warning("[thing] Preserving queue job %s after retry persistence error: %s", _q_id, _retry_exc)
+                        ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+                        return
                 else:
                     _job_attempts[_q_id] = attempts
+                await _cleanup_error_outputs(preserve_ckpt_out=True)
                 LOGS.warning(
                     f"[thing] Preserving queue job {_q_id} for retry "
                     f"(attempt {attempts}/{MAX_JOB_RETRIES}) after error ({type(_exc).__name__}): {_exc}"
@@ -711,12 +750,16 @@ async def thing():
                         )
                         _record_quiet_job_outcome(ok=False, queue_id=_q_id, batch=ctx.is_batch, name=_j_name)
                         await retire_job(ctx)
+                    await _cleanup_error_outputs(preserve_ckpt_out=False)
                     if _e_id:
                         e_cancel().pop(_e_id, None)
-                except FailedRecordPersistenceError:
+                except (FailedRecordPersistenceError, QueueWriteUnknown):
                     ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
                     return
-                except Exception:
+                except Exception as _term_exc:
+                    if ctx.retirement_pending or str(_term_exc) == "Database refused retirement":
+                        ctx.keep_journal_ckpt = ctx.keep_cached_download = ctx.keep_job_map = True
+                        return
                     pass
                 if ctx.msg_t:
                     try:

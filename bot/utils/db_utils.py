@@ -8,7 +8,7 @@ import time
 import uuid
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from weakref import WeakKeyDictionary
 from typing import Any
 
@@ -1058,10 +1058,10 @@ def buffered_config_write(buffer, operation, *args, **kwargs):
         _mirror_buffer.reset(token)
 
 
-def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
-    """Fire-and-forget mirror of local config files (presets/window/settings/thumb) to MongoDB when configured."""
+def schedule_mongo_mirror(data: dict | str | None, db: str) -> int | None:
+    """Schedule a coalesced MongoDB mirror for local config stores and return its generation when scheduled."""
     if not database:
-        return
+        return None
     blocked = _has_unhydrated_mongo_keys(db)
     if blocked:
         LOGS.error(
@@ -1069,29 +1069,30 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
             db,
             blocked,
         )
-        return
+        return None
     buffer = _mirror_buffer.get()
     if buffer is not None:
         buffer.append((copy.deepcopy(data), db))
-        return
+        return None
     try:
-        asyncio.get_running_loop()
+        cur_loop = asyncio.get_running_loop()
     except RuntimeError:
-        return
+        return None
 
     from .sqlite_state import BUILTIN_STORES
 
     if db in BUILTIN_STORES and filterdb is not None:
         seqs = reserve_mongo_store_seq({db: data})
         _schedule_state_store_mirror_task(db, seqs[db])
-        return
+        return seqs[db]
 
-    states = _mirror_states.setdefault(asyncio.get_running_loop(), {})
+    states = _mirror_states.setdefault(cur_loop, {})
     state = states.setdefault(db, _MirrorState())
     state.generation += 1
     state.payload = copy.deepcopy(data)
     if state.task is None or state.task.done():
         _start_mirror(db, state)
+    return state.generation
 
 
 @dataclass
@@ -1100,9 +1101,19 @@ class _MirrorState:
     acknowledged: int = 0
     payload: Any = None
     task: Any = None
+    waiters: set[Any] = field(default_factory=set)
 
 
 _mirror_states = WeakKeyDictionary()
+
+
+def _wake_mirror_waiters(state: _MirrorState) -> None:
+    if not state.waiters:
+        return
+    for waiter in list(state.waiters):
+        if not waiter.done():
+            waiter.set_result(None)
+    state.waiters.clear()
 
 
 def _start_mirror(db, state):
@@ -1116,7 +1127,9 @@ def _start_mirror(db, state):
                 ok = False
             if ok:
                 state.acknowledged = target
+                _wake_mirror_waiters(state)
             elif target == state.generation:
+                _wake_mirror_waiters(state)
                 return False
         state.payload = None
         return True
@@ -1131,6 +1144,7 @@ def _start_mirror(db, state):
         _PENDING_MIRRORS.discard(finished)
         if state.task is finished:
             state.task = None
+        _wake_mirror_waiters(state)
 
     task.add_done_callback(done)
 
@@ -1142,6 +1156,79 @@ def mongo_mirror_status(db):
         return "pending"
     state = _mirror_states.get(asyncio.get_running_loop(), {}).get(db)
     return "pending" if state and state.acknowledged < state.generation else "acknowledged"
+
+
+async def await_mongo_mirror_ack(
+    db: str,
+    generation: int,
+    *,
+    timeout: float = 10.0,
+) -> bool:
+    """Await acknowledgement of a specific scheduled config-mirror generation without flushing unrelated stores or cancelling shared mirror tasks."""
+    if not database:
+        return True
+    if _has_unhydrated_mongo_keys(db):
+        return False
+    if type(generation) is not int or generation <= 0:
+        return False
+    cur_loop = asyncio.get_running_loop()
+    state = _mirror_states.get(cur_loop, {}).get(db)
+    if state is None:
+        return False
+    if state.acknowledged >= generation:
+        return True
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while state.acknowledged < generation:
+        task = state.task
+        if task is None or task.done():
+            return state.acknowledged >= generation
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return state.acknowledged >= generation
+        waiter = cur_loop.create_future()
+        state.waiters.add(waiter)
+        try:
+            done, _ = await asyncio.wait({waiter}, timeout=remaining)
+            if not done:
+                return state.acknowledged >= generation
+        finally:
+            state.waiters.discard(waiter)
+    return True
+
+
+async def await_mongo_mirror_acks(
+    generations: dict[str, int],
+    *,
+    timeout: float = 10.0,
+) -> tuple[bool, list[str]]:
+    """Await specific scheduled mirror generations concurrently within one bounded deadline."""
+    if not generations or not database:
+        return True, []
+    tasks = {
+        store: asyncio.create_task(await_mongo_mirror_ack(store, gen, timeout=timeout))
+        for store, gen in generations.items()
+    }
+    failed: list[str] = []
+    try:
+        pending = set(tasks.values())
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for finished in done:
+                store = next(k for k, t in tasks.items() if t is finished)
+                if not finished.result():
+                    failed.append(store)
+            if failed and pending:
+                for other in pending:
+                    other.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                break
+        return (not failed), failed
+    except BaseException:
+        for task in tasks.values():
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        raise
 
 
 async def flush_mongo_mirrors(timeout: float = 1.5) -> bool:

@@ -272,7 +272,15 @@ async def acquire(ctx: tc.TranscodeJob):
             batch_select=tc.einfo.select,
             source_name=ctx.name,
         )
-    except Exception:
+    except Exception as _ckpt_exc:
+        from bot.utils.db_utils import QueueWriteUnknown
+
+        if (
+            isinstance(_ckpt_exc, QueueWriteUnknown)
+            or ctx.retirement_pending
+            or str(_ckpt_exc) == "Database refused retirement"
+        ):
+            raise
         ctx._pass_idx = tc._compute_pass_index(tc.ejob)
         ctx._ckpt = None
 
@@ -762,14 +770,42 @@ async def acquire(ctx: tc.TranscodeJob):
                 tc.cancel_prefetch(target_qid=ctx.queue_id)
             else:
                 tc._job_attempts.pop(ctx.queue_id, None)
+                await tc.record_failure(
+                    ctx.queue_id,
+                    ctx.name,
+                    "Cached download unavailable",
+                    job_val=ctx.job_val,
+                    timeline_job_id=ctx._id,
+                    err_type="DOWNLOAD",
+                )
+                tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
                 await tc.retire_job(ctx)
             return
         ctx.download_ready = True
     except Exception as _exc:
+        from bot.utils.db_utils import QueueWriteUnknown
+        from bot.workers.uploaders.receipts import DeliverySettlementError
+
+        if (
+            isinstance(_exc, (tc.FailedRecordPersistenceError, DeliverySettlementError, QueueWriteUnknown))
+            or ctx.retirement_pending
+            or str(_exc) in ("Database refused retry", "Database refused retirement")
+        ):
+            raise
         await tc.logger(_exc)
+        await tc.record_failure(
+            ctx.queue_id,
+            ctx.name,
+            f"{type(_exc).__name__}: {_exc}",
+            job_val=ctx.job_val,
+            timeline_job_id=ctx._id,
+            err_type="DOWNLOAD",
+        )
+        tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
         await tc.retire_job(ctx)
         if ctx.download and tc.conf.COMP_MODE:
             ctx.download.un_register(True)
+            ctx.download_unregistered = True
         return
     ctx.edt = tc.time.time()
     ctx.dtime = tc.tf(ctx.edt - ctx.sdt)

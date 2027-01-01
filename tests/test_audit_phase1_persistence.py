@@ -123,13 +123,22 @@ def test_f02_history_bson_budget_and_receipt_caption_cap(monkeypatch):
 async def test_f09_record_failure_flushes_mongo_mirrors(tmp_path, monkeypatch):
     monkeypatch.setattr(db_utils, "database", "mongodb://stub")
     monkeypatch.setattr(quarantine_utils, "STORE", tmp_path / ".quarantine.json")
+    from bot.utils import local_db_utils
     from bot.workers.auto import transcode as tc
+
+    monkeypatch.setattr(local_db_utils, "_unhydrated_mongo_keys", set())
+    monkeypatch.setattr(local_db_utils, "_unhydrated_mongo_stores", set())
     monkeypatch.setattr(tc, "FAILED_JOBS_FILE", str(tmp_path / ".failed_jobs.json"))
-    _bot.failed_jobs = []
-    _bot.quarantine = {}
+    monkeypatch.setattr(_bot, "failed_jobs", [])
+    monkeypatch.setattr(_bot, "quarantine", {})
 
     mirrored = []
-    monkeypatch.setattr(db_utils, "schedule_mongo_mirror", lambda data, key: mirrored.append(key))
+
+    async def fake_save2db2(data, key):
+        mirrored.append(key)
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", fake_save2db2)
     await transcode_retry.record_failure(("1", 1), "bad.mkv", "moov atom not found", err_type="INPUT_INVALID")
     assert "quarantine" in mirrored
     assert "failed_jobs" in mirrored

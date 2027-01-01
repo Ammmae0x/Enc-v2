@@ -224,7 +224,7 @@ def collect_existing_dedup_keys(
                 text = str(uid or "").strip()
                 if text:
                     keys.add(text)
-        from bot.utils.history_utils import is_completed_history_record
+        from bot.utils.history_utils import completed_telegram_output_uid, is_completed_history_record
 
         for rec in history_records or ():
             if not is_completed_history_record(rec):
@@ -232,6 +232,12 @@ def collect_existing_dedup_keys(
             uid = str(rec.get("file_unique_id") or "").strip()
             if uid:
                 keys.add(uid)
+            # The outgoing Telegram file has its own UID, distinct from the
+            # input. Match it in queue cleanup exactly as single-file intake
+            # does, without treating names/sizes or failed deliveries as proof.
+            output_uid = completed_telegram_output_uid(rec)
+            if output_uid:
+                keys.add(output_uid)
             for field in ("yt_url", "source_url"):
                 raw = rec.get(field)
                 if isinstance(raw, str) and raw.strip():

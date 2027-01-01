@@ -541,11 +541,22 @@ async def _drain_stderr(stream, *, tail_limit: int = 8192) -> bytes:
 _WORKER_ERROR_CODES = frozenset({"auth", "disk", "failed", "height", "live", "unsupported"})
 
 
-def _log_worker_failure(operation: str, rc: int, error_box: dict[str, Any]) -> None:
+def _log_worker_failure(operation: str, rc: int, error_box: dict[str, Any]) -> dict[str, str]:
+    # Classify only real worker evidence; injecting generic remediation text
+    # such as "height cap" before classification produces a false root cause.
+    # The classification category is a fixed stdlib registry label, never
+    # provider text, a URL, a cookie, or the raw fallback summary.
+    classified = media_registry.classify_media_error(
+        str(error_box.get("message") or ""),
+        str(error_box.get("detail") or ""),
+        str(error_box.get("code") or ""),
+        http_status=error_box.get("http_status"),
+    )
     code = error_box.get("code")
     if not isinstance(code, str) or code not in _WORKER_ERROR_CODES:
         code = "unknown"
-    LOGS.error("[ytdlp] %s worker failed rc=%s code=%s", operation, rc, code)
+    LOGS.error("[ytdlp] %s worker failed rc=%s code=%s category=%s", operation, rc, code, classified["category"])
+    return classified
 
 
 async def _authorize(
@@ -859,14 +870,7 @@ async def extract_collection(
                         order=norm_order,
                         cancelled=cancelled,
                     )
-                _log_worker_failure("extract", rc, error_box)
-                raw_msg = str(error_box.get("message") or "yt-dlp could not extract metadata for this URL.")
-                classified = media_registry.classify_media_error(
-                    raw_msg,
-                    str(error_box.get("detail") or ""),
-                    str(error_box.get("code") or ""),
-                    http_status=error_box.get("http_status"),
-                )
+                classified = _log_worker_failure("extract", rc, error_box)
                 msg = (
                     classified["summary"] if classified["category"] != "failed"
                     else "yt-dlp failed to fetch media metadata for this URL."
@@ -1202,20 +1206,10 @@ async def download(
                         raise RuntimeError(f"Download stalled ({stall_reason})")
                     rc = await reader
                     if rc:
-                        _log_worker_failure("download", rc, error_box)
+                        classified = _log_worker_failure("download", rc, error_box)
                         if attempt == 0 and _is_retryable_token_error(error_box):
                             LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
                             continue
-                        raw_msg = str(
-                            error_box.get("message")
-                            or "yt-dlp failed to fetch media. Check the URL, height cap and available space."
-                        )
-                        classified = media_registry.classify_media_error(
-                            raw_msg,
-                            str(error_box.get("detail") or ""),
-                            str(error_box.get("code") or ""),
-                            http_status=error_box.get("http_status"),
-                        )
                         from bot.utils.host_telemetry import record_download_event
 
                         record_download_event(

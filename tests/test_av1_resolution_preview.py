@@ -21,12 +21,12 @@ def _profile(shape, codec, fmt):
     return dict(width=w, height=h, vcodec=codec, pix_fmt=fmt, video_streams=[stream])
 
 
-def _stats(candidate, secondary):
+def _stats(candidate, secondary, fps=30):
     w, h = (1600, 900) if candidate else (1280, 720)
     key = (f"cambi_hrs_1080_cmxv_17_vlt_0.06_encbd_10_ench_{h}_encw_{w}" if secondary
            else f"cambi_encbd_10_ench_{h}_encw_{w}")
     frames = []
-    for i in range(120):
+    for i in range(4 * fps):
         m = dict(vmaf=88 if candidate else 86, float_ssim=.99, psnr_y=35, psnr_cb=34, psnr_cr=33)
         m[key] = .2 if candidate else .3
         if not secondary:
@@ -35,16 +35,17 @@ def _stats(candidate, secondary):
     return {"frames": frames}
 
 
-def _fake_tools(monkeypatch, tmp_path, *, failure=None):
+def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30):
     from bot.utils import av1_adaptive_preview as adaptive
     calls = []
     prepared = []
-    pts = tuple(Decimal(round(i * 1000 / 30)) / 1000 for i in range(120))
-    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(120))
+    pts = tuple(Decimal(round(i * 1000 / fps)) / 1000 for i in range(4 * fps))
+    hashes = tuple(hashlib.sha256(str(i).encode()).hexdigest() for i in range(4 * fps))
+    expected_fps = fps
 
     @asynccontextmanager
-    async def context(source, work_dir, start, *, runner):
-        assert start == 16
+    async def context(source, work_dir, start, *, runner, fps=30):
+        assert start == 16 and fps == expected_fps
         with tempfile.TemporaryDirectory(dir=tmp_path) as td:
             stage = Path(td) / "stage.mkv"
             stage.write_bytes(b"stage")
@@ -69,7 +70,7 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None):
             candidate = "candidate-retention" in graph
             secondary = "retention-vmaf1" in graph
             name = preview.retention_stats_name(candidate=candidate, secondary=secondary)
-            data = _stats(candidate, secondary)
+            data = _stats(candidate, secondary, fps)
             if failure == "weak_frame" and candidate:
                 data["frames"][10]["metrics"]["vmaf"] = 80
             if failure == "truncated_stats":
@@ -81,6 +82,7 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None):
         return "", .5
 
     async def sample(path, runner, fps):
+        assert fps == expected_fps
         candidate = path.name == "candidate.mkv"
         p = _profile((1600, 900) if candidate else (1280, 720),
                      "av1" if candidate else "hevc", "yuv420p10le")
@@ -166,6 +168,34 @@ def test_fixed_q40_and_one_metric_worker_preserve_the_stage_gates(monkeypatch, t
 
 @pytest.mark.parametrize("options", [{"candidate_profile": "q39"}, {"metric_workers": True}, {"metric_workers": 3}])
 def test_unknown_retention_recipe_refused_before_acquisition(monkeypatch, tmp_path, options):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path)
+    with pytest.raises(ValueError):
+        asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, **options))
+    assert not calls and not prepared
+
+
+def test_opt_in_25fps_observed_reference_stays_report_only(monkeypatch, tmp_path):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path, fps=25)
+    result = asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16,
+                                                          fps=25, reference_profile="q26-la14"))
+    assert result["report_only"] and result["status"] == "full_sample_passed"
+    assert result["fps"] == 25 and result["sample_frames"] == 100
+    assert result["reference_profile"] == "q26-la14" and result["reference_crf"] == "26"
+    assert result["reference_lookahead"] == 14 and result["reference_filter_threads"] == 2
+    reference, ref_kw = calls[0]
+    candidate, cand_kw = calls[1]
+    assert reference[reference.index("-crf") + 1] == "26"
+    assert "rc-lookahead=14" in reference[reference.index("-x265-params") + 1]
+    assert reference[reference.index("-filter_threads") + 1] == "2"
+    assert reference[reference.index("-g") + 1] == candidate[candidate.index("-g") + 1] == "100"
+    assert ref_kw["floor"] == 768 and ref_kw["timeout"] == 40
+    assert cand_kw["floor"] == 800 and cand_kw["timeout"] == 80
+    assert len(prepared) == 1
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("options", [{"fps": 24}, {"fps": True}, {"fps": "25"}, {"reference_profile": "live"}])
+def test_invalid_cadence_or_reference_refused_before_acquisition(monkeypatch, tmp_path, options):
     calls, prepared = _fake_tools(monkeypatch, tmp_path)
     with pytest.raises(ValueError):
         asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, **options))
